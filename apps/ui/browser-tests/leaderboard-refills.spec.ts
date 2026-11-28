@@ -310,6 +310,93 @@ test('the refill actions wait while the read after a delete is held, so a stale 
     expect(server.sent.map(entry => `${entry.method} ${entry.path}`)).toEqual(['DELETE /api/refills/12', 'DELETE /api/refills/11']);
 });
 
+test('a page refresh asked for before a write lands cannot take the new marker away', async ({ page }) => {
+    const server = new Server([]);
+    let releasePost = () => {};
+    const postHeld = new Promise<void>((resolve) => (releasePost = resolve));
+    let releaseHeatmap = () => {};
+    const heatmapHeldUntil = new Promise<void>((resolve) => (releaseHeatmap = resolve));
+    let postStarted = false;
+    let holdHeatmap = false;
+    let heatmapHeld = false;
+    const handle = server.handle.bind(server);
+    server.handle = async (route) => {
+        const path = new URL(route.request().url()).pathname;
+        if (path === '/api/refills' && route.request().method() === 'POST') {
+            postStarted = true;
+            await postHeld;
+        }
+        if (path === '/api/stats/detections/activity-heatmap' && holdHeatmap) {
+            heatmapHeld = true;
+            await heatmapHeldUntil;
+        }
+        await handle(route);
+    };
+    await openLeaderboard(page, server);
+    await page.getByRole('button', { name: 'Record a refill' }).click();
+    await page.getByLabel('Filled at').fill('2026-09-05T07:15');
+    await page.getByRole('button', { name: 'Record refill', exact: true }).click();
+    await expect.poll(() => postStarted).toBe(true);
+
+    // The page refresh reads the timeline before the refill is saved, then waits on its heatmap.
+    holdHeatmap = true;
+    const refreshed = page.evaluate(async () => {
+        const modulePath = '/src/lib/stores/page_refresh_action.svelte.ts';
+        const { pageRefreshAction } = await import(modulePath);
+        await pageRefreshAction.run();
+    });
+    await expect.poll(() => heatmapHeld).toBe(true);
+    expect(server.timelineReads).toBe(2);
+    releasePost();
+    await expect(page.locator('[data-leaderboard-refill-key]')).toBeVisible();
+
+    // The refresh lands last with its older timeline; the refills are read once more after it.
+    releaseHeatmap();
+    await refreshed;
+    await expect.poll(() => server.timelineReads).toBe(4);
+    await expect(page.locator('[data-leaderboard-refill-key]')).toBeVisible();
+    await expect(page.getByText('1 refill in this window')).toBeVisible();
+    expect(server.saved).toHaveLength(1);
+});
+
+test.describe('when midnight is skipped in Havana', () => {
+    test.use({ timezoneId: 'America/Havana' });
+
+    test('noon on the last full day before the change is drawn halfway across that day', async ({ page }) => {
+        // 8 March has no midnight, so the server starts it at 05:00Z; 7 March lasts 24 hours, not 23.
+        const server = new Server([{ id: 13, refilled_at: '2026-03-07T17:00:00Z', camera_name: null, note: null }]);
+        server.windowStart = '2026-03-06T05:00:00Z';
+        server.windowEnd = '2026-03-08T04:30:00Z';
+        server.points = [
+            { bucket_start: '2026-03-06T05:00:00Z', label: '6 Mar', count: 4, unique_species: 2 },
+            { bucket_start: '2026-03-07T05:00:00Z', label: '7 Mar', count: 1, unique_species: 1 }
+        ];
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await openLeaderboard(page, server);
+        await expect.poll(() => chartPlugins(page)).toContain('leaderboardRefills');
+        const inkAt = (fraction: number) => trend(page).evaluate((node, fraction) => {
+            const canvas = node as HTMLCanvasElement & { __chartjs?: { scales: { x: { getPixelForValue(index: number): number } }; chartArea: { top: number } } };
+            const chart = canvas.__chartjs;
+            const context = canvas.getContext('2d');
+            if (!chart || !context) return null;
+            const center = chart.scales.x.getPixelForValue(1);
+            const gap = center - chart.scales.x.getPixelForValue(0);
+            const at = center - gap / 2 + fraction * gap;
+            const ratio = canvas.width / canvas.getBoundingClientRect().width;
+            const pixels = context.getImageData(Math.round(at * ratio), Math.round((chart.chartArea.top + 12) * ratio), 1, Math.round(30 * ratio)).data;
+            const ink = getComputedStyle(document.documentElement).getPropertyValue('--ink-strong').trim().split(/\s+/).map(Number);
+            let marked = 0;
+            for (let index = 0; index < pixels.length; index += 4) {
+                const near = [0, 1, 2].every((channel) => Math.abs(pixels[index + channel] - ink[channel]) < 40);
+                if (pixels[index + 3] > 200 && near) marked += 1;
+            }
+            return marked;
+        }, fraction);
+        await expect.poll(() => inkAt(0.5)).toBeGreaterThan(0);
+        expect(await inkAt(12 / 23)).toBe(0);
+    });
+});
+
 test('a failed read after a delete hides the refills until they are read again', async ({ page }) => {
     const server = new Server([robinRefill, laterRefill]);
     server.failNextTimeline = true;

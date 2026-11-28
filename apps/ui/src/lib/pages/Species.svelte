@@ -232,6 +232,9 @@
     let refillsUnread = $state(false);
     // Each read after a write takes a number; an answer whose number is no longer the latest is dropped.
     let refillReadGeneration = 0;
+    // Counts refill writes as their answers arrive. A page load whose timeline was asked for before
+    // one of them may predate it, so its refills are read again once it is on screen.
+    let refillWritesSettled = 0;
     // Every try at Today's charts answered for a different day than its rankings.
     let chartsDayChanged = $state(false);
     // The charts answer after the rankings, so they are named by the period they were counted over.
@@ -917,6 +920,7 @@
         // Fetch the charts after the rankings and on their own, so a chart/weather failure doesn't
         // make the leaderboard table disappear.
         const compareSpecies = selectCompareSpecies(species);
+        const refillWritesBeforeCharts = refillWritesSettled;
         const [timelineResult, heatmapResult] = await Promise.allSettled([
             fetchDetectionsTimelineSpan(requestedSpan, {
                 includeWeather: true,
@@ -940,6 +944,7 @@
             logger.warn('Leaderboard charts answered for another day', { attempts: attempt + 1 });
         } else {
             commitCharts(timelineResult, heatmapResult);
+            if (refillWritesSettled !== refillWritesBeforeCharts && showRefills) void readRefillsAgain();
         }
 
         // A board whose charts could not be read for its day is not up to date.
@@ -1317,6 +1322,7 @@
 
     async function refillRecorded(result: FeederRefillRecorded): Promise<void> {
         recordingRefill = false;
+        refillWritesSettled += 1;
         refillBusy = true;
         const session = authStore.sessionGeneration;
         try {
@@ -1340,6 +1346,7 @@
     /** The connection failed after the request left, so the server may have stored the refill. */
     async function refillUnconfirmed(): Promise<void> {
         recordingRefill = false;
+        refillWritesSettled += 1;
         refillBusy = true;
         try {
             await readRefillsAgain();
@@ -1379,6 +1386,7 @@
                         ? $_('leaderboard.refill.delete_failed', { values: { when }, default: 'The refill at {when} was not deleted. Check that YA-WAMF can be reached, then delete it again.' })
                         : $_('leaderboard.refill.delete_unconfirmed', { values: { when }, default: 'YA-WAMF did not confirm the delete of the refill at {when}. The list shows what is saved.' });
             }
+            refillWritesSettled += 1;
             if (session !== authStore.sessionGeneration) return;
             await readRefillsAgain();
             refillStatus = message;
