@@ -202,3 +202,38 @@ test('names follow the language when the browser will not store the choice', asy
     await expect(rankings.getByText('Большая синица', { exact: true }).first()).toBeVisible();
     expect(await russianReads(page, reads, '/api/leaderboard/species')).toBe(1);
 });
+
+test('a reference picture that cannot be read is not asked for again in a loop', async ({ page }) => {
+    const reads = recordReads(page);
+    // Every species the camera alone reported, and nobody nearby: each is flagged for a check and
+    // stands on its reference picture, which the server cannot give.
+    await replayFeeder(page, 'light', {}, (json, url, request) => {
+        const answer = inLanguage(json, language(request));
+        if (url.pathname !== '/api/leaderboard/species' || !answer || typeof answer !== 'object') return answer;
+        const rows = (answer as { species?: Record<string, unknown>[] }).species ?? [];
+        return {
+            ...answer,
+            species: rows.map((row) => ({ ...row, reported_nearby: false, window_confirmed_count: 0, window_audio_confirmed_count: 0 }))
+        };
+    });
+    await page.route((url) => /^\/api\/species\/[^/]+\/info$/.test(url.pathname), (route) => route.fulfill({ status: 503, json: { detail: 'Unavailable' } }));
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto('/species');
+    await expect(page.locator('[data-leaderboard-rankings]').getByText('Great Tit', { exact: true }).first()).toBeVisible({ timeout: 15000 });
+    await page.waitForTimeout(2000);
+    await chooseRussian(page);
+    await page.waitForTimeout(2000);
+
+    const pictureReads = new Map<string, number>();
+    for (const read of reads) {
+        if (!/^\/api\/species\/[^/]+\/info$/.test(read.path)) continue;
+        const key = `${read.language} ${read.path}${read.query}`;
+        pictureReads.set(key, (pictureReads.get(key) ?? 0) + 1);
+    }
+    expect(pictureReads.size).toBeGreaterThan(0);
+    // English: once, when the rankings landed. Russian: when the language changed and again when the
+    // Russian rankings landed. A loop asks hundreds of times a second.
+    const asked = (prefix: string) => [...pictureReads].filter(([key]) => key.startsWith(prefix));
+    expect(asked('en ').filter(([, count]) => count > 1)).toEqual([]);
+    expect(asked('ru ').filter(([, count]) => count > 2)).toEqual([]);
+});

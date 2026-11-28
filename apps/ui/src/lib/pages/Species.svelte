@@ -443,7 +443,12 @@
     $effect(() => {
         // The reference image stands in for a flagged species with no crop of its own. Every other
         // row reads its reference when it comes near the viewport, not for the whole table at load.
-        for (const row of showcaseRows) if (row.flagged) void loadSpeciesInfo(row.key);
+        // Asked for when the rows change, not when a lookup settles: a failed one is not asked again
+        // in a loop.
+        const flagged = showcaseRows.filter((row) => row.flagged).map((row) => row.key);
+        untrack(() => {
+            for (const key of flagged) void loadSpeciesInfo(key);
+        });
     });
     // A ranking row's picture: this feeder's own newest crop of the species (its portrait, else its
     // newest visit on the wall), then the species' reference image, else nothing at all.
