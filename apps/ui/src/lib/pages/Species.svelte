@@ -70,6 +70,7 @@
     import { logger } from '../utils/logger';
     import { toLocalYMD } from '../utils/date-only';
     import { _, locale } from 'svelte-i18n';
+    import { apiLanguage } from '../i18n/api-language.svelte';
     import { refreshCoordinator } from '../stores/refresh_coordinator.svelte';
     import { pageRefreshAction } from '../stores/page_refresh_action.svelte';
     import { StaleTracker } from '../utils/stale_tracker';
@@ -244,7 +245,7 @@
     let activeSpeciesInfoRequests = 0;
     const speciesInfoWaiters: Array<() => void> = [];
     let destroyed = false;
-    const speciesInfoLocale = $derived((($locale || 'en') as string).split(/[-_]/)[0].toLowerCase());
+    const speciesInfoLocale = $derived(apiLanguage.current ?? 'en');
 
     function getSpeciesInfoCacheKey(speciesName: string, language: string): string {
         return `${language}:${speciesName}`;
@@ -672,8 +673,9 @@
         speciesInfoAbortController.abort();
     });
 
+    // Read again for another period or another language: the rankings carry the server's names.
     $effect(() => {
-        const _deps = [span];
+        const _deps = [span, apiLanguage.current];
         void loadLeaderboard();
     });
 

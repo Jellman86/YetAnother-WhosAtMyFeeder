@@ -89,6 +89,7 @@
     import ExplorerPlaceholders from '../components/ExplorerPlaceholders.svelte';
 
     import { birdNames } from '../naming';
+    import { rereadOnLanguageChange } from '../i18n/api-language.svelte';
     import { videoHeadingFor } from '../components/video-heading';
     import { createEventMetadataRefresh } from './event-metadata-refresh';
     import { EVENTS_PAGE_REQUEST_KEYS } from './events-request-keys';
@@ -881,6 +882,10 @@
             void refreshCurrentEventsPage(version);
         });
     });
+
+    // Results and filter options carry the server's names. The same filters, page and open record
+    // are read again in the new language; its counts stay in view, dimmed, until they land.
+    rereadOnLanguageChange(() => { void loadEvents(); });
 
     $effect(() => {
         if (loading) return;

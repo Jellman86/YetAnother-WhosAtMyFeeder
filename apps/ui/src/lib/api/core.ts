@@ -3,6 +3,7 @@ import { appApiPath, normalizeBackendPath } from '../app/url-base';
 export const API_BASE = appApiPath('/api');
 
 import { discardBody, readApiErrorMessage } from './error-message';
+import { requestLanguage } from '../i18n/api-language.svelte';
 import { logger } from '../utils/logger';
 
 // API Key Management
@@ -84,8 +85,7 @@ export function getAuthToken(): string | null {
  * guest and the owner, or two languages, never share one. Kept in memory only.
  */
 export function requestScope(): string {
-    const language = typeof localStorage !== 'undefined' ? localStorage.getItem('preferred-language') ?? '' : '';
-    return `${getAuthToken() ?? ''}|${apiKey ?? ''}|${language}`;
+    return `${getAuthToken() ?? ''}|${apiKey ?? ''}|${requestLanguage() ?? ''}`;
 }
 
 export function getHeaders(customHeaders: HeadersInit = {}): HeadersInit {
@@ -98,11 +98,11 @@ export function getHeaders(customHeaders: HeadersInit = {}): HeadersInit {
         headers['X-API-Key'] = apiKey;
     }
 
-    if (typeof localStorage !== 'undefined') {
-        const preferredLang = localStorage.getItem('preferred-language');
-        if (preferredLang) {
-            headers['Accept-Language'] = preferredLang;
-        }
+    // The language on screen, not the stored choice: storage can refuse it, and a stored language
+    // that failed to load is not the one the page is showing.
+    const language = requestLanguage();
+    if (language) {
+        headers['Accept-Language'] = language;
     }
 
     if (typeof Intl !== 'undefined') {

@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Page, Request } from '@playwright/test';
 import recording from './fixtures/accessibility-api.json' with { type: 'json' };
 
 /**
@@ -216,7 +216,7 @@ export async function replayFeeder(
     theme: Theme,
     overrides: Record<string, unknown> = {},
     /** Changes a recorded answer before it is replayed, for a state the recording does not hold. */
-    rewrite: (json: unknown, url: URL) => unknown = (json) => json
+    rewrite: (json: unknown, url: URL, request: Request) => unknown = (json) => json
 ): Promise<void> {
     const shiftMs = Date.now() - RECORDED_AT;
     await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: theme });
@@ -247,7 +247,7 @@ export async function replayFeeder(
         if (!recorded || recorded.json === undefined) {
             return route.fulfill({ status: 404, headers: { [NOT_RECORDED_HEADER]: '1' }, json: { detail: 'Not part of this fixture' } });
         }
-        return route.fulfill({ status: recorded.status, json: replayAt(rewrite(recorded.json, url), shiftMs) });
+        return route.fulfill({ status: recorded.status, json: replayAt(rewrite(recorded.json, url, route.request()), shiftMs) });
     });
 }
 

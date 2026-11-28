@@ -1,6 +1,7 @@
 import { _, init, locale, register } from 'svelte-i18n';
 
 import { lazyComponent } from '../app/lazy-component';
+import { activateApiLanguage } from './api-language.svelte';
 import { SUPPORTED_LOCALES, type LocaleDictionary, type SupportedLocale } from './locale-partition';
 
 type LocaleModule = { default: LocaleDictionary };
@@ -67,12 +68,14 @@ const initialLocale = determineLocale();
 // The page declares the language that is on screen, so a screen reader pronounces it with the right
 // voice and long words hyphenate by the right rules. index.html can only ever say "en".
 const DOCUMENT_LANGUAGE: Partial<Record<SupportedLocale, string>> = { zh: 'zh-Hans' };
-if (typeof document !== 'undefined') {
-    locale.subscribe((active) => {
-        const language = normalizeLocale(active);
-        if (language) document.documentElement.lang = DOCUMENT_LANGUAGE[language] ?? language;
-    });
-}
+// The store changes only once a language has loaded, so the server is asked in the language now on
+// screen, in the same step as the words change: no read can go out between the two.
+locale.subscribe((active) => {
+    const language = normalizeLocale(active);
+    if (!language) return;
+    activateApiLanguage(language);
+    if (typeof document !== 'undefined') document.documentElement.lang = DOCUMENT_LANGUAGE[language] ?? language;
+});
 
 async function initializeI18n(): Promise<void> {
     try {

@@ -1,0 +1,204 @@
+import { expect, test, type Page, type Request } from '@playwright/test';
+import { replayFeeder } from './accessibility-mock';
+import recording from './fixtures/accessibility-api.json' with { type: 'json' };
+
+/**
+ * Bird names come from the server in the language each read asks for (issue #1132). Choosing
+ * another language reads the names on screen again in it, without a reload, once per view.
+ */
+
+const RUSSIAN: Record<string, string> = {
+    'Great Tit': 'Большая синица',
+    Dunnock: 'Лесная завирушка'
+};
+
+function language(request: Request): string {
+    return request.headers()['accept-language'] ?? '';
+}
+
+/**
+ * The server's answer in the language asked for, translating what the API translates: common names,
+ * and the heard species BirdNET-Go reports, which have no other name field.
+ */
+function inLanguage(json: unknown, asked: string, translated: readonly string[] = ['common_name']): unknown {
+    if (asked !== 'ru') return json;
+    if (Array.isArray(json)) return json.map((item) => inLanguage(item, asked, translated));
+    if (json && typeof json === 'object') {
+        return Object.fromEntries(Object.entries(json).map(([key, value]) => [
+            key,
+            translated.includes(key) && typeof value === 'string' && RUSSIAN[value] ? RUSSIAN[value] : inLanguage(value, asked, translated)
+        ]));
+    }
+    return json;
+}
+
+interface Read { path: string; query: string; language: string }
+
+/** Every API read the page makes, with the language it asked in. */
+function recordReads(page: Page): Read[] {
+    const reads: Read[] = [];
+    page.on('request', (request) => {
+        const url = new URL(request.url());
+        if (request.method() === 'GET' && url.pathname.startsWith('/api/')) {
+            reads.push({ path: url.pathname, query: url.search, language: language(request) });
+        }
+    });
+    return reads;
+}
+
+async function replayInLanguage(page: Page): Promise<void> {
+    await replayFeeder(page, 'light', {}, (json, url, request) => inLanguage(
+        json,
+        language(request),
+        url.pathname.startsWith('/api/audio/') ? ['common_name', 'species'] : ['common_name']
+    ));
+    await page.setViewportSize({ width: 1440, height: 950 });
+}
+
+async function openFeeder(page: Page, path: string): Promise<void> {
+    await replayInLanguage(page);
+    await page.goto(path);
+}
+
+/** Chooses Russian in the sidebar, marking the document first so a reload would be caught. */
+async function chooseRussian(page: Page): Promise<void> {
+    await page.evaluate(() => { (window as { stillThisPage?: boolean }).stillThisPage = true; });
+    await page.getByRole('button', { name: 'English', exact: true }).first().click();
+    await page.getByRole('menuitemradio', { name: 'Русский' }).click();
+    await expect(page.locator('html')).toHaveAttribute('lang', 'ru');
+}
+
+async function expectSamePage(page: Page): Promise<void> {
+    expect(await page.evaluate(() => (window as { stillThisPage?: boolean }).stillThisPage)).toBe(true);
+}
+
+/** Reads in Russian of one path, once the page has had time to ask for any more. */
+async function russianReads(page: Page, reads: Read[], path: string): Promise<number> {
+    await page.waitForTimeout(1500);
+    return reads.filter((read) => read.path === path && read.language === 'ru').length;
+}
+
+/**
+ * The change costs one read of each answer on screen: nothing is asked twice. The live stream and
+ * the incident workspace keep their own schedules and are left out.
+ */
+function expectNothingReadTwice(reads: Read[]): void {
+    const counts = new Map<string, number>();
+    for (const read of reads) {
+        if (read.language !== 'ru' || read.path === '/api/sse' || read.path.startsWith('/api/diagnostics/')) continue;
+        const key = `${read.path}${read.query}`;
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    expect([...counts].filter(([, count]) => count > 1)).toEqual([]);
+}
+
+test('the open Leaderboard names its birds in the language just chosen', async ({ page }) => {
+    const reads = recordReads(page);
+    await openFeeder(page, '/species');
+    const rankings = page.locator('[data-leaderboard-rankings]');
+    await expect(rankings.getByText('Great Tit', { exact: true }).first()).toBeVisible({ timeout: 15000 });
+
+    await chooseRussian(page);
+
+    await expect(page.getByRole('heading', { name: 'Рейтинг', exact: true })).toBeVisible();
+    await expect(rankings.getByText('Большая синица', { exact: true }).first()).toBeVisible();
+    await expect(rankings.getByText('Great Tit', { exact: true })).toHaveCount(0);
+    await expectSamePage(page);
+    // One read of the rankings for the change, not one per name or per effect.
+    expect(await russianReads(page, reads, '/api/leaderboard/species')).toBe(1);
+    expectNothingReadTwice(reads);
+});
+
+test('the Dashboard reads its shared history again in the language just chosen', async ({ page }) => {
+    const reads = recordReads(page);
+    await openFeeder(page, '/');
+    await expect(page.getByText('Great Tit', { exact: true }).first()).toBeVisible({ timeout: 15000 });
+
+    await chooseRussian(page);
+
+    await expect(page.getByText('Большая синица', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('Great Tit', { exact: true })).toHaveCount(0);
+    await expectSamePage(page);
+    expect(await russianReads(page, reads, '/api/events')).toBe(1);
+    expect(await russianReads(page, reads, '/api/stats/daily-summary')).toBe(1);
+    expectNothingReadTwice(reads);
+});
+
+test('the Explorer reads its results and species filter again, keeping its filters', async ({ page }) => {
+    const reads = recordReads(page);
+    await openFeeder(page, '/events?camera=birdtable');
+    await expect(page.getByText('Great Tit', { exact: true }).first()).toBeVisible({ timeout: 15000 });
+
+    await chooseRussian(page);
+
+    await expect(page.getByText('Большая синица', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('Great Tit', { exact: true })).toHaveCount(0);
+    await expect(page).toHaveURL(/[?&]camera=birdtable/);
+    await expectSamePage(page);
+    expect(await russianReads(page, reads, '/api/events/filters')).toBe(1);
+    expectNothingReadTwice(reads);
+});
+
+test('Audio history names its calls in the language just chosen', async ({ page }) => {
+    const reads = recordReads(page);
+    await openFeeder(page, '/audio');
+    await expect(page.getByText('Dunnock', { exact: true }).first()).toBeVisible({ timeout: 15000 });
+
+    await chooseRussian(page);
+
+    await expect(page.getByText('Лесная завирушка', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('Dunnock', { exact: true })).toHaveCount(0);
+    await expectSamePage(page);
+    expect(await russianReads(page, reads, '/api/audio/summary')).toBe(1);
+    expectNothingReadTwice(reads);
+});
+
+test('an English answer that arrives after the change never replaces the Russian names', async ({ page }) => {
+    const fixture = recording.responses['/api/leaderboard/species?span=month'].json;
+    let releaseEnglish: () => void = () => {};
+    const englishHeld = new Promise<void>((resolve) => { releaseEnglish = resolve; });
+    let firstRead = true;
+    await replayInLanguage(page);
+    await page.route((url) => url.pathname === '/api/leaderboard/species', async (route) => {
+        const asked = language(route.request());
+        if (firstRead) {
+            firstRead = false;
+            await englishHeld;
+        }
+        await route.fulfill({ json: inLanguage(fixture, asked) }).catch(() => {});
+    });
+    await page.goto('/species');
+    await expect(page.getByRole('button', { name: 'English', exact: true }).first()).toBeVisible({ timeout: 15000 });
+
+    await chooseRussian(page);
+    const rankings = page.locator('[data-leaderboard-rankings]');
+    await expect(rankings.getByText('Большая синица', { exact: true }).first()).toBeVisible({ timeout: 15000 });
+    releaseEnglish();
+
+    await page.waitForTimeout(1000);
+    await expect(rankings.getByText('Большая синица', { exact: true }).first()).toBeVisible();
+    await expect(rankings.getByText('Great Tit', { exact: true })).toHaveCount(0);
+});
+
+test('names follow the language when the browser will not store the choice', async ({ page }) => {
+    await page.addInitScript(() => {
+        const setItem = Storage.prototype.setItem;
+        const getItem = Storage.prototype.getItem;
+        Storage.prototype.setItem = function (key: string, value: string) {
+            if (key === 'preferred-language') throw new DOMException('Storage is full', 'QuotaExceededError');
+            return setItem.call(this, key, value);
+        };
+        Storage.prototype.getItem = function (key: string) {
+            return key === 'preferred-language' ? null : getItem.call(this, key);
+        };
+    });
+    const reads = recordReads(page);
+    await openFeeder(page, '/species');
+    const rankings = page.locator('[data-leaderboard-rankings]');
+    await expect(rankings.getByText('Great Tit', { exact: true }).first()).toBeVisible({ timeout: 15000 });
+
+    await chooseRussian(page);
+
+    await expect(rankings.getByText('Большая синица', { exact: true }).first()).toBeVisible();
+    expect(await russianReads(page, reads, '/api/leaderboard/species')).toBe(1);
+});
