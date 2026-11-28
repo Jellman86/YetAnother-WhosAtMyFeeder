@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import build_species_catalog_seed as seed_builder  # noqa: E402
 
 from app.services.species_catalog_resolver import SpeciesCatalogResolver  # noqa: E402
+from app.services.species_names import SpeciesNameLookup  # noqa: E402
 
 REFERENCE_SCHEMA = """
 CREATE TABLE reference_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -176,6 +177,26 @@ def test_agreement_yields_the_canonical_identity(resolver):
     assert result.species_id is not None
     assert result.model_artifact_id is not None
     assert result.model_output_index == 0
+
+
+def test_reading_names_use_the_bound_catalogue_output_for_common_labels(catalog, resolver):
+    from app.services.bird_summary_names import resolve_reading_names
+
+    with sqlite3.connect(catalog) as db:
+        db.execute("UPDATE model_output_taxa SET source_label = 'Blue Tit' WHERE output_index = 0")
+        db.execute(
+            "INSERT INTO species_names (species_id, language_tag, name, provider, source_release) "
+            "SELECT species_id, 'de', 'Blaumeise', provider, source_release "
+            "FROM species_concepts WHERE scientific_name = 'Cyanistes caeruleus'"
+        )
+
+    named = resolve_reading_names(
+        [("Blue Tit", 0), ("Blue Tit", 2)], "de", resolver=resolver, lookup=SpeciesNameLookup(catalog)
+    )
+
+    assert named[("Blue Tit", 0)].display == "Blaumeise"
+    assert named[("Blue Tit", 0)].scientific == "Cyanistes caeruleus"
+    assert ("Blue Tit", 2) not in named
 
 
 def test_a_recorded_synonym_counts_as_agreement(resolver):

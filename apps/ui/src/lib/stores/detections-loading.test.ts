@@ -1,3 +1,4 @@
+import type { Detection } from '../api';
 import { buildReviewQueue } from '../utils/review-queue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -75,6 +76,30 @@ it('keeps a successfully saved species choice when its follow-up history request
     await vi.waitFor(() => expect(store.isLoading).toBe(false));
     expect(store.historyStatus).toBe('ready');
     expect(store.detections[0].manual_tagged).toBe(true);
+});
+
+it('keeps detail-only comparisons out of shared list patches when a record is edited', async () => {
+    const { DetectionsStore } = await import('./detections.svelte');
+    const store = new DetectionsStore();
+    const row = { frigate_event: 'edited-record', display_name: 'Dunnock' } as Detection;
+    const reading = { label: 'Prunella modularis', scientific_name: 'Prunella modularis', common_name: 'Dunnock', score: 0.9 };
+    store.detections = [row];
+    store.updateDetection({
+        ...row,
+        is_favorite: true,
+        reading_agreement: 'disagree',
+        snapshot_reading: reading,
+        video_reading: { ...reading, label: 'Erithacus rubecula' }
+    });
+
+    const updated = store.detections[0];
+    const patch = store.getDetectionPatch(row.frigate_event);
+    expect(updated.is_favorite).toBe(true);
+    expect(patch?.is_favorite).toBe(true);
+    for (const field of ['reading_agreement', 'snapshot_reading', 'video_reading']) {
+        expect(updated).not.toHaveProperty(field);
+        expect(patch).not.toHaveProperty(field);
+    }
 });
 
 describe('DetectionsStore loading', () => {
