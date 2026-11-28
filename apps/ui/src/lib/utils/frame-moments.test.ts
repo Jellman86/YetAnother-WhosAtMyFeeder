@@ -163,6 +163,28 @@ describe('currentMoment', () => {
         expect(currentMoment(moments, null, 'manual_upload')?.asRecorded).toBe(true);
     });
 
+    it('finds an earlier photograph that kept the camera snapshot source by its candidate (#1131)', () => {
+        const withEarlier = groupCandidatesIntoMoments(
+            [
+                candidate({
+                    candidate_id: 'evt__retained_snapshot__earlier',
+                    source_mode: 'retained_photo',
+                    clip_variant: 'retained_snapshot',
+                    frame_index: 0,
+                    snapshot_source: 'frigate_snapshot',
+                    selected: true
+                }),
+                candidate({ candidate_id: 'whole-1', frame_index: 1, source_mode: 'full_frame' })
+            ],
+            { asRecordedAvailable: true }
+        );
+
+        const current = currentMoment(withEarlier, 'evt__retained_snapshot__earlier', 'frigate_snapshot');
+        expect(current?.choice).toBe('previous');
+        expect(current?.asRecorded).toBe(false);
+        expect(currentMoment(withEarlier, null, 'frigate_snapshot')?.asRecorded).toBe(true);
+    });
+
     it('is null when the photograph is none of the moments', () => {
         expect(currentMoment(moments, 'missing', 'model_crop')).toBeNull();
         expect(currentMoment(moments, null, null)).toBeNull();

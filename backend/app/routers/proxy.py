@@ -26,6 +26,7 @@ from app.services.frigate_client import frigate_client
 from app.services.high_quality_snapshot_service import high_quality_snapshot_service
 from app.services.photo_choice_actions import photo_choice_lock
 from app.services.photo_choice_membership import PhotoChoiceNotFound, PhotoChoiceRequestError, resolve_photo_choice
+from app.services.saved_photo_identity import SavedPhoto, resolve_saved_photo
 from app.services.i18n_service import i18n_service
 from app.utils.language import get_user_language
 from app.utils.api_datetime import utc_naive_datetime
@@ -360,36 +361,12 @@ async def _build_snapshot_status(event_id: str, *, check_original_frigate_snapsh
     )
 
 
-_AS_RECORDED_SOURCES = frozenset(
-    {
-        "frigate_snapshot",
-        "frigate_snapshot_cropped",
-        "frigate_snapshot_uncropped",
-        "frigate_snapshot_unverified",
-        "manual_upload",
-    }
-)
+async def _saved_photo(event_id: str, current_source: str | None, candidates: list[dict]) -> SavedPhoto:
+    """The photo choice in use: what the strip marks and what removal refuses."""
+    from app.services.media_cache import media_cache
 
-
-def _current_candidate_id(current_source: str | None, candidates: list[dict]) -> str | None:
-    """The candidate the saved photograph came from, inferred from its source when no row is marked."""
-    if not current_source or not current_source.startswith(("hq_candidate_", "video_evidence_")):
-        return None
-    selected_candidate = next((item for item in candidates if bool(item.get("selected"))), None)
-    if selected_candidate and str(selected_candidate.get("snapshot_source") or "") == current_source:
-        return str(selected_candidate.get("candidate_id") or "")
-    for candidate in candidates:
-        if str(candidate.get("snapshot_source") or "") == current_source:
-            return str(candidate.get("candidate_id") or "")
-    return None
-
-
-def _is_as_recorded_current(current_source: str | None, candidates: list[dict]) -> bool:
-    if current_source in _AS_RECORDED_SOURCES:
-        return True
-    if current_source is None:
-        return not any(bool(candidate.get("selected")) for candidate in candidates)
-    return False
+    sidecar = await media_cache.get_snapshot_metadata(event_id) if current_source is not None else None
+    return resolve_saved_photo(current_source, sidecar, candidates)
 
 
 async def _list_snapshot_candidates(event_id: str) -> list[dict]:
@@ -442,8 +419,9 @@ async def _build_snapshot_candidates_response(request: Request, event_id: str) -
         )
         as_recorded_dismissed = await DetectionRepository(db).is_as_recorded_dismissed(event_id)
     current_source = status.source
-    as_recorded_dismissed = as_recorded_dismissed and not _is_as_recorded_current(current_source, candidates)
-    current_candidate_id = _current_candidate_id(current_source, candidates)
+    saved_photo = await _saved_photo(event_id, current_source, candidates)
+    as_recorded_dismissed = as_recorded_dismissed and not saved_photo.as_recorded
+    current_candidate_id = saved_photo.candidate_id
     has_model_crop = any(str(c.get("source_mode") or "") == "model_crop" for c in candidates)
     model_crop_miss_reason: str | None = None
     if not has_model_crop:
@@ -1994,6 +1972,7 @@ async def _dismiss_snapshot_candidate(
                     image_bytes = await media_cache.get_snapshot(image_ref)
                     if image_bytes:
                         verified_digests[member_id] = hashlib.sha256(image_bytes).hexdigest()
+    saved_photo = await _saved_photo(event_id, status.source, candidates)
     async with get_db() as db:
         repository = DetectionRepository(db)
         try:
@@ -2001,12 +1980,13 @@ async def _dismiss_snapshot_candidate(
                 changed = await repository.dismiss_as_recorded_snapshot(
                     event_id,
                     body.dismissed,
-                    is_current=_is_as_recorded_current(status.source, candidates),
+                    is_current=saved_photo.as_recorded,
                     expected_content_identity=expected.get(candidate_id) if expected is not None else None,
                 )
             else:
-                current_candidate_id = _current_candidate_id(status.source, candidates)
-                if body.dismissed and any(member["candidate_id"] == current_candidate_id for member in members):
+                if body.dismissed and any(
+                    member["candidate_id"] in saved_photo.protected_candidate_ids for member in members
+                ):
                     raise ValueError(CHOOSE_ANOTHER_PHOTOGRAPH_FIRST)
                 changed = await repository.set_snapshot_candidate_dismissals(
                     event_id,

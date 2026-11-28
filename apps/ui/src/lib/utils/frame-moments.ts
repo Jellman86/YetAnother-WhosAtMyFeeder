@@ -270,24 +270,31 @@ const AS_RECORDED_SOURCES = new Set([
     'manual_upload'
 ]);
 
-/** Which moment the record currently uses as its photograph, or null when none matches. */
+/**
+ * Which moment the record currently uses as its photograph, or null when none matches.
+ *
+ * The candidate the server names comes first. An earlier photograph keeps the source of the photo
+ * it was, often the camera's own snapshot, so the source alone would mark the wrong thumbnail (#1131).
+ */
 export function currentMoment(
     moments: FrameMoment[],
     currentCandidateId: string | null,
     currentSource: string | null
 ): FrameMoment | null {
+    if (currentCandidateId) {
+        const named =
+            moments.find((moment) => preferredCandidate(moment)?.candidate_id === currentCandidateId) ??
+            moments.find((moment) => moment.members.some((candidate) => candidate.candidate_id === currentCandidateId)) ??
+            moments.find(
+                (moment) =>
+                    moment.crop?.candidate_id === currentCandidateId || moment.whole?.candidate_id === currentCandidateId
+            );
+        if (named) return named;
+    }
     if (currentSource && AS_RECORDED_SOURCES.has(currentSource)) {
         return moments.find((moment) => moment.asRecorded) ?? null;
     }
-    if (!currentCandidateId) return null;
-    return (
-        moments.find((moment) => preferredCandidate(moment)?.candidate_id === currentCandidateId) ??
-        moments.find((moment) => moment.members.some((candidate) => candidate.candidate_id === currentCandidateId)) ??
-        moments.find(
-            (moment) =>
-                moment.crop?.candidate_id === currentCandidateId || moment.whole?.candidate_id === currentCandidateId
-        ) ?? null
-    );
+    return null;
 }
 
 /** "0:07" for a clip offset. Offsets under a second read as 0:00. */
