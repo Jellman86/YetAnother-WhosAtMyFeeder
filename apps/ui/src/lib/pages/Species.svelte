@@ -2425,7 +2425,7 @@
                                         {@const when = formatDateTime(refill.refilled_at)}
                                         <li class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2" data-leaderboard-refill-row>
                                             <div class="min-w-0 flex-1 basis-48">
-                                                <p class="text-sm text-ink">{when}{#if refill.camera_name}<span class="text-muted"> · {refill.camera_name}</span>{/if}</p>
+                                                <p class="text-sm text-ink">{when}{#if refill.camera_name}<span class="text-muted">{` · ${refill.camera_name}`}</span>{/if}</p>
                                                 {#if refill.note}<p class="text-xs text-muted wrap-break-word">{refill.note}</p>{/if}
                                             </div>
                                             <button

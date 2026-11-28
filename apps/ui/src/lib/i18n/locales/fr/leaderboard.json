@@ -260,7 +260,7 @@
     "recorded_outside": "Remplissage noté pour {when}. Il est en dehors de cette période, ce graphique ne le marque donc pas.",
     "within_cooldown": "Un remplissage de cette mangeoire était déjà noté pour {when}, à moins de 15 minutes de celui-ci, rien de nouveau n’a donc été ajouté.",
     "same_event": "Ce remplissage était déjà noté pour {when}, rien de nouveau n’a donc été ajouté.",
-    "delete_title": "Supprimer ce remplissage ?",
+    "delete_title": "Supprimer ce remplissage ?",
     "delete_message": "Le remplissage du {when} est supprimé définitivement et quitte le graphique. Notez-le à nouveau si vous en avez besoin.",
     "delete_confirm": "Supprimer le remplissage",
     "deleted": "Le remplissage du {when} a été supprimé.",
@@ -268,7 +268,7 @@
     "delete_failed": "Le remplissage du {when} n’a pas été supprimé. Vérifiez que YA-WAMF est joignable, puis supprimez-le à nouveau.",
     "caption": "{count, plural, one {# remplissage marqué} other {# remplissages marqués}}",
     "table_column": "Remplissages",
-    "key": "Remplissage : une ligne pointillée surmontée d’un triangle. Le tableau liste chaque remplissage avec son heure exacte.",
+    "key": "Remplissage : une ligne pointillée surmontée d’un triangle. Le tableau liste chaque remplissage avec son heure exacte.",
     "in_window": "{count, plural, one {# remplissage sur cette période} other {# remplissages sur cette période}}",
     "delete_label": "Supprimer le remplissage du {when}",
     "delete": "Supprimer"

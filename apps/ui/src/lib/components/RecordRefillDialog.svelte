@@ -176,8 +176,13 @@
                     <div class="rounded-lg border border-status-fail-line bg-status-fail-soft p-3 text-sm text-status-fail" role="alert" data-record-refill-problem>
                         <p>{problem}</p>
                         {#if serverDetail}
-                            <details class="mt-2">
-                                <summary class="min-h-11 cursor-pointer text-xs font-semibold focus-ring">{$_('leaderboard.refill.server_detail', { default: 'What YA-WAMF said' })}</summary>
+                            <details class="group/detail mt-2">
+                                <summary class="inline-flex min-h-11 cursor-pointer list-none items-center gap-1.5 rounded-lg text-xs font-semibold focus-ring">
+                                    <svg class="h-3.5 w-3.5 transition-transform group-open/detail:rotate-90 motion-reduce:transition-none" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                        <path d="M6 4l4 4-4 4" />
+                                    </svg>
+                                    {$_('leaderboard.refill.server_detail', { default: 'What YA-WAMF said' })}
+                                </summary>
                                 <p class="mt-1 text-xs">{serverDetail}</p>
                             </details>
                         {/if}
