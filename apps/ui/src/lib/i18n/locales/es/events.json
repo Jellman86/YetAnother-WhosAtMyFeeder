@@ -109,6 +109,7 @@
     "placeholder": "Especie, cámara o ID",
     "clear": "Borrar búsqueda",
     "searching": "Buscando…",
+    "cleared": "Estos resultados se borraron porque cambió el historial compartido. Pulsa Intro para buscar de nuevo.",
     "yesterday": "Ayer",
     "group_records": "Registro",
     "group_species": "Especies y grupos",

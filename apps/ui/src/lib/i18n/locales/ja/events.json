@@ -109,6 +109,7 @@
     "placeholder": "種、カメラ、ID",
     "clear": "検索をクリア",
     "searching": "検索中…",
+    "cleared": "共有されている履歴が変わったため、この結果は消去されました。もう一度検索するには Enter キーを押してください。",
     "yesterday": "昨日",
     "group_records": "記録",
     "group_species": "種とグループ",

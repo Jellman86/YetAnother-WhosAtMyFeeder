@@ -421,19 +421,28 @@
         }
     }
 
+    /** The record link's own read: a newer one replaces it, and a visitor's narrowing cancels it. */
+    let deepLinkRead: AbortController | null = null;
+
     async function loadDeepLinkedEvent(eventId: string) {
+        deepLinkRead?.abort();
+        const read = new AbortController();
+        deepLinkRead = read;
+        const narrowedSince = guestNarrowingWatch();
         try {
             const [target] = await fetchEvents({
                 eventId,
                 limit: 1,
                 fields: 'detail',
-                requestKey: EVENTS_PAGE_REQUEST_KEYS.deepLink
+                requestKey: EVENTS_PAGE_REQUEST_KEYS.deepLink,
+                signal: read.signal
             });
-            if (!target || pendingEventId !== eventId) return;
+            if (read.signal.aborted || narrowedSince() || !target || pendingEventId !== eventId) return;
             showRecord(target);
             pendingEventId = null;
             clearEventVideoDeepLinkParams();
         } catch (e) {
+            if (read.signal.aborted || narrowedSince()) return;
             if (!(e instanceof Error && e.name === 'AbortError')) {
                 console.error('Failed to resolve event deep link', e);
             }
@@ -861,25 +870,85 @@
         });
     });
 
+    /**
+     * What a visitor may see has changed: no bird result or count asked for before now is shown,
+     * whenever it arrives, and the page waits in its loading state for the read that replaces it.
+     */
+    function discardGuestRows(): void {
+        eventsLoad.supersede();
+        events = [];
+        pageVisits = [];
+        totalCount = 0;
+        loading = true;
+        measured = false;
+        error = null;
+        facetGeneration += 1;
+        eventMetadataRefresh.invalidate();
+        clearEventMetadata();
+        // The counts were withdrawn with the options: the rail says it is counting, not that none were found.
+        if (facetRead) facetRead = { ...facetRead, status: 'pending' };
+    }
+
+    /**
+     * Whether records have left a visitor's history since this was called. Read untracked, so an
+     * effect that starts a read never starts another because of a narrowing.
+     */
+    function guestNarrowingWatch(): () => boolean {
+        const narrowing = untrack(() => detectionsStore.publicNarrowingEpoch);
+        return () => authStore.isGuest && narrowing !== detectionsStore.publicNarrowingEpoch;
+    }
+
+    /**
+     * A record or Garden link still being read may name a record just hidden. It is cancelled and
+     * dropped for good: nothing opens, nothing is reported, and it is not read again.
+     */
+    function dropPendingLinks(): void {
+        deepLinkRead?.abort();
+        deepLinkRead = null;
+        if (pendingEventId) {
+            pendingEventId = null;
+            clearEventVideoDeepLinkParams();
+        }
+        if (pendingGardenCaptureId) {
+            // The link effect's cleanup cancels the read in flight.
+            pendingGardenCaptureId = null;
+            clearGardenCaptureLinkParam();
+        }
+    }
+
+    /** Records left a visitor's history: the Garden captures and pending reads may hold them too. */
+    function discardGuestNarrowedAnswers(): void {
+        discardGuestRows();
+        gardenLoadGeneration += 1;
+        gardenItems = null;
+        serverGardenVisits = [];
+        gardenCamerasSeen = [];
+        lateGarden = null;
+        // A searched record still being read for opening may be the one just hidden.
+        cancelSearchedRecordRead();
+        dropPendingLinks();
+    }
+
     let handledPublicHistoryVersion = detectionsStore.publicHistoryVersion;
     $effect(() => {
         const version = detectionsStore.publicHistoryVersion;
         if (version <= handledPublicHistoryVersion || !authStore.isGuest) return;
         handledPublicHistoryVersion = version;
         if (version > 0 && authStore.isGuest) untrack(() => {
-            eventsLoad.supersede();
-            events = [];
-            pageVisits = [];
-            totalCount = 0;
-            loading = true;
-            measured = false;
-            error = null;
-            // What visitors may see has changed: no answer read before now is shown, whenever it arrives.
-            facetGeneration += 1;
-            eventMetadataRefresh.invalidate();
-            clearEventMetadata();
+            discardGuestRows();
             void refreshCurrentEventsPage(version);
         });
+    });
+
+    // Records left the visitor's history: drop what is held at once. Reading again waits for the
+    // scheduled history refresh, which advances the version above, so a narrowing asks for nothing
+    // more than that refresh, and a new capture, which does not narrow, discards nothing here.
+    let handledNarrowingEpoch = detectionsStore.publicNarrowingEpoch;
+    $effect(() => {
+        const epoch = detectionsStore.publicNarrowingEpoch;
+        if (epoch === handledNarrowingEpoch) return;
+        handledNarrowingEpoch = epoch;
+        if (authStore.isGuest) untrack(discardGuestNarrowedAnswers);
     });
 
     $effect(() => {
@@ -1090,14 +1159,15 @@
     }
 
     async function openLinkedGardenCapture(id: string, signal: AbortSignal): Promise<void> {
+        const narrowedSince = guestNarrowingWatch();
         try {
             const capture = await fetchGardenCapture(id, signal);
-            if (signal.aborted || pendingGardenCaptureId !== id) return;
+            if (signal.aborted || narrowedSince() || pendingGardenCaptureId !== id) return;
             pendingGardenCaptureId = null;
             clearGardenCaptureLinkParam();
             openGardenCapture(capture);
         } catch (failure) {
-            if (signal.aborted || pendingGardenCaptureId !== id) return;
+            if (signal.aborted || narrowedSince() || pendingGardenCaptureId !== id) return;
             pendingGardenCaptureId = null;
             clearGardenCaptureLinkParam();
             console.error('Failed to resolve Garden capture link', failure);
@@ -1953,6 +2023,7 @@
         counts={facetCounts}
         countsVisits={facetCountsVisits}
         shortcutEnabled={!selectedEvent && !video && !selectedGarden && !showBulkTagModal}
+        historyNarrowings={authStore.isGuest ? detectionsStore.publicNarrowingEpoch : 0}
         onchoose={handleSearchChoice}
     />
 {/snippet}
