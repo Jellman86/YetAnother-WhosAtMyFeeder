@@ -109,6 +109,7 @@
     "placeholder": "Espèce, caméra ou ID",
     "clear": "Effacer la recherche",
     "searching": "Recherche en cours…",
+    "cleared": "Ces résultats ont été effacés, car l’historique partagé a changé. Appuyez sur Entrée pour relancer la recherche.",
     "yesterday": "Hier",
     "group_records": "Enregistrement",
     "group_species": "Espèces et groupes",

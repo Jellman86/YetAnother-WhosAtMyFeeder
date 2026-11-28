@@ -16,7 +16,6 @@
         type SearchGroupKey,
         type SearchOption
     } from '../utils/explorer-search';
-    import { createSearchAfterNarrowing } from '../utils/search-after-narrowing';
 
     /**
      * One search box for the Explorer, as a WAI-ARIA combobox: focus stays in the input while the
@@ -35,8 +34,6 @@
         shortcutEnabled: boolean;
         /** For a visitor, how many times records have left their history; 0 with owner access. */
         historyNarrowings?: number;
-        /** For a visitor, how many times their history has been read again; 0 with owner access. */
-        historyVersion?: number;
         onchoose: (option: SearchOption) => void;
     }
 
@@ -48,7 +45,6 @@
         countsVisits = false,
         shortcutEnabled,
         historyNarrowings = 0,
-        historyVersion = 0,
         onchoose
     }: Props = $props();
 
@@ -65,6 +61,8 @@
     let answered = $state('');
     let loading = $state(false);
     let failed = $state(false);
+    /** Records left the visitor's history and the answer was dropped; the guest searches again when ready. */
+    let cleared = $state(false);
     let timer: ReturnType<typeof setTimeout> | null = null;
     let controller: AbortController | null = null;
 
@@ -93,6 +91,9 @@
     const status = $derived.by((): string => {
         const typed = text.trim();
         if (!open || !typed) return '';
+        if (cleared && query.askServer) {
+            return $_('events.search.cleared', { default: 'These results were cleared because the shared history changed. Press Enter to search again.' });
+        }
         if (!settled) return $_('events.search.searching', { default: 'Searching…' });
         if (failed && options.length === 0) {
             return $_('events.search.failed', { default: 'Species and records could not be searched just now. Try again in a moment.' });
@@ -139,37 +140,38 @@
         }
     }
 
-    /** Asks for the text in the box after the debounce, when it needs the server; true if it will. */
-    function scheduleAsk(): boolean {
+    function handleInput(): void {
         cancelPending();
+        open = true;
+        activeIndex = 0;
+        failed = false;
+        cleared = false;
         const value = text.trim();
-        if (!classifyExplorerQuery(value, new Date(), dateWords).askServer) return false;
+        const kinds = classifyExplorerQuery(value, new Date(), dateWords);
+        if (!kinds.askServer) {
+            loading = false;
+            return;
+        }
         loading = true;
         timer = setTimeout(() => {
             timer = null;
             void ask(value.slice(0, SEARCH_MAX_LENGTH));
         }, DEBOUNCE_MS);
-        return true;
     }
 
-    function handleInput(): void {
+    /** Enter after a narrowing asks for the text in the box again, at once: the guest chose to. */
+    function searchAgain(): void {
+        cancelPending();
+        cleared = false;
+        failed = false;
         open = true;
         activeIndex = 0;
-        failed = false;
-        afterNarrowing.typed();
-        if (!scheduleAsk()) loading = false;
+        void ask(text.trim().slice(0, SEARCH_MAX_LENGTH));
     }
-
-    function handleFocus(): void {
-        if (!text.trim()) return;
-        open = true;
-        if (afterNarrowing.reopened()) scheduleAsk();
-    }
-
-    const afterNarrowing = createSearchAfterNarrowing();
 
     // Records left a visitor's history: an answer held or still on its way may name one, so it is
-    // dropped now. The text, focus and open panel stay, and the panel says it is searching.
+    // dropped now and nothing is asked by itself, so the visitor's request budget is not spent. The
+    // text, focus and open panel stay; the next key typed, or Enter, searches as usual.
     let handledNarrowings = untrack(() => historyNarrowings);
     $effect(() => {
         const narrowings = historyNarrowings;
@@ -181,23 +183,13 @@
             answered = '';
             failed = false;
             loading = false;
-            afterNarrowing.narrowed();
-        });
-    });
-
-    // The scheduled history refresh after a narrowing: an open box asks once; a closed one waits to be opened.
-    let handledHistoryVersion = untrack(() => historyVersion);
-    $effect(() => {
-        const version = historyVersion;
-        if (version === handledHistoryVersion) return;
-        handledHistoryVersion = version;
-        untrack(() => {
-            if (afterNarrowing.historyRefreshed(open && text.trim() !== '')) scheduleAsk();
+            cleared = true;
         });
     });
 
     function clear(): void {
         cancelPending();
+        cleared = false;
         text = '';
         open = false;
         loading = false;
@@ -228,7 +220,10 @@
             event.preventDefault();
             move(-1);
         } else if (event.key === 'Enter') {
-            if (activeOption) {
+            if (cleared && query.askServer) {
+                event.preventDefault();
+                searchAgain();
+            } else if (activeOption) {
                 event.preventDefault();
                 choose(activeOption);
             }
@@ -330,7 +325,7 @@
             aria-keyshortcuts="/"
             oninput={handleInput}
             onkeydown={handleKeydown}
-            onfocus={handleFocus}
+            onfocus={() => { if (text.trim()) open = true; }}
             onblur={() => (open = false)}
         />
         {#if text}

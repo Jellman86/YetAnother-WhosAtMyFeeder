@@ -109,6 +109,7 @@
     "placeholder": "Art, Kamera oder ID",
     "clear": "Suche löschen",
     "searching": "Suche läuft …",
+    "cleared": "Diese Ergebnisse wurden entfernt, weil sich der geteilte Verlauf geändert hat. Drücken Sie die Eingabetaste, um erneut zu suchen.",
     "yesterday": "Gestern",
     "group_records": "Aufnahme",
     "group_species": "Arten und Gruppen",

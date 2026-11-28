@@ -177,12 +177,16 @@ sharing the instance.
 Guest history limits apply before paging and counts, including statistics, leaderboards and audio.
 Media requests recheck visibility and sharing switches. Hidden or unavailable evidence is not made
 public through a cached annotation or upstream fetch. When you hide or delete a record, an open
-guest Explorer drops its results, filter counts and record search answers at once, then shows them
-loading until the next scheduled history refresh reads them again: about 8 seconds at the default
-limit of 30 requests a minute, and up to 4 minutes at 1 a minute. A new capture never clears
-anything. Other guest pages, such as the Dashboard, catch up at that refresh. A failed refresh clears
-stale guest rows; very low request limits or several visitors sharing an address may require a later
-manual refresh.
+guest Explorer drops its results, Garden captures and filter counts at once, and shows them loading
+until the next scheduled history refresh reads them again. That takes about 8 seconds at the default
+limit of 30 requests a minute, and up to about 4 minutes when idle at 1 a minute; a refresh already
+running or a retry can make it longer. A record link still being read then does not open, and is
+read again at that refresh. The record search drops its answer and keeps the guest's text: the
+guest presses Enter or types to search again, so a narrowing spends none of their request limit on
+it. A new capture discards nothing when it arrives; as before, the Explorer reads its page again at
+the next scheduled refresh. Other guest pages, such as the Dashboard, catch up at that refresh. A
+failed refresh clears stale guest rows; very low request limits or several visitors sharing an
+address may require a later manual refresh.
 Signing out clears owner detail caches. Already downloaded data cannot be recalled from a browser.
 
 - **Token Storage:** Authentication uses JWT (JSON Web Tokens) stored in your browser's Local Storage.

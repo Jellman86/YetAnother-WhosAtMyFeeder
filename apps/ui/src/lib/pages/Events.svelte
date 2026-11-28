@@ -398,7 +398,7 @@
                     pendingEventId = null;
                     clearEventVideoDeepLinkParams();
                 } else {
-                    await loadDeepLinkedEvent(pendingEventId);
+                    await loadDeepLinkedEvent(pendingEventId, load);
                 }
             }
         } catch (e) {
@@ -421,7 +421,14 @@
         }
     }
 
-    async function loadDeepLinkedEvent(eventId: string) {
+    /**
+     * A record link the page did not show. Its answer belongs to the read that asked for it: once
+     * that read is replaced, or records left a visitor's history, the record may no longer be shared,
+     * so it neither opens nor reports a failure, and the link waits for the read that replaces it.
+     */
+    async function loadDeepLinkedEvent(eventId: string, load: { isCurrent(): boolean }) {
+        const narrowing = detectionsStore.publicNarrowingEpoch;
+        const stillAsked = () => load.isCurrent() && narrowing === detectionsStore.publicNarrowingEpoch;
         try {
             const [target] = await fetchEvents({
                 eventId,
@@ -429,11 +436,12 @@
                 fields: 'detail',
                 requestKey: EVENTS_PAGE_REQUEST_KEYS.deepLink
             });
-            if (!target || pendingEventId !== eventId) return;
+            if (!stillAsked() || !target || pendingEventId !== eventId) return;
             showRecord(target);
             pendingEventId = null;
             clearEventVideoDeepLinkParams();
         } catch (e) {
+            if (!stillAsked()) return;
             if (!(e instanceof Error && e.name === 'AbortError')) {
                 console.error('Failed to resolve event deep link', e);
             }
@@ -862,10 +870,10 @@
     });
 
     /**
-     * What a visitor may see has changed: no answer asked for before now is shown, whenever it
-     * arrives, and the page waits in its loading state for the read that replaces it.
+     * What a visitor may see has changed: no bird result or count asked for before now is shown,
+     * whenever it arrives, and the page waits in its loading state for the read that replaces it.
      */
-    function discardGuestAnswers(): void {
+    function discardGuestRows(): void {
         eventsLoad.supersede();
         events = [];
         pageVisits = [];
@@ -876,6 +884,18 @@
         facetGeneration += 1;
         eventMetadataRefresh.invalidate();
         clearEventMetadata();
+        // The counts were withdrawn with the options: the rail says it is counting, not that none were found.
+        if (facetRead) facetRead = { ...facetRead, status: 'pending' };
+    }
+
+    /** Records left a visitor's history: the Garden captures and pending reads may hold them too. */
+    function discardGuestNarrowedAnswers(): void {
+        discardGuestRows();
+        gardenLoadGeneration += 1;
+        gardenItems = null;
+        serverGardenVisits = [];
+        gardenCamerasSeen = [];
+        lateGarden = null;
         // A searched record still being read for opening may be the one just hidden.
         cancelSearchedRecordRead();
     }
@@ -886,8 +906,9 @@
         if (version <= handledPublicHistoryVersion || !authStore.isGuest) return;
         handledPublicHistoryVersion = version;
         if (version > 0 && authStore.isGuest) untrack(() => {
-            discardGuestAnswers();
+            discardGuestRows();
             void refreshCurrentEventsPage(version);
+            retryGardenLinkAfterRefresh();
         });
     });
 
@@ -899,7 +920,7 @@
         const epoch = detectionsStore.publicNarrowingEpoch;
         if (epoch === handledNarrowingEpoch) return;
         handledNarrowingEpoch = epoch;
-        if (authStore.isGuest) untrack(discardGuestAnswers);
+        if (authStore.isGuest) untrack(discardGuestNarrowedAnswers);
     });
 
     $effect(() => {
@@ -1109,15 +1130,37 @@
         window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
     }
 
+    /** Advanced to read a Garden link again, after records left a visitor's history while it was read. */
+    let gardenLinkRound = $state(0);
+    let gardenLinkWaitsForRefresh = false;
+
+    function retryGardenLinkAfterRefresh(): void {
+        if (!gardenLinkWaitsForRefresh) return;
+        gardenLinkWaitsForRefresh = false;
+        gardenLinkRound += 1;
+    }
+
     async function openLinkedGardenCapture(id: string, signal: AbortSignal): Promise<void> {
+        const narrowing = detectionsStore.publicNarrowingEpoch;
+        // The capture may have been hidden since it was asked for: it neither opens nor reports a
+        // failure, and is read again at the scheduled history refresh.
+        const narrowedSince = () => authStore.isGuest && narrowing !== detectionsStore.publicNarrowingEpoch;
         try {
             const capture = await fetchGardenCapture(id, signal);
             if (signal.aborted || pendingGardenCaptureId !== id) return;
+            if (narrowedSince()) {
+                gardenLinkWaitsForRefresh = true;
+                return;
+            }
             pendingGardenCaptureId = null;
             clearGardenCaptureLinkParam();
             openGardenCapture(capture);
         } catch (failure) {
             if (signal.aborted || pendingGardenCaptureId !== id) return;
+            if (narrowedSince()) {
+                gardenLinkWaitsForRefresh = true;
+                return;
+            }
             pendingGardenCaptureId = null;
             clearGardenCaptureLinkParam();
             console.error('Failed to resolve Garden capture link', failure);
@@ -1128,6 +1171,7 @@
     // Reading the linked record is I/O; it waits until Garden is known to be readable here.
     $effect(() => {
         const id = pendingGardenCaptureId;
+        void gardenLinkRound;
         if (!id || !gardenAvailable) return;
         const controller = new AbortController();
         void openLinkedGardenCapture(id, controller.signal);
@@ -1974,7 +2018,6 @@
         countsVisits={facetCountsVisits}
         shortcutEnabled={!selectedEvent && !video && !selectedGarden && !showBulkTagModal}
         historyNarrowings={authStore.isGuest ? detectionsStore.publicNarrowingEpoch : 0}
-        historyVersion={authStore.isGuest ? detectionsStore.publicHistoryVersion : 0}
         onchoose={handleSearchChoice}
     />
 {/snippet}

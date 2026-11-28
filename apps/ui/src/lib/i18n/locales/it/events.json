@@ -109,6 +109,7 @@
     "placeholder": "Specie, telecamera o ID",
     "clear": "Cancella ricerca",
     "searching": "Ricerca in corso…",
+    "cleared": "Questi risultati sono stati rimossi perché la cronologia condivisa è cambiata. Premi Invio per cercare di nuovo.",
     "yesterday": "Ieri",
     "group_records": "Registrazione",
     "group_species": "Specie e gruppi",

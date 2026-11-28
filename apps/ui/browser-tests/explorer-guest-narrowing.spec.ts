@@ -1,16 +1,33 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 
 // The real App shell as a guest (#1121). When the owner hides or deletes a record, the guest's
-// live stream says only that something left the shared history. The Explorer and its record
-// search drop what they hold at once, and read again only at the scheduled history refresh,
-// which at the default 30 requests a minute comes about 8 seconds later. A new capture
-// discards nothing.
+// live stream says only that something left the shared history. The Explorer drops what it holds
+// at once and reads again only at the scheduled history refresh, which at the default 30 requests
+// a minute comes about 8 seconds later. The record search drops its answer and searches again only
+// when the guest asks. A new capture discards nothing.
+
+const environment = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
+// Where the review screenshots go; unset in CI, which then runs no screenshot step.
+const shots = environment.EXPLORER_SHOTS;
 
 const FRIGATE_ID = '1793624285.74056-6j3htl';
-const guestStatus = (cap: number) => ({
+const GARDEN_ID = 'f0'.padEnd(32, '0');
+const guestStatus = (cap: number, garden: boolean) => ({
     auth_required: true, is_authenticated: false, public_access_enabled: true, needs_initial_setup: false,
-    birdnet_enabled: false, public_access_show_audio: false, public_access_rate_limit_per_minute: cap
+    birdnet_enabled: false, public_access_show_audio: false, public_access_rate_limit_per_minute: cap,
+    garden_animals_enabled: garden
 });
+const fox = {
+    id: GARDEN_ID, camera: 'patio', frigate_label: 'cat', observed_at: '2033-10-03T08:00:00Z', status: 'confirmed', reviewed_at: null,
+    snapshot_url: null, crop_url: null, source_kind: 'frigate_event', motion_source: null, automatic_check: null, automatic_check_overridden: false,
+    review_token: null, owner_identification: null,
+    identification: { outcome: 'suggestion', reason: 'confident', review: 'accepted', automatic: false, name: 'Red fox', rank: 'species', score: 0.93, country: 'GBR', variant: '4.0.3b', provider: 'cpu', devices: ['cpu'], output_index: 1, input_kind: 'whole_image', box_xywh: null, frame_size: [160, 120], identified_at: '2033-10-03T08:00:00Z' }
+};
+const gardenVisitsOf = (...captures: typeof fox[]) => ({
+    visits: captures.map((capture) => ({ id: capture.id, kind: 'single', capture_count: 1, start_time: capture.observed_at, end_time: capture.observed_at, representative: capture })),
+    total: captures.length, capture_total: captures.length, limit: 25, offset: 0
+});
+const dunnockSpecies = { value: 'Prunella modularis', display_name: 'Dunnock', common_name: 'Dunnock', scientific_name: 'Prunella modularis', count: 1 };
 
 function visitOf(id: string, scientific: string, common: string) {
     const representative = {
@@ -35,6 +52,24 @@ interface Guest {
     held: Route[];
     /** Whether the record search still finds the Dunnock. */
     recordVisible: boolean;
+    /** Reads that open a linked record, and what the next one answers; null holds it. */
+    recordReads: number;
+    record: unknown | null;
+    heldRecords: Route[];
+    gardenVisits: unknown;
+    captureReads: number;
+    capture: { status: number; json: unknown } | null;
+    heldCaptures: Route[];
+}
+
+interface GuestOptions {
+    cap?: number;
+    path?: string;
+    garden?: boolean;
+    /** The visits every read answers, until a test changes them. */
+    visits?: unknown;
+    /** Hold the first read of a linked record or Garden capture until the test releases it. */
+    holdLink?: boolean;
 }
 
 /** A stand-in for the live stream the test can speak through. */
@@ -66,11 +101,19 @@ async function installStream(page: Page): Promise<void> {
     });
 }
 
-async function openGuestExplorer(page: Page, cap: number): Promise<Guest> {
-    const guest: Guest = { visitReads: 0, searchReads: 0, visits: visitsOf(dunnock, robin), held: [], recordVisible: true };
+async function openGuestExplorer(page: Page, options: GuestOptions = {}): Promise<Guest> {
+    const { cap = 30, path = '/events', garden = false, holdLink = false } = options;
+    const guest: Guest = {
+        visitReads: 0, searchReads: 0, visits: options.visits ?? visitsOf(dunnock, robin), held: [], recordVisible: true,
+        recordReads: 0, record: holdLink ? null : [dunnock.representative], heldRecords: [],
+        gardenVisits: gardenVisitsOf(fox), captureReads: 0, capture: holdLink ? null : { status: 200, json: fox }, heldCaptures: []
+    };
     await installStream(page);
-    await page.route('https://fonts.googleapis.com/**', (route) => route.fulfill({ contentType: 'text/css', body: '' }));
-    await page.route('https://fonts.gstatic.com/**', (route) => route.abort());
+    // Screenshots are judged in the Classic theme, so they keep its web fonts.
+    if (!shots) {
+        await page.route('https://fonts.googleapis.com/**', (route) => route.fulfill({ contentType: 'text/css', body: '' }));
+        await page.route('https://fonts.gstatic.com/**', (route) => route.abort());
+    }
     await page.route('**/health', (route) => route.fulfill({ json: { status: 'healthy' } }));
     await page.route((url) => url.pathname.startsWith('/api/'), (route) => {
         const url = new URL(route.request().url());
@@ -82,25 +125,41 @@ async function openGuestExplorer(page: Page, cap: number): Promise<Guest> {
             }
             return route.fulfill({ json: guest.visits });
         }
+        if (url.pathname === '/api/events' && url.searchParams.has('event_id')) {
+            guest.recordReads += 1;
+            if (guest.record === null) {
+                guest.heldRecords.push(route);
+                return;
+            }
+            return route.fulfill({ json: guest.record });
+        }
+        if (url.pathname === '/api/garden/visits') return route.fulfill({ json: guest.gardenVisits });
+        if (url.pathname === `/api/garden/captures/${GARDEN_ID}`) {
+            guest.captureReads += 1;
+            if (guest.capture === null) {
+                guest.heldCaptures.push(route);
+                return;
+            }
+            return route.fulfill({ status: guest.capture.status, json: guest.capture.json });
+        }
         if (url.pathname === '/api/explorer/search') {
             guest.searchReads += 1;
             const record = guest.recordVisible && url.searchParams.get('q') === FRIGATE_ID ? searchRecord : null;
             return route.fulfill({ json: { taxa: [], truncated: false, record } });
         }
         const responses: Record<string, unknown> = {
-            '/api/auth/status': guestStatus(cap),
+            '/api/auth/status': guestStatus(cap, garden),
             '/api/settings/public': {},
             '/api/events': [],
             '/api/events/count': { count: 0 },
-            '/api/events/filters': { species: [], cameras: [] },
-            '/api/garden/visits': { visits: [], total: 0, capture_total: 0, limit: 200, offset: 0 },
+            '/api/events/filters': { species: [dunnockSpecies], cameras: ['birdcam'], camera_counts: { birdcam: 1 }, totals: { total: 1, favorites: 0, audio_matched: 0, hidden: 0 } },
             '/api/classifier/labels': { labels: [] },
             '/api/version': { version: 'unknown', base_version: 'unknown' }
         };
         if (url.pathname in responses) return route.fulfill({ json: responses[url.pathname] });
         return route.fulfill({ status: 503, json: { detail: 'Not part of this fixture' } });
     });
-    await page.goto('/events');
+    await page.goto(path);
     return guest;
 }
 
@@ -114,7 +173,7 @@ async function streamOpen(page: Page): Promise<void> {
 }
 
 test('a hidden record leaves the guest Explorer at once, and the list is read again at the scheduled refresh', async ({ page }) => {
-    const guest = await openGuestExplorer(page, 30);
+    const guest = await openGuestExplorer(page);
     await expect(results(page)).toHaveAttribute('data-explorer-results', 'results');
     await expect(results(page).getByText('Dunnock').first()).toBeVisible();
     await streamOpen(page);
@@ -136,7 +195,7 @@ test('a hidden record leaves the guest Explorer at once, and the list is read ag
 });
 
 test('at one request a minute, a narrowing still clears at once and asks for nothing more', async ({ page }) => {
-    const guest = await openGuestExplorer(page, 1);
+    const guest = await openGuestExplorer(page, { cap: 1 });
     await expect(results(page).getByText('Dunnock').first()).toBeVisible();
     await streamOpen(page);
     const readsBefore = guest.visitReads;
@@ -147,7 +206,7 @@ test('at one request a minute, a narrowing still clears at once and asks for not
 });
 
 test('an answer asked for before the narrowing is not shown when it arrives', async ({ page }) => {
-    const guest = await openGuestExplorer(page, 30);
+    const guest = await openGuestExplorer(page);
     guest.visits = null;
     await expect.poll(() => guest.held.length).toBe(1);
     await streamOpen(page);
@@ -159,7 +218,7 @@ test('an answer asked for before the narrowing is not shown when it arrives', as
 });
 
 test('new captures arriving while the list is read discard nothing, and the page loads', async ({ page }) => {
-    const guest = await openGuestExplorer(page, 30);
+    const guest = await openGuestExplorer(page);
     guest.visits = null;
     await expect.poll(() => guest.held.length).toBe(1);
     await streamOpen(page);
@@ -169,30 +228,10 @@ test('new captures arriving while the list is read discard nothing, and the page
     await expect(results(page).getByText('Dunnock').first()).toBeVisible();
 });
 
-test('the record search drops a found record at once, keeps the text and focus, and asks once after the refresh', async ({ page }) => {
-    const guest = await openGuestExplorer(page, 30);
-    await expect(results(page).getByText('Dunnock').first()).toBeVisible();
-    await streamOpen(page);
-    const box = searchBox(page);
-    await box.fill(FRIGATE_ID);
-    await expect(page.getByRole('option', { name: /Dunnock/ })).toContainText('Open record');
-    const searchesBefore = guest.searchReads;
+const searchCleared = 'These results were cleared because the shared history changed. Press Enter to search again.';
 
-    guest.recordVisible = false;
-    await emit(page, 'public_history_narrowed');
-    await expect(page.getByRole('option', { name: /Dunnock/ })).toHaveCount(0, { timeout: 2_000 });
-    await expect(box).toHaveValue(FRIGATE_ID);
-    await expect(box).toBeFocused();
-    await expect(searchStatus(page)).toHaveText('Searching…');
-    expect(guest.searchReads).toBe(searchesBefore);
-
-    await expect(searchStatus(page)).toHaveText('No record you can open has this ID.', { timeout: 15_000 });
-    expect(guest.searchReads).toBe(searchesBefore + 1);
-    await expect(box).toBeFocused();
-});
-
-test('a search closed when the refresh came asks once when it is opened again', async ({ page }) => {
-    const guest = await openGuestExplorer(page, 30);
+test('the record search drops a found record at once, keeps the text and focus, and asks again only when the guest does', async ({ page }) => {
+    const guest = await openGuestExplorer(page);
     await expect(results(page).getByText('Dunnock').first()).toBeVisible();
     await streamOpen(page);
     const box = searchBox(page);
@@ -203,16 +242,119 @@ test('a search closed when the refresh came asks once when it is opened again', 
     guest.recordVisible = false;
     guest.visits = visitsOf(robin);
     await emit(page, 'public_history_narrowed');
-    await expect(results(page)).toHaveAttribute('data-explorer-results', 'first-load', { timeout: 2_000 });
-    await box.blur();
-    await expect(results(page).getByText('European Robin').first()).toBeVisible({ timeout: 15_000 });
-    await expect(results(page).getByText('Dunnock')).toHaveCount(0);
-    expect(guest.searchReads).toBe(searchesBefore);
+    await expect(page.getByRole('option', { name: /Dunnock/ })).toHaveCount(0, { timeout: 2_000 });
+    await expect(box).toHaveValue(FRIGATE_ID);
+    await expect(box).toBeFocused();
+    await expect(searchStatus(page)).toHaveText(searchCleared);
 
-    await box.focus();
-    await expect(searchStatus(page)).toHaveText('No record you can open has this ID.', { timeout: 2_000 });
+    // The scheduled refresh reads the list again; the search does not ask by itself, then or on reopening.
+    await expect(results(page).getByText('European Robin').first()).toBeVisible({ timeout: 15_000 });
     await box.blur();
     await box.focus();
     await page.waitForTimeout(500);
+    expect(guest.searchReads).toBe(searchesBefore);
+    await expect(searchStatus(page)).toHaveText(searchCleared);
+
+    await box.press('Enter');
+    await expect(searchStatus(page)).toHaveText('No record you can open has this ID.');
+    expect(guest.searchReads).toBe(searchesBefore + 1);
+    await expect(box).toBeFocused();
+});
+
+test('typing after a narrowing searches as usual', async ({ page }) => {
+    const guest = await openGuestExplorer(page);
+    await expect(results(page).getByText('Dunnock').first()).toBeVisible();
+    await streamOpen(page);
+    const box = searchBox(page);
+    await box.fill(FRIGATE_ID);
+    await expect(page.getByRole('option', { name: /Dunnock/ })).toContainText('Open record');
+    const searchesBefore = guest.searchReads;
+    await emit(page, 'public_history_narrowed');
+    await expect(searchStatus(page)).toHaveText(searchCleared);
+    await box.press('End');
+    await box.pressSequentially(' ');
+    await expect(page.getByRole('option', { name: /Dunnock/ })).toContainText('Open record');
     expect(guest.searchReads).toBe(searchesBefore + 1);
 });
+
+test('a record link still being read when records leave the history does not open, and is resolved at the refresh', async ({ page }) => {
+    const guest = await openGuestExplorer(page, { path: `/events?event=${encodeURIComponent(FRIGATE_ID)}`, visits: visitsOf(robin), holdLink: true });
+    await expect.poll(() => guest.heldRecords.length).toBe(1);
+    await streamOpen(page);
+    await emit(page, 'public_history_narrowed');
+    await guest.heldRecords[0].fulfill({ json: [dunnock.representative] });
+    await page.waitForTimeout(1_000);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+
+    // At the refresh the link is read again; the record is no longer shared, so nothing opens.
+    guest.record = [];
+    await expect.poll(() => guest.recordReads, { timeout: 15_000 }).toBe(2);
+    await page.waitForTimeout(500);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('Garden captures leave the guest Explorer at once on a narrowing', async ({ page }) => {
+    const guest = await openGuestExplorer(page, { garden: true, path: '/events?visitors=garden' });
+    await expect(page.locator('[data-garden-card="confirmed"]')).toHaveCount(1);
+    await streamOpen(page);
+    guest.gardenVisits = gardenVisitsOf();
+    await emit(page, 'public_history_narrowed');
+    await expect(page.locator('[data-garden-card]')).toHaveCount(0, { timeout: 2_000 });
+    await expect(results(page)).toHaveAttribute('data-explorer-results', 'first-load');
+});
+
+test('a Garden link still being read when records leave the history does not open, and is read again at the refresh', async ({ page }) => {
+    const guest = await openGuestExplorer(page, { garden: true, path: `/events?garden_capture=${GARDEN_ID}`, holdLink: true });
+    await expect.poll(() => guest.heldCaptures.length).toBe(1);
+    await streamOpen(page);
+    await emit(page, 'public_history_narrowed');
+    await guest.heldCaptures[0].fulfill({ json: fox });
+    await page.waitForTimeout(1_000);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByText('This Garden capture is no longer available, or is not shared here.')).toHaveCount(0);
+
+    guest.capture = { status: 404, json: { detail: 'Not found' } };
+    await expect(page.getByText('This Garden capture is no longer available, or is not shared here.')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(guest.captureReads).toBe(2);
+});
+
+test('the filter rail says it is counting after a narrowing, not that no species were recorded', async ({ page }) => {
+    await openGuestExplorer(page);
+    const rail = page.locator('[data-events-filter-bar]');
+    const toggle = page.locator('[data-explorer-filter-toggle]');
+    if (await toggle.isVisible()) await toggle.click();
+    await expect(rail.getByRole('button', { name: /Dunnock/ }).first()).toBeVisible();
+    await streamOpen(page);
+    await emit(page, 'public_history_narrowed');
+    await expect(rail.getByRole('button', { name: /Dunnock/ })).toHaveCount(0, { timeout: 2_000 });
+    await expect(page.locator('[data-explorer-no-species]')).toHaveCount(0);
+    await expect(rail.getByText('Counting…').first()).toBeVisible();
+});
+
+const shotSurfaces = [
+    { name: '1440-light', size: { width: 1440, height: 900 }, theme: 'light' },
+    { name: '1440-dark', size: { width: 1440, height: 900 }, theme: 'dark' },
+    { name: '390-light', size: { width: 390, height: 844 }, theme: 'light' }
+];
+for (const surface of shotSurfaces) {
+    test(`screenshot: the record search after a narrowing (${surface.name})`, async ({ page }) => {
+        test.skip(!shots, 'Screenshots are taken for review only');
+        await page.setViewportSize(surface.size);
+        await page.addInitScript((theme) => {
+            localStorage.setItem('theme', theme);
+            localStorage.setItem('font_theme', 'classic');
+        }, surface.theme);
+        await openGuestExplorer(page);
+        await expect(results(page).getByText('Dunnock').first()).toBeVisible();
+        await streamOpen(page);
+        const box = searchBox(page);
+        await box.fill(FRIGATE_ID);
+        await expect(page.getByRole('option', { name: /Dunnock/ })).toContainText('Open record');
+        await page.evaluate(() => document.fonts.ready);
+        await page.screenshot({ path: `${shots}/search-before-narrowing-${surface.name}.png` });
+        await emit(page, 'public_history_narrowed');
+        await expect(searchStatus(page)).toHaveText(searchCleared);
+        await page.screenshot({ path: `${shots}/search-after-narrowing-${surface.name}.png` });
+    });
+}
