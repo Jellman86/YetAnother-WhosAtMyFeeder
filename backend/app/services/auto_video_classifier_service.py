@@ -3096,6 +3096,7 @@ class AutoVideoClassifierService:
         video_diagnostics: dict | None = None,
         manual_tagged: bool = False,
         publish_completion: bool = True,
+        compare_snapshot: bool = True,
     ) -> bool | None | NonBirdSaveRejection:
         """Save final results via DetectionService to handle intelligent overrides."""
         from app.services.detection_service import DetectionService
@@ -3116,6 +3117,7 @@ class AutoVideoClassifierService:
             **({"admission_candidates": result["admission_candidates"]} if result.get("admission_candidates") else {}),
             video_diagnostics=video_diagnostics,
             manual_tagged=manual_tagged,
+            compare_snapshot=compare_snapshot,
         )
         if publish_completion:
             await video_classification_waiter.publish(
@@ -3308,6 +3310,7 @@ class AutoVideoClassifierService:
             top_with_provenance,
             manual_tagged=manual_tagged,
             publish_completion=False,
+            compare_snapshot=False,
         )
         from app.services.detection_service import NonBirdSaveRejection
 

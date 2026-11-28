@@ -21,9 +21,9 @@ from app.repositories.detection_repository import Detection as StoredDetection
 from app.services.frigate_event_check import EventAvailability
 from app.services.bird_summary_names import (
     name_summaries,
-    reading_lookup_label,
     reading_names,
     resolve_label_names,
+    resolve_reading_names,
     summary_labels,
 )
 from app.services.taxonomy.taxonomy_service import taxonomy_service
@@ -40,6 +40,8 @@ class PresentationScope:
 
     language: str
     is_owner: bool
+    include_reading_agreement: bool = False
+    include_reading_names: bool = False
 
     @property
     def hides_camera_names(self) -> bool:
@@ -177,35 +179,41 @@ async def _disagreeing_readings(
     events: list[StoredDetection], language: str
 ) -> dict[str, tuple[ClassificationReading, ClassificationReading]]:
     """Both readings of each capture whose readings disagree, named in one catalogue lookup (#804)."""
-    pending: list[tuple[str, dict, str, float]] = []
+    pending: list[tuple[StoredDetection, dict, str]] = []
     for event in events:
         snapshot = getattr(event, "snapshot_reading", None)
         video_label = str(event.video_classification_label or "").strip()
         if getattr(event, "reading_agreement", None) != "disagree" or not isinstance(snapshot, dict) or not video_label:
             continue
-        pending.append((event.frigate_event, snapshot, video_label, float(event.video_classification_score or 0.0)))
+        pending.append((event, snapshot, video_label))
     if not pending:
         return {}
 
-    def snapshot_lookup(snapshot: dict) -> str:
-        return str(snapshot.get("scientific_name") or reading_lookup_label(str(snapshot.get("category_name") or "")))
+    def snapshot_key(snapshot: dict) -> tuple[str, int | None]:
+        return str(snapshot.get("category_name") or snapshot.get("scientific_name") or ""), snapshot.get(
+            "model_output_index"
+        )
 
-    labels = {snapshot_lookup(snapshot) for _event, snapshot, _label, _score in pending}
-    labels |= {reading_lookup_label(label) for _event, _snapshot, label, _score in pending}
-    names = await asyncio.to_thread(resolve_label_names, sorted(label for label in labels if label), language)
+    keys = {snapshot_key(snapshot) for _event, snapshot, _label in pending}
+    keys.update((label, event.video_classification_index) for event, _snapshot, label in pending)
+    names = await asyncio.to_thread(resolve_reading_names, keys, language)
     readings: dict[str, tuple[ClassificationReading, ClassificationReading]] = {}
-    for event_id, snapshot, video_label, video_score in pending:
+    for event, snapshot, video_label in pending:
         first = reading_names(
             str(snapshot.get("category_name") or snapshot.get("display_name") or ""),
             float(snapshot.get("score") or 0.0),
-            names,
-            lookup=snapshot_lookup(snapshot),
+            names.get(snapshot_key(snapshot)),
             stored_scientific=snapshot.get("scientific_name"),
             stored_common=snapshot.get("common_name"),
         )
-        readings[event_id] = (
+        second = reading_names(
+            video_label,
+            float(event.video_classification_score or 0.0),
+            names.get((video_label, event.video_classification_index)),
+        )
+        readings[event.frigate_event] = (
             ClassificationReading.model_validate(first),
-            ClassificationReading.model_validate(reading_names(video_label, video_score, names)),
+            ClassificationReading.model_validate(second),
         )
     return readings
 
@@ -248,7 +256,7 @@ async def present_detections(
         label_names = await asyncio.to_thread(resolve_label_names, summary_labels(bird_summaries), language)
         bird_summaries = name_summaries(bird_summaries, label_names)
 
-    readings = await _disagreeing_readings(events, language) if scope.is_owner else {}
+    readings = await _disagreeing_readings(events, language) if scope.is_owner and scope.include_reading_names else {}
 
     public_audio = {}
     if not scope.is_owner:
@@ -431,10 +439,12 @@ async def present_detections(
         if scope.is_owner:
             summary = bird_summaries.get(event.frigate_event)
             response_event.bird_summary = DetectionBirdSummary.model_validate(summary) if summary else None
-            response_event.reading_agreement = getattr(event, "reading_agreement", None)
-            response_event.snapshot_reading, response_event.video_reading = readings.get(
-                event.frigate_event, (None, None)
-            )
+            if scope.include_reading_agreement:
+                response_event.reading_agreement = getattr(event, "reading_agreement", None)
+            if scope.include_reading_names:
+                response_event.snapshot_reading, response_event.video_reading = readings.get(
+                    event.frigate_event, (None, None)
+                )
         if not scope.is_owner:
             # Public HTTP responses are the authoritative projection used after
             # SSE invalidation; producer diagnostics are owner information.

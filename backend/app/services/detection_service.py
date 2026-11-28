@@ -114,7 +114,9 @@ async def _compare_with_snapshot_reading(
         if snapshot is None:
             return None
         # A name taken from Frigate's sub-label is Frigate's opinion, not a reading of this capture.
-        if snapshot.label_source == INITIAL_LABEL_SOURCE_FRIGATE_SUBLABEL:
+        if snapshot.label_source == INITIAL_LABEL_SOURCE_FRIGATE_SUBLABEL or should_hide_species_label(
+            normalize_classifier_label(snapshot.label)
+        ):
             return "cannot_compare"
         threshold = float(settings.classification.threshold or 0.0)
         floor = min(float(getattr(settings.classification, "min_confidence", 0.0) or 0.0), threshold)
@@ -993,12 +995,14 @@ class DetectionService:
         admission_candidates: list[dict] | None = None,
         range_fallback: dict | None = None,
         whole_frame_correction_of: ClassificationEvidence | None = None,
+        compare_snapshot: bool = True,
     ) -> bool | None | NonBirdSaveRejection:
         """
         Process a trustworthy asynchronous classification result.
 
-        ``persist_video_result`` is false for HQ crop consensus so refinement cannot mark a
-        concurrently running deep-video job complete or replace its provenance columns.
+        ``persist_video_result`` is false for standalone snapshot work and HQ crop consensus so
+        they cannot mark a video job complete or replace its provenance. A video job that falls
+        back to a snapshot records its completion with ``compare_snapshot`` false.
 
         ``whole_frame_correction_of`` is the whole-frame input an HQ crop consensus is
         correcting. That correction never touches a hidden visit, and the write applies only
@@ -1042,14 +1046,19 @@ class DetectionService:
             # This marks the job as 'completed' so the stale watchdog and re-queue logic
             # don't pick it up again. HQ crop refinement deliberately leaves that state alone.
             if persist_video_result:
-                reading_agreement = await _compare_with_snapshot_reading(
-                    repo,
-                    frigate_event,
-                    video_label=video_label,
-                    video_score=video_score,
-                    video_index=video_index,
-                    video_model_sha256=video_model_sha256,
-                )
+                reading_agreement: ReadingAgreement | None = None
+                if compare_snapshot:
+                    if hidden_video_label or known_nonbird:
+                        reading_agreement = "cannot_compare"
+                    else:
+                        reading_agreement = await _compare_with_snapshot_reading(
+                            repo,
+                            frigate_event,
+                            video_label=video_label,
+                            video_score=video_score,
+                            video_index=video_index,
+                            video_model_sha256=video_model_sha256,
+                        )
                 await repo.update_video_classification(
                     frigate_event=frigate_event,
                     label=None if hidden_video_label and not manual_tagged else normalized_video_label,

@@ -935,19 +935,21 @@ rewrites either. Old records remain null. `fields=list` includes current input a
 guest projections exclude input evidence. Whole-view names follow the same confidence threshold as
 other identifications for `needs_review`, and are excluded from personalization feedback and reranking.
 
-Owner event responses also expose nullable `reading_agreement`: whether the capture's video reading
+Owner event details also expose nullable `reading_agreement`: whether the capture's video reading
 named the same bird as its snapshot reading, compared by catalogue species when the video reading
 finishes (#804). It is `agree`, `disagree` or `cannot_compare`; the last covers a reading that names
-no catalogued bird, a video reading below the naming floor (the lower of `min_confidence` and the
-naming threshold), a species one of the two models cannot name, a first name borrowed from Frigate's
-sub-label, and a model the catalogue does not hold. `null` means the readings were never compared,
-which includes every capture whose video reading finished before this field existed. With
+no catalogued bird, a different video name below the naming floor (the lower of `min_confidence` and
+the naming threshold), a species one of the two models cannot name, a first name borrowed from
+Frigate's sub-label, and a model the catalogue does not hold. `null` means the stored result has
+no comparison. This includes results recorded before this field existed and jobs that finished using
+only the fallback snapshot. Scoring a snapshot directly does not replace a stored video result. With
 `disagree`, `snapshot_reading` and `video_reading` give each reading as `label` (as the model gave
 it), `scientific_name`, `common_name` and `score`. The names come from the species catalogue in the
 reader's language, as a visit's own name does; a reading the catalogue cannot name keeps the names
 stored with it (the snapshot) or none (the video), and is shown by its label. Both are `null`
-otherwise. The comparison only informs the record: it never renames the visit. Guest projections
-and `fields=list` exclude all three fields.
+otherwise. The comparison is evidence for the record. Naming still uses its usual rules. To read
+these fields, request an exact `event_id`, use `fields=detail`, or select the fields explicitly.
+Guest responses and list projections omit all three.
 
 ### Media Proxy and Share Links
 

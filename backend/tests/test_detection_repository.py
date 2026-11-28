@@ -81,7 +81,8 @@ async def _create_detections_table(db: aiosqlite.Connection) -> None:
 
     await db.execute(
         "CREATE TABLE detection_initial_classifications (detection_id INTEGER PRIMARY KEY, classification_input_json TEXT, "
-        "category_name TEXT, display_name TEXT, scientific_name TEXT, common_name TEXT, score FLOAT)"
+        "category_name TEXT, display_name TEXT, scientific_name TEXT, common_name TEXT, score FLOAT, "
+        "model_output_index INTEGER)"
     )
 
 

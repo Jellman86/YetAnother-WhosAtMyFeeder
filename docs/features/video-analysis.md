@@ -165,14 +165,14 @@ named from. The two are compared by catalogue species, so one bird spelled two w
 still agrees. When they name different birds, the record shows both readings with their scores under
 **Snapshot and video**, and says **Readings disagree**: look at the photo and the clip, then confirm
 the name or pick a different species. While the record still carries the snapshot's name,
-**Score again** runs the clip again and applies its result. Once you have named the bird yourself,
-both readings stay on the record as evidence and nothing asks for a look.
+**Score again** requests another analysis. Once you have named the bird yourself, both readings
+stay on the record as evidence and nothing asks for a look.
 
-A disagreement never renames the visit by itself; the name follows the usual promotion rules above.
-Readings are not compared, and nothing is flagged, when either names no catalogued bird, when the
-video reading is below the naming floor, when one of the models cannot name the other's species, or
-when the first name was borrowed from Frigate's sub-label. Captures whose video reading finished
-before this check existed are not compared.
+The name still follows the usual promotion rules above.
+The app leaves the disagreement flag off when either reading has no catalogued bird, when a
+different video name falls below the naming floor, when one model cannot name the other's species,
+or when the first name was borrowed from Frigate's sub-label. The check runs when a clip produces a
+result. Captures analysed before this check existed gain a comparison if a later clip run completes.
 
 **Notifications → Jobs** includes automatic and maintenance video work, delayed media retries and
 worker recovery. **Queued** means no worker has started yet. Unfinished automatic work is reclaimed

@@ -124,6 +124,7 @@ async def test_a_video_reading_of_another_bird_is_flagged_and_the_name_kept(pipe
         "scientific_name": "Corvus corone",
         "common_name": None,
         "score": pytest.approx(0.98),
+        "model_output_index": 10,
     }
 
 
@@ -223,6 +224,31 @@ async def test_a_crop_refinement_is_not_a_video_reading_and_leaves_the_compariso
     await _video(pipeline, "hq-only", "Corvus corone", 0.99, 10, persist_video_result=False)
 
     assert (await _stored("hq-only")).reading_agreement == "disagree"
+
+
+@pytest.mark.asyncio
+async def test_snapshot_fallback_completes_without_recording_a_video_agreement(pipeline):
+    await _seed("snapshot-fallback", "Corvus corone", 0.98, 10)
+    await _video(pipeline, "snapshot-fallback", "Pica pica", 0.68, 11)
+
+    await _video(pipeline, "snapshot-fallback", "Pica pica", 0.68, 11, compare_snapshot=False)
+
+    stored = await _stored("snapshot-fallback")
+    assert stored.video_classification_status == "completed"
+    assert stored.video_classification_label == "Pica pica"
+    assert stored.reading_agreement is None
+
+
+@pytest.mark.asyncio
+async def test_a_video_label_hidden_as_unknown_cannot_create_a_disagreement(pipeline, monkeypatch):
+    monkeypatch.setattr(settings.classification, "unknown_bird_labels", ["Pica pica"])
+    await _seed("suppressed", "Corvus corone", 0.98, 10)
+
+    await _video(pipeline, "suppressed", "Pica pica", 0.68, 11)
+
+    stored = await _stored("suppressed")
+    assert stored.video_classification_label is None
+    assert stored.reading_agreement == "cannot_compare"
 
 
 @pytest.mark.asyncio

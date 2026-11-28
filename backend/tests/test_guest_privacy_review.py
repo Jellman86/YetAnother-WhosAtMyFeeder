@@ -18,7 +18,7 @@ from starlette.requests import Request
 from app.auth import AuthContext, AuthLevel, StreamAuth, create_access_token
 from app.config import settings
 from app.main import app, sse_endpoint
-from app.routers import ai, audio, events, species, stats
+from app.routers import ai, audio, events, species, stats, visits
 from app.services.broadcaster import broadcaster
 from app.services import detection_presenter
 from app.services.species_names import SpeciesIdentityNames
@@ -77,7 +77,7 @@ def private_history(monkeypatch, tmp_path):
             await db.execute("PRAGMA foreign_keys=ON")
             yield db
 
-    for router in (ai, audio, events, species, stats):
+    for router in (ai, audio, events, species, stats, visits):
         monkeypatch.setattr(router, "get_db", history_db)
     monkeypatch.setattr(settings.auth, "enabled", True)
     monkeypatch.setattr(settings.auth, "initial_setup_complete", True)
@@ -563,11 +563,13 @@ async def test_classifier_input_coordinates_are_owner_only(private_history, fiel
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("fields", ["detail", "reading_agreement,snapshot_reading,video_reading"])
+@pytest.mark.parametrize("fields", [None, "detail", "reading_agreement,snapshot_reading,video_reading"])
 async def test_reading_disagreement_is_owner_work(private_history, monkeypatch, fields):
     _, history_db = private_history
     magpie = SpeciesIdentityNames(display="Elster", scientific="Pica pica", species_id=7)
-    monkeypatch.setattr(detection_presenter, "resolve_label_names", lambda labels, language: {"pica pica": magpie})
+    monkeypatch.setattr(
+        detection_presenter, "resolve_reading_names", lambda readings, language: {("Pica pica", None): magpie}
+    )
     async with history_db() as db:
         await db.execute(
             """UPDATE detections SET reading_agreement='disagree', video_classification_status='completed',
@@ -575,17 +577,16 @@ async def test_reading_disagreement_is_owner_work(private_history, monkeypatch, 
                WHERE frigate_event='visible'"""
         )
         await db.commit()
+    params = {"fields": fields} if fields is not None else {"event_id": "visible"}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture") as client:
-        guest = await client.get("/api/events", params={"fields": fields})
+        guest = await client.get("/api/events", params=params)
         owner = await client.get(
             "/api/events",
-            params={"fields": fields},
+            params=params,
             headers={"Authorization": f"Bearer {create_access_token('owner')}"},
         )
     assert guest.status_code == owner.status_code == 200
-    assert not any(
-        row.get("reading_agreement") or row.get("snapshot_reading") or row.get("video_reading") for row in guest.json()
-    )
+    assert all({"reading_agreement", "snapshot_reading", "video_reading"}.isdisjoint(row) for row in guest.json())
     visible = next(row for row in owner.json() if row["frigate_event"] == "visible")
     assert visible["reading_agreement"] == "disagree"
     # The catalogue cannot name "Robin" here, so the snapshot keeps its stored label.
@@ -610,12 +611,11 @@ async def test_both_readings_take_the_readers_catalogue_names(private_history, m
     crow = SpeciesIdentityNames(display="Aaskrähe", scientific="Corvus corone", species_id=8)
     asked = []
 
-    def resolve(labels, language):
-        labels = list(labels)
-        asked.append((sorted(labels), language))
-        return {"pica pica": magpie, "corvus corone": crow}
+    def resolve(readings, language):
+        asked.append((readings, language))
+        return {("Pica pica (Eurasian Magpie)", None): magpie, ("Corvus corone", None): crow}
 
-    monkeypatch.setattr(detection_presenter, "resolve_label_names", resolve)
+    monkeypatch.setattr(detection_presenter, "resolve_reading_names", resolve)
     async with history_db() as db:
         await db.execute(
             """UPDATE detections SET reading_agreement='disagree', video_classification_status='completed',
@@ -644,4 +644,35 @@ async def test_both_readings_take_the_readers_catalogue_names(private_history, m
         "score": pytest.approx(0.68),
     }
     # One lookup for the page, holding only the disagreeing readings' names.
-    assert [labels for labels, _language in asked if "Pica pica" in labels] == [["Corvus corone", "Pica pica"]]
+    assert asked == [({("Corvus corone", None), ("Pica pica (Eurasian Magpie)", None)}, "de")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path", ["/api/events", "/api/events?fields=list", "/api/visits", "/api/visits/visible/captures"]
+)
+async def test_event_and_visit_lists_skip_reading_evidence_and_its_name_lookup(private_history, monkeypatch, path):
+    _, history_db = private_history
+    monkeypatch.setattr(events, "batch_check_clips", AsyncMock(return_value={}))
+    async with history_db() as db:
+        await db.execute("UPDATE detections SET camera_name='other-camera' WHERE frigate_event='old'")
+        await db.execute(
+            """UPDATE detections SET reading_agreement='disagree', video_classification_status='completed',
+               video_classification_label='Pica pica', video_classification_score=.68
+               WHERE frigate_event='visible'"""
+        )
+        await db.commit()
+    resolve_readings = AsyncMock(return_value={})
+    monkeypatch.setattr(detection_presenter, "_disagreeing_readings", resolve_readings)
+    owner_headers = {"Authorization": f"Bearer {create_access_token('owner')}"}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture") as client:
+        owner = await client.get(path, headers=owner_headers)
+        guest = await client.get(path)
+
+    for response in (owner, guest):
+        assert response.status_code == 200, response.text
+        assert '"frigate_event":"visible"' in response.text
+        assert all(
+            f'"{key}"' not in response.text for key in ("reading_agreement", "snapshot_reading", "video_reading")
+        )
+    resolve_readings.assert_not_awaited()

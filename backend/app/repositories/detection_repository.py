@@ -330,7 +330,7 @@ DETECTION_SELECT_COLUMNS = """d.id, d.detection_time, d.detection_index, d.score
                       CASE WHEN d.reading_agreement = 'disagree' THEN (
                           SELECT json_object('display_name', i.display_name, 'category_name', i.category_name,
                                              'scientific_name', i.scientific_name, 'common_name', i.common_name,
-                                             'score', i.score)
+                                             'score', i.score, 'model_output_index', i.model_output_index)
                           FROM detection_initial_classifications i WHERE i.detection_id = d.id
                       ) END"""
 

@@ -1,6 +1,15 @@
 from app.models.classification_evidence import ClassificationEvidence
 from app.services.reading_agreement import ReadingAgreement
-from pydantic import BaseModel, Field, PrivateAttr, computed_field, field_serializer, field_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    PrivateAttr,
+    SerializerFunctionWrapHandler,
+    computed_field,
+    field_serializer,
+    field_validator,
+    model_serializer,
+)
 from datetime import date, datetime
 from urllib.parse import urlparse
 from typing import Literal
@@ -121,6 +130,14 @@ class Detection(APIModel):
     # AI naturalist analysis fields
     ai_analysis: str | None = None
     ai_analysis_timestamp: datetime | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize_reading_evidence(self, handler: SerializerFunctionWrapHandler):
+        data = handler(self)
+        for field in ("reading_agreement", "snapshot_reading", "video_reading"):
+            if field not in self.model_fields_set:
+                data.pop(field, None)
+        return data
 
 
 class BirdSpeciesCount(BaseModel):
