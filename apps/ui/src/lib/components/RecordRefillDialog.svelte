@@ -20,15 +20,20 @@
         cameras: readonly string[];
         onclose: () => void;
         onrecorded: (result: FeederRefillRecorded) => void;
+        /** The connection failed after the request left, so the refill may or may not be stored. */
+        onunconfirmed: () => void;
     };
 
-    let { cameras, onclose, onrecorded }: Props = $props();
+    let { cameras, onclose, onrecorded, onunconfirmed }: Props = $props();
 
     const NOTE_LIMIT = 280;
     const offer = $derived(camerasToOffer(cameras));
     let dialog = $state<HTMLElement | null>(null);
     let whenInput = $state<HTMLInputElement | null>(null);
-    let filledAt = $state(toDateTimeLocalValue(new Date().toISOString()).slice(0, 16));
+    // The field shows the minute the dialog opened; left as it is, the refill keeps that exact instant.
+    const opened = new Date();
+    const openedValue = toDateTimeLocalValue(opened.toISOString()).slice(0, 16);
+    let filledAt = $state(openedValue);
     // The camera the owner chose; until they choose, the only configured one.
     let chosenCamera = $state<string | null>(null);
     const camera = $derived(chosenCamera ?? offer.preselected);
@@ -36,7 +41,7 @@
     let saving = $state(false);
     let problem = $state<string | null>(null);
     let serverDetail = $state<string | null>(null);
-    const latestAllowed = toDateTimeLocalValue(new Date().toISOString()).slice(0, 16);
+    let timeInvalid = $state(false);
 
     $effect(() => lockDocumentScroll());
     $effect(() => {
@@ -58,14 +63,17 @@
         if (saving) return;
         problem = null;
         serverDetail = null;
-        const at = filledAt ? new Date(filledAt) : null;
+        timeInvalid = false;
+        const at = filledAt === openedValue ? opened : filledAt ? new Date(filledAt) : null;
         if (!at || Number.isNaN(at.getTime())) {
             problem = $_('leaderboard.refill.when_required', { default: 'Choose when you filled the feeder.' });
+            timeInvalid = true;
             whenInput?.focus();
             return;
         }
         if (at.getTime() > Date.now()) {
             problem = $_('leaderboard.refill.future', { default: 'That time is in the future. Choose when you filled the feeder.' });
+            timeInvalid = true;
             whenInput?.focus();
             return;
         }
@@ -79,11 +87,15 @@
             });
             onrecorded(result);
         } catch (error) {
-            if (error instanceof ApiRequestError && error.status === 422) {
+            if (error instanceof ApiRequestError && (error.status === 401 || error.status === 403)) {
+                problem = $_('leaderboard.refill.forbidden', { default: 'Only the owner can record refills. Sign in again, then record it.' });
+            } else if (error instanceof ApiRequestError && error.status < 500) {
                 problem = $_('leaderboard.refill.refused', { default: 'YA-WAMF did not accept this refill. Check the time, the camera and the note, then record it again.' });
                 serverDetail = getErrorMessage(error);
             } else {
-                problem = $_('leaderboard.refill.save_failed', { default: 'The refill was not recorded. Check that YA-WAMF can be reached, then record it again.' });
+                // A lost connection or a server failure after the request left: the page reads the
+                // refills again and says what is saved.
+                onunconfirmed();
             }
         } finally {
             saving = false;
@@ -132,10 +144,10 @@
                         id="record-refill-when"
                         class="input-base mt-1.5 min-h-11"
                         type="datetime-local"
-                        max={latestAllowed}
+                        max={openedValue}
                         bind:value={filledAt}
                         aria-describedby="record-refill-when-help"
-                        aria-invalid={problem !== null && !serverDetail}
+                        aria-invalid={timeInvalid}
                         data-record-refill-when
                     />
                     <p id="record-refill-when-help" class="mt-1 text-xs text-muted">{$_('leaderboard.refill.when_help', { default: 'Now, unless you are recording an earlier refill.' })}</p>

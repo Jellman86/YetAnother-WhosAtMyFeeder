@@ -247,8 +247,6 @@
     "when_required": "Choose when you filled the feeder.",
     "future": "That time is in the future. Choose when you filled the feeder.",
     "refused": "YA-WAMF did not accept this refill. Check the time, the camera and the note, then record it again.",
-    "save_failed": "The refill was not recorded. Check that YA-WAMF can be reached, then record it again.",
-    "latest_unread": "The last refill could not be read. Reload the page to see it.",
     "none": "No refill recorded yet. Record one when you fill a feeder, and it is marked on this chart.",
     "age_now": "just now",
     "age_minutes": "{count, plural, one {# minute ago} other {# minutes ago}}",
@@ -268,9 +266,16 @@
     "delete_failed": "The refill at {when} was not deleted. Check that YA-WAMF can be reached, then delete it again.",
     "caption": "{count, plural, one {# refill marked} other {# refills marked}}",
     "table_column": "Refills",
-    "key": "Refill: a dashed line with a triangle at its top. The table lists each refill with its exact time.",
+    "key": "Refill (dashed line). Exact times are in the table.",
     "in_window": "{count, plural, one {# refill in this window} other {# refills in this window}}",
-    "delete_label": "Delete the refill at {when}",
-    "delete": "Delete"
+    "delete_label": "Delete the refill at {when} ({camera})",
+    "delete": "Delete",
+    "delete_label_no_camera": "Delete the refill at {when} (no camera)",
+    "unread": "The refills could not be read again, so they are not shown. Read them again, or reload the page.",
+    "read_again": "Read refills again",
+    "record_unconfirmed": "YA-WAMF did not confirm the refill. The list shows what is saved; record it again only if it is missing.",
+    "delete_unconfirmed": "YA-WAMF did not confirm the delete of the refill at {when}. The list shows what is saved.",
+    "forbidden": "Only the owner can record refills. Sign in again, then record it.",
+    "delete_forbidden": "Only the owner can delete refills. Sign in again, then delete it."
   }
 }

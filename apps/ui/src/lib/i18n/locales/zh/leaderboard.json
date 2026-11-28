@@ -247,8 +247,6 @@
     "when_required": "请选择你添加饲料的时间。",
     "future": "这个时间还没到。请选择你添加饲料的时间。",
     "refused": "YA-WAMF 没有接受这条添加记录。请检查时间、摄像头和备注，然后重新记录。",
-    "save_failed": "添加记录没有保存。请检查能否连接 YA-WAMF，然后重新记录。",
-    "latest_unread": "无法读取最近一次添加。请重新加载页面查看。",
     "none": "还没有添加记录。给喂食器添加饲料时记录一次，它会标在这张图表上。",
     "age_now": "刚刚",
     "age_minutes": "{count, plural, other {# 分钟前}}",
@@ -268,9 +266,16 @@
     "delete_failed": "{when} 的添加记录没有删除。请检查能否连接 YA-WAMF，然后重新删除。",
     "caption": "{count, plural, other {已标出 # 次添加}}",
     "table_column": "添加饲料",
-    "key": "添加饲料：顶部带三角形的虚线。表格列出每次添加的确切时间。",
+    "key": "添加饲料（虚线）。确切时间见表格。",
     "in_window": "{count, plural, other {这个时间段内有 # 次添加}}",
-    "delete_label": "删除 {when} 的添加记录",
-    "delete": "删除"
+    "delete_label": "删除 {when} 的添加记录（{camera}）",
+    "delete": "删除",
+    "delete_label_no_camera": "删除 {when} 的添加记录（不指定摄像头）",
+    "unread": "无法重新读取添加记录，因此没有显示。请重新读取，或重新加载页面。",
+    "read_again": "重新读取添加记录",
+    "record_unconfirmed": "YA-WAMF 没有确认这条添加记录。列表显示已保存的内容；只有缺少时才需要重新记录。",
+    "delete_unconfirmed": "YA-WAMF 没有确认删除 {when} 的添加记录。列表显示已保存的内容。",
+    "forbidden": "只有所有者可以记录添加饲料。请重新登录，然后再记录。",
+    "delete_forbidden": "只有所有者可以删除添加记录。请重新登录，然后再删除。"
   }
 }

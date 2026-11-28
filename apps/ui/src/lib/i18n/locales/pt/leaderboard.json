@@ -247,8 +247,6 @@
     "when_required": "Escolha quando você encheu o comedouro.",
     "future": "Esse horário está no futuro. Escolha quando você encheu o comedouro.",
     "refused": "O YA-WAMF não aceitou esta reposição. Verifique o horário, a câmera e a nota, e registre-a de novo.",
-    "save_failed": "A reposição não foi registrada. Verifique se o YA-WAMF está acessível e registre-a de novo.",
-    "latest_unread": "Não foi possível ler a última reposição. Recarregue a página para vê-la.",
     "none": "Nenhuma reposição registrada ainda. Registre uma quando encher um comedouro, e ela será marcada neste gráfico.",
     "age_now": "agora mesmo",
     "age_minutes": "{count, plural, one {há # minuto} other {há # minutos}}",
@@ -268,9 +266,16 @@
     "delete_failed": "A reposição de {when} não foi excluída. Verifique se o YA-WAMF está acessível e exclua-a de novo.",
     "caption": "{count, plural, one {# reposição marcada} other {# reposições marcadas}}",
     "table_column": "Reposições",
-    "key": "Reposição: uma linha tracejada com um triângulo no topo. A tabela lista cada reposição com o horário exato.",
+    "key": "Reposição (linha tracejada). Os horários exatos estão na tabela.",
     "in_window": "{count, plural, one {# reposição neste período} other {# reposições neste período}}",
-    "delete_label": "Excluir a reposição de {when}",
-    "delete": "Excluir"
+    "delete_label": "Excluir a reposição de {when} ({camera})",
+    "delete": "Excluir",
+    "delete_label_no_camera": "Excluir a reposição de {when} (nenhuma câmera)",
+    "unread": "Não foi possível ler as reposições novamente, então elas não são mostradas. Leia-as de novo ou recarregue a página.",
+    "read_again": "Ler as reposições de novo",
+    "record_unconfirmed": "O YA-WAMF não confirmou a reposição. A lista mostra o que está salvo; registre-a de novo só se ela estiver faltando.",
+    "delete_unconfirmed": "O YA-WAMF não confirmou a exclusão da reposição de {when}. A lista mostra o que está salvo.",
+    "forbidden": "Só o proprietário pode registrar reposições. Entre de novo e registre-a.",
+    "delete_forbidden": "Só o proprietário pode excluir reposições. Entre de novo e exclua-a."
   }
 }

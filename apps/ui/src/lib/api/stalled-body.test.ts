@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { analyzeDetection, fetchClassifierStatus } from './classifier';
 import { apiFetchJson, fetchWithAbort } from './core';
 import { fetchDiagnosticsWorkspace } from './diagnostics';
-import { deleteRefill, fetchLatestRefill, recordRefill } from './refills';
+import { deleteRefill, recordRefill } from './refills';
 import { checkHealth, fetchSystemTelemetry, fetchSystemTelemetryHistory } from './system';
 import { fetchVisitCaptures, fetchVisits } from './visits';
 
@@ -82,8 +82,7 @@ describe('a read whose body stalls after its headers is still timed out', () => 
 describe('refill requests stop waiting when a response body stalls', () => {
     it.each([
         ['record', () => recordRefill({ source: 'manual' })],
-        ['delete', () => deleteRefill(1)],
-        ['latest', () => fetchLatestRefill()]
+        ['delete', () => deleteRefill(1)]
     ] as const)('%s', async (_name, request) => {
         await expectTimedOut(request(), 15_000);
     });

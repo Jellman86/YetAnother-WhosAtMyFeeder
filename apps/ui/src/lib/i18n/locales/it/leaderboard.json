@@ -247,8 +247,6 @@
     "when_required": "Scegli quando hai riempito la mangiatoia.",
     "future": "Quell’ora è nel futuro. Scegli quando hai riempito la mangiatoia.",
     "refused": "YA-WAMF non ha accettato questo rifornimento. Controlla l’ora, la telecamera e la nota, poi registralo di nuovo.",
-    "save_failed": "Il rifornimento non è stato registrato. Controlla che YA-WAMF sia raggiungibile, poi registralo di nuovo.",
-    "latest_unread": "Non è stato possibile leggere l’ultimo rifornimento. Ricarica la pagina per vederlo.",
     "none": "Nessun rifornimento registrato finora. Registrane uno quando riempi una mangiatoia e verrà segnato su questo grafico.",
     "age_now": "proprio ora",
     "age_minutes": "{count, plural, one {# minuto fa} other {# minuti fa}}",
@@ -268,9 +266,16 @@
     "delete_failed": "Il rifornimento del {when} non è stato eliminato. Controlla che YA-WAMF sia raggiungibile, poi eliminalo di nuovo.",
     "caption": "{count, plural, one {# rifornimento segnato} other {# rifornimenti segnati}}",
     "table_column": "Rifornimenti",
-    "key": "Rifornimento: una linea tratteggiata con un triangolo in cima. La tabella elenca ogni rifornimento con la sua ora esatta.",
+    "key": "Rifornimento (linea tratteggiata). Le ore esatte sono nella tabella.",
     "in_window": "{count, plural, one {# rifornimento in questo periodo} other {# rifornimenti in questo periodo}}",
-    "delete_label": "Elimina il rifornimento del {when}",
-    "delete": "Elimina"
+    "delete_label": "Elimina il rifornimento del {when} ({camera})",
+    "delete": "Elimina",
+    "delete_label_no_camera": "Elimina il rifornimento del {when} (nessuna telecamera)",
+    "unread": "Non è stato possibile rileggere i rifornimenti, quindi non sono mostrati. Rileggili o ricarica la pagina.",
+    "read_again": "Rileggi i rifornimenti",
+    "record_unconfirmed": "YA-WAMF non ha confermato il rifornimento. L’elenco mostra cosa è salvato; registralo di nuovo solo se manca.",
+    "delete_unconfirmed": "YA-WAMF non ha confermato l’eliminazione del rifornimento del {when}. L’elenco mostra cosa è salvato.",
+    "forbidden": "Solo il proprietario può registrare rifornimenti. Accedi di nuovo, poi registralo.",
+    "delete_forbidden": "Solo il proprietario può eliminare rifornimenti. Accedi di nuovo, poi eliminalo."
   }
 }

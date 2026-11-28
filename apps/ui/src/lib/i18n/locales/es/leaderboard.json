@@ -247,8 +247,6 @@
     "when_required": "Elige cuándo llenaste el comedero.",
     "future": "Esa hora está en el futuro. Elige cuándo llenaste el comedero.",
     "refused": "YA-WAMF no aceptó esta recarga. Revisa la hora, la cámara y la nota, y regístrala de nuevo.",
-    "save_failed": "La recarga no se registró. Comprueba que YA-WAMF esté accesible y regístrala de nuevo.",
-    "latest_unread": "No se pudo leer la última recarga. Recarga la página para verla.",
     "none": "Aún no hay ninguna recarga registrada. Registra una cuando llenes un comedero y se marcará en este gráfico.",
     "age_now": "ahora mismo",
     "age_minutes": "{count, plural, one {hace # minuto} other {hace # minutos}}",
@@ -268,9 +266,16 @@
     "delete_failed": "La recarga de {when} no se eliminó. Comprueba que YA-WAMF esté accesible y elimínala de nuevo.",
     "caption": "{count, plural, one {# recarga marcada} other {# recargas marcadas}}",
     "table_column": "Recargas",
-    "key": "Recarga: una línea discontinua con un triángulo arriba. La tabla muestra cada recarga con su hora exacta.",
+    "key": "Recarga (línea discontinua). Las horas exactas están en la tabla.",
     "in_window": "{count, plural, one {# recarga en este periodo} other {# recargas en este periodo}}",
-    "delete_label": "Eliminar la recarga de {when}",
-    "delete": "Eliminar"
+    "delete_label": "Eliminar la recarga de {when} ({camera})",
+    "delete": "Eliminar",
+    "delete_label_no_camera": "Eliminar la recarga de {when} (sin cámara)",
+    "unread": "No se pudieron volver a leer las recargas, así que no se muestran. Léelas de nuevo o recarga la página.",
+    "read_again": "Volver a leer las recargas",
+    "record_unconfirmed": "YA-WAMF no confirmó la recarga. La lista muestra lo que está guardado; regístrala de nuevo solo si falta.",
+    "delete_unconfirmed": "YA-WAMF no confirmó la eliminación de la recarga de {when}. La lista muestra lo que está guardado.",
+    "forbidden": "Solo el propietario puede registrar recargas. Inicia sesión de nuevo y regístrala.",
+    "delete_forbidden": "Solo el propietario puede eliminar recargas. Inicia sesión de nuevo y elimínala."
   }
 }

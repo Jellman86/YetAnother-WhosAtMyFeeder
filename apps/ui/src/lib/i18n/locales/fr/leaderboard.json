@@ -247,8 +247,6 @@
     "when_required": "Choisissez quand vous avez rempli la mangeoire.",
     "future": "Cette heure est dans le futur. Choisissez quand vous avez rempli la mangeoire.",
     "refused": "YA-WAMF n’a pas accepté ce remplissage. Vérifiez l’heure, la caméra et la note, puis notez-le à nouveau.",
-    "save_failed": "Le remplissage n’a pas été noté. Vérifiez que YA-WAMF est joignable, puis notez-le à nouveau.",
-    "latest_unread": "Le dernier remplissage n’a pas pu être lu. Rechargez la page pour le voir.",
     "none": "Aucun remplissage noté pour l’instant. Notez-en un quand vous remplissez une mangeoire, il sera marqué sur ce graphique.",
     "age_now": "à l’instant",
     "age_minutes": "{count, plural, one {il y a # minute} other {il y a # minutes}}",
@@ -268,9 +266,16 @@
     "delete_failed": "Le remplissage du {when} n’a pas été supprimé. Vérifiez que YA-WAMF est joignable, puis supprimez-le à nouveau.",
     "caption": "{count, plural, one {# remplissage marqué} other {# remplissages marqués}}",
     "table_column": "Remplissages",
-    "key": "Remplissage : une ligne pointillée surmontée d’un triangle. Le tableau liste chaque remplissage avec son heure exacte.",
+    "key": "Remplissage (ligne pointillée). Les heures exactes sont dans le tableau.",
     "in_window": "{count, plural, one {# remplissage sur cette période} other {# remplissages sur cette période}}",
-    "delete_label": "Supprimer le remplissage du {when}",
-    "delete": "Supprimer"
+    "delete_label": "Supprimer le remplissage du {when} ({camera})",
+    "delete": "Supprimer",
+    "delete_label_no_camera": "Supprimer le remplissage du {when} (aucune caméra)",
+    "unread": "Les remplissages n’ont pas pu être relus, ils ne sont donc pas affichés. Relisez-les ou rechargez la page.",
+    "read_again": "Relire les remplissages",
+    "record_unconfirmed": "YA-WAMF n’a pas confirmé le remplissage. La liste montre ce qui est enregistré ; notez-le à nouveau seulement s’il manque.",
+    "delete_unconfirmed": "YA-WAMF n’a pas confirmé la suppression du remplissage du {when}. La liste montre ce qui est enregistré.",
+    "forbidden": "Seul le propriétaire peut noter des remplissages. Reconnectez-vous, puis notez-le.",
+    "delete_forbidden": "Seul le propriétaire peut supprimer des remplissages. Reconnectez-vous, puis supprimez-le."
   }
 }

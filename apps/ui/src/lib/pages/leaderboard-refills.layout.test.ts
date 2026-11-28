@@ -5,11 +5,21 @@ import dialogSource from '../components/RecordRefillDialog.svelte?raw';
 
 // Feeder refills on the Leaderboard timeline (#946).
 describe('refills on the Leaderboard', () => {
-    it('are the owner’s alone: drawn, listed and recorded only with owner access', () => {
-        expect(leaderboardSource).toContain('const canRecordRefills = $derived(authStore.hasOwnerAccess);');
-        expect(leaderboardSource).toContain('canRecordRefills && timeline ? refillsShown(timeline.refills');
-        expect(leaderboardSource).toContain('{#if canRecordRefills && timeline}');
-        expect(leaderboardSource).toContain('{#if recordingRefill && canRecordRefills}');
+    it('are shown only when the server answered as to the owner, with a refills array', () => {
+        expect(leaderboardSource).toContain('const showRefills = $derived(authStore.hasOwnerAccess && Array.isArray(timeline?.refills));');
+        expect(leaderboardSource).toContain('{#if showRefills}');
+        expect(leaderboardSource).toContain('{#if showRefills && refillMarkers.length > 0}');
+        expect(leaderboardSource).toContain('{#if recordingRefill && showRefills}');
+        expect(leaderboardSource).not.toContain('canRecordRefills');
+    });
+
+    it('come only from the timeline read again after each write, never from the page’s own reckoning', () => {
+        expect(leaderboardSource).toContain('async function readRefillsAgain(): Promise<boolean>');
+        expect(leaderboardSource).toContain('if (generation !== refillReadGeneration || session !== authStore.sessionGeneration) return false;');
+        expect(leaderboardSource).toContain("const shownRefills = $derived<TimelineRefill[]>(showRefills && !refillsUnread ? (timeline?.refills ?? []) : []);");
+        expect(leaderboardSource).not.toContain('refillEdits');
+        // Every write holds the refill actions until that read lands.
+        expect(leaderboardSource.match(/disabled=\{refillBusy\}/g)?.length).toBeGreaterThanOrEqual(3);
     });
 
     it('mark each refill by shape as well as colour, with a key that says so in words', () => {

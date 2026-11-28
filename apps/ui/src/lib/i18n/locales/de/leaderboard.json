@@ -247,8 +247,6 @@
     "when_required": "Wählen Sie, wann Sie das Futterhaus aufgefüllt haben.",
     "future": "Diese Zeit liegt in der Zukunft. Wählen Sie, wann Sie das Futterhaus aufgefüllt haben.",
     "refused": "YA-WAMF hat diese Nachfüllung nicht angenommen. Prüfen Sie Zeit, Kamera und Notiz und erfassen Sie sie erneut.",
-    "save_failed": "Die Nachfüllung wurde nicht erfasst. Prüfen Sie, ob YA-WAMF erreichbar ist, und erfassen Sie sie erneut.",
-    "latest_unread": "Die letzte Nachfüllung konnte nicht gelesen werden. Laden Sie die Seite neu, um sie zu sehen.",
     "none": "Noch keine Nachfüllung erfasst. Erfassen Sie eine, wenn Sie ein Futterhaus auffüllen, dann wird sie in diesem Diagramm markiert.",
     "age_now": "gerade eben",
     "age_minutes": "{count, plural, one {vor # Minute} other {vor # Minuten}}",
@@ -268,9 +266,16 @@
     "delete_failed": "Die Nachfüllung vom {when} wurde nicht gelöscht. Prüfen Sie, ob YA-WAMF erreichbar ist, und löschen Sie sie erneut.",
     "caption": "{count, plural, one {# Nachfüllung markiert} other {# Nachfüllungen markiert}}",
     "table_column": "Nachfüllungen",
-    "key": "Nachfüllung: eine gestrichelte Linie mit einem Dreieck oben. Die Tabelle nennt jede Nachfüllung mit ihrer genauen Zeit.",
+    "key": "Nachfüllung (gestrichelte Linie). Die genauen Zeiten stehen in der Tabelle.",
     "in_window": "{count, plural, one {# Nachfüllung in diesem Zeitraum} other {# Nachfüllungen in diesem Zeitraum}}",
-    "delete_label": "Nachfüllung vom {when} löschen",
-    "delete": "Löschen"
+    "delete_label": "Nachfüllung vom {when} löschen ({camera})",
+    "delete": "Löschen",
+    "delete_label_no_camera": "Nachfüllung vom {when} löschen (keine Kamera)",
+    "unread": "Die Nachfüllungen konnten nicht erneut gelesen werden und werden daher nicht angezeigt. Lesen Sie sie erneut oder laden Sie die Seite neu.",
+    "read_again": "Nachfüllungen erneut lesen",
+    "record_unconfirmed": "YA-WAMF hat die Nachfüllung nicht bestätigt. Die Liste zeigt, was gespeichert ist; erfassen Sie sie nur erneut, wenn sie fehlt.",
+    "delete_unconfirmed": "YA-WAMF hat das Löschen der Nachfüllung vom {when} nicht bestätigt. Die Liste zeigt, was gespeichert ist.",
+    "forbidden": "Nur der Besitzer kann Nachfüllungen erfassen. Melden Sie sich erneut an und erfassen Sie sie dann.",
+    "delete_forbidden": "Nur der Besitzer kann Nachfüllungen löschen. Melden Sie sich erneut an und löschen Sie sie dann."
   }
 }

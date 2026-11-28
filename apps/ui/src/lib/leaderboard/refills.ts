@@ -1,13 +1,10 @@
 /**
- * Feeder refills on the Leaderboard's timeline (#946): where each one is drawn, which ones the
- * page shows after the owner records or deletes one, and how long ago the last one was.
- *
- * Only the owner's timeline carries refills; a guest's carries none, so every helper here treats a
- * missing list as an empty one.
+ * Feeder refills on the Leaderboard's timeline (#946): where each one is drawn, how long ago the
+ * last one was, and which camera the dialog starts on. Which refills exist is always the server's
+ * answer; nothing here adds to or takes from it.
  */
 
 type Timed = { refilled_at: string };
-type Identified = Timed & { id: number };
 
 function instantMicros(value: string): bigint | null {
     const millis = Date.parse(value);
@@ -21,10 +18,6 @@ function compareRefillTimes(a: Timed, b: Timed): number {
     return Number((instantMicros(a.refilled_at) ?? 0n) - (instantMicros(b.refilled_at) ?? 0n));
 }
 
-function compareRefills(a: Identified, b: Identified): number {
-    return compareRefillTimes(a, b) || a.id - b.id;
-}
-
 export type RefillMarker<T extends Timed> = {
     /** The bucket the refill falls in, as the chart's index. */
     index: number;
@@ -34,20 +27,23 @@ export type RefillMarker<T extends Timed> = {
 };
 
 /**
- * Each refill inside the window, on the bucket it falls in. A bucket runs to the next one's start;
- * the last runs as long as the one before it, because the chart draws it whole even while it is
- * still filling. A refill outside the window, or with a time that cannot be read, is not drawn.
+ * Each refill inside the window, on the bucket it falls in. A bucket runs to the next one's start,
+ * and the last to `lastBucketEnd`, its own end in the calendar (see `nextBucketStart`), because the
+ * chart draws it whole even while it is still filling. A refill outside the window, or with a time
+ * that cannot be read, is not drawn.
  */
 export function placeRefills<T extends Timed>(
     bucketStarts: readonly string[],
     windowStart: string,
     windowEnd: string,
+    lastBucketEnd: string,
     refills: readonly T[]
 ): RefillMarker<T>[] {
     const starts = bucketStarts.map(instantMicros);
     const opens = instantMicros(windowStart);
     const closes = instantMicros(windowEnd);
-    if (!starts.length || !starts.every((start) => start !== null) || opens === null || closes === null) {
+    const lastEnd = instantMicros(lastBucketEnd);
+    if (!starts.length || !starts.every((start) => start !== null) || opens === null || closes === null || lastEnd === null) {
         return [];
     }
     const markers: RefillMarker<T>[] = [];
@@ -56,9 +52,7 @@ export function placeRefills<T extends Timed>(
         if (at === null || at < opens || at > closes || at < starts[0]) continue;
         let index = 0;
         while (index + 1 < starts.length && starts[index + 1] <= at) index += 1;
-        const end = index + 1 < starts.length
-            ? starts[index + 1]
-            : index > 0 ? starts[index] + (starts[index] - starts[index - 1]) : closes;
+        const end = index + 1 < starts.length ? starts[index + 1] : lastEnd;
         const length = end - starts[index];
         const fraction = length > 0n ? Math.min(Math.max(Number(at - starts[index]) / Number(length), 0), 0.999) : 0;
         markers.push({ index, fraction, refill });
@@ -73,37 +67,35 @@ export function refillsPerBucket<T extends Timed>(markers: readonly RefillMarker
     return buckets;
 }
 
-/** What the owner changed on this page since the timeline was read. */
-export type RefillEdits<T extends Identified> = { added: readonly T[]; removed: readonly number[] };
+export type TimelineBucket = 'hour' | 'halfday' | 'day' | 'month';
 
-/**
- * The refills the timeline carried, with those recorded here added and those deleted here taken
- * away, inside the timeline's own window and oldest first. A recorded refill outside the window
- * is not one of this chart's.
- */
-export function refillsShown<T extends Identified>(
-    carried: readonly T[] | null | undefined,
-    edits: RefillEdits<T>,
-    windowStart: string,
-    windowEnd: string
-): T[] {
-    const opens = instantMicros(windowStart);
-    const closes = instantMicros(windowEnd);
-    if (opens === null || closes === null) return [];
-    const byId = new Map<number, T>();
-    for (const refill of [...(carried ?? []), ...edits.added]) {
-        const at = instantMicros(refill.refilled_at);
-        if (edits.removed.includes(refill.id) || at === null || at < opens || at > closes) continue;
-        byId.set(refill.id, refill);
-    }
-    return [...byId.values()].sort(compareRefills);
+/** The wall-clock reading of an instant in a zone, as if that reading were UTC. */
+function wallClock(instant: number, timeZone: string): number {
+    const parts = Object.fromEntries(
+        new Intl.DateTimeFormat('en-GB', {
+            timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit'
+        }).formatToParts(new Date(instant)).map((part) => [part.type, Number(part.value)])
+    );
+    return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
 }
 
-/** The later of two refills, or whichever one there is. */
-export function newerRefill<T extends Identified>(a: T | null | undefined, b: T | null | undefined): T | null {
-    if (!a) return b ?? null;
-    if (!b) return a;
-    return compareRefills(b, a) > 0 ? b : a;
+/**
+ * When the bucket that starts at `start` ends, in the calendar of the zone the server bucketed in
+ * (the browser's, which every request names): an hour later, twelve local hours later, the next
+ * local midnight (23 or 25 hours on when the clocks change) or the first of the next month.
+ */
+export function nextBucketStart(start: string, bucket: TimelineBucket, timeZone: string): number | null {
+    const instant = Date.parse(start);
+    if (!Number.isFinite(instant)) return null;
+    if (bucket === 'hour') return instant + 3_600_000;
+    const wall = new Date(wallClock(instant, timeZone));
+    if (bucket === 'halfday') wall.setUTCHours(wall.getUTCHours() + 12);
+    else if (bucket === 'day') wall.setUTCDate(wall.getUTCDate() + 1);
+    else wall.setUTCMonth(wall.getUTCMonth() + 1);
+    // Find the instant whose wall clock reads `wall`; two passes settle a change of offset between.
+    let guess = wall.getTime();
+    for (let pass = 0; pass < 2; pass += 1) guess += wall.getTime() - wallClock(guess, timeZone);
+    return guess;
 }
 
 export type RefillAge = { unit: 'minutes' | 'hours' | 'days'; count: number };
