@@ -577,6 +577,7 @@
     >
         <SettingsRow
             labelId="setting-refill-topic"
+            descriptionId="setting-refill-topic-desc"
             label={$_('settings.connection.refill_topic', { default: 'Refill topic' })}
             description={$_('settings.connection.refill_topic_desc', { default: 'Leave it empty to keep this off. With a topic, each message published to it on the MQTT broker records a feeder refill, at most 24 a day, so a button or door sensor in Home Assistant can mark refills for you. Use one exact topic, without # or +.' })}
             layout="stacked"
@@ -588,6 +589,7 @@
                 value={refillTopic}
                 placeholder="yawamf/refill"
                 ariaLabel={$_('settings.connection.refill_topic', { default: 'Refill topic' })}
+                describedBy="setting-refill-topic-desc"
                 oninput={(v) => (refillTopic = v)}
             />
         </SettingsRow>

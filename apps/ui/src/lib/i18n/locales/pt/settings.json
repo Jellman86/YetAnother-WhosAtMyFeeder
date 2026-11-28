@@ -1738,7 +1738,8 @@
     "number": "Digite um número.",
     "refused": "Não aceito: {reason}. Altere o valor e salve novamente.",
     "out_of_range": "Digite um valor de {min} a {max}.",
-    "out_of_range_percent": "Digite um valor de {min}% a {max}%."
+    "out_of_range_percent": "Digite um valor de {min}% a {max}%.",
+    "refill_topic": "Use um único tópico exato sem # nem +, que não comece com $ e não seja um tópico do Frigate ou do BirdNET-Go, por exemplo yawamf/refill."
   },
   "secret_fields": {
     "mqtt_password": "Senha do MQTT",

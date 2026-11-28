@@ -1738,7 +1738,8 @@
     "number": "Saisissez un nombre.",
     "refused": "Non accepté : {reason}. Modifiez la valeur et enregistrez à nouveau.",
     "out_of_range": "Saisissez une valeur de {min} à {max}.",
-    "out_of_range_percent": "Saisissez une valeur de {min} % à {max} %."
+    "out_of_range_percent": "Saisissez une valeur de {min} % à {max} %.",
+    "refill_topic": "Utilisez un seul sujet exact sans # ni +, qui ne commence pas par $ et qui n’est pas un sujet de Frigate ou de BirdNET-Go, par exemple yawamf/refill."
   },
   "secret_fields": {
     "mqtt_password": "Mot de passe MQTT",

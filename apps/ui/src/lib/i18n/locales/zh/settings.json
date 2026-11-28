@@ -1738,7 +1738,8 @@
     "number": "请输入数字。",
     "refused": "未被接受：{reason}。请修改该值后再次保存。",
     "out_of_range": "请输入 {min} 到 {max} 之间的值。",
-    "out_of_range_percent": "请输入 {min}% 到 {max}% 之间的值。"
+    "out_of_range_percent": "请输入 {min}% 到 {max}% 之间的值。",
+    "refill_topic": "请使用一个确切的主题，不含 # 或 +，不以 $ 开头，也不是 Frigate 或 BirdNET-Go 的主题，例如 yawamf/refill。"
   },
   "secret_fields": {
     "mqtt_password": "MQTT 密码",

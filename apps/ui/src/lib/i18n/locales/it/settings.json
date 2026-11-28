@@ -1738,7 +1738,8 @@
     "number": "Inserisci un numero.",
     "refused": "Non accettato: {reason}. Cambia il valore e salva di nuovo.",
     "out_of_range": "Inserisci un valore da {min} a {max}.",
-    "out_of_range_percent": "Inserisci un valore da {min}% a {max}%."
+    "out_of_range_percent": "Inserisci un valore da {min}% a {max}%.",
+    "refill_topic": "Usa un solo tema esatto senza # o +, che non inizi con $ e che non sia un tema di Frigate o BirdNET-Go, per esempio yawamf/refill."
   },
   "secret_fields": {
     "mqtt_password": "Password MQTT",
