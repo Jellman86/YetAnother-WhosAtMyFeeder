@@ -1,6 +1,6 @@
 <script lang="ts">
     import { isTextEntryTarget } from '../utils/text-entry-target';
-    import { onDestroy } from 'svelte';
+    import { onDestroy, untrack } from 'svelte';
     import { _, locale } from 'svelte-i18n';
     import { searchExplorer, type ExplorerSearchRecord, type ExplorerSearchResponse, type ExplorerSearchTaxon } from '../api/explorer';
     import { birdNames } from '../naming';
@@ -16,6 +16,7 @@
         type SearchGroupKey,
         type SearchOption
     } from '../utils/explorer-search';
+    import { createSearchAfterNarrowing } from '../utils/search-after-narrowing';
 
     /**
      * One search box for the Explorer, as a WAI-ARIA combobox: focus stays in the input while the
@@ -32,10 +33,24 @@
         countsVisits?: boolean;
         /** Off while a record or dialog is open, so "/" types into that instead. */
         shortcutEnabled: boolean;
+        /** For a visitor, how many times records have left their history; 0 with owner access. */
+        historyNarrowings?: number;
+        /** For a visitor, how many times their history has been read again; 0 with owner access. */
+        historyVersion?: number;
         onchoose: (option: SearchOption) => void;
     }
 
-    let { species, cameras, cameraCounts, counts = 'current', countsVisits = false, shortcutEnabled, onchoose }: Props = $props();
+    let {
+        species,
+        cameras,
+        cameraCounts,
+        counts = 'current',
+        countsVisits = false,
+        shortcutEnabled,
+        historyNarrowings = 0,
+        historyVersion = 0,
+        onchoose
+    }: Props = $props();
 
     const DEBOUNCE_MS = 250;
     const LISTBOX_ID = 'explorer-search-results';
@@ -124,23 +139,62 @@
         }
     }
 
-    function handleInput(): void {
+    /** Asks for the text in the box after the debounce, when it needs the server; true if it will. */
+    function scheduleAsk(): boolean {
         cancelPending();
-        open = true;
-        activeIndex = 0;
-        failed = false;
         const value = text.trim();
-        const kinds = classifyExplorerQuery(value, new Date(), dateWords);
-        if (!kinds.askServer) {
-            loading = false;
-            return;
-        }
+        if (!classifyExplorerQuery(value, new Date(), dateWords).askServer) return false;
         loading = true;
         timer = setTimeout(() => {
             timer = null;
             void ask(value.slice(0, SEARCH_MAX_LENGTH));
         }, DEBOUNCE_MS);
+        return true;
     }
+
+    function handleInput(): void {
+        open = true;
+        activeIndex = 0;
+        failed = false;
+        afterNarrowing.typed();
+        if (!scheduleAsk()) loading = false;
+    }
+
+    function handleFocus(): void {
+        if (!text.trim()) return;
+        open = true;
+        if (afterNarrowing.reopened()) scheduleAsk();
+    }
+
+    const afterNarrowing = createSearchAfterNarrowing();
+
+    // Records left a visitor's history: an answer held or still on its way may name one, so it is
+    // dropped now. The text, focus and open panel stay, and the panel says it is searching.
+    let handledNarrowings = untrack(() => historyNarrowings);
+    $effect(() => {
+        const narrowings = historyNarrowings;
+        if (narrowings === handledNarrowings) return;
+        handledNarrowings = narrowings;
+        untrack(() => {
+            cancelPending();
+            response = null;
+            answered = '';
+            failed = false;
+            loading = false;
+            afterNarrowing.narrowed();
+        });
+    });
+
+    // The scheduled history refresh after a narrowing: an open box asks once; a closed one waits to be opened.
+    let handledHistoryVersion = untrack(() => historyVersion);
+    $effect(() => {
+        const version = historyVersion;
+        if (version === handledHistoryVersion) return;
+        handledHistoryVersion = version;
+        untrack(() => {
+            if (afterNarrowing.historyRefreshed(open && text.trim() !== '')) scheduleAsk();
+        });
+    });
 
     function clear(): void {
         cancelPending();
@@ -276,7 +330,7 @@
             aria-keyshortcuts="/"
             oninput={handleInput}
             onkeydown={handleKeydown}
-            onfocus={() => { if (text.trim()) open = true; }}
+            onfocus={handleFocus}
             onblur={() => (open = false)}
         />
         {#if text}

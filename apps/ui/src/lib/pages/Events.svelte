@@ -861,25 +861,45 @@
         });
     });
 
+    /**
+     * What a visitor may see has changed: no answer asked for before now is shown, whenever it
+     * arrives, and the page waits in its loading state for the read that replaces it.
+     */
+    function discardGuestAnswers(): void {
+        eventsLoad.supersede();
+        events = [];
+        pageVisits = [];
+        totalCount = 0;
+        loading = true;
+        measured = false;
+        error = null;
+        facetGeneration += 1;
+        eventMetadataRefresh.invalidate();
+        clearEventMetadata();
+        // A searched record still being read for opening may be the one just hidden.
+        cancelSearchedRecordRead();
+    }
+
     let handledPublicHistoryVersion = detectionsStore.publicHistoryVersion;
     $effect(() => {
         const version = detectionsStore.publicHistoryVersion;
         if (version <= handledPublicHistoryVersion || !authStore.isGuest) return;
         handledPublicHistoryVersion = version;
         if (version > 0 && authStore.isGuest) untrack(() => {
-            eventsLoad.supersede();
-            events = [];
-            pageVisits = [];
-            totalCount = 0;
-            loading = true;
-            measured = false;
-            error = null;
-            // What visitors may see has changed: no answer read before now is shown, whenever it arrives.
-            facetGeneration += 1;
-            eventMetadataRefresh.invalidate();
-            clearEventMetadata();
+            discardGuestAnswers();
             void refreshCurrentEventsPage(version);
         });
+    });
+
+    // Records left the visitor's history: drop what is held at once. Reading again waits for the
+    // scheduled history refresh, which advances the version above, so a narrowing asks for nothing
+    // more than that refresh, and a new capture, which does not narrow, discards nothing here.
+    let handledNarrowingEpoch = detectionsStore.publicNarrowingEpoch;
+    $effect(() => {
+        const epoch = detectionsStore.publicNarrowingEpoch;
+        if (epoch === handledNarrowingEpoch) return;
+        handledNarrowingEpoch = epoch;
+        if (authStore.isGuest) untrack(discardGuestAnswers);
     });
 
     $effect(() => {
@@ -1953,6 +1973,8 @@
         counts={facetCounts}
         countsVisits={facetCountsVisits}
         shortcutEnabled={!selectedEvent && !video && !selectedGarden && !showBulkTagModal}
+        historyNarrowings={authStore.isGuest ? detectionsStore.publicNarrowingEpoch : 0}
+        historyVersion={authStore.isGuest ? detectionsStore.publicHistoryVersion : 0}
         onchoose={handleSearchChoice}
     />
 {/snippet}
