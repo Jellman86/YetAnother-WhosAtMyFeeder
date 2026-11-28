@@ -109,6 +109,7 @@
     "placeholder": "物种、摄像头或 ID",
     "clear": "清除搜索",
     "searching": "正在搜索…",
+    "cleared": "共享历史记录已更改，因此这些结果已清除。按 Enter 键重新搜索。",
     "yesterday": "昨天",
     "group_records": "记录",
     "group_species": "物种和类群",
