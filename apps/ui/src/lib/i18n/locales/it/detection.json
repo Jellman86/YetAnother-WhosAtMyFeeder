@@ -247,8 +247,8 @@
     "input_frigate_sublabel": "Etichetta specie Frigate",
     "frigate_fallback_title": "Risultato da Frigate",
     "frigate_fallback_desc": "L'analisi locale dell'immagine non ha soddisfatto i criteri, quindi YA-WAMF ha mantenuto l'etichetta di specie attendibile di Frigate.",
-    "gated_title": "Il video ha indicato un altro uccello",
-    "gated_desc": "La promozione automatica è stata trattenuta perché il punteggio video è inferiore alla soglia minima di confidenza. Esegui Valuta di nuovo per analizzare di nuovo il clip e usare il nuovo risultato, se ne trova uno, oppure abbassa la soglia in Impostazioni → Identificare gli uccelli.",
+    "gated_title": "L’analisi video ha un risultato",
+    "gated_desc": "La promozione automatica è stata trattenuta perché il punteggio video è inferiore alla soglia minima di confidenza. Esegui Valuta di nuovo per valutare di nuovo questa acquisizione e usare il nuovo risultato, se c’è, oppure abbassa la soglia in Impostazioni → Identificare gli uccelli.",
     "evidence": {
       "title": "Evidenze di questa analisi",
       "summary": "Sono stati decodificati {processed} dei {sampled} fotogrammi campionati. Per votare, un fotogramma richiedeva almeno il {threshold}% di confidenza.",

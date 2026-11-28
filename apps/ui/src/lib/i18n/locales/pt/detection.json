@@ -247,8 +247,8 @@
     "input_frigate_sublabel": "Etiqueta de espécie do Frigate",
     "frigate_fallback_title": "Resultado do Frigate",
     "frigate_fallback_desc": "A análise local da imagem não atendeu à política, por isso o YA-WAMF manteve o rótulo de espécie confiável do Frigate.",
-    "gated_title": "O vídeo indicou outra ave",
-    "gated_desc": "A promoção automática foi retida porque a pontuação do vídeo está abaixo do seu piso de confiança mínima. Execute Pontuar novamente para analisar o clipe outra vez e usar o novo resultado, se encontrar um ou reduza o piso em Configurações → Identificar aves.",
+    "gated_title": "A análise de vídeo tem um resultado",
+    "gated_desc": "A promoção automática foi retida porque a pontuação do vídeo está abaixo do seu piso de confiança mínima. Execute Pontuar novamente para pontuar esta captura novamente e usar o novo resultado, se houver um, ou reduza o piso em Configurações → Identificar aves.",
     "evidence": {
       "title": "Evidências desta análise",
       "summary": "Foram decodificados {processed} de {sampled} quadros amostrados. Cada quadro precisava de pelo menos {threshold}% de confiança para votar.",

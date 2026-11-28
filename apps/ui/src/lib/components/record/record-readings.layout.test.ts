@@ -18,8 +18,19 @@ function body(props: Partial<Parameters<typeof render<typeof RecordReadings>>[1]
     }).body;
 }
 
+/** The words the markup shows: every character outside a tag, with each tag read as a space. */
 function text(html: string): string {
-    return html.replace(/<!--[^>]*-->/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    let words = '';
+    let inTag = false;
+    for (const character of html) {
+        if (character === '<') inTag = true;
+        if (!inTag) words += character;
+        else if (character === '>') {
+            inTag = false;
+            words += ' ';
+        }
+    }
+    return words.split(/\s+/).filter(Boolean).join(' ');
 }
 
 beforeAll(() => {
@@ -71,10 +82,14 @@ describe('the snapshot and video readings on a record', () => {
         expect(modalSource).not.toMatch(/default: '[^']*Reclassify/);
         expect(modalSource).not.toContain('apply it anyway');
         expect(modalSource).not.toContain('confirm to apply');
-        expect(modalSource).toContain("default: 'Video named a different bird'");
-        expect(modalSource).toContain('Choose Score again to read the clip again and use the new result if it finds one');
-        expect(enDetection.video_analysis.gated_title).toBe('Video named a different bird');
-        expect(enDetection.video_analysis.gated_desc).toContain('Choose Score again to read the clip again and use the new result if it finds one');
+        // The notice's condition compares labels, so its heading claims no disagreement, and Score
+        // again may use the snapshot when no clip is kept, so its sentence names no source.
+        expect(modalSource).not.toContain('Video named a different bird');
+        expect(modalSource).not.toContain('read the clip again');
+        expect(modalSource).toContain("default: 'Video analysis has a result'");
+        expect(modalSource).toContain('Choose Score again to score this capture again and use the new result if there is one');
+        expect(enDetection.video_analysis.gated_title).toBe('Video analysis has a result');
+        expect(enDetection.video_analysis.gated_desc).toContain('Choose Score again to score this capture again and use the new result if there is one');
     });
 
     it('replaces the held-back notice and the video card in the record rather than repeating them', () => {

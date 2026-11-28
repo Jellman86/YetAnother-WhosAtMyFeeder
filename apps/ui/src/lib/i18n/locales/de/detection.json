@@ -247,8 +247,8 @@
     "input_frigate_sublabel": "Frigate-Artenlabel",
     "frigate_fallback_title": "Ergebnis von Frigate",
     "frigate_fallback_desc": "Die lokale Bildanalyse erfüllte die Richtlinie nicht. Daher hat YA-WAMF das vertrauenswürdige Frigate-Artenlabel beibehalten.",
-    "gated_title": "Video nennt einen anderen Vogel",
-    "gated_desc": "Das Videoergebnis wurde nicht übernommen, weil sein Wert unter Ihrer minimalen Konfidenzuntergrenze liegt. Wählen Sie „Erneut bewerten“, um den Clip erneut auszuwerten und ein neues Ergebnis zu übernehmen, falls eines gefunden wird, oder senken Sie die Untergrenze unter Einstellungen → Vögel bestimmen.",
+    "gated_title": "Videoanalyse hat ein Ergebnis",
+    "gated_desc": "Das Videoergebnis wurde nicht übernommen, weil sein Wert unter Ihrer minimalen Konfidenzuntergrenze liegt. Wählen Sie „Erneut bewerten“, um diese Aufnahme erneut zu bewerten und ein neues Ergebnis zu übernehmen, falls es eines gibt, oder senken Sie die Untergrenze unter Einstellungen → Vögel bestimmen.",
     "evidence": {
       "title": "Belege aus diesem Durchlauf",
       "summary": "{processed} von {sampled} ausgewählten Frames wurden dekodiert. Ein Frame benötigte mindestens {threshold} % Konfidenz, um abzustimmen.",

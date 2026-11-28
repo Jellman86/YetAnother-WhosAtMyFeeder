@@ -2016,11 +2016,11 @@
                     <div class="flex-1 min-w-0 flex flex-col gap-2">
                         <div class="flex flex-col gap-0.5">
                             <span class="text-3xs font-semibold">
-                                {$_('detection.video_analysis.gated_title', { default: 'Video named a different bird' })}
+                                {$_('detection.video_analysis.gated_title', { default: 'Video analysis has a result' })}
                             </span>
                             <span class="text-2xs font-semibold leading-snug">
                                 {$_('detection.video_analysis.gated_desc', {
-                                    default: 'The video result was not applied because its score is below your minimum confidence floor. Choose Score again to read the clip again and use the new result if it finds one, or lower the floor in Settings → Identifying birds.',
+                                    default: 'The video result was not applied because its score is below your minimum confidence floor. Choose Score again to score this capture again and use the new result if there is one, or lower the floor in Settings → Identifying birds.',
                                 })}
                             </span>
                         </div>
