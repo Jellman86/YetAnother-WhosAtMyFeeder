@@ -65,7 +65,7 @@ test('an older disagreement opened from the Explorer list shows both readings', 
 });
 
 test('a video run that settles while the record is open updates the comparison', async ({ page }) => {
-    let answer: unknown = disagreeing;
+    let answer: Record<string, unknown> = disagreeing;
     const reads = await openExplorer(page, () => answer);
     const panel = page.locator('[data-record-readings]');
     await expect(panel).toBeVisible();
