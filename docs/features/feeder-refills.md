@@ -22,6 +22,10 @@ feeder, so the second records nothing new and the page says which refill it matc
 
 A refill cannot be edited. To correct one, delete it and record it again.
 
+After each record or delete, the page reads the refills again and shows what YA-WAMF has saved. If
+the connection drops before YA-WAMF answers, the page says the change could not be confirmed;
+check the list before recording it again.
+
 ## On the timeline
 
 Each refill in the window is a dashed line with a small triangle at its top, in the page's
