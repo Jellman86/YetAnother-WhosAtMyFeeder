@@ -79,6 +79,10 @@ async def test_the_latest_refill_is_named_even_when_it_falls_before_the_window(r
 
 @pytest.mark.asyncio
 async def test_all_time_with_no_capture_history_still_reports_the_latest_refill(refills_stored):
+    # The suite's history is shared, so a capture another test left behind is removed first.
+    async with get_db() as db:
+        await db.execute("DELETE FROM detections")
+        await db.commit()
     async with client(create_access_token("owner")) as owner:
         response = await owner.get("/api/stats/detections/timeline", params={"span": "all"})
     assert response.status_code == 200
