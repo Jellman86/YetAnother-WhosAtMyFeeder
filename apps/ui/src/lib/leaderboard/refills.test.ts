@@ -91,6 +91,16 @@ describe('nextBucketStart', () => {
         expect(nextBucketStart('2026-11-27T15:00:00Z', 'day', 'Asia/Tokyo')).toBe(Date.parse('2026-11-28T15:00:00Z'));
     });
 
+    it('agrees with the timeline on both sides of a skipped local midnight', () => {
+        // Havana jumps from 23:59 directly to 01:00 at 05:00 UTC.
+        expect(nextBucketStart('2026-03-07T05:00:00Z', 'day', 'America/Havana')).toBe(Date.parse('2026-03-08T05:00:00Z'));
+        expect(nextBucketStart('2026-03-08T05:00:00Z', 'day', 'America/Havana')).toBe(Date.parse('2026-03-09T04:00:00Z'));
+    });
+
+    it('ends a day at the first occurrence of an overlapping midnight', () => {
+        expect(nextBucketStart('2026-10-31T04:00:00Z', 'day', 'America/Havana')).toBe(Date.parse('2026-11-01T04:00:00Z'));
+    });
+
     it('ends a month at the start of the next one, however long it is', () => {
         expect(nextBucketStart('2026-02-01T00:00:00Z', 'month', 'Europe/London')).toBe(Date.parse('2026-03-01T00:00:00Z'));
         expect(nextBucketStart('2026-01-01T00:00:00Z', 'month', 'Europe/London')).toBe(Date.parse('2026-02-01T00:00:00Z'));

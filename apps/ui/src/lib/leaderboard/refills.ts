@@ -70,11 +70,9 @@ export function refillsPerBucket<T extends Timed>(markers: readonly RefillMarker
 export type TimelineBucket = 'hour' | 'halfday' | 'day' | 'month';
 
 /** The wall-clock reading of an instant in a zone, as if that reading were UTC. */
-function wallClock(instant: number, timeZone: string): number {
+function wallClock(instant: number, formatter: Intl.DateTimeFormat): number {
     const parts = Object.fromEntries(
-        new Intl.DateTimeFormat('en-GB', {
-            timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit'
-        }).formatToParts(new Date(instant)).map((part) => [part.type, Number(part.value)])
+        formatter.formatToParts(new Date(instant)).map((part) => [part.type, Number(part.value)])
     );
     return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
 }
@@ -88,14 +86,30 @@ export function nextBucketStart(start: string, bucket: TimelineBucket, timeZone:
     const instant = Date.parse(start);
     if (!Number.isFinite(instant)) return null;
     if (bucket === 'hour') return instant + 3_600_000;
-    const wall = new Date(wallClock(instant, timeZone));
-    if (bucket === 'halfday') wall.setUTCHours(wall.getUTCHours() + 12);
-    else if (bucket === 'day') wall.setUTCDate(wall.getUTCDate() + 1);
-    else wall.setUTCMonth(wall.getUTCMonth() + 1);
-    // Find the instant whose wall clock reads `wall`; two passes settle a change of offset between.
-    let guess = wall.getTime();
-    for (let pass = 0; pass < 2; pass += 1) guess += wall.getTime() - wallClock(guess, timeZone);
-    return guess;
+    const formatter = new Intl.DateTimeFormat('en-GB', {
+        timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit'
+    });
+    const wall = new Date(wallClock(instant, formatter));
+    if (bucket === 'halfday') {
+        wall.setUTCHours(wall.getUTCHours() + 12);
+    } else {
+        // A skipped midnight can come back from the server as 01:00 local.
+        wall.setUTCHours(0, 0, 0, 0);
+        if (bucket === 'day') wall.setUTCDate(wall.getUTCDate() + 1);
+        else wall.setUTCMonth(wall.getUTCMonth() + 1);
+    }
+
+    const target = wall.getTime();
+    const day = 86_400_000;
+    const before = target - day;
+    const after = target + day;
+    const withEarlierOffset = target + before - wallClock(before, formatter);
+    const withLaterOffset = target + after - wallClock(after, formatter);
+    // The server's ZoneInfo default uses the earlier offset for gaps and repeated midnights.
+    if (withEarlierOffset === withLaterOffset || wallClock(withEarlierOffset, formatter) === target) {
+        return withEarlierOffset;
+    }
+    return wallClock(withLaterOffset, formatter) === target ? withLaterOffset : withEarlierOffset;
 }
 
 export type RefillAge = { unit: 'minutes' | 'hours' | 'days'; count: number };
