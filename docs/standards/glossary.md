@@ -30,6 +30,7 @@ enforced, or enforced and not listed here.
 | **call** | One bird heard by the microphone (BirdNET-Go). Calls are heard, visits are seen. | |
 | **observation** | Something the owner adds by hand (Add observation) or chooses to send to iNaturalist. Never a camera visit. | |
 | **sighting** | Someone else's report nearby, from eBird. Never this feeder's own visits. | |
+| **refill** | A time the owner filled a feeder, recorded on the Leaderboard or sent by an automation, and marked on the timeline. A refill is never a visit and never changes one. | |
 
 **Detection is internal only.** It is the database row and the Frigate concept, and it stays in
 code, logs, API fields and developer docs. In the UI it is a visit, a capture, a record or a call,
@@ -132,6 +133,7 @@ German is a full locale, not a rendering of the English. It uses the same one-te
 |---|---|---|
 | visit | Besuch | Erkennung, Erkennungen, Sichtung, Sichtungen |
 | capture | Aufnahme | |
+| refill | Nachfüllung | |
 | full clip | vollständiger Clip | Vollbesuch-Clip, Vollbesuch-Clips, Vollbesuche, Vollständiger Besuch, vollständigen Besuchs, Teilweiser Besuch |
 | record | Eintrag | Datensatz, Datensatzes, Datensätze, Datensätzen |
 | call | Ruf | Audioerkennung, Audioerkennungen |
