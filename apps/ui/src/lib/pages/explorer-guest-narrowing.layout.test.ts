@@ -25,6 +25,7 @@ describe('the Explorer after records leave a visitor history', () => {
     it('cancels a record being opened and withdraws Garden captures on a narrowing only, not at an ordinary refresh', () => {
         const narrowed = blockAfter(eventsSource, 'function discardGuestNarrowedAnswers(): void {', '\n    }\n');
         expect(narrowed).toContain('cancelSearchedRecordRead();');
+        expect(narrowed).toContain('dropPendingLinks();');
         expect(narrowed).toContain('gardenLoadGeneration += 1;');
         expect(narrowed).toContain('gardenItems = null;');
         const rows = blockAfter(eventsSource, 'function discardGuestRows(): void {', '\n    }\n');
@@ -32,6 +33,13 @@ describe('the Explorer after records leave a visitor history', () => {
         expect(rows).not.toContain('gardenItems');
         const refreshed = blockAfter(eventsSource, 'let handledPublicHistoryVersion = detectionsStore.publicHistoryVersion;');
         expect(refreshed).not.toContain('discardGuestNarrowedAnswers');
+        expect(refreshed).not.toContain('Link');
+    });
+
+    it('reads the narrowing count untracked where a link read starts, so a narrowing never starts a read', () => {
+        expect(eventsSource).toContain('const narrowing = untrack(() => detectionsStore.publicNarrowingEpoch);');
+        const gardenLink = blockAfter(eventsSource, '// Reading the linked record is I/O; it waits until Garden is known to be readable here.');
+        expect(gardenLink).not.toContain('publicNarrowingEpoch');
     });
 
     it('gives the record search the narrowing count for a visitor only', () => {

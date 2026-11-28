@@ -76,7 +76,7 @@
     const current = $derived(answered === text.trim() ? response : null);
     const groups = $derived(explorerSearchGroups({ query, response: current, facetSpecies: species, cameras, cameraCounts }));
     const options = $derived(groups.flatMap((group) => group.options));
-    const settled = $derived(!loading && (!query.askServer || current !== null || failed));
+    const settled = $derived(!loading && (!query.askServer || current !== null || failed || cleared));
     const expanded = $derived(open && options.length > 0);
     const activeOption = $derived(expanded ? options[Math.min(activeIndex, options.length - 1)] : undefined);
 
@@ -91,7 +91,7 @@
     const status = $derived.by((): string => {
         const typed = text.trim();
         if (!open || !typed) return '';
-        if (cleared && query.askServer) {
+        if (cleared && query.askServer && !activeOption) {
             return $_('events.search.cleared', { default: 'These results were cleared because the shared history changed. Press Enter to search again.' });
         }
         if (!settled) return $_('events.search.searching', { default: 'Searching…' });
@@ -220,12 +220,12 @@
             event.preventDefault();
             move(-1);
         } else if (event.key === 'Enter') {
-            if (cleared && query.askServer) {
-                event.preventDefault();
-                searchAgain();
-            } else if (activeOption) {
+            if (activeOption) {
                 event.preventDefault();
                 choose(activeOption);
+            } else if (cleared && query.askServer) {
+                event.preventDefault();
+                searchAgain();
             }
         } else if (event.key === 'Escape') {
             if (text || open) {

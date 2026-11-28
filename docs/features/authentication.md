@@ -180,10 +180,10 @@ public through a cached annotation or upstream fetch. When you hide or delete a 
 guest Explorer drops its results, Garden captures and filter counts at once, and shows them loading
 until the next scheduled history refresh reads them again. That takes about 8 seconds at the default
 limit of 30 requests a minute, and up to about 4 minutes when idle at 1 a minute; a refresh already
-running or a retry can make it longer. A record link still being read then does not open, and is
-read again at that refresh. The record search drops its answer and keeps the guest's text: the
-guest presses Enter or types to search again, so a narrowing spends none of their request limit on
-it. A new capture discards nothing when it arrives; as before, the Explorer reads its page again at
+running or a retry can make it longer. A record or Garden link still being read then is cancelled
+and dropped: it does not open and is not read again. The record search drops its answer and keeps
+the guest's text: the guest presses Enter or types to search again, so a narrowing spends none of
+their request limit on it. A new capture discards nothing when it arrives; as before, the Explorer reads its page again at
 the next scheduled refresh. Other guest pages, such as the Dashboard, catch up at that refresh. A
 failed refresh clears stale guest rows; very low request limits or several visitors sharing an
 address may require a later manual refresh.
