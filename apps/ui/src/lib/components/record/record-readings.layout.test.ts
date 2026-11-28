@@ -67,9 +67,14 @@ describe('the snapshot and video readings on a record', () => {
         expect(modalSource).toContain('onscoreagain={readings.needsPerson && videoPromotionGated && onReclassify ? handleReclassifyClick : undefined}');
     });
 
-    it('names the action Score again in the English fallback too', () => {
+    it('says Score again asks for a new score, in the English fallback too', () => {
         expect(modalSource).not.toMatch(/default: '[^']*Reclassify/);
-        expect(modalSource).toContain('Choose Score again to apply it anyway');
+        expect(modalSource).not.toContain('apply it anyway');
+        expect(modalSource).not.toContain('confirm to apply');
+        expect(modalSource).toContain("default: 'Video named a different bird'");
+        expect(modalSource).toContain('Choose Score again to read the clip again and use the new result if it finds one');
+        expect(enDetection.video_analysis.gated_title).toBe('Video named a different bird');
+        expect(enDetection.video_analysis.gated_desc).toContain('Choose Score again to read the clip again and use the new result if it finds one');
     });
 
     it('replaces the held-back notice and the video card in the record rather than repeating them', () => {

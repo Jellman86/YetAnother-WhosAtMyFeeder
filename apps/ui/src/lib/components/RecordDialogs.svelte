@@ -89,7 +89,7 @@
     // An owner's record shows the snapshot and video readings when they disagree (#804). List reads
     // leave those out, so the record reads its own detail when it opens and again when its video
     // reading finishes. The key moves only for those, so an unrelated live edit neither repeats nor
-    // cancels the read; only the readings are taken from the answer.
+    // cancels the read; only the video reading and its comparison are taken from the answer.
     const readingsKey = $derived(
         record
             ? readingsReadKey(record, detectionsStore.settledReclassifications.get(record.frigate_event), authStore.hasOwnerAccess)
@@ -100,7 +100,8 @@
         const eventId = untrack(() => record?.frigate_event);
         if (!eventId) return;
         const controller = new AbortController();
-        fetchEvents({ eventId, limit: 1, fields: 'detail', requestKey: null, signal: controller.signal })
+        // A record opened from the Hidden list is hidden; the exact read must ask for hidden captures.
+        fetchEvents({ eventId, includeHidden: true, limit: 1, fields: 'detail', requestKey: null, signal: controller.signal })
             .then(([detail]) => {
                 const current = record;
                 if (controller.signal.aborted || !detail || current?.frigate_event !== eventId) return;

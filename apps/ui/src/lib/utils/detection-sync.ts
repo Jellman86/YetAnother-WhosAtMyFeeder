@@ -30,12 +30,28 @@ function detectionSyncSignature(d: Detection): string {
 }
 
 /**
+ * Whether `incoming` describes an older video reading than the one `current` shows. A reading with
+ * no time cannot prove it is newer than one that has a time, so it counts as older.
+ */
+export function isOlderVideoReading(current: Detection, incoming: Partial<Detection>): boolean {
+    const shown = Date.parse(current.video_classification_timestamp ?? '');
+    if (!Number.isFinite(shown)) return false;
+    const offered = Date.parse(incoming.video_classification_timestamp ?? '');
+    return !Number.isFinite(offered) || offered < shown;
+}
+
+/**
  * `current` with the fields a live update defined, or `current` itself when nothing shown changed,
- * so a caller can compare identities and skip a redraw.
+ * so a caller can compare identities and skip a redraw. A row describing an older video reading
+ * (the list read before the record read its own detail) keeps its other fields but cannot roll the
+ * record's video reading back.
  */
 export function withLiveFields(current: Detection, patch: Partial<Detection> | undefined): Detection {
     if (!patch) return current;
-    const defined = Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined)) as Partial<Detection>;
+    const olderVideo = isOlderVideoReading(current, patch);
+    const defined = Object.fromEntries(
+        Object.entries(patch).filter(([key, value]) => value !== undefined && !(olderVideo && key.startsWith('video_classification_')))
+    ) as Partial<Detection>;
     const merged = { ...current, ...defined } as Detection;
     return detectionSyncSignature(merged) === detectionSyncSignature(current) ? current : merged;
 }

@@ -36,6 +36,22 @@ describe('an open record follows the live store', () => {
         expect(withLiveFields(record, { classification_input: { source: 'owner_species_choice' } })).not.toBe(record);
     });
 
+    it('never lets a list row with an older video reading roll back the one the record read', () => {
+        const read = { ...record, video_classification_status: 'completed', video_classification_label: 'Pica pica',
+            video_classification_timestamp: '2026-11-26T08:10:00Z', reading_agreement: 'disagree' } as Detection;
+        const staleRow = { display_name: 'Robin', video_classification_status: 'processing', video_classification_label: undefined,
+            video_classification_timestamp: '2026-11-26T08:01:00Z' } as Partial<Detection>;
+        const next = withLiveFields(read, staleRow);
+        expect(next.display_name).toBe('Robin');
+        expect(next.video_classification_status).toBe('completed');
+        expect(next.video_classification_timestamp).toBe('2026-11-26T08:10:00Z');
+        // A row with no time for its video reading cannot prove it is newer either.
+        expect(withLiveFields(read, { video_classification_status: 'processing' })).toBe(read);
+        // A run that started later does replace it.
+        const newer = withLiveFields(read, { video_classification_status: 'pending', video_classification_timestamp: '2026-11-26T09:00:00Z' });
+        expect(newer.video_classification_status).toBe('pending');
+    });
+
     it('notices a bird count change', () => {
         const counted = withLiveFields(record, { bird_summary: { count: 2 } as unknown as Detection['bird_summary'] });
         expect(counted).not.toBe(record);

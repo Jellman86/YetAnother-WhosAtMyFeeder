@@ -19,7 +19,10 @@ const disagreeing = {
     video_reading: { label: 'Pica pica', scientific_name: 'Pica pica', common_name: 'Eurasian Magpie', score: 0.67 }
 };
 
-async function openExplorer(page: Page, detail: () => unknown): Promise<string[]> {
+interface Opening { row?: Record<string, unknown>; hidden?: boolean }
+
+async function openExplorer(page: Page, detail: () => Record<string, unknown>, opening: Opening = {}): Promise<string[]> {
+    const row = { ...listRow, ...opening.row };
     const detailReads: string[] = [];
     await page.route('https://fonts.googleapis.com/**', (route) => route.fulfill({ contentType: 'text/css', body: '' }));
     await page.route('https://fonts.gstatic.com/**', (route) => route.abort());
@@ -28,13 +31,16 @@ async function openExplorer(page: Page, detail: () => unknown): Promise<string[]
         const path = url.pathname;
         if (path === '/api/events' && url.searchParams.get('event_id') === 'pigeon') {
             detailReads.push(url.searchParams.get('fields') ?? '');
-            return route.fulfill({ json: [detail()] });
+            const answer = detail();
+            // As the server does, a hidden capture is left out unless the read asks for hidden ones.
+            if (answer.is_hidden && url.searchParams.get('include_hidden') !== 'true') return route.fulfill({ json: [] });
+            return route.fulfill({ json: [answer] });
         }
         if (path === '/api/events') return route.fulfill({ json: [] });
         if (path === '/api/visits') {
             return route.fulfill({ json: { total: 1, gap_seconds: 60, visits: [{
                 visit_id: 'pigeon', start_time: at, end_time: at, capture_count: 1, best_score: 0.99, needs_review: false,
-                owner_confirmed: false, audio_confirmed: false, representative: listRow, latest: listRow, peak_capture: null
+                owner_confirmed: false, audio_confirmed: false, representative: row, latest: row, peak_capture: null
             }] } });
         }
         if (path.startsWith('/api/audio/context/')) return route.fulfill({ json: [] });
@@ -44,7 +50,7 @@ async function openExplorer(page: Page, detail: () => unknown): Promise<string[]
         if (path.endsWith('/labels') || path.endsWith('/species')) return route.fulfill({ json: [] });
         return route.fulfill({ json: { count: 0 } });
     });
-    await page.goto('/browser-tests/owner-history.html?surface=explorer');
+    await page.goto(`/browser-tests/owner-history.html?surface=explorer${opening.hidden ? '&hidden=1' : ''}`);
     await page.locator('[data-explorer-visit="pigeon"] [data-detection-card]').click();
     await expect(page.locator('[data-detection-detail-modal] [data-detection-modal-close]')).toBeVisible({ timeout: 30_000 });
     return detailReads;
@@ -67,5 +73,27 @@ test('a video run that settles while the record is open updates the comparison',
     answer = { ...listRow, video_classification_label: 'Columba palumbus', video_classification_score: 0.95, reading_agreement: 'agree' };
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture-run-settled', { detail: 'pigeon' })));
     await expect(panel).toHaveCount(0);
-    expect(reads).toEqual(['detail', 'detail']);
+    // One read for the open and one for the run; taking the new reading may confirm it once more.
+    expect(reads.length).toBeGreaterThanOrEqual(2);
+    expect(reads.length).toBeLessThanOrEqual(3);
+    expect(reads.every((fields) => fields === 'detail')).toBe(true);
+});
+
+test('a run that finishes while the record is open shows the comparison and clears the waiting state', async ({ page }) => {
+    const running = { ...listRow, video_classification_status: 'processing', video_classification_label: undefined, video_classification_score: undefined };
+    let answer: Record<string, unknown> = running;
+    await openExplorer(page, () => answer, { row: running });
+    const record = page.locator('[data-detection-detail-modal]');
+    await expect(record.getByText('Preparing video analysis')).toBeVisible();
+
+    answer = { ...disagreeing, video_classification_timestamp: new Date().toISOString() };
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture-run-settled', { detail: 'pigeon' })));
+    await expect(record.locator('[data-record-readings]')).toHaveAttribute('data-record-readings', 'needs-person');
+    await expect(record.getByText('Preparing video analysis')).toHaveCount(0);
+});
+
+test('a hidden capture opened from the Hidden list shows both readings', async ({ page }) => {
+    const hidden = { ...disagreeing, is_hidden: true };
+    await openExplorer(page, () => hidden, { row: { is_hidden: true }, hidden: true });
+    await expect(page.locator('[data-record-readings]')).toHaveAttribute('data-record-readings', 'needs-person');
 });

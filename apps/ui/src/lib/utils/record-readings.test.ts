@@ -70,6 +70,28 @@ describe('withReadings', () => {
         expect(next.video_reading).toBeNull();
     });
 
+    it('takes the finished video reading from the same answer as its comparison, and keeps owner edits', () => {
+        const opened = { ...listRow, video_classification_status: 'processing', video_classification_label: undefined, video_classification_score: undefined,
+            manual_tagged: true, classification_input: { source: 'owner_species_choice' }, display_name: 'Chosen by the owner' } as Detection;
+        const detail = { ...listRow, display_name: 'Older name on the server', manual_tagged: false, classification_input: null,
+            video_classification_timestamp: '2026-10-02T09:10:00Z', reading_agreement: 'disagree', snapshot_reading: snapshot, video_reading: video } as Detection;
+        const next = withReadings(opened, detail);
+        expect(next.video_classification_status).toBe('completed');
+        expect(next.video_classification_label).toBe('Pica pica');
+        expect(next.video_classification_score).toBe(0.67);
+        expect(next.video_classification_timestamp).toBe('2026-10-02T09:10:00Z');
+        expect(next.reading_agreement).toBe('disagree');
+        expect(next.display_name).toBe('Chosen by the owner');
+        expect(next.manual_tagged).toBe(true);
+        expect(next.classification_input).toEqual({ source: 'owner_species_choice' });
+    });
+
+    it('never lets an older answer roll back a newer video reading', () => {
+        const shown = { ...listRow, video_classification_timestamp: '2026-10-02T10:00:00Z', video_classification_label: 'Columba palumbus', reading_agreement: 'agree' } as Detection;
+        const older = { ...listRow, video_classification_timestamp: '2026-10-02T09:03:00Z', reading_agreement: 'disagree', snapshot_reading: snapshot, video_reading: video } as Detection;
+        expect(withReadings(shown, older)).toBe(shown);
+    });
+
     it('keeps the same record when the detail says what it already shows', () => {
         const shown = { ...listRow, reading_agreement: 'disagree', snapshot_reading: snapshot, video_reading: video } as Detection;
         expect(withReadings(shown, { ...shown, snapshot_reading: { ...snapshot } } as Detection)).toBe(shown);

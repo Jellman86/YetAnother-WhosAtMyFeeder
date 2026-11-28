@@ -1,4 +1,5 @@
 import type { Detection } from '../api';
+import { isOlderVideoReading } from './detection-sync';
 
 /**
  * An open record's snapshot and video readings (#804) are owner evidence the list reads leave out,
@@ -27,21 +28,35 @@ export function readingsReadKey(detection: Detection, settledVersion: number | u
     ]);
 }
 
+/** The video reading's own fields, taken with its comparison so the record shows them together. */
+const VIDEO_READING_FIELDS = [
+    'video_classification_status',
+    'video_classification_label',
+    'video_classification_score',
+    'video_classification_timestamp',
+    'video_classification_error',
+    'video_classification_provider',
+    'video_classification_backend',
+    'video_classification_model_id',
+    'video_classification_model_name',
+    'video_classification_input_source',
+    'video_classification_diagnostics'
+] as const satisfies readonly (keyof Detection)[];
+
 /**
- * `current` with the readings the detail read found, a missing one cleared, or `current` itself when
- * they are what it already shows. Only these fields are taken, so the read never undoes an edit the
- * record made while it was in flight.
+ * `current` with the video reading and its comparison from the detail read, a missing one cleared,
+ * or `current` itself when they are what it already shows, or when the answer describes an older
+ * video reading than the record already has. Nothing else is taken, so the read never undoes an
+ * owner edit made while it was in flight.
  */
 export function withReadings(current: Detection, detail: Detection): Detection {
-    const readings = {
-        reading_agreement: detail.reading_agreement ?? null,
-        snapshot_reading: detail.snapshot_reading ?? null,
-        video_reading: detail.video_reading ?? null
-    };
-    const shown = {
-        reading_agreement: current.reading_agreement ?? null,
-        snapshot_reading: current.snapshot_reading ?? null,
-        video_reading: current.video_reading ?? null
-    };
-    return JSON.stringify(readings) === JSON.stringify(shown) ? current : { ...current, ...readings };
+    if (isOlderVideoReading(current, detail)) return current;
+    const pick = (source: Detection): Partial<Detection> => ({
+        ...Object.fromEntries(VIDEO_READING_FIELDS.map((field) => [field, source[field] ?? null])),
+        reading_agreement: source.reading_agreement ?? null,
+        snapshot_reading: source.snapshot_reading ?? null,
+        video_reading: source.video_reading ?? null
+    });
+    const taken = pick(detail);
+    return JSON.stringify(taken) === JSON.stringify(pick(current)) ? current : ({ ...current, ...taken } as Detection);
 }
