@@ -80,6 +80,10 @@ class FeederRefillPage(BaseModel):
     offset: int
     start: str
     end: str
+    latest: FeederRefill | None = Field(
+        default=None,
+        description="The newest refill at or before end, inside the window or not; null when there is none",
+    )
 
 
 class FeederRefillDeleted(BaseModel):
@@ -118,7 +122,9 @@ async def list_refills(
     if window_end - window_start > MAX_WINDOW:
         raise HTTPException(status_code=422, detail="Ask for at most 400 days of refills at a time.")
     async with get_db() as db:
-        items, total = await FeederRefillRepository(db).in_window(window_start, window_end, limit=limit, offset=offset)
+        repository = FeederRefillRepository(db)
+        items, total = await repository.in_window(window_start, window_end, limit=limit, offset=offset)
+        latest = await repository.latest(window_end)
     return FeederRefillPage(
         items=[_refill(item) for item in items],
         total=total,
@@ -126,6 +132,7 @@ async def list_refills(
         offset=offset,
         start=serialize_api_datetime(window_start) or "",
         end=serialize_api_datetime(window_end) or "",
+        latest=_refill(latest) if latest else None,
     )
 
 

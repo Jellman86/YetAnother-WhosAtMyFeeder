@@ -1124,6 +1124,12 @@ export interface components {
     label: string;
     unique_species?: number;
 };
+    DetectionsTimelineRefill: {
+    camera_name?: string | null;
+    id: number;
+    note?: string | null;
+    refilled_at: string;
+};
     DetectionsTimelineResponse: {
     daily: Array<components['schemas']['DailyCount']>;
     days: number;
@@ -1134,7 +1140,9 @@ export interface components {
     bucket: string;
     compare_series?: Array<components['schemas']['DetectionsTimelineCompareSeries']> | null;
     daily_totals?: components['schemas']['DailyTotalsCoverage'];
+    latest_refill?: components['schemas']['DetectionsTimelineRefill'] | null;
     points: Array<components['schemas']['DetectionsTimelinePoint']>;
+    refills?: Array<components['schemas']['DetectionsTimelineRefill']> | null;
     span: string;
     sunrise_range?: string | null;
     sunset_range?: string | null;
@@ -1372,6 +1380,7 @@ export interface components {
     FeederRefillPage: {
     end: string;
     items: Array<components['schemas']['FeederRefill']>;
+    latest?: components['schemas']['FeederRefill'] | null;
     limit: number;
     offset: number;
     start: string;

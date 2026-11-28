@@ -117,6 +117,24 @@ class FeederRefillRepository:
             rows = await cursor.fetchall()
         return [_from_row(row) for row in rows], total
 
+    async def for_chart(self, start: datetime, end: datetime, *, limit: int) -> list[StoredRefill]:
+        """The refills between two times inclusive, oldest first, as a timeline draws them."""
+        async with self.db.execute(
+            f"SELECT {_COLUMNS} FROM feeder_refills WHERE refilled_at BETWEEN ? AND ? ORDER BY refilled_at, id LIMIT ?",
+            (serialize_storage_datetime(start), serialize_storage_datetime(end), limit),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [_from_row(row) for row in rows]
+
+    async def latest(self, at_or_before: datetime) -> StoredRefill | None:
+        """The newest refill at or before a time, however long ago it was."""
+        async with self.db.execute(
+            f"SELECT {_COLUMNS} FROM feeder_refills WHERE refilled_at <= ? ORDER BY refilled_at DESC, id DESC LIMIT 1",
+            (serialize_storage_datetime(at_or_before),),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return _from_row(row) if row else None
+
     async def delete(self, refill_id: int) -> bool:
         cursor = await self.db.execute("DELETE FROM feeder_refills WHERE id = ?", (refill_id,))
         deleted = cursor.rowcount == 1

@@ -5,6 +5,11 @@
     import Disclosure from '../components/ui/Disclosure.svelte';
     import ChartFigure from '../components/ui/ChartFigure.svelte';
     import DailyTotalsNote from '../components/DailyTotalsNote.svelte';
+    import RecordRefillDialog from '../components/RecordRefillDialog.svelte';
+    import { ApiRequestError } from '../api/core';
+    import { asTimelineRefill, deleteRefill, fetchLatestRefill, type FeederRefillRecorded, type TimelineRefill } from '../api/refills';
+    import { newerRefill, placeRefills, refillAge, refillsPerBucket, refillsShown, type RefillEdits } from '../leaderboard/refills';
+    import { confirmDialog } from '../stores/confirm_dialog.svelte';
     import { bucketPrecipitation, chartTable, shareTable, type ChartSeries } from '../utils/chart-table';
     import CaptureWall from '../components/CaptureWall.svelte';
     import SpeciesChecks from '../components/SpeciesChecks.svelte';
@@ -58,7 +63,7 @@
     import { themeStore } from '../stores/theme.svelte';
     import { birdNames } from '../naming';
     import { formatTemperature } from '../utils/temperature';
-    import { formatDateTime, formatHour, formatShortDay } from '../utils/datetime';
+    import { formatDateTime, formatHour, formatShortDay, formatTime } from '../utils/datetime';
     import { getErrorMessage, isTransientRequestError } from '../utils/error-handling';
     import {
         convertWindSpeed,
@@ -188,6 +193,24 @@
         const channels = typeof document === 'undefined' ? '' : getComputedStyle(document.documentElement).getPropertyValue('--rain-band').trim();
         return channels ? `rgb(${channels} / ${alpha.toFixed(3)})` : 'transparent';
     }
+    /**
+     * A refill is drawn as a dashed line in the page's strongest ink with a triangle at its head,
+     * so the key can name it by shape as well as by colour (read from the page, as for the rain).
+     */
+    function refillInk(): string {
+        const channels = typeof document === 'undefined' ? '' : getComputedStyle(document.documentElement).getPropertyValue('--ink-strong').trim();
+        return channels ? `rgb(${channels})` : '#0f172a';
+    }
+    // Feeder refills (#946) are the owner's: a guest's timeline carries none and the page asks for none.
+    const canRecordRefills = $derived(authStore.hasOwnerAccess);
+    // What the owner recorded or deleted here since the timeline was read; cleared with each new read.
+    let refillEdits = $state.raw<RefillEdits<TimelineRefill>>({ added: [], removed: [] });
+    // The newest refill as this page last learned it; undefined until a change here moved it.
+    let latestRefillOverride = $state.raw<TimelineRefill | null | undefined>(undefined);
+    let latestRefillUnread = $state(false);
+    let recordingRefill = $state(false);
+    let refillStatus = $state<string | null>(null);
+    let deletingRefillId = $state<number | null>(null);
     let includeUnknownBird = $state(false);
     const spanOptions = $derived<{ value: NonNullable<LeaderboardSpan>; label: string }[]>([
         { value: 'today', label: $_('leaderboard.sort_by_today', { default: 'Today' }) },
@@ -942,6 +965,10 @@
         hiddenDonutState = { theme: '', indices: [] };
         hiddenTimelineSeries = [];
         chartsDayChanged = false;
+        refillEdits = { added: [], removed: [] };
+        latestRefillOverride = undefined;
+        latestRefillUnread = false;
+        refillStatus = null;
         if (timelineResult.status === 'fulfilled') {
             timeline = timelineResult.value;
         } else {
@@ -1079,6 +1106,9 @@
             `${$_('leaderboard.metric_peak', { default: 'Peak' })}: ${formatMetricValue(metricPeak())}`,
             `${$_('leaderboard.metric_avg', { default: 'Avg' })}: ${formatMetricValue(metricAvg())}`
         ];
+        if (refillMarkers.length > 0) {
+            parts.push($_('leaderboard.refill.caption', { values: { count: refillMarkers.length }, default: '{count, plural, one {# refill marked} other {# refills marked}}' }));
+        }
         if (unidentifiedCount > 0 && !includeUnknownBird) {
             parts.push($_('leaderboard.includes_unidentified', { values: { count: unidentifiedCount.toLocaleString() }, default: 'including {count} not identified to species' }));
         }
@@ -1211,6 +1241,91 @@
         }
         return annotations;
     });
+
+    const shownRefills = $derived(
+        canRecordRefills && timeline ? refillsShown(timeline.refills, refillEdits, timeline.window_start, timeline.window_end) : []
+    );
+    const latestRefill = $derived(
+        canRecordRefills ? (latestRefillOverride === undefined ? (timeline?.latest_refill ?? null) : latestRefillOverride) : null
+    );
+    const refillBucketStarts = $derived(timelinePoints().map((point) => point.bucket_start).filter((start) => Number.isFinite(Date.parse(start))));
+    const refillMarkers = $derived(placeRefills(refillBucketStarts, timeline?.window_start ?? '', timeline?.window_end ?? '', shownRefills));
+
+    /** "Last refilled 3 days ago (birdcam), 25 Nov 09:15." or why there is no such line. */
+    const lastRefillLine = $derived.by(() => {
+        if (latestRefillUnread) {
+            return $_('leaderboard.refill.latest_unread', { default: 'The last refill could not be read. Reload the page to see it.' });
+        }
+        if (!latestRefill) {
+            return $_('leaderboard.refill.none', { default: 'No refill recorded yet. Record one when you fill a feeder, and it is marked on this chart.' });
+        }
+        const age = refillAge(latestRefill.refilled_at, Date.now());
+        const ageText = !age || age.count === 0
+            ? $_('leaderboard.refill.age_now', { default: 'just now' })
+            : $_(`leaderboard.refill.age_${age.unit}`, { values: { count: age.count }, default: age.unit === 'days' ? '{count, plural, one {# day ago} other {# days ago}}' : age.unit === 'hours' ? '{count, plural, one {# hour ago} other {# hours ago}}' : '{count, plural, one {# minute ago} other {# minutes ago}}' });
+        const when = formatDateTime(latestRefill.refilled_at);
+        return latestRefill.camera_name
+            ? $_('leaderboard.refill.last_camera', { values: { age: ageText, camera: latestRefill.camera_name, when }, default: 'Last refilled {age} ({camera}), {when}.' })
+            : $_('leaderboard.refill.last', { values: { age: ageText, when }, default: 'Last refilled {age}, {when}.' });
+    });
+
+    function refillInWindow(refill: TimelineRefill): boolean {
+        return timeline ? refillsShown([refill], { added: [], removed: [] }, timeline.window_start, timeline.window_end).length > 0 : false;
+    }
+
+    function refillRecorded(result: FeederRefillRecorded): void {
+        recordingRefill = false;
+        const refill = asTimelineRefill(result.refill);
+        const when = formatDateTime(refill.refilled_at);
+        refillEdits = { ...refillEdits, added: [...refillEdits.added, refill] };
+        if (result.outcome === 'recorded') {
+            latestRefillOverride = newerRefill(latestRefill, refill);
+            refillStatus = refillInWindow(refill)
+                ? $_('leaderboard.refill.recorded', { values: { when }, default: 'Refill recorded for {when}.' })
+                : $_('leaderboard.refill.recorded_outside', { values: { when }, default: 'Refill recorded for {when}. It falls outside this window, so this chart does not mark it.' });
+        } else if (result.outcome === 'within_cooldown') {
+            refillStatus = $_('leaderboard.refill.within_cooldown', { values: { when }, default: 'A refill of this feeder was already recorded for {when}, within 15 minutes of this one, so nothing new was added.' });
+        } else {
+            refillStatus = $_('leaderboard.refill.same_event', { values: { when }, default: 'This refill was already recorded for {when}, so nothing new was added.' });
+        }
+    }
+
+    async function removeRefill(refill: TimelineRefill): Promise<void> {
+        const when = formatDateTime(refill.refilled_at);
+        const confirmed = await confirmDialog.request({
+            title: $_('leaderboard.refill.delete_title', { default: 'Delete this refill?' }),
+            message: $_('leaderboard.refill.delete_message', { values: { when }, default: 'The refill at {when} is removed for good and leaves the chart. Record it again if you need it back.' }),
+            confirmLabel: $_('leaderboard.refill.delete_confirm', { default: 'Delete refill' }),
+            tone: 'danger'
+        });
+        if (!confirmed) return;
+        deletingRefillId = refill.id;
+        try {
+            try {
+                await deleteRefill(refill.id);
+                refillStatus = $_('leaderboard.refill.deleted', { values: { when }, default: 'The refill at {when} was deleted.' });
+            } catch (deleteError) {
+                if (!(deleteError instanceof ApiRequestError && deleteError.status === 404)) throw deleteError;
+                refillStatus = $_('leaderboard.refill.already_deleted', { values: { when }, default: 'The refill at {when} had already been deleted.' });
+            }
+            refillEdits = { ...refillEdits, removed: [...refillEdits.removed, refill.id] };
+            if (latestRefill?.id === refill.id) {
+                try {
+                    const latest = await fetchLatestRefill();
+                    latestRefillOverride = latest ? asTimelineRefill(latest) : null;
+                } catch (error) {
+                    logger.warn('Latest refill could not be read after a delete', { message: getErrorMessage(error) });
+                    latestRefillOverride = null;
+                    latestRefillUnread = true;
+                }
+            }
+        } catch (error) {
+            logger.warn('Refill could not be deleted', { message: getErrorMessage(error) });
+            refillStatus = $_('leaderboard.refill.delete_failed', { values: { when }, default: 'The refill at {when} was not deleted. Check that YA-WAMF can be reached, then delete it again.' });
+        } finally {
+            deletingRefillId = null;
+        }
+    }
 
     let chartOptions = $derived((): MixedCanvasChartConfig => {
         const points = timelinePoints();
@@ -1370,12 +1485,45 @@
                 ctx.restore();
             }
         };
+        const markers = refillMarkers;
+        const refillPlugin: Plugin<'bar' | 'line'> = {
+            id: 'leaderboardRefills',
+            afterDatasetsDraw(chart) {
+                const xScale = chart.scales.x;
+                if (!xScale || !markers.length) return;
+                const { ctx, chartArea } = chart;
+                const gap = indexedPoints.length > 1
+                    ? Math.abs(xScale.getPixelForValue(1) - xScale.getPixelForValue(0))
+                    : chartArea.width;
+                const ink = refillInk();
+                ctx.save();
+                ctx.strokeStyle = ink;
+                ctx.fillStyle = ink;
+                ctx.lineWidth = 2;
+                for (const { index, fraction } of markers) {
+                    const x = Math.min(chartArea.right - 1, Math.max(chartArea.left + 1, xScale.getPixelForValue(index) - gap / 2 + fraction * gap));
+                    ctx.setLineDash([4, 3]);
+                    ctx.beginPath();
+                    ctx.moveTo(x, chartArea.top + 7);
+                    ctx.lineTo(x, chartArea.bottom);
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+                    ctx.beginPath();
+                    ctx.moveTo(x - 5, chartArea.top);
+                    ctx.lineTo(x + 5, chartArea.top);
+                    ctx.lineTo(x, chartArea.top + 7);
+                    ctx.closePath();
+                    ctx.fill();
+                }
+                ctx.restore();
+            }
+        };
         const gridColor = isDark() ? 'rgba(148,163,184,0.12)' : 'rgba(148,163,184,0.2)';
         const textColor = isDark() ? '#94a3b8' : '#64748b';
         return {
             type: detectionUsesBars() ? 'bar' : 'line',
             data: { labels, datasets },
-            plugins: [rainPlugin],
+            plugins: [rainPlugin, refillPlugin],
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
@@ -1571,7 +1719,18 @@
                 format: (value) => formatPrecipitation(value, weatherUnitSystem, { metric: $_('common.unit_mm', { default: 'mm' }), imperial: $_('common.unit_in', { default: 'in' }) })
             });
         }
-        return chartTable($_('common.period', { default: 'Period' }), (config.data.labels ?? []).map(String), [...series, ...weather], figureValue);
+        const table = chartTable($_('common.period', { default: 'Period' }), (config.data.labels ?? []).map(String), [...series, ...weather], figureValue);
+        // A week or month buckets by day, so a marker sits on a day; the table carries each refill's exact time.
+        if (!refillMarkers.length) return table;
+        const perBucket = refillsPerBucket(refillMarkers, table.rows.length);
+        const refillTime = (refill: TimelineRefill): string => {
+            const at = timeline?.bucket === 'month' ? formatDateTime(refill.refilled_at) : formatTime(refill.refilled_at);
+            return refill.camera_name ? `${at} (${refill.camera_name})` : at;
+        };
+        return {
+            columns: [...table.columns, $_('leaderboard.refill.table_column', { default: 'Refills' })],
+            rows: table.rows.map((row, index) => [...row, (perBucket[index] ?? []).map(refillTime).join(', ')])
+        };
     });
     const heatmapTable = $derived(
         weekdayHourTable(shownHeatmap?.cells ?? [], { day: $_('leaderboard.heatmap_day_column', { default: 'Day' }), weekday: weekdayLabel, hour: formatHour })
@@ -2234,6 +2393,59 @@
                     </div>
                 {/if}
 
+                {#if refillMarkers.length > 0}
+                    <p class="mt-2 inline-flex items-center gap-1.5 text-xs text-ink" data-leaderboard-refill-key>
+                        <svg class="h-4 w-3 shrink-0 text-strong" viewBox="0 0 12 16" aria-hidden="true">
+                            <path d="M1 0h10L6 6z" fill="currentColor"></path>
+                            <path d="M6 6v10" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2"></path>
+                        </svg>
+                        {$_('leaderboard.refill.key', { default: 'Refill: a dashed line with a triangle at its top. The table lists each refill with its exact time.' })}
+                    </p>
+                {/if}
+
+                {#if canRecordRefills && timeline}
+                    <div class="mt-4 border-t border-line pt-4" data-leaderboard-refills>
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <p class="min-w-0 flex-1 basis-64 text-sm text-ink" data-leaderboard-last-refill>{lastRefillLine}</p>
+                            <button type="button" class="btn btn-secondary min-h-11 px-3 text-xs" onclick={() => (recordingRefill = true)} data-leaderboard-record-refill>
+                                {$_('leaderboard.refill.record', { default: 'Record a refill' })}
+                            </button>
+                        </div>
+                        <p class="mt-2 text-sm text-muted" role="status" data-leaderboard-refill-status>{refillStatus ?? ''}</p>
+                        {#if shownRefills.length > 0}
+                            <details class="group/refills mt-2" data-leaderboard-refill-list>
+                                <summary class="inline-flex min-h-11 cursor-pointer list-none items-center gap-1.5 rounded-lg text-xs font-semibold text-accent-ink focus-ring">
+                                    <svg class="h-3.5 w-3.5 transition-transform group-open/refills:rotate-90 motion-reduce:transition-none" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                        <path d="M6 4l4 4-4 4" />
+                                    </svg>
+                                    {$_('leaderboard.refill.in_window', { values: { count: shownRefills.length }, default: '{count, plural, one {# refill in this window} other {# refills in this window}}' })}
+                                </summary>
+                                <ul class="mt-1 divide-y divide-line">
+                                    {#each [...shownRefills].reverse() as refill (refill.id)}
+                                        {@const when = formatDateTime(refill.refilled_at)}
+                                        <li class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2" data-leaderboard-refill-row>
+                                            <div class="min-w-0 flex-1 basis-48">
+                                                <p class="text-sm text-ink">{when}{#if refill.camera_name}<span class="text-muted"> · {refill.camera_name}</span>{/if}</p>
+                                                {#if refill.note}<p class="text-xs text-muted wrap-break-word">{refill.note}</p>{/if}
+                                            </div>
+                                            <button
+                                                type="button"
+                                                class="btn btn-ghost min-h-11 px-3 text-xs"
+                                                disabled={deletingRefillId === refill.id}
+                                                aria-label={$_('leaderboard.refill.delete_label', { values: { when }, default: 'Delete the refill at {when}' })}
+                                                onclick={() => void removeRefill(refill)}
+                                                data-leaderboard-delete-refill
+                                            >
+                                                {$_('leaderboard.refill.delete', { default: 'Delete' })}
+                                            </button>
+                                        </li>
+                                    {/each}
+                                </ul>
+                            </details>
+                        {/if}
+                    </div>
+                {/if}
+
                 {#if canUseLeaderboardAnalysis && (leaderboardAnalysisLoading || leaderboardAnalysisError || leaderboardAnalysis)}
                     <div class="mt-4 rounded-xl bg-surface-raised px-4 py-3 text-sm text-muted">
                         <div class="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-muted">
@@ -2426,6 +2638,14 @@
             {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies} openedFrom={rowFigureFor(leaderboardRows, selectedSpecies, { countsAreVisits, span: shownSpan })} onclose={() => (selectedSpecies = null)} />{/if}
         {/snippet}
     </LazyModal>
+{/if}
+
+{#if recordingRefill && canRecordRefills}
+    <RecordRefillDialog
+        cameras={settingsStore.settings?.cameras ?? []}
+        onclose={() => (recordingRefill = false)}
+        onrecorded={refillRecorded}
+    />
 {/if}
 
 {#if checkStart !== null}
