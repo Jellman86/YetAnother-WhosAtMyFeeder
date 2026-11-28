@@ -48,6 +48,15 @@ describe('placeRefills', () => {
         const [marker] = placeRefills(days, start, end, [refill(8, '2026-11-26T00:00:00Z')]);
         expect(marker).toMatchObject({ index: 1, fraction: 0 });
     });
+
+    it('keeps only the instants inside the window down to the stored microsecond', () => {
+        expect(placeRefills(days, '2026-11-25T00:00:00.000002Z', '2026-11-27T18:00:00.000002Z', [
+            refill(1, '2026-11-25T05:30:00.000001+05:30'),
+            refill(2, '2026-11-25T05:30:00.000002+05:30'),
+            refill(3, '2026-11-27T18:00:00.000002Z'),
+            refill(4, '2026-11-27T18:00:00.000003Z')
+        ]).map(({ refill }) => refill.id)).toEqual([2, 3]);
+    });
 });
 
 describe('refillsPerBucket', () => {
@@ -69,6 +78,18 @@ describe('refillsShown', () => {
     it('is what the timeline carried when nothing was changed on the page', () => {
         const base = [refill(1, '2026-11-21T08:00:00Z'), refill(2, '2026-11-25T08:00:00Z')];
         expect(refillsShown(base, none, start, end)).toEqual(base);
+    });
+
+    it('sorts refills by their full timestamp before using id to break ties', () => {
+        const base = [
+            refill(1, '2026-11-25T08:00:00.000003Z'),
+            refill(2, '2026-11-25T08:00:00.000002Z')
+        ];
+        expect(refillsShown(base, none, start, end).map(({ id }) => id)).toEqual([2, 1]);
+    });
+
+    it('shows no refills when the chart has no readable window', () => {
+        expect(refillsShown([refill(1, '2026-11-25T08:00:00Z')], none, '', end)).toEqual([]);
     });
 
     it('adds a refill recorded here in time order, once, and only inside the window', () => {
@@ -99,6 +120,15 @@ describe('newerRefill', () => {
         expect(newerRefill(null, older)).toBe(older);
         expect(newerRefill(older, null)).toBe(older);
         expect(newerRefill(null, null)).toBeNull();
+    });
+
+    it('agrees with latest on timestamps within one millisecond and uses the higher id on ties', () => {
+        const older = refill(3, '2026-11-25T08:00:00.000001Z');
+        const later = refill(1, '2026-11-25T08:00:00.000002Z');
+        const tie = refill(2, '2026-11-25T13:30:00.000002+05:30');
+        expect(newerRefill(older, later)).toBe(later);
+        expect(newerRefill(later, tie)).toBe(tie);
+        expect(newerRefill(tie, later)).toBe(tie);
     });
 });
 

@@ -8099,7 +8099,7 @@
                 "type": "null"
               }
             ],
-            "description": "The owner's feeder refills inside this window, oldest first, at most 500. Null for a guest: refill times show when someone was in the garden.",
+            "description": "Up to 500 of the owner's newest feeder refills inside this window, oldest first. Null for a guest: refill times show when someone was in the garden.",
             "title": "Refills"
           },
           "span": {

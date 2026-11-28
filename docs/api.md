@@ -1333,10 +1333,11 @@ stores it (parentheses included when the source writes them), or null when unrec
   began before daily totals were kept, so they may be low) and `complete_from` (the first day
   whose total is whole, when `partial`). Guests get no sealed day that began before their shared
   window.
-  For the owner it also carries `refills`, the feeder refills inside its window oldest first (at
-  most 500, each with `id`, `refilled_at`, `camera_name` and `note`), and `latest_refill`, the
-  newest refill up to `window_end` wherever it falls. Both are `null` for a guest, since refill
-  times show when someone was in the garden (see [Feeder refills](#feeder-refills)).
+  For the owner it also carries `refills`, up to the 500 newest feeder refills inside its window,
+  listed oldest first with `id`, `refilled_at`, `camera_name` and `note`. `latest_refill` gives
+  the newest refill up to `window_end`, including when there is no capture history. Both fields
+  are `null` for a guest, since refill times show when someone was in the garden (see
+  [Feeder refills](#feeder-refills)). The response uses `Cache-Control: no-store`.
 - `GET /api/stats/detections/activity-heatmap` (optional `species` limits the grid to one species)
 - `GET /api/stats/uptime` (owner) Availability over a recent window, derived from heartbeat rows
   written every 5 minutes. Buckets with no heartbeat report `down`; buckets from before the first
@@ -1519,6 +1520,7 @@ the MQTT topic), `note` (one line of plain text; show it as text, never as marku
   (UTC). A window longer than 400 days, or one that ends before it starts, returns `422`.
   `limit` is 1–500 (default 100), and `offset` is 0–100,000 (default 0).
   `latest` is the newest refill at or before `end`, inside the window or not, or `null`.
+  The response uses `Cache-Control: no-store`.
 - `POST /api/refills` — record a refill. Every field is optional:
   `{"refilled_at": "2026-11-28T09:15:00+01:00", "camera_name": "birdcam", "source": "api",
   "note": "Sunflower hearts", "source_event_id": "ha-feeder-door-1732785300"}`. Without

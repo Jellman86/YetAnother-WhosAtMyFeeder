@@ -450,7 +450,7 @@ class DetectionsTimelineSpanResponse(APIModel):
     refills: Optional[List[DetectionsTimelineRefill]] = Field(
         default=None,
         description=(
-            "The owner's feeder refills inside this window, oldest first, at most 500. Null for a guest: "
+            "Up to 500 of the owner's newest feeder refills inside this window, oldest first. Null for a guest: "
             "refill times show when someone was in the garden."
         ),
     )
@@ -911,6 +911,7 @@ def _bounded_span_window(
 @guest_rate_limit()
 async def get_detection_timeline_span(
     request: Request,
+    response: Response,
     auth: AuthContext = Depends(get_auth_context_with_legacy),
     span: Literal["all", "today", "day", "week", "month"] = Query(
         "week", description=f"Time span for the timeline. {LEADERBOARD_SPAN_DESCRIPTION} `all`: every stored capture."
@@ -932,6 +933,7 @@ async def get_detection_timeline_span(
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     lang = get_user_language(request)
     user_tz = calendar_timezone(request)
+    response.headers["Cache-Control"] = "no-store"
 
     # Everything below is annotation from an external weather API and pure
     # shaping of rows already read. The connection is released first so a
@@ -984,6 +986,7 @@ async def get_detection_timeline_span(
             ]
             oldest = min(earliest) if earliest else None
             if not oldest:
+                latest = await FeederRefillRepository(db).latest(now) if auth.is_owner else None
                 return DetectionsTimelineSpanResponse(
                     span="all",
                     bucket="day",
@@ -991,6 +994,8 @@ async def get_detection_timeline_span(
                     window_end=now.replace(tzinfo=timezone.utc).isoformat(),
                     total_count=0,
                     points=[],
+                    refills=[] if auth.is_owner else None,
+                    latest_refill=_timeline_refill(latest) if latest else None,
                 )
 
             window_start = oldest.replace(tzinfo=None)
@@ -1210,11 +1215,9 @@ async def get_detection_timeline_span(
         latest_refill: Optional[DetectionsTimelineRefill] = None
         if auth.is_owner:
             refill_repository = FeederRefillRepository(db)
-            refills = [
-                _timeline_refill(stored)
-                for stored in await refill_repository.for_chart(window_start, window_end, limit=TIMELINE_REFILL_LIMIT)
-            ]
-            latest = await refill_repository.latest(window_end)
+            stored_refills = await refill_repository.for_chart(window_start, window_end, limit=TIMELINE_REFILL_LIMIT)
+            refills = [_timeline_refill(stored) for stored in stored_refills]
+            latest = stored_refills[-1] if stored_refills else await refill_repository.latest(window_end)
             latest_refill = _timeline_refill(latest) if latest else None
     weather_points = None
     sunrise_range = None

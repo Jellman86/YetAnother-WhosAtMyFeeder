@@ -105,6 +105,7 @@ def _refill(stored: StoredRefill) -> FeederRefill:
 
 @router.get("", response_model=FeederRefillPage)
 async def list_refills(
+    response: Response,
     start: ExactInstant | None = Query(None, description="Earliest refill time, with its offset; 30 days before end"),
     end: ExactInstant | None = Query(None, description="Latest refill time, with its offset; now when left out"),
     limit: int = Query(100, ge=1, le=MAX_LIMIT),
@@ -121,6 +122,7 @@ async def list_refills(
         raise HTTPException(status_code=422, detail="The window's start must not be after its end.")
     if window_end - window_start > MAX_WINDOW:
         raise HTTPException(status_code=422, detail="Ask for at most 400 days of refills at a time.")
+    response.headers["Cache-Control"] = "no-store"
     async with get_db() as db:
         repository = FeederRefillRepository(db)
         items, total = await repository.in_window(window_start, window_end, limit=limit, offset=offset)

@@ -26,7 +26,7 @@ A refill cannot be edited. To correct one, delete it and record it again.
 
 Each refill in the window is a dashed line with a small triangle at its top, in the page's
 strongest ink. The key under the chart names it, so it is never told apart by colour alone. The
-chart's caption counts the refills marked.
+chart's caption counts the refills marked. A window with more than 500 refills shows its newest 500.
 
 A week or a month is drawn by day, so a marker sits on the day it falls in, placed across that day
 by its time. **Show the data as a table** adds a **Refills** column with each refill's exact time and

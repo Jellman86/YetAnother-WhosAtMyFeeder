@@ -9,6 +9,22 @@
 type Timed = { refilled_at: string };
 type Identified = Timed & { id: number };
 
+function instantMicros(value: string): bigint | null {
+    const millis = Date.parse(value);
+    if (!Number.isFinite(millis)) return null;
+    // The API preserves up to six fractional digits, but Date.parse keeps only three.
+    const tail = value.match(/:\d{2}\.\d{3}(\d{1,3})(?:Z|[+-]\d{2}:\d{2})$/)?.[1] ?? '';
+    return BigInt(millis) * 1000n + BigInt(tail.padEnd(3, '0'));
+}
+
+function compareRefillTimes(a: Timed, b: Timed): number {
+    return Number((instantMicros(a.refilled_at) ?? 0n) - (instantMicros(b.refilled_at) ?? 0n));
+}
+
+function compareRefills(a: Identified, b: Identified): number {
+    return compareRefillTimes(a, b) || a.id - b.id;
+}
+
 export type RefillMarker<T extends Timed> = {
     /** The bucket the refill falls in, as the chart's index. */
     index: number;
@@ -28,26 +44,26 @@ export function placeRefills<T extends Timed>(
     windowEnd: string,
     refills: readonly T[]
 ): RefillMarker<T>[] {
-    const starts = bucketStarts.map((value) => Date.parse(value));
-    const opens = Date.parse(windowStart);
-    const closes = Date.parse(windowEnd);
-    if (!starts.length || starts.some((value) => !Number.isFinite(value)) || !Number.isFinite(opens) || !Number.isFinite(closes)) {
+    const starts = bucketStarts.map(instantMicros);
+    const opens = instantMicros(windowStart);
+    const closes = instantMicros(windowEnd);
+    if (!starts.length || !starts.every((start) => start !== null) || opens === null || closes === null) {
         return [];
     }
     const markers: RefillMarker<T>[] = [];
     for (const refill of refills) {
-        const at = Date.parse(refill.refilled_at);
-        if (!Number.isFinite(at) || at < opens || at > closes || at < starts[0]) continue;
+        const at = instantMicros(refill.refilled_at);
+        if (at === null || at < opens || at > closes || at < starts[0]) continue;
         let index = 0;
         while (index + 1 < starts.length && starts[index + 1] <= at) index += 1;
         const end = index + 1 < starts.length
             ? starts[index + 1]
             : index > 0 ? starts[index] + (starts[index] - starts[index - 1]) : closes;
         const length = end - starts[index];
-        const fraction = length > 0 ? Math.min(Math.max((at - starts[index]) / length, 0), 0.999) : 0;
+        const fraction = length > 0n ? Math.min(Math.max(Number(at - starts[index]) / Number(length), 0), 0.999) : 0;
         markers.push({ index, fraction, refill });
     }
-    return markers.sort((a, b) => Date.parse(a.refill.refilled_at) - Date.parse(b.refill.refilled_at));
+    return markers.sort((a, b) => compareRefillTimes(a.refill, b.refill));
 }
 
 /** The refills of each bucket, in time order, for the chart's table. */
@@ -71,22 +87,23 @@ export function refillsShown<T extends Identified>(
     windowStart: string,
     windowEnd: string
 ): T[] {
-    const opens = Date.parse(windowStart);
-    const closes = Date.parse(windowEnd);
+    const opens = instantMicros(windowStart);
+    const closes = instantMicros(windowEnd);
+    if (opens === null || closes === null) return [];
     const byId = new Map<number, T>();
     for (const refill of [...(carried ?? []), ...edits.added]) {
-        const at = Date.parse(refill.refilled_at);
-        if (edits.removed.includes(refill.id) || !Number.isFinite(at) || at < opens || at > closes) continue;
+        const at = instantMicros(refill.refilled_at);
+        if (edits.removed.includes(refill.id) || at === null || at < opens || at > closes) continue;
         byId.set(refill.id, refill);
     }
-    return [...byId.values()].sort((a, b) => Date.parse(a.refilled_at) - Date.parse(b.refilled_at) || a.id - b.id);
+    return [...byId.values()].sort(compareRefills);
 }
 
 /** The later of two refills, or whichever one there is. */
-export function newerRefill<T extends Timed>(a: T | null | undefined, b: T | null | undefined): T | null {
+export function newerRefill<T extends Identified>(a: T | null | undefined, b: T | null | undefined): T | null {
     if (!a) return b ?? null;
     if (!b) return a;
-    return Date.parse(b.refilled_at) > Date.parse(a.refilled_at) ? b : a;
+    return compareRefills(b, a) > 0 ? b : a;
 }
 
 export type RefillAge = { unit: 'minutes' | 'hours' | 'days'; count: number };
