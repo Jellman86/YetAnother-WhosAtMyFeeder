@@ -8080,6 +8080,48 @@
         "title": "DetectionsTimelinePoint",
         "type": "object"
       },
+      "DetectionsTimelineRefill": {
+        "properties": {
+          "camera_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Camera Name"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Plain text; show it as text, never as markup",
+            "title": "Note"
+          },
+          "refilled_at": {
+            "description": "When the feeder was filled, in UTC",
+            "title": "Refilled At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "refilled_at"
+        ],
+        "title": "DetectionsTimelineRefill",
+        "type": "object"
+      },
       "DetectionsTimelineResponse": {
         "properties": {
           "daily": {
@@ -8143,12 +8185,38 @@
           "daily_totals": {
             "$ref": "#/components/schemas/DailyTotalsCoverage"
           },
+          "latest_refill": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DetectionsTimelineRefill"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The owner's newest refill up to window_end, inside the window or not; null for a guest"
+          },
           "points": {
             "items": {
               "$ref": "#/components/schemas/DetectionsTimelinePoint"
             },
             "title": "Points",
             "type": "array"
+          },
+          "refills": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DetectionsTimelineRefill"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Up to 500 of the owner's newest feeder refills inside this window, oldest first. Null for a guest: refill times show when someone was in the garden.",
+            "title": "Refills"
           },
           "span": {
             "title": "Span",
@@ -9739,6 +9807,17 @@
             },
             "title": "Items",
             "type": "array"
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeederRefill"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The newest refill at or before end, inside the window or not; null when there is none"
           },
           "limit": {
             "title": "Limit",
