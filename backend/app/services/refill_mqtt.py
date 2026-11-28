@@ -3,8 +3,8 @@
 Anyone who can publish to the broker can publish here, so every message is untrusted. It must be a
 small JSON object with only the known fields; anything else is dropped and logged by its reason,
 never by its body. The same rules as the API then apply: no future times, only configured cameras,
-the event id and the 15-minute cooldown fold repeats into one refill, and a daily cap stops a stuck
-sensor from filling the table.
+the event id and the 15-minute cooldown fold repeats into one refill, and a daily cap and a limit on
+the event ids each refill keeps stop a stuck sensor or a flood from filling the database.
 """
 
 from __future__ import annotations
@@ -30,6 +30,9 @@ MAX_TOPIC_LENGTH = 200
 # Refills a day from MQTT, whatever the cameras: far more than anyone fills feeders, far fewer than
 # a sensor stuck open would send.
 REFILL_MQTT_DAILY_CAP = 24
+# Event ids one refill keeps for retries. Beyond this a new id inside the cooldown is still one
+# refill, but nothing more is stored, so a flood of ids cannot grow the database.
+REFILL_MQTT_EVENT_IDS_PER_REFILL = 24
 
 IgnoredReason = Literal[
     "empty",
@@ -41,6 +44,7 @@ IgnoredReason = Literal[
     "wrong_type",
     "unreadable_time",
     "retained_without_id",
+    "retained_without_time",
 ]
 _FIELDS = frozenset({"camera", "at", "id", "note"})
 
@@ -54,8 +58,23 @@ class RefillMessageIgnored(ValueError):
 
 
 def reserved_mqtt_topics(frigate: FrigateSettings) -> tuple[str, ...]:
-    """The topics YA-WAMF already reads, which a refill topic must not share."""
-    return (f"{frigate.main_topic}/events", f"{frigate.main_topic}/available", frigate.audio_topic)
+    """The topic filters YA-WAMF already reads or Frigate publishes under, which a refill topic must stay out of."""
+    main_topic = frigate.main_topic.strip()
+    frigate_tree = (f"{main_topic}/#",) if main_topic else ()
+    return (*frigate_tree, f"{main_topic}/events", f"{main_topic}/available", frigate.audio_topic)
+
+
+def _filter_matches(topic_filter: str, topic: str) -> bool:
+    """Whether an MQTT topic filter, with its + and # wildcards, matches an exact topic."""
+    filter_levels = topic_filter.split("/")
+    topic_levels = topic.split("/")
+    for index, level in enumerate(filter_levels):
+        if level == "#":
+            # "frigate/#" also matches "frigate" itself.
+            return True
+        if index >= len(topic_levels) or (level != "+" and level != topic_levels[index]):
+            return False
+    return len(filter_levels) == len(topic_levels)
 
 
 def normalize_refill_topic(value: str | None, *, reserved: Iterable[str] = ()) -> str:
@@ -69,8 +88,8 @@ def normalize_refill_topic(value: str | None, *, reserved: Iterable[str] = ()) -
         raise ValueError("The refill topic must be one exact topic, without the wildcards # or +.")
     if topic.startswith("$") or not topic.isprintable():
         raise ValueError("The refill topic cannot start with $ or contain control characters.")
-    if topic in set(reserved):
-        raise ValueError("The refill topic must differ from the Frigate and BirdNET-Go topics.")
+    if any(_filter_matches(topic_filter, topic) for topic_filter in reserved if topic_filter):
+        raise ValueError("The refill topic must be outside Frigate's topic and differ from the BirdNET-Go topic.")
     return topic
 
 
@@ -94,7 +113,8 @@ def parse_refill_message(payload: bytes, *, retained: bool) -> RefillRequest:
     """Read one message as a refill request, or say why it is not one.
 
     A retained message is delivered again on every reconnect, so it is read only when it carries an
-    event id, which keeps every delivery to one refill.
+    event id, which keeps every delivery to one refill, and its own time, because it can arrive
+    hours after the refill it describes.
     """
     if len(payload) > MAX_PAYLOAD_BYTES:
         raise RefillMessageIgnored("too_large")
@@ -119,6 +139,8 @@ def parse_refill_message(payload: bytes, *, retained: bool) -> RefillRequest:
     event_id = _text(body, "id")
     if retained and event_id is None:
         raise RefillMessageIgnored("retained_without_id")
+    if retained and refilled_at is None:
+        raise RefillMessageIgnored("retained_without_time")
     return RefillRequest(
         source="mqtt",
         refilled_at=refilled_at,
@@ -143,6 +165,7 @@ async def record_refill_message(payload: bytes, *, retained: bool, now: datetime
                 now=now,
                 configured_cameras=settings.frigate.camera,
                 daily_cap=REFILL_MQTT_DAILY_CAP,
+                max_event_ids_per_refill=REFILL_MQTT_EVENT_IDS_PER_REFILL,
             )
     except RefillRefused as refused:
         log.warning("Refill message refused", reason=refused.code, retained=retained)

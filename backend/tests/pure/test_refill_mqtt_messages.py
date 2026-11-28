@@ -5,11 +5,13 @@ from datetime import datetime, timezone
 
 import pytest
 
+from app.config_models import FrigateSettings
 from app.services.refill_mqtt import (
     MAX_PAYLOAD_BYTES,
     RefillMessageIgnored,
     normalize_refill_topic,
     parse_refill_message,
+    reserved_mqtt_topics,
 )
 
 
@@ -68,9 +70,24 @@ def test_a_retained_message_without_an_id_is_ignored_so_a_reconnect_cannot_recor
     assert ignored.value.reason == "retained_without_id"
 
 
-def test_a_retained_message_with_an_id_is_read_and_its_id_keeps_it_to_one_refill():
-    request = parse_refill_message(message({"id": "door-1732785300"}), retained=True)
+def test_a_retained_message_without_a_time_is_ignored_so_a_late_delivery_is_not_recorded_at_the_wrong_time():
+    # A retained message reaches YA-WAMF whenever it next connects, perhaps hours after the refill.
+    with pytest.raises(RefillMessageIgnored) as ignored:
+        parse_refill_message(message({"id": "door-1732785300"}), retained=True)
+    assert ignored.value.reason == "retained_without_time"
+
+
+def test_a_retained_message_with_an_id_and_a_time_is_read_and_its_id_keeps_it_to_one_refill():
+    request = parse_refill_message(message({"id": "door-1732785300", "at": "2026-11-28T09:15:00Z"}), retained=True)
     assert request.source_event_id == "door-1732785300"
+    assert request.refilled_at == datetime(2026, 11, 28, 9, 15, tzinfo=timezone.utc)
+
+
+def test_a_deeply_nested_message_within_the_size_limit_is_ignored_as_not_an_object():
+    depth = MAX_PAYLOAD_BYTES // 2
+    with pytest.raises(RefillMessageIgnored) as ignored:
+        parse_refill_message(b"[" * depth + b"]" * depth, retained=False)
+    assert ignored.value.reason == "not_an_object"
 
 
 def test_the_reason_never_carries_the_payload():
@@ -92,3 +109,23 @@ def test_a_refill_topic_is_trimmed_and_empty_means_off(value, expected):
 def test_a_refill_topic_that_would_hear_other_traffic_is_refused(value):
     with pytest.raises(ValueError):
         normalize_refill_topic(value, reserved=("frigate/events", "frigate/available", "birdnet/text"))
+
+
+@pytest.mark.parametrize("value", ["frigate", "frigate/stats", "frigate/birdcam/bird/snapshot", "birdnet/garden/text"])
+def test_a_refill_topic_inside_a_topic_tree_yawamf_reads_is_refused(value):
+    # Frigate publishes stats, counts and snapshots under its own topic, and a BirdNET-Go topic can be a filter.
+    with pytest.raises(ValueError):
+        normalize_refill_topic(
+            value,
+            reserved=reserved_mqtt_topics(
+                FrigateSettings(frigate_url="http://frigate:5000", audio_topic="birdnet/+/text")
+            ),
+        )
+
+
+@pytest.mark.parametrize("value", ["yawamf/refill", "frigatecam/refill", "birdnet/refill"])
+def test_a_refill_topic_beside_the_topics_yawamf_reads_is_kept(value):
+    assert (
+        normalize_refill_topic(value, reserved=reserved_mqtt_topics(FrigateSettings(frigate_url="http://frigate:5000")))
+        == value
+    )

@@ -68,6 +68,14 @@ class FeederRefillRepository:
         ):
             pass
 
+    async def count_source_events(self, refill_id: int) -> int:
+        """How many folded automation event ids one refill keeps."""
+        async with self.db.execute(
+            "SELECT COUNT(*) FROM feeder_refill_event_aliases WHERE refill_id = ?", (refill_id,)
+        ) as cursor:
+            row = await cursor.fetchone()
+        return int(row[0]) if row else 0
+
     async def count_created_since(self, source: RefillSource, since: datetime) -> int:
         """How many refills from one source were stored at or after a time."""
         async with self.db.execute(

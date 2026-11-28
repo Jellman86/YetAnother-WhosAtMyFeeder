@@ -9,7 +9,7 @@ from structlog.testing import capture_logs
 
 from app.config import settings
 from app.database import close_db, get_db, init_db
-from app.services.refill_mqtt import REFILL_MQTT_DAILY_CAP, record_refill_message
+from app.services.refill_mqtt import REFILL_MQTT_DAILY_CAP, REFILL_MQTT_EVENT_IDS_PER_REFILL, record_refill_message
 
 NOW = datetime(2026, 11, 28, 9, 30, tzinfo=timezone.utc)
 
@@ -56,6 +56,34 @@ async def test_a_retained_message_replayed_on_every_reconnect_records_one_refill
         await record_refill_message(payload, retained=True, now=NOW + timedelta(hours=hour)) for hour in range(3)
     ]
     assert outcomes == ["recorded", "same_event", "same_event"]
+    assert len(await stored()) == 1
+
+
+async def event_ids_kept() -> int:
+    async with get_db() as db:
+        async with db.execute("SELECT COUNT(*) FROM feeder_refill_event_aliases") as cursor:
+            row = await cursor.fetchone()
+    return int(row[0])
+
+
+@pytest.mark.asyncio
+async def test_a_flood_of_new_ids_within_the_cooldown_keeps_a_bounded_number_of_event_ids(refills):
+    outcomes = [
+        await record_refill_message(message(id=f"flood-{index}"), retained=False, now=NOW + timedelta(seconds=index))
+        for index in range(REFILL_MQTT_EVENT_IDS_PER_REFILL + 20)
+    ]
+    assert outcomes[0] == "recorded"
+    assert set(outcomes[1:]) == {"within_cooldown"}
+    assert len(await stored()) == 1
+    assert await event_ids_kept() == REFILL_MQTT_EVENT_IDS_PER_REFILL
+
+
+@pytest.mark.asyncio
+async def test_an_event_id_folded_into_a_refill_is_still_one_refill_when_it_comes_again(refills):
+    await record_refill_message(message(id="lid-1"), retained=False, now=NOW)
+    await record_refill_message(message(id="lid-2"), retained=False, now=NOW + timedelta(minutes=5))
+    again = await record_refill_message(message(id="lid-2"), retained=False, now=NOW + timedelta(hours=2))
+    assert again == "same_event"
     assert len(await stored()) == 1
 
 
@@ -144,7 +172,7 @@ async def test_the_refill_topic_is_off_by_default_and_saved_trimmed(owner_settin
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("topic", ["yawamf/#", "+/refill", "frigate/events", "birdnet/text", "$SYS/x"])
+@pytest.mark.parametrize("topic", ["yawamf/#", "+/refill", "frigate/events", "frigate/stats", "birdnet/text", "$SYS/x"])
 async def test_a_refill_topic_that_would_hear_other_traffic_is_refused_on_save(owner_settings, topic):
     from httpx import ASGITransport, AsyncClient
 

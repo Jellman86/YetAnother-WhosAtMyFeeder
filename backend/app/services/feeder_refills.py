@@ -133,11 +133,14 @@ async def record_refill(
     now: datetime,
     configured_cameras: Iterable[str],
     daily_cap: int | None = None,
+    max_event_ids_per_refill: int | None = None,
 ) -> RefillDecision:
     """Store a refill unless it repeats one already stored; return what happened and the refill.
 
     With `daily_cap`, a new refill is refused once its source has stored that many in the last 24
     hours, so a stuck sensor cannot fill the table. A repeat of a stored refill is still answered.
+    With `max_event_ids_per_refill`, a refill stops keeping the ids of events folded into it once it
+    holds that many, so a flood of new ids inside the cooldown cannot grow the database.
     """
     refill = prepare_refill(request, now=now, configured_cameras=configured_cameras)
     # Checking and storing share one write transaction, so two requests for one trip cannot both
@@ -160,5 +163,9 @@ async def record_refill(
                     raise RefillRefused("daily_cap")
             return RefillDecision("recorded", await repository.insert(refill, created_at=stored_at))
         if decision.outcome == "within_cooldown" and event_id is not None:
-            await repository.remember_source_event(event_id, decision.refill.id)
+            if (
+                max_event_ids_per_refill is None
+                or await repository.count_source_events(decision.refill.id) < max_event_ids_per_refill
+            ):
+                await repository.remember_source_event(event_id, decision.refill.id)
         return decision
