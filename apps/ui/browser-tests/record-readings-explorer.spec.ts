@@ -30,7 +30,7 @@ async function openExplorer(page: Page, detail: () => Record<string, unknown>, o
         const url = new URL(route.request().url());
         const path = url.pathname;
         if (path === '/api/events' && url.searchParams.get('event_id') === 'pigeon') {
-            detailReads.push(url.searchParams.get('fields') ?? '');
+            detailReads.push(`${url.searchParams.get('fields') ?? ''}${url.searchParams.has('include_hidden') ? '+hidden' : ''}`);
             const answer = detail();
             // As the server does, a hidden capture is left out unless the read asks for hidden ones.
             if (answer.is_hidden && url.searchParams.get('include_hidden') !== 'true') return route.fulfill({ json: [] });
@@ -61,6 +61,7 @@ test('an older disagreement opened from the Explorer list shows both readings', 
     const panel = page.locator('[data-record-readings]');
     await expect(panel).toHaveAttribute('data-record-readings', 'needs-person');
     await expect(panel.locator('[data-record-reading="video"]')).toContainText('Eurasian Magpie');
+    // A visible record never asks for hidden captures.
     expect(reads).toEqual(['detail']);
 });
 
@@ -94,6 +95,7 @@ test('a run that finishes while the record is open shows the comparison and clea
 
 test('a hidden capture opened from the Hidden list shows both readings', async ({ page }) => {
     const hidden = { ...disagreeing, is_hidden: true };
-    await openExplorer(page, () => hidden, { row: { is_hidden: true }, hidden: true });
+    const reads = await openExplorer(page, () => hidden, { row: { is_hidden: true }, hidden: true });
     await expect(page.locator('[data-record-readings]')).toHaveAttribute('data-record-readings', 'needs-person');
+    expect(reads).toEqual(['detail+hidden']);
 });

@@ -97,11 +97,12 @@
     );
     $effect(() => {
         if (!readingsKey) return;
-        const eventId = untrack(() => record?.frigate_event);
-        if (!eventId) return;
+        const opened = untrack(() => record);
+        if (!opened) return;
+        const eventId = opened.frigate_event;
         const controller = new AbortController();
-        // A record opened from the Hidden list is hidden; the exact read must ask for hidden captures.
-        fetchEvents({ eventId, includeHidden: true, limit: 1, fields: 'detail', requestKey: null, signal: controller.signal })
+        // Hidden captures are asked for only when the opened record is one, as from the Hidden list.
+        fetchEvents({ eventId, includeHidden: opened.is_hidden === true, limit: 1, fields: 'detail', requestKey: null, signal: controller.signal })
             .then(([detail]) => {
                 const current = record;
                 if (controller.signal.aborted || !detail || current?.frigate_event !== eventId) return;
