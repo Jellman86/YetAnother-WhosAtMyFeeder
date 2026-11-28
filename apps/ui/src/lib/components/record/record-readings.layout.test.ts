@@ -63,6 +63,15 @@ describe('the snapshot and video readings on a record', () => {
         expect(modalSource.match(/detection\.score_again/g)?.length).toBe(2);
     });
 
+    it('offers Score again on the record only while a person is still needed', () => {
+        expect(modalSource).toContain('onscoreagain={readings.needsPerson && videoPromotionGated && onReclassify ? handleReclassifyClick : undefined}');
+    });
+
+    it('names the action Score again in the English fallback too', () => {
+        expect(modalSource).not.toMatch(/default: '[^']*Reclassify/);
+        expect(modalSource).toContain('Choose Score again to apply it anyway');
+    });
+
     it('replaces the held-back notice and the video card in the record rather than repeating them', () => {
         expect(modalSource).toContain('videoPromotionGated && hasOwnerDetectionActions && onReclassify && !readings');
         expect(modalSource).toMatch(/\{#if readings\}\s*<RecordReadings[\s\S]*?\{:else if detection\.video_classification_status === 'completed'/);

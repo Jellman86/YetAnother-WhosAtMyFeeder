@@ -2020,7 +2020,7 @@
                             </span>
                             <span class="text-2xs font-semibold leading-snug">
                                 {$_('detection.video_analysis.gated_desc', {
-                                    default: 'The video result was not applied because its score is below your minimum confidence floor. Choose Reclassify to apply it anyway, or lower the floor in Settings → Identifying birds.',
+                                    default: 'The video result was not applied because its score is below your minimum confidence floor. Choose Score again to apply it anyway, or lower the floor in Settings → Identifying birds.',
                                 })}
                             </span>
                         </div>
@@ -2050,7 +2050,7 @@
                     snapshotName={$birdNames(readingNamingInput(readings.snapshot), settingsStore.displayCommonNames, settingsStore.scientificNamePrimary).primary}
                     videoName={$birdNames(readingNamingInput(readings.video), settingsStore.displayCommonNames, settingsStore.scientificNamePrimary).primary}
                     videoInput={classificationInputLabel}
-                    onscoreagain={videoPromotionGated && onReclassify ? handleReclassifyClick : undefined}
+                    onscoreagain={readings.needsPerson && videoPromotionGated && onReclassify ? handleReclassifyClick : undefined}
                     scoreAgainDisabled={!!reclassifyProgress || awaitingReclassifyOverlay}
                 />
             {:else if detection.video_classification_status === 'completed' || (detection.video_classification_label && detection.video_classification_label !== detection.display_name)}

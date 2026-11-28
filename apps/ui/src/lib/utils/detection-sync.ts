@@ -18,6 +18,11 @@ function detectionSyncSignature(d: Detection): string {
         asText(d.video_classification_status),
         asText(d.video_classification_label),
         asNumber(d.video_classification_score),
+        asText(d.video_classification_timestamp),
+        asText(d.classification_input?.source),
+        asText(d.reading_agreement),
+        JSON.stringify(d.snapshot_reading ?? null),
+        JSON.stringify(d.video_reading ?? null),
         asText(d.ai_analysis),
         asText(d.ai_analysis_timestamp),
         JSON.stringify(d.bird_summary ?? null)

@@ -6,7 +6,10 @@ type ClassificationReading = NonNullable<Detection['snapshot_reading']>;
 export interface ReadingDisagreement {
     snapshot: ClassificationReading;
     video: ClassificationReading;
-    /** Amber, and the words for it, only while the owner has not named the bird themselves. */
+    /**
+     * Amber, and the words for it, only until the owner chooses or confirms a species. A model run
+     * the owner asked for is not a choice: if it still disagrees, a person is still needed.
+     */
     needsPerson: boolean;
 }
 
@@ -21,7 +24,7 @@ export function readingDisagreement(detection: Detection): ReadingDisagreement |
     const snapshot = detection.snapshot_reading;
     const video = detection.video_reading;
     if (!snapshot || !video) return null;
-    return { snapshot, video, needsPerson: !detection.manual_tagged };
+    return { snapshot, video, needsPerson: detection.classification_input?.source !== 'owner_species_choice' };
 }
 
 /** A reading in the shape `birdNames` names a bird from, its stored label the last resort. */

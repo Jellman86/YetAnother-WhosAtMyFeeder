@@ -24,8 +24,17 @@ describe('readingDisagreement', () => {
         expect(readingDisagreement(disagreeing)).toEqual({ snapshot, video, needsPerson: true });
     });
 
-    it('keeps both readings but asks nobody once the owner has named the bird', () => {
-        expect(readingDisagreement({ ...disagreeing, manual_tagged: true })?.needsPerson).toBe(false);
+    it('keeps both readings but asks nobody once the owner has chosen or confirmed the species', () => {
+        const chosen = { ...disagreeing, manual_tagged: true, classification_input: { source: 'owner_species_choice' } } as Detection;
+        expect(readingDisagreement(chosen)?.needsPerson).toBe(false);
+        // A third species the owner picked is a choice too.
+        expect(readingDisagreement({ ...chosen, display_name: 'Eurasian Jay', category_name: 'Garrulus glandarius' })?.needsPerson).toBe(false);
+    });
+
+    it('still asks for a look after an owner-requested model run that disagrees again', () => {
+        const rerun = { ...disagreeing, manual_tagged: true, classification_input: { source: 'model_crop', is_cropped: true } } as Detection;
+        expect(readingDisagreement(rerun)?.needsPerson).toBe(true);
+        expect(readingDisagreement({ ...disagreeing, manual_tagged: true, classification_input: null })?.needsPerson).toBe(true);
     });
 
     it('says nothing when the readings agree, could not be compared or were never compared', () => {
