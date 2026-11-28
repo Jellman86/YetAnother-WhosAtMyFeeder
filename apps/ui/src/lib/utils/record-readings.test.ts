@@ -38,6 +38,14 @@ describe('readingsReadKey', () => {
         expect(readingsReadKey({ ...listRow, is_favorite: true, ai_analysis: 'A note' }, undefined, true)).toBe(opened);
     });
 
+    it('reads on completion even when the list still says the video reading is running', () => {
+        const running = { ...listRow, video_classification_status: 'processing' } as Detection;
+        expect(readingsReadKey(running, undefined, true)).toBeNull();
+        const firstCompletion = readingsReadKey(running, 1, true);
+        expect(firstCompletion).not.toBeNull();
+        expect(readingsReadKey(running, 2, true)).not.toBe(firstCompletion);
+    });
+
     it('waits while a video reading is still running', () => {
         expect(readingsReadKey({ ...listRow, video_classification_status: 'processing' }, undefined, true)).toBeNull();
         expect(readingsReadKey({ ...listRow, video_classification_status: 'pending' }, undefined, true)).toBeNull();

@@ -37,6 +37,8 @@ async function openExplorer(page: Page, detail: () => unknown): Promise<string[]
                 owner_confirmed: false, audio_confirmed: false, representative: listRow, latest: listRow, peak_capture: null
             }] } });
         }
+        if (path.startsWith('/api/audio/context/')) return route.fulfill({ json: [] });
+        if (path.endsWith('/snapshot/candidates')) return route.fulfill({ json: { candidates: [], birds: [] } });
         if (path.endsWith('/filters')) return route.fulfill({ json: { species: [], cameras: [], camera_counts: {}, totals: { total: 1, favorites: 0, audio_matched: 0 } } });
         if (path.endsWith('.jpg')) return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120"><rect width="160" height="120" fill="#4d7c0f"/></svg>' });
         if (path.endsWith('/labels') || path.endsWith('/species')) return route.fulfill({ json: [] });

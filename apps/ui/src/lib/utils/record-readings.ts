@@ -10,13 +10,13 @@ const RUNNING = new Set(['pending', 'processing']);
 
 /**
  * What an owner's detail read of the readings depends on, or null when none is due: a guest is not
- * given the readings, and a video reading still running has nothing to compare yet. The key moves
- * when the record changes, its video reading finishes or changes, or its run settles, and for
- * nothing else, so an unrelated live edit neither repeats nor cancels the read.
+ * given the readings. A completion can arrive before the list catches up to the finished run.
+ * The key moves when the record changes, its video reading changes, or its run settles, so an
+ * unrelated live edit neither repeats nor cancels the read.
  */
 export function readingsReadKey(detection: Detection, settledVersion: number | undefined, isOwner: boolean): string | null {
     if (!isOwner) return null;
-    if (RUNNING.has(String(detection.video_classification_status ?? ''))) return null;
+    if (settledVersion === undefined && RUNNING.has(String(detection.video_classification_status ?? ''))) return null;
     return JSON.stringify([
         detection.frigate_event,
         detection.video_classification_status ?? null,
