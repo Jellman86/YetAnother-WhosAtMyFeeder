@@ -460,6 +460,7 @@ async def test_process_event_falls_back_to_snapshot_when_clip_not_retained_for_b
         },
         manual_tagged=False,
         publish_completion=False,
+        compare_snapshot=False,
     )
 
 
@@ -558,6 +559,7 @@ async def test_process_event_snapshot_fallback_retries_background_overload_then_
         },
         manual_tagged=False,
         publish_completion=False,
+        compare_snapshot=False,
     )
     service._record_success.assert_called_once_with("evt-batch-fallback-retry", source="maintenance")
     service._record_failure.assert_not_called()

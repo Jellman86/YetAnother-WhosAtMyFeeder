@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { untrack } from 'svelte';
     import { _ } from 'svelte-i18n';
     import LazyModal from './LazyModal.svelte';
     import { loadDetectionModal, loadVideoPlayer } from './lazy-dialogs';
@@ -6,7 +7,7 @@
     import type { RecordVisit } from './record-visit';
     import { videoHeadingFor } from './video-heading';
     import type { Detection } from '../api';
-    import { reclassifyDetection } from '../api';
+    import { fetchEvents, reclassifyDetection } from '../api';
     import { birdNames } from '../naming';
     import { authStore } from '../stores/auth.svelte';
     import { detectionsStore } from '../stores/detections.svelte';
@@ -15,6 +16,7 @@
     import { settingsStore } from '../stores/settings.svelte';
     import { toastStore } from '../stores/toast.svelte';
     import { withLiveFields } from '../utils/detection-sync';
+    import { readingsReadKey, withReadings } from '../utils/record-readings';
     import { fetchFullVisitAndReport } from '../utils/full-visit-fetch';
     import { getErrorMessage } from '../utils/error-handling';
     import { logger } from '../utils/logger';
@@ -82,6 +84,35 @@
         const updated = detectionsStore.detections.find((d) => d.frigate_event === current.frigate_event);
         const next = withLiveFields(current, updated);
         if (next !== current) record = next;
+    });
+
+    // An owner's record shows the snapshot and video readings when they disagree (#804). List reads
+    // leave those out, so the record reads its own detail when it opens and again when its video
+    // reading finishes. The key moves only for those, so an unrelated live edit neither repeats nor
+    // cancels the read; only the video reading and its comparison are taken from the answer.
+    const readingsKey = $derived(
+        record
+            ? readingsReadKey(record, detectionsStore.settledReclassifications.get(record.frigate_event), authStore.hasOwnerAccess)
+            : null
+    );
+    $effect(() => {
+        if (!readingsKey) return;
+        const opened = untrack(() => record);
+        if (!opened) return;
+        const eventId = opened.frigate_event;
+        const controller = new AbortController();
+        // Hidden captures are asked for only when the opened record is one, as from the Hidden list.
+        fetchEvents({ eventId, includeHidden: opened.is_hidden === true, limit: 1, fields: 'detail', requestKey: null, signal: controller.signal })
+            .then(([detail]) => {
+                const current = record;
+                if (controller.signal.aborted || !detail || current?.frigate_event !== eventId) return;
+                const next = withReadings(current, detail);
+                if (next !== current) record = next;
+            })
+            .catch((error: unknown) => {
+                if (!controller.signal.aborted) logger.warn('Could not read the record readings', { eventId, error });
+            });
+        return () => controller.abort();
     });
 
     // A visit belongs to the record it was opened with; a closed record takes it along, so the next

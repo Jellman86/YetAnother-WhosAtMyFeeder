@@ -12,6 +12,13 @@ import { StaleTracker } from '../utils/stale_tracker';
 import { refreshCoordinator } from './refresh_coordinator.svelte';
 import type { AnalysisAnnouncements } from '../app/analysis-announcements';
 
+// A Record edit can include evidence from an older detail read. Keep it out of shared list updates.
+const detailEvidenceFields = new Set(['bird_summary', 'reading_agreement', 'snapshot_reading', 'video_reading']);
+
+function liveDetectionEntries(detection: Partial<Detection>): [string, unknown][] {
+    return Object.entries(detection).filter(([key, value]) => !detailEvidenceFields.has(key) && value !== undefined);
+}
+
 interface FrameResult {
     score: number;
     label: string;
@@ -116,9 +123,7 @@ export class DetectionsStore {
         const eventId = typeof updated?.frigate_event === 'string' ? updated.frigate_event.trim() : '';
         if (!eventId) return;
 
-        // Bird evidence is authoritative only on event reads. A parent edit can
-        // carry an older full Detection; other projections may carry unset null.
-        const definedEntries = Object.entries(updated).filter(([key, value]) => key !== 'bird_summary' && value !== undefined);
+        const definedEntries = liveDetectionEntries(updated);
         if (definedEntries.length === 0) return;
 
         const patch = Object.fromEntries(definedEntries) as Partial<Detection>;
@@ -336,7 +341,7 @@ export class DetectionsStore {
         }
 
         const index = this.detections.findIndex(d => d.frigate_event === updated.frigate_event);
-        const definedEntries = Object.entries(updated).filter(([key, value]) => key !== 'bird_summary' && value !== undefined);
+        const definedEntries = liveDetectionEntries(updated);
         if (definedEntries.length === 0) return;
         const definedPatch = Object.fromEntries(definedEntries) as Partial<Detection>;
         if (index !== -1) {
