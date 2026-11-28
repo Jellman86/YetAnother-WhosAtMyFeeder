@@ -23,9 +23,10 @@ export interface RecordOptions {
     awaitPictures?: boolean;
     /**
      * The long record's snapshot and video readings named different birds (#804): `renamed` took
-     * the video's name, `kept` kept the snapshot's, `decided` is `renamed` after the owner named it.
+     * the video's name, `kept` kept the snapshot's, `decided` is `renamed` after the owner chose the
+     * species, `rerun` is `renamed` after an owner-requested model run that still disagrees.
      */
-    readings?: 'renamed' | 'kept' | 'decided';
+    readings?: 'renamed' | 'kept' | 'decided' | 'rerun';
 }
 
 const picture = (width: number, height: number): string =>

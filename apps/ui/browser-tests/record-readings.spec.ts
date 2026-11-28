@@ -32,7 +32,15 @@ test('a name taken from the video still shows the snapshot that disagreed, witho
     await expect(panel.locator('[data-record-readings-score-again]')).toHaveCount(0);
 });
 
-test('once the owner has named the bird the readings stay, without amber', async ({ page }) => {
+test('a model run the owner asked for that still disagrees keeps the warning', async ({ page }) => {
+    await openRecordLayout(page, { width: 1440, height: 900 }, { readings: 'rerun' });
+    const panel = page.locator(readings);
+    await expect(panel).toHaveAttribute('data-record-readings', 'needs-person');
+    await expect(panel.locator('[data-status-chip="attention"]')).toHaveText('Readings disagree');
+    await expect(panel).not.toContainText('You chose the name shown.');
+});
+
+test('once the owner has chosen the species the readings stay, without amber', async ({ page }) => {
     await openRecordLayout(page, { width: 1440, height: 900 }, { readings: 'decided' });
     const panel = page.locator(readings);
     await expect(panel).toHaveAttribute('data-record-readings', 'decided');

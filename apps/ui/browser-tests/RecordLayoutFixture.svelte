@@ -41,10 +41,12 @@
             video_classification_label: 'Eurasian Magpie',
             video_classification_score: 0.99
         });
-    if (!short && (readings === 'renamed' || readings === 'decided')) {
+    if (!short && (readings === 'renamed' || readings === 'decided' || readings === 'rerun')) {
         Object.assign(detection, {
             score: 0.92,
-            manual_tagged: readings === 'decided',
+            // decided: the owner chose the species; rerun: the owner only asked the model again.
+            manual_tagged: readings === 'decided' || readings === 'rerun',
+            classification_input: readings === 'decided' ? { source: 'owner_species_choice' } : { source: 'model_crop', is_cropped: true },
             video_classification_label: 'Pica pica',
             video_classification_score: 0.92,
             video_classification_input_source: 'model_crop',
