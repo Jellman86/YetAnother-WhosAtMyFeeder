@@ -177,6 +177,7 @@
     let mqttPassword = $state('');
     let mqttPasswordSaved = $state(false);
     let audioTopic = $state('birdnet/text');
+    let refillTopic = $state('');
     let cameraAudioMapping = $state<Record<string, string>>({});
     let cameraRoles = $state<Record<string, 'feeder' | 'nest'>>({});
     let gardenCameras = $state<string[]>([]);
@@ -768,6 +769,7 @@
             { field: 'mqtt_username', draft: mqttUsername, saved: s.mqtt_username || '' },
             { field: 'mqtt_password', draft: mqttPassword, saved: normalizeSecret(s.mqtt_password) },
             { field: 'audio_topic', draft: audioTopic, saved: s.audio_topic || 'birdnet/text' },
+            { field: 'refill_topic', draft: refillTopic, saved: s.refill_topic ?? '' },
             { field: 'audio_buffer_hours', draft: audioBufferHours, saved: s.audio_buffer_hours ?? 24 },
             { field: 'audio_correlation_window_seconds', draft: audioCorrelationWindowSeconds, saved: s.audio_correlation_window_seconds ?? 300 },
             { field: 'birdnet_enabled', draft: birdnetEnabled, saved: s.birdnet_enabled ?? true },
@@ -2588,6 +2590,7 @@
         birdnetUrl = settings.birdnet_url || '';
         birdnetExternalUrl = settings.birdnet_external_url || '';
         audioTopic = settings.audio_topic || 'birdnet/text';
+        refillTopic = settings.refill_topic ?? '';
         cameraAudioMapping = settings.camera_audio_mapping || {};
         if (typeof cameraAudioMapping !== 'object' || Array.isArray(cameraAudioMapping)) {
             cameraAudioMapping = {};
@@ -2948,6 +2951,7 @@
             birdnet_url: birdnetUrl,
             birdnet_external_url: birdnetExternalUrl,
             audio_topic: audioTopic,
+            refill_topic: refillTopic.trim(),
             camera_audio_mapping: cameraAudioMapping,
             camera_roles: cameraRoles,
             garden_cameras: gardenCameras,
@@ -3500,6 +3504,7 @@
                 bind:mqttUsername
                 bind:mqttPassword
                 bind:mqttPasswordSaved
+                bind:refillTopic
                 bind:selectedCameras
                 bind:gardenCameras
                 bind:gardenMotionCameras

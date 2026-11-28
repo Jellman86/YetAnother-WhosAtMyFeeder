@@ -240,7 +240,10 @@
     "full_visit_advanced_title": "Vollständige Clips",
     "mqtt_host": "Adresse",
     "mqtt_section": "MQTT-Broker",
-    "mqtt_where": "Adresse und Port"
+    "mqtt_where": "Adresse und Port",
+    "refill_title": "Nachfüllungen aus einer Automatisierung",
+    "refill_topic": "Nachfüll-Thema",
+    "refill_topic_desc": "Lassen Sie es leer, um dies auszuschalten. Mit einem Thema erfasst jede Nachricht, die auf dem MQTT-Broker dorthin veröffentlicht wird, eine Nachfüllung, höchstens 24 am Tag. So kann ein Taster oder Türsensor in Home Assistant Nachfüllungen für Sie markieren. Verwenden Sie genau ein Thema, ohne # oder +."
   },
   "common": {
     "save_error": "Einstellungen konnten nicht gespeichert werden",

@@ -22,6 +22,7 @@
         mqttUsername = $bindable(),
         mqttPassword = $bindable(),
         mqttPasswordSaved = $bindable(),
+        refillTopic = $bindable(),
         selectedCameras = $bindable(),
         gardenCameras = $bindable(),
         gardenMotionCameras = $bindable(),
@@ -117,6 +118,7 @@
                 bind:mqttUsername
                 bind:mqttPassword
                 bind:mqttPasswordSaved
+                bind:refillTopic
                 bind:selectedCameras
                 bind:gardenCameras
                 bind:gardenMotionCameras

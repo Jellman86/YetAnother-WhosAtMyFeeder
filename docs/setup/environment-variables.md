@@ -88,6 +88,7 @@ settings and do not follow the `SECTION__FIELD` precedence rules above.
 | `FRIGATE__RECORDING_CLIP_AFTER_SECONDS` | `90` | Seconds of recording after the event. |
 | `FRIGATE__BIRDNET_ENABLED` | `true` | Enable the BirdNET-Go audio integration. |
 | `FRIGATE__AUDIO_TOPIC` | `birdnet/text` | MQTT topic BirdNET-Go publishes to. |
+| `FRIGATE__REFILL_TOPIC` | _(empty)_ | MQTT topic on which an automation records feeder refills; empty is off. See [Feeder refills over MQTT](../integrations/feeder-refills-mqtt.md). |
 | `FRIGATE__BIRDNET_URL` | _(empty)_ | Backend URL for spectrograms (e.g. Docker address). |
 | `FRIGATE__BIRDNET_EXTERNAL_URL` | _(empty)_ | Browser-facing BirdNET-Go URL for dashboard links. |
 

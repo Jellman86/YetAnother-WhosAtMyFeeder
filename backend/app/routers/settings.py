@@ -843,6 +843,14 @@ class SettingsUpdate(BaseModel):
     birdnet_url: Optional[str] = Field("", description="Internal BirdNET-Go base URL (server→BirdNET-Go)")
     birdnet_external_url: Optional[str] = Field("", description="External BirdNET-Go base URL (browser→BirdNET-Go)")
     audio_topic: str = Field("birdnet/text", description="MQTT topic for audio detections")
+    refill_topic: str = Field(
+        "",
+        max_length=400,
+        description=(
+            "One exact MQTT topic on which an automation records a feeder refill; empty is off. "
+            "No wildcards, and not a Frigate or BirdNET-Go topic."
+        ),
+    )
     camera_audio_mapping: dict[str, str] = Field(default_factory=dict, description="Map Frigate camera to BirdNET ID")
     camera_roles: dict[str, Literal["feeder", "nest"]] = Field(default_factory=dict, description="Per-camera role")
     garden_cameras: list[str] = Field(
@@ -1614,6 +1622,7 @@ async def get_settings(auth: AuthContext = Depends(require_owner)):
         "birdnet_url": settings.frigate.birdnet_url,
         "birdnet_external_url": settings.frigate.birdnet_external_url,
         "audio_topic": settings.frigate.audio_topic,
+        "refill_topic": settings.frigate.refill_topic,
         "camera_audio_mapping": settings.frigate.camera_audio_mapping,
         "camera_roles": settings.frigate.camera_roles,
         "garden_cameras": settings.frigate.garden_cameras,

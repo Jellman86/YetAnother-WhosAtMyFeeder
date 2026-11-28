@@ -1154,3 +1154,100 @@ def test_connection_watchdog_suppressed_when_frigate_confirmed_online(monkeypatc
     monkeypatch.setattr(mqtt_module, "MQTT_TOPIC_STALL_GRACE_SECONDS", 60.0, raising=False)
     # The watchdog delegates to _should_reconnect_independent; verify it returns False
     assert service._should_reconnect_independent("frigate/events", now=3000.0) is False
+
+
+class _RetainedMessage(_DummyMessage):
+    def __init__(self, topic: str, payload: bytes, retain: bool):
+        super().__init__(topic, payload)
+        self.retain = retain
+
+
+async def _run_once(monkeypatch, service, messages, *, refill_topic: str) -> list[str]:
+    subscriptions: list[str] = []
+
+    class _FakeClient:
+        def __init__(self, **kwargs):
+            del kwargs
+            self.messages = _FakeMessages(messages)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            del exc_type, exc, tb
+            service.running = False
+            return False
+
+        async def subscribe(self, topic):
+            subscriptions.append(topic)
+
+    async def _idle_watchdog(client, frigate_topic):
+        del client, frigate_topic
+
+    monkeypatch.setattr(mqtt_module.settings.frigate, "mqtt_server", "mosquitto", raising=False)
+    monkeypatch.setattr(mqtt_module.settings.frigate, "mqtt_port", 1883, raising=False)
+    monkeypatch.setattr(mqtt_module.settings.frigate, "main_topic", "frigate", raising=False)
+    monkeypatch.setattr(mqtt_module.settings.frigate, "birdnet_enabled", False, raising=False)
+    monkeypatch.setattr(mqtt_module.settings.frigate, "mqtt_auth", False, raising=False)
+    monkeypatch.setattr(mqtt_module.settings.frigate, "refill_topic", refill_topic, raising=False)
+    monkeypatch.setattr(mqtt_module, "Client", _FakeClient)
+    monkeypatch.setattr(service, "_connection_watchdog", _idle_watchdog)
+    await asyncio.wait_for(service.start(_RecordingProcessor()), timeout=2.0)
+    await asyncio.sleep(0)
+    return subscriptions
+
+
+@pytest.mark.asyncio
+async def test_the_refill_topic_is_heard_only_when_the_owner_sets_one(monkeypatch):
+    service = MQTTService("test+refill-off")
+    assert await _run_once(monkeypatch, service, [], refill_topic="") == ["frigate/events", "frigate/available"]
+    service = MQTTService("test+refill-on")
+    subscriptions = await _run_once(monkeypatch, service, [], refill_topic="yawamf/refill")
+    assert subscriptions == ["frigate/events", "frigate/available", "yawamf/refill"]
+
+
+@pytest.mark.asyncio
+async def test_a_refill_topic_with_a_wildcard_is_never_subscribed(monkeypatch):
+    service = MQTTService("test+refill-wildcard")
+    assert await _run_once(monkeypatch, service, [], refill_topic="#") == ["frigate/events", "frigate/available"]
+
+
+@pytest.mark.asyncio
+async def test_a_message_on_the_refill_topic_goes_to_the_refill_handler_with_its_retain_flag(monkeypatch):
+    service = MQTTService("test+refill-dispatch")
+    handled: list[tuple[bytes, bool]] = []
+    done = asyncio.Event()
+
+    async def _handler(payload: bytes, *, retained: bool) -> None:
+        handled.append((payload, retained))
+        if len(handled) == 2:
+            done.set()
+
+    monkeypatch.setattr(service, "_refill_handler", _handler)
+    messages = [
+        _RetainedMessage("yawamf/refill", b'{"id": "door-1"}', True),
+        _RetainedMessage("yawamf/refill", b"{}", False),
+    ]
+    await _run_once(monkeypatch, service, messages, refill_topic="yawamf/refill")
+    await asyncio.wait_for(done.wait(), timeout=1.0)
+    assert handled == [(b'{"id": "door-1"}', True), (b"{}", False)]
+
+
+@pytest.mark.asyncio
+async def test_a_flood_on_the_refill_topic_is_dropped_beyond_a_few_in_flight(monkeypatch):
+    service = MQTTService("test+refill-flood")
+    release = asyncio.Event()
+    started: list[bytes] = []
+
+    async def _handler(payload: bytes, *, retained: bool) -> None:
+        del retained
+        started.append(payload)
+        await release.wait()
+
+    monkeypatch.setattr(service, "_refill_handler", _handler)
+    messages = [_RetainedMessage("yawamf/refill", f'{{"id": "{index}"}}'.encode(), False) for index in range(50)]
+    await _run_once(monkeypatch, service, messages, refill_topic="yawamf/refill")
+    await asyncio.sleep(0.05)
+    assert 0 < len(started) <= mqtt_module.MAX_REFILL_MESSAGES_IN_FLIGHT
+    assert service.refill_messages_dropped == 50 - len(started)
+    release.set()

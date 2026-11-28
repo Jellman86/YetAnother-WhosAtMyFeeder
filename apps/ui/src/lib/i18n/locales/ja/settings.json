@@ -240,7 +240,10 @@
     "full_visit_advanced_title": "完全なクリップ",
     "mqtt_host": "アドレス",
     "mqtt_section": "MQTT ブローカー",
-    "mqtt_where": "アドレスとポート"
+    "mqtt_where": "アドレスとポート",
+    "refill_title": "自動化からの補充",
+    "refill_topic": "補充トピック",
+    "refill_topic_desc": "空のままにするとオフのままです。トピックを設定すると、MQTT ブローカーでそのトピックに発行された各メッセージが給餌器の補充として記録されます (1 日に最大 24 件)。Home Assistant のボタンやドアセンサーで補充を記録できます。# や + を含まない、正確なトピックを 1 つ使ってください。"
   },
   "common": {
     "save_error": "設定を保存できませんでした",

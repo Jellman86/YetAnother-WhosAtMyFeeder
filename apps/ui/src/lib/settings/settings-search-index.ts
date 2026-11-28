@@ -107,6 +107,8 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
     { anchor: 'setting-recording-clips', part: 'connection', labelKey: 'settings.frigate.full_visit_clips', helpKey: 'settings.frigate.full_visit_clips_desc', disclosures: [more('cameras'), 'connection-full-visit'], behind: 'setting-clips-enabled', keywords: ['video', 'recording', 'longer'] },
     { anchor: 'setting-recording-before', part: 'connection', labelKey: 'settings.frigate.full_visit_before', disclosures: [more('cameras'), 'connection-full-visit'], behind: 'setting-clips-enabled' },
     { anchor: 'setting-recording-after', part: 'connection', labelKey: 'settings.frigate.full_visit_after', disclosures: [more('cameras'), 'connection-full-visit'], behind: 'setting-clips-enabled' },
+    { anchor: 'settings-group-refill-topic', part: 'connection', kind: 'group', labelKey: 'settings.connection.refill_title', disclosures: [more('cameras')] },
+    { anchor: 'setting-refill-topic', part: 'connection', labelKey: 'settings.connection.refill_topic', helpKey: 'settings.connection.refill_topic_desc', disclosures: [more('cameras')], keywords: ['mqtt', 'refill', 'home assistant', 'feeder', 'food', 'automation'] },
     { anchor: 'settings-group-connection-mqtt-section', part: 'connection', kind: 'group', labelKey: 'settings.connection.mqtt_section' },
     { anchor: 'setting-mqtt-broker', part: 'connection', labelKey: 'settings.connection.mqtt_where', helpKey: 'settings.connection.mqtt_title', keywords: ['mqtt', 'broker', 'server', 'host', 'mosquitto'] },
     { anchor: 'setting-mqtt-auth', part: 'connection', labelKey: 'settings.frigate.mqtt_auth', keywords: ['mqtt', 'login', 'password', 'username'] },

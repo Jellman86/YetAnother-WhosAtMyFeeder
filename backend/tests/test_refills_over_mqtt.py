@@ -1,0 +1,168 @@
+"""Messages on the refill topic record refills under the same rules as the API, and no more (#946)."""
+
+import json
+from datetime import datetime, timedelta, timezone
+
+import pytest
+import pytest_asyncio
+from structlog.testing import capture_logs
+
+from app.config import settings
+from app.database import close_db, get_db, init_db
+from app.services.refill_mqtt import REFILL_MQTT_DAILY_CAP, record_refill_message
+
+NOW = datetime(2026, 11, 28, 9, 30, tzinfo=timezone.utc)
+
+
+@pytest_asyncio.fixture
+async def refills(monkeypatch):
+    monkeypatch.setattr(settings.frigate, "camera", ["birdcam", "patiocam"])
+    await init_db()
+    async with get_db() as db:
+        await db.execute("DELETE FROM feeder_refill_event_aliases")
+        await db.execute("DELETE FROM feeder_refills")
+        await db.commit()
+    yield
+    async with get_db() as db:
+        await db.execute("DELETE FROM feeder_refill_event_aliases")
+        await db.execute("DELETE FROM feeder_refills")
+        await db.commit()
+    await close_db()
+
+
+async def stored() -> list[tuple]:
+    async with get_db() as db:
+        async with db.execute(
+            "SELECT camera_name, source, source_event_id, refilled_at FROM feeder_refills ORDER BY id"
+        ) as cursor:
+            return list(await cursor.fetchall())
+
+
+def message(**body) -> bytes:
+    return json.dumps(body).encode()
+
+
+@pytest.mark.asyncio
+async def test_a_message_records_a_refill_from_mqtt(refills):
+    outcome = await record_refill_message(message(camera="birdcam", id="door-1"), retained=False, now=NOW)
+    assert outcome == "recorded"
+    assert await stored() == [("birdcam", "mqtt", "door-1", "2026-11-28 09:30:00")]
+
+
+@pytest.mark.asyncio
+async def test_a_retained_message_replayed_on_every_reconnect_records_one_refill(refills):
+    payload = message(camera="birdcam", id="door-1", at="2026-11-28T08:00:00Z")
+    outcomes = [
+        await record_refill_message(payload, retained=True, now=NOW + timedelta(hours=hour)) for hour in range(3)
+    ]
+    assert outcomes == ["recorded", "same_event", "same_event"]
+    assert len(await stored()) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_repeated_press_within_the_cooldown_is_one_refill(refills):
+    first = await record_refill_message(message(camera="birdcam"), retained=False, now=NOW)
+    second = await record_refill_message(message(camera="birdcam"), retained=False, now=NOW + timedelta(minutes=4))
+    assert (first, second) == ("recorded", "within_cooldown")
+    assert len(await stored()) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_future_time_or_unknown_camera_is_refused_and_nothing_is_stored(refills):
+    future = await record_refill_message(message(at="2026-11-28T10:30:00Z"), retained=False, now=NOW)
+    camera = await record_refill_message(message(camera="frontdoor"), retained=False, now=NOW)
+    assert (future, camera) == ("refused:future_time", "refused:unknown_camera")
+    assert await stored() == []
+
+
+@pytest.mark.asyncio
+async def test_a_stuck_sensor_stops_at_the_daily_cap(refills):
+    outcomes = [
+        await record_refill_message(
+            message(id=f"stuck-{index}"), retained=False, now=NOW + timedelta(minutes=16 * index)
+        )
+        for index in range(REFILL_MQTT_DAILY_CAP + 2)
+    ]
+    assert outcomes.count("recorded") == REFILL_MQTT_DAILY_CAP
+    assert outcomes[-2:] == ["refused:daily_cap", "refused:daily_cap"]
+    assert len(await stored()) == REFILL_MQTT_DAILY_CAP
+
+
+@pytest.mark.asyncio
+async def test_the_cap_counts_only_the_last_24_hours_of_mqtt_refills(refills):
+    for index in range(REFILL_MQTT_DAILY_CAP):
+        assert (
+            await record_refill_message(
+                message(id=f"day-one-{index}"), retained=False, now=NOW + timedelta(minutes=16 * index)
+            )
+            == "recorded"
+        )
+    next_day = NOW + timedelta(hours=24, minutes=16 * REFILL_MQTT_DAILY_CAP)
+    assert await record_refill_message(message(id="day-two"), retained=False, now=next_day) == "recorded"
+
+
+@pytest.mark.asyncio
+async def test_a_malformed_message_is_dropped_and_logged_without_its_body(refills):
+    with capture_logs() as logs:
+        outcome = await record_refill_message(
+            b'{"camera": "birdcam", "token": "abc123secret"}', retained=False, now=NOW
+        )
+    assert outcome == "ignored:unknown_field"
+    assert await stored() == []
+    assert logs and all("abc123secret" not in repr(entry) for entry in logs)
+    assert any(entry.get("reason") == "unknown_field" for entry in logs)
+
+
+@pytest.fixture
+def owner_settings(monkeypatch, tmp_path):
+    import app.config as config_module
+
+    monkeypatch.setattr(config_module, "CONFIG_PATH", tmp_path / "config.json")
+    monkeypatch.setattr(settings.auth, "enabled", False)
+    monkeypatch.setattr(settings.public_access, "enabled", False)
+    monkeypatch.setattr(settings.frigate, "main_topic", "frigate")
+    monkeypatch.setattr(settings.frigate, "audio_topic", "birdnet/text")
+    monkeypatch.setattr(settings.frigate, "refill_topic", "")
+    return settings.frigate
+
+
+@pytest.mark.asyncio
+async def test_the_refill_topic_is_off_by_default_and_saved_trimmed(owner_settings):
+    from httpx import ASGITransport, AsyncClient
+
+    from app.main import app
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.get("/api/settings")).json()["refill_topic"] == ""
+        saved = await client.post("/api/settings", json={"refill_topic": "  yawamf/refill "})
+        assert saved.status_code == 200, saved.text
+        assert owner_settings.refill_topic == "yawamf/refill"
+        assert (await client.get("/api/settings")).json()["refill_topic"] == "yawamf/refill"
+        cleared = await client.post("/api/settings", json={"refill_topic": ""})
+        assert cleared.status_code == 200, cleared.text
+        assert owner_settings.refill_topic == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("topic", ["yawamf/#", "+/refill", "frigate/events", "birdnet/text", "$SYS/x"])
+async def test_a_refill_topic_that_would_hear_other_traffic_is_refused_on_save(owner_settings, topic):
+    from httpx import ASGITransport, AsyncClient
+
+    from app.main import app
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        refused = await client.post("/api/settings", json={"refill_topic": topic})
+    assert refused.status_code == 422
+    assert refused.json()["detail"][0]["loc"] == ["body", "refill_topic"]
+    assert owner_settings.refill_topic == ""
+
+
+def test_the_refill_topic_can_be_set_from_the_environment(monkeypatch, tmp_path):
+    import app.config as config_module
+    from app.config import Settings
+
+    monkeypatch.setattr(config_module, "CONFIG_PATH", tmp_path / "config.json")
+    monkeypatch.delenv("FRIGATE__REFILL_TOPIC", raising=False)
+    assert Settings.load().frigate.refill_topic == ""
+    monkeypatch.setenv("FRIGATE__REFILL_TOPIC", "home/feeder/refill")
+    assert Settings.load().frigate.refill_topic == "home/feeder/refill"

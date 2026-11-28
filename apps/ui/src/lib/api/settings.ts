@@ -28,6 +28,7 @@ export interface Settings {
     birdnet_url: string;
     birdnet_external_url: string;
     audio_topic: string;
+    refill_topic?: string;
     camera_audio_mapping: Record<string, string>;
     camera_roles: Record<string, 'feeder' | 'nest'>;
     garden_cameras: NonNullable<components['schemas']['SettingsResponse']['garden_cameras']>;

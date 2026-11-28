@@ -240,7 +240,10 @@
     "full_visit_advanced_title": "完整片段",
     "mqtt_host": "地址",
     "mqtt_section": "MQTT 代理",
-    "mqtt_where": "地址和端口"
+    "mqtt_where": "地址和端口",
+    "refill_title": "来自自动化的添加饲料记录",
+    "refill_topic": "添加饲料主题",
+    "refill_topic_desc": "留空即保持关闭。设置主题后，在 MQTT 代理上发布到该主题的每条消息都会记录一次添加饲料，每天最多 24 次，这样 Home Assistant 中的按钮或门磁传感器就能替你记录。请使用一个确切的主题，不要包含 # 或 +。"
   },
   "common": {
     "save_error": "无法保存设置",

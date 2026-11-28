@@ -41,6 +41,7 @@ for behavior shipped in a tagged image.
 - [eBird](integrations/ebird.md) — nearby sightings and reviewed CSV export.
 - [iNaturalist](integrations/inaturalist.md) — owner-reviewed submissions.
 - [Home Assistant](integrations/home-assistant.md) — sensors, automations and sidebar access.
+- [Feeder refills over MQTT](integrations/feeder-refills-mqtt.md): record refills from a Home Assistant button or door sensor.
 
 ## Troubleshooting
 

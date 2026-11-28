@@ -43,6 +43,7 @@
         mqttUsername = $bindable(''),
         mqttPassword = $bindable(''),
         mqttPasswordSaved = $bindable(false),
+        refillTopic = $bindable(''),
         classificationImageSource = $bindable<ClassificationImageSource>('frigate_snapshot'),
         recordingFrameDelaySeconds = $bindable(12),
         clipsEnabled = $bindable(true),
@@ -72,6 +73,8 @@
         mqttUsername: string;
         mqttPassword: string;
         mqttPasswordSaved: boolean;
+        /** The MQTT topic an automation records feeder refills on (#946); empty is off. */
+        refillTopic?: string;
         classificationImageSource: ClassificationImageSource;
         recordingFrameDelaySeconds?: number;
         clipsEnabled: boolean;
@@ -563,6 +566,31 @@
                 </div>
         {/if}
         </AdvancedSection>
+    </SettingsCard>
+
+    <!-- An automation that records feeder refills: off until the owner names a topic, on the same
+         broker as Frigate. Under More options, as few owners need it. -->
+    <SettingsCard
+        id="settings-group-refill-topic"
+        title={$_('settings.connection.refill_title', { default: 'Feeder refills from an automation' })}
+        nested
+    >
+        <SettingsRow
+            labelId="setting-refill-topic"
+            label={$_('settings.connection.refill_topic', { default: 'Refill topic' })}
+            description={$_('settings.connection.refill_topic_desc', { default: 'Leave it empty to keep this off. With a topic, each message published to it on the MQTT broker records a feeder refill, at most 24 a day, so a button or door sensor in Home Assistant can mark refills for you. Use one exact topic, without # or +.' })}
+            layout="stacked"
+        >
+            <SettingsInput
+                id="refill-topic"
+                field="refill_topic"
+                type="text"
+                value={refillTopic}
+                placeholder="yawamf/refill"
+                ariaLabel={$_('settings.connection.refill_topic', { default: 'Refill topic' })}
+                oninput={(v) => (refillTopic = v)}
+            />
+        </SettingsRow>
     </SettingsCard>
     {/if}
 

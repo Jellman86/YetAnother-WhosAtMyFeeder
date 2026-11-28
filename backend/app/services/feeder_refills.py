@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from app.repositories.feeder_refill_repository import FeederRefillRepository
 
 RefillOutcome = Literal["recorded", "same_event", "within_cooldown"]
-RefusalCode = Literal["future_time", "unknown_camera", "note_too_long", "invalid_source_event_id"]
+RefusalCode = Literal["future_time", "unknown_camera", "note_too_long", "invalid_source_event_id", "daily_cap"]
 
 # One trip to the feeder can be recorded twice: a double tap, or a door sensor that opens and
 # closes. Refills of one camera this close together are one refill.
@@ -35,7 +35,10 @@ _REFUSALS: dict[RefusalCode, str] = {
     "invalid_source_event_id": (
         f"An automation event id must be 1 to {SOURCE_EVENT_ID_MAX_LENGTH} printable characters with no line breaks."
     ),
+    "daily_cap": "This source has recorded as many refills as it may in the last 24 hours, so this one was not stored.",
 }
+# The window a source's daily cap counts its stored refills over.
+DAILY_CAP_WINDOW = timedelta(hours=24)
 
 
 class RefillRefused(ValueError):
@@ -124,9 +127,18 @@ def decide_refill(
 
 
 async def record_refill(
-    repository: FeederRefillRepository, request: RefillRequest, *, now: datetime, configured_cameras: Iterable[str]
+    repository: FeederRefillRepository,
+    request: RefillRequest,
+    *,
+    now: datetime,
+    configured_cameras: Iterable[str],
+    daily_cap: int | None = None,
 ) -> RefillDecision:
-    """Store a refill unless it repeats one already stored; return what happened and the refill."""
+    """Store a refill unless it repeats one already stored; return what happened and the refill.
+
+    With `daily_cap`, a new refill is refused once its source has stored that many in the last 24
+    hours, so a stuck sensor cannot fill the table. A repeat of a stored refill is still answered.
+    """
     refill = prepare_refill(request, now=now, configured_cameras=configured_cameras)
     # Checking and storing share one write transaction, so two requests for one trip cannot both
     # find the cooldown window empty and both be stored.
@@ -141,7 +153,12 @@ async def record_refill(
             nearby = await repository.near(refill.camera_name, start, end)
         decision = decide_refill(refill, same_event=same_event, nearby=nearby)
         if decision.refill is None:
-            return RefillDecision("recorded", await repository.insert(refill))
+            stored_at = utc_naive_datetime(now)
+            if daily_cap is not None:
+                recent = await repository.count_created_since(refill.source, stored_at - DAILY_CAP_WINDOW)
+                if recent >= daily_cap:
+                    raise RefillRefused("daily_cap")
+            return RefillDecision("recorded", await repository.insert(refill, created_at=stored_at))
         if decision.outcome == "within_cooldown" and event_id is not None:
             await repository.remember_source_event(event_id, decision.refill.id)
         return decision

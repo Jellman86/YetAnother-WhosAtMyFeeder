@@ -240,7 +240,10 @@
     "full_visit_advanced_title": "Clip completi",
     "mqtt_host": "Indirizzo",
     "mqtt_section": "Broker MQTT",
-    "mqtt_where": "Indirizzo e porta"
+    "mqtt_where": "Indirizzo e porta",
+    "refill_title": "Rifornimenti da un’automazione",
+    "refill_topic": "Tema dei rifornimenti",
+    "refill_topic_desc": "Lascialo vuoto per tenerlo disattivato. Con un tema, ogni messaggio pubblicato su di esso nel broker MQTT registra un rifornimento della mangiatoia, al massimo 24 al giorno, così un pulsante o un sensore della porta in Home Assistant può segnare i rifornimenti per te. Usa un solo tema esatto, senza # o +."
   },
   "common": {
     "save_error": "Impossibile salvare le impostazioni",

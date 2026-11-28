@@ -240,7 +240,10 @@
     "full_visit_advanced_title": "Clips completos",
     "mqtt_host": "Dirección",
     "mqtt_section": "Broker MQTT",
-    "mqtt_where": "Dirección y puerto"
+    "mqtt_where": "Dirección y puerto",
+    "refill_title": "Recargas desde una automatización",
+    "refill_topic": "Tema de recarga",
+    "refill_topic_desc": "Déjalo vacío para mantenerlo desactivado. Con un tema, cada mensaje publicado en él en el broker MQTT registra una recarga del comedero, como máximo 24 al día, para que un botón o un sensor de puerta de Home Assistant marque las recargas por ti. Usa un tema exacto, sin # ni +."
   },
   "common": {
     "save_error": "No se pudieron guardar los ajustes",

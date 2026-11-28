@@ -68,6 +68,15 @@ class FeederRefillRepository:
         ):
             pass
 
+    async def count_created_since(self, source: RefillSource, since: datetime) -> int:
+        """How many refills from one source were stored at or after a time."""
+        async with self.db.execute(
+            "SELECT COUNT(*) FROM feeder_refills WHERE source = ? AND created_at >= ?",
+            (source, serialize_storage_datetime(since)),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return int(row[0]) if row else 0
+
     async def near(self, camera_name: str | None, start: datetime, end: datetime) -> list[StoredRefill]:
         """Refills of one camera, or of no camera, between two times inclusive."""
         async with self.db.execute(
@@ -78,8 +87,9 @@ class FeederRefillRepository:
             rows = await cursor.fetchall()
         return [_from_row(row) for row in rows]
 
-    async def insert(self, refill: NewRefill) -> StoredRefill:
+    async def insert(self, refill: NewRefill, *, created_at: datetime | None = None) -> StoredRefill:
         """Store a refill inside the caller's transaction; a stored automation event id is refused by the schema."""
+        stored_at = utc_naive_now() if created_at is None else created_at
         cursor = await self.db.execute(
             "INSERT INTO feeder_refills (refilled_at, camera_name, source, note, source_event_id, created_at)"
             " VALUES (?, ?, ?, ?, ?, ?)",
@@ -89,7 +99,7 @@ class FeederRefillRepository:
                 refill.source,
                 refill.note,
                 refill.source_event_id,
-                serialize_storage_datetime(utc_naive_now().replace(microsecond=0)),
+                serialize_storage_datetime(stored_at.replace(microsecond=0)),
             ),
         )
         refill_id = cursor.lastrowid

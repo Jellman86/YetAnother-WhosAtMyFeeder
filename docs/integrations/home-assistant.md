@@ -2,6 +2,8 @@
 
 YA-WAMF provides a custom component for Home Assistant to integrate your bird sightings into your smart home dashboard.
 
+To mark feeder refills from Home Assistant, see [Feeder refills over MQTT](feeder-refills-mqtt.md).
+
 ## Installation
 
 ### Option A: HACS / Home Assistant Marketplace (Custom Repository)

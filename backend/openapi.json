@@ -20024,6 +20024,11 @@
             "title": "Recording Frame Delay Seconds",
             "type": "number"
           },
+          "refill_topic": {
+            "default": "",
+            "title": "Refill Topic",
+            "type": "string"
+          },
           "retention_days": {
             "default": 0,
             "title": "Retention Days",
@@ -22499,6 +22504,13 @@
             "minimum": 1.0,
             "title": "Recording Frame Delay Seconds",
             "type": "number"
+          },
+          "refill_topic": {
+            "default": "",
+            "description": "One exact MQTT topic on which an automation records a feeder refill; empty is off. No wildcards, and not a Frigate or BirdNET-Go topic.",
+            "maxLength": 400,
+            "title": "Refill Topic",
+            "type": "string"
           },
           "retention_days": {
             "default": 0,

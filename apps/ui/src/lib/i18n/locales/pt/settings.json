@@ -240,7 +240,10 @@
     "full_visit_advanced_title": "Clipes completos",
     "mqtt_host": "Endereço",
     "mqtt_section": "Broker MQTT",
-    "mqtt_where": "Endereço e porta"
+    "mqtt_where": "Endereço e porta",
+    "refill_title": "Reposições a partir de uma automação",
+    "refill_topic": "Tópico de reposição",
+    "refill_topic_desc": "Deixe vazio para manter desligado. Com um tópico, cada mensagem publicada nele no broker MQTT registra uma reposição do comedouro, no máximo 24 por dia, para que um botão ou sensor de porta no Home Assistant marque as reposições para você. Use um único tópico exato, sem # nem +."
   },
   "common": {
     "save_error": "Falha ao salvar as configurações",
