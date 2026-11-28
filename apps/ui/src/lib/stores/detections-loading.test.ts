@@ -478,6 +478,50 @@ describe('a narrowing of what a visitor may see', () => {
         expect(store.publicHistoryVersion).toBe(3);
     });
 
+    it('waits for the trailing refresh when records leave during the scheduled history read', async () => {
+        const { DetectionsStore } = await import('./detections.svelte');
+        const store = new DetectionsStore();
+        const removed = { frigate_event: 'removed' };
+        let releaseList: (value: typeof removed[]) => void = () => undefined;
+        fetchEvents.mockImplementationOnce(() => new Promise(resolve => { releaseList = resolve; })).mockResolvedValue([]);
+        fetchEventsCount.mockResolvedValueOnce({ count: 1 }).mockResolvedValue({ count: 0 });
+
+        const earlierRefresh = store.refreshPublicHistory({ includeList: true });
+        store.markPublicHistoryNarrowed();
+        releaseList([removed]);
+        await earlierRefresh;
+
+        expect(store.publicHistoryVersion).toBe(0);
+        expect(store.detections).toEqual([]);
+        expect(store.totalToday).toBe(0);
+        expect(fetchEvents).toHaveBeenCalledTimes(1);
+
+        await store.refreshPublicHistory({ includeList: true });
+        expect(store.publicHistoryVersion).toBe(1);
+        expect(fetchEvents).toHaveBeenCalledTimes(2);
+    });
+
+    it('leaves the next scheduled refresh to read when a narrowing overtakes a queued refresh', async () => {
+        const { DetectionsStore } = await import('./detections.svelte');
+        const store = new DetectionsStore();
+        let releaseList: (value: []) => void = () => undefined;
+        fetchEvents.mockImplementationOnce(() => new Promise(resolve => { releaseList = resolve; })).mockResolvedValue([]);
+        fetchEventsCount.mockResolvedValue({ count: 0 });
+        const initial = store.loadInitial();
+        const queuedRefresh = store.refreshPublicHistory({ includeList: true });
+
+        store.markPublicHistoryNarrowed();
+        releaseList([]);
+        await initial;
+        await queuedRefresh;
+
+        expect(store.publicHistoryVersion).toBe(0);
+        expect(fetchEvents).toHaveBeenCalledTimes(1);
+        await store.refreshPublicHistory({ includeList: true });
+        expect(store.publicHistoryVersion).toBe(1);
+        expect(fetchEvents).toHaveBeenCalledTimes(2);
+    });
+
     it('moves on, never back, when access changes, so an answer from before cannot match it again', async () => {
         const { DetectionsStore } = await import('./detections.svelte');
         const store = new DetectionsStore();

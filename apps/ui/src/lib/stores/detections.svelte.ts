@@ -1,3 +1,4 @@
+import { untrack } from 'svelte';
 import {
     type Detection,
     type VideoClassificationDiagnostics,
@@ -196,11 +197,13 @@ export class DetectionsStore {
      * page does not show it reads it only for live announcements (`includeList`).
      */
     async refreshPublicHistory({ includeList = false }: { includeList?: boolean } = {}): Promise<void> {
-        const generation = this.accessGeneration;
+        const epoch = this.publicNarrowingEpoch;
         // A notification during an existing fetch must cause a new fetch after it,
         // rather than joining a response that predates an owner visibility change.
         if (this.loadPromise) await this.loadPromise;
-        if (generation !== this.accessGeneration) return;
+        // A narrowing already queued its own refresh (or a reload on a sharing change).
+        // This earlier refresh must not release views waiting for that one.
+        if (epoch !== this.publicNarrowingEpoch) return;
         // Whether a view shows the list is decided after that wait: the Dashboard may have closed
         // during it. With none open, anything held is withdrawn rather than kept past a visibility
         // change, and the next view to open reads it afresh; open guest modals and the Explorer
@@ -212,7 +215,7 @@ export class DetectionsStore {
             return;
         }
         const loaded = await this.loadInitial();
-        if (generation !== this.accessGeneration) return;
+        if (epoch !== this.publicNarrowingEpoch) return;
         if (!loaded) {
             this.clearHistory();
             this.historyStatus = 'failed';
@@ -246,6 +249,7 @@ export class DetectionsStore {
     async loadInitial(): Promise<boolean> {
         if (this.loadPromise) return this.loadPromise;
         const generation = this.accessGeneration;
+        const narrowingEpoch = untrack(() => this.publicNarrowingEpoch);
         const evidenceEpoch = this.ownerEvidenceEpoch;
         this.loadPromise = (async () => {
             this.isLoading = true;
@@ -265,7 +269,7 @@ export class DetectionsStore {
                         requestKey: DETECTIONS_STORE_REQUEST_KEYS.count
                     })
                 ]);
-                if (generation !== this.accessGeneration) return false;
+                if (narrowingEpoch !== this.publicNarrowingEpoch) return false;
                 // Read before an owner bird edit: the queued refresh supplies the current rows.
                 if (evidenceEpoch !== this.ownerEvidenceEpoch) return true;
                 // A newer authoritative read can reopen a choice (for example after reanalysis
@@ -293,7 +297,7 @@ export class DetectionsStore {
                     logger.error('Failed to load initial detections', e);
                 }
                 // History already shown stays shown; only a first read that failed is unknown.
-                if (generation === this.accessGeneration && this.historyStatus !== 'ready') this.historyStatus = 'failed';
+                if (narrowingEpoch === this.publicNarrowingEpoch && this.historyStatus !== 'ready') this.historyStatus = 'failed';
                 return false;
             } finally {
                 // A superseded owner request must not unlock/clear a guest load.
