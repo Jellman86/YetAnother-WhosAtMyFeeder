@@ -1526,8 +1526,8 @@ Refill times show when someone was in the garden. When authentication is enabled
 requires an owner bearer token. Guests receive `403`, and unauthenticated requests to a private
 instance receive `401`. A refill is a marker beside the detection history (#946).
 Each refill has `id`, `refilled_at` (UTC), `camera_name` (a configured camera, or null),
-`source` (`manual` when recorded in YA-WAMF, `api` when sent by an automation, `mqtt` reserved for
-the MQTT topic), `note` (one line of plain text; show it as text, never as markup),
+`source` (`manual` when recorded in YA-WAMF, `api` when sent by an automation, `mqtt` when it
+arrived on the opt-in refill topic; see [Feeder refills over MQTT](integrations/feeder-refills-mqtt.md)), `note` (one line of plain text; show it as text, never as markup),
 `source_event_id` and `created_at`.
 
 - `GET /api/refills?start=&end=&limit=&offset=` — refills in a window, newest first, with `total`

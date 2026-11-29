@@ -19,6 +19,7 @@ from app.config_models import (
 )
 from app.services.bird_model_region_resolver import normalize_bird_model_region
 from app.services.notification_links import public_base
+from app.services.refill_mqtt import normalize_refill_topic, reserved_mqtt_topics
 
 if TYPE_CHECKING:
     from app.routers.settings import SettingsUpdate
@@ -172,6 +173,13 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
         candidate.frigate.birdnet_external_url = update.birdnet_external_url.strip().rstrip("/")
     if "audio_topic" in fields_set:
         candidate.frigate.audio_topic = update.audio_topic
+    if "refill_topic" in fields_set:
+        try:
+            candidate.frigate.refill_topic = normalize_refill_topic(
+                update.refill_topic, reserved=reserved_mqtt_topics(candidate.frigate)
+            )
+        except ValueError as refused:
+            raise field_rejected("refill_topic", str(refused)) from refused
     if "camera_audio_mapping" in fields_set:
         cleaned_mapping: dict[str, str] = {}
         for camera_name, mapping_value in (update.camera_audio_mapping or {}).items():

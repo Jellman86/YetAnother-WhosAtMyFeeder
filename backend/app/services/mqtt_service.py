@@ -14,6 +14,7 @@ from app.utils.frigate import is_ingest_label
 from app.services.connection_failure import ConnectionFailure, classify_connection_failure
 from app.services.connection_tracking import MqttConnectionTracker
 from app.services.error_diagnostics import error_diagnostics_history
+from app.services.refill_mqtt import normalize_refill_topic, record_refill_message, reserved_mqtt_topics
 from app.services.service_connections import announce_service_connections_changed
 from app.utils.diagnostic_redaction import configured_secrets, redact_connection_error
 from app.utils.tasks import create_background_task
@@ -27,6 +28,8 @@ BACKOFF_MULTIPLIER = 2
 MQTT_HANDLER_CONCURRENCY = 4
 MQTT_AUDIO_HANDLER_CONCURRENCY = 1
 MQTT_MAX_IN_FLIGHT_MESSAGES = 200
+# Refill messages wait on nothing but the database; more than a few at once is a flood, not a person.
+MAX_REFILL_MESSAGES_IN_FLIGHT = 4
 MQTT_FRIGATE_HANDLER_TIMEOUT_SECONDS = 90.0
 MQTT_AUDIO_HANDLER_TIMEOUT_SECONDS = 10.0
 MQTT_SHUTDOWN_DRAIN_SECONDS = 15.0
@@ -45,6 +48,19 @@ MQTT_HANDLER_WAIT_EXHAUSTION_HEALTH_WINDOW_SECONDS = max(
 )
 
 
+def configured_refill_topic() -> str:
+    """The refill topic to subscribe to, or "" when it is off or would hear other traffic."""
+    try:
+        return normalize_refill_topic(settings.frigate.refill_topic, reserved=reserved_mqtt_topics(settings.frigate))
+    except ValueError as refused:
+        log.warning("MQTT refill topic not subscribed", reason=str(refused))
+        return ""
+
+
+async def _record_refill_message(payload: bytes, *, retained: bool) -> None:
+    await record_refill_message(payload, retained=retained, now=datetime.now(timezone.utc))
+
+
 class MQTTService:
     def __init__(self, version: str = "unknown"):
         self.client = None
@@ -58,6 +74,10 @@ class MQTTService:
         # visual inference from consuming every audio processing slot.
         self._audio_handler_semaphore = asyncio.Semaphore(MQTT_AUDIO_HANDLER_CONCURRENCY)
         self._in_flight_tasks: set[asyncio.Task] = set()
+        # Feeder refills (#946) from the owner's opt-in topic.
+        self._refill_handler = _record_refill_message
+        self._refill_in_flight = 0
+        self.refill_messages_dropped = 0
         self._event_task_tails: dict[str, asyncio.Task] = {}
         self._event_tail_depths: dict[str, int] = {}
         self._event_pending_tasks: dict[str, asyncio.Task] = {}
@@ -681,6 +701,24 @@ class MQTTService:
             task.add_done_callback(_cleanup)
         return task
 
+    def _schedule_refill_message(self, payload: bytes, *, retained: bool) -> None:
+        """Hand a refill message to its handler, or drop it while a few are already being handled."""
+        if self._refill_in_flight >= MAX_REFILL_MESSAGES_IN_FLIGHT:
+            self.refill_messages_dropped += 1
+            log.warning("Refill message dropped: too many in flight", payload_len=len(payload))
+            return
+        self._refill_in_flight += 1
+
+        async def _handle() -> None:
+            try:
+                await self._refill_handler(payload, retained=retained)
+            except Exception as error:
+                log.error("Refill message failed", error_type=type(error).__name__)
+            finally:
+                self._refill_in_flight -= 1
+
+        create_background_task(_handle(), name="mqtt_dispatch_refill")
+
     def _schedule_audio_message(self, event_processor, payload: bytes) -> asyncio.Task:
         task = create_background_task(
             self._dispatch_audio_message(event_processor, payload),
@@ -856,6 +894,12 @@ class MQTTService:
                     availability_topic = f"{settings.frigate.main_topic}/available"
                     await client.subscribe(availability_topic)
 
+                    # Feeder refills (#946): heard only when the owner names one exact topic.
+                    refill_setting = settings.frigate.refill_topic
+                    refill_topic = configured_refill_topic()
+                    if refill_topic:
+                        await client.subscribe(refill_topic)
+
                     self._connection_started_monotonic = self._now_monotonic()
                     self._topic_last_message_monotonic = {}
                     self._topic_message_counts = {frigate_topic: 0}
@@ -871,6 +915,8 @@ class MQTTService:
                     subscribed_topics = [frigate_topic, availability_topic]
                     if birdnet_topic:
                         subscribed_topics.append(birdnet_topic)
+                    if refill_topic:
+                        subscribed_topics.append(refill_topic)
                     log.info("Connected to MQTT", topics=subscribed_topics, birdnet_enabled=birdnet_enabled)
                     self.connection.connected(datetime.now(timezone.utc))
 
@@ -903,10 +949,19 @@ class MQTTService:
                                 )
                                 self._last_reconnect_reason = "audio_topic_changed"
                                 break  # This breaks the 'async for', causing a reconnection with new settings
+                            if settings.frigate.refill_topic != refill_setting:
+                                log.info("MQTT refill topic changed in settings, reconnecting...")
+                                self._last_reconnect_reason = "refill_topic_changed"
+                                break
                             if self.paused:
                                 continue
 
                             topic = message.topic.value
+                            if refill_topic and topic == refill_topic:
+                                self._schedule_refill_message(
+                                    message.payload, retained=bool(getattr(message, "retain", False))
+                                )
+                                continue
                             if topic == availability_topic:
                                 self._handle_frigate_availability(message.payload)
                                 continue

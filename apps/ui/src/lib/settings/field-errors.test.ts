@@ -20,6 +20,14 @@ describe('a rejected save, put on its fields', () => {
         }
     });
 
+    it('says in its own words what a refill topic must be, whatever the server called the refusal', () => {
+        const [error] = settingsFieldErrors([
+            { type: 'value_error', loc: ['body', 'refill_topic'], msg: 'The refill topic must be one exact topic, without the wildcards # or +.' }
+        ]);
+        expect(error).toMatchObject({ field: 'refill_topic', key: 'settings.field_errors.refill_topic' });
+        expect(error.values).toBeUndefined();
+    });
+
     it('keeps the server reason, without its validator prefix, for a refusal it has no words for', () => {
         const [error] = settingsFieldErrors([{ type: 'value_error', loc: ['body', 'date_format'], msg: 'Value error, date_format must be one of: locale, mdy' }]);
         expect(error.key).toBe('settings.field_errors.refused');

@@ -159,6 +159,7 @@ public Frigate URL, the image used for the first identification, and clips).
 | **MQTT broker** / **Port** / **Use authentication** | The broker Frigate publishes its events to: its hostname, its port (default `1883`), and optional user and pass. |
 | **Fetch video clips** | Whether YA-WAMF caches Frigate's short event clip. Turn it off on a metered link. |
 | **Full clips** | Ask Frigate for a wider window of recording around each detection. The default window is `30` seconds before and `90` seconds after. |
+| **Refill topic** | Under **More options**, in **Feeder refills from an automation**. Empty by default, which is off. With a topic, each message on it records a feeder refill, at most 24 a day. See [Feeder refills over MQTT](../integrations/feeder-refills-mqtt.md). |
 | **Test Frigate and MQTT** | One staged diagnostic with two checks: **Frigate API**, then **MQTT broker publish**. It tests the values currently in the form, so you can prove a change before saving it. |
 
 #### Cameras to watch
