@@ -43,7 +43,9 @@ variant keeps ONNX CPU fallback and the same `/config` and `/data` volumes. See
 ## Legacy Split Example
 
 > [!WARNING]
-> The split deployment (`wamf-backend` + `wamf-frontend`) is a **legacy path** kept for existing installs. New installs should use the monolithic example above. See the [Split-to-Monolith Migration](migrate-split-to-monolith.md) guide.
+> **v2.26.0 is the last split release.** Use the monolithic example above for new installs.
+> If you run the split images, [migrate to the monolith](migrate-split-to-monolith.md)
+> before updating past v2.26.0.
 
 The example below shows the legacy two-container layout for reference.
 
@@ -198,13 +200,8 @@ Choose one classifier to start; you do not need every model installed. See
 To update to the latest version, run the following commands in your `ya-wamf` directory:
 
 ```bash
-# Monolithic deployment (recommended):
 docker compose -f docker-compose.monolith.yml pull
 docker compose -f docker-compose.monolith.yml up -d
-
-# Legacy split deployment:
-# docker compose pull
-# docker compose up -d
 ```
 
 Back up `/config` and `/data` consistently before updating. Settings and history are stored in the
