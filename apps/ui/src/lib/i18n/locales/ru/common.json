@@ -61,6 +61,7 @@
   "skip_to_content": "Перейти к содержимому",
   "working": "Выполняется…",
   "language_load_error": "Не удалось загрузить этот язык. Проверьте подключение и повторите попытку.",
+  "language_changing": "Переключение на {language}…",
   "undo": "Отменить",
   "unknown": "неизвестно",
   "diagnostic_step_status": "Шаг {step} из {total}: {label}",

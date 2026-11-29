@@ -2,6 +2,7 @@
     import { locale, _ } from 'svelte-i18n';
     import { onMount, tick } from 'svelte';
     import { setAppLocale } from '../i18n';
+    import { apiLanguage } from '../i18n/api-language.svelte';
 
     const languageNames: Record<string, string> = {
         en: 'English',
@@ -158,6 +159,12 @@
                         {/if}
                     </button>
                 {/each}
+                <!-- Always in the menu, so a screen reader hears the change begin; empty otherwise. -->
+                <p class="px-3 text-xs font-medium leading-5 text-muted" role="status" data-language-changing>
+                    {#if apiLanguage.changingTo}
+                        <span class="block py-2">{$_('common.language_changing', { default: 'Changing to {language}…', values: { language: languageNames[apiLanguage.changingTo] } })}</span>
+                    {/if}
+                </p>
                 {#if languageError}
                     <p class="px-3 py-2 text-xs font-medium leading-5 text-status-attention" role="alert">
                         {$_('common.language_load_error', { default: 'That language could not be loaded. Check your connection and try again.' })}

@@ -1,7 +1,10 @@
-import { _, init, locale, register } from 'svelte-i18n';
+import { get } from 'svelte/store';
+import { _, init, locale, register, waitLocale } from 'svelte-i18n';
 
 import { lazyComponent } from '../app/lazy-component';
-import { activateApiLanguage } from './api-language.svelte';
+import { requestActivity } from '../api/core';
+import { activateApiLanguage, announceLanguageChange, askInBeforeShowing, stopHolding } from './api-language.svelte';
+import { switchLanguageTogether } from './language-switch';
 import { SUPPORTED_LOCALES, type LocaleDictionary, type SupportedLocale } from './locale-partition';
 
 type LocaleModule = { default: LocaleDictionary };
@@ -92,15 +95,42 @@ async function initializeI18n(): Promise<void> {
 
 export const i18nReady = initializeI18n();
 
-export async function setAppLocale(value: string): Promise<boolean> {
+let changes: Promise<unknown> = Promise.resolve();
+
+/**
+ * Changes the language on screen, its words and the server's bird names together (#1132). A second
+ * choice made while one is under way waits for it, so the last choice is the one that stays.
+ */
+export function setAppLocale(value: string): Promise<boolean> {
+    const change = changes.then(() => changeLocale(value));
+    changes = change.catch(() => undefined);
+    return change;
+}
+
+async function changeLocale(value: string): Promise<boolean> {
     const nextLocale = normalizeLocale(value);
     if (!nextLocale) return false;
 
-    try {
-        await locale.set(nextLocale);
-    } catch (error: unknown) {
-        console.error(`[i18n] Could not load ${nextLocale}.`, error);
-        return false;
+    if (nextLocale !== normalizeLocale(get(locale))) {
+        announceLanguageChange(nextLocale);
+        try {
+            await switchLanguageTogether(nextLocale, {
+                loadWords: (language) => waitLocale(language),
+                askIn: askInBeforeShowing,
+                // Loaded already, so the store changes at once, in the same step as the answers land.
+                show: (language) => {
+                    void locale.set(language);
+                    stopHolding();
+                },
+                requestActivity
+            });
+        } catch (error: unknown) {
+            console.error(`[i18n] Could not load ${nextLocale}.`, error);
+            return false;
+        } finally {
+            stopHolding();
+            announceLanguageChange(null);
+        }
     }
 
     try {

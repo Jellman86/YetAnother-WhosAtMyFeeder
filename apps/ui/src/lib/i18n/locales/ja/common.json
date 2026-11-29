@@ -61,6 +61,7 @@
   "skip_to_content": "コンテンツへスキップ",
   "working": "処理中…",
   "language_load_error": "この言語を読み込めませんでした。接続を確認して、もう一度お試しください。",
+  "language_changing": "{language}に切り替えています…",
   "undo": "元に戻す",
   "unknown": "不明",
   "diagnostic_step_status": "ステップ {step}/{total}: {label}",

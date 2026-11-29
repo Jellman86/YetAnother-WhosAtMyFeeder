@@ -1,10 +1,11 @@
-import { expect, test, type Page, type Request } from '@playwright/test';
+import { expect, test, type Page, type Request, type Route } from '@playwright/test';
 import { replayFeeder } from './accessibility-mock';
 import recording from './fixtures/accessibility-api.json' with { type: 'json' };
 
 /**
  * Bird names come from the server in the language each read asks for (issue #1132). Choosing
- * another language reads the names on screen again in it, without a reload, once per view.
+ * another language reads the names on screen again in it, without a reload, once per view, and
+ * shows the new words and the new names together.
  */
 
 const RUSSIAN: Record<string, string> = {
@@ -236,4 +237,97 @@ test('a reference picture that cannot be read is not asked for again in a loop',
     const asked = (prefix: string) => [...pictureReads].filter(([key]) => key.startsWith(prefix));
     expect(asked('en ').filter(([, count]) => count > 1)).toEqual([]);
     expect(asked('ru ').filter(([, count]) => count > 2)).toEqual([]);
+});
+
+interface Frame { russianHeading: boolean; englishHeading: boolean; russianName: boolean; englishName: boolean }
+
+/**
+ * What every painted frame of the Leaderboard showed from now on: the heading's language and the
+ * Great Tit's, sampled once per animation frame.
+ */
+async function watchLeaderboardFrames(page: Page): Promise<() => Promise<Frame[]>> {
+    await page.evaluate(() => {
+        const frames: Frame[] = [];
+        (window as { leaderboardFrames?: Frame[] }).leaderboardFrames = frames;
+        const sample = () => {
+            const headings = [...document.querySelectorAll('h1')].map((heading) => heading.textContent?.trim());
+            const rankings = document.querySelector('[data-leaderboard-rankings]')?.textContent ?? '';
+            frames.push({
+                russianHeading: headings.includes('Рейтинг'),
+                englishHeading: headings.includes('Leaderboard'),
+                russianName: rankings.includes('Большая синица'),
+                englishName: rankings.includes('Great Tit')
+            });
+            requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+    });
+    return () => page.evaluate(() => (window as { leaderboardFrames?: Frame[] }).leaderboardFrames ?? []);
+}
+
+/** Replays the feeder with each Russian read of the rankings answered by `answerRussian`. */
+async function openLeaderboardWithRussianRankings(page: Page, answerRussian: (route: Route, json: unknown) => Promise<void>): Promise<void> {
+    const fixture = recording.responses['/api/leaderboard/species?span=month'].json;
+    await replayInLanguage(page);
+    await page.route((url) => url.pathname === '/api/leaderboard/species', async (route) => {
+        if (language(route.request()) === 'ru') return answerRussian(route, inLanguage(fixture, 'ru'));
+        await route.fulfill({ json: fixture }).catch(() => {});
+    });
+    await page.goto('/species');
+    await expect(page.locator('[data-leaderboard-rankings]').getByText('Great Tit', { exact: true }).first()).toBeVisible({ timeout: 15000 });
+}
+
+test('the labels and the bird names change in the same frame when the names are slow to read', async ({ page }) => {
+    await openLeaderboardWithRussianRankings(page, async (route, json) => {
+        await new Promise((resolve) => setTimeout(resolve, 900));
+        await route.fulfill({ json }).catch(() => {});
+    });
+    const frames = await watchLeaderboardFrames(page);
+
+    await chooseRussian(page);
+    const rankings = page.locator('[data-leaderboard-rankings]');
+    await expect(rankings.getByText('Большая синица', { exact: true }).first()).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Рейтинг', exact: true })).toBeVisible();
+
+    const painted = await frames();
+    expect(painted.length).toBeGreaterThan(10);
+    // Every frame is all English or all Russian, and the rankings never empty out on the way.
+    expect(painted.filter((frame) => frame.russianHeading !== frame.russianName)).toEqual([]);
+    expect(painted.filter((frame) => frame.russianName === frame.englishName)).toEqual([]);
+    expect(painted.some((frame) => frame.englishHeading && frame.englishName)).toBe(true);
+    await expectSamePage(page);
+});
+
+test('the change is shown where the language was chosen while the names are read', async ({ page }) => {
+    let releaseRussian: () => void = () => {};
+    const russianHeld = new Promise<void>((resolve) => { releaseRussian = resolve; });
+    await openLeaderboardWithRussianRankings(page, async (route, json) => {
+        await russianHeld;
+        await route.fulfill({ json }).catch(() => {});
+    });
+
+    await page.getByRole('button', { name: 'English', exact: true }).first().click();
+    const russian = page.getByRole('menuitemradio', { name: 'Русский' });
+    await russian.click();
+
+    await expect(page.getByRole('status').filter({ hasText: 'Русский' })).toBeVisible();
+    await expect(russian).toBeFocused();
+    await expect(page.getByRole('heading', { name: 'Leaderboard', exact: true })).toBeVisible();
+    releaseRussian();
+    await expect(page.locator('html')).toHaveAttribute('lang', 'ru');
+    await expect(page.getByRole('status').filter({ hasText: 'Русский' })).toHaveCount(0);
+});
+
+test('the language still changes within about two seconds when the names cannot be read', async ({ page }) => {
+    await openLeaderboardWithRussianRankings(page, async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 6000));
+        await route.fulfill({ status: 503, json: { detail: 'Unavailable' } }).catch(() => {});
+    });
+
+    await page.getByRole('button', { name: 'English', exact: true }).first().click();
+    const chosenAt = Date.now();
+    await page.getByRole('menuitemradio', { name: 'Русский' }).click();
+
+    await expect(page.getByRole('heading', { name: 'Рейтинг', exact: true })).toBeVisible({ timeout: 5000 });
+    expect(Date.now() - chosenAt).toBeLessThan(3500);
 });

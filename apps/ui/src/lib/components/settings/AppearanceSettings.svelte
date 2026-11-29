@@ -8,6 +8,7 @@
     import SettingsSegmented from './_primitives/SettingsSegmented.svelte';
     import AdvancedSection from './_primitives/AdvancedSection.svelte';
     import { themeStore, type TextSize } from '../../stores/theme.svelte';
+    import { apiLanguage } from '../../i18n/api-language.svelte';
 
     let {
         currentTheme,
@@ -31,6 +32,19 @@
 
     // Smallest to largest, as the select lists them.
     const TEXT_SIZES: readonly TextSize[] = ['smallest', 'smaller', 'standard', 'large', 'larger', 'extra_large', 'largest'];
+
+    const LANGUAGES = [
+        { value: 'en', label: 'English' },
+        { value: 'es', label: 'Español' },
+        { value: 'fr', label: 'Français' },
+        { value: 'de', label: 'Deutsch' },
+        { value: 'ja', label: '日本語' },
+        { value: 'zh', label: '中文' },
+        { value: 'ru', label: 'Русский' },
+        { value: 'pt', label: 'Português' },
+        { value: 'it', label: 'Italiano' }
+    ];
+    const changingToName = $derived(LANGUAGES.find((language) => language.value === apiLanguage.changingTo)?.label ?? null);
 
     type NamingMode = 'standard' | 'hobbyist' | 'scientific';
 
@@ -103,18 +117,14 @@
             value={currentLocale}
             ariaLabel={$_('settings.language_selector')}
             onchange={(v) => void setLanguage(v)}
-            options={[
-                { value: 'en', label: 'English' },
-                { value: 'es', label: 'Español' },
-                { value: 'fr', label: 'Français' },
-                { value: 'de', label: 'Deutsch' },
-                { value: 'ja', label: '日本語' },
-                { value: 'zh', label: '中文' },
-                { value: 'ru', label: 'Русский' },
-                { value: 'pt', label: 'Português' },
-                { value: 'it', label: 'Italiano' }
-            ]}
+            options={LANGUAGES}
         />
+        <!-- Present before a change, so a screen reader hears it begin; empty otherwise. -->
+        <p class="text-xs font-medium text-muted" role="status" data-language-changing>
+            {#if changingToName}
+                <span class="mt-2 block">{$_('common.language_changing', { default: 'Changing to {language}…', values: { language: changingToName } })}</span>
+            {/if}
+        </p>
     </SettingsRow>
 </SettingsCard>
 {:else}

@@ -61,6 +61,7 @@
   "skip_to_content": "Vai al contenuto",
   "working": "In corso…",
   "language_load_error": "Impossibile caricare la lingua. Controlla la connessione e riprova.",
+  "language_changing": "Passaggio a {language}…",
   "undo": "Annulla",
   "unknown": "sconosciuto",
   "diagnostic_step_status": "Passaggio {step} di {total}: {label}",
