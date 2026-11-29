@@ -645,7 +645,9 @@
         }
         if (criticalFailureActive) return $_('jobs.errors_pipeline_critical', { values: { count: criticalFailures }, default: '{count, plural, one {# critical failure recorded.} other {# critical failures recorded.}}' });
         if (criticalFailures > 0) return $_('jobs.errors_pipeline_historical', { values: { count: criticalFailures }, default: '{count, plural, one {# earlier failure recorded; processing has since recovered.} other {# earlier failures recorded; processing has since recovered.}}' });
-        if (degradingFaultDropCount(pipeline) > 0) return $_('jobs.errors_pipeline_dropped', { values: { count: faults }, default: '{count, plural, one {# Frigate event was dropped by a fault.} other {# Frigate events were dropped by a fault.}}' });
+        const degradingFaults = degradingFaultDropCount(pipeline);
+        // A rare snapshot miss is not counted as a fault here; Dropped still counts it and System status lists it.
+        if (degradingFaults > 0) return $_('jobs.errors_pipeline_dropped', { values: { count: degradingFaults }, default: '{count, plural, one {# Frigate event was dropped by a fault.} other {# Frigate events were dropped by a fault.}}' });
         // What is left are snapshot misses rare enough to be ordinary, said as such rather than as a fault.
         if (faults > 0) return $_('jobs.errors_pipeline_snapshot_misses', { values: { count: faults }, default: '{count, plural, one {# Frigate event was dropped because Frigate had no snapshot for it. This is often normal for birds that fly past briefly.} other {# Frigate events were dropped because Frigate had no snapshot for them. This is often normal for birds that fly past briefly.}}' });
         if (asNumber(pipeline.started_events) === 0) return $_('jobs.errors_pipeline_idle', { default: 'Nothing has arrived from Frigate since this instance started.' });

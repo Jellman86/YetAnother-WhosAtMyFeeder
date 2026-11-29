@@ -244,3 +244,22 @@ test('Frigate snapshot misses in 6 of 30 events mark Health Degraded with the ex
     await page.locator('[data-subsystem-detail] > summary').click();
     await expect(page.locator('[data-health-subsystem="pipeline"]')).toContainText('6 Frigate events were dropped by a fault.');
 });
+
+test('a rare snapshot miss beside a failed save counts only the save as a fault in the Pipeline summary', async ({ page }) => {
+    const payload = snapshotMisses(247, 1, false);
+    payload.health.event_pipeline = {
+        ...(payload.health.event_pipeline as Record<string, unknown>),
+        completed_events: 245, dropped_events: 2, fault_drops: 2,
+        drop_reasons: { classify_snapshot_unavailable: 1, save_and_notify_failed: 1 },
+        fault_drop_reasons: { classify_snapshot_unavailable: 1, save_and_notify_failed: 1 }
+    } as never;
+    await openHealth(page, payload);
+
+    await expect(page.locator('[data-health-notices]')).toContainText('A Frigate event was dropped because Frigate had no snapshot for it.');
+    await page.locator('[data-subsystem-detail] > summary').click();
+    const pipeline = page.locator('[data-health-subsystem="pipeline"]');
+    await expect(pipeline).toContainText('1 Frigate event was dropped by a fault.');
+    await expect(pipeline).not.toContainText('2 Frigate events were dropped by a fault.');
+    // Both drops stay in the Dropped total.
+    await expect(pipeline).toContainText(/Dropped\s*2/);
+});
