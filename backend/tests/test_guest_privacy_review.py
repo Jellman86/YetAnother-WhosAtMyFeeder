@@ -359,13 +359,7 @@ async def test_owner_sse_still_receives_the_raw_hide_and_never_the_guest_narrowi
         ("/api/audio/recent", "GET"),
         ("/api/audio/summary", "GET"),
         ("/api/audio/activity-heatmap", "GET"),
-        (
-            "/api/audio/heard-groups?start_date="
-            + datetime.now(timezone.utc).strftime("%Y-%m-%dT00:00:00Z")
-            + "&end_date="
-            + (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%dT00:00:00Z"),
-            "GET",
-        ),
+        ("/api/audio/heard-groups?start_date={today}&end_date={tomorrow}", "GET"),
         ("/api/audio/species", "GET"),
         ("/api/audio/context/event/visible", "GET"),
         ("/api/events/visible/analyze", "POST"),
@@ -380,6 +374,12 @@ async def test_visibility_database_failure_is_closed_and_retryable(private_histo
 
     monkeypatch.setattr(audio, "get_db", unavailable)
     monkeypatch.setattr(ai, "get_db", unavailable)
+    # Today's window is read as the test runs, so a run collected before midnight still asks for the current day.
+    now = datetime.now(timezone.utc)
+    path = path.format(
+        today=now.strftime("%Y-%m-%dT00:00:00Z"),
+        tomorrow=(now + timedelta(days=1)).strftime("%Y-%m-%dT00:00:00Z"),
+    )
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture") as client:
         response = await client.request(method, path)
     assert response.status_code == 503, response.text
