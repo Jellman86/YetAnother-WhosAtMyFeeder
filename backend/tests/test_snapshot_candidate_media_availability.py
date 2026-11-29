@@ -1,6 +1,5 @@
 """Candidate metadata must not promise missing images or reload unchanged files."""
 
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -26,9 +25,6 @@ def candidate_media(tmp_path, monkeypatch):
         }
     ]
     monkeypatch.setattr(proxy, "_list_snapshot_candidates", AsyncMock(return_value=rows))
-    monkeypatch.setattr(
-        proxy, "_build_snapshot_status", AsyncMock(return_value=SimpleNamespace(source="hq_candidate_model_crop"))
-    )
     return media
 
 
@@ -109,6 +105,7 @@ async def test_missing_media_keeps_reviewed_bird_metadata(client, candidate_medi
         "is_hidden": True,
     }
     monkeypatch.setattr(proxy.BirdObservationRepository, "named_for_event", AsyncMock(return_value=[bird]))
+    await candidate_media.cache_snapshot("test_event_id", b"saved photo", source="hq_candidate_model_crop")
     response = (await client.get("/api/frigate/test_event_id/snapshot/candidates")).json()
     assert response["current_candidate_id"] == "candidate-1"
     assert response["birds"][0]["id"] == 7

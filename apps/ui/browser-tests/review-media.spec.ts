@@ -182,6 +182,8 @@ function candidateList(capture: Capture, plan: Plan) {
         event_id: capture,
         current_source: plan.currentSource ?? `hq_candidate_${chosenSpec?.mode ?? 'model_crop'}`,
         current_candidate_id: asRecordedSelected ? null : `${capture}__${chosen}`,
+        as_recorded_current: asRecordedSelected,
+        protected_photo_choice_ids: [asRecordedSelected ? 'as-recorded' : `${capture}__${chosen}`],
         as_recorded_dismissed: !asRecordedSelected && plan.dismissed.has('as-recorded'),
         candidates: asRecordedSelected ? candidates.map((item) => ({ ...item, selected: false })) : candidates,
         birds

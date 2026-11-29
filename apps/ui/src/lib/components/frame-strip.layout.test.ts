@@ -257,8 +257,10 @@ describe('removing a photo choice removes the thumbnail, not one framing of it (
         expect(modalSource).toContain('return response.changed_dismissals ?? [];');
     });
 
-    it('protects a choice whose saved photograph is any of its framings', () => {
-        expect(stripSource).toContain('return holdsSelectedCandidate(moment) || isCurrent(moment);');
+    it('protects a choice when the server protects any of its framings, the original included (#1131)', () => {
+        expect(stripSource).toContain('return isCurrent(moment) || isProtectedChoice(moment, protectedChoiceIds);');
+        expect(modalSource).toContain('protectedChoiceIds={protectedPhotoChoiceIds}');
+        expect(modalSource).toContain('protectedPhotoChoiceIds = new Set(response.protected_photo_choice_ids ?? []);');
     });
 
     it('keeps the strip, and its Undo, while the last removal can be undone even when no choice is left', () => {

@@ -5,7 +5,7 @@ import {
     currentMoment,
     formatOffset,
     groupCandidatesIntoMoments,
-    holdsSelectedCandidate,
+    isProtectedChoice,
     momentCandidateIds,
     momentThumbnailUrl,
     preferredCandidate,
@@ -91,7 +91,7 @@ describe('groupCandidatesIntoMoments (#256)', () => {
             expect(moment.whole).toBeNull();
         }
         expect(momentThumbnailUrl(previous[1])).toBe('/thumb/second.jpg');
-        expect(currentMoment(moments, 'evt__retained_snapshot__second', 'video_evidence_crop')?.key).toBe(previous[1].key);
+        expect(currentMoment(moments, 'evt__retained_snapshot__second', false)?.key).toBe(previous[1].key);
     });
 
     it('treats the tracked region as a framing of its frame, not as one more bird', () => {
@@ -151,21 +151,62 @@ describe('currentMoment', () => {
     );
 
     it('finds the moment through either of its framings', () => {
-        expect(currentMoment(moments, 'crop-1', 'model_crop')?.frameIndex).toBe(1);
-        expect(currentMoment(moments, 'whole-1', 'full_frame')?.frameIndex).toBe(1);
+        expect(currentMoment(moments, 'crop-1', false)?.frameIndex).toBe(1);
+        expect(currentMoment(moments, 'whole-1', false)?.frameIndex).toBe(1);
     });
 
-    it('resolves the camera snapshot by source rather than by candidate id', () => {
-        expect(currentMoment(moments, null, 'frigate_snapshot')?.asRecorded).toBe(true);
-        expect(currentMoment(moments, null, 'frigate_snapshot_cropped')?.asRecorded).toBe(true);
-        expect(currentMoment(moments, null, 'frigate_snapshot_uncropped')?.asRecorded).toBe(true);
-        expect(currentMoment(moments, null, 'frigate_snapshot_unverified')?.asRecorded).toBe(true);
-        expect(currentMoment(moments, null, 'manual_upload')?.asRecorded).toBe(true);
+    it('marks the camera snapshot only when the server says it is the photograph', () => {
+        expect(currentMoment(moments, null, true)?.asRecorded).toBe(true);
+        expect(currentMoment(moments, null, false)).toBeNull();
+    });
+
+    it('marks the candidate the server names, even when the camera snapshot is also flagged (#1131)', () => {
+        const withEarlier = groupCandidatesIntoMoments(
+            [
+                candidate({
+                    candidate_id: 'evt__retained_snapshot__earlier',
+                    source_mode: 'retained_photo',
+                    clip_variant: 'retained_snapshot',
+                    frame_index: 0,
+                    snapshot_source: 'frigate_snapshot',
+                    selected: true
+                }),
+                candidate({ candidate_id: 'whole-1', frame_index: 1, source_mode: 'full_frame' })
+            ],
+            { asRecordedAvailable: true }
+        );
+
+        const current = currentMoment(withEarlier, 'evt__retained_snapshot__earlier', false);
+        expect(current?.choice).toBe('previous');
+        expect(current?.asRecorded).toBe(false);
+        expect(currentMoment(withEarlier, null, true)?.asRecorded).toBe(true);
+        // A camera-source photo the server cannot place is marked nowhere, however its rows are flagged.
+        expect(currentMoment(withEarlier, null, false)).toBeNull();
     });
 
     it('is null when the photograph is none of the moments', () => {
-        expect(currentMoment(moments, 'missing', 'model_crop')).toBeNull();
-        expect(currentMoment(moments, null, null)).toBeNull();
+        expect(currentMoment(moments, 'missing', false)).toBeNull();
+        expect(currentMoment(moments, null, false)).toBeNull();
+    });
+});
+
+describe('isProtectedChoice (#1131)', () => {
+    const moments = groupCandidatesIntoMoments(
+        [
+            candidate({ candidate_id: 'whole-1', frame_index: 1, source_mode: 'full_frame', selected: true }),
+            candidate({ candidate_id: 'crop-1', frame_index: 1, source_mode: 'model_crop' }),
+            candidate({ candidate_id: 'whole-2', frame_index: 2, frame_offset_seconds: 5 })
+        ],
+        { asRecordedAvailable: true }
+    );
+    const [asRecorded, first, second] = moments;
+
+    it('protects a moment when any of its photo choices is protected, whatever the rows are flagged', () => {
+        const protectedIds = new Set(['crop-1', AS_RECORDED_KEY]);
+        expect(isProtectedChoice(asRecorded, protectedIds)).toBe(true);
+        expect(isProtectedChoice(first, protectedIds)).toBe(true);
+        expect(isProtectedChoice(second, protectedIds)).toBe(false);
+        expect(isProtectedChoice(first, new Set())).toBe(false);
     });
 });
 
@@ -215,8 +256,8 @@ describe('species-safe moment previews (#481)', () => {
             'whole', 'bird-left', 'bird-right'
         ]);
         expect(moments.map((moment) => moment.read?.label)).toEqual(['Cardinal', 'Cardinal', 'Chickadee']);
-        expect(currentMoment(moments, 'bird-right', 'hq_candidate_model_crop')?.key).toBe(moments[2].key);
-        expect(currentMoment(moments, 'whole', 'hq_candidate_full_frame')?.key).toBe(moments[0].key);
+        expect(currentMoment(moments, 'bird-right', false)?.key).toBe(moments[2].key);
+        expect(currentMoment(moments, 'whole', false)?.key).toBe(moments[0].key);
     });
 
     it('shows a disjoint Frigate crop and detector crop as separate birds', () => {
@@ -226,7 +267,7 @@ describe('species-safe moment previews (#481)', () => {
         ]);
 
         expect(moments.map((moment) => preferredCandidate(moment)?.candidate_id)).toEqual(['tracked', 'other']);
-        expect(currentMoment(moments, 'tracked', 'hq_candidate_frigate_hint_crop')?.key).toBe(moments[0].key);
+        expect(currentMoment(moments, 'tracked', false)?.key).toBe(moments[0].key);
     });
 
     it('keeps a selected whole-scene photo separate from both bird crops', () => {
@@ -237,7 +278,7 @@ describe('species-safe moment previews (#481)', () => {
         ]);
 
         expect(moments.map((moment) => preferredCandidate(moment)?.candidate_id)).toEqual(['whole', 'left', 'right']);
-        expect(currentMoment(moments, 'whole', 'hq_candidate_full_frame')?.choice).toBe('whole');
+        expect(currentMoment(moments, 'whole', false)?.choice).toBe('whole');
     });
 
     it('folds overlapping Frigate and detector framings of the same bird', () => {
@@ -390,8 +431,8 @@ describe('removing a photo choice removes every candidate behind it (#1107)', ()
             candidate({ candidate_id: 'scene-hq', source_mode: 'hq_candidate_full_frame', selected: true }),
             candidate({ candidate_id: 'crop', source_mode: 'model_crop' })
         ]);
-        expect(holdsSelectedCandidate(byWhole)).toBe(true);
-        expect(currentMoment([byWhole], 'scene-hq', 'hq_candidate_hq_candidate_full_frame')?.key).toBe(byWhole.key);
+        expect(isProtectedChoice(byWhole, new Set(['scene-hq']))).toBe(true);
+        expect(currentMoment([byWhole], 'scene-hq', false)?.key).toBe(byWhole.key);
     });
 
     it('names the camera snapshot and an earlier photograph on their own', () => {
@@ -400,5 +441,27 @@ describe('removing a photo choice removes every candidate behind it (#1107)', ()
             { asRecordedAvailable: true }
         );
         expect(moments.map((moment) => momentCandidateIds(moment))).toEqual([[AS_RECORDED_KEY], ['earlier']]);
+    });
+});
+
+describe('the photograph the server names within a folded moment (#1131)', () => {
+    const frame = [
+        candidate({ candidate_id: 'scene', source_mode: 'full_frame', selected: true, image_url: '/image/scene.jpg', thumbnail_url: '/thumb/scene.jpg' }),
+        candidate({ candidate_id: 'tracked', source_mode: 'frigate_hint_crop', image_url: '/image/tracked.jpg', thumbnail_url: '/thumb/tracked.jpg' }),
+        candidate({ candidate_id: 'bird', source_mode: 'model_crop', ranking_score: 0.9, image_url: '/image/bird.jpg', thumbnail_url: '/thumb/bird.jpg' })
+    ];
+
+    it('shows the named crop over a whole frame that still carries an old selected flag', () => {
+        const [moment] = groupCandidatesIntoMoments(frame, { currentCandidateId: 'tracked' });
+        expect(preferredCandidate(moment)?.candidate_id).toBe('tracked');
+        expect(momentThumbnailUrl(moment)).toBe('/thumb/tracked.jpg');
+        expect(momentCandidateIds(moment)).toEqual(['tracked', 'scene', 'bird']);
+        expect(currentMoment([moment], 'tracked', false)?.key).toBe(moment.key);
+    });
+
+    it('keeps the flagged framing when the server names another moment', () => {
+        const [moment] = groupCandidatesIntoMoments(frame, { currentCandidateId: 'elsewhere' });
+        expect(preferredCandidate(moment)?.candidate_id).toBe('scene');
+        expect(new Set(momentCandidateIds(moment))).toEqual(new Set(['scene', 'tracked', 'bird']));
     });
 });

@@ -91,7 +91,7 @@
     let photograph = $state<SnapshotCandidate | null>(null);
     const wholeSceneCrops = $derived(sameFrameCropCandidates(candidates, photograph));
     let currentCandidateId = $state<string | null>(null);
-    let currentSource = $state<string | null>(null);
+    let asRecordedCurrent = $state(false);
     type InspectionTarget =
         | { kind: 'moment'; momentKey: string }
         | { kind: 'bird'; birdId: number; auto?: boolean };
@@ -108,9 +108,9 @@
         // The current frame still has the saved photograph even when its candidate files expired.
         groupCandidatesIntoMoments(candidates.filter((item) =>
             item.thumbnail_url || item.image_url || item.candidate_id === currentCandidateId
-        ))
+        ), { currentCandidateId })
     );
-    const activeMoment = $derived(currentMoment(moments, currentCandidateId, currentSource));
+    const activeMoment = $derived(currentMoment(moments, currentCandidateId, asRecordedCurrent));
     const momentPartition = $derived(
         partitionReviewMoments(moments, session.current, activeMoment?.key ?? null, confidenceThreshold)
     );
@@ -268,7 +268,7 @@
                 countedBirdsLoading = false;
             }
             currentCandidateId = response.current_candidate_id ?? null;
-            currentSource = response.current_source ?? null;
+            asRecordedCurrent = response.as_recorded_current === true;
             if (!inspectionTouched) {
                 const autoBird = shouldAutoFocusUncertainBird(photograph, response.birds ?? [], confidenceThreshold);
                 if (autoBird) {
@@ -314,7 +314,7 @@
             // Read untracked: this effect must not rerun because it advanced the generation.
             untrack(() => { countedBirdsGeneration += 1; });
             currentCandidateId = null;
-            currentSource = null;
+            asRecordedCurrent = false;
             inspected = null;
             inspectionTouched = false;
             showOtherConfidentBirds = false;
