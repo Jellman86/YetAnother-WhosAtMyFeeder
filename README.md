@@ -4,6 +4,13 @@
 </p>
 <h1 align="center">Yet Another WhosAtMyFeeder (YA-WAMF)</h1>
 <p align="center"><strong>AI-powered bird feeder classification for Frigate NVR</strong></p>
+
+> [!IMPORTANT]
+> **v2.26.0 is the last release of the split `wamf-backend` and `wamf-frontend` images.**
+> From the next release, YA-WAMF is published only as the single `yawamf-monalithic` image.
+> If you still run the two-container layout, follow the
+> [split-to-monolith migration](docs/setup/migrate-split-to-monolith.md) before you next update.
+> Your settings and history carry over unchanged.
 <p align="center">
   <a href="#documentation">Docs</a> •
   <a href="#quick-start">Quick Start</a> •
@@ -113,7 +120,8 @@ The [documentation hub](docs/index.md) routes you to the task you need:
 To update a Compose-managed installation, back up `/config` and `/data`, read the release's
 upgrade notes, then pull and recreate the service with the same volumes. Do not delete history
 or reset settings to try a different model. Existing split installations should follow the
-migration guide before changing deployment layout.
+[migration guide](docs/setup/migrate-split-to-monolith.md) before updating past v2.26.0, the last
+release of the split images.
 
 ## Live instance and project
 

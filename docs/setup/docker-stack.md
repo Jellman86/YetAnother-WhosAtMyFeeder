@@ -43,7 +43,7 @@ variant keeps ONNX CPU fallback and the same `/config` and `/data` volumes. See
 ## Legacy Split Example
 
 > [!WARNING]
-> The split deployment (`wamf-backend` + `wamf-frontend`) is a **legacy path** kept for existing installs. New installs should use the monolithic example above. See the [Split-to-Monolith Migration](migrate-split-to-monolith.md) guide.
+> The split deployment (`wamf-backend` + `wamf-frontend`) is a **legacy path**, and v2.26.0 is its last release: later releases are published only as the monolithic image. New installs should use the monolithic example above, and existing split installs should follow the [Split-to-Monolith Migration](migrate-split-to-monolith.md) guide before they next update.
 
 The example below shows the legacy two-container layout for reference.
 

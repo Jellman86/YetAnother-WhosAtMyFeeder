@@ -7,7 +7,7 @@ sharing rules; the proxy must preserve the app's session cookie, authorization a
 byte-range headers.
 
 > [!WARNING]
-> The monolithic container (`yawamf-monalithic`) is the recommended deployment. New installs should use the monolithic examples on this page. The split `yawamf-frontend` + `yawamf-backend` path is legacy and kept only for existing installs that have not yet migrated.
+> The monolithic container (`yawamf-monalithic`) is the recommended deployment. New installs should use the monolithic examples on this page. The split `yawamf-frontend` + `yawamf-backend` path is legacy, and v2.26.0 is the last release of its images. See the [Split-to-Monolith Migration](migrate-split-to-monolith.md) guide.
 
 ## Deployment Modes
 

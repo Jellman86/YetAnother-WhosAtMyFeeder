@@ -1,19 +1,26 @@
 # Split-to-Monolith Migration
 
-This guide is for existing YA-WAMF installs that currently run the legacy two-container layout:
+> [!IMPORTANT]
+> **v2.26.0 is the last release published as the split images.** From the next release,
+> YA-WAMF is published only as the single `ghcr.io/jellman86/yawamf-monalithic` image, and
+> the `wamf-backend` and `wamf-frontend` images get no further updates. Move to the single
+> container before you next update. Your settings and history carry over unchanged.
 
-- `wamf-backend`
-- `wamf-frontend`
+This guide is for existing YA-WAMF installs that run the legacy two-container layout:
 
-The monolithic container is the recommended deployment. This procedure replaces
-the two YA-WAMF services while preserving their persistent data and integrations.
+| Service and container | Image |
+| --- | --- |
+| `yawamf-backend` | `ghcr.io/jellman86/wamf-backend` |
+| `yawamf-frontend` | `ghcr.io/jellman86/wamf-frontend` |
+
+The monolithic container replaces both while keeping their persistent data and integrations.
 
 ## What Changes
 
 The monolithic deployment keeps the same YA-WAMF application behavior, volumes, and integrations, but simplifies runtime structure:
 
 - one container instead of separate frontend/backend containers
-- one app port instead of split frontend/backend ports
+- one app port (`9852`) instead of the frontend port plus the backend's own port (`8946`)
 - one reverse-proxy upstream instead of separate frontend/backend upstreams
 
 What stays the same:
@@ -23,7 +30,12 @@ What stays the same:
 - Frigate integration
 - MQTT integration
 - GPU passthrough expectations
-- application URLs and API paths
+- application URLs and API paths on port `9852`, so the Home Assistant integration and
+  bookmarks that use that port keep working
+
+The split backend's own port, `8946`, goes away. Anything that called the backend directly
+on that port, such as an API script or the model accuracy tool's `--base_url`, now uses port
+`9852`.
 
 ## Before You Start
 
@@ -39,6 +51,12 @@ What stays the same:
    - `yawamf-monalithic:8080`
 
 ## Compose Shape
+
+If you started from this repository's `docker-compose.yml` or `docker-compose.prod.yml`, use
+[`docker-compose.monolith.yml`](../../docker-compose.monolith.yml) instead. It reads the same
+`.env` variables (`FRIGATE_URL`, `MQTT_SERVER`, `MQTT_PORT`, the MQTT credentials, `TZ`,
+`PUID`, `PGID` and `DOCKER_NETWORK`) and mounts the same `./config` and `./data` folders, so
+the `.env` file carries over as it is.
 
 The monolithic image uses:
 
@@ -80,7 +98,9 @@ networks:
 ```
 
 Replace `bird_network` with your existing Frigate/broker network. If those services
-are on another host, use their reachable LAN addresses instead of Docker names.
+are on another host, use their reachable LAN addresses instead of Docker names. Keep the
+same `PUID` and `PGID` as the split backend, so the container can still write to `/config`
+and `/data`.
 
 ## Reverse Proxy Update
 
@@ -122,6 +142,10 @@ monolith uses the same persistent data. If the image update also applied newer s
 configuration changes, read the release rollback guidance; an older image may need the
 matching pre-upgrade backup rather than the migrated volumes.
 
+Split images exist only up to v2.26.0. A later monolith release may change the database, so
+going back to the split layout after updating past v2.26.0 means restoring the backup you
+took before that update.
+
 To roll back:
 
 1. Stop the monolith container.
@@ -132,8 +156,10 @@ To roll back:
 
 ## Current Status
 
-- The monolithic container (`yawamf-monalithic`) is the **recommended deployment** for new installs and migrations.
-- The split deployment (`wamf-backend` + `wamf-frontend`) is a legacy layout retained for existing installations.
+- The monolithic container (`yawamf-monalithic`) is the **only deployment** published from the
+  release after v2.26.0, and the recommended one for new installs and migrations.
+- The split deployment (`wamf-backend` + `wamf-frontend` images) is a legacy layout. v2.26.0 is
+  its last release.
 - Use `:latest` or a pinned `:vX.Y.Z` tag for the stable full image. The `:dev`
   tag tracks the full development image and may be unstable; optional `-cpu`,
   `-intel` and `-cuda` suffixes select the smaller provider-family builds.
