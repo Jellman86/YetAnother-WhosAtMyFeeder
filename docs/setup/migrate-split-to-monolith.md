@@ -1,165 +1,107 @@
 # Split-to-Monolith Migration
 
 > [!IMPORTANT]
-> **v2.26.0 is the last release published as the split images.** From the next release,
-> YA-WAMF is published only as the single `ghcr.io/jellman86/yawamf-monalithic` image, and
-> the `wamf-backend` and `wamf-frontend` images get no further updates. Move to the single
-> container before you next update. Your settings and history carry over unchanged.
+> **v2.26.0 is the last release published as the split images.** Move to the single-container
+> deployment before updating past v2.26.0. Reuse your existing mounts to carry over your
+> settings and history.
 
-This guide is for existing YA-WAMF installs that run the legacy two-container layout:
+This guide replaces the two legacy Compose services with one `yawamf` service.
 
-| Service and container | Image |
+| Split service and container | Image |
 | --- | --- |
 | `yawamf-backend` | `ghcr.io/jellman86/wamf-backend` |
 | `yawamf-frontend` | `ghcr.io/jellman86/wamf-frontend` |
 
-The monolithic container replaces both while keeping their persistent data and integrations.
+## Before you start
 
-## What Changes
+- Match the version of your running split install for the first monolith start. For the final
+  split release, set `YAWAMF_MONALITHIC_TAG=v2.26.0` in `.env`. Use the unsuffixed release
+  tag to keep the full set of inference runtimes. Check the running version at `/api/version`
+  if you are unsure.
+- Save your old Compose file, `.env`, and reverse proxy configuration. Record the exact
+  images your two split containers run so you can start those same images if you roll back.
+- Keep the same host paths or named volumes at `/config` and `/data`. The defaults are
+  `/config/config.json` for settings, `/config/media_cache` for cached media,
+  `/data/speciesid.db` for history, and `/data/models` for downloaded models. No files or
+  settings keys need to move for a same-version switch with the standard mounts.
+- Keep the backend's numeric user and group. Compose uses `PUID` and `PGID` in its
+  `user:` setting, with `1000:1000` as the default. The process needs write access to both
+  mounts. Setting `PUID` and `PGID` only as container environment variables does not change
+  the user or fix ownership.
 
-The monolithic deployment keeps the same YA-WAMF application behavior, volumes, and integrations, but simplifies runtime structure:
+## Prepare the monolith service
 
-- one container instead of separate frontend/backend containers
-- one app port (`9852`) instead of the frontend port plus the backend's own port (`8946`)
-- one reverse-proxy upstream instead of separate frontend/backend upstreams
+If you use the stock `docker-compose.yml` or `docker-compose.prod.yml`, put
+[`docker-compose.monolith.yml`](../../docker-compose.monolith.yml) in the same directory as
+your existing file and `.env`. It reuses `./config`, `./data`, `DOCKER_NETWORK`, the
+Frigate and MQTT connection variables, `TZ`, `PUID`, `PGID`, and `DEBUG_UI_ENABLED`.
+`BACKEND_BIND_IP` applied only to the old backend port.
 
-What stays the same:
+For a customised setup, use the monolith service in the Compose file as a starting point.
+Carry over any additional mounts and backend environment overrides, including custom
+model or media paths. Copy any custom files stored only in a split container to a
+persistent mount before removing that container. A named volume must refer to the
+existing Docker volume even if the Compose project name changes. Set `APP_PORT`
+and `APP_BIND_IP`, or the equivalent port mapping in your stack, to your existing
+host port and bind address. Copy any accelerator devices, supplementary groups,
+or NVIDIA runtime settings to the new service.
 
-- `/config` volume
-- `/data` volume
-- Frigate integration
-- MQTT integration
-- GPU passthrough expectations
-- application URLs and API paths on port `9852`, so the Home Assistant integration and
-  bookmarks that use that port keep working
+Keep YA-WAMF on the network that reaches Frigate, the MQTT broker and BirdNET-Go. If
+those services run in the same stack, keep their service definitions and do not stop them
+during the switch. BirdNET-Go keeps its MQTT topic and URLs as long as the broker and
+BirdNET-Go are still reachable.
 
-The split backend's own port, `8946`, goes away. Anything that called the backend directly
-on that port, such as an API script or the model accuracy tool's `--base_url`, now uses port
-`9852`.
+## Update clients and the reverse proxy
 
-## Before You Start
+By default the monolith serves the web UI, `/api/*`, `/health`, and `/ready` on host
+port `9852` (container port `8080`). Home Assistant and bookmarks can keep the same URL
+when the host, port and scheme stay the same. If Home Assistant used the direct backend
+port `8946`, [update its URL](../integrations/home-assistant.md#updating-the-url)
+along with any API clients or health monitors that used that port. FastAPI's `/docs`,
+`/openapi.json`, and `/metrics` are still on the container's internal backend and are
+not served by the monolith's nginx.
 
-1. Back up your current Compose file and both persistent volumes consistently with
-   YA-WAMF stopped or via a storage snapshot. A Compose backup alone does not contain history.
-2. Keep your existing `/config` and `/data` volumes unchanged.
-3. Start with the unsuffixed full compatibility image (`latest`, `dev`, or your
-   pinned release). This keeps every inference runtime available while you prove
-   the deployment migration separately from any image-size optimisation.
-4. Be ready to update your reverse proxy from:
-   - `yawamf-frontend:80` and `yawamf-backend:8000`
-   to:
-   - `yawamf-monalithic:8080`
+If your proxy uses Docker names, send all YA-WAMF traffic to `yawamf-monalithic:8080`
+over a shared Docker network. If it already proxies the whole app through the published
+host port and that mapping is unchanged, keep that upstream. Preserve authentication,
+unbuffered Server-Sent Events (SSE), and video range requests as described in the
+[reverse proxy guide](reverse-proxy.md).
 
-## Compose Shape
+## Switch and verify
 
-If you started from this repository's `docker-compose.yml` or `docker-compose.prod.yml`, use
-[`docker-compose.monolith.yml`](../../docker-compose.monolith.yml) instead. It reads the same
-`.env` variables (`FRIGATE_URL`, `MQTT_SERVER`, `MQTT_PORT`, the MQTT credentials, `TZ`,
-`PUID`, `PGID` and `DOCKER_NETWORK`) and mounts the same `./config` and `./data` folders, so
-the `.env` file carries over as it is.
+1. Stop both split YA-WAMF services before starting the monolith. For the stock
+   `docker-compose.yml`, run this from your existing Compose directory. Use
+   `docker-compose.prod.yml` instead if that is the file you run, and keep any
+   project-name or environment-file options you already use.
 
-The monolithic image uses:
+   ```bash
+   docker compose -f docker-compose.yml stop yawamf-frontend yawamf-backend
+   ```
 
-- image: `ghcr.io/jellman86/yawamf-monalithic:latest`
-- one service: `yawamf`
-- one exposed port: `9852:8080`
+2. With YA-WAMF stopped, back up both volumes together, including any custom model or
+   media mounts. Keep the split containers stopped while the monolith uses the volumes.
+3. Start the monolith and apply the proxy changes. For the standalone Compose file:
 
-Example:
+   ```bash
+   docker compose -f docker-compose.monolith.yml up -d
+   ```
 
-```yaml
-services:
-  yawamf:
-    image: ghcr.io/jellman86/yawamf-monalithic:latest
-    container_name: yawamf-monalithic
-    restart: unless-stopped
-    user: "${PUID:-1000}:${PGID:-1000}"
-    networks:
-      - bird_network
-    ports:
-      - "9852:8080"
-    volumes:
-      - ./config:/config
-      - ./data:/data
-    environment:
-      - TZ=Europe/London
-      - FRIGATE__FRIGATE_URL=http://frigate:5000
-      - FRIGATE__MQTT_SERVER=mosquitto
-      - FRIGATE__MQTT_PORT=1883
-    # Optional Intel GPU: enable only if this host has the device.
-    # devices:
-    #   - /dev/dri:/dev/dri
-    # group_add:
-    #   - "<host-render-gid>"
+4. Check the dashboard, history, and the version returned by
+   `curl -fsS http://localhost:9852/api/version`. Check `/health` and `/ready`, look
+   for new Frigate events and BirdNET-Go detections if configured, and play a recent
+   clip. If you use acceleration, check which provider is active in the runtime report.
 
-networks:
-  bird_network:
-    name: bird_network
-    external: true
-```
-
-Replace `bird_network` with your existing Frigate/broker network. If those services
-are on another host, use their reachable LAN addresses instead of Docker names. Keep the
-same `PUID` and `PGID` as the split backend, so the container can still write to `/config`
-and `/data`.
-
-## Reverse Proxy Update
-
-If you currently proxy the split deployment, update your reverse proxy to a single upstream:
-
-- old:
-  - `/` -> `yawamf-frontend:80`
-  - `/api/*` -> `yawamf-backend:8000`
-- new:
-  - all YA-WAMF traffic -> `yawamf-monalithic:8080`
-
-See [Reverse Proxy Guide](reverse-proxy.md) for the full proxy examples and SSE/video requirements.
-
-## Migration Steps
-
-1. Stop the old YA-WAMF stack.
-2. Keep the same `/config` and `/data` mounts.
-3. Replace the split services with the monolithic service in your compose stack.
-4. Update your reverse proxy upstream(s) to the monolith container.
-5. Start the new stack.
-6. Verify:
-   - the dashboard loads
-   - `/api/version` responds
-   - live status works
-   - recent clips still play
-   - GPU/OpenVINO or CUDA still shows up if you use acceleration
-
-After that verification, you may opt into `latest-cpu`, `latest-intel` or
-`latest-cuda` without changing the service or volumes. Provider-suffixed release
-tags such as `v2.21.1-intel` are also available. See
-[Hardware Acceleration](hardware-acceleration.md) for the exact image/provider
-matrix. If acceleration disappears after changing flavor, restore the unsuffixed
-tag first; no data rollback is needed.
+Once the switch works, change `YAWAMF_MONALITHIC_TAG` when you are ready to
+[upgrade](../../MIGRATION.md) or [choose a smaller image variant](hardware-acceleration.md).
 
 ## Rollback
 
-Keep the application version constant while changing deployment layout. The same-version
-monolith uses the same persistent data. If the image update also applied newer schema or
-configuration changes, read the release rollback guidance; an older image may need the
-matching pre-upgrade backup rather than the migrated volumes.
-
-Split images exist only up to v2.26.0. A later monolith release may change the database, so
-going back to the split layout after updating past v2.26.0 means restoring the backup you
-took before that update.
-
-To roll back:
-
-1. Stop the monolith container.
-2. Restore the old split compose file.
-3. Point your reverse proxy back to the split frontend/backend upstreams.
-4. Start the old stack again. If a version downgrade needs a restore, use a consistent
-   matching backup of both volumes and keep the current volumes intact until verified.
-
-## Current Status
-
-- The monolithic container (`yawamf-monalithic`) is the **only deployment** published from the
-  release after v2.26.0, and the recommended one for new installs and migrations.
-- The split deployment (`wamf-backend` + `wamf-frontend` images) is a legacy layout. v2.26.0 is
-  its last release.
-- Use `:latest` or a pinned `:vX.Y.Z` tag for the stable full image. The `:dev`
-  tag tracks the full development image and may be unstable; optional `-cpu`,
-  `-intel` and `-cuda` suffixes select the smaller provider-family builds.
+1. Stop the monolith before the split backend can access the volumes again.
+2. Restore the old Compose configuration and select the exact split image tags or
+   digests you recorded. Restore the proxy configuration and any client URLs you changed.
+3. For a same-version rollback, keep the existing mounts. If you also upgraded the
+   application, use a consistent backup of both volumes from when you ran the split
+   version you are returning to. Mount the backup copies before you start the split
+   stack, and retain the current volumes separately. Changes made after the backup
+   will be missing from the restored installation.
+4. Start the split stack and confirm that the dashboard and history load.

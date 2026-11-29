@@ -171,6 +171,11 @@ diagnostic reason.
 
 ## Update and verify
 
+The current Unraid template already uses the monolith. If you set up two legacy
+YA-WAMF containers manually, [migrate to the monolith](migrate-split-to-monolith.md)
+before updating past v2.26.0. Keep your existing appdata paths and the numeric user
+and group that can write to them.
+
 Back up the mapped **Config** and **Data** directories consistently before updating,
 then update the existing container through Unraid so its mappings and device access
 are retained. Wait for the container to become healthy, confirm recent photographs

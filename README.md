@@ -7,10 +7,11 @@
 
 > [!IMPORTANT]
 > **v2.26.0 is the last release of the split `wamf-backend` and `wamf-frontend` images.**
-> From the next release, YA-WAMF is published only as the single `yawamf-monalithic` image.
+> Later releases use the single-container deployment.
 > If you still run the two-container layout, follow the
-> [split-to-monolith migration](docs/setup/migrate-split-to-monolith.md) before you next update.
-> Your settings and history carry over unchanged.
+> [split-to-monolith migration](docs/setup/migrate-split-to-monolith.md) before updating past v2.26.0.
+> Reuse your existing mounts to carry over your settings and history.
+
 <p align="center">
   <a href="#documentation">Docs</a> •
   <a href="#quick-start">Quick Start</a> •
