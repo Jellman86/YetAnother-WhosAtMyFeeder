@@ -341,6 +341,8 @@
                 asRecordedDismissed = Boolean(candidateList.as_recorded_dismissed);
                 snapshotStatus = status;
                 currentSnapshotCandidateId = candidateList.current_candidate_id ?? null;
+                asRecordedCurrent = candidateList.as_recorded_current === true;
+                protectedPhotoChoiceIds = new Set(candidateList.protected_photo_choice_ids ?? []);
                 currentSnapshotSource = candidateList.current_source ?? status.source ?? null;
             }
             if (parentIdentity === countedParentIdentity) {
@@ -357,6 +359,8 @@
                 asRecordedDismissed = false;
                 snapshotCandidatesError = true;
                 currentSnapshotCandidateId = null;
+                asRecordedCurrent = false;
+                protectedPhotoChoiceIds = new Set();
                 currentSnapshotSource = null;
             }
             if (parentIdentity === countedParentIdentity) {
@@ -435,6 +439,8 @@
             countedBirds = [];
             snapshotCandidatesLoading = false;
             currentSnapshotCandidateId = null;
+            asRecordedCurrent = false;
+            protectedPhotoChoiceIds = new Set();
             currentSnapshotSource = null;
             return;
         }
@@ -662,6 +668,9 @@
     const snapshotGeneratePending = $derived(photoGenerateEvents.has(detection.frigate_event));
     let currentSnapshotCandidateId = $state<string | null>(null);
     let currentSnapshotSource = $state<string | null>(null);
+    // The server's answer to which photo is in use and which choices it refuses to remove (#1131).
+    let asRecordedCurrent = $state(false);
+    let protectedPhotoChoiceIds = $state<ReadonlySet<string>>(new Set());
     /** The strip moment being saved as the photograph, while the request is in flight. */
     let applyingMoment = $state<{ eventId: string; key: string } | null>(null);
     const applyingMomentKey = $derived(applyingMoment?.eventId === detection.frigate_event ? applyingMoment.key : null);
@@ -893,11 +902,11 @@
                 snapshotCandidates.filter((item) =>
                     item.thumbnail_url || item.image_url || item.candidate_id === currentSnapshotCandidateId
                 ),
-                { asRecordedAvailable: originalFrigateSnapshotAvailable }
+                { asRecordedAvailable: originalFrigateSnapshotAvailable, currentCandidateId: currentSnapshotCandidateId }
             )
             : []
     );
-    const activeMoment = $derived(currentMoment(frameMoments, currentSnapshotCandidateId, currentSnapshotSource));
+    const activeMoment = $derived(currentMoment(frameMoments, currentSnapshotCandidateId, asRecordedCurrent));
 
     // The photograph is always the crop. The whole scene is a look, not a mode (#256): the shared
     // controller peeks on hover or focus with the crop outlined and pins on click, so the one
@@ -1494,7 +1503,9 @@
                 snapshotCandidates = response.candidates;
                 asRecordedDismissed = Boolean(response.as_recorded_dismissed);
                 currentSnapshotCandidateId = response.current_candidate_id ?? null;
-                currentSnapshotSource = response.current_source ?? currentSnapshotSource;
+                asRecordedCurrent = response.as_recorded_current === true;
+                protectedPhotoChoiceIds = new Set(response.protected_photo_choice_ids ?? []);
+                currentSnapshotSource = response.current_source ?? null;
                 snapshotCandidatesError = false;
                 undoablePhotoRemoval = dismissed ? eventId : null;
             }
@@ -1544,6 +1555,8 @@
             snapshotRefreshToken = Date.now();
             currentSnapshotSource = result.source ?? null;
             currentSnapshotCandidateId = result.applied_candidate_id ?? null;
+            // Until the listing answers, the photo just applied is the one in use.
+            asRecordedCurrent = mode === 'revert_original';
             resetMediaView();
             toastStore.success($_('detection.snapshot_apply_success', { default: 'Snapshot updated' }));
             await refreshSnapshotControls(eventId);
@@ -1674,6 +1687,7 @@
                 canRegenerate={Boolean(snapshotStatus?.high_quality_bird_crop_enabled)}
                 regeneratePending={snapshotGeneratePending}
                 eventId={detection.frigate_event}
+                protectedChoiceIds={protectedPhotoChoiceIds}
                 onremove={hasOwnerDetectionActions ? removePhotoChoice : undefined}
                 onuse={(moment) => { void handleUseMoment(moment); }}
                 onregenerate={() => { void handleGenerateSnapshotCandidates(); }}

@@ -10,7 +10,7 @@
     import type { SnapshotDismissalTarget } from '../api';
     import {
         formatOffset,
-        holdsSelectedCandidate,
+        isProtectedChoice,
         momentCandidateIds,
         momentImageUrl,
         momentThumbnailUrl,
@@ -54,6 +54,8 @@
         oninspect?: (moment: FrameMoment) => void;
         onregenerate?: () => void;
         eventId?: string;
+        /** Every photo choice the server refuses to remove, `as-recorded` included, from its last answer. */
+        protectedChoiceIds?: ReadonlySet<string>;
         /**
          * Removes (or, with `dismissed` false, restores) every candidate behind one choice, the shown
          * one first, and answers with the removals the server actually made or undid. A restore
@@ -84,6 +86,7 @@
         oninspect,
         onregenerate,
         eventId,
+        protectedChoiceIds = new Set<string>(),
         onremove
     }: Props = $props();
 
@@ -100,11 +103,9 @@
     let removalError = $state(false);
     let hoverPaused = false;
     let undoButton = $state<HTMLButtonElement | null>(null);
+    // The server's protection decides; the marked photo is never offered for removal either.
     function isSelectedChoice(moment: FrameMoment): boolean {
-        if (moment.asRecorded) {
-            return isCurrent(moment) || (!current && !moments.some(holdsSelectedCandidate));
-        }
-        return holdsSelectedCandidate(moment) || isCurrent(moment);
+        return isCurrent(moment) || isProtectedChoice(moment, protectedChoiceIds);
     }
 
     async function removeChoice(moment: FrameMoment): Promise<void> {

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 // An earlier photograph keeps the source of the photo it was, here the camera's own snapshot.
 // Using it must mark and protect that earlier photograph, and leave the camera's snapshot
@@ -26,6 +26,8 @@ test('using an earlier camera photo marks and protects only that photo', async (
             event_id: 'A',
             current_source: status().source,
             current_candidate_id: saved,
+            as_recorded_current: false,
+            protected_photo_choice_ids: [saved],
             candidates: [
                 { candidate_id: earlier, source_mode: 'retained_photo', clip_variant: 'retained_snapshot',
                     frame_index: 0, ranking_score: 0, selected: saved === earlier, snapshot_source: 'frigate_snapshot', image_url: '/api/earlier.svg' },
@@ -69,4 +71,122 @@ test('using an earlier camera photo marks and protects only that photo', async (
     await expect(remove).toBeDisabled();
     await photos.nth(0).click();
     await expect(remove).toBeEnabled();
+});
+
+type Listing = {
+    current_source: string;
+    current_candidate_id: string | null;
+    as_recorded_current: boolean;
+    protected_photo_choice_ids: string[];
+    candidates: Record<string, unknown>[];
+};
+
+const swatch = (color: string) => '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="' + color + '"/></svg>';
+
+/** Serves capture A's Record with the given photo listing; a removal answers with `afterRemoval`. */
+async function serveRecord(page: Page, listing: Listing, afterRemoval?: Listing): Promise<string[]> {
+    const removals: string[] = [];
+    let shown = listing;
+    await page.route('https://**/*', route => route.abort());
+    await page.route(url => url.pathname.startsWith('/api/'), async route => {
+        const request = route.request();
+        const { pathname } = new URL(request.url());
+        const candidates = () => ({ event_id: 'A', birds: [], ...shown });
+        if (request.method() === 'PATCH' && pathname.includes('/snapshot/candidates/')) {
+            const id = decodeURIComponent(pathname.split('/').pop() ?? '');
+            removals.push([id, ...(request.postDataJSON().companion_candidate_ids ?? [])].join('+'));
+            if (afterRemoval) shown = afterRemoval;
+            return route.fulfill({ json: { ...candidates(), changed_dismissals: [{ candidate_id: id, content_identity: id }] } });
+        }
+        if (pathname.endsWith('/snapshot/status')) {
+            return route.fulfill({ json: { available: true, source: shown.current_source, original_frigate_snapshot_available: true } });
+        }
+        if (pathname.endsWith('/snapshot/candidates')) return route.fulfill({ json: candidates() });
+        if (/\.(jpg|svg)$/.test(pathname)) {
+            const color = pathname.includes('red') || pathname.includes('tracked') ? '#ff0000' : '#0000ff';
+            return route.fulfill({ contentType: 'image/svg+xml', body: swatch(color) });
+        }
+        if (pathname.startsWith('/api/audio/context/') || pathname.endsWith('/species')) return route.fulfill({ json: [] });
+        return route.fulfill({ json: {} });
+    });
+    await page.goto('/browser-tests/snapshot-candidates-race.html');
+    return removals;
+}
+
+function strip(page: Page) {
+    const photos = page.locator('[data-frame-strip] button[aria-pressed]');
+    const remove = page.locator('[data-frame-strip-panel]').getByRole('button', { name: 'Remove photo choice' });
+    const chooseFirst = page.locator('[data-frame-strip-panel]').getByText('Choose another photograph before removing this one.');
+    return { photos, remove, chooseFirst, marks: page.locator('[data-frame-strip] [data-frame-strip-chosen]') };
+}
+
+const crop = (id: string, frame: number) => ({ candidate_id: id, source_mode: 'model_crop', clip_variant: 'event', frame_index: frame,
+    frame_offset_seconds: frame / 10, ranking_score: 0.5, selected: false, snapshot_source: 'hq_candidate_model_crop',
+    image_url: `/api/${id}.svg`, thumbnail_url: `/api/${id}.svg` });
+
+test('photos the server cannot tell apart are unmarked and cannot be removed, while the original can', async ({ page }) => {
+    await serveRecord(page, {
+        current_source: 'hq_candidate_model_crop', current_candidate_id: null, as_recorded_current: false,
+        protected_photo_choice_ids: ['A__crop_a', 'A__crop_b'],
+        candidates: [crop('A__crop_a', 20), crop('A__crop_b', 40)]
+    });
+    const { photos, remove, chooseFirst, marks } = strip(page);
+    await expect(photos).toHaveCount(3);
+    await expect(marks).toHaveCount(0);
+    for (const index of [1, 2]) {
+        await photos.nth(index).click();
+        await expect(remove).toBeDisabled();
+        await expect(chooseFirst).toBeVisible();
+    }
+    await photos.nth(0).click();
+    await expect(remove).toBeEnabled();
+    await expect(chooseFirst).toHaveCount(0);
+});
+
+test('a camera photo that could be the original or an earlier choice marks neither, and a removal reply updates the mark', async ({ page }) => {
+    const earlier = { candidate_id: 'A__retained_snapshot__123456789abc', source_mode: 'retained_photo', clip_variant: 'retained_snapshot',
+        frame_index: 0, ranking_score: 0, selected: true, snapshot_source: 'frigate_snapshot', image_url: '/api/red-earlier.svg' };
+    const scene = { candidate_id: 'A__full_frame__f150__fixture', source_mode: 'full_frame', clip_variant: 'event', frame_index: 150,
+        ranking_score: 1, selected: false, snapshot_source: 'hq_candidate_full_frame', image_url: '/api/scene.svg' };
+    const removals = await serveRecord(page, {
+        current_source: 'frigate_snapshot', current_candidate_id: null, as_recorded_current: false,
+        protected_photo_choice_ids: [earlier.candidate_id, 'as-recorded'], candidates: [earlier, scene]
+    }, {
+        current_source: 'frigate_snapshot', current_candidate_id: null, as_recorded_current: true,
+        protected_photo_choice_ids: ['as-recorded'], candidates: [{ ...earlier, selected: false }, { ...scene, photo_hidden: true }]
+    });
+    const { photos, remove, marks } = strip(page);
+    await expect(photos).toHaveCount(3);
+    await expect(marks).toHaveCount(0);
+    await photos.nth(0).click();
+    await expect(remove).toBeDisabled();
+    await photos.nth(1).click();
+    await expect(remove).toBeDisabled();
+    await photos.nth(2).click();
+    await remove.click();
+    expect(removals).toEqual([scene.candidate_id]);
+    await expect(photos).toHaveCount(2);
+    await expect(photos.nth(0).locator('[data-frame-strip-chosen]')).toHaveCount(1);
+    await expect(marks).toHaveCount(1);
+});
+
+test('a crop the server names is shown over a whole frame that still carries an old selected flag', async ({ page }) => {
+    const scene = { candidate_id: 'A__full_frame__f150__fixture', source_mode: 'full_frame', clip_variant: 'event', frame_index: 150,
+        frame_offset_seconds: 15, ranking_score: 1, selected: true, snapshot_source: 'hq_candidate_full_frame',
+        image_url: '/api/scene.svg', thumbnail_url: '/api/scene.svg' };
+    const tracked = { candidate_id: 'A__frigate_hint_crop__f150__fixture', source_mode: 'frigate_hint_crop', clip_variant: 'event',
+        frame_index: 150, frame_offset_seconds: 15, ranking_score: 0.8, selected: false, snapshot_source: 'hq_candidate_frigate_hint_crop',
+        image_url: '/api/tracked.svg', thumbnail_url: '/api/tracked-thumb.svg' };
+    await serveRecord(page, {
+        current_source: 'hq_candidate_frigate_hint_crop', current_candidate_id: tracked.candidate_id, as_recorded_current: false,
+        protected_photo_choice_ids: [scene.candidate_id, tracked.candidate_id], candidates: [scene, tracked, crop('A__crop_b', 400)]
+    });
+    const { photos, remove, marks } = strip(page);
+    await expect(photos).toHaveCount(3);
+    await expect(photos.nth(1).locator('[data-frame-strip-chosen]')).toHaveCount(1);
+    await expect(marks).toHaveCount(1);
+    await expect(photos.nth(1).locator('img')).toHaveAttribute('src', /tracked-thumb\.svg/);
+    await photos.nth(1).click();
+    await expect(page.locator('[data-frame-strip-panel] img').first()).toHaveAttribute('src', /tracked\.svg/);
+    await expect(remove).toBeDisabled();
 });
