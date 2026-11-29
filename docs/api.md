@@ -166,6 +166,10 @@ curl -N "http://localhost:9852/api/sse?ticket=$TICKET"
   written, the event pipeline is not `ok`, the notification dispatcher has dropped jobs, or MQTT
   handling is backed up or recovering from a stall. A `degraded` report still answers HTTP `200`,
   so read `status` from the body rather than the HTTP code.
+  `event_pipeline.snapshot_misses_common` is present when the pipeline is running. It is `true`
+  once at least 20 events have started and missing or timed-out snapshots account for at least 5
+  drops and 15% of started events since process startup. Health uses this flag to decide when an
+  unavailable snapshot becomes an open issue. Timeouts count as faults from the first occurrence.
 - `GET /ready`: startup readiness (returns `503` until ready, and while a startup warning stands).
   The `503` body is the same report, so `startup_started_at` is still readable from it. This exact
   public path is proxied through both monolithic and split frontend deployments and is not cacheable.

@@ -13,6 +13,7 @@ describe('frigate media advisory', () => {
         expect(advisory.dropped).toBe(6);
         expect(advisory.rate).toBeCloseTo(0.2);
         expect(getFrigateMediaAdvisory(health(247, { classify_snapshot_unavailable: 1 }, false)).elevated).toBe(false);
+        expect(getFrigateMediaAdvisory(health(30, { classify_snapshot_unavailable: 6 }, false)).elevated).toBe(false);
     });
 
     it('counts snapshot timeout drops too, but not config-driven filter drops', () => {
@@ -22,8 +23,14 @@ describe('frigate media advisory', () => {
         expect(advisory.dropped).toBe(18);
     });
 
-    it('makes no judgement of its own when the backend does not say', () => {
-        expect(getFrigateMediaAdvisory(health(100, { classify_snapshot_unavailable: 30 })).elevated).toBe(false);
+    it.each([
+        [30, { classify_snapshot_unavailable: 3, classify_snapshot_timeout: 3 }, true],
+        [19, { classify_snapshot_unavailable: 6 }, false],
+        [20, { classify_snapshot_unavailable: 4 }, false],
+        [40, { classify_snapshot_unavailable: 5, filter_low_confidence: 20 }, false],
+        [40, { classify_snapshot_unavailable: 6 }, true]
+    ] as const)('preserves the advice on older backends with %i started events and drops %j', (started, reasons, elevated) => {
+        expect(getFrigateMediaAdvisory(health(started, reasons)).elevated).toBe(elevated);
     });
 
     it('is safe with missing/empty health', () => {

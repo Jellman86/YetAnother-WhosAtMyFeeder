@@ -46,9 +46,8 @@ export interface FrigateMediaAdvisory {
 const FRIGATE_MEDIA_DROP_REASONS = ['classify_snapshot_unavailable', 'classify_snapshot_timeout'];
 
 /**
- * Decide whether to surface in-app "Event Not Found" guidance. The backend decides when snapshot
- * misses are common (`snapshot_misses_common`), the same rule that makes them count as Degraded, so
- * the guidance and the verdict never disagree; a couple of early misses never nag the user.
+ * Use the backend's snapshot-miss judgement for guidance. Keep the original advisory thresholds
+ * for older backends that do not send the flag, so the advice stays available during upgrades.
  */
 export function getFrigateMediaAdvisory(
     health: Record<string, unknown> | null | undefined
@@ -58,7 +57,9 @@ export function getFrigateMediaAdvisory(
     const dropped = FRIGATE_MEDIA_DROP_REASONS.reduce((sum, reason) => sum + asNumber(dropReasons[reason]), 0);
     const started = asNumber(pipeline.started_events);
     const rate = started > 0 ? dropped / started : 0;
-    return { elevated: pipeline.snapshot_misses_common === true, rate, dropped, started };
+    const common = pipeline.snapshot_misses_common;
+    const elevated = typeof common === 'boolean' ? common : started >= 20 && dropped >= 5 && rate >= 0.15;
+    return { elevated, rate, dropped, started };
 }
 
 export function getVideoClassifierCardState(
