@@ -1,17 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import { INCIDENT_SIGNAL_PATHS, STATEFUL_INCIDENTS, readSignal, type IncidentSignalPath } from './incident-signals';
+import { INCIDENT_SIGNAL_PATHS, NOTICE_INCIDENTS, STATEFUL_INCIDENTS, readSignal, type IncidentSignalPath } from './incident-signals';
 
 describe('incident signals', () => {
-    it('are exactly the paths the stateful incidents are resolved from', () => {
+    it('are exactly the paths the stateful and notice incidents are resolved from', () => {
         const read = new Set<IncidentSignalPath>();
-        for (const incident of STATEFUL_INCIDENTS) {
-            // A reading where every signal is set, so every branch of every predicate reads.
-            incident.isOpen((path) => {
-                read.add(path);
-                return path.endsWith('.queued') ? 1 : true;
-            });
-        }
+        // A reading where every signal is set, so every branch of every predicate reads.
+        const reading = (path: IncidentSignalPath) => {
+            read.add(path);
+            return path.endsWith('.queued') ? 1 : true;
+        };
+        for (const incident of STATEFUL_INCIDENTS) incident.isOpen(reading);
+        for (const incident of NOTICE_INCIDENTS) incident.isCommon(reading);
         expect([...read].sort()).toEqual([...INCIDENT_SIGNAL_PATHS].sort());
+    });
+
+    it('calls Frigate snapshot misses common only when the backend says so', () => {
+        const [incident] = NOTICE_INCIDENTS;
+        const reading = (common: unknown) => (path: IncidentSignalPath) =>
+            path === 'event_pipeline.snapshot_misses_common' ? common : undefined;
+        expect(incident.reasons).toEqual(['drop_classify_snapshot_unavailable']);
+        expect(incident.isCommon(reading(true))).toBe(true);
+        expect(incident.isCommon(reading(false))).toBe(false);
+        expect(incident.isCommon(reading(undefined))).toBeNull();
     });
 
     it('keeps the set-aside media incident open until the last file has gone back', () => {

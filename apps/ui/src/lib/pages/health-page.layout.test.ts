@@ -125,9 +125,9 @@ describe('Health page', () => {
         expect(errorsSource).toContain('diagnosticWords(event.reason_code)');
         // An unknown code gets the generic cause; the raw message is never a title, for rows or incidents.
         expect(errorsSource).not.toContain('?? event.message');
-        expect(errorsSource).toContain('diagnosticWords(item.incident.primaryReasonCode)');
-        expect(errorsSource).toContain('{@render technicalDetails(incidentDetails(item.incident))}');
-        expect(errorsSource).not.toMatch(/\{item\.incident\.(title|summary)\}/);
+        expect(errorsSource).toContain('diagnosticWords(incident.primaryReasonCode)');
+        expect(errorsSource).toContain('{@render technicalDetails(incidentDetails(incident))}');
+        expect(errorsSource).not.toMatch(/\{(item\.)?incident\.(title|summary)\}/);
     });
 
     it('keeps reading, read, stale and failed apart, and claims nothing it did not measure', () => {

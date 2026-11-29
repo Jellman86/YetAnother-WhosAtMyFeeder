@@ -196,3 +196,51 @@ test('on a phone, System status puts its pill in the header row so open incident
     // Open incidents span the full inner width of the card rather than sitting beside the verdict pill.
     expect(incidentBox!.width).toBeGreaterThan(cardBox!.width - 48);
 });
+
+function snapshotMisses(started: number, misses: number, common: boolean) {
+    const payload = workspace({
+        mqtt: { state: 'connected', server: 'mqtt', port: 1883, connected_since: '2026-11-13T17:00:00Z' },
+        frigate: { state: 'reachable', url: 'http://frigate:5000', checked_at: '2026-11-13T18:19:00Z', availability: 'online' },
+        generated_at: '2026-11-13T18:20:00Z'
+    });
+    payload.health.event_pipeline = {
+        status: 'ok', started_events: started, completed_events: started - misses, dropped_events: misses,
+        fault_drops: misses, expected_drops: 0, drop_reasons: { classify_snapshot_unavailable: misses },
+        fault_drop_reasons: { classify_snapshot_unavailable: misses }, expected_drop_reasons: {},
+        snapshot_misses_common: common
+    } as never;
+    payload.backend_diagnostics.events = [{
+        id: 'diag:test:snapshot-miss', timestamp: '2026-11-13T08:19:00Z', source: 'event_pipeline', component: 'event_processor',
+        stage: null, reason_code: 'drop_classify_snapshot_unavailable', message: 'Dropped event due to classify_snapshot_unavailable',
+        severity: 'error', event_id: 'evt-greenhouse', context: { camera: 'greenhousecam' }, correlation_key: null, count: misses,
+        first_seen: '2026-11-13T08:19:00Z', last_seen: '2026-11-13T08:19:00Z'
+    }] as never[];
+    return payload;
+}
+
+test('one Frigate snapshot miss in many events leaves Health healthy and is listed as a notice', async ({ page }) => {
+    await openHealth(page, snapshotMisses(247, 1, false));
+
+    await expect(page.locator('[data-health-status-pill]')).toHaveText('Healthy');
+    await expect(page.locator('#app-sidebar')).not.toContainText('needs attention');
+    await expect(page.locator('[data-health-open-incident]')).toHaveCount(0);
+    const notice = page.locator('[data-health-notices]');
+    await expect(notice).toContainText('Noted, not an open issue');
+    await expect(notice).toContainText('A Frigate event was dropped because Frigate had no snapshot for it.');
+    await expect(notice.locator('[data-health-incident-meta]')).toContainText('Happened once');
+    await expect(notice.locator('[data-health-incident-meta]')).toContainText('greenhousecam');
+    await expect(page.getByText('Frigate often has no snapshot for an event')).toHaveCount(0);
+    await page.locator('[data-subsystem-detail] > summary').click();
+    await expect(page.locator('[data-health-subsystem="pipeline"]')).toContainText('1 Frigate event was dropped because Frigate had no snapshot for it. This is often normal for birds that fly past briefly.');
+});
+
+test('Frigate snapshot misses in 6 of 30 events mark Health Degraded with the existing advice', async ({ page }) => {
+    await openHealth(page, snapshotMisses(30, 6, true));
+
+    await expect(page.locator('[data-health-status-pill]')).toHaveText('Degraded');
+    await expect(page.locator('[data-health-open-incident]')).toHaveCount(1);
+    await expect(page.locator('[data-health-notices]')).toHaveCount(0);
+    await expect(page.getByText('Frigate often has no snapshot for an event')).toBeVisible();
+    await page.locator('[data-subsystem-detail] > summary').click();
+    await expect(page.locator('[data-health-subsystem="pipeline"]')).toContainText('6 Frigate events were dropped by a fault.');
+});

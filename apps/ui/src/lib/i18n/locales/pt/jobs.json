@@ -103,6 +103,8 @@
   "errors_pipeline_critical": "{count, plural, one {# falha crítica registrada.} other {# falhas críticas registradas.}}",
   "errors_pipeline_historical": "{count, plural, one {# falha histórica registrada; o pipeline se recuperou desde então.} other {# falhas históricas registradas; o pipeline se recuperou desde então.}}",
   "errors_pipeline_dropped": "{count, plural, one {# evento foi descartado por uma falha.} other {# eventos foram descartados por uma falha.}}",
+  "errors_pipeline_snapshot_misses": "{count, plural, one {# evento do Frigate foi descartado porque o Frigate não tinha uma captura para ele. Isso costuma ser normal com aves que passam muito rápido.} other {# eventos do Frigate foram descartados porque o Frigate não tinha uma captura para eles. Isso costuma ser normal com aves que passam muito rápido.}}",
+  "errors_notices_title": "Registrado, não é um problema em aberto",
   "errors_filtered_title": "Detecções filtradas",
   "errors_filtered_none": "Nada foi filtrado ainda.",
   "errors_filtered_summary": "{count, plural, one {# detecção não atendeu às suas configurações de detecção.} other {# detecções não atenderam às suas configurações de detecção.}} É o filtro funcionando, não uma falha.",

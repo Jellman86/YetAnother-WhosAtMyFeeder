@@ -103,6 +103,8 @@
   "errors_pipeline_critical": "{count, plural, one {# errore critico registrato.} other {# errori critici registrati.}}",
   "errors_pipeline_historical": "{count, plural, one {# errore storico registrato; la pipeline si è da allora ripresa.} other {# errori storici registrati; la pipeline si è da allora ripresa.}}",
   "errors_pipeline_dropped": "{count, plural, one {# evento è stato scartato a causa di un guasto.} other {# eventi sono stati scartati a causa di un guasto.}}",
+  "errors_pipeline_snapshot_misses": "{count, plural, one {# evento di Frigate è stato scartato perché Frigate non aveva un’istantanea per esso. Spesso è normale per gli uccelli di passaggio rapido.} other {# eventi di Frigate sono stati scartati perché Frigate non aveva un’istantanea per essi. Spesso è normale per gli uccelli di passaggio rapido.}}",
+  "errors_notices_title": "Annotato, non è un problema aperto",
   "errors_filtered_title": "Rilevamenti filtrati",
   "errors_filtered_none": "Non è ancora stato filtrato nulla.",
   "errors_filtered_summary": "{count, plural, one {# rilevamento non ha soddisfatto le tue impostazioni di rilevamento.} other {# rilevamenti non hanno soddisfatto le tue impostazioni di rilevamento.}} È il filtro che funziona, non un guasto.",

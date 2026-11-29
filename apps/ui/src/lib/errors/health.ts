@@ -45,15 +45,10 @@ export interface FrigateMediaAdvisory {
 // config-driven filter drops (which are informational and expected).
 const FRIGATE_MEDIA_DROP_REASONS = ['classify_snapshot_unavailable', 'classify_snapshot_timeout'];
 
-// Only advise once there is a meaningful sample and a materially elevated rate, so a couple of
-// early misses on a fresh install never nag the user.
-const ADVISORY_MIN_STARTED = 20;
-const ADVISORY_MIN_DROPPED = 5;
-const ADVISORY_MIN_RATE = 0.15;
-
 /**
- * Decide whether to surface in-app "Event Not Found" guidance, based on how often the ingest
- * pipeline has dropped detections because Frigate had no snapshot/media for them.
+ * Decide whether to surface in-app "Event Not Found" guidance. The backend decides when snapshot
+ * misses are common (`snapshot_misses_common`), the same rule that makes them count as Degraded, so
+ * the guidance and the verdict never disagree; a couple of early misses never nag the user.
  */
 export function getFrigateMediaAdvisory(
     health: Record<string, unknown> | null | undefined
@@ -63,8 +58,7 @@ export function getFrigateMediaAdvisory(
     const dropped = FRIGATE_MEDIA_DROP_REASONS.reduce((sum, reason) => sum + asNumber(dropReasons[reason]), 0);
     const started = asNumber(pipeline.started_events);
     const rate = started > 0 ? dropped / started : 0;
-    const elevated = started >= ADVISORY_MIN_STARTED && dropped >= ADVISORY_MIN_DROPPED && rate >= ADVISORY_MIN_RATE;
-    return { elevated, rate, dropped, started };
+    return { elevated: pipeline.snapshot_misses_common === true, rate, dropped, started };
 }
 
 export function getVideoClassifierCardState(

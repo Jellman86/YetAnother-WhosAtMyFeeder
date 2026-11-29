@@ -100,6 +100,8 @@
   "errors_pipeline_critical": "{count, plural, one {# critical failure recorded.} other {# critical failures recorded.}}",
   "errors_pipeline_historical": "{count, plural, one {# earlier failure recorded; processing has since recovered.} other {# earlier failures recorded; processing has since recovered.}}",
   "errors_pipeline_dropped": "{count, plural, one {# Frigate event was dropped by a fault.} other {# Frigate events were dropped by a fault.}}",
+  "errors_pipeline_snapshot_misses": "{count, plural, one {# Frigate event was dropped because Frigate had no snapshot for it. This is often normal for birds that fly past briefly.} other {# Frigate events were dropped because Frigate had no snapshot for them. This is often normal for birds that fly past briefly.}}",
+  "errors_notices_title": "Noted, not an open issue",
   "errors_filtered_title": "Filtered out",
   "errors_filtered_none": "Nothing has been filtered out yet.",
   "errors_filtered_summary": "{count, plural, one {# Frigate event did not pass your identification settings.} other {# Frigate events did not pass your identification settings.}} This is the filter working, not a fault.",
