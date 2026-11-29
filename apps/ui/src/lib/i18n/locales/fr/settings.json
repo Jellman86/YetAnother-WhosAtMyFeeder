@@ -240,7 +240,10 @@
     "full_visit_advanced_title": "Clips complets",
     "mqtt_host": "Adresse",
     "mqtt_section": "Broker MQTT",
-    "mqtt_where": "Adresse et port"
+    "mqtt_where": "Adresse et port",
+    "refill_title": "Remplissages depuis une automatisation",
+    "refill_topic": "Sujet de remplissage",
+    "refill_topic_desc": "Laissez-le vide pour garder cette option désactivée. Avec un sujet, chaque message publié sur ce sujet du broker MQTT note un remplissage de mangeoire, 24 par jour au plus, pour qu’un bouton ou un capteur de porte dans Home Assistant note les remplissages pour vous. Utilisez un seul sujet exact, sans # ni +."
   },
   "common": {
     "save_error": "Impossible d’enregistrer les paramètres",
@@ -1735,7 +1738,8 @@
     "number": "Saisissez un nombre.",
     "refused": "Non accepté : {reason}. Modifiez la valeur et enregistrez à nouveau.",
     "out_of_range": "Saisissez une valeur de {min} à {max}.",
-    "out_of_range_percent": "Saisissez une valeur de {min} % à {max} %."
+    "out_of_range_percent": "Saisissez une valeur de {min} % à {max} %.",
+    "refill_topic": "Utilisez un seul sujet exact sans # ni +, qui ne commence pas par $ et qui n’est pas un sujet de Frigate ou de BirdNET-Go, par exemple yawamf/refill."
   },
   "secret_fields": {
     "mqtt_password": "Mot de passe MQTT",

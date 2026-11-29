@@ -240,7 +240,10 @@
     "full_visit_advanced_title": "Full clips",
     "mqtt_host": "Address",
     "mqtt_section": "MQTT broker",
-    "mqtt_where": "Address and port"
+    "mqtt_where": "Address and port",
+    "refill_title": "Feeder refills from an automation",
+    "refill_topic": "Refill topic",
+    "refill_topic_desc": "Leave it empty to keep this off. With a topic, each message published to it on the MQTT broker records a feeder refill, at most 24 a day, so a button or door sensor in Home Assistant can mark refills for you. Use one exact topic, without # or +."
   },
   "common": {
     "save_error": "Failed to save settings",
@@ -1735,7 +1738,8 @@
     "number": "Enter a number.",
     "refused": "Not accepted: {reason}. Change the value and save again.",
     "out_of_range": "Enter a value from {min} to {max}.",
-    "out_of_range_percent": "Enter a value from {min}% to {max}%."
+    "out_of_range_percent": "Enter a value from {min}% to {max}%.",
+    "refill_topic": "Use one exact topic without # or +, not starting with $, and not a Frigate or BirdNET-Go topic, for example yawamf/refill."
   },
   "secret_fields": {
     "mqtt_password": "MQTT password",

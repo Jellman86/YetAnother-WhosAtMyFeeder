@@ -258,6 +258,10 @@ class FrigateSettings(BaseModel):
         description="Public/browser-facing base URL of the BirdNET-Go web UI (e.g. https://birdnet.example.com). Used for the 'open in BirdNET-Go' links in the dashboard. Falls back to birdnet_url if empty.",
     )
     audio_topic: str = "birdnet/text"
+    refill_topic: str = Field(
+        default="",
+        description="MQTT topic on which an automation records a feeder refill (#946). Empty is off.",
+    )
     camera_audio_mapping: dict[str, str] = Field(
         default_factory=dict,
         description="Map Frigate camera name to BirdNET-Go sensor ID (e.g. {'front_feeder': 'front_mic'})",

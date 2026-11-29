@@ -41,6 +41,10 @@ const FIELD_MESSAGES: Readonly<Record<string, { key: string; fallback: string }>
     auth_username: {
         key: 'settings.field_errors.auth_username',
         fallback: 'Use only letters, numbers, underscores, hyphens and full stops.'
+    },
+    refill_topic: {
+        key: 'settings.field_errors.refill_topic',
+        fallback: 'Use one exact topic without # or +, not starting with $, and not a Frigate or BirdNET-Go topic, for example yawamf/refill.'
     }
 };
 
