@@ -1,4 +1,5 @@
 import { fetchSpeciesInfo } from '../api/species';
+import { requestLanguage } from '../i18n/api-language.svelte';
 
 /**
  * Reference information for a taxon card: a species' photograph, summary and IUCN category, or a
@@ -28,7 +29,8 @@ const references = new Map<string, Promise<TaxonReference>>();
 function lookUp(scientificName: string, rank?: GroupRank): Promise<TaxonReference> {
     const name = scientificName.trim();
     if (!name) return Promise.resolve({ state: 'ready', thumbnail: null, extract: null, summarySource: null, conservation: null });
-    const key = rank ? `${rank}:${name}` : name;
+    // The summary is written in the language asked in, so each language keeps its own answer.
+    const key = `${requestLanguage() ?? ''}:${rank ? `${rank}:${name}` : name}`;
     let reference = references.get(key);
     if (!reference) {
         // The scientific name doubles as the lookup hint: without it the species route tries

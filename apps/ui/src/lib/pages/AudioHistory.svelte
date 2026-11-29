@@ -1,7 +1,8 @@
 <script lang="ts">
     import { MediaQuery } from 'svelte/reactivity';
     import { onMount, untrack } from 'svelte';
-    import { _, locale } from 'svelte-i18n';
+    import { _ } from 'svelte-i18n';
+    import { apiLanguage, rereadOnLanguageChange } from '../i18n/api-language.svelte';
     import {
         fetchAudioHistory,
         fetchAudioHiddenCount,
@@ -139,7 +140,8 @@
     // the spectrogram in the detail table is the honest per-detection artifact.
     let speciesInfoCache = $state<Record<string, SpeciesInfo>>({});
     let speciesInfoPending = $state<Record<string, boolean>>({});
-    const speciesInfoLocale = $derived((($locale || 'en') as string).split(/[-_]/)[0].toLowerCase());
+    // Keyed by the language the server is asked in, so an answer is filed under the one it is in.
+    const speciesInfoLocale = $derived(apiLanguage.current ?? 'en');
 
     function speciesInfoKey(name: string): string {
         return `${speciesInfoLocale}:${name}`;
@@ -170,11 +172,14 @@
     // The reference photos sit below the log and the charts, so they are fetched only once that list
     // comes near the screen, not as six requests on every visit.
     let topSpeciesNear = $state(false);
+    // Asked for when the list changes, not when a lookup settles: a failed one is not asked again
+    // in a loop.
     $effect(() => {
         if (!topSpeciesNear) return;
-        for (const item of (summary?.top_species ?? []).slice(0, 6)) {
-            if (item.species) void loadSpeciesInfo(item.species);
-        }
+        const shown = (summary?.top_species ?? []).slice(0, 6);
+        untrack(() => {
+            for (const item of shown) if (item.species) void loadSpeciesInfo(item.species);
+        });
     });
 
     let detections = $derived<AudioHistoryDetection[]>(history?.items ?? []);
@@ -344,6 +349,9 @@
         handledPublicHistoryVersion = version;
         untrack(() => { void audioHistoryLoader.load(true); });
     });
+
+    // The same filters and page, named in the new language; the rows on screen stay until it answers.
+    rereadOnLanguageChange(() => { void audioHistoryLoader.load(); });
 
     async function changeVisibility(id: number, hidden: boolean, recordUndo = true): Promise<void> {
         if (!authStore.canModify || changingVisibility) return;

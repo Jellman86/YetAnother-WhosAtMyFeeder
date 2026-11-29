@@ -1,6 +1,8 @@
 <script lang="ts">
     import type { DeskWindowKind } from '../utils/desk-window';
-    import { _, locale } from 'svelte-i18n';
+    import { _ } from 'svelte-i18n';
+    import { untrack } from 'svelte';
+    import { apiLanguage } from '../i18n/api-language.svelte';
     import {
         fetchSpeciesInfo,
         type DailySpeciesSummary,
@@ -21,7 +23,8 @@
 
     let speciesInfoCache = $state<Record<string, SpeciesInfo>>({});
     let speciesInfoPending = $state<Record<string, boolean>>({});
-    const speciesInfoLocale = $derived((($locale || 'en') as string).split(/[-_]/)[0].toLowerCase());
+    // Keyed by the language the server is asked in, so an answer is filed under the one it is in.
+    const speciesInfoLocale = $derived(apiLanguage.current ?? 'en');
 
     function speciesInfoKey(name: string): string {
         return `${speciesInfoLocale}:${name}`;
@@ -85,10 +88,13 @@
             });
     });
 
+    // Asked for when the list changes, not when a lookup settles: a failed one is not asked again
+    // in a loop.
     $effect(() => {
-        for (const item of processedSpecies) {
-            void loadSpeciesInfo(item.species);
-        }
+        const shown = processedSpecies;
+        untrack(() => {
+            for (const item of shown) void loadSpeciesInfo(item.species);
+        });
     });
 </script>
 

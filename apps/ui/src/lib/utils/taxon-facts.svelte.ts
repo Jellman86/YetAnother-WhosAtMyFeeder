@@ -1,6 +1,7 @@
 import { fetchTaxonFacts, fetchTaxonNames, type TaxonFacts, type TaxonFactsPage, type TaxonNames } from '../api/taxonomy';
 import { factsBatches, type FactEntry } from '../taxonomy/taxon-facts';
 import { logger } from './logger';
+import { requestLanguage } from '../i18n/api-language.svelte';
 
 /**
  * What this install recorded of the taxa on one surface: the lineage ladder, its card and the
@@ -46,19 +47,21 @@ export class TaxonFactsStore {
 
 export type OtherNamesResult = { state: 'ready'; names: TaxonNames } | { state: 'failed' };
 
-const otherNames = new Map<number, Promise<OtherNamesResult>>();
+// "Other" is relative to the reader's language, so each answer is kept under the language it was asked in.
+const otherNames = new Map<string, Promise<OtherNamesResult>>();
 
 /** A species' names in the catalogue's other languages, read once per page and again after a failure. */
 export function speciesOtherNames(taxonId: number): Promise<OtherNamesResult> {
-    let found = otherNames.get(taxonId);
+    const key = `${requestLanguage() ?? ''}:${taxonId}`;
+    let found = otherNames.get(key);
     if (!found) {
         found = fetchTaxonNames(taxonId)
             .then((names): OtherNamesResult => ({ state: 'ready', names }))
             .catch((): OtherNamesResult => {
-                otherNames.delete(taxonId);
+                otherNames.delete(key);
                 return { state: 'failed' };
             });
-        otherNames.set(taxonId, found);
+        otherNames.set(key, found);
     }
     return found;
 }
