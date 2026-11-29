@@ -75,6 +75,7 @@
     import { logger } from '../utils/logger';
     import { toLocalYMD } from '../utils/date-only';
     import { _, locale } from 'svelte-i18n';
+    import { apiLanguage } from '../i18n/api-language.svelte';
     import { refreshCoordinator } from '../stores/refresh_coordinator.svelte';
     import { pageRefreshAction } from '../stores/page_refresh_action.svelte';
     import { StaleTracker } from '../utils/stale_tracker';
@@ -274,7 +275,7 @@
     let activeSpeciesInfoRequests = 0;
     const speciesInfoWaiters: Array<() => void> = [];
     let destroyed = false;
-    const speciesInfoLocale = $derived((($locale || 'en') as string).split(/[-_]/)[0].toLowerCase());
+    const speciesInfoLocale = $derived(apiLanguage.current ?? 'en');
 
     function getSpeciesInfoCacheKey(speciesName: string, language: string): string {
         return `${language}:${speciesName}`;
@@ -472,7 +473,12 @@
     $effect(() => {
         // The reference image stands in for a flagged species with no crop of its own. Every other
         // row reads its reference when it comes near the viewport, not for the whole table at load.
-        for (const row of showcaseRows) if (row.flagged) void loadSpeciesInfo(row.key);
+        // Asked for when the rows change, not when a lookup settles: a failed one is not asked again
+        // in a loop.
+        const flagged = showcaseRows.filter((row) => row.flagged).map((row) => row.key);
+        untrack(() => {
+            for (const key of flagged) void loadSpeciesInfo(key);
+        });
     });
     // A ranking row's picture: this feeder's own newest crop of the species (its portrait, else its
     // newest visit on the wall), then the species' reference image, else nothing at all.
@@ -702,8 +708,9 @@
         speciesInfoAbortController.abort();
     });
 
+    // Read again for another period or another language: the rankings carry the server's names.
     $effect(() => {
-        const _deps = [span];
+        const _deps = [span, apiLanguage.current];
         void loadLeaderboard();
     });
 

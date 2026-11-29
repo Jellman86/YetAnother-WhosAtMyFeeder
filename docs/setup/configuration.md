@@ -734,7 +734,7 @@ the accessibility defaults, and **Units**.
 | **Explorer layout** | Under More options. **Cards** shows a snapshot per detection; **List** shows one compact row each, with times aligned for scanning. |
 | **Theme and look** | Light, Dark or System. The colour accent and typography are under More options, in **Fonts and colours**. |
 | **Text size** | Smallest (75%), Smaller (81%), **Standard** (87.5%, default), Large (100%), Larger (112.5%), Extra large (125%) or Largest (150%). Saved separately on each device. |
-| **Language** | The interface language. Notifications have their own language setting. |
+| **Language** | The interface language. Bird names change with it on the open page: each list and chart on screen is read again in the new language, once, keeping its filters and page. Notifications have their own language setting. |
 | **Date format** | Under More options. Follow browser language (default), United Kingdom (DD/MM/YYYY), United States (MM/DD/YYYY), or Japan/China (YYYY-MM-DD). Date and time choices are saved independently. |
 | **Time format** | Under More options. 12 hour, 24 hour, or **Follow browser language**. |
 | **Units** | Under More options. **Display units**: `Metric`, `Imperial`, or `British` (°C with mph and mm). Temperature, wind, rain and distances across the UI follow it. Saved for everyone who opens this install, not only this device. |
