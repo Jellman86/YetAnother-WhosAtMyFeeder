@@ -13,9 +13,15 @@ def sidecar(source: str, digest: str | None, **choice) -> dict:
     return {"source": source, "image_sha256": digest, **choice}
 
 
+def resolve(source: str | None, metadata: dict | None, rows: list[dict]) -> SavedPhoto:
+    metadata = metadata or {}
+    digest = metadata.get("image_sha256") or ("saved" if source else None)
+    return resolve_saved_photo(source, metadata, rows, saved_digest=digest)
+
+
 def test_an_owner_choice_of_an_earlier_camera_photo_is_that_photo_not_the_camera_snapshot():
     rows = [row(EARLIER, "frigate_snapshot", "red", selected=True), row(SCENE, "hq_candidate_full_frame", "green")]
-    saved = resolve_saved_photo(
+    saved = resolve(
         "frigate_snapshot",
         sidecar("frigate_snapshot", "red", manual_selection=True, manual_candidate_id=EARLIER),
         rows,
@@ -25,7 +31,7 @@ def test_an_owner_choice_of_an_earlier_camera_photo_is_that_photo_not_the_camera
 
 def test_an_owner_reversion_to_the_camera_snapshot_protects_the_camera_snapshot():
     rows = [row(EARLIER, "frigate_snapshot", "blue"), row(SCENE, "hq_candidate_full_frame", "green")]
-    saved = resolve_saved_photo(
+    saved = resolve(
         "frigate_snapshot",
         sidecar("frigate_snapshot", "blue", manual_selection=True, manual_candidate_id=None),
         rows,
@@ -35,7 +41,7 @@ def test_an_owner_reversion_to_the_camera_snapshot_protects_the_camera_snapshot(
 
 def test_a_named_choice_whose_row_now_holds_other_pixels_stays_protected_without_a_mark():
     rows = [row(CROP, "hq_candidate_model_crop", "new"), row(SCENE, "hq_candidate_model_crop", "other")]
-    saved = resolve_saved_photo(
+    saved = resolve(
         "hq_candidate_model_crop",
         sidecar("hq_candidate_model_crop", "old", manual_selection=True, manual_candidate_id=CROP),
         rows,
@@ -46,58 +52,58 @@ def test_a_named_choice_whose_row_now_holds_other_pixels_stays_protected_without
 
 def test_an_automatic_camera_snapshot_keeps_both_it_and_its_marked_copy():
     rows = [row(EARLIER, "frigate_snapshot", "blue", selected=True)]
-    saved = resolve_saved_photo("frigate_snapshot", sidecar("frigate_snapshot", "blue"), rows)
+    saved = resolve("frigate_snapshot", sidecar("frigate_snapshot", "blue"), rows)
     assert saved == SavedPhoto(None, True, frozenset({EARLIER}))
 
 
 def test_an_older_owner_choice_follows_its_marked_row_with_the_saved_pixels():
     rows = [row(EARLIER, "frigate_snapshot", "red", selected=True), row(SCENE, "hq_candidate_full_frame", "green")]
-    saved = resolve_saved_photo("frigate_snapshot", sidecar("frigate_snapshot", "red", manual_selection=True), rows)
+    saved = resolve("frigate_snapshot", sidecar("frigate_snapshot", "red", manual_selection=True), rows)
     assert saved == SavedPhoto(EARLIER, False, frozenset({EARLIER}))
 
 
 def test_an_older_reversion_is_not_moved_to_an_unmarked_copy_of_the_same_pixels():
     rows = [row(EARLIER, "frigate_snapshot", "blue")]
-    saved = resolve_saved_photo("frigate_snapshot", sidecar("frigate_snapshot", "blue", manual_selection=True), rows)
-    assert saved == SavedPhoto(None, True, frozenset())
+    saved = resolve("frigate_snapshot", sidecar("frigate_snapshot", "blue", manual_selection=True), rows)
+    assert saved == SavedPhoto(None, None, frozenset({EARLIER}))
 
 
-def test_a_sidecar_written_for_another_source_is_not_trusted():
+def test_the_unknown_source_does_not_discard_protection_for_a_named_candidate():
     rows = [row(EARLIER, "frigate_snapshot", "red", selected=True)]
-    saved = resolve_saved_photo(
-        "frigate_snapshot",
+    saved = resolve(
+        None,
         sidecar("hq_candidate_full_frame", "red", manual_selection=True, manual_candidate_id=EARLIER),
         rows,
     )
-    assert saved == SavedPhoto(None, True, frozenset({EARLIER}))
+    assert saved == SavedPhoto(EARLIER, False, frozenset({EARLIER}))
 
 
 def test_a_generated_photo_is_found_by_its_pixels_before_its_shared_source():
     rows = [row(CROP, "hq_candidate_model_crop", "kept"), row(EARLIER, "hq_candidate_model_crop", "earlier")]
-    saved = resolve_saved_photo("hq_candidate_model_crop", sidecar("hq_candidate_model_crop", "kept"), rows)
+    saved = resolve("hq_candidate_model_crop", sidecar("hq_candidate_model_crop", "kept"), rows)
     assert saved == SavedPhoto(CROP, False, frozenset({CROP}))
 
 
 def test_a_shared_source_without_pixel_evidence_marks_nothing_and_protects_every_match():
     rows = [row(CROP, "hq_candidate_model_crop", None), row(EARLIER, "hq_candidate_model_crop", None)]
     rows.append(row(SCENE, "hq_candidate_full_frame", None))
-    saved = resolve_saved_photo("hq_candidate_model_crop", None, rows)
+    saved = resolve("hq_candidate_model_crop", None, rows)
     assert saved == SavedPhoto(None, False, frozenset({CROP, EARLIER}))
 
 
-def test_a_shared_source_with_one_marked_row_is_that_row():
+def test_a_stale_selection_marker_cannot_disambiguate_unverified_photos_with_a_shared_source():
     rows = [row(CROP, "hq_candidate_model_crop", None, selected=True), row(EARLIER, "hq_candidate_model_crop", None)]
-    saved = resolve_saved_photo("hq_candidate_model_crop", None, rows)
-    assert saved == SavedPhoto(CROP, False, frozenset({CROP}))
+    saved = resolve("hq_candidate_model_crop", None, rows)
+    assert saved == SavedPhoto(None, False, frozenset({CROP, EARLIER}))
 
 
 def test_a_row_with_other_pixels_is_not_matched_by_source_alone():
     rows = [row(CROP, "hq_candidate_model_crop", "other")]
-    saved = resolve_saved_photo("hq_candidate_model_crop", sidecar("hq_candidate_model_crop", "saved"), rows)
+    saved = resolve("hq_candidate_model_crop", sidecar("hq_candidate_model_crop", "saved"), rows)
     assert saved == SavedPhoto(None, False, frozenset())
 
 
 def test_with_nothing_saved_the_camera_snapshot_is_shown_unless_a_row_is_marked():
-    assert resolve_saved_photo(None, None, [row(SCENE, "hq_candidate_full_frame", "g")]).as_recorded is True
-    marked = resolve_saved_photo(None, None, [row(SCENE, "hq_candidate_full_frame", "g", selected=True)])
-    assert marked == SavedPhoto(None, False, frozenset({SCENE}))
+    assert resolve(None, None, [row(SCENE, "hq_candidate_full_frame", "g")]).as_recorded is True
+    marked = resolve(None, None, [row(SCENE, "hq_candidate_full_frame", "g", selected=True)])
+    assert marked == SavedPhoto(None, None, frozenset({SCENE}))

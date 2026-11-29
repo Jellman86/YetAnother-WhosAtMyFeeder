@@ -22975,6 +22975,11 @@
       },
       "SnapshotCandidateListResponse": {
         "properties": {
+          "as_recorded_current": {
+            "default": false,
+            "title": "As Recorded Current",
+            "type": "boolean"
+          },
           "as_recorded_dismissed": {
             "default": false,
             "title": "As Recorded Dismissed",
@@ -23030,6 +23035,13 @@
               }
             ],
             "title": "Model Crop Miss Reason"
+          },
+          "protected_photo_choice_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Protected Photo Choice Ids",
+            "type": "array"
           }
         },
         "required": [
@@ -23259,6 +23271,11 @@
       },
       "SnapshotDismissResponse": {
         "properties": {
+          "as_recorded_current": {
+            "default": false,
+            "title": "As Recorded Current",
+            "type": "boolean"
+          },
           "as_recorded_dismissed": {
             "default": false,
             "title": "As Recorded Dismissed",
@@ -23321,6 +23338,13 @@
               }
             ],
             "title": "Model Crop Miss Reason"
+          },
+          "protected_photo_choice_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Protected Photo Choice Ids",
+            "type": "array"
           }
         },
         "required": [

@@ -3012,6 +3012,7 @@ export interface components {
     status: "applied";
 };
     SnapshotCandidateListResponse: {
+    as_recorded_current?: boolean;
     as_recorded_dismissed?: boolean;
     birds?: Array<components['schemas']['BirdObservationResponse']>;
     candidates: Array<components['schemas']['SnapshotCandidateResponse']>;
@@ -3019,6 +3020,7 @@ export interface components {
     current_source?: string | null;
     event_id: string;
     model_crop_miss_reason?: string | null;
+    protected_photo_choice_ids?: Array<string>;
 };
     SnapshotCandidateResponse: {
     candidate_id: string;
@@ -3046,6 +3048,7 @@ export interface components {
     expected_content_identities?: Record<string, string> | null;
 };
     SnapshotDismissResponse: {
+    as_recorded_current?: boolean;
     as_recorded_dismissed?: boolean;
     birds?: Array<components['schemas']['BirdObservationResponse']>;
     candidates: Array<components['schemas']['SnapshotCandidateResponse']>;
@@ -3054,6 +3057,7 @@ export interface components {
     current_source?: string | null;
     event_id: string;
     model_crop_miss_reason?: string | null;
+    protected_photo_choice_ids?: Array<string>;
 };
     SnapshotDismissalTarget: {
     candidate_id: string;

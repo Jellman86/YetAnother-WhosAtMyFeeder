@@ -24,6 +24,9 @@ from app.services.photo_choice_actions import photo_choice_lock
 from app.utils.api_datetime import utc_naive_now
 
 
+build_candidate_response = proxy._build_snapshot_candidates_response
+
+
 def jpeg(color):
     buffer = BytesIO()
     Image.new("RGB", (200, 200), color).save(buffer, "JPEG")
@@ -327,31 +330,12 @@ async def test_regeneration_and_removal_share_the_photo_action_boundary(photos, 
 
 @pytest.mark.asyncio
 async def test_dismissing_as_recorded_photo_option_is_reversible_and_blocks_revert_until_restored(photos, monkeypatch):
-    monkeypatch.setattr(proxy, "_build_snapshot_candidates_response", proxy._build_snapshot_candidates_response)
+    monkeypatch.setattr(proxy, "_build_snapshot_candidates_response", build_candidate_response)
     original_bytes = jpeg("blue")
     monkeypatch.setattr(proxy.frigate_client, "get_snapshot", AsyncMock(return_value=original_bytes))
     request = MagicMock()
     request.url_for.side_effect = lambda name, **kwargs: SimpleNamespace(path=f"/api/{name}/{kwargs['candidate_id']}")
     request.headers = {}
-    status = proxy.SnapshotStatusResponse(
-        event_id=photos.event,
-        cached=True,
-        source=photos.first["snapshot_source"],
-        high_quality_event_snapshots_enabled=True,
-        high_quality_bird_crop_enabled=True,
-        already_hq_bird_crop=True,
-        can_generate_hq_bird_crop=True,
-        original_frigate_snapshot_available=True,
-    )
-    monkeypatch.setattr(proxy, "_build_snapshot_status", AsyncMock(return_value=status))
-    # Restore real response builder (fixture monkeypatched it to return {}).
-    monkeypatch.undo()
-    monkeypatch.setattr(settings.media_cache, "high_quality_event_snapshots", True)
-    monkeypatch.setattr(cache_module, "media_cache", photos.cache)
-    monkeypatch.setattr(hq_module, "media_cache", photos.cache)
-    monkeypatch.setattr(proxy, "_build_snapshot_status", AsyncMock(return_value=status))
-    monkeypatch.setattr(archive_service, "refresh_photograph", AsyncMock())
-    monkeypatch.setattr(proxy.frigate_client, "get_snapshot", AsyncMock(return_value=original_bytes))
 
     dismissed = await proxy.dismiss_snapshot_candidate(
         request,
@@ -414,17 +398,10 @@ async def test_dismissing_as_recorded_photo_option_is_rejected_while_it_is_the_c
     if current_source is None:
         async with get_db() as db:
             await DetectionRepository(db).mark_selected_snapshot_candidate(photos.event, None)
-    status = proxy.SnapshotStatusResponse(
-        event_id=photos.event,
-        cached=current_source is not None,
-        source=current_source,
-        high_quality_event_snapshots_enabled=True,
-        high_quality_bird_crop_enabled=True,
-        already_hq_bird_crop=False,
-        can_generate_hq_bird_crop=True,
-        original_frigate_snapshot_available=True,
-    )
-    monkeypatch.setattr(proxy, "_build_snapshot_status", AsyncMock(return_value=status))
+    if current_source is None:
+        await photos.cache.delete_snapshot(photos.event)
+    else:
+        await photos.cache.replace_snapshot(photos.event, jpeg("blue"), source=current_source)
 
     with pytest.raises(HTTPException) as rejected:
         await proxy.dismiss_snapshot_candidate(

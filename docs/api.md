@@ -958,14 +958,18 @@ Guest responses and list projections omit all three.
   the photo YA-WAMF classified; Frigate is asked only when YA-WAMF holds none.
 - `GET /api/frigate/{event_id}/snapshot/status` (owner; reports the effective best-available policy)
 - `GET /api/frigate/{event_id}/snapshot/candidates` (owner)
-  - `current_candidate_id` names the photo choice the saved photograph is, and is null when it is
-    the camera's own snapshot (`current_source` names a Frigate snapshot or `manual_upload`) or
-    when it cannot be told. The choice you applied is named even when its `snapshot_source` is
-    shared, for example an earlier photograph that kept the camera snapshot's source; its pixels
-    must still match the saved photograph. Records saved before choices were named fall back on
-    the `selected` row with the saved pixels, then on matching pixels, then on a single candidate
-    with the saved source. When several candidates could be it, none is named and every one of
-    them is kept from removal.
+  - `current_candidate_id` identifies the saved candidate. `as_recorded_current` is true when
+    the original photo is in use. When the current choice is uncertain, the ID is null and
+    `as_recorded_current` is false. `current_source` describes provenance and can be shared by
+    multiple choices.
+  - `protected_photo_choice_ids` contains every choice that the server will refuse to remove as
+    the photo in use. It includes `as-recorded` when the original is current or cannot be ruled
+    out. An ambiguous choice has no definite current ID, and every possible match stays protected.
+  - The listing checks the named owner choice against the saved image. Older records use a
+    selected row verified against the image, then matching image content, then a single plausible
+    candidate with the saved source. When only an archived photo is available, it can still
+    protect matching choices. A definite current choice remains visible when an older dismissal
+    exists. The listing leaves that dismissal and the saved image intact.
   - `image_url` and `thumbnail_url` are nullable independently when the corresponding cached
     file is missing or empty. Candidate choices and counted bird records remain available.
     Retained media URLs use stable file revisions: reading an unchanged image does not
@@ -1044,12 +1048,10 @@ Guest responses and list projections omit all three.
   unchanged removed image excluded while a genuinely changed image can become a new choice.
   - Optional `companion_candidate_ids` (up to 16) names the other framings behind the same
     displayed choice, for example a frame's detector crop, camera crop and whole scene. They are
-    removed or restored with `candidate_id` in one transaction: when `dismissed` is `true` and any
-    of them may be the saved photograph (marked `selected`, the listing's `current_candidate_id`, or
-    one of several candidates the saved photograph could be), the request returns 409 and nothing
-    changes. The `"as-recorded"` option returns 409 only while the camera's own snapshot is the
-    saved photograph, not while an earlier photograph that kept its source is. Every named candidate must be a
-    photo choice of the same frame (`clip_variant` and `frame_index`) of this capture. Empty
+    removed or restored with `candidate_id` in one transaction. When `dismissed` is `true` and any
+    named choice is currently in `protected_photo_choice_ids`, including `as-recorded`, the
+    request returns 409 without changing the choices. Every named candidate must be a photo choice
+    of the same frame (`clip_variant` and `frame_index`) of this capture. Empty
     strings in `companion_candidate_ids` and lists of more than 16 companions return 422; a
     whitespace-only or repeated ID, a candidate of another frame, an evidence-only
     `model_observation` candidate, and companions for `"as-recorded"` or an earlier photograph

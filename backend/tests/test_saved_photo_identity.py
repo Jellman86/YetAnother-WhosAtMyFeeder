@@ -4,11 +4,12 @@ An earlier photograph keeps the source of the photo it was, which is often the c
 snapshot. Choosing it must mark and protect that earlier photograph, not the camera's snapshot.
 """
 
+import asyncio
 import hashlib
 import json
 from io import BytesIO
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -163,6 +164,8 @@ async def test_using_an_earlier_camera_photo_lists_that_photo_as_the_one_in_use(
 
     assert listed.current_source == "frigate_snapshot"
     assert listed.current_candidate_id == record.earlier["candidate_id"]
+    assert listed.as_recorded_current is False
+    assert listed.protected_photo_choice_ids == [listed.current_candidate_id]
     assert await record.cache.get_snapshot(record.event) == record.earlier["image_bytes"]
 
 
@@ -200,6 +203,8 @@ async def test_protection_moves_back_to_the_camera_snapshot_after_reverting_to_i
     listed = await listing(record)
     assert listed.current_source == "frigate_snapshot"
     assert listed.current_candidate_id is None
+    assert listed.as_recorded_current is True
+    assert listed.protected_photo_choice_ids == [AS_RECORDED_CANDIDATE_ID]
     await assert_refused(record, AS_RECORDED_CANDIDATE_ID)
 
     removed = await remove(record, record.earlier["candidate_id"])
@@ -236,6 +241,8 @@ async def test_two_unmarked_photos_sharing_the_saved_source_are_both_kept(record
     listed = await listing(record)
 
     assert listed.current_candidate_id is None
+    assert listed.as_recorded_current is False
+    assert set(listed.protected_photo_choice_ids) == {live["candidate_id"], kept["candidate_id"]}
     await assert_refused(record, live["candidate_id"])
     await assert_refused(record, kept["candidate_id"])
     removed = await remove(record, unrelated["candidate_id"])
@@ -280,3 +287,158 @@ async def test_a_refresh_that_overlaps_the_choice_cannot_unprotect_the_photo_in_
     await assert_refused(record, record.earlier["candidate_id"])
     assert await hidden_ids(record) == set()
     assert await record.cache.get_snapshot(record.event) == record.earlier["image_bytes"]
+
+
+@pytest.mark.asyncio
+async def test_legacy_manual_photo_without_fingerprints_is_verified_without_rewriting_it(record):
+    await use(record, record.earlier["candidate_id"])
+    sidecar = record.cache._snapshot_metadata_path(record.event)
+    metadata = json.loads(sidecar.read_text())
+    del metadata["manual_candidate_id"], metadata["image_sha256"]
+    sidecar.write_text(json.dumps(metadata))
+    await store(
+        record,
+        [{**record.earlier, "selected": True, "content_sha256": None}, {**record.scene, "selected": False}],
+    )
+    original_sidecar = sidecar.read_bytes()
+    original_rows = await proxy._list_snapshot_candidates(record.event)
+
+    listed = await listing(record)
+
+    assert listed.current_candidate_id == record.earlier["candidate_id"]
+    assert await record.cache.get_snapshot(record.event) == record.earlier["image_bytes"]
+    assert sidecar.read_bytes() == original_sidecar
+    assert await proxy._list_snapshot_candidates(record.event) == original_rows
+
+
+@pytest.mark.asyncio
+async def test_interrupted_same_source_revert_cannot_unprotect_the_photo_still_on_disk(record):
+    await use(record, record.earlier["candidate_id"])
+    sidecar = record.cache._snapshot_metadata_path(record.event)
+    metadata = json.loads(sidecar.read_text())
+    metadata.update(
+        manual_candidate_id=None,
+        image_sha256=hashlib.sha256(record.camera_original).hexdigest(),
+    )
+    sidecar.write_text(json.dumps(metadata))
+    await store(record, [{**record.earlier, "selected": False}])
+
+    await assert_refused(record, record.earlier["candidate_id"])
+
+    assert await hidden_ids(record) == set()
+    assert await record.cache.get_snapshot(record.event) == record.earlier["image_bytes"]
+    assert json.loads(sidecar.read_text()) == metadata
+
+
+@pytest.mark.asyncio
+async def test_named_legacy_row_with_different_bytes_does_not_get_the_checkmark(record):
+    await use(record, record.earlier["candidate_id"])
+    await store(
+        record,
+        [{**record.earlier, "image_bytes": jpeg("yellow"), "content_sha256": None, "selected": False}],
+    )
+
+    assert (await listing(record)).current_candidate_id is None
+    await assert_refused(record, record.earlier["candidate_id"])
+    await assert_refused(record, AS_RECORDED_CANDIDATE_ID)
+
+
+@pytest.mark.asyncio
+async def test_exact_duplicate_pixels_stay_protected_even_with_different_sources(record):
+    source = "high_quality_snapshot"
+    frame = {**record.scene, "snapshot_source": source, "selected": False}
+    copy = choice(record.event, "retained", "green", source="hq_candidate_full_frame")
+    await store(record, [frame, copy])
+    await record.cache.cache_snapshot(record.event, frame["image_bytes"], source=source)
+
+    assert (await listing(record)).current_candidate_id is None
+    await assert_refused(record, frame["candidate_id"])
+    await assert_refused(record, copy["candidate_id"])
+
+
+@pytest.mark.asyncio
+async def test_listing_waits_for_a_same_source_apply_to_publish_both_photo_and_selection(record, monkeypatch):
+    await use(record, None)
+    writing_photo, resume_write = asyncio.Event(), asyncio.Event()
+    write = record.cache._write_bytes_atomic
+
+    async def pause_before_photo(path, data):
+        if path == record.cache._snapshot_path(record.event):
+            writing_photo.set()
+            await resume_write.wait()
+        await write(path, data)
+
+    monkeypatch.setattr(record.cache, "_write_bytes_atomic", pause_before_photo)
+    applying = asyncio.create_task(use(record, record.earlier["candidate_id"]))
+    listing_task = None
+    try:
+        await asyncio.wait_for(writing_photo.wait(), timeout=2)
+        listing_task = asyncio.create_task(listing(record))
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(asyncio.shield(listing_task), timeout=0.1)
+    finally:
+        resume_write.set()
+        await applying
+        if listing_task is not None:
+            listed = await listing_task
+
+    assert listed.current_candidate_id == record.earlier["candidate_id"]
+    assert [row.candidate_id for row in listed.candidates if row.selected] == [listed.current_candidate_id]
+
+
+@pytest.mark.asyncio
+async def test_listing_reads_only_the_saved_jpeg_when_candidate_digests_are_present(record, monkeypatch):
+    read = AsyncMock(wraps=record.cache.get_snapshot)
+    monkeypatch.setattr(record.cache, "get_snapshot", read)
+
+    listed = await listing(record)
+
+    assert listed.current_candidate_id == record.scene["candidate_id"]
+    assert read.await_args_list == [call(record.event, touch_access=False)]
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_saved_photo_keeps_its_choices_protected(record, monkeypatch):
+    await use(record, record.earlier["candidate_id"])
+    await store(record, [{**record.earlier, "selected": False}])
+    monkeypatch.setattr(record.cache, "get_snapshot", AsyncMock(return_value=None))
+
+    listed = await listing(record)
+
+    assert listed.current_candidate_id is None
+    assert listed.as_recorded_current is False
+    assert set(listed.protected_photo_choice_ids) == {AS_RECORDED_CANDIDATE_ID, record.earlier["candidate_id"]}
+    await assert_refused(record, record.earlier["candidate_id"])
+    await assert_refused(record, AS_RECORDED_CANDIDATE_ID)
+    assert await hidden_ids(record) == set()
+
+
+@pytest.mark.asyncio
+async def test_listing_shows_a_definite_saved_photo_without_clearing_its_old_dismissal(record):
+    identity = record.earlier["candidate_id"]
+    await use(record, identity)
+    await store(record, [{**record.earlier, "selected": False}])
+    async with get_db() as db:
+        await DetectionRepository(db).set_snapshot_candidate_dismissals(record.event, [identity], True)
+
+    listed = await listing(record)
+
+    assert listed.current_candidate_id == identity
+    assert listed.candidates[0].photo_hidden is False
+    assert await hidden_ids(record) == {identity}
+
+
+@pytest.mark.asyncio
+async def test_when_cache_is_missing_an_archived_photo_stays_protected(record, monkeypatch, tmp_path):
+    await store(record, [{**record.scene, "selected": False}])
+    await record.cache.delete_snapshot(record.event)
+    archived = tmp_path / "archived.jpg"
+    archived.write_bytes(record.scene["image_bytes"])
+    monkeypatch.setattr(archive_service, "snapshot_path", AsyncMock(return_value=archived))
+
+    listed = await listing(record)
+
+    assert listed.as_recorded_current is False
+    assert record.scene["candidate_id"] in listed.protected_photo_choice_ids
+    await assert_refused(record, record.scene["candidate_id"])
+    assert archived.read_bytes() == record.scene["image_bytes"]

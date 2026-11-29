@@ -63,18 +63,10 @@ async def capture(history_pool, monkeypatch):
             )
         )
         await repo.replace_snapshot_candidates(event, frame_candidates(event))
-    status = proxy.SnapshotStatusResponse(
-        event_id=event,
-        cached=True,
-        source="hq_candidate_saved",
-        high_quality_event_snapshots_enabled=True,
-        high_quality_bird_crop_enabled=True,
-        already_hq_bird_crop=True,
-        can_generate_hq_bird_crop=True,
-    )
-    monkeypatch.setattr(proxy, "_build_snapshot_status", AsyncMock(return_value=status))
+    metadata = {"source": "hq_candidate_saved"}
+    monkeypatch.setattr(proxy, "_read_saved_photo_files", AsyncMock(return_value=(b"saved photo", metadata, False)))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        yield event, client, status
+        yield event, client, metadata
     async with get_db() as db:
         await db.execute("DELETE FROM detections WHERE frigate_event=?", (event,))
         await db.commit()
@@ -201,10 +193,12 @@ async def test_a_choice_holding_the_saved_photograph_is_not_removed_at_all(captu
 
 @pytest.mark.asyncio
 async def test_a_choice_holding_the_current_photograph_is_not_removed_even_when_no_row_is_marked(capture):
-    event, client, status = capture
+    event, client, metadata = capture
+    candidates = frame_candidates(event, saved=False)
+    next(row for row in candidates if row["snapshot_source"] == "hq_candidate_scene")["content_sha256"] = None
     async with get_db() as db:
-        await DetectionRepository(db).replace_snapshot_candidates(event, frame_candidates(event, saved=False))
-    status.source = "hq_candidate_scene"
+        await DetectionRepository(db).replace_snapshot_candidates(event, candidates)
+    metadata["source"] = "hq_candidate_scene"
 
     refused = await patch(client, event, "crop", dismissed=True, companion_candidate_ids=[ident(event, "scene")])
 
