@@ -1,1 +1,0 @@
-- **Switch to one container before your next upgrade.** v2.26.0 is the last release of the split `wamf-backend` and `wamf-frontend` images. Follow the [split-to-monolith migration](docs/setup/migrate-split-to-monolith.md) to keep your settings and history. The default UI and API port is still `9852`. Update any clients using the old direct backend port `8946`.
