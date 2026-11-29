@@ -1,4 +1,4 @@
-import { API_BASE, apiFetch, handleResponse } from './core';
+import { API_BASE, apiFetch, apiFetchJson, handleResponse } from './core';
 import type { paths } from './generated/openapi';
 
 export type LeaderboardSpan = 'all' | paths['/api/leaderboard/species']['get']['query']['span'];
@@ -48,11 +48,10 @@ export async function fetchDetectionsTimelineSpan(
     for (const species of opts.compareSpecies ?? []) {
         if (species) params.append('compare_species', species);
     }
-    const response = await apiFetch(`${API_BASE}/stats/detections/timeline?${params.toString()}`, {
+    return apiFetchJson<DetectionsTimelineSpanResponse>(`${API_BASE}/stats/detections/timeline?${params.toString()}`, {
         signal: opts.signal,
         timeoutMs: 15_000
     });
-    return handleResponse<DetectionsTimelineSpanResponse>(response);
 }
 
 export async function fetchDetectionsActivityHeatmapSpan(

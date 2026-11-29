@@ -1,10 +1,10 @@
 import type { BackendDiagnosticEvent, DiagnosticDismissalEntry, DiagnosticsWorkspacePayload, DismissDiagnosticsResponse } from '../api/diagnostics';
 import { mapGuarded, type Guarded } from '../api/core';
 import { clearDiagnosticsWorkspace, dismissDiagnostics, fetchDiagnosticsWorkspace, restoreDiagnostics } from '../api/diagnostics';
-import { STATEFUL_INCIDENTS, readSignal } from './incident-signals';
+import { NOTICE_INCIDENTS, STATEFUL_INCIDENTS, readSignal } from './incident-signals';
 import { INITIAL_READ, readFreshness, settleRead, type ReadSettled } from '../utils/read-freshness';
 
-type IncidentStatus = 'open' | 'recovering' | 'resolved';
+type IncidentStatus = 'open' | 'recovering' | 'resolved' | 'notice';
 type IncidentSeverity = 'warning' | 'error' | 'critical';
 
 interface IncidentJobState {
@@ -215,6 +215,16 @@ export function dismissOutcome(result: DismissDiagnosticsResponse, stillListed: 
     return stillListed ? 'happened_again' : 'dismissed';
 }
 
+/** A notice incident the reading measured as rare: listed, but not an open issue. */
+function isRareNotice(component: string, reasonCode: string, health: Record<string, unknown> | null): boolean {
+    const normalizedComponent = normalizeString(component).toLowerCase();
+    const normalizedReason = normalizeString(reasonCode).toLowerCase();
+    const notice = NOTICE_INCIDENTS.find(
+        (candidate) => candidate.component === normalizedComponent && candidate.reasons.includes(normalizedReason)
+    );
+    return notice?.isCommon((path) => readSignal(health, path)) === false;
+}
+
 function deriveEventStatus(
     component: string,
     reasonCode: string,
@@ -224,6 +234,7 @@ function deriveEventStatus(
     const statefulOpen = isStatefulIncidentOpen(component, reasonCode, health);
     if (statefulOpen === true) return 'open';
     if (statefulOpen === false) return 'resolved';
+    if (isRareNotice(component, reasonCode, health)) return 'notice';
     return deriveStatus(job);
 }
 
@@ -232,6 +243,8 @@ class IncidentWorkspaceStore {
     currentIssues = $state<IncidentRecord[]>([]);
     /** Resolved and not dismissed. */
     recentIncidents = $state<IncidentRecord[]>([]);
+    /** Recorded but rare enough not to be an open issue, and not dismissed; listed, never counted. */
+    notices = $state<IncidentRecord[]>([]);
     /** Hidden by the owner, open or resolved, newest first; kept for Show dismissed and the export. */
     dismissedIncidents = $state<IncidentRecord[]>([]);
     workspacePayload = $state<DiagnosticsWorkspacePayload | null>(null);
@@ -322,6 +335,7 @@ class IncidentWorkspaceStore {
         this.jobs.clear();
         this.currentIssues = [];
         this.recentIncidents = [];
+        this.notices = [];
         this.dismissedIncidents = [];
     }
 
@@ -342,7 +356,7 @@ class IncidentWorkspaceStore {
     isListed(key: string): boolean {
         if (key.startsWith('incident:')) {
             const id = key.slice('incident:'.length);
-            return [...this.currentIssues, ...this.recentIncidents].some((incident) => incident.id === id);
+            return [...this.currentIssues, ...this.notices, ...this.recentIncidents].some((incident) => incident.id === id);
         }
         const id = key.startsWith('entry:') ? key.slice('entry:'.length) : key;
         return this.backendEvents.some((event) => event.id === id && event.dismissed !== true);
@@ -367,7 +381,7 @@ class IncidentWorkspaceStore {
         const dismissedOpen = this.dismissedIncidents.filter((incident) => incident.status !== 'resolved');
         const dismissedResolved = this.dismissedIncidents.filter((incident) => incident.status === 'resolved');
         return {
-            current: [...this.currentIssues, ...dismissedOpen],
+            current: [...this.currentIssues, ...this.notices, ...dismissedOpen],
             recent: [...this.recentIncidents, ...dismissedResolved]
         };
     }
@@ -536,7 +550,8 @@ class IncidentWorkspaceStore {
             incident.dismissed = !incident.live && everyEntryDismissed.get(incident.id) === true;
         }
         const shown = incidents.filter((incident) => !incident.dismissed);
-        this.currentIssues = shown.filter((incident) => incident.status !== 'resolved');
+        this.currentIssues = shown.filter((incident) => incident.status !== 'resolved' && incident.status !== 'notice');
+        this.notices = shown.filter((incident) => incident.status === 'notice');
         this.recentIncidents = shown.filter((incident) => incident.status === 'resolved').slice(0, 20);
         this.dismissedIncidents = incidents.filter((incident) => incident.dismissed);
     }

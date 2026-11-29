@@ -18,6 +18,7 @@ for behavior shipped in a tagged image.
 - [Explorer and review](features/explorer.md) — seen visits, heard calls, individual captures and corrections.
 - [Add observation](features/manual-observations.md) — classify and save your own photograph or clip.
 - [Range filter](features/range-filter.md) — set aside birds eBird has never recorded in your region.
+- [Feeder refills](features/feeder-refills.md): mark when you filled a feeder on the Leaderboard's timeline.
 - [Video and photo analysis](features/video-analysis.md) — frame evidence and counted birds.
 - [Garden animals](features/garden-animals.md) — owner review of animal captures, separate from birds.
 - [Favourites](features/favourites.md) — archives, retention and storage limits.
@@ -41,6 +42,7 @@ for behavior shipped in a tagged image.
 - [eBird](integrations/ebird.md) — nearby sightings and reviewed CSV export.
 - [iNaturalist](integrations/inaturalist.md) — owner-reviewed submissions.
 - [Home Assistant](integrations/home-assistant.md) — sensors, automations and sidebar access.
+- [Feeder refills over MQTT](integrations/feeder-refills-mqtt.md): record refills from a Home Assistant button or door sensor.
 
 ## Troubleshooting
 
@@ -58,5 +60,5 @@ for behavior shipped in a tagged image.
 - [Offline Garden replay](development/garden-replay.md) — compare detector sampling without changing live collection or history.
 - [Engineering contract](../CLAUDE.md) · [Code quality](standards/code-quality.md) · [UI/UX](standards/ui-ux.md).
 - [Documentation standard](documentation-standard.md) · [Screenshot capture](images/README.md).
-- [Writing a release](development/releasing.md) · [v2.25.0 notes](releases/v2.25.0.md) · [Contributors](../CONTRIBUTORS.md).
+- [Writing a release](development/releasing.md) · [v2.26.0 notes](releases/v2.26.0.md) · [Contributors](../CONTRIBUTORS.md).
 - [Release archive](releases/) · [Dated reviews](reviews/) · [Roadmap](../ROADMAP.md).

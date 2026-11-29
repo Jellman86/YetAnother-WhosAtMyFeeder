@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Iterable, Mapping, Optional
 
+from app.services.model_taxon_map import scientific_name_from_label
 from app.services.species_catalog_resolver import SpeciesCatalogResolver, species_catalog_resolver
 from app.services.species_names import SpeciesIdentityNames, SpeciesNameLookup, species_name_lookup, vernacular_case
 
@@ -65,3 +66,44 @@ def name_summaries(summaries: Mapping[str, dict], names: Mapping[str, SpeciesIde
             )
         named[event] = {**summary, "species": species}
     return named
+
+
+def reading_lookup_label(label: str) -> str:
+    """The name a reading is looked up by: the scientific name its label carries, else the label."""
+    return scientific_name_from_label(label) or label.strip()
+
+
+def resolve_reading_names(
+    readings: Iterable[tuple[str, int | None]],
+    language: str,
+    *,
+    resolver: SpeciesCatalogResolver = species_catalog_resolver,
+    lookup: SpeciesNameLookup = species_name_lookup,
+) -> dict[tuple[str, int | None], SpeciesIdentityNames]:
+    """Name a page of readings in one batch, including common-name-only model outputs."""
+    if not resolver.ensure_loaded():
+        return {}
+    identities = {}
+    for label, index in readings:
+        species_id = resolver.cached_species_id_for_recorded_output(index, label)
+        if species_id is None:
+            species_id = resolver.cached_species_id_for_name(reading_lookup_label(label))
+        if species_id is not None:
+            identities[label, index] = species_id
+    names = lookup.resolve(identities.values(), language=language)
+    return {key: names[species_id] for key, species_id in identities.items() if species_id in names}
+
+
+def reading_names(
+    label: str,
+    score: float,
+    found: SpeciesIdentityNames | None,
+    *,
+    stored_scientific: Optional[str] = None,
+    stored_common: Optional[str] = None,
+) -> dict:
+    """A reading the catalogue cannot name keeps its stored names, with the label as a fallback."""
+    if found:
+        common = vernacular_case(found.display) if found.display else None
+        return {"label": label, "scientific_name": found.scientific, "common_name": common, "score": score}
+    return {"label": label, "scientific_name": stored_scientific, "common_name": stored_common, "score": score}

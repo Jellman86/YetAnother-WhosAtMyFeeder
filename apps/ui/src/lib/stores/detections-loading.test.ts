@@ -1,3 +1,4 @@
+import type { Detection } from '../api';
 import { buildReviewQueue } from '../utils/review-queue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -75,6 +76,30 @@ it('keeps a successfully saved species choice when its follow-up history request
     await vi.waitFor(() => expect(store.isLoading).toBe(false));
     expect(store.historyStatus).toBe('ready');
     expect(store.detections[0].manual_tagged).toBe(true);
+});
+
+it('keeps detail-only comparisons out of shared list patches when a record is edited', async () => {
+    const { DetectionsStore } = await import('./detections.svelte');
+    const store = new DetectionsStore();
+    const row = { frigate_event: 'edited-record', display_name: 'Dunnock' } as Detection;
+    const reading = { label: 'Prunella modularis', scientific_name: 'Prunella modularis', common_name: 'Dunnock', score: 0.9 };
+    store.detections = [row];
+    store.updateDetection({
+        ...row,
+        is_favorite: true,
+        reading_agreement: 'disagree',
+        snapshot_reading: reading,
+        video_reading: { ...reading, label: 'Erithacus rubecula' }
+    });
+
+    const updated = store.detections[0];
+    const patch = store.getDetectionPatch(row.frigate_event);
+    expect(updated.is_favorite).toBe(true);
+    expect(patch?.is_favorite).toBe(true);
+    for (const field of ['reading_agreement', 'snapshot_reading', 'video_reading']) {
+        expect(updated).not.toHaveProperty(field);
+        expect(patch).not.toHaveProperty(field);
+    }
 });
 
 describe('DetectionsStore loading', () => {
@@ -448,4 +473,89 @@ it('marks a mutation when a removed event was outside the recent history buffer'
 
     expect(store.mutationVersion).toBe(before + 1);
     expect(store.detections.map((item) => item.frigate_event)).toEqual(['newest-1']);
+});
+
+describe('a narrowing of what a visitor may see', () => {
+    it('advances the narrowing count at once, while an older read is still in flight', async () => {
+        const { DetectionsStore } = await import('./detections.svelte');
+        const store = new DetectionsStore();
+        let releaseList: (value: unknown[]) => void = () => undefined;
+        fetchEvents.mockImplementationOnce(() => new Promise(resolve => { releaseList = resolve; }));
+        fetchEventsCount.mockResolvedValue({ count: 0 });
+        const olderRead = store.loadInitial();
+        const before = store.publicNarrowingEpoch;
+        store.markPublicHistoryNarrowed();
+        expect(store.publicNarrowingEpoch).toBe(before + 1);
+        expect(store.publicHistoryVersion).toBe(0);
+        releaseList([]);
+        await olderRead;
+        expect(store.publicNarrowingEpoch).toBe(before + 1);
+    });
+
+    it('is not advanced by an ordinary history refresh, so new captures discard nothing', async () => {
+        const { DetectionsStore } = await import('./detections.svelte');
+        const store = new DetectionsStore();
+        fetchEvents.mockResolvedValue([]);
+        fetchEventsCount.mockResolvedValue({ count: 0 });
+        await store.loadInitial();
+        for (let i = 0; i < 3; i += 1) await store.refreshPublicHistory({ includeList: true });
+        expect(store.publicNarrowingEpoch).toBe(0);
+        expect(store.publicHistoryVersion).toBe(3);
+    });
+
+    it('waits for the trailing refresh when records leave during the scheduled history read', async () => {
+        const { DetectionsStore } = await import('./detections.svelte');
+        const store = new DetectionsStore();
+        const removed = { frigate_event: 'removed' };
+        let releaseList: (value: typeof removed[]) => void = () => undefined;
+        fetchEvents.mockImplementationOnce(() => new Promise(resolve => { releaseList = resolve; })).mockResolvedValue([]);
+        fetchEventsCount.mockResolvedValueOnce({ count: 1 }).mockResolvedValue({ count: 0 });
+
+        const earlierRefresh = store.refreshPublicHistory({ includeList: true });
+        store.markPublicHistoryNarrowed();
+        releaseList([removed]);
+        await earlierRefresh;
+
+        expect(store.publicHistoryVersion).toBe(0);
+        expect(store.detections).toEqual([]);
+        expect(store.totalToday).toBe(0);
+        expect(fetchEvents).toHaveBeenCalledTimes(1);
+
+        await store.refreshPublicHistory({ includeList: true });
+        expect(store.publicHistoryVersion).toBe(1);
+        expect(fetchEvents).toHaveBeenCalledTimes(2);
+    });
+
+    it('leaves the next scheduled refresh to read when a narrowing overtakes a queued refresh', async () => {
+        const { DetectionsStore } = await import('./detections.svelte');
+        const store = new DetectionsStore();
+        let releaseList: (value: []) => void = () => undefined;
+        fetchEvents.mockImplementationOnce(() => new Promise(resolve => { releaseList = resolve; })).mockResolvedValue([]);
+        fetchEventsCount.mockResolvedValue({ count: 0 });
+        const initial = store.loadInitial();
+        const queuedRefresh = store.refreshPublicHistory({ includeList: true });
+
+        store.markPublicHistoryNarrowed();
+        releaseList([]);
+        await initial;
+        await queuedRefresh;
+
+        expect(store.publicHistoryVersion).toBe(0);
+        expect(fetchEvents).toHaveBeenCalledTimes(1);
+        await store.refreshPublicHistory({ includeList: true });
+        expect(store.publicHistoryVersion).toBe(1);
+        expect(fetchEvents).toHaveBeenCalledTimes(2);
+    });
+
+    it('moves on, never back, when access changes, so an answer from before cannot match it again', async () => {
+        const { DetectionsStore } = await import('./detections.svelte');
+        const store = new DetectionsStore();
+        store.markPublicHistoryNarrowed();
+        const requestedAt = store.publicNarrowingEpoch;
+        store.resetForAccessChange();
+        expect(store.publicNarrowingEpoch).toBeGreaterThan(requestedAt);
+        store.markPublicHistoryNarrowed();
+        expect(store.publicNarrowingEpoch).not.toBe(requestedAt);
+        expect(store.publicNarrowingEpoch).toBeGreaterThan(requestedAt);
+    });
 });

@@ -184,12 +184,20 @@ export interface components {
     count: number;
     hour: number;
 };
+    AudioSourceNameResponse: {
+    current: boolean;
+    last_seen: string | null;
+    name: string;
+    offer_link_by_id: boolean;
+};
     AudioSourceResponse: {
+    installs_sharing_id?: Array<string>;
     last_seen: string;
     mapping_value: string;
-    sample_source_id?: string | null;
-    seen_count?: number;
+    names?: Array<components['schemas']['AudioSourceNameResponse']>;
+    source_id?: string | null;
     source_name: string;
+    source_node?: string | null;
 };
     AudioSourceSummaryResponse: {
     count: number;
@@ -579,6 +587,12 @@ export interface components {
     ClassificationInputContext: {
     is_cropped?: boolean;
 };
+    ClassificationReading: {
+    common_name?: string | null;
+    label: string;
+    scientific_name?: string | null;
+    score: number;
+};
     ClassificationStatusResponse: {
     event_id: string;
     video_classification_backend?: string | null;
@@ -946,8 +960,10 @@ export interface components {
     is_hidden?: boolean;
     manual_tagged?: boolean;
     observation_source?: string;
+    reading_agreement?: "agree" | "disagree" | "cannot_compare" | null;
     scientific_name?: string | null;
     score: number;
+    snapshot_reading?: components['schemas']['ClassificationReading'] | null;
     species_id?: number | null;
     sub_label?: string | null;
     taxa_id?: number | null;
@@ -963,6 +979,7 @@ export interface components {
     video_classification_score?: number | null;
     video_classification_status?: string | null;
     video_classification_timestamp?: string | null;
+    video_reading?: components['schemas']['ClassificationReading'] | null;
     weather_cloud_cover?: number | null;
     weather_condition?: string | null;
     weather_precipitation?: number | null;
@@ -1044,8 +1061,10 @@ export interface components {
     observation_longitude?: number | null;
     observation_notes?: string | null;
     observation_source?: string;
+    reading_agreement?: "agree" | "disagree" | "cannot_compare" | null;
     scientific_name?: string | null;
     score: number;
+    snapshot_reading?: components['schemas']['ClassificationReading'] | null;
     species_id?: number | null;
     sub_label?: string | null;
     taxa_id?: number | null;
@@ -1061,6 +1080,7 @@ export interface components {
     video_classification_score?: number | null;
     video_classification_status?: string | null;
     video_classification_timestamp?: string | null;
+    video_reading?: components['schemas']['ClassificationReading'] | null;
     weather_cloud_cover?: number | null;
     weather_condition?: string | null;
     weather_precipitation?: number | null;
@@ -1116,6 +1136,12 @@ export interface components {
     label: string;
     unique_species?: number;
 };
+    DetectionsTimelineRefill: {
+    camera_name?: string | null;
+    id: number;
+    note?: string | null;
+    refilled_at: string;
+};
     DetectionsTimelineResponse: {
     daily: Array<components['schemas']['DailyCount']>;
     days: number;
@@ -1126,7 +1152,9 @@ export interface components {
     bucket: string;
     compare_series?: Array<components['schemas']['DetectionsTimelineCompareSeries']> | null;
     daily_totals?: components['schemas']['DailyTotalsCoverage'];
+    latest_refill?: components['schemas']['DetectionsTimelineRefill'] | null;
     points: Array<components['schemas']['DetectionsTimelinePoint']>;
+    refills?: Array<components['schemas']['DetectionsTimelineRefill']> | null;
     span: string;
     sunrise_range?: string | null;
     sunset_range?: string | null;
@@ -1340,6 +1368,39 @@ export interface components {
     species: number;
     started_at?: string | null;
     visits: number;
+};
+    FeederRefill: {
+    camera_name: string | null;
+    created_at: string;
+    id: number;
+    note: string | null;
+    refilled_at: string;
+    source: "manual" | "api" | "mqtt";
+    source_event_id: string | null;
+};
+    FeederRefillCreate: {
+    camera_name?: string | null;
+    note?: string | null;
+    refilled_at?: string | null;
+    source?: "manual" | "api";
+    source_event_id?: string | null;
+};
+    FeederRefillDeleted: {
+    deleted: boolean;
+    id: number;
+};
+    FeederRefillPage: {
+    end: string;
+    items: Array<components['schemas']['FeederRefill']>;
+    latest?: components['schemas']['FeederRefill'] | null;
+    limit: number;
+    offset: number;
+    start: string;
+    total: number;
+};
+    FeederRefillRecorded: {
+    outcome: "recorded" | "same_event" | "within_cooldown";
+    refill: components['schemas']['FeederRefill'];
 };
     FocusedDiagnosticsResponse: {
     backfill?: components['schemas']['BackfillFocusedDiagnosticsResponse'] | null;
@@ -2674,6 +2735,7 @@ export interface components {
     recording_clip_before_seconds?: number;
     recording_clip_enabled?: boolean;
     recording_frame_delay_seconds?: number;
+    refill_topic?: string;
     retention_days?: number;
     scientific_name_primary?: boolean;
     species_info_source?: string | null;
@@ -2898,6 +2960,7 @@ export interface components {
     recording_clip_before_seconds?: number;
     recording_clip_enabled?: boolean;
     recording_frame_delay_seconds?: number;
+    refill_topic?: string;
     retention_days?: number;
     scientific_name_primary?: boolean;
     species_info_source?: string | null;
@@ -2960,6 +3023,7 @@ export interface components {
     status: "applied";
 };
     SnapshotCandidateListResponse: {
+    as_recorded_current?: boolean;
     as_recorded_dismissed?: boolean;
     birds?: Array<components['schemas']['BirdObservationResponse']>;
     candidates: Array<components['schemas']['SnapshotCandidateResponse']>;
@@ -2967,6 +3031,7 @@ export interface components {
     current_source?: string | null;
     event_id: string;
     model_crop_miss_reason?: string | null;
+    protected_photo_choice_ids?: Array<string>;
 };
     SnapshotCandidateResponse: {
     candidate_id: string;
@@ -2994,6 +3059,7 @@ export interface components {
     expected_content_identities?: Record<string, string> | null;
 };
     SnapshotDismissResponse: {
+    as_recorded_current?: boolean;
     as_recorded_dismissed?: boolean;
     birds?: Array<components['schemas']['BirdObservationResponse']>;
     candidates: Array<components['schemas']['SnapshotCandidateResponse']>;
@@ -3002,6 +3068,7 @@ export interface components {
     current_source?: string | null;
     event_id: string;
     model_crop_miss_reason?: string | null;
+    protected_photo_choice_ids?: Array<string>;
 };
     SnapshotDismissalTarget: {
     candidate_id: string;
@@ -5694,6 +5761,38 @@ export interface paths {
       query: never;
       requestBody: unknown;
       response: components['schemas']['RangeFilterStatus'];
+    };
+  };
+  "/api/refills": {
+    get: {
+      operationId: "list_refills_api_refills_get";
+      path: never;
+      query: {
+    end?: string | null;
+    limit?: number;
+    offset?: number;
+    start?: string | null;
+};
+      requestBody: unknown;
+      response: components['schemas']['FeederRefillPage'];
+    };
+    post: {
+      operationId: "create_refill_api_refills_post";
+      path: never;
+      query: never;
+      requestBody: components['schemas']['FeederRefillCreate'];
+      response: components['schemas']['FeederRefillRecorded'];
+    };
+  };
+  "/api/refills/{refill_id}": {
+    delete: {
+      operationId: "delete_refill_api_refills__refill_id__delete";
+      path: {
+    refill_id: number;
+};
+      query: never;
+      requestBody: unknown;
+      response: components['schemas']['FeederRefillDeleted'];
     };
   };
   "/api/settings": {

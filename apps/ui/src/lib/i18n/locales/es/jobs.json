@@ -103,6 +103,8 @@
   "errors_pipeline_critical": "{count, plural, one {# fallo crítico registrado.} other {# fallos críticos registrados.}}",
   "errors_pipeline_historical": "{count, plural, one {# fallo histórico registrado; la pipeline se ha recuperado.} other {# fallos históricos registrados; la pipeline se ha recuperado.}}",
   "errors_pipeline_dropped": "{count, plural, one {# evento se descartó por un fallo.} other {# eventos se descartaron por un fallo.}}",
+  "errors_pipeline_snapshot_misses": "{count, plural, one {Se descartó # evento de Frigate porque Frigate no tenía una instantánea para él. Suele ser normal con aves que pasan muy rápido.} other {Se descartaron # eventos de Frigate porque Frigate no tenía una instantánea para ellos. Suele ser normal con aves que pasan muy rápido.}}",
+  "errors_notices_title": "Registrado, no es un problema abierto",
   "errors_filtered_title": "Detecciones filtradas",
   "errors_filtered_none": "Todavía no se ha filtrado nada.",
   "errors_filtered_summary": "{count, plural, one {# detección no cumplió tus ajustes de detección.} other {# detecciones no cumplieron tus ajustes de detección.}} Es el filtro funcionando, no un fallo.",

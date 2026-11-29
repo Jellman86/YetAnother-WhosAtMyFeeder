@@ -12,6 +12,7 @@
     } from '../stores/job_diagnostics.svelte';
     import { formatDateTime } from '../utils/datetime';
     import {
+        degradingFaultDropCount,
         eventPipelineVerdict,
         faultDiagnostics,
         faultDropCount,
@@ -131,6 +132,7 @@
 
     let currentIssues = $derived(incidentWorkspaceStore.currentIssues);
     let recentIncidents = $derived(incidentWorkspaceStore.recentIncidents);
+    let notices = $derived(incidentWorkspaceStore.notices);
     let workspacePayload = $derived(incidentWorkspaceStore.workspacePayload);
     let healthSnapshots = $derived(jobDiagnosticsStore.healthSnapshots);
     let bundles = $derived(jobDiagnosticsStore.bundles);
@@ -643,7 +645,11 @@
         }
         if (criticalFailureActive) return $_('jobs.errors_pipeline_critical', { values: { count: criticalFailures }, default: '{count, plural, one {# critical failure recorded.} other {# critical failures recorded.}}' });
         if (criticalFailures > 0) return $_('jobs.errors_pipeline_historical', { values: { count: criticalFailures }, default: '{count, plural, one {# earlier failure recorded; processing has since recovered.} other {# earlier failures recorded; processing has since recovered.}}' });
-        if (faults > 0) return $_('jobs.errors_pipeline_dropped', { values: { count: faults }, default: '{count, plural, one {# Frigate event was dropped by a fault.} other {# Frigate events were dropped by a fault.}}' });
+        const degradingFaults = degradingFaultDropCount(pipeline);
+        // A rare snapshot miss is not counted as a fault here; Dropped still counts it and System status lists it.
+        if (degradingFaults > 0) return $_('jobs.errors_pipeline_dropped', { values: { count: degradingFaults }, default: '{count, plural, one {# Frigate event was dropped by a fault.} other {# Frigate events were dropped by a fault.}}' });
+        // What is left are snapshot misses rare enough to be ordinary, said as such rather than as a fault.
+        if (faults > 0) return $_('jobs.errors_pipeline_snapshot_misses', { values: { count: faults }, default: '{count, plural, one {# Frigate event was dropped because Frigate had no snapshot for it. This is often normal for birds that fly past briefly.} other {# Frigate events were dropped because Frigate had no snapshot for them. This is often normal for birds that fly past briefly.}}' });
         if (asNumber(pipeline.started_events) === 0) return $_('jobs.errors_pipeline_idle', { default: 'Nothing has arrived from Frigate since this instance started.' });
         return $_('jobs.errors_pipeline_ok', { default: 'What Frigate sends is being processed normally.' });
     }
@@ -1009,6 +1015,24 @@
     <HealthDismissedItems bind:this={dismissedLists[card]} {items} {restoring} onrestore={(item) => restoreItem(item, card)} />
 {/snippet}
 
+{#snippet incidentItem(incident: (typeof currentIssues)[number], titleId: string, kind: 'open' | 'notice')}
+    {@const text = diagnosticWords(incident.primaryReasonCode)}
+    <li class="py-3 first:pt-0 last:pb-0 wrap-break-word text-sm" data-health-open-incident={kind === 'open' ? '' : undefined} data-health-notice={kind === 'notice' ? '' : undefined}>
+        <p id={titleId} class="font-semibold text-strong">{text.title}</p>
+        {#if text.next}<p class="mt-0.5 text-ink">{text.next}</p>{/if}
+        <div class="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <p class="text-xs tabular-nums text-ink" data-health-incident-meta>{incidentMetaLine(incident)}</p>
+            {#if incident.live}
+                <!-- A live check shows this open now, so dismissing it could hide a real failure. -->
+                <p class="py-2 text-xs text-ink" data-health-live-incident>{$_('jobs.health_dismiss.live_note', { default: 'Clears by itself when the check passes.' })}</p>
+            {:else}
+                {@render dismissButton(`incident:${incident.id}`, titleId, incidentWorkspaceStore.dismissalEntries(incident), 'backend')}
+            {/if}
+        </div>
+        {@render technicalDetails(incidentDetails(incident))}
+    </li>
+{/snippet}
+
 {#snippet technicalDetails(lines: string[])}
     <details class="group mt-1">
         <summary class="flex min-h-11 cursor-pointer items-center gap-1.5 text-xs font-semibold text-ink focus-ring">
@@ -1059,27 +1083,23 @@
                                                 <p class="mt-0.5 text-ink">{text.next}</p>
                                             </li>
                                         {:else if item.incident}
-                                            {@const text = diagnosticWords(item.incident.primaryReasonCode)}
-                                            {@const titleId = `health-open-${index}`}
-                                            <li class="py-3 first:pt-0 last:pb-0 wrap-break-word text-sm" data-health-open-incident>
-                                                <p id={titleId} class="font-semibold text-strong">{text.title}</p>
-                                                {#if text.next}<p class="mt-0.5 text-ink">{text.next}</p>{/if}
-                                                <div class="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                                                    <p class="text-xs tabular-nums text-ink" data-health-incident-meta>{incidentMetaLine(item.incident)}</p>
-                                                    {#if item.incident.live}
-                                                        <!-- A live check shows this open now, so dismissing it could hide a real failure. -->
-                                                        <p class="py-2 text-xs text-ink" data-health-live-incident>{$_('jobs.health_dismiss.live_note', { default: 'Clears by itself when the check passes.' })}</p>
-                                                    {:else}
-                                                        {@render dismissButton(`incident:${item.incident.id}`, titleId, incidentWorkspaceStore.dismissalEntries(item.incident), 'backend')}
-                                                    {/if}
-                                                </div>
-                                                {@render technicalDetails(incidentDetails(item.incident))}
-                                            </li>
+                                            {@render incidentItem(item.incident, `health-open-${index}`, 'open')}
                                         {/if}
                                     {/each}
                                 </ul>
                             {:else}
                                 <p class="text-sm text-ink">{overallSummary()}</p>
+                            {/if}
+                            {#if notices.length > 0}
+                                <!-- Recorded but rare: listed with its count, camera and time, never counted as open. -->
+                                <div class="mt-3 border-t border-line-soft pt-3" data-health-notices>
+                                    <h4 class="eyebrow">{$_('jobs.errors_notices_title', { default: 'Noted, not an open issue' })}</h4>
+                                    <ul class="mt-1 divide-y divide-line-soft">
+                                        {#each notices as incident, index (incident.id)}
+                                            {@render incidentItem(incident, `health-notice-${index}`, 'notice')}
+                                        {/each}
+                                    </ul>
+                                </div>
                             {/if}
                             {#if readState === 'stale' && lastReadAt}
                                 <p class="mt-2 text-sm font-semibold text-strong" data-health-stale>

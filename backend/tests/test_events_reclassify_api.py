@@ -474,6 +474,7 @@ async def test_reclassify_snapshot_forwards_the_producing_models_checksum(client
         assert response.status_code == 200, response.text
         applied = mock_detection_service.return_value.apply_video_result.await_args.kwargs
         assert applied["video_model_sha256"] == "c" * 64
+        assert applied["persist_video_result"] is False
     finally:
         await _delete_detection(event_id)
         app.dependency_overrides.pop(require_owner, None)

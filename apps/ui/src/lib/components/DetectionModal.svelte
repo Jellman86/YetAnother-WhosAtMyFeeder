@@ -54,6 +54,8 @@
     import RecordInaturalist from './record/RecordInaturalist.svelte';
     import RecordSpeciesReference from './record/RecordSpeciesReference.svelte';
     import RecordVideoStatusNotice from './record/RecordVideoStatusNotice.svelte';
+    import RecordReadings from './record/RecordReadings.svelte';
+    import { readingDisagreement, readingNamingInput } from './record/reading-agreement';
     import { currentMoment, groupCandidatesIntoMoments, outlineLabelClass, outlineLabelPlace, preferredCandidate, type FrameMoment } from '../utils/frame-moments';
     import { WholeScenePeek } from '../utils/whole-scene-peek.svelte';
     import { photoFitFor, type PhotoFit } from '../utils/photo-fit';
@@ -204,6 +206,14 @@
     // True when video classification completed with a real species but did not
     // match any current primary identity field, so owner confirmation is needed.
     let videoPromotionGated = $derived(isVideoPromotionGated(detection));
+    // The server's comparison of the snapshot and video readings; when they disagree it takes the
+    // place of the video result card and of the held-back notice, which would say the same twice.
+    const readings = $derived(authStore.hasOwnerAccess ? readingDisagreement(detection) : null);
+    const videoReadingName = $derived(
+        detection.video_classification_label === detection.scientific_name
+            ? $birdNames(detection, settingsStore.displayCommonNames, settingsStore.scientificNamePrimary).primary
+            : (detection.video_classification_label ?? '')
+    );
     const isManualObservation = $derived(detection.observation_source === 'manual_upload');
     // An uploaded video is kept with the observation and serves photo choices and
     // Score again like any visit's clip; an uploaded photo has neither.
@@ -331,6 +341,8 @@
                 asRecordedDismissed = Boolean(candidateList.as_recorded_dismissed);
                 snapshotStatus = status;
                 currentSnapshotCandidateId = candidateList.current_candidate_id ?? null;
+                asRecordedCurrent = candidateList.as_recorded_current === true;
+                protectedPhotoChoiceIds = new Set(candidateList.protected_photo_choice_ids ?? []);
                 currentSnapshotSource = candidateList.current_source ?? status.source ?? null;
             }
             if (parentIdentity === countedParentIdentity) {
@@ -347,6 +359,8 @@
                 asRecordedDismissed = false;
                 snapshotCandidatesError = true;
                 currentSnapshotCandidateId = null;
+                asRecordedCurrent = false;
+                protectedPhotoChoiceIds = new Set();
                 currentSnapshotSource = null;
             }
             if (parentIdentity === countedParentIdentity) {
@@ -425,6 +439,8 @@
             countedBirds = [];
             snapshotCandidatesLoading = false;
             currentSnapshotCandidateId = null;
+            asRecordedCurrent = false;
+            protectedPhotoChoiceIds = new Set();
             currentSnapshotSource = null;
             return;
         }
@@ -432,8 +448,15 @@
         if (snapshotControlsSubject !== eventId) {
             snapshotControlsSubject = eventId;
             undoablePhotoRemoval = null;
+            // The previous record's availability, photo in use and protection say nothing about this
+            // one; until its own listing answers it offers no choice, so none can be removed (#1131).
+            snapshotStatus = null;
             snapshotCandidates = [];
             asRecordedDismissed = false;
+            currentSnapshotCandidateId = null;
+            asRecordedCurrent = false;
+            protectedPhotoChoiceIds = new Set();
+            currentSnapshotSource = null;
             countedBirds = [];
             // Keep keyed rows and focus while rereading this same capture.
             untrack(() => { countedBirdsGeneration += 1; });
@@ -652,6 +675,9 @@
     const snapshotGeneratePending = $derived(photoGenerateEvents.has(detection.frigate_event));
     let currentSnapshotCandidateId = $state<string | null>(null);
     let currentSnapshotSource = $state<string | null>(null);
+    // The server's answer to which photo is in use and which choices it refuses to remove (#1131).
+    let asRecordedCurrent = $state(false);
+    let protectedPhotoChoiceIds = $state<ReadonlySet<string>>(new Set());
     /** The strip moment being saved as the photograph, while the request is in flight. */
     let applyingMoment = $state<{ eventId: string; key: string } | null>(null);
     const applyingMomentKey = $derived(applyingMoment?.eventId === detection.frigate_event ? applyingMoment.key : null);
@@ -883,11 +909,11 @@
                 snapshotCandidates.filter((item) =>
                     item.thumbnail_url || item.image_url || item.candidate_id === currentSnapshotCandidateId
                 ),
-                { asRecordedAvailable: originalFrigateSnapshotAvailable }
+                { asRecordedAvailable: originalFrigateSnapshotAvailable, currentCandidateId: currentSnapshotCandidateId }
             )
             : []
     );
-    const activeMoment = $derived(currentMoment(frameMoments, currentSnapshotCandidateId, currentSnapshotSource));
+    const activeMoment = $derived(currentMoment(frameMoments, currentSnapshotCandidateId, asRecordedCurrent));
 
     // The photograph is always the crop. The whole scene is a look, not a mode (#256): the shared
     // controller peeks on hover or focus with the crop outlined and pins on click, so the one
@@ -1484,7 +1510,9 @@
                 snapshotCandidates = response.candidates;
                 asRecordedDismissed = Boolean(response.as_recorded_dismissed);
                 currentSnapshotCandidateId = response.current_candidate_id ?? null;
-                currentSnapshotSource = response.current_source ?? currentSnapshotSource;
+                asRecordedCurrent = response.as_recorded_current === true;
+                protectedPhotoChoiceIds = new Set(response.protected_photo_choice_ids ?? []);
+                currentSnapshotSource = response.current_source ?? null;
                 snapshotCandidatesError = false;
                 undoablePhotoRemoval = dismissed ? eventId : null;
             }
@@ -1534,6 +1562,8 @@
             snapshotRefreshToken = Date.now();
             currentSnapshotSource = result.source ?? null;
             currentSnapshotCandidateId = result.applied_candidate_id ?? null;
+            // Until the listing answers, the photo just applied is the one in use.
+            asRecordedCurrent = mode === 'revert_original';
             resetMediaView();
             toastStore.success($_('detection.snapshot_apply_success', { default: 'Snapshot updated' }));
             await refreshSnapshotControls(eventId);
@@ -1664,6 +1694,7 @@
                 canRegenerate={Boolean(snapshotStatus?.high_quality_bird_crop_enabled)}
                 regeneratePending={snapshotGeneratePending}
                 eventId={detection.frigate_event}
+                protectedChoiceIds={protectedPhotoChoiceIds}
                 onremove={hasOwnerDetectionActions ? removePhotoChoice : undefined}
                 onuse={(moment) => { void handleUseMoment(moment); }}
                 onregenerate={() => { void handleGenerateSnapshotCandidates(); }}
@@ -1853,7 +1884,7 @@
                     <ul id="detection-more-actions" class="card-base shrink-0 divide-y divide-line-soft overflow-hidden" data-detection-more-actions-panel>
                         {#if hasFrameSource}
                             <li>
-                                <button type="button" onclick={handleReclassifyClick} class="btn btn-ghost min-h-11 w-full justify-start rounded-none px-3 text-sm" title={$_('actions.reclassify')} data-detection-score-again>
+                                <button type="button" onclick={handleReclassifyClick} class="btn btn-ghost min-h-11 w-full justify-start rounded-none px-3 text-sm" data-detection-score-again>
                                     <span class="min-w-0 text-left wrap-anywhere">{$_('detection.score_again', { default: 'Score again' })}</span>
                                 </button>
                             </li>
@@ -1996,7 +2027,7 @@
                  score didn't clear the auto-promotion floor, so the primary display
                  wasn't updated. Manual reclassify is the documented path here, so we
                  wire the existing handler in directly. -->
-            {#if videoPromotionGated && hasOwnerDetectionActions && onReclassify}
+            {#if videoPromotionGated && hasOwnerDetectionActions && onReclassify && !readings}
                 <div class="p-3 rounded-xl bg-status-attention-soft border border-status-attention-line text-status-attention flex items-start gap-3" role="status">
                     <svg class="w-4 h-4 shrink-0 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <circle cx="12" cy="12" r="10"/>
@@ -2006,11 +2037,11 @@
                     <div class="flex-1 min-w-0 flex flex-col gap-2">
                         <div class="flex flex-col gap-0.5">
                             <span class="text-3xs font-semibold">
-                                {$_('detection.video_analysis.gated_title', { default: 'Video found a match: confirm to apply' })}
+                                {$_('detection.video_analysis.gated_title', { default: 'Video analysis has a result' })}
                             </span>
                             <span class="text-2xs font-semibold leading-snug">
                                 {$_('detection.video_analysis.gated_desc', {
-                                    default: 'The video result was not applied because its score is below your minimum confidence floor. Choose Reclassify to apply it anyway, or lower the floor in Settings → Identifying birds.',
+                                    default: 'The video result was not applied because its score is below your minimum confidence floor. Choose Score again to score this capture again and use the new result if there is one, or lower the floor in Settings → Identifying birds.',
                                 })}
                             </span>
                         </div>
@@ -2027,15 +2058,24 @@
                                     <path d="M21 12a9 9 0 0 1-15 6.7L3 16"/>
                                     <path d="M3 21v-5h5"/>
                                 </svg>
-                                {$_('detection.video_analysis.gated_action', { default: 'Reclassify' })}
+                                {$_('detection.score_again', { default: 'Score again' })}
                             </button>
                         </div>
                     </div>
                 </div>
             {/if}
 
-            <!-- Video Classification Results -->
-            {#if detection.video_classification_status === 'completed' || (detection.video_classification_label && detection.video_classification_label !== detection.display_name)}
+            {#if readings}
+                <RecordReadings
+                    disagreement={readings}
+                    snapshotName={$birdNames(readingNamingInput(readings.snapshot), settingsStore.displayCommonNames, settingsStore.scientificNamePrimary).primary}
+                    videoName={$birdNames(readingNamingInput(readings.video), settingsStore.displayCommonNames, settingsStore.scientificNamePrimary).primary}
+                    videoInput={classificationInputLabel}
+                    onscoreagain={readings.needsPerson && videoPromotionGated && onReclassify ? handleReclassifyClick : undefined}
+                    scoreAgainDisabled={!!reclassifyProgress || awaitingReclassifyOverlay}
+                />
+            {:else if detection.video_classification_status === 'completed' || (detection.video_classification_label && detection.video_classification_label !== detection.display_name)}
+                <!-- Video Classification Results -->
                 <div class="p-4 rounded-2xl bg-surface-raised border border-line animate-in fade-in slide-in-from-top-2">
                     <div class="flex items-center justify-between mb-2">
                         <p class="text-3xs font-semibold text-muted">
@@ -2048,11 +2088,7 @@
                             </span>
                         {/if}
                     </div>
-                    <p class="text-sm font-semibold text-strong">
-                        {detection.video_classification_label === detection.scientific_name
-                            ? $birdNames(detection, settingsStore.displayCommonNames, settingsStore.scientificNamePrimary).primary
-                            : detection.video_classification_label}
-                    </p>
+                    <p class="text-sm font-semibold text-strong">{videoReadingName}</p>
                     {#if detection.video_result_blocked}
                         <p class="text-3xs font-semibold text-ink mt-0.5">
                             {$_('detection.video_analysis.blocked_label', { default: 'Matched a blocked species: not applied' })}

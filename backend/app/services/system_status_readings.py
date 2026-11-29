@@ -135,6 +135,7 @@ class SystemStatusReadings:
         dispatcher = notification_dispatcher.get_status()
         validation = provider_revalidation.status()
         mqtt_health = mqtt_service.get_status()
+        event_pipeline = self._event_pipeline_status()
         return SystemStatusInputs(
             startup_instance_id=self._startup_instance_id(),
             connections=connections,
@@ -146,6 +147,7 @@ class SystemStatusReadings:
                 "ml": classifier_health,
                 "mqtt": mqtt_health,
                 "media_storage": incident_health_media_storage(),
+                "event_pipeline": event_pipeline or {},
             },
             classifier_status=classifier_status,
             provider_validation_state=str(validation.get("state") or "idle"),
@@ -153,7 +155,7 @@ class SystemStatusReadings:
             notification_channels_enabled=enabled_notification_channels(),
             notification_dropped_jobs=int(dispatcher.get("dropped_jobs") or 0),
             birdnet_enabled=bool(settings.frigate.birdnet_enabled),
-            event_pipeline=self._event_pipeline_status(),
+            event_pipeline=event_pipeline,
             db_pool_degraded=self._db_pool_degraded(),
             startup_warning_count=self._startup_warning_count(),
             cameras=await self._camera_health(),

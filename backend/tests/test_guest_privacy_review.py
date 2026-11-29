@@ -18,8 +18,10 @@ from starlette.requests import Request
 from app.auth import AuthContext, AuthLevel, StreamAuth, create_access_token
 from app.config import settings
 from app.main import app, sse_endpoint
-from app.routers import ai, audio, events, species, stats
+from app.routers import ai, audio, events, species, stats, visits
 from app.services.broadcaster import broadcaster
+from app.services import detection_presenter
+from app.services.species_names import SpeciesIdentityNames
 
 
 NO_NEARBY_CHECK = NearbyLookup(report=None, current=False, configured=False)
@@ -75,7 +77,7 @@ def private_history(monkeypatch, tmp_path):
             await db.execute("PRAGMA foreign_keys=ON")
             yield db
 
-    for router in (ai, audio, events, species, stats):
+    for router in (ai, audio, events, species, stats, visits):
         monkeypatch.setattr(router, "get_db", history_db)
     monkeypatch.setattr(settings.auth, "enabled", True)
     monkeypatch.setattr(settings.auth, "initial_setup_complete", True)
@@ -119,8 +121,8 @@ async def test_guest_ai_switch_covers_cached_answers(private_history, monkeypatc
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("route", ["history?days=3650", "summary?days=3650", "species?span=all", "sources"])
-async def test_guest_audio_windows_filter_before_counts_and_source_discovery(private_history, route):
+@pytest.mark.parametrize("route", ["history?days=3650", "summary?days=3650", "species?span=all"])
+async def test_guest_audio_windows_filter_before_counts(private_history, route):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture") as client:
         response = await client.get(f"/api/audio/{route}")
         owner = await client.get(
@@ -268,7 +270,7 @@ async def test_guest_recent_uses_persisted_visibility_not_stale_memory(private_h
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("route", ["history", "context/event/visible", "sources", "recent"])
+@pytest.mark.parametrize("route", ["history", "context/event/visible", "recent"])
 async def test_guest_source_privacy_hides_both_source_fields(private_history, monkeypatch, route):
     monkeypatch.setattr(settings.public_access, "show_camera_names", False)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture") as client:
@@ -304,6 +306,50 @@ async def test_guest_sse_never_carries_raw_object_or_owner_payload(private_histo
 
 
 @pytest.mark.asyncio
+async def test_guest_sse_tells_a_narrowing_apart_from_a_change_without_any_fields(private_history):
+    request = Request({"type": "http", "method": "GET", "path": "/api/sse", "headers": [], "query_string": b""})
+    response = await sse_endpoint(request, StreamAuth(AuthContext(AuthLevel.GUEST), None))
+    deliveries = [
+        (
+            {"type": "detection_updated", "data": {"frigate_event": "hidden", "is_hidden": True, "secret": "x"}},
+            "public_history_narrowed",
+        ),
+        ({"type": "detection_deleted", "data": {"frigate_event": "gone", "secret": "x"}}, "public_history_narrowed"),
+        ({"type": "detection", "data": {"frigate_event": "new", "secret": "x"}}, "public_history_changed"),
+        (
+            {"type": "detection_updated", "data": {"frigate_event": "back", "is_hidden": False, "secret": "x"}},
+            "public_history_changed",
+        ),
+        ({"type": "detection_updated", "data": "malformed"}, "public_history_changed"),
+    ]
+    try:
+        await response.body_iterator.__anext__()
+        await broadcaster.broadcast({"type": ["detection_deleted"], "data": {"secret": "private"}})
+        for message, expected_type in deliveries:
+            await broadcaster.broadcast(message)
+            frame = await asyncio.wait_for(response.body_iterator.__anext__(), 1)
+            assert json.loads(frame.removeprefix("data: ")) == {"type": expected_type}
+    finally:
+        await response.body_iterator.aclose()
+
+
+@pytest.mark.asyncio
+async def test_owner_sse_still_receives_the_raw_hide_and_never_the_guest_narrowing(private_history):
+    request = Request({"type": "http", "method": "GET", "path": "/api/sse", "headers": [], "query_string": b""})
+    response = await sse_endpoint(request, StreamAuth(AuthContext(AuthLevel.OWNER), None))
+    hide = {"type": "detection_updated", "data": {"frigate_event": "hidden", "is_hidden": True}}
+    try:
+        await response.body_iterator.__anext__()
+        await broadcaster.broadcast(hide)
+        frame = await asyncio.wait_for(response.body_iterator.__anext__(), 1)
+        while json.loads(frame.removeprefix("data: ")).get("type") == "status":
+            frame = await asyncio.wait_for(response.body_iterator.__anext__(), 1)
+        assert json.loads(frame.removeprefix("data: ")) == hide
+    finally:
+        await response.body_iterator.aclose()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "path,method",
     [
@@ -313,15 +359,8 @@ async def test_guest_sse_never_carries_raw_object_or_owner_payload(private_histo
         ("/api/audio/recent", "GET"),
         ("/api/audio/summary", "GET"),
         ("/api/audio/activity-heatmap", "GET"),
-        (
-            "/api/audio/heard-groups?start_date="
-            + datetime.now(timezone.utc).strftime("%Y-%m-%dT00:00:00Z")
-            + "&end_date="
-            + (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%dT00:00:00Z"),
-            "GET",
-        ),
+        ("/api/audio/heard-groups?start_date={today}&end_date={tomorrow}", "GET"),
         ("/api/audio/species", "GET"),
-        ("/api/audio/sources", "GET"),
         ("/api/audio/context/event/visible", "GET"),
         ("/api/events/visible/analyze", "POST"),
         ("/api/events/visible/conversation", "GET"),
@@ -335,8 +374,31 @@ async def test_visibility_database_failure_is_closed_and_retryable(private_histo
 
     monkeypatch.setattr(audio, "get_db", unavailable)
     monkeypatch.setattr(ai, "get_db", unavailable)
+    # Today's window is read as the test runs, so a run collected before midnight still asks for the current day.
+    now = datetime.now(timezone.utc)
+    path = path.format(
+        today=now.strftime("%Y-%m-%dT00:00:00Z"),
+        tomorrow=(now + timedelta(days=1)).strftime("%Y-%m-%dT00:00:00Z"),
+    )
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture") as client:
         response = await client.request(method, path)
+    assert response.status_code == 503, response.text
+    assert response.headers["retry-after"] == "5"
+    assert "private-path" not in response.text
+
+
+@pytest.mark.asyncio
+async def test_owner_source_list_database_failure_is_retryable_and_private(private_history, monkeypatch):
+    @asynccontextmanager
+    async def unavailable():
+        raise sqlite3.OperationalError("private-path.db locked")
+        yield
+
+    monkeypatch.setattr(audio, "get_db", unavailable)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture") as client:
+        response = await client.get(
+            "/api/audio/sources", headers={"Authorization": f"Bearer {create_access_token('owner')}"}
+        )
     assert response.status_code == 503, response.text
     assert response.headers["retry-after"] == "5"
     assert "private-path" not in response.text
@@ -542,3 +604,119 @@ async def test_classifier_input_coordinates_are_owner_only(private_history, fiel
     assert not any(row.get("classification_input") or row.get("initial_classification_input") for row in guest.json())
     visible = next(row for row in owner.json() if row["frigate_event"] == "visible")
     assert visible["classification_input"]["box"] == [10, 20, 30, 40]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fields", [None, "detail", "reading_agreement,snapshot_reading,video_reading"])
+async def test_reading_disagreement_is_owner_work(private_history, monkeypatch, fields):
+    _, history_db = private_history
+    magpie = SpeciesIdentityNames(display="Elster", scientific="Pica pica", species_id=7)
+    monkeypatch.setattr(
+        detection_presenter, "resolve_reading_names", lambda readings, language: {("Pica pica", None): magpie}
+    )
+    async with history_db() as db:
+        await db.execute(
+            """UPDATE detections SET reading_agreement='disagree', video_classification_status='completed',
+               video_classification_label='Pica pica', video_classification_score=.68
+               WHERE frigate_event='visible'"""
+        )
+        await db.commit()
+    params = {"fields": fields} if fields is not None else {"event_id": "visible"}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture") as client:
+        guest = await client.get("/api/events", params=params)
+        owner = await client.get(
+            "/api/events",
+            params=params,
+            headers={"Authorization": f"Bearer {create_access_token('owner')}"},
+        )
+    assert guest.status_code == owner.status_code == 200
+    assert all({"reading_agreement", "snapshot_reading", "video_reading"}.isdisjoint(row) for row in guest.json())
+    visible = next(row for row in owner.json() if row["frigate_event"] == "visible")
+    assert visible["reading_agreement"] == "disagree"
+    # The catalogue cannot name "Robin" here, so the snapshot keeps its stored label.
+    assert visible["snapshot_reading"] == {
+        "label": "Robin",
+        "scientific_name": None,
+        "common_name": None,
+        "score": pytest.approx(0.9),
+    }
+    assert visible["video_reading"] == {
+        "label": "Pica pica",
+        "scientific_name": "Pica pica",
+        "common_name": "Elster",
+        "score": pytest.approx(0.68),
+    }
+
+
+@pytest.mark.asyncio
+async def test_both_readings_take_the_readers_catalogue_names(private_history, monkeypatch):
+    _, history_db = private_history
+    magpie = SpeciesIdentityNames(display="Elster", scientific="Pica pica", species_id=7)
+    crow = SpeciesIdentityNames(display="Aaskrähe", scientific="Corvus corone", species_id=8)
+    asked = []
+
+    def resolve(readings, language):
+        asked.append((readings, language))
+        return {("Pica pica (Eurasian Magpie)", None): magpie, ("Corvus corone", None): crow}
+
+    monkeypatch.setattr(detection_presenter, "resolve_reading_names", resolve)
+    async with history_db() as db:
+        await db.execute(
+            """UPDATE detections SET reading_agreement='disagree', video_classification_status='completed',
+               video_classification_label='Pica pica (Eurasian Magpie)', video_classification_score=.68
+               WHERE frigate_event='visible'"""
+        )
+        await db.execute(
+            """UPDATE detection_initial_classifications SET category_name='Corvus corone',
+               scientific_name='Corvus corone', common_name='Carrion Crow', score=.98
+               WHERE detection_id = (SELECT id FROM detections WHERE frigate_event='visible')"""
+        )
+        await db.commit()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture") as client:
+        owner = await client.get(
+            "/api/events",
+            params={"fields": "detail"},
+            headers={"Authorization": f"Bearer {create_access_token('owner')}", "Accept-Language": "de"},
+        )
+    assert owner.status_code == 200, owner.text
+    visible = next(row for row in owner.json() if row["frigate_event"] == "visible")
+    assert visible["snapshot_reading"]["common_name"] == "Aaskrähe"
+    assert visible["video_reading"] == {
+        "label": "Pica pica (Eurasian Magpie)",
+        "scientific_name": "Pica pica",
+        "common_name": "Elster",
+        "score": pytest.approx(0.68),
+    }
+    # One lookup for the page, holding only the disagreeing readings' names.
+    assert asked == [({("Corvus corone", None), ("Pica pica (Eurasian Magpie)", None)}, "de")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path", ["/api/events", "/api/events?fields=list", "/api/visits", "/api/visits/visible/captures"]
+)
+async def test_event_and_visit_lists_skip_reading_evidence_and_its_name_lookup(private_history, monkeypatch, path):
+    _, history_db = private_history
+    monkeypatch.setattr(events, "batch_check_clips", AsyncMock(return_value={}))
+    async with history_db() as db:
+        await db.execute("UPDATE detections SET camera_name='other-camera' WHERE frigate_event='old'")
+        await db.execute(
+            """UPDATE detections SET reading_agreement='disagree', video_classification_status='completed',
+               video_classification_label='Pica pica', video_classification_score=.68
+               WHERE frigate_event='visible'"""
+        )
+        await db.commit()
+    resolve_readings = AsyncMock(return_value={})
+    monkeypatch.setattr(detection_presenter, "_disagreeing_readings", resolve_readings)
+    owner_headers = {"Authorization": f"Bearer {create_access_token('owner')}"}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture") as client:
+        owner = await client.get(path, headers=owner_headers)
+        guest = await client.get(path)
+
+    for response in (owner, guest):
+        assert response.status_code == 200, response.text
+        assert '"frigate_event":"visible"' in response.text
+        assert all(
+            f'"{key}"' not in response.text for key in ("reading_agreement", "snapshot_reading", "video_reading")
+        )
+    resolve_readings.assert_not_awaited()

@@ -166,6 +166,10 @@ curl -N "http://localhost:9852/api/sse?ticket=$TICKET"
   written, the event pipeline is not `ok`, the notification dispatcher has dropped jobs, or MQTT
   handling is backed up or recovering from a stall. A `degraded` report still answers HTTP `200`,
   so read `status` from the body rather than the HTTP code.
+  `event_pipeline.snapshot_misses_common` is present when the pipeline is running. It is `true`
+  once at least 20 events have started and missing or timed-out snapshots account for at least 5
+  drops and 15% of started events since process startup. Health uses this flag to decide when an
+  unavailable snapshot becomes an open issue. Timeouts count as faults from the first occurrence.
 - `GET /ready`: startup readiness (returns `503` until ready, and while a startup warning stands).
   The `503` body is the same report, so `startup_started_at` is still readable from it. This exact
   public path is proxied through both monolithic and split frontend deployments and is not cacheable.
@@ -935,6 +939,22 @@ rewrites either. Old records remain null. `fields=list` includes current input a
 guest projections exclude input evidence. Whole-view names follow the same confidence threshold as
 other identifications for `needs_review`, and are excluded from personalization feedback and reranking.
 
+Owner event details also expose nullable `reading_agreement`: whether the capture's video reading
+named the same bird as its snapshot reading, compared by catalogue species when the video reading
+finishes (#804). It is `agree`, `disagree` or `cannot_compare`; the last covers a reading that names
+no catalogued bird, a different video name below the naming floor (the lower of `min_confidence` and
+the naming threshold), a species one of the two models cannot name, a first name borrowed from
+Frigate's sub-label, and a model the catalogue does not hold. `null` means the stored result has
+no comparison. This includes results recorded before this field existed and jobs that finished using
+only the fallback snapshot. Scoring a snapshot directly does not replace a stored video result. With
+`disagree`, `snapshot_reading` and `video_reading` give each reading as `label` (as the model gave
+it), `scientific_name`, `common_name` and `score`. The names come from the species catalogue in the
+reader's language, as a visit's own name does; a reading the catalogue cannot name keeps the names
+stored with it (the snapshot) or none (the video), and is shown by its label. Both are `null`
+otherwise. The comparison is evidence for the record. Naming still uses its usual rules. To read
+these fields, request an exact `event_id`, use `fields=detail`, or select the fields explicitly.
+Guest responses and list projections omit all three.
+
 ### Media Proxy and Share Links
 
 - `GET /api/frigate/{event_id}/snapshot.jpg` — YA-WAMF's stored photo of the detection first, so a
@@ -942,6 +962,18 @@ other identifications for `needs_review`, and are excluded from personalization 
   the photo YA-WAMF classified; Frigate is asked only when YA-WAMF holds none.
 - `GET /api/frigate/{event_id}/snapshot/status` (owner; reports the effective best-available policy)
 - `GET /api/frigate/{event_id}/snapshot/candidates` (owner)
+  - `current_candidate_id` identifies the saved candidate. `as_recorded_current` is true when
+    the original photo is in use. When the current choice is uncertain, the ID is null and
+    `as_recorded_current` is false. `current_source` describes provenance and can be shared by
+    multiple choices.
+  - `protected_photo_choice_ids` contains every choice that the server will refuse to remove as
+    the photo in use. It includes `as-recorded` when the original is current or cannot be ruled
+    out. An ambiguous choice has no definite current ID, and every possible match stays protected.
+  - The listing checks the named owner choice against the saved image. Older records use a
+    selected row verified against the image, then matching image content, then a single plausible
+    candidate with the saved source. When only an archived photo is available, it can still
+    protect matching choices. A definite current choice remains visible when an older dismissal
+    exists. The listing leaves that dismissal and the saved image intact.
   - `image_url` and `thumbnail_url` are nullable independently when the corresponding cached
     file is missing or empty. Candidate choices and counted bird records remain available.
     Retained media URLs use stable file revisions: reading an unchanged image does not
@@ -1020,10 +1052,10 @@ other identifications for `needs_review`, and are excluded from personalization 
   unchanged removed image excluded while a genuinely changed image can become a new choice.
   - Optional `companion_candidate_ids` (up to 16) names the other framings behind the same
     displayed choice, for example a frame's detector crop, camera crop and whole scene. They are
-    removed or restored with `candidate_id` in one transaction: when `dismissed` is `true` and any
-    of them is the saved photograph (marked `selected`, or the candidate the current photograph's
-    source names), the request returns 409 and nothing changes. Every named candidate must be a
-    photo choice of the same frame (`clip_variant` and `frame_index`) of this capture. Empty
+    removed or restored with `candidate_id` in one transaction. When `dismissed` is `true` and any
+    named choice is currently in `protected_photo_choice_ids`, including `as-recorded`, the
+    request returns 409 without changing the choices. Every named candidate must be a photo choice
+    of the same frame (`clip_variant` and `frame_index`) of this capture. Empty
     strings in `companion_candidate_ids` and lists of more than 16 companions return 422; a
     whitespace-only or repeated ID, a candidate of another frame, an evidence-only
     `model_observation` candidate, and companions for `"as-recorded"` or an earlier photograph
@@ -1333,6 +1365,11 @@ stores it (parentheses included when the source writes them), or null when unrec
   began before daily totals were kept, so they may be low) and `complete_from` (the first day
   whose total is whole, when `partial`). Guests get no sealed day that began before their shared
   window.
+  For the owner it also carries `refills`, up to the 500 newest feeder refills inside its window,
+  listed oldest first with `id`, `refilled_at`, `camera_name` and `note`. `latest_refill` gives
+  the newest refill up to `window_end`, including when there is no capture history. Both fields
+  are `null` for a guest, since refill times show when someone was in the garden (see
+  [Feeder refills](#feeder-refills)). The response uses `Cache-Control: no-store`.
 - `GET /api/stats/detections/activity-heatmap` (optional `species` limits the grid to one species)
 - `GET /api/stats/uptime` (owner) Availability over a recent window, derived from heartbeat rows
   written every 5 minutes. Buckets with no heartbeat report `down`; buckets from before the first
@@ -1498,6 +1535,38 @@ rules. The switch itself is `range_filter_enabled` and the finest region is
 
 A detection set aside is dropped with reason `filter_out_of_range`, and `POST
 /api/events/{event_id}/reclassify` can answer `no_result` with reason `out_of_range`.
+
+### Feeder refills
+
+Refill times show when someone was in the garden. When authentication is enabled, every request
+requires an owner bearer token. Guests receive `403`, and unauthenticated requests to a private
+instance receive `401`. A refill is a marker beside the detection history (#946).
+Each refill has `id`, `refilled_at` (UTC), `camera_name` (a configured camera, or null),
+`source` (`manual` when recorded in YA-WAMF, `api` when sent by an automation, `mqtt` when it
+arrived on the opt-in refill topic; see [Feeder refills over MQTT](integrations/feeder-refills-mqtt.md)), `note` (one line of plain text; show it as text, never as markup),
+`source_event_id` and `created_at`.
+
+- `GET /api/refills?start=&end=&limit=&offset=` — refills in a window, newest first, with `total`
+  and the window used. `start` and `end` are exact times with an offset (`2026-11-28T09:15:00Z`);
+  `end` defaults to now and `start` to 30 days before `end`, with a floor of 1 January, year 1
+  (UTC). A window longer than 400 days, or one that ends before it starts, returns `422`.
+  `limit` is 1–500 (default 100), and `offset` is 0–100,000 (default 0).
+  `latest` is the newest refill at or before `end`, inside the window or not, or `null`.
+  The response uses `Cache-Control: no-store`.
+- `POST /api/refills` — record a refill. Every field is optional:
+  `{"refilled_at": "2026-11-28T09:15:00+01:00", "camera_name": "birdcam", "source": "api",
+  "note": "Sunflower hearts", "source_event_id": "ha-feeder-door-1732785300"}`. Without
+  `refilled_at` the refill is recorded now. Returns `201` with `outcome: "recorded"`. A repeat
+  returns `200` with the existing refill. The outcome is `same_event` when the same event ID was
+  sent before, or `within_cooldown` when the same camera (or no camera) already has a refill
+  within 15 minutes of this one. Event IDs from cooldown repeats are remembered until the
+  associated refill is deleted. Future times, unknown cameras, notes over 280 characters, and
+  event IDs that are empty, over 128 characters, have surrounding whitespace, or contain
+  non-printable characters return `422`. A blank camera name means no camera. Line breaks and
+  tabs in a note become spaces. `source` accepts `manual` or `api` (the default).
+- `DELETE /api/refills/{refill_id}` — delete a refill permanently; it cannot be restored. Returns
+  `{"id": 3, "deleted": true}`, `404` when no refill has that ID, or `422` when the ID is outside
+  the positive SQLite integer range.
 
 ### Settings and Maintenance
 
@@ -1902,7 +1971,19 @@ snapshot, not a destructive queue-control API.
     without breaking consumers of the response body. Event-scoped rows expose `scientific_name` and
     `matches_visual`; the latter is true when the row independently confirms the persisted visual
     species, including audio that arrived after initial event processing.
-  - `GET /api/audio/sources`
+  - `GET /api/audio/sources` (owner only; guests receive `403`): the BirdNET-Go sources a camera
+    can be linked to, one entry per stream on each install, newest first (`limit`, `1`–`100`,
+    default `20`). Each entry has `mapping_value` (the stream's `source_id`, or for a source that
+    sends no id the name exactly as its calls carry it), its current `source_name`, `source_node`
+    (the install), `installs_sharing_id` (every install sending the same id, decided before `limit`;
+    empty unless more than one), `last_seen` (the newest visible call carrying `mapping_value`) and `names`: every
+    name it carried, in the spelling its calls carried, current first, each with `last_seen` (null
+    when only hidden calls carry it), `current`, and `offer_link_by_id`, true for an earlier name
+    only this stream has carried, in one spelling, no source carries now, and last heard (hidden
+    calls included) before the current name (the spelling is read from each stored name's oldest
+    and newest call, so a variant used only in between is not seen),
+    decided from every kept call before `limit` applies. Read by index seeks on
+    the stored history's source columns, so a stream heard long ago is listed beside a busy one.
   - `GET /api/audio/spectrogram/{birdnet_id}` — proxies the BirdNET-Go spectrogram PNG so no
     BirdNET-Go host or token reaches the browser. `width` is `64`–`1600` (default `400`).
   - `GET /api/audio/clip/{birdnet_id}` — proxies the matched audio clip, forwarding the client's
@@ -2147,9 +2228,15 @@ length oracle.
    BirdNET-Go call is stored (not for a redelivered call or a diagnostic); it carries no
    detection, so reread `GET /api/audio/recent` or `GET /api/audio/summary`. `status` carries the
    whole owner status snapshot (see `GET /api/status`), so a page follows jobs, connections,
-   cameras, the model and host load without polling. Guest streams carry only `public_history_changed` and
-   `public_access_changed` invalidations, in addition to connection/heartbeat frames;
-   fetch allowed data through the public HTTP API and refresh sharing preferences.
+   cameras, the model and host load without polling. Guest streams carry only the
+   `public_history_changed`, `public_history_narrowed` and `public_access_changed` invalidations,
+   in addition to connection/heartbeat frames; none carries an ID or any other field. Fetch
+   allowed data through the public HTTP API and refresh sharing preferences.
+   `public_history_narrowed` means records left the shared history (a delete, including an
+   automatic false-positive removal, or an update whose record is now hidden). Discard answers
+   requested before the signal and use the next scheduled refresh to reread within the guest rate
+   limit. `public_history_changed` covers new captures, other detection updates and audio history
+   changes. Clients can keep earlier answers until that refresh.
 
 ## See Also
 

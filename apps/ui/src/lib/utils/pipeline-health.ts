@@ -21,6 +21,7 @@ export interface EventPipelineHealth {
     fault_drops?: unknown;
     expected_drop_reasons?: unknown;
     fault_drop_reasons?: unknown;
+    snapshot_misses_common?: unknown;
 }
 
 export interface DropReasonCount {
@@ -45,6 +46,22 @@ const FILTER_PREFIX = 'filter_';
 
 export function faultDropCount(pipeline: EventPipelineHealth | null | undefined): number {
     return toCount(pipeline?.fault_drops);
+}
+
+/** Dropped because Frigate had no snapshot: often a bird that only flew past, not a fault of ours. */
+const SNAPSHOT_MISS_REASON = 'classify_snapshot_unavailable';
+
+/** Snapshot misses the backend measured as rare; a reading that does not say counts none. */
+function rareSnapshotMissCount(pipeline: EventPipelineHealth | null | undefined): number {
+    if (pipeline?.snapshot_misses_common !== false) return 0;
+    const reasons = pipeline.fault_drop_reasons;
+    if (!reasons || typeof reasons !== 'object' || Array.isArray(reasons)) return 0;
+    return toCount((reasons as Record<string, unknown>)[SNAPSHOT_MISS_REASON]);
+}
+
+/** Fault drops that make the pipeline Degraded: every one but a rare snapshot miss. */
+export function degradingFaultDropCount(pipeline: EventPipelineHealth | null | undefined): number {
+    return Math.max(0, faultDropCount(pipeline) - rareSnapshotMissCount(pipeline));
 }
 
 /** Expected drops the identification settings made: the low-confidence, blocked and out-of-range frames. */
@@ -75,7 +92,7 @@ export function eventPipelineVerdict(
     fallback: string
 ): string {
     if (pipeline?.critical_failure_active === true) return 'critical';
-    if (faultDropCount(pipeline) > 0) return 'degraded';
+    if (degradingFaultDropCount(pipeline) > 0) return 'degraded';
     const reported = pipeline?.status;
     const verdict = typeof reported === 'string' && reported.trim().length > 0 ? reported.trim() : fallback;
     // Nothing has reached the pipeline yet, so there is no work to call healthy.

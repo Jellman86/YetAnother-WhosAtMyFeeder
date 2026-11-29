@@ -35,6 +35,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
   import { settingsStore } from './lib/stores/settings.svelte';
   import { publicSettingsStore } from './lib/stores/public_settings.svelte';
   import { detectionsStore } from './lib/stores/detections.svelte';
+  import { rereadOnLanguageChange } from './lib/i18n/api-language.svelte';
   import { authStore } from './lib/stores/auth.svelte';
   import { notificationCenter } from './lib/stores/notification_center.svelte';
   import { jobProgressStore } from './lib/stores/job_progress.svelte';
@@ -408,9 +409,20 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
       onAudioChanged: () => audioActivity.announce(),
       onSettingsChanged: () => invalidateClassifierStatus(),
       onPublicHistoryChanged: () => publicHistoryRefresh.notify(),
+      // Answers already asked for may hold the removed records: mark them out of date now, and
+      // read again at the usual scheduled refresh rather than spending the visitor's budget.
+      onPublicHistoryNarrowed: () => {
+          detectionsStore.markPublicHistoryNarrowed();
+          publicHistoryRefresh.notify();
+      },
       // Refresh every public view and its caches when the owner changes sharing.
-      // Only the generic signal arrives; no owner settings are sent to visitors.
-      onPublicAccessChanged: () => { if (authStore.isGuest) window.location.reload(); }
+      // Only the generic signal arrives; no owner settings are sent to visitors. The reload takes
+      // a moment, so answers still in flight for the old sharing are marked out of date first.
+      onPublicAccessChanged: () => {
+          if (!authStore.isGuest) return;
+          detectionsStore.markPublicHistoryNarrowed();
+          window.location.reload();
+      }
   });
 
   $effect(() => {
@@ -626,6 +638,9 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
   });
 
   let cleanupFn: (() => void) | null = null;
+
+  // The recent history is shared by every view that shows it, so it is read again here, once.
+  rereadOnLanguageChange(() => detectionsStore.languageChanged());
 
   $effect(() => {
       if (!authStore.statusLoaded) {

@@ -158,6 +158,22 @@ leading species, and how many matches were required. A snapshot downgrade remain
 exhaustion of both media routes is an unchanged result, while an unrecovered media/runtime fault is
 an explicit failure.
 
+### When the snapshot and the video disagree
+
+When a video reading finishes, YA-WAMF compares it with the snapshot reading the capture was first
+named from. The two are compared by catalogue species, so one bird spelled two ways by two models
+still agrees. When they name different birds, the record shows both readings with their scores under
+**Snapshot and video**, and says **Readings disagree**: look at the photo and the clip, then confirm
+the name or pick a different species. While the record still carries the snapshot's name,
+**Score again** requests another analysis. Once you have named the bird yourself, both readings
+stay on the record as evidence and nothing asks for a look.
+
+The name still follows the usual promotion rules above.
+The app leaves the disagreement flag off when either reading has no catalogued bird, when a
+different video name falls below the naming floor, when one model cannot name the other's species,
+or when the first name was borrowed from Frigate's sub-label. The check runs when a clip produces a
+result. Captures analysed before this check existed gain a comparison if a later clip run completes.
+
 **Notifications → Jobs** includes automatic and maintenance video work, delayed media retries and
 worker recovery. **Queued** means no worker has started yet. Unfinished automatic work is reclaimed
 after a container restart. Use its **Open Health** link, then **Diagnostics export**, to

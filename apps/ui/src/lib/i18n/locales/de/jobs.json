@@ -103,6 +103,8 @@
   "errors_pipeline_critical": "{count, plural, one {# kritischer Fehler aufgezeichnet.} other {# kritische Fehler aufgezeichnet.}}",
   "errors_pipeline_historical": "{count, plural, one {# früherer Fehler aufgezeichnet; die Verarbeitung hat sich seitdem erholt.} other {# frühere Fehler aufgezeichnet; die Verarbeitung hat sich seitdem erholt.}}",
   "errors_pipeline_dropped": "{count, plural, one {# Frigate-Ereignis wurde durch einen Fehler verworfen.} other {# Frigate-Ereignisse wurden durch einen Fehler verworfen.}}",
+  "errors_pipeline_snapshot_misses": "{count, plural, one {# Frigate-Ereignis wurde verworfen, weil Frigate keinen Snapshot dafür hatte. Bei Vögeln, die nur kurz vorbeifliegen, ist das oft normal.} other {# Frigate-Ereignisse wurden verworfen, weil Frigate keinen Snapshot dafür hatte. Bei Vögeln, die nur kurz vorbeifliegen, ist das oft normal.}}",
+  "errors_notices_title": "Vermerkt, kein offenes Problem",
   "errors_filtered_title": "Herausgefiltert",
   "errors_filtered_none": "Bisher wurde nichts herausgefiltert.",
   "errors_filtered_summary": "{count, plural, one {# Frigate-Ereignis hat Ihre Bestimmungseinstellungen nicht bestanden.} other {# Frigate-Ereignisse haben Ihre Bestimmungseinstellungen nicht bestanden.}} Das ist der Filter bei der Arbeit, kein Fehler.",

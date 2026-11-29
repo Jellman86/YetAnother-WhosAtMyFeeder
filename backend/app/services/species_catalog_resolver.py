@@ -326,6 +326,23 @@ class SpeciesCatalogResolver:
         name = str(scientific_name or "").strip()
         return self._name_to_species.get(name.casefold()) if name else None
 
+    def cached_species_id_for_recorded_output(self, output_index: int | None, label: str) -> int | None:
+        """Find a recorded reading's species when every matching artifact agrees on the label and output."""
+        if type(output_index) is not int or output_index < 0:
+            return None
+        normalized = label.strip().casefold()
+        if not normalized:
+            return None
+        matches = {
+            entry.species_id
+            for outputs in self._outputs.values()
+            if (entry := outputs.get(output_index)) is not None
+            and entry.class_kind == "species"
+            and entry.species_id is not None
+            and normalized in self._accepted_output_labels(entry.source_label)
+        }
+        return next(iter(matches)) if len(matches) == 1 else None
+
     def accepted_scientific_names(self, scientific_name: Optional[str]) -> frozenset[str]:
         """Every name the catalogue accepts for the species this name resolves to, casefolded.
 

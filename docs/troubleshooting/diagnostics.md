@@ -61,6 +61,19 @@ purpose** with how many times each happened, and **What happened** shows each on
 purpose** rather than **Fault**. They are not listed under **Backend warnings and errors**, and a
 diagnostics bundle still carries them, graded as information.
 
+## A Frigate event without a snapshot
+
+Birds that fly past briefly often leave no snapshot in Frigate, so an event YA-WAMF could not
+identify for that reason is not by itself a fault. While such misses are rare, Health stays healthy
+and lists them under **Noted, not an open issue** in **System status**, with how many times it
+happened, the camera and the time; the sidebar does not count them as an issue, and the **Pipeline**
+card says the events were dropped because Frigate had no snapshot. Once misses are common (at least
+5, out of 20 or more Frigate events, and at least 15% of them, counting snapshots that timed out),
+the miss is an open issue, Health reads **Degraded** and shows **Frigate often has no snapshot for an
+event** with a link to what to change. The backend decides this once and reports it as
+`event_pipeline.snapshot_misses_common` in `/health`. A snapshot that timed out, or a visit that
+could not be saved, is a fault from the first time.
+
 ## Dismissing a warning
 
 Each entry in **Backend warnings and errors**, each earlier incident and each open incident that

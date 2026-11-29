@@ -969,6 +969,47 @@ def test_record_drop_classifies_expected_filtering_as_info():
     assert severity_by_reason["drop_live_event_stale"] == "warning"
 
 
+@pytest.mark.parametrize(
+    "started,drop_reasons,common",
+    [
+        (247, {"classify_snapshot_unavailable": 1}, False),
+        (30, {"classify_snapshot_unavailable": 6}, True),
+        (19, {"classify_snapshot_unavailable": 19}, False),
+        (100, {"classify_snapshot_unavailable": 4}, False),
+        (1000, {"classify_snapshot_unavailable": 100}, False),
+        (33, {"classify_snapshot_unavailable": 5}, True),
+        (34, {"classify_snapshot_unavailable": 5}, False),
+        (30, {"classify_snapshot_unavailable": 3, "classify_snapshot_timeout": 3}, True),
+        (30, {"filter_low_confidence": 20}, False),
+    ],
+)
+def test_snapshot_misses_are_common_only_past_the_advisory_thresholds(started, drop_reasons, common):
+    from app.services.event_processor import snapshot_misses_common
+
+    assert snapshot_misses_common(started, drop_reasons) is common
+
+
+def test_one_snapshot_miss_in_many_events_is_recorded_but_not_common():
+    processor = EventProcessor(MagicMock())
+    processor._started_events = 247
+    processor._record_drop("evt-miss", "classify_snapshot_unavailable", camera="greenhousecam")
+
+    status = processor.get_status()
+
+    assert status["fault_drop_reasons"] == {"classify_snapshot_unavailable": 1}
+    assert status["snapshot_misses_common"] is False
+    assert status["status"] == "ok"
+
+
+def test_snapshot_misses_in_six_of_thirty_events_are_common():
+    processor = EventProcessor(MagicMock())
+    processor._started_events = 30
+    for index in range(6):
+        processor._record_drop(f"evt-miss-{index}", "classify_snapshot_unavailable", camera="greenhousecam")
+
+    assert processor.get_status()["snapshot_misses_common"] is True
+
+
 @pytest.mark.asyncio
 async def test_process_mqtt_message_logs_stage_timeout_for_classification():
     classifier = MagicMock()

@@ -1,6 +1,6 @@
 <script lang="ts">
     import { isTextEntryTarget } from '../utils/text-entry-target';
-    import { onDestroy } from 'svelte';
+    import { onDestroy, untrack } from 'svelte';
     import { _, locale } from 'svelte-i18n';
     import { searchExplorer, type ExplorerSearchRecord, type ExplorerSearchResponse, type ExplorerSearchTaxon } from '../api/explorer';
     import { birdNames } from '../naming';
@@ -32,10 +32,21 @@
         countsVisits?: boolean;
         /** Off while a record or dialog is open, so "/" types into that instead. */
         shortcutEnabled: boolean;
+        /** For a visitor, how many times records have left their history; 0 with owner access. */
+        historyNarrowings?: number;
         onchoose: (option: SearchOption) => void;
     }
 
-    let { species, cameras, cameraCounts, counts = 'current', countsVisits = false, shortcutEnabled, onchoose }: Props = $props();
+    let {
+        species,
+        cameras,
+        cameraCounts,
+        counts = 'current',
+        countsVisits = false,
+        shortcutEnabled,
+        historyNarrowings = 0,
+        onchoose
+    }: Props = $props();
 
     const DEBOUNCE_MS = 250;
     const LISTBOX_ID = 'explorer-search-results';
@@ -50,6 +61,8 @@
     let answered = $state('');
     let loading = $state(false);
     let failed = $state(false);
+    /** Records left the visitor's history and the answer was dropped; the guest searches again when ready. */
+    let cleared = $state(false);
     let timer: ReturnType<typeof setTimeout> | null = null;
     let controller: AbortController | null = null;
 
@@ -63,7 +76,7 @@
     const current = $derived(answered === text.trim() ? response : null);
     const groups = $derived(explorerSearchGroups({ query, response: current, facetSpecies: species, cameras, cameraCounts }));
     const options = $derived(groups.flatMap((group) => group.options));
-    const settled = $derived(!loading && (!query.askServer || current !== null || failed));
+    const settled = $derived(!loading && (!query.askServer || current !== null || failed || cleared));
     const expanded = $derived(open && options.length > 0);
     const activeOption = $derived(expanded ? options[Math.min(activeIndex, options.length - 1)] : undefined);
 
@@ -78,6 +91,9 @@
     const status = $derived.by((): string => {
         const typed = text.trim();
         if (!open || !typed) return '';
+        if (cleared && query.askServer && !activeOption) {
+            return $_('events.search.cleared', { default: 'These results were cleared because the shared history changed. Press Enter to search again.' });
+        }
         if (!settled) return $_('events.search.searching', { default: 'Searching…' });
         if (failed && options.length === 0) {
             return $_('events.search.failed', { default: 'Species and records could not be searched just now. Try again in a moment.' });
@@ -129,6 +145,7 @@
         open = true;
         activeIndex = 0;
         failed = false;
+        cleared = false;
         const value = text.trim();
         const kinds = classifyExplorerQuery(value, new Date(), dateWords);
         if (!kinds.askServer) {
@@ -142,8 +159,37 @@
         }, DEBOUNCE_MS);
     }
 
+    /** Enter after a narrowing asks for the text in the box again, at once: the guest chose to. */
+    function searchAgain(): void {
+        cancelPending();
+        cleared = false;
+        failed = false;
+        open = true;
+        activeIndex = 0;
+        void ask(text.trim().slice(0, SEARCH_MAX_LENGTH));
+    }
+
+    // Records left a visitor's history: an answer held or still on its way may name one, so it is
+    // dropped now and nothing is asked by itself, so the visitor's request budget is not spent. The
+    // text, focus and open panel stay; the next key typed, or Enter, searches as usual.
+    let handledNarrowings = untrack(() => historyNarrowings);
+    $effect(() => {
+        const narrowings = historyNarrowings;
+        if (narrowings === handledNarrowings) return;
+        handledNarrowings = narrowings;
+        untrack(() => {
+            cancelPending();
+            response = null;
+            answered = '';
+            failed = false;
+            loading = false;
+            cleared = true;
+        });
+    });
+
     function clear(): void {
         cancelPending();
+        cleared = false;
         text = '';
         open = false;
         loading = false;
@@ -177,6 +223,9 @@
             if (activeOption) {
                 event.preventDefault();
                 choose(activeOption);
+            } else if (cleared && query.askServer) {
+                event.preventDefault();
+                searchAgain();
             }
         } else if (event.key === 'Escape') {
             if (text || open) {

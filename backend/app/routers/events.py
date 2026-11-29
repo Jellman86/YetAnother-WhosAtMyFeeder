@@ -889,8 +889,14 @@ _LIST_FIELDS = {
     "manual_tagged",
 }
 # Localized birds are owner evidence from the private candidate scan, never a guest field.
-_OWNER_ONLY_FIELDS = {"bird_summary", "classification_input", "initial_classification_input"}
-_DETAIL_FIELDS = set()  # Empty = all fields
+_OWNER_ONLY_FIELDS = {
+    "bird_summary",
+    "classification_input",
+    "initial_classification_input",
+    "reading_agreement",
+    "snapshot_reading",
+    "video_reading",
+}
 
 
 def _filter_event_fields(event: dict, fields: set[str] | None) -> dict:
@@ -1024,7 +1030,7 @@ async def get_events(
     if len(events) > limit:
         events = events[:limit]
         response.headers[NEXT_OFFSET_HEADER] = str(offset + limit)
-    return await present_events(events, request, auth, fields)
+    return await present_events(events, request, auth, fields, include_reading_evidence=bool(event_id or fields))
 
 
 async def present_events(
@@ -1034,12 +1040,29 @@ async def present_events(
     fields: str | None = None,
     *,
     ask_frigate_about: Collection[str] | None = None,
+    include_reading_evidence: bool = False,
 ) -> list[DetectionResponse] | list[dict[str, object]]:
     """Present stored events; ``ask_frigate_about`` limits the Frigate checks to those ids.
 
     The rest report the media this server holds and ``frigate_event_check: not_checked``.
     """
-    scope = PresentationScope(language=get_user_language(request), is_owner=auth.is_owner)
+    if fields == "list":
+        selected_fields = _LIST_FIELDS
+    elif not fields or fields == "detail":
+        selected_fields = None
+    else:
+        selected_fields = {f.strip() for f in fields.split(",") if f.strip()} | {"id", "frigate_event"}
+    if selected_fields and not auth.is_owner:
+        selected_fields = selected_fields - _OWNER_ONLY_FIELDS
+
+    scope = PresentationScope(
+        language=get_user_language(request),
+        is_owner=auth.is_owner,
+        include_reading_agreement=include_reading_evidence
+        and (selected_fields is None or "reading_agreement" in selected_fields),
+        include_reading_names=include_reading_evidence
+        and (selected_fields is None or not {"snapshot_reading", "video_reading"}.isdisjoint(selected_fields)),
+    )
     event_ids = [event.frigate_event for event in events]
     async with get_db() as db:
         from app.repositories.manual_observation_repository import ManualObservationRepository
@@ -1069,23 +1092,8 @@ async def present_events(
             manual_observations=manual_observation_metadata,
         )
 
-    # Apply field filtering if requested
-    if fields:
-        log.info("Field filtering requested", fields=fields)
-        if fields == "list":
-            selected_fields = _LIST_FIELDS
-        elif fields == "detail":
-            selected_fields = None  # Return all fields
-        else:
-            selected_fields = {f.strip() for f in fields.split(",") if f.strip()}
-            # Always include id and frigate_event for navigation
-            selected_fields.update({"id", "frigate_event"})
-        if selected_fields and not auth.is_owner:
-            selected_fields = selected_fields - _OWNER_ONLY_FIELDS
-
-        if selected_fields:
-            log.info("Filtering fields", count=len(selected_fields))
-            return [_filter_event_fields(e.model_dump(mode="json"), selected_fields) for e in response_events]
+    if selected_fields:
+        return [_filter_event_fields(e.model_dump(mode="json"), selected_fields) for e in response_events]
 
     return response_events
 
@@ -2194,6 +2202,7 @@ async def reclassify_event(
             video_score=top["score"],
             video_index=top["index"],
             manual_tagged=True,
+            persist_video_result=False,
             video_provider=top.get("inference_provider"),
             video_backend=top.get("inference_backend"),
             video_model_id=top.get("model_id"),

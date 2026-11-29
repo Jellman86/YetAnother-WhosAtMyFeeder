@@ -932,11 +932,12 @@ class MediaCacheService:
             return await asyncio.to_thread(has_manual_snapshot_selection, slot_event_id)
         return metadata.get("event_id") == slot_event_id or "image_sha256" in metadata or "manual_selection" in metadata
 
-    async def get_snapshot(self, event_id: str) -> Optional[bytes]:
+    async def get_snapshot(self, event_id: str, *, touch_access: bool = True) -> Optional[bytes]:
         """Get a cached snapshot.
 
         Args:
             event_id: Frigate event ID
+            touch_access: Refresh the cache access time after reading
 
         Returns:
             Image bytes if cached, None otherwise
@@ -946,8 +947,8 @@ class MediaCacheService:
             if await aiofiles.os.path.exists(path):
                 async with aiofiles.open(path, "rb") as f:
                     data = await f.read()
-                # Update access time for LRU-like behavior
-                self._touch_access_time(path)
+                if touch_access:
+                    self._touch_access_time(path)
                 return data
             return None
         except Exception as e:

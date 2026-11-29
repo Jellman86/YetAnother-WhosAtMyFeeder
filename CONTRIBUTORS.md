@@ -41,8 +41,8 @@ Reports, recordings, support bundles and retests help reproduce problems and che
 - [@giulianob](https://github.com/giulianob)
   Thanks for the [range filter request (#696)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/696),
   the [early identification request (#743)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/743)
-  and the [multiple-model proposal (#804)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/804), which stays open
-  while it is reviewed.
+  and the [multiple-model proposal (#804)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/804). Its first step, flagging a snapshot
+  and video that disagree, shipped in v2.26.0; the issue stays open for comparing two models.
 - [@Blorti](https://github.com/Blorti)
   Thanks for the [request to show confirmed species on the Dashboard (#791)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/791),
   the follow-up for the [Explorer (#918)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/918) and the
@@ -59,8 +59,8 @@ Reports, recordings, support bundles and retests help reproduce problems and che
   with the exact taxa, the browser error and a working workaround.
   Thanks also for the [light level request (#945)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/945),
   which set out how it should behave, and the
-  [feeder refill idea (#946)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/946), which stays open
-  while it is reviewed.
+  [feeder refill idea (#946)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/946). Recording refills by hand or over MQTT, with
+  markers on the Leaderboard, shipped in v2.26.0; the issue stays open for detecting a refill automatically.
 - [@darkslen1](https://github.com/darkslen1)
   Thanks for the [visit gap request (#1044)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1044),
   explained with a busy feeder's numbers and a working stopgap, for the
@@ -74,3 +74,5 @@ Reports, recordings, support bundles and retests help reproduce problems and che
   confirmed on the development image, and the
   [missing owner-confirmed photos report (#1109)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1109), which stays open until a retest
   confirms the fix.
+  Thanks also for the [photo checkmark report (#1131)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1131), confirmed on the development
+  image, and the [bird names that kept the old language report (#1132)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1132).

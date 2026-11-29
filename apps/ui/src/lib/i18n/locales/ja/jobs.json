@@ -103,6 +103,8 @@
   "errors_pipeline_critical": "{count, plural, other {#件の重大障害が記録されました。}}",
   "errors_pipeline_historical": "{count, plural, other {#件の過去の障害が記録されました。パイプラインはその後回復しました。}}",
   "errors_pipeline_dropped": "{count, plural, other {#件のイベントが障害により破棄されました。}}",
+  "errors_pipeline_snapshot_misses": "{count, plural, other {Frigate にスナップショットがなかったため、#件のイベントが破棄されました。鳥が一瞬だけ通り過ぎた場合はよくあることです。}}",
+  "errors_notices_title": "記録済み、未解決の問題ではありません",
   "errors_filtered_title": "フィルターされた検出",
   "errors_filtered_none": "まだ何もフィルターされていません。",
   "errors_filtered_summary": "{count, plural, other {#件の検出が検出設定を満たしませんでした。これは障害ではなくフィルターの動作です。}}",

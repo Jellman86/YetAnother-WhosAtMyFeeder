@@ -240,7 +240,10 @@
     "full_visit_advanced_title": "Clip completi",
     "mqtt_host": "Indirizzo",
     "mqtt_section": "Broker MQTT",
-    "mqtt_where": "Indirizzo e porta"
+    "mqtt_where": "Indirizzo e porta",
+    "refill_title": "Rifornimenti da un’automazione",
+    "refill_topic": "Tema dei rifornimenti",
+    "refill_topic_desc": "Lascialo vuoto per tenerlo disattivato. Con un tema, ogni messaggio pubblicato su di esso nel broker MQTT registra un rifornimento della mangiatoia, al massimo 24 al giorno, così un pulsante o un sensore della porta in Home Assistant può segnare i rifornimenti per te. Usa un solo tema esatto, senza # o +."
   },
   "common": {
     "save_error": "Impossibile salvare le impostazioni",
@@ -490,7 +493,7 @@
       "sensor_id_placeholder": "ID sensore",
       "sensor_id_label": "ID sensore audio per {camera}",
       "sensor_mapping_empty": "Nessuna fotocamera rilevata. Controlla la connessione a Frigate.",
-      "sensor_mapping_help": "Aggiungi le tue telecamere Frigate per mapparle ai sensori audio. Usa * per ID sensore casuali/dinamici.",
+      "sensor_mapping_help": "Collega ogni telecamera Frigate alle sorgenti BirdNET-Go che la sentono. Una sorgente scelta dall’elenco viene collegata tramite il suo ID di flusso, che resta uguale quando rinomini la sorgente in BirdNET-Go. Puoi anche digitare nomi o ID, separati da virgole. Una sorgente senza ID viene collegata tramite il suo nome.",
       "add_detected_source": "Aggiungi sorgente rilevata…",
       "add_detected_source_label": "Aggiungi sorgente BirdNET rilevata per {camera}",
       "source_token_list_label": "Sorgenti BirdNET mappate per {camera}",
@@ -502,6 +505,10 @@
       "source_discovery_error": "Impossibile caricare i nomi sorgente BirdNET recenti.",
       "source_discovery_add": "Selezionane uno per aggiungerlo",
       "source_discovery_add_to": "{source}, sentita {time}. Selezionala per aggiungerla a {camera}.",
+      "source_renamed": "{old} ora si chiama {new}.",
+      "source_link_by_id": "Collega tramite ID di flusso",
+      "source_link_by_id_label": "Collega tramite ID di flusso ({id}, {camera})",
+      "source_last_heard": "Sentita l’ultima volta {time}",
       "advanced_title": "Buffer audio e mappatura sensori",
       "test_subtitle": "Conferma che BirdNET-Go sia raggiungibile, che il broker MQTT accetti una pubblicazione e che un rilevamento simulato attraversi la pipeline.",
       "test_title": "Test connessione BirdNET-Go"
@@ -1731,7 +1738,8 @@
     "number": "Inserisci un numero.",
     "refused": "Non accettato: {reason}. Cambia il valore e salva di nuovo.",
     "out_of_range": "Inserisci un valore da {min} a {max}.",
-    "out_of_range_percent": "Inserisci un valore da {min}% a {max}%."
+    "out_of_range_percent": "Inserisci un valore da {min}% a {max}%.",
+    "refill_topic": "Usa un solo tema esatto senza # o +, che non inizi con $ e che non sia un tema di Frigate o BirdNET-Go, per esempio yawamf/refill."
   },
   "secret_fields": {
     "mqtt_password": "Password MQTT",

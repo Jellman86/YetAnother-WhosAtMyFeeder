@@ -53,9 +53,11 @@ function isWholeSceneCandidate(candidate: SnapshotCandidate): boolean {
     return WHOLE_SCENE_MODES.has(candidate.source_mode);
 }
 
-function pickWhole(candidates: SnapshotCandidate[]): SnapshotCandidate | null {
+// The candidate the server names as the photograph outranks a row's selected flag, which can be stale.
+function pickWhole(candidates: SnapshotCandidate[], currentId: string | null): SnapshotCandidate | null {
     const wholes = candidates.filter(isWholeSceneCandidate);
-    return wholes.find((candidate) => candidate.selected) ?? wholes[0] ?? null;
+    return wholes.find((candidate) => candidate.candidate_id === currentId)
+        ?? wholes.find((candidate) => candidate.selected) ?? wholes[0] ?? null;
 }
 
 /** The shown candidate first, then the rest in their given order. */
@@ -63,10 +65,10 @@ function shownFirst(shown: SnapshotCandidate | null, candidates: SnapshotCandida
     return shown ? [shown, ...candidates.filter((candidate) => candidate !== shown)] : candidates;
 }
 
-function pickCrop(candidates: SnapshotCandidate[]): SnapshotCandidate | null {
+function pickCrop(candidates: SnapshotCandidate[], currentId: string | null): SnapshotCandidate | null {
     const crops = candidates.filter((candidate) => !isWholeSceneCandidate(candidate));
     if (crops.length === 0) return null;
-    const selected = crops.find((candidate) => candidate.selected);
+    const selected = crops.find((candidate) => candidate.candidate_id === currentId) ?? crops.find((candidate) => candidate.selected);
     if (selected) return selected;
     for (const mode of CROP_PREFERENCE) {
         const preferred = crops
@@ -103,8 +105,9 @@ function cropsAreSpatiallyDistinct(left: SnapshotCandidate, right: SnapshotCandi
  */
 export function groupCandidatesIntoMoments(
     candidates: SnapshotCandidate[],
-    options: { asRecordedAvailable?: boolean } = {}
+    options: { asRecordedAvailable?: boolean; currentCandidateId?: string | null } = {}
 ): FrameMoment[] {
+    const currentId = options.currentCandidateId ?? null;
     const groups = new Map<string, SnapshotCandidate[]>();
     const previousPhotos: FrameMoment[] = [];
     for (const candidate of candidates) {
@@ -158,7 +161,7 @@ export function groupCandidatesIntoMoments(
         const offsets = group
             .map((candidate) => candidate.frame_offset_seconds)
             .filter((value): value is number => typeof value === 'number');
-        const whole = pickWhole(group);
+        const whole = pickWhole(group, currentId);
         const frameIndex = group[0]?.frame_index ?? null;
         const offsetSeconds = offsets.length > 0 ? Math.min(...offsets) : null;
         const everyCrop = everyPhoto.filter((candidate) => !isWholeSceneCandidate(candidate));
@@ -207,8 +210,9 @@ export function groupCandidatesIntoMoments(
             }
             return views;
         }
-        const crop = pickCrop(group);
-        const shown = whole?.selected ? whole : crop ?? whole;
+        const crop = pickCrop(group, currentId);
+        const named = group.find((candidate) => candidate.candidate_id === currentId);
+        const shown = named ?? (whole?.selected ? whole : crop ?? whole);
         return [{
             key,
             position: 0,
@@ -239,9 +243,9 @@ export function momentCandidateIds(moment: FrameMoment): string[] {
     return moment.members.map((candidate) => candidate.candidate_id);
 }
 
-/** Whether the record's saved photograph is one of the candidates behind a moment. */
-export function holdsSelectedCandidate(moment: FrameMoment): boolean {
-    return moment.members.some((candidate) => candidate.selected);
+/** Whether the server refuses to remove a moment, because a photo choice behind it may be the saved photograph. */
+export function isProtectedChoice(moment: FrameMoment, protectedIds: ReadonlySet<string>): boolean {
+    return momentCandidateIds(moment).some((candidateId) => protectedIds.has(candidateId));
 }
 
 /** The candidate a moment stands for: close on the bird when it can be, the whole scene otherwise. */
@@ -249,7 +253,8 @@ export function preferredCandidate(moment: FrameMoment): SnapshotCandidate | nul
     if (moment.choice === 'previous') return moment.previous;
     if (moment.choice === 'crop') return moment.crop;
     if (moment.choice === 'whole') return moment.whole;
-    return moment.whole?.selected ? moment.whole : moment.crop ?? moment.whole;
+    // A folded moment lists the framing it shows first.
+    return moment.members[0] ?? null;
 }
 
 export function momentThumbnailUrl(moment: FrameMoment): string | null {
@@ -262,32 +267,23 @@ export function momentImageUrl(moment: FrameMoment): string | null {
     return candidate?.image_url ?? candidate?.thumbnail_url ?? null;
 }
 
-const AS_RECORDED_SOURCES = new Set([
-    'frigate_snapshot',
-    'frigate_snapshot_cropped',
-    'frigate_snapshot_uncropped',
-    'frigate_snapshot_unverified',
-    'manual_upload'
-]);
-
-/** Which moment the record currently uses as its photograph, or null when none matches. */
+/**
+ * Which moment the record currently uses as its photograph, or null when none matches.
+ *
+ * The server decides: the candidate it names, else the camera's own snapshot when it says so. An
+ * earlier photograph keeps the source of the photo it was, often the camera's snapshot, so neither
+ * the source nor a row's selected flag can stand in for that answer (#1131). With no candidate
+ * named and the original not current, nothing is marked.
+ */
 export function currentMoment(
     moments: FrameMoment[],
     currentCandidateId: string | null,
-    currentSource: string | null
+    asRecordedCurrent: boolean
 ): FrameMoment | null {
-    if (currentSource && AS_RECORDED_SOURCES.has(currentSource)) {
-        return moments.find((moment) => moment.asRecorded) ?? null;
+    if (currentCandidateId) {
+        return moments.find((moment) => moment.members.some((candidate) => candidate.candidate_id === currentCandidateId)) ?? null;
     }
-    if (!currentCandidateId) return null;
-    return (
-        moments.find((moment) => preferredCandidate(moment)?.candidate_id === currentCandidateId) ??
-        moments.find((moment) => moment.members.some((candidate) => candidate.candidate_id === currentCandidateId)) ??
-        moments.find(
-            (moment) =>
-                moment.crop?.candidate_id === currentCandidateId || moment.whole?.candidate_id === currentCandidateId
-        ) ?? null
-    );
+    return asRecordedCurrent ? moments.find((moment) => moment.asRecorded) ?? null : null;
 }
 
 /** "0:07" for a clip offset. Offsets under a second read as 0:00. */

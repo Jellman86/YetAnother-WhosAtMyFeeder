@@ -35,9 +35,13 @@
         const releaseShortcuts = initKeyboardShortcuts({ Escape: () => {} });
         const invalidateGarden = () => gardenHistory.invalidate();
         window.addEventListener('fixture-garden-change', invalidateGarden);
+        // A video run for one record settles, as the server's reclassification_completed event says.
+        const settleRun = (event: Event) => detectionsStore.completeReclassification((event as CustomEvent<string>).detail, [], 'success');
+        window.addEventListener('fixture-run-settled', settleRun);
         return () => {
             releaseShortcuts();
             window.removeEventListener('fixture-garden-change', invalidateGarden);
+            window.removeEventListener('fixture-run-settled', settleRun);
         };
     });
     if (params.get('theme') === 'dark') document.documentElement.classList.add('dark');

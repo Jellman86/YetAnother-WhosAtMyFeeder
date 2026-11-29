@@ -1256,17 +1256,14 @@
         "title": "AudioHourlyCountResponse",
         "type": "object"
       },
-      "AudioSourceResponse": {
+      "AudioSourceNameResponse": {
         "properties": {
+          "current": {
+            "description": "Whether this is the name on the stream's newest call.",
+            "title": "Current",
+            "type": "boolean"
+          },
           "last_seen": {
-            "title": "Last Seen",
-            "type": "string"
-          },
-          "mapping_value": {
-            "title": "Mapping Value",
-            "type": "string"
-          },
-          "sample_source_id": {
             "anyOf": [
               {
                 "type": "string"
@@ -1275,16 +1272,84 @@
                 "type": "null"
               }
             ],
-            "title": "Sample Source Id"
+            "description": "The newest visible call under this name, as UTC ISO 8601; null when only hidden calls carry it.",
+            "title": "Last Seen"
           },
-          "seen_count": {
-            "default": 1,
-            "title": "Seen Count",
-            "type": "integer"
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "offer_link_by_id": {
+            "description": "An earlier name only this stream has carried and no source carries now: a camera linked by it can be offered the stream id.",
+            "title": "Offer Link By Id",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "last_seen",
+          "current",
+          "offer_link_by_id"
+        ],
+        "title": "AudioSourceNameResponse",
+        "type": "object"
+      },
+      "AudioSourceResponse": {
+        "properties": {
+          "installs_sharing_id": {
+            "description": "Every install sending this stream id, decided over every stream before `limit`; empty unless more than one.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Installs Sharing Id",
+            "type": "array"
+          },
+          "last_seen": {
+            "description": "The newest visible call carrying the value to save, as UTC ISO 8601.",
+            "title": "Last Seen",
+            "type": "string"
+          },
+          "mapping_value": {
+            "description": "What a camera's audio link should hold: the stream id, or the name as calls carry it when the source sends no id.",
+            "title": "Mapping Value",
+            "type": "string"
+          },
+          "names": {
+            "description": "Every name the stream has carried, the current one first.",
+            "items": {
+              "$ref": "#/components/schemas/AudioSourceNameResponse"
+            },
+            "title": "Names",
+            "type": "array"
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "BirdNET-Go's id for the stream; kept across a rename.",
+            "title": "Source Id"
           },
           "source_name": {
+            "description": "The name on the stream's newest call, or its id when it sent no name.",
             "title": "Source Name",
             "type": "string"
+          },
+          "source_node": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The BirdNET-Go install that sent the stream's calls.",
+            "title": "Source Node"
           }
         },
         "required": [
@@ -3813,6 +3878,50 @@
           }
         },
         "title": "ClassificationInputContext",
+        "type": "object"
+      },
+      "ClassificationReading": {
+        "description": "One reading of a capture, named as the visit itself is named.",
+        "properties": {
+          "common_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Catalogue name in the reader's language; for the snapshot, its stored name otherwise",
+            "title": "Common Name"
+          },
+          "label": {
+            "description": "The label the model gave, as stored",
+            "title": "Label",
+            "type": "string"
+          },
+          "scientific_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Catalogue scientific name, when the label resolves",
+            "title": "Scientific Name"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          }
+        },
+        "required": [
+          "label",
+          "score"
+        ],
+        "title": "ClassificationReading",
         "type": "object"
       },
       "ClassificationStatusResponse": {
@@ -6523,6 +6632,22 @@
             "title": "Observation Source",
             "type": "string"
           },
+          "reading_agreement": {
+            "anyOf": [
+              {
+                "enum": [
+                  "agree",
+                  "disagree",
+                  "cannot_compare"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reading Agreement"
+          },
           "scientific_name": {
             "anyOf": [
               {
@@ -6537,6 +6662,16 @@
           "score": {
             "title": "Score",
             "type": "number"
+          },
+          "snapshot_reading": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClassificationReading"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "species_id": {
             "anyOf": [
@@ -6703,6 +6838,16 @@
               }
             ],
             "title": "Video Classification Timestamp"
+          },
+          "video_reading": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClassificationReading"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "weather_cloud_cover": {
             "anyOf": [
@@ -7369,6 +7514,22 @@
             "title": "Observation Source",
             "type": "string"
           },
+          "reading_agreement": {
+            "anyOf": [
+              {
+                "enum": [
+                  "agree",
+                  "disagree",
+                  "cannot_compare"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reading Agreement"
+          },
           "scientific_name": {
             "anyOf": [
               {
@@ -7383,6 +7544,16 @@
           "score": {
             "title": "Score",
             "type": "number"
+          },
+          "snapshot_reading": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClassificationReading"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "species_id": {
             "anyOf": [
@@ -7549,6 +7720,16 @@
               }
             ],
             "title": "Video Classification Timestamp"
+          },
+          "video_reading": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClassificationReading"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "weather_cloud_cover": {
             "anyOf": [
@@ -7899,6 +8080,48 @@
         "title": "DetectionsTimelinePoint",
         "type": "object"
       },
+      "DetectionsTimelineRefill": {
+        "properties": {
+          "camera_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Camera Name"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Plain text; show it as text, never as markup",
+            "title": "Note"
+          },
+          "refilled_at": {
+            "description": "When the feeder was filled, in UTC",
+            "title": "Refilled At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "refilled_at"
+        ],
+        "title": "DetectionsTimelineRefill",
+        "type": "object"
+      },
       "DetectionsTimelineResponse": {
         "properties": {
           "daily": {
@@ -7962,12 +8185,38 @@
           "daily_totals": {
             "$ref": "#/components/schemas/DailyTotalsCoverage"
           },
+          "latest_refill": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DetectionsTimelineRefill"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The owner's newest refill up to window_end, inside the window or not; null for a guest"
+          },
           "points": {
             "items": {
               "$ref": "#/components/schemas/DetectionsTimelinePoint"
             },
             "title": "Points",
             "type": "array"
+          },
+          "refills": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DetectionsTimelineRefill"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Up to 500 of the owner's newest feeder refills inside this window, oldest first. Null for a guest: refill times show when someone was in the garden.",
+            "title": "Refills"
           },
           "span": {
             "title": "Span",
@@ -9383,6 +9632,244 @@
           "species"
         ],
         "title": "FeederPortraitResponse",
+        "type": "object"
+      },
+      "FeederRefill": {
+        "properties": {
+          "camera_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The camera watching that feeder; null when none was given",
+            "title": "Camera Name"
+          },
+          "created_at": {
+            "description": "When YA-WAMF stored the refill, in UTC",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Plain text, one line; show it as text, never as markup",
+            "title": "Note"
+          },
+          "refilled_at": {
+            "description": "When the feeder was filled, in UTC",
+            "title": "Refilled At",
+            "type": "string"
+          },
+          "source": {
+            "description": "manual: recorded in YA-WAMF; api: sent by an automation; mqtt: by MQTT",
+            "enum": [
+              "manual",
+              "api",
+              "mqtt"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "source_event_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The automation's own id for the event, when it sent one",
+            "title": "Source Event Id"
+          }
+        },
+        "required": [
+          "id",
+          "refilled_at",
+          "camera_name",
+          "source",
+          "note",
+          "source_event_id",
+          "created_at"
+        ],
+        "title": "FeederRefill",
+        "type": "object"
+      },
+      "FeederRefillCreate": {
+        "properties": {
+          "camera_name": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A configured camera or null; a blank name also means no camera",
+            "title": "Camera Name"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 280,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "refilled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the feeder was filled, with its offset. Null records it now. A time in the future is refused.",
+            "title": "Refilled At"
+          },
+          "source": {
+            "default": "api",
+            "description": "manual when the owner recorded it in YA-WAMF; api for an automation",
+            "enum": [
+              "manual",
+              "api"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "source_event_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A printable automation event id; retrying it returns the same refill while that refill exists",
+            "title": "Source Event Id"
+          }
+        },
+        "title": "FeederRefillCreate",
+        "type": "object"
+      },
+      "FeederRefillDeleted": {
+        "properties": {
+          "deleted": {
+            "description": "Always true; the refill is gone and cannot be restored",
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "deleted"
+        ],
+        "title": "FeederRefillDeleted",
+        "type": "object"
+      },
+      "FeederRefillPage": {
+        "properties": {
+          "end": {
+            "title": "End",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FeederRefill"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeederRefill"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The newest refill at or before end, inside the window or not; null when there is none"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "start": {
+            "title": "Start",
+            "type": "string"
+          },
+          "total": {
+            "description": "Refills in the window",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset",
+          "start",
+          "end"
+        ],
+        "title": "FeederRefillPage",
+        "type": "object"
+      },
+      "FeederRefillRecorded": {
+        "properties": {
+          "outcome": {
+            "description": "recorded: stored as a new refill; same_event: this automation event id was already stored; within_cooldown: a refill of the same camera was already stored within 15 minutes",
+            "enum": [
+              "recorded",
+              "same_event",
+              "within_cooldown"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "refill": {
+            "$ref": "#/components/schemas/FeederRefill",
+            "description": "The refill stored now, or the one already stored that this repeats"
+          }
+        },
+        "required": [
+          "outcome",
+          "refill"
+        ],
+        "title": "FeederRefillRecorded",
         "type": "object"
       },
       "FocusedDiagnosticsResponse": {
@@ -19616,6 +20103,11 @@
             "title": "Recording Frame Delay Seconds",
             "type": "number"
           },
+          "refill_topic": {
+            "default": "",
+            "title": "Refill Topic",
+            "type": "string"
+          },
           "retention_days": {
             "default": 0,
             "title": "Retention Days",
@@ -22092,6 +22584,13 @@
             "title": "Recording Frame Delay Seconds",
             "type": "number"
           },
+          "refill_topic": {
+            "default": "",
+            "description": "One exact MQTT topic on which an automation records a feeder refill; empty is off. No wildcards, and not a Frigate or BirdNET-Go topic.",
+            "maxLength": 400,
+            "title": "Refill Topic",
+            "type": "string"
+          },
           "retention_days": {
             "default": 0,
             "description": "Days to keep detections (0 = unlimited)",
@@ -22567,6 +23066,11 @@
       },
       "SnapshotCandidateListResponse": {
         "properties": {
+          "as_recorded_current": {
+            "default": false,
+            "title": "As Recorded Current",
+            "type": "boolean"
+          },
           "as_recorded_dismissed": {
             "default": false,
             "title": "As Recorded Dismissed",
@@ -22622,6 +23126,13 @@
               }
             ],
             "title": "Model Crop Miss Reason"
+          },
+          "protected_photo_choice_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Protected Photo Choice Ids",
+            "type": "array"
           }
         },
         "required": [
@@ -22851,6 +23362,11 @@
       },
       "SnapshotDismissResponse": {
         "properties": {
+          "as_recorded_current": {
+            "default": false,
+            "title": "As Recorded Current",
+            "type": "boolean"
+          },
           "as_recorded_dismissed": {
             "default": false,
             "title": "As Recorded Dismissed",
@@ -22913,6 +23429,13 @@
               }
             ],
             "title": "Model Crop Miss Reason"
+          },
+          "protected_photo_choice_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Protected Photo Choice Ids",
+            "type": "array"
           }
         },
         "required": [
@@ -25980,7 +26503,7 @@
   },
   "info": {
     "title": "Yet Another WhosAtMyFeeder API",
-    "version": "2.25.0"
+    "version": "2.26.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -27153,7 +27676,7 @@
     },
     "/api/audio/sources": {
       "get": {
-        "description": "Get recently observed BirdNET source names for camera mapping.",
+        "description": "The BirdNET-Go sources a camera can be linked to, one per stream, newest first (owner only).\n\nEach stream is listed under its current name with every name it carried, so the owner can link\na camera by the stream's id and keep the link across a rename. Which earlier names warrant a\nrename notice is decided here, from every stream, before the list is cut to ``limit``.",
         "operationId": "get_audio_sources_api_audio_sources_get",
         "parameters": [
           {
@@ -38187,6 +38710,230 @@
         "summary": "Get Range Filter Status",
         "tags": [
           "range-filter"
+        ]
+      }
+    },
+    "/api/refills": {
+      "get": {
+        "description": "Refills in a window of at most 400 days, newest first.",
+        "operationId": "list_refills_api_refills_get",
+        "parameters": [
+          {
+            "description": "Earliest refill time, with its offset; 30 days before end",
+            "in": "query",
+            "name": "start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Earliest refill time, with its offset; 30 days before end",
+              "title": "Start"
+            }
+          },
+          {
+            "description": "Latest refill time, with its offset; now when left out",
+            "in": "query",
+            "name": "end",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Latest refill time, with its offset; now when left out",
+              "title": "End"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeederRefillPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "List Refills",
+        "tags": [
+          "refills"
+        ]
+      },
+      "post": {
+        "description": "Record a refill. A repeat of one already stored records nothing new and returns that one with 200.",
+        "operationId": "create_refill_api_refills_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeederRefillCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeederRefillRecorded"
+                }
+              }
+            },
+            "description": "Already stored; nothing new was recorded"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeederRefillRecorded"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "Create Refill",
+        "tags": [
+          "refills"
+        ]
+      }
+    },
+    "/api/refills/{refill_id}": {
+      "delete": {
+        "description": "Delete a refill permanently. It cannot be restored; record it again if it was deleted by mistake.",
+        "operationId": "delete_refill_api_refills__refill_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "refill_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Refill Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeederRefillDeleted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "Delete Refill",
+        "tags": [
+          "refills"
         ]
       }
     },
