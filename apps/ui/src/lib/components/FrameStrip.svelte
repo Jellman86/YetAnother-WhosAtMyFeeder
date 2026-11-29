@@ -786,7 +786,7 @@
                                     {/if}
                                     {#if mode === 'choose' && onremove && momentCandidateIds(moment).length > 0}
                                         {@const selectedChoice = isSelectedChoice(moment)}
-                                        <button type="button" class="btn btn-ghost mt-1 min-h-11 px-3 text-xs"
+                                        <button type="button" class="btn btn-on-dark mt-1 min-h-11 px-3 text-xs"
                                             disabled={busy || selectedChoice}
                                             onclick={(event) => { event.stopPropagation(); void removeChoice(moment); }}>
                                             {$_('visits.remove_photo', { default: 'Remove photo choice' })}

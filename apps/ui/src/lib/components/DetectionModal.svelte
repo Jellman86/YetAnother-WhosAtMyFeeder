@@ -448,8 +448,15 @@
         if (snapshotControlsSubject !== eventId) {
             snapshotControlsSubject = eventId;
             undoablePhotoRemoval = null;
+            // The previous record's availability, photo in use and protection say nothing about this
+            // one; until its own listing answers it offers no choice, so none can be removed (#1131).
+            snapshotStatus = null;
             snapshotCandidates = [];
             asRecordedDismissed = false;
+            currentSnapshotCandidateId = null;
+            asRecordedCurrent = false;
+            protectedPhotoChoiceIds = new Set();
+            currentSnapshotSource = null;
             countedBirds = [];
             // Keep keyed rows and focus while rereading this same capture.
             untrack(() => { countedBirdsGeneration += 1; });

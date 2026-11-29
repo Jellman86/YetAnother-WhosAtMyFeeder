@@ -190,3 +190,101 @@ test('a crop the server names is shown over a whole frame that still carries an 
     await expect(page.locator('[data-frame-strip-panel] img').first()).toHaveAttribute('src', /tracked\.svg/);
     await expect(remove).toBeDisabled();
 });
+
+const earlierPhoto = (event: string, selected: boolean) => ({ candidate_id: `${event}__retained_snapshot__123456789abc`, source_mode: 'retained_photo',
+    clip_variant: 'retained_snapshot', frame_index: 0, ranking_score: 0, selected, snapshot_source: 'frigate_snapshot',
+    image_url: `/api/${event}-red-earlier.svg` });
+
+test('switching Records offers no removal until the new Record says which photo is in use', async ({ page }) => {
+    let releaseB: () => void = () => undefined;
+    const heldB = new Promise<void>((resolve) => { releaseB = resolve; });
+    let askedB: () => void = () => undefined;
+    const bAsked = new Promise<void>((resolve) => { askedB = resolve; });
+    const removals: string[] = [];
+    const listings: Record<string, Listing> = {
+        A: { current_source: 'frigate_snapshot', current_candidate_id: earlierPhoto('A', true).candidate_id, as_recorded_current: false,
+            protected_photo_choice_ids: [earlierPhoto('A', true).candidate_id], candidates: [earlierPhoto('A', true)] },
+        B: { current_source: 'frigate_snapshot', current_candidate_id: null, as_recorded_current: true,
+            protected_photo_choice_ids: ['as-recorded'], candidates: [earlierPhoto('B', false)] }
+    };
+    await page.route('https://**/*', route => route.abort());
+    await page.route(url => url.pathname.startsWith('/api/'), async route => {
+        const request = route.request();
+        const { pathname } = new URL(request.url());
+        const event = pathname.match(/\/frigate\/([AB])\//)?.[1] ?? 'A';
+        if (request.method() === 'PATCH') {
+            removals.push(pathname);
+            return route.fulfill({ status: 409, json: { detail: 'Choose another photograph before removing this one' } });
+        }
+        if (pathname.endsWith('/snapshot/status')) {
+            return route.fulfill({ json: { available: true, source: 'frigate_snapshot', original_frigate_snapshot_available: true } });
+        }
+        if (pathname.endsWith('/snapshot/candidates')) {
+            if (event === 'B') { askedB(); await heldB; }
+            return route.fulfill({ json: { event_id: event, birds: [], ...listings[event] } });
+        }
+        if (/\.(jpg|svg)$/.test(pathname)) return route.fulfill({ contentType: 'image/svg+xml', body: swatch('#0000ff') });
+        if (pathname.startsWith('/api/audio/context/') || pathname.endsWith('/species')) return route.fulfill({ json: [] });
+        return route.fulfill({ json: {} });
+    });
+    await page.goto('/browser-tests/snapshot-candidates-race.html');
+    const { photos, remove, marks } = strip(page);
+    await expect(photos).toHaveCount(2);
+    await expect(photos.nth(1).locator('[data-frame-strip-chosen]')).toHaveCount(1);
+
+    await page.evaluate(() => window.snapshotRace?.setCapture('B'));
+    await bAsked;
+    // Nothing of A's list, availability or protection stands in for B's while B's list is out.
+    await expect(photos).toHaveCount(0);
+    await expect(remove).toHaveCount(0);
+
+    releaseB();
+    await expect(photos).toHaveCount(2);
+    await expect(photos.nth(0).locator('[data-frame-strip-chosen]')).toHaveCount(1);
+    await expect(marks).toHaveCount(1);
+    await photos.nth(0).click();
+    await expect(remove).toBeDisabled();
+    expect(removals).toEqual([]);
+});
+
+test('the pop-out Remove action reads at 4.5:1 at rest in light and dark, and says when it is unavailable', async ({ page }) => {
+    await serveRecord(page, {
+        current_source: 'frigate_snapshot', current_candidate_id: earlierPhoto('A', true).candidate_id, as_recorded_current: false,
+        protected_photo_choice_ids: [earlierPhoto('A', true).candidate_id], candidates: [earlierPhoto('A', true)]
+    });
+    const { photos, remove, chooseFirst } = strip(page);
+    await expect(photos).toHaveCount(2);
+    for (const dark of [false, true]) {
+        await page.evaluate((on) => document.documentElement.classList.toggle('dark', on), dark);
+        await page.mouse.move(0, 0);
+        await photos.nth(0).click();
+        await expect(remove).toBeEnabled();
+        await expect(chooseFirst).toHaveCount(0);
+        const ratio = await remove.evaluate((button) => {
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 1;
+            const context = canvas.getContext('2d', { willReadFrequently: true });
+            if (!context) return 0;
+            const layers: string[] = [];
+            for (let node: Element | null = button; node; node = node.parentElement) layers.unshift(getComputedStyle(node).backgroundColor);
+            context.fillStyle = '#ffffff';
+            context.fillRect(0, 0, 1, 1);
+            for (const layer of layers) { context.fillStyle = layer; context.fillRect(0, 0, 1, 1); }
+            const [br, bg, bb] = context.getImageData(0, 0, 1, 1).data;
+            context.fillStyle = getComputedStyle(button).color;
+            context.fillRect(0, 0, 1, 1);
+            const [fr, fg, fb] = context.getImageData(0, 0, 1, 1).data;
+            const luminance = (r: number, g: number, b: number) => [r, g, b]
+                .map((value) => value / 255)
+                .map((value) => (value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4))
+                .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+            const [light, darker] = [luminance(fr, fg, fb), luminance(br, bg, bb)].sort((a, b) => b - a);
+            return (light + 0.05) / (darker + 0.05);
+        });
+        expect(ratio, dark ? 'dark' : 'light').toBeGreaterThanOrEqual(4.5);
+        await photos.nth(1).click();
+        await expect(remove).toBeDisabled();
+        await expect(chooseFirst).toBeVisible();
+        await page.keyboard.press('Escape');
+    }
+});
