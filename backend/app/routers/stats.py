@@ -10,10 +10,12 @@ from app.repositories.audio_history_repository import AudioHistoryRepository
 from app.repositories.daily_totals_repository import DailyTotalsRepository
 from app.repositories.detection_repository import DetectionRepository
 from app.repositories.bird_observation_repository import BirdObservationRepository
+from app.repositories.feeder_refill_repository import FeederRefillRepository
 from app.repositories.health_repository import HealthRepository
 from app.services.uptime import HEARTBEAT_INTERVAL_MINUTES, build_uptime_window
 from app.services.weekday_hour_grid import weekday_hour_grid
 from app.models import APIModel, DailyTotalsCoverage, DetectionResponse
+from app.models.feeder_refill import StoredRefill
 from app.config import settings
 from app.services.accelerator_telemetry import DrmProbeSnapshot
 from app.services.host_facts import collect_host_facts
@@ -414,6 +416,25 @@ class DetectionsTimelineCompareSeries(APIModel):
     points: List[DetectionsTimelineComparePoint]
 
 
+class DetectionsTimelineRefill(APIModel):
+    id: int
+    refilled_at: str = Field(description="When the feeder was filled, in UTC")
+    camera_name: Optional[str] = None
+    note: Optional[str] = Field(default=None, description="Plain text; show it as text, never as markup")
+
+
+TIMELINE_REFILL_LIMIT = 500
+
+
+def _timeline_refill(stored: StoredRefill) -> DetectionsTimelineRefill:
+    return DetectionsTimelineRefill(
+        id=stored.id,
+        refilled_at=serialize_api_datetime(stored.refilled_at) or "",
+        camera_name=stored.camera_name,
+        note=stored.note,
+    )
+
+
 class DetectionsTimelineSpanResponse(APIModel):
     span: str
     bucket: str
@@ -426,6 +447,17 @@ class DetectionsTimelineSpanResponse(APIModel):
     sunrise_range: Optional[str] = None
     sunset_range: Optional[str] = None
     daily_totals: DailyTotalsCoverage = Field(default_factory=DailyTotalsCoverage)
+    refills: Optional[List[DetectionsTimelineRefill]] = Field(
+        default=None,
+        description=(
+            "Up to 500 of the owner's newest feeder refills inside this window, oldest first. Null for a guest: "
+            "refill times show when someone was in the garden."
+        ),
+    )
+    latest_refill: Optional[DetectionsTimelineRefill] = Field(
+        default=None,
+        description="The owner's newest refill up to window_end, inside the window or not; null for a guest",
+    )
 
 
 class DetectionsActivityHeatmapCell(APIModel):
@@ -879,6 +911,7 @@ def _bounded_span_window(
 @guest_rate_limit()
 async def get_detection_timeline_span(
     request: Request,
+    response: Response,
     auth: AuthContext = Depends(get_auth_context_with_legacy),
     span: Literal["all", "today", "day", "week", "month"] = Query(
         "week", description=f"Time span for the timeline. {LEADERBOARD_SPAN_DESCRIPTION} `all`: every stored capture."
@@ -900,6 +933,7 @@ async def get_detection_timeline_span(
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     lang = get_user_language(request)
     user_tz = calendar_timezone(request)
+    response.headers["Cache-Control"] = "no-store"
 
     # Everything below is annotation from an external weather API and pure
     # shaping of rows already read. The connection is released first so a
@@ -952,6 +986,7 @@ async def get_detection_timeline_span(
             ]
             oldest = min(earliest) if earliest else None
             if not oldest:
+                latest = await FeederRefillRepository(db).latest(now) if auth.is_owner else None
                 return DetectionsTimelineSpanResponse(
                     span="all",
                     bucket="day",
@@ -959,6 +994,8 @@ async def get_detection_timeline_span(
                     window_end=now.replace(tzinfo=timezone.utc).isoformat(),
                     total_count=0,
                     points=[],
+                    refills=[] if auth.is_owner else None,
+                    latest_refill=_timeline_refill(latest) if latest else None,
                 )
 
             window_start = oldest.replace(tzinfo=None)
@@ -1172,6 +1209,16 @@ async def get_detection_timeline_span(
                         )
                     )
 
+        # The owner's refills explain a jump in visits. A guest is never told them: they show when
+        # someone was in the garden.
+        refills: Optional[List[DetectionsTimelineRefill]] = None
+        latest_refill: Optional[DetectionsTimelineRefill] = None
+        if auth.is_owner:
+            refill_repository = FeederRefillRepository(db)
+            stored_refills = await refill_repository.for_chart(window_start, window_end, limit=TIMELINE_REFILL_LIMIT)
+            refills = [_timeline_refill(stored) for stored in stored_refills]
+            latest = stored_refills[-1] if stored_refills else await refill_repository.latest(window_end)
+            latest_refill = _timeline_refill(latest) if latest else None
     weather_points = None
     sunrise_range = None
     sunset_range = None
@@ -1308,6 +1355,8 @@ async def get_detection_timeline_span(
         weather=weather_points,
         sunrise_range=sunrise_range,
         sunset_range=sunset_range,
+        refills=refills,
+        latest_refill=latest_refill,
     )
 
 

@@ -109,6 +109,7 @@
     "placeholder": "Species, camera or ID",
     "clear": "Clear search",
     "searching": "Searching…",
+    "cleared": "These results were cleared because the shared history changed. Press Enter to search again.",
     "yesterday": "Yesterday",
     "group_records": "Record",
     "group_species": "Species and groups",

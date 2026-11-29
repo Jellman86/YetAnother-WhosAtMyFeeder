@@ -1,3 +1,4 @@
+import { untrack } from 'svelte';
 import {
     type Detection,
     type VideoClassificationDiagnostics,
@@ -10,9 +11,19 @@ import { toLocalYMD } from '../utils/date-only';
 import { StaleTracker } from '../utils/stale_tracker';
 import { refreshCoordinator } from './refresh_coordinator.svelte';
 import type { AnalysisAnnouncements } from '../app/analysis-announcements';
+import { requestLanguage } from '../i18n/api-language.svelte';
 
 // A Record edit can include evidence from an older detail read. Keep it out of shared list updates.
 const detailEvidenceFields = new Set(['bird_summary', 'reading_agreement', 'snapshot_reading', 'video_reading']);
+
+/** The names the server writes in the reader's language; a patch keeps them only in that language. */
+const languageBearingFields = ['common_name', 'audio_species', 'audio_context_species'] as const;
+
+function withoutLanguageBearingNames(patch: Partial<Detection>): Partial<Detection> {
+    const kept: Partial<Detection> = { ...patch };
+    for (const field of languageBearingFields) delete kept[field];
+    return kept;
+}
 
 function liveDetectionEntries(detection: Partial<Detection>): [string, unknown][] {
     return Object.entries(detection).filter(([key, value]) => !detailEvidenceFields.has(key) && value !== undefined);
@@ -103,6 +114,8 @@ export class DetectionsStore {
     private lastMediaVersion = 0;
     private loadPromise: Promise<boolean> | null = null;
     private accessGeneration = 0;
+    /** The language the history on screen was read in, or null before it has been read. */
+    private historyLanguage: string | null = null;
     /** Advanced by each accepted owner bird edit; a list read before it is not applied. */
     private ownerEvidenceEpoch = 0;
     private queuedOwnerRefresh: Promise<void> | null = null;
@@ -183,6 +196,19 @@ export class DetectionsStore {
         this.staleTracker.reset();
     }
 
+    /**
+     * The language on screen changed. The edits and live updates held stay, without the names they
+     * were written in, and the history is read again in the new language once, while a view shows
+     * it; a read already in flight reads again when it lands. With no view open, the next one reads.
+     */
+    languageChanged(): void {
+        if (this.patchMap.size > 0) {
+            this.patchMap = new Map([...this.patchMap].map(([eventId, patch]) => [eventId, withoutLanguageBearingNames(patch)]));
+        }
+        this.staleTracker.reset();
+        if (this.consumers > 0 && !this.loadPromise) void this.loadInitial();
+    }
+
     /** Records left a visitor's history; synchronous, so it lands before any answer still in flight. */
     markPublicHistoryNarrowed(): void {
         this.publicNarrowingEpoch += 1;
@@ -201,11 +227,13 @@ export class DetectionsStore {
      * page does not show it reads it only for live announcements (`includeList`).
      */
     async refreshPublicHistory({ includeList = false }: { includeList?: boolean } = {}): Promise<void> {
-        const generation = this.accessGeneration;
+        const epoch = this.publicNarrowingEpoch;
         // A notification during an existing fetch must cause a new fetch after it,
         // rather than joining a response that predates an owner visibility change.
         if (this.loadPromise) await this.loadPromise;
-        if (generation !== this.accessGeneration) return;
+        // A narrowing already queued its own refresh (or a reload on a sharing change).
+        // This earlier refresh must not release views waiting for that one.
+        if (epoch !== this.publicNarrowingEpoch) return;
         // Whether a view shows the list is decided after that wait: the Dashboard may have closed
         // during it. With none open, anything held is withdrawn rather than kept past a visibility
         // change, and the next view to open reads it afresh; open guest modals and the Explorer
@@ -217,7 +245,7 @@ export class DetectionsStore {
             return;
         }
         const loaded = await this.loadInitial();
-        if (generation !== this.accessGeneration) return;
+        if (epoch !== this.publicNarrowingEpoch) return;
         if (!loaded) {
             this.clearHistory();
             this.historyStatus = 'failed';
@@ -251,26 +279,18 @@ export class DetectionsStore {
     async loadInitial(): Promise<boolean> {
         if (this.loadPromise) return this.loadPromise;
         const generation = this.accessGeneration;
+        const narrowingEpoch = untrack(() => this.publicNarrowingEpoch);
         const evidenceEpoch = this.ownerEvidenceEpoch;
         this.loadPromise = (async () => {
             this.isLoading = true;
             try {
-                const d = new Date();
-                d.setDate(d.getDate() - 3);
-                const startDate = toLocalYMD(d);
-                const [recent, countResult] = await Promise.all([
-                    fetchEvents({
-                        limit: this.MAX_ITEMS,
-                        startDate,
-                        requestKey: DETECTIONS_STORE_REQUEST_KEYS.list
-                    }),
-                    fetchEventsCount({
-                        startDate: toLocalYMD(),
-                        endDate: toLocalYMD(),
-                        requestKey: DETECTIONS_STORE_REQUEST_KEYS.count
-                    })
-                ]);
-                if (generation !== this.accessGeneration) return false;
+                let read = await this.readRecentHistory();
+                // An answer asked for in a language no longer on screen names its birds in that one.
+                while (read.language !== requestLanguage() && narrowingEpoch === this.publicNarrowingEpoch) {
+                    read = await this.readRecentHistory();
+                }
+                const { recent, countResult, language } = read;
+                if (narrowingEpoch !== this.publicNarrowingEpoch) return false;
                 // Read before an owner bird edit: the queued refresh supplies the current rows.
                 if (evidenceEpoch !== this.ownerEvidenceEpoch) return true;
                 // A newer authoritative read can reopen a choice (for example after reanalysis
@@ -281,10 +301,13 @@ export class DetectionsStore {
                         this.rememberPatch(detection);
                     }
                 }
+                // The same history in another language is not a change: views read their own again.
                 const changed = this.historyStatus === 'ready'
+                    && language === this.historyLanguage
                     && (countResult.count !== this.totalToday || JSON.stringify(recent) !== JSON.stringify(this.detections));
                 this.detections = recent;
                 this.totalToday = countResult.count;
+                this.historyLanguage = language;
                 this.historyStatus = 'ready';
                 if (changed) this.markMutated();
                 this.staleTracker.touch();
@@ -298,7 +321,7 @@ export class DetectionsStore {
                     logger.error('Failed to load initial detections', e);
                 }
                 // History already shown stays shown; only a first read that failed is unknown.
-                if (generation === this.accessGeneration && this.historyStatus !== 'ready') this.historyStatus = 'failed';
+                if (narrowingEpoch === this.publicNarrowingEpoch && this.historyStatus !== 'ready') this.historyStatus = 'failed';
                 return false;
             } finally {
                 // A superseded owner request must not unlock/clear a guest load.
@@ -309,6 +332,27 @@ export class DetectionsStore {
             }
         })();
         return this.loadPromise;
+    }
+
+    private async readRecentHistory(): Promise<{ recent: Detection[]; countResult: Awaited<ReturnType<typeof fetchEventsCount>>; language: string | null }> {
+        // Read before the requests go out: they are asked in the language on screen at this moment.
+        const language = requestLanguage();
+        const d = new Date();
+        d.setDate(d.getDate() - 3);
+        const startDate = toLocalYMD(d);
+        const [recent, countResult] = await Promise.all([
+            fetchEvents({
+                limit: this.MAX_ITEMS,
+                startDate,
+                requestKey: DETECTIONS_STORE_REQUEST_KEYS.list
+            }),
+            fetchEventsCount({
+                startDate: toLocalYMD(),
+                endDate: toLocalYMD(),
+                requestKey: DETECTIONS_STORE_REQUEST_KEYS.count
+            })
+        ]);
+        return { recent, countResult, language };
     }
 
     addDetection(detection: Detection) {
