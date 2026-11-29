@@ -14,7 +14,8 @@ export const INCIDENT_SIGNAL_PATHS = [
     'ml.worker_pools.background.circuit_open',
     'mqtt.frigate_availability.status',
     'media_storage.set_aside_pending',
-    'media_storage.kept_copies'
+    'media_storage.kept_copies',
+    'event_pipeline.snapshot_misses_common'
 ] as const;
 
 export type IncidentSignalPath = (typeof INCIDENT_SIGNAL_PATHS)[number];
@@ -92,6 +93,29 @@ export const STATEFUL_INCIDENTS: readonly StatefulIncident[] = [
         isOpen: (read) => {
             const kept = read('media_storage.kept_copies');
             return typeof kept === 'number' ? kept > 0 : null;
+        }
+    }
+];
+
+interface NoticeIncident {
+    component: string;
+    reasons: readonly string[];
+    /** Common enough to need the owner, or null when the reading does not say. */
+    isCommon(read: (path: IncidentSignalPath) => unknown): boolean | null;
+}
+
+/**
+ * Recorded faults that are only a notice while they are rare. Frigate keeps no snapshot for a bird
+ * that only flies past, so one miss is listed without opening an issue; the backend says when
+ * misses are common, and a reading that does not say keeps the issue open.
+ */
+export const NOTICE_INCIDENTS: readonly NoticeIncident[] = [
+    {
+        component: 'event_processor',
+        reasons: ['drop_classify_snapshot_unavailable'],
+        isCommon: (read) => {
+            const common = read('event_pipeline.snapshot_misses_common');
+            return typeof common === 'boolean' ? common : null;
         }
     }
 ];

@@ -103,6 +103,8 @@
   "errors_pipeline_critical": "{count, plural, one {# panne critique enregistrée.} other {# pannes critiques enregistrées.}}",
   "errors_pipeline_historical": "{count, plural, one {# panne historique enregistrée ; le pipeline s’est depuis rétabli.} other {# pannes historiques enregistrées ; le pipeline s’est depuis rétabli.}}",
   "errors_pipeline_dropped": "{count, plural, one {# événement a été abandonné à cause d’une panne.} other {# événements ont été abandonnés à cause d’une panne.}}",
+  "errors_pipeline_snapshot_misses": "{count, plural, one {# événement Frigate a été ignoré car Frigate n’avait pas de capture pour lui. C’est souvent normal pour les oiseaux qui passent très vite.} other {# événements Frigate ont été ignorés car Frigate n’avait pas de capture pour eux. C’est souvent normal pour les oiseaux qui passent très vite.}}",
+  "errors_notices_title": "Noté, pas un problème ouvert",
   "errors_filtered_title": "Détections filtrées",
   "errors_filtered_none": "Rien n’a encore été filtré.",
   "errors_filtered_summary": "{count, plural, one {# détection n’a pas satisfait vos réglages de détection.} other {# détections n’ont pas satisfait vos réglages de détection.}} C’est le filtre qui fonctionne, pas une panne.",

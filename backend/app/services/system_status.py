@@ -351,6 +351,7 @@ INCIDENT_SIGNAL_PATHS: tuple[str, ...] = (
     "mqtt.frigate_availability.status",
     "media_storage.set_aside_pending",
     "media_storage.kept_copies",
+    "event_pipeline.snapshot_misses_common",
 )
 
 

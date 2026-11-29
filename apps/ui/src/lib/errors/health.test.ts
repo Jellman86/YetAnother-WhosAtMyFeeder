@@ -3,34 +3,34 @@ import { describe, expect, it } from 'vitest';
 import { getFrigateMediaAdvisory, getVideoClassifierCardState } from './health';
 
 describe('frigate media advisory', () => {
-    const health = (started: number, dropReasons: Record<string, number>) => ({
-        event_pipeline: { started_events: started, drop_reasons: dropReasons }
+    const health = (started: number, dropReasons: Record<string, number>, common?: boolean) => ({
+        event_pipeline: { started_events: started, drop_reasons: dropReasons, snapshot_misses_common: common }
     });
 
-    it('flags elevated when snapshot-unavailable drops are a material share of a real sample', () => {
-        const advisory = getFrigateMediaAdvisory(health(100, { classify_snapshot_unavailable: 30 }));
+    it('is elevated exactly when the backend says snapshot misses are common', () => {
+        const advisory = getFrigateMediaAdvisory(health(30, { classify_snapshot_unavailable: 6 }, true));
         expect(advisory.elevated).toBe(true);
-        expect(advisory.dropped).toBe(30);
-        expect(advisory.rate).toBeCloseTo(0.3);
+        expect(advisory.dropped).toBe(6);
+        expect(advisory.rate).toBeCloseTo(0.2);
+        expect(getFrigateMediaAdvisory(health(247, { classify_snapshot_unavailable: 1 }, false)).elevated).toBe(false);
+        expect(getFrigateMediaAdvisory(health(30, { classify_snapshot_unavailable: 6 }, false)).elevated).toBe(false);
     });
 
     it('counts snapshot timeout drops too, but not config-driven filter drops', () => {
         const advisory = getFrigateMediaAdvisory(
-            health(100, { classify_snapshot_unavailable: 10, classify_snapshot_timeout: 8, filter_low_confidence: 500 })
+            health(100, { classify_snapshot_unavailable: 10, classify_snapshot_timeout: 8, filter_low_confidence: 500 }, true)
         );
         expect(advisory.dropped).toBe(18);
-        expect(advisory.elevated).toBe(true);
     });
 
-    it('stays quiet on a small sample even at a high rate', () => {
-        const advisory = getFrigateMediaAdvisory(health(10, { classify_snapshot_unavailable: 9 }));
-        expect(advisory.elevated).toBe(false);
-    });
-
-    it('stays quiet when the rate is low', () => {
-        const advisory = getFrigateMediaAdvisory(health(1000, { classify_snapshot_unavailable: 5 }));
-        expect(advisory.elevated).toBe(false);
-        expect(advisory.dropped).toBe(5);
+    it.each([
+        [30, { classify_snapshot_unavailable: 3, classify_snapshot_timeout: 3 }, true],
+        [19, { classify_snapshot_unavailable: 6 }, false],
+        [20, { classify_snapshot_unavailable: 4 }, false],
+        [40, { classify_snapshot_unavailable: 5, filter_low_confidence: 20 }, false],
+        [40, { classify_snapshot_unavailable: 6 }, true]
+    ] as const)('preserves the advice on older backends with %i started events and drops %j', (started, reasons, elevated) => {
+        expect(getFrigateMediaAdvisory(health(started, reasons)).elevated).toBe(elevated);
     });
 
     it('is safe with missing/empty health', () => {

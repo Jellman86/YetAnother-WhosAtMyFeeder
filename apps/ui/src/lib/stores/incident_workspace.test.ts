@@ -605,3 +605,44 @@ describe('incident workspace across an access change', () => {
         expect(store.readFreshness).not.toBe('failed');
     });
 });
+
+describe('Frigate snapshot misses', () => {
+    const miss = { id: 'snapshot-miss', component: 'event_processor', source: 'event_pipeline',
+        reason_code: 'drop_classify_snapshot_unavailable', severity: 'error' as const,
+        message: 'Dropped event due to classify_snapshot_unavailable', timestamp: '2026-11-29T08:19:00Z',
+        context: { camera: 'greenhousecam' } };
+    const workspaceWith = (eventPipeline: Record<string, unknown>) => ({ health: { event_pipeline: eventPipeline },
+        workspace_schema_version: 'test', classifier: {}, taxonomy_repair: {}, maintenance_coordinator: {}, focused_diagnostics: {}, startup_warnings: [],
+        backend_diagnostics: { captured_at: miss.timestamp, capacity: 500, total_events: 1, filtered_events: 1,
+            returned_events: 1, severity_counts: { error: 1 }, component_counts: { event_processor: 1 }, events: [miss] } });
+
+    it('lists one miss in many events as a notice with its count, camera and time, not as an open issue', () => {
+        const store = createIncidentWorkspaceStore();
+        store.ingestWorkspacePayload(workspaceWith({ started_events: 247, snapshot_misses_common: false }));
+        expect(store.currentIssues).toHaveLength(0);
+        expect(store.recentIncidents).toHaveLength(0);
+        expect(store.notices.map((incident) => [incident.primaryReasonCode, incident.status, incident.count, incident.cameras]))
+            .toEqual([['drop_classify_snapshot_unavailable', 'notice', 1, ['greenhousecam']]]);
+        expect(store.notices[0].live).toBe(false);
+        expect(store.isListed(`incident:${store.notices[0].id}`)).toBe(true);
+        expect(store.exportIncidents().current.map((incident) => incident.status)).toEqual(['notice']);
+    });
+
+    it('opens an issue once misses are common, or when the reading does not say', () => {
+        const store = createIncidentWorkspaceStore();
+        store.ingestWorkspacePayload(workspaceWith({ started_events: 30, snapshot_misses_common: true }));
+        expect(store.currentIssues.map((incident) => incident.status)).toEqual(['open']);
+        expect(store.notices).toHaveLength(0);
+        store.ingestWorkspacePayload(workspaceWith({ started_events: 30 }));
+        expect(store.currentIssues.map((incident) => incident.status)).toEqual(['open']);
+    });
+
+    it('keeps a snapshot timeout an open issue however rare', () => {
+        const store = createIncidentWorkspaceStore();
+        const timeout = { ...miss, id: 'snapshot-timeout', reason_code: 'drop_classify_snapshot_timeout' };
+        store.ingestWorkspacePayload({ ...workspaceWith({ started_events: 247, snapshot_misses_common: false }),
+            backend_diagnostics: { ...workspaceWith({}).backend_diagnostics, events: [timeout] } });
+        expect(store.currentIssues.map((incident) => incident.primaryReasonCode)).toEqual(['drop_classify_snapshot_timeout']);
+        expect(store.notices).toHaveLength(0);
+    });
+});

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+    degradingFaultDropCount,
     eventPipelineVerdict,
     faultDiagnostics,
     faultDropCount,
@@ -39,6 +40,58 @@ describe('event pipeline verdict', () => {
             fault_drops: 1,
             fault_drop_reasons: { classifier_empty_results: 1 }
         };
+        expect(eventPipelineVerdict(pipeline, 'ok')).toBe('degraded');
+    });
+
+    it('stays healthy when Frigate had no snapshot for one event in many', () => {
+        const pipeline = {
+            status: 'ok',
+            started_events: 247,
+            dropped_events: 1,
+            fault_drops: 1,
+            fault_drop_reasons: { classify_snapshot_unavailable: 1 },
+            snapshot_misses_common: false
+        };
+        expect(degradingFaultDropCount(pipeline)).toBe(0);
+        expect(eventPipelineVerdict(pipeline, 'ok')).toBe('ok');
+        // Still recorded: Health lists it with the other lost events.
+        expect(faultDropReasons(pipeline)).toEqual([{ reason: 'classify_snapshot_unavailable', count: 1 }]);
+    });
+
+    it('degrades once the backend says snapshot misses are common', () => {
+        const pipeline = {
+            status: 'ok',
+            started_events: 30,
+            dropped_events: 6,
+            fault_drops: 6,
+            fault_drop_reasons: { classify_snapshot_unavailable: 6 },
+            snapshot_misses_common: true
+        };
+        expect(eventPipelineVerdict(pipeline, 'ok')).toBe('degraded');
+    });
+
+    it('still degrades on a snapshot timeout alone, and on other faults beside a rare miss', () => {
+        const timeout = {
+            status: 'ok',
+            started_events: 247,
+            fault_drops: 1,
+            fault_drop_reasons: { classify_snapshot_timeout: 1 },
+            snapshot_misses_common: false
+        };
+        expect(eventPipelineVerdict(timeout, 'ok')).toBe('degraded');
+        const mixed = {
+            status: 'ok',
+            started_events: 247,
+            fault_drops: 2,
+            fault_drop_reasons: { classify_snapshot_unavailable: 1, save_and_notify_failed: 1 },
+            snapshot_misses_common: false
+        };
+        expect(degradingFaultDropCount(mixed)).toBe(1);
+        expect(eventPipelineVerdict(mixed, 'ok')).toBe('degraded');
+    });
+
+    it('treats a snapshot miss as a fault when the backend does not say whether misses are common', () => {
+        const pipeline = { status: 'ok', started_events: 247, fault_drops: 1, fault_drop_reasons: { classify_snapshot_unavailable: 1 } };
         expect(eventPipelineVerdict(pipeline, 'ok')).toBe('degraded');
     });
 

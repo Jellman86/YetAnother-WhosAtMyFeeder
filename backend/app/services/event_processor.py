@@ -6,7 +6,7 @@ import os
 import structlog
 from collections import Counter, deque
 from datetime import datetime, timezone
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Optional, Dict, Any, Tuple
 from types import SimpleNamespace
 from io import BytesIO
@@ -216,6 +216,25 @@ def drop_reason_severity(reason: str) -> str:
     if reason_key in _DROP_ERROR_REASONS:
         return "error"
     return "warning"
+
+
+# Frigate keeps no snapshot for a bird that only flies past, so an occasional miss is ordinary
+# and not by itself a reason to call the system Degraded. These thresholds say when misses are
+# common enough to need the owner: a meaningful sample, several misses, and a material share.
+SNAPSHOT_MISS_REASONS = ("classify_snapshot_unavailable", "classify_snapshot_timeout")
+SNAPSHOT_MISSES_MIN_STARTED = 20
+SNAPSHOT_MISSES_MIN_DROPPED = 5
+SNAPSHOT_MISSES_MIN_RATE = 0.15
+
+
+def snapshot_misses_common(started_events: int, drop_reasons: Mapping[str, int]) -> bool:
+    """Whether Frigate has had no snapshot for enough started events to need the owner."""
+    dropped = sum(int(drop_reasons.get(reason, 0)) for reason in SNAPSHOT_MISS_REASONS)
+    return (
+        started_events >= SNAPSHOT_MISSES_MIN_STARTED
+        and dropped >= SNAPSHOT_MISSES_MIN_DROPPED
+        and dropped / started_events >= SNAPSHOT_MISSES_MIN_RATE
+    )
 
 
 class EventProcessor:
@@ -440,6 +459,7 @@ class EventProcessor:
             "fault_drops": sum(fault_drop_reasons.values()),
             "expected_drop_reasons": expected_drop_reasons,
             "fault_drop_reasons": fault_drop_reasons,
+            "snapshot_misses_common": snapshot_misses_common(self._started_events, drop_reasons),
             "critical_failures": critical_failures,
             "last_stage_timeout": self._last_stage_timeout,
             "last_stage_failure": self._last_stage_failure,

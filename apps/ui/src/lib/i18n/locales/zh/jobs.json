@@ -103,6 +103,8 @@
   "errors_pipeline_critical": "{count, plural, other {已记录#个严重故障。}}",
   "errors_pipeline_historical": "{count, plural, other {已记录 # 个历史故障；管道此后已恢复。}}",
   "errors_pipeline_dropped": "{count, plural, other {有#个事件因故障被丢弃。}}",
+  "errors_pipeline_snapshot_misses": "{count, plural, other {由于 Frigate 没有快照，已丢弃 # 个事件。鸟类短暂停留时，这通常是正常的。}}",
+  "errors_notices_title": "已记录，不是待处理的问题",
   "errors_filtered_title": "已过滤的检测",
   "errors_filtered_none": "目前没有任何内容被过滤。",
   "errors_filtered_summary": "{count, plural, other {有#项检测未达到您的检测设置。这是过滤器在工作，并非故障。}}",
