@@ -255,11 +255,53 @@ async def test_a_legacy_record_with_only_a_cached_taxon_counts_as_its_filter_fin
     await _record("bb-legacy", TODAY.replace(hour=15), "Blackbird", sci="Turdus merula")
 
     body = await _assert_every_species_count_is_shown(unit, **TODAY_WINDOW)
-    # Visits match a stored taxon id only, so three visits; the capture count reads the cache too.
-    assert _species_counts(body)[BLACKBIRD] == (2 if unit == "visits" else 5)
+    # Both read the cache for a record with no id of its own, so it is the third visit today.
+    assert _species_counts(body)[BLACKBIRD] == (3 if unit == "visits" else 5)
     if unit == "visits":
         all_time = await _assert_every_species_count_is_shown(unit)
-        assert _species_counts(all_time)[BLACKBIRD] == 3
+        assert _species_counts(all_time)[BLACKBIRD] == 4
+
+
+@pytest.mark.asyncio
+async def test_a_confirmed_capture_saved_without_a_taxon_id_is_a_visit_of_its_species():
+    """#1155: a capture listed under its species in Captures was missing under the same species in Visits.
+
+    A capture saved while iNaturalist could not be reached is named from the bundled reference,
+    which carries no taxon id. The species is offered by the id earlier captures store, and the
+    capture count finds the new capture through the taxonomy cache; the visit list read only stored ids.
+    """
+    dove = "taxa:3017"
+    await _cache_taxon("Streptopelia decaocto", "Eurasian Collared Dove", 3017)
+    await _record(
+        "dove-earlier",
+        YESTERDAY.replace(hour=8),
+        "Eurasian Collared Dove",
+        sci="Streptopelia decaocto",
+        common="Eurasian Collared Dove",
+        taxa=3017,
+    )
+    await _record(
+        "dove-today",
+        TODAY.replace(hour=6, minute=59),
+        "Eurasian Collared Dove",
+        sci="Streptopelia decaocto",
+        common="Eurasian Collared Dove",
+    )
+    async with get_db() as db:
+        await db.execute("UPDATE detections SET manual_tagged = 1 WHERE frigate_event = 'dove-today'")
+        await db.commit()
+
+    for unit in ("captures", "visits"):
+        body = await _assert_every_species_count_is_shown(unit, **TODAY_WINDOW)
+        assert _species_counts(body)[dove] == 1, unit
+        confirmed = await _assert_every_species_count_is_shown(unit, **TODAY_WINDOW, owner_confirmed_only="true")
+        assert _species_counts(confirmed)[dove] == 1, unit
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/api/visits", params={**TODAY_WINDOW, "species": dove})
+    assert response.status_code == 200, response.text
+    visits = response.json()["visits"]
+    assert [(visit["visit_id"], visit["owner_confirmed"]) for visit in visits] == [("dove-today", True)]
 
 
 @pytest.mark.asyncio
