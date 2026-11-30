@@ -6,6 +6,7 @@ period, the Visits or Captures choice, and the other filters in the rail.
 """
 
 from datetime import datetime, timedelta
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -302,6 +303,120 @@ async def test_a_confirmed_capture_saved_without_a_taxon_id_is_a_visit_of_its_sp
     assert response.status_code == 200, response.text
     visits = response.json()["visits"]
     assert [(visit["visit_id"], visit["owner_confirmed"]) for visit in visits] == [("dove-today", True)]
+
+
+_GUEST = "guest"
+_WINDOW_KEYS = ("start_time", "end_time", "start_date", "end_date", "only_hidden")
+
+
+async def _record_doves_named_every_way():
+    """Doves and pigeons stored every way a record can name its species, each a visit of its own."""
+    await _cache_taxon("Streptopelia decaocto", "Eurasian Collared Dove", 3017)
+    # A second cache row with the same common name: a join on it would repeat the label-only dove.
+    await _cache_taxon("Streptopelia decaocto decaocto", "Eurasian Collared Dove", 3017)
+    dove = {"sci": "Streptopelia decaocto", "common": "Eurasian Collared Dove"}
+    await _record("dove-stored", TODAY.replace(hour=6), "Eurasian Collared Dove", **dove, taxa=3017)
+    await _record("dove-no-id", TODAY.replace(hour=7), "Eurasian Collared Dove", **dove)
+    await _record("dove-label-only", TODAY.replace(hour=8), "Eurasian Collared Dove")
+    await _record("dove-scientific-label", TODAY.replace(hour=9), "Streptopelia decaocto")
+    await _record("dove-local-name", TODAY.replace(hour=13), "Sierpówka", sci="Streptopelia decaocto")
+    await _record("dove-patio", TODAY.replace(hour=14), "Eurasian Collared Dove", **dove, camera="patio")
+    await _capture_favourite("dove-favourite", TODAY.replace(hour=15), "Eurasian Collared Dove", **dove)
+    await _record("dove-hidden", TODAY.replace(hour=16), "Eurasian Collared Dove", **dove, hidden=True)
+    await _record("dove-yesterday", YESTERDAY.replace(hour=7), "Eurasian Collared Dove", **dove)
+    # A species the taxonomy cache does not know: the record without an id is offered on its own.
+    pigeon = {"sci": "Columba palumbus", "common": "Common Wood-Pigeon"}
+    await _record("pigeon-stored", TODAY.replace(hour=17), "Common Wood-Pigeon", **pigeon, taxa=3048)
+    await _record("pigeon-no-id", TODAY.replace(hour=18), "Common Wood-Pigeon", **pigeon)
+    await _record("unknown-dove", TODAY.replace(hour=19), "Unknown Bird")
+    async with get_db() as db:
+        await db.execute("UPDATE detections SET manual_tagged = 1 WHERE frigate_event IN ('dove-no-id', 'dove-stored')")
+        await db.commit()
+
+
+async def _capture_favourite(event, at, display, **fields):
+    await _record(event, at, display, **fields)
+    async with get_db() as db:
+        await db.execute(
+            "INSERT INTO detection_favorites (detection_id) SELECT id FROM detections WHERE frigate_event = ?", (event,)
+        )
+        await db.commit()
+
+
+async def _captures_listed(client, params):
+    response = await client.get("/api/events", params={**params, "limit": 500})
+    assert response.status_code == 200, response.text
+    return {event["frigate_event"] for event in response.json()}
+
+
+async def _visits_listed(client, params):
+    """The captures held by the visits listed, and the visit total the list reports."""
+    response = await client.get("/api/visits", params={**params, "limit": 500})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    members: set[str] = set()
+    for visit in body["visits"]:
+        captures = await client.get(
+            f"/api/visits/{visit['visit_id']}/captures",
+            params={key: value for key, value in params.items() if key in _WINDOW_KEYS},
+        )
+        assert captures.status_code == 200, captures.text
+        members |= {capture["frigate_event"] for capture in captures.json()["captures"]}
+    return members, body["total"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "scope",
+    [
+        {},
+        TODAY_WINDOW,
+        {**TODAY_WINDOW, "camera": "patio"},
+        {**TODAY_WINDOW, "favorites": "true"},
+        {**TODAY_WINDOW, "owner_confirmed_only": "true"},
+        {**TODAY_WINDOW, "only_hidden": "true"},
+        _GUEST,
+    ],
+    ids=["all-time", "today", "camera", "favourites", "confirmed", "hidden", "guest"],
+)
+async def test_every_species_option_lists_the_same_captures_in_visits_as_in_captures(scope, monkeypatch):
+    """#1155: whatever a record stores of its species, Visits hold exactly the captures Captures lists.
+
+    Each record is a visit of its own, so under every option the visits' captures and the captures
+    are one set, and each count beside the option is that set's size in its unit.
+    """
+    from app.routers import events
+
+    monkeypatch.setattr(events, "batch_check_clips", AsyncMock(return_value={}))
+    await _record_doves_named_every_way()
+    if scope == _GUEST:
+        monkeypatch.setattr(settings.public_access, "enabled", True)
+        monkeypatch.setattr(settings.public_access, "show_historical_days", 0)
+        monkeypatch.setattr(settings.public_access, "historical_days_mode", "fixed")
+        monkeypatch.setattr(public_access, "public_utc_day", lambda now=None: TODAY.date())
+        app.dependency_overrides[get_auth_context_with_legacy] = lambda: AuthContext("guest")
+        scope = TODAY_WINDOW
+
+    capture_counts = _species_counts(await _filters(**scope, unit="captures"))
+    visit_counts = _species_counts(await _filters(**scope, unit="visits"))
+    assert capture_counts.keys() == visit_counts.keys()
+    found: dict[str, set[str]] = {}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        for option in capture_counts:
+            params = {**scope, "species": option}
+            captures = await _captures_listed(client, params)
+            members, visits = await _visits_listed(client, params)
+            assert members == captures, option
+            assert capture_counts[option] == len(captures), option
+            assert visit_counts[option] == visits, option
+            found[option] = captures
+
+    if scope == TODAY_WINDOW:
+        # The cases the option has to reach without a stored id are really in it.
+        assert {"dove-no-id", "dove-label-only", "dove-scientific-label", "dove-local-name"} <= found["taxa:3017"]
+        assert "dove-hidden" not in found["taxa:3017"]
+        assert "pigeon-no-id" not in found["taxa:3048"]
+        assert any("pigeon-no-id" in found[option] for option in found if option != "taxa:3048"), found
 
 
 @pytest.mark.asyncio
