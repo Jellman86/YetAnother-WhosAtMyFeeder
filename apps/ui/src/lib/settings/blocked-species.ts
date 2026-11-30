@@ -18,7 +18,8 @@ function collapseTrailingParenthetical(value: string | null | undefined): string
     return text.replace(/\s*\([^()]*\)\s*$/, '').trim() || text;
 }
 
-function canonicalKey(entry: BlockedSpeciesEntry): string {
+/** One key per species: its taxon id, else its scientific name, else its common name. */
+export function blockedSpeciesKey(entry: BlockedSpeciesEntry): string {
     if (entry.taxa_id != null) return `taxa:${entry.taxa_id}`;
     if (entry.scientific_name) return `scientific:${normalizeCase(entry.scientific_name)}`;
     if (entry.common_name) return `common:${normalizeCase(entry.common_name)}`;
@@ -77,7 +78,7 @@ export function mergeBlockedSpeciesEntries(entries: BlockedSpeciesEntry[]): Bloc
         if (entry.taxa_id == null && !entry.scientific_name && !entry.common_name) {
             continue;
         }
-        const key = canonicalKey(entry);
+        const key = blockedSpeciesKey(entry);
         if (!merged.has(key)) {
             merged.set(key, entry);
         }

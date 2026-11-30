@@ -3088,6 +3088,32 @@
         "title": "BlockSuggestedSpeciesRequest",
         "type": "object"
       },
+      "BlockedLabelLeftoverResponse": {
+        "description": "An older blocked label that visible captures still carry.",
+        "properties": {
+          "capture_count": {
+            "description": "Visible captures still carrying this blocked label.",
+            "title": "Capture Count",
+            "type": "integer"
+          },
+          "explorer_species": {
+            "description": "The Explorer `species` filter value that lists those captures.",
+            "title": "Explorer Species",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "capture_count",
+          "explorer_species"
+        ],
+        "title": "BlockedLabelLeftoverResponse",
+        "type": "object"
+      },
       "BlockedSpeciesEntry": {
         "properties": {
           "common_name": {
@@ -3128,6 +3154,85 @@
           }
         },
         "title": "BlockedSpeciesEntry",
+        "type": "object"
+      },
+      "BlockedSpeciesLeftoverResponse": {
+        "description": "A blocked species that visible captures are still named as.",
+        "properties": {
+          "capture_count": {
+            "description": "Visible captures still named as this blocked species.",
+            "title": "Capture Count",
+            "type": "integer"
+          },
+          "common_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Common Name"
+          },
+          "explorer_species": {
+            "description": "The Explorer `species` filter value that lists those captures.",
+            "title": "Explorer Species",
+            "type": "string"
+          },
+          "scientific_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scientific Name"
+          },
+          "taxa_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taxa Id"
+          }
+        },
+        "required": [
+          "capture_count",
+          "explorer_species"
+        ],
+        "title": "BlockedSpeciesLeftoverResponse",
+        "type": "object"
+      },
+      "BlockedSpeciesLeftoversResponse": {
+        "description": "The saved blocked entries that some visible capture still carries. Entries with none are left out.",
+        "properties": {
+          "labels": {
+            "items": {
+              "$ref": "#/components/schemas/BlockedLabelLeftoverResponse"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "species": {
+            "items": {
+              "$ref": "#/components/schemas/BlockedSpeciesLeftoverResponse"
+            },
+            "title": "Species",
+            "type": "array"
+          }
+        },
+        "required": [
+          "species",
+          "labels"
+        ],
+        "title": "BlockedSpeciesLeftoversResponse",
         "type": "object"
       },
       "Body_classify_image_api_classifier_classify_post": {
@@ -39256,6 +39361,36 @@
           }
         ],
         "summary": "Test Birdweather"
+      }
+    },
+    "/api/settings/blocked-species/leftovers": {
+      "get": {
+        "description": "Captures that kept a name the owner has since blocked. Read-only. Owner only.\n\nBlocking a species does not rename the captures already stored under it, and they are not\noffered for review anywhere else, so Settings counts them per blocked entry.",
+        "operationId": "get_blocked_species_leftovers_api_settings_blocked_species_leftovers_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlockedSpeciesLeftoversResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "Get Blocked Species Leftovers"
       }
     },
     "/api/settings/export": {

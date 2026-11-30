@@ -3547,6 +3547,7 @@
                 bind:videoClassificationFrames
                 bind:blockedLabels
                 bind:blockedSpecies
+                savedBlockedNamesKey={JSON.stringify([blockedSpeciesBaseline, blockedLabelsBaseline])}
                 {videoCircuitOpen}
                 {videoCircuitUntil}
                 {videoCircuitFailures}

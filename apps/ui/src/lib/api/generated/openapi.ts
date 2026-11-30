@@ -462,10 +462,26 @@ export interface components {
     BlockSuggestedSpeciesRequest: {
     expected_category_name: string;
 };
+    BlockedLabelLeftoverResponse: {
+    capture_count: number;
+    explorer_species: string;
+    label: string;
+};
     BlockedSpeciesEntry: {
     common_name?: string | null;
     scientific_name?: string | null;
     taxa_id?: number | null;
+};
+    BlockedSpeciesLeftoverResponse: {
+    capture_count: number;
+    common_name?: string | null;
+    explorer_species: string;
+    scientific_name?: string | null;
+    taxa_id?: number | null;
+};
+    BlockedSpeciesLeftoversResponse: {
+    labels: Array<components['schemas']['BlockedLabelLeftoverResponse']>;
+    species: Array<components['schemas']['BlockedSpeciesLeftoverResponse']>;
 };
     BodyClassifyImageApiClassifierClassifyPost: {
     image: string;
@@ -5855,6 +5871,15 @@ export interface paths {
       query: never;
       requestBody: components['schemas']['BirdWeatherTestRequest'];
       response: components['schemas']['ActionStatusResponse'];
+    };
+  };
+  "/api/settings/blocked-species/leftovers": {
+    get: {
+      operationId: "get_blocked_species_leftovers_api_settings_blocked_species_leftovers_get";
+      path: never;
+      query: never;
+      requestBody: unknown;
+      response: components['schemas']['BlockedSpeciesLeftoversResponse'];
     };
   };
   "/api/settings/export": {
