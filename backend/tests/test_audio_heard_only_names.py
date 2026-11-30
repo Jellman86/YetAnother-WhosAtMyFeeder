@@ -268,3 +268,19 @@ async def test_audio_history_names_a_heard_only_raven_in_the_reader_language(
 
     assert response.status_code == 200, response.text
     assert [item["species"] for item in response.json()["items"]] == [expected]
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("empty_taxonomy")
+async def test_the_ebird_store_is_read_under_the_regional_locale_the_owner_configured(
+    local_names, tmp_path, monkeypatch
+):
+    store = LocalizedNameStore(tmp_path / "regional_names.db")
+    store.upsert_many("pt_BR", [("Lophophanes cristatus", "chapim-de-crista")])
+    monkeypatch.setattr(audio_localization, "localized_names", store)
+    monkeypatch.setattr(settings.ebird, "locale", "pt_BR")
+    rows = [{"species": "Хохлатая синица", "scientific_name": "Lophophanes cristatus"}]
+
+    await localize_audio_detections(rows, "pt")
+
+    assert rows[0]["species"] == "chapim-de-crista"

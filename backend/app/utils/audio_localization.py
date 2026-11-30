@@ -14,6 +14,7 @@ from typing import Iterable, Optional
 
 import structlog
 import aiosqlite
+from app.config import settings
 from app.database import get_db
 from app.services.audio_identity import resolve_audio_identity
 from app.services.localized_names import localized_names
@@ -123,8 +124,11 @@ def _local_names_for(
     catalogue = species_name_lookup.language_names(
         {species_id for species_id in identities.values() if species_id is not None}, language=language
     )
-    # The eBird store holds the owner's configured locale only, and never English.
-    ebird = localized_names.lookup_many(names, language) if language != "en" else {}
+    # The eBird store holds the owner's configured locale only, and never English. It is
+    # stored as configured, so a reader of `pt` finds the names kept under `pt_BR`.
+    configured = settings.ebird.locale
+    ebird_locale = configured if normalize_language(configured) == language else language
+    ebird = localized_names.lookup_many(names, ebird_locale) if language != "en" else {}
     return {
         key: (catalogue.get(species_id) if species_id is not None else None, ebird.get(key))
         for key, species_id in identities.items()
