@@ -165,8 +165,10 @@ async def _capture(repo, db: aiosqlite.Connection, monkeypatch) -> dict:
     captured = {
         "history": await repo.get_audio_history(limit=4),
         "history_page_two": await repo.get_audio_history(limit=4, offset=4),
+        # Captured with "ro". The species filter has since learned scientific names (#1167), where "ro"
+        # also finds Troglodytes; "rob" picks out the same captured rows under either rule.
         "history_filtered": await repo.get_audio_history(
-            start_date=window_start, end_date=window_end, species="ro", source="garden", min_confidence=0.6
+            start_date=window_start, end_date=window_end, species="rob", source="garden", min_confidence=0.6
         ),
         "history_bounded": await repo.get_audio_history(maximum_end=datetime(2033, 6, 10, 8, 0, 30)),
         "summary": await repo.get_audio_history_summary(),

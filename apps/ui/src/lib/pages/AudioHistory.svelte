@@ -939,7 +939,7 @@
                     type="search"
                     bind:value={searchInput}
                     oninput={handleSearchInput}
-                    class="input-base min-h-11 w-full pl-10 pr-12 text-sm focus-visible:ring-2 focus-visible:ring-focus"
+                    class="input-base min-h-11 w-full pl-10 pr-12 text-sm [&::-webkit-search-cancel-button]:hidden focus-visible:ring-2 focus-visible:ring-focus"
                     placeholder={canSearchSources
                         ? $_('audio.history.search_placeholder', { default: 'Search species or source…' })
                         : $_('audio.history.search_species_placeholder', { default: 'Search species…' })}

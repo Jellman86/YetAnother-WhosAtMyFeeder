@@ -29,18 +29,31 @@ pytestmark = pytest.mark.usefixtures("history_pool")
 
 RAVEN_ID = 7103
 TIT_ID = 4201
+JACKDAW_ID = 7056
+# The garden model's own concept for the jackdaw, filed under the name the catalogue records as a synonym.
+OLD_JACKDAW_ID = 21899
 
 
 def _catalogue(path) -> None:
     upgrade_catalog(path)
     with sqlite3.connect(path) as db:
-        for species_id, scientific in ((RAVEN_ID, "Corvus corax"), (TIT_ID, "Lophophanes cristatus")):
+        for species_id, scientific, provider in (
+            (RAVEN_ID, "Corvus corax", "ioc"),
+            (TIT_ID, "Lophophanes cristatus", "ioc"),
+            (JACKDAW_ID, "Coloeus monedula", "ioc"),
+            (OLD_JACKDAW_ID, "Corvus monedula", "google-speciesnet"),
+        ):
             db.execute("INSERT INTO species(species_id,rank,status) VALUES (?,'species','accepted')", (species_id,))
             db.execute(
                 "INSERT INTO species_concepts(species_id,provider,provider_taxon_id,source_release,scientific_name) "
-                "VALUES (?,'ioc',?,'14.2',?)",
-                (species_id, scientific, scientific),
+                "VALUES (?,?,?,'14.2',?)",
+                (species_id, provider, scientific, scientific),
             )
+        db.execute(
+            "INSERT INTO species_aliases(alias,alias_kind,species_id,resolution,source) "
+            "VALUES ('Corvus monedula','synonym',?,'resolved','catalogue-of-life')",
+            (JACKDAW_ID,),
+        )
         db.executemany(
             "INSERT INTO species_names(species_id,language_tag,name,name_kind,preferred,provider,source_release) "
             "VALUES (?,?,?,'vernacular',1,'ioc','14.2')",
@@ -50,6 +63,10 @@ def _catalogue(path) -> None:
                 (RAVEN_ID, "zh", "渡鸦"),
                 (TIT_ID, "en", "Crested Tit"),
                 (TIT_ID, "ru", "Хохлатая синица"),
+                (JACKDAW_ID, "en", "Western Jackdaw"),
+                (JACKDAW_ID, "ru", "Галка"),
+                (JACKDAW_ID, "de", "Dohle"),
+                (OLD_JACKDAW_ID, "en", "eurasian jackdaw"),
             ],
         )
 
@@ -58,11 +75,17 @@ class _CountingLookup(SpeciesNameLookup):
     def __init__(self, path) -> None:
         super().__init__(path)
         self.calls: list[set[int]] = []
+        self.other_name_calls: list[set[int]] = []
 
     def language_names(self, species_ids, *, language):
         wanted = set(species_ids)
         self.calls.append(wanted)
         return super().language_names(wanted, language=language)
+
+    def other_names(self, species_ids):
+        wanted = set(species_ids)
+        self.other_name_calls.append(wanted)
+        return super().other_names(wanted)
 
 
 @pytest.fixture
@@ -312,9 +335,11 @@ async def _store_heard_raven_and_tit() -> None:
         # The string BirdNET-Go stored still finds it.
         ("en", {"search": "синица"}, ["Crested Tit"]),
         ("en", {"species": "синица"}, ["Crested Tit"]),
-        # The scientific name still finds it, and a name for another species does not.
+        # The scientific name still finds it.
         ("en", {"search": "corvus"}, ["Northern Raven"]),
         ("en", {"search": "crested"}, ["Crested Tit"]),
+        # A name in another language is matched only from three characters, so a short text
+        # cannot pull in every species with a name that happens to contain it.
         ("en", {"search": "渡鸦"}, []),
     ],
 )
@@ -403,3 +428,120 @@ async def test_the_event_list_names_every_event_heard_calls_in_one_catalogue_rea
         assert events[event_id]["audio_context_species"] == ["渡鸦", "Crested Tit"]
     # One read for the events' own heard species and one for every event's nearby calls, not one per event.
     assert len(local_names.calls) == 2
+
+
+def test_a_species_other_names_include_every_language_and_its_recorded_synonyms(tmp_path):
+    path = tmp_path / "catalog.db"
+    _catalogue(path)
+
+    names = SpeciesNameLookup(path).other_names([JACKDAW_ID, RAVEN_ID, 99])
+
+    assert names == {
+        # Its names in every language, its synonym, and the name recorded under that synonym.
+        JACKDAW_ID: frozenset({"western jackdaw", "галка", "dohle", "corvus monedula", "eurasian jackdaw"}),
+        RAVEN_ID: frozenset({"northern raven", "ворон", "渡鸦"}),
+    }
+
+
+def test_an_unreadable_catalogue_has_no_other_names(tmp_path):
+    assert SpeciesNameLookup(tmp_path / "absent.db").other_names([JACKDAW_ID]) == {}
+
+
+async def _store_heard_jackdaw_and_raven() -> None:
+    stamp = (datetime.now(timezone.utc) - timedelta(hours=1)).replace(microsecond=0, tzinfo=None)
+    async with get_db() as db:
+        await db.executemany(
+            """INSERT INTO audio_detections (timestamp, species, confidence, sensor_id, raw_data, scientific_name)
+               VALUES (?, ?, 0.9, 'Garden Mic', ?, ?)""",
+            [
+                (stamp.isoformat(sep=" "), "Галка", json.dumps({"detectionId": 11}), "Coloeus monedula"),
+                (stamp.isoformat(sep=" "), "Ворон", json.dumps({"detectionId": 12}), "Corvus corax"),
+            ],
+        )
+        await db.commit()
+
+
+async def _audio_surfaces(params: dict, headers: dict) -> tuple[list[str], int, int]:
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        history = await client.get("/api/audio/history", params={"days": 2, **params}, headers=headers)
+        summary = await client.get("/api/audio/summary", params={"days": 2, **params}, headers=headers)
+        heatmap = await client.get("/api/audio/activity-heatmap", params={"days": 2, **params}, headers=headers)
+    for response in (history, summary, heatmap):
+        assert response.status_code == 200, response.text
+    return (
+        [item["species"] for item in history.json()["items"]],
+        summary.json()["total"],
+        heatmap.json()["total_count"],
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("empty_taxonomy")
+@pytest.mark.parametrize("field", ["search", "species"])
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # The scientific name, in any case, as the search box already matched it (#1167).
+        ("Coloeus monedula", ["Western Jackdaw"]),
+        ("corvus corax", ["Northern Raven"]),
+        # The shown name and the name BirdNET-Go stored keep working.
+        ("Western Jackdaw", ["Western Jackdaw"]),
+        ("Галка", ["Western Jackdaw"]),
+        # Another name the catalogue records: the name filed under its older genus (#1162), and
+        # its name in a language that is neither the reader's nor BirdNET-Go's.
+        ("Eurasian Jackdaw", ["Western Jackdaw"]),
+        ("dohle", ["Western Jackdaw"]),
+        ("ворон", ["Northern Raven"]),
+    ],
+)
+async def test_search_and_species_filter_find_a_call_by_any_name_the_catalogue_records(
+    local_names, monkeypatch, field, text, expected
+):
+    monkeypatch.setattr(settings.auth, "enabled", False)
+    monkeypatch.setattr(settings.public_access, "enabled", False)
+    await _store_heard_jackdaw_and_raven()
+
+    names, total, heatmap_total = await _audio_surfaces({field: text}, {"Accept-Language": "en"})
+
+    # What a call is shown as does not change: only what finds it.
+    assert names == expected
+    assert total == heatmap_total == len(expected)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("empty_taxonomy")
+@pytest.mark.parametrize("field", ["search", "species"])
+async def test_a_guest_finds_the_same_calls_by_scientific_and_other_names(local_names, monkeypatch, field):
+    for key, value in {"enabled": True, "initial_setup_complete": True, "username": "owner"}.items():
+        monkeypatch.setattr(settings.auth, key, value)
+    for key, value in {
+        "enabled": True,
+        "historical_days_mode": "custom",
+        "show_historical_days": 2,
+        "show_audio": True,
+        "show_camera_names": True,
+    }.items():
+        monkeypatch.setattr(settings.public_access, key, value)
+    monkeypatch.setattr(settings.frigate, "camera_audio_mapping", {})
+    await _store_heard_jackdaw_and_raven()
+
+    for text in ("Coloeus monedula", "Eurasian Jackdaw"):
+        names, total, heatmap_total = await _audio_surfaces({field: text}, {"Accept-Language": "en"})
+        assert names == ["Western Jackdaw"], text
+        assert total == heatmap_total == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("empty_taxonomy")
+async def test_other_names_are_read_once_for_every_heard_species(local_names, monkeypatch):
+    monkeypatch.setattr(settings.auth, "enabled", False)
+    monkeypatch.setattr(settings.public_access, "enabled", False)
+    await _store_heard_jackdaw_and_raven()
+    await _store_heard_raven_and_tit()
+
+    names, _total, _heatmap = await _audio_surfaces({"search": "jackdaw"}, {"Accept-Language": "en"})
+
+    assert names == ["Western Jackdaw"]
+    # One batched read per surface, never one per species.
+    assert local_names.other_name_calls == [{JACKDAW_ID, RAVEN_ID, TIT_ID}] * 3

@@ -170,6 +170,75 @@ class SpeciesNameLookup:
         finally:
             connection.close()
 
+    def other_names(self, species_ids: Iterable[int]) -> dict[int, frozenset[str]]:
+        """Every name the catalogue records for each species, casefolded, for finding it by any of them.
+
+        Its vernacular names and the owner's renames in every language, its recorded scientific
+        synonyms, and the names recorded for another catalogue entry filed under one of those
+        synonyms: the garden model knows the jackdaw only as "eurasian jackdaw" under
+        `Corvus monedula`, which the bird list records as a synonym of `Coloeus monedula`. A
+        synonym recorded for more than one species is skipped, since it names neither for sure.
+        This is for finding, never for identity: a stray match shows one more call in a search,
+        where a wrong identity would rewrite history.
+        One read of the catalogue for the whole set; species it does not hold are left out.
+        """
+        names_wanted = {int(value) for value in species_ids if value is not None}
+        if not names_wanted:
+            return {}
+        wanted = sorted(names_wanted)
+        placeholders = ",".join(["?"] * len(wanted))
+
+        try:
+            connection = sqlite3.connect(f"file:{self._resolved_path()}?mode=ro", uri=True)
+        except sqlite3.Error as error:
+            log.debug("Species catalogue unavailable for naming", error=str(error))
+            return {}
+
+        names: dict[int, set[str]] = {}
+        try:
+            for species_id, name in connection.execute(
+                f"SELECT species_id, name FROM species_names WHERE species_id IN ({placeholders})"
+                f" UNION ALL SELECT species_id, name FROM species_name_overrides WHERE species_id IN ({placeholders})",
+                [*wanted, *wanted],
+            ):
+                if name and str(name).strip():
+                    names.setdefault(int(species_id), set()).add(str(name).strip().casefold())
+
+            synonym_owners: dict[str, set[int]] = {}
+            for alias, species_id in connection.execute(
+                "SELECT alias, species_id FROM species_aliases WHERE resolution = 'resolved'"
+                " AND alias_kind = 'synonym' AND species_id IS NOT NULL AND alias COLLATE NOCASE IN"
+                f" (SELECT alias FROM species_aliases WHERE species_id IN ({placeholders}))",
+                wanted,
+            ):
+                synonym_owners.setdefault(str(alias).strip().casefold(), set()).add(int(species_id))
+            synonyms = {
+                alias: owner
+                for alias, owners in synonym_owners.items()
+                if alias and len(owners) == 1 and (owner := next(iter(owners))) in names_wanted
+            }
+            for alias, owner in synonyms.items():
+                names.setdefault(owner, set()).add(alias)
+
+            if synonyms:
+                aliases = sorted(synonyms)
+                for scientific, name in connection.execute(
+                    "SELECT c.scientific_name, n.name FROM species_concepts c"
+                    " JOIN species_names n ON n.species_id = c.species_id"
+                    f" WHERE c.scientific_name COLLATE NOCASE IN ({','.join(['?'] * len(aliases))})",
+                    aliases,
+                ):
+                    owner = synonyms.get(str(scientific).strip().casefold())
+                    if owner is not None and name and str(name).strip():
+                        names[owner].add(str(name).strip().casefold())
+        except sqlite3.Error as error:
+            log.debug("Species catalogue unreadable for naming", error=str(error))
+            return {}
+        finally:
+            connection.close()
+
+        return {species_id: frozenset(found) for species_id, found in names.items()}
+
     def display_names(self, species_ids: Iterable[int], *, language: Optional[str]) -> dict[int, str]:
         return {
             species_id: names.display

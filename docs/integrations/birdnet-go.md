@@ -194,8 +194,12 @@ species that has only ever been heard is named from the bundled species list, in
 you gave the species yourself, and then from the eBird names YA-WAMF keeps for your eBird
 language. No lookup goes out to the network for it. When neither has a name in your language,
 the call shows the English name if BirdNET-Go's name belongs to another language, and otherwise
-keeps BirdNET-Go's name, which may already be in your language. Searching Audio history finds a
-call by the name it is shown under as well as by BirdNET-Go's own name and the scientific name.
+keeps BirdNET-Go's name, which may already be in your language. Searching Audio history, or
+filtering it by species, finds a call by the name it is shown under as well as by BirdNET-Go's own
+name and the scientific name. From three letters it also finds a call by another name the bundled
+species list holds for that bird: its name in another language, or an older name, so "Eurasian
+Jackdaw" finds calls shown as "Western Jackdaw". A few letters that appear in the names of more
+than 20 of your heard species match only the names on screen.
 
 ### Filtering low-confidence detections
 By default YA-WAMF stores every BirdNET-Go detection it receives. To drop noisy low-confidence detections at ingest, set `frigate.audio_min_confidence` (`0.0`–`1.0`) in `config/config.json` or through `PUT /api/settings` as `audio_min_confidence`. It has no Settings control or environment variable yet. Detections below the threshold are neither buffered for correlation nor written to history. The default `0.0` stores everything. BirdNET-Go also has its own confidence and dynamic-threshold controls upstream; this setting is an additional YA-WAMF-side floor.
