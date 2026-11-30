@@ -1,6 +1,6 @@
 # Translating YA-WAMF
 
-How to add a language to the web app, or improve one that is there. You need Git and Node.js; you
+How to add a language to the web app, or improve one that is there. You need Git and Node.js 22; you
 do not need Python, Frigate or a camera.
 
 A new language starts as a **draft**. A draft lives in the repository and is checked on every pull
@@ -39,8 +39,17 @@ Polish (`pl`) is already listed as a draft, so for Polish start at step 3.
    ```
 
 2. Copy `locales/de.ts` to `locales/<code>.ts` and change `./de/` to `./<code>/` in it. In
-   `i18n/index.ts`, add the language's line inside the block for drafts (`if (import.meta.env.VITE_DRAFT_LANGUAGES === '1')`), and add its
-   plural forms to `REQUIRED_FORMS` in `locales.plurals.test.ts` (see [Plurals](#plurals)).
+   `i18n/index.ts`, register it inside the block for drafts, beside Polish:
+
+   ```ts
+   if (import.meta.env.VITE_DRAFT_LANGUAGES === '1') {
+       registerLocaleWithRetry('pl', () => import('./locales/pl'));
+       registerLocaleWithRetry('<code>', () => import('./locales/<code>'));
+   }
+   ```
+
+   Then add its plural forms to `REQUIRED_FORMS` in `locales.plurals.test.ts` (see
+   [Plurals](#plurals)).
 3. Create `locales/<code>/` and copy in the English files you are going to translate. Start with
    the ones a person sees first: `nav.json`, `common.json`, `dashboard.json`, `events.json`,
    `detection.json`.
@@ -122,8 +131,9 @@ cd apps/ui
 VITE_DRAFT_LANGUAGES=1 VITE_BACKEND_PROXY_TARGET=http://<your-yawamf-address> npm run dev
 ```
 
-Open `http://localhost:3000`. The language pickers (the sidebar, **Settings → Appearance** and the
-first screen of setup) now list your language marked "(draft)". Choose it and walk through the
+Open `http://localhost:3000`. The language pickers (the sidebar, **Settings → Display → Appearance**
+and, before setup is finished, the first screen of the setup wizard) now list your language marked
+"(draft)". Choose it and walk through the
 pages: strings you have not translated show in English, and long words that do not fit are easiest
 to find at a narrow window width. Without `VITE_DRAFT_LANGUAGES=1` the draft is not offered and is
 not built into the app: `npm run build` fails if any of a draft, even its name, would reach the
@@ -133,8 +143,8 @@ released app.
 
 Branch from `dev` and open the pull request into `dev` (see [Contributing](../../CONTRIBUTING.md)).
 Say which files you translated and what is left. A draft pull request needs only the files under
-`locales/<code>/`, the glossary row, and one changelog fragment under `changelog.d/` once the
-language is published. Partial work is welcome.
+`locales/<code>/` (and the glossary row, in the first one). The pull request that publishes the
+language adds one changelog fragment under `changelog.d/`. Partial work is welcome.
 
 ## Publishing a finished language
 
