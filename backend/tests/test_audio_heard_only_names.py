@@ -361,3 +361,45 @@ async def test_a_history_page_without_a_search_reads_the_catalogue_once(local_na
         # One read to match the search and one to name the page.
         assert len(local_names.calls) == 3
 
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("empty_taxonomy")
+async def test_the_event_list_names_every_event_heard_calls_in_one_catalogue_read(local_names, monkeypatch):
+    monkeypatch.setattr(settings.auth, "enabled", False)
+    monkeypatch.setattr(settings.public_access, "enabled", False)
+    monkeypatch.setattr(settings.frigate, "camera_audio_mapping", {"heard-cam": "*"})
+    base = datetime.now(timezone.utc).replace(microsecond=0, tzinfo=None) - timedelta(hours=2)
+    event_ids = [f"evt-heard-only-{index}" for index in range(3)]
+    async with get_db() as db:
+        await db.execute("DELETE FROM detections WHERE camera_name = 'heard-cam'")
+        for index, event_id in enumerate(event_ids):
+            stamp = base + timedelta(minutes=20 * index)
+            await db.execute(
+                """INSERT INTO detections (detection_time, detection_index, score, display_name, category_name,
+                       frigate_event, camera_name, is_hidden, manual_tagged, audio_confirmed, audio_species, audio_score)
+                   VALUES (?, 1, 0.8, 'Great Tit', 'Great Tit', ?, 'heard-cam', 0, 0, 0, 'Ворон', 0.7)""",
+                (stamp.isoformat(sep=" "), event_id),
+            )
+            await db.executemany(
+                """INSERT INTO audio_detections (timestamp, species, confidence, sensor_id, raw_data, scientific_name)
+                   VALUES (?, ?, 0.7, 'mic1', '{}', ?)""",
+                [
+                    ((stamp - timedelta(seconds=10)).isoformat(sep=" "), "Ворон", "Corvus corax"),
+                    ((stamp + timedelta(seconds=10)).isoformat(sep=" "), "Хохлатая синица", "Lophophanes cristatus"),
+                ],
+            )
+        await db.commit()
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get(
+            "/api/events", params={"camera": "heard-cam", "limit": 10}, headers={"Accept-Language": "zh"}
+        )
+
+    assert response.status_code == 200, response.text
+    events = {event["frigate_event"]: event for event in response.json()}
+    for event_id in event_ids:
+        assert events[event_id]["audio_species"] == "渡鸦"
+        assert events[event_id]["audio_context_species"] == ["渡鸦", "Crested Tit"]
+    # One read for the events' own heard species and one for every event's nearby calls, not one per event.
+    assert len(local_names.calls) == 2
