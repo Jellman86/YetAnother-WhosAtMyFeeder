@@ -27,9 +27,17 @@ log = structlog.get_logger()
 
 # A name the cache does not hold yet is asked of iNaturalist; a slow answer must not hold Settings.
 TAXON_NAME_TIMEOUT_SECONDS = 5.0
+# A list read in a new language for the first time asks for several names; a few at a time keeps
+# the wait near one lookup without sending the whole list to the provider at once.
+TAXON_NAME_CONCURRENCY = 4
 
 
-async def _taxon_name(taxa_id: int, language: str) -> str | None:
+async def _taxon_name(taxa_id: int, language: str, limit: asyncio.Semaphore) -> str | None:
+    async with limit:
+        return await _taxon_name_now(taxa_id, language)
+
+
+async def _taxon_name_now(taxa_id: int, language: str) -> str | None:
     try:
         if language == "en":
             return await taxonomy_service.get_canonical_english_name(taxa_id)
@@ -54,9 +62,10 @@ async def names_for_entries(entries: Sequence[BlockedSpeciesEntry], language: st
         return cached_taxa.get((entry.scientific_name or "").casefold())
 
     # The connection is given back first: a name the cache lacks may be asked of the provider.
-    taxon_names = {
-        taxa_id: await _taxon_name(taxa_id, language) for taxa_id in {taxon_of(entry) for entry in entries} - {None}
-    }
+    taxa_ids = sorted({taxa_id for entry in entries if (taxa_id := taxon_of(entry)) is not None})
+    limit = asyncio.Semaphore(TAXON_NAME_CONCURRENCY)
+    looked_up = await asyncio.gather(*(_taxon_name(taxa_id, language, limit) for taxa_id in taxa_ids))
+    taxon_names = dict(zip(taxa_ids, looked_up))
     names: list[str | None] = [taxon_names.get(taxon_of(entry)) for entry in entries]
 
     unnamed = [index for index, name in enumerate(names) if not name and entries[index].scientific_name]
