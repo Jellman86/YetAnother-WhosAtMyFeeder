@@ -125,14 +125,22 @@ class SpeciesMatch:
         )
 
 
-def capture_taxon_match(taxa_id: int) -> SpeciesMatch:
-    """A capture filter by taxon id also finds a record with no id of its own through the taxonomy cache."""
+def taxon_match(taxa_id: int) -> SpeciesMatch:
+    """A filter by taxon id also finds a record with no id of its own through the taxonomy cache.
+
+    A capture saved while iNaturalist could not be reached is named from the bundled reference,
+    which carries no id, so captures and visits both read the cache or they list different records (#1155).
+    """
     return SpeciesMatch(cached_taxa_ids=(taxa_id,))
 
 
-def visit_taxon_match(taxa_id: int) -> SpeciesMatch:
-    """A visit filter by taxon id finds only the records that store it."""
-    return SpeciesMatch(taxa_ids=(taxa_id,))
+def cached_names_match_sql(cache_alias: str, alias: str = "d") -> str:
+    """The taxonomy cache rows under ``cache_alias`` that name the record under ``alias``."""
+    return (
+        f"(({alias}.scientific_name IS NOT NULL AND LOWER({cache_alias}.scientific_name) = LOWER({alias}.scientific_name))"
+        f" OR ({alias}.scientific_name IS NULL AND (LOWER({cache_alias}.scientific_name) = LOWER({alias}.display_name)"
+        f" OR LOWER({cache_alias}.common_name) = LOWER({alias}.display_name))))"
+    )
 
 
 def _label_columns(alias: str) -> tuple[str, ...]:
@@ -144,8 +152,14 @@ def _label_columns(alias: str) -> tuple[str, ...]:
     )
 
 
-def species_match_sql(match: SpeciesMatch, alias: str = "d", *, taxonomy_joined: bool = False) -> tuple[str, list]:
-    """The terms as one condition on ``alias``; a cached taxon id reads ``tc_filter`` when it is joined."""
+def species_match_sql(
+    match: SpeciesMatch, alias: str = "d", *, taxonomy_joined: bool = False, taxonomy_lookup: bool = False
+) -> tuple[str, list]:
+    """The terms as one condition on ``alias``.
+
+    A cached taxon id reads ``tc_filter`` when it is joined. With ``taxonomy_lookup`` it reads the
+    taxonomy cache in a subquery instead, for a reader that cannot take a join repeating a record.
+    """
     clauses: list[str] = []
     params: list = []
     if match.labels:
@@ -161,10 +175,18 @@ def species_match_sql(match: SpeciesMatch, alias: str = "d", *, taxonomy_joined:
         clauses.append(f"{alias}.taxa_id = ?")
         params.append(taxa_id)
     for taxa_id in match.cached_taxa_ids:
-        clauses.append(
-            f"COALESCE({alias}.taxa_id, tc_filter.taxa_id) = ?" if taxonomy_joined else f"{alias}.taxa_id = ?"
-        )
-        params.append(taxa_id)
+        if taxonomy_joined:
+            clauses.append(f"COALESCE({alias}.taxa_id, tc_filter.taxa_id) = ?")
+            params.append(taxa_id)
+        elif taxonomy_lookup:
+            clauses.append(
+                f"({alias}.taxa_id = ? OR ({alias}.taxa_id IS NULL AND EXISTS (SELECT 1 FROM taxonomy_cache tc_lookup"
+                f" WHERE tc_lookup.taxa_id = ? AND {cached_names_match_sql('tc_lookup', alias)})))"
+            )
+            params.extend([taxa_id, taxa_id])
+        else:
+            clauses.append(f"{alias}.taxa_id = ?")
+            params.append(taxa_id)
     for name in match.scientific_names:
         clauses.append(f"LOWER({alias}.scientific_name) = LOWER(?)")
         params.append(name)
@@ -3052,12 +3074,7 @@ class DetectionRepository:
         """
         )
         if needs_taxonomy_cache:
-            query += """
-            LEFT JOIN taxonomy_cache tc_filter
-                ON ((d.scientific_name IS NOT NULL AND LOWER(tc_filter.scientific_name) = LOWER(d.scientific_name))
-                    OR (d.scientific_name IS NULL AND (LOWER(tc_filter.scientific_name) = LOWER(d.display_name)
-                        OR LOWER(tc_filter.common_name) = LOWER(d.display_name))))
-            """
+            query += f"\n            LEFT JOIN taxonomy_cache tc_filter ON {cached_names_match_sql('tc_filter')}\n"
         params: list = []
         conditions = []
 
@@ -3231,12 +3248,7 @@ class DetectionRepository:
         needs_taxonomy_cache = bool(has_taxonomy_cache and taxa_id is not None)
         joins = "LEFT JOIN detection_favorites f ON f.detection_id = d.id"
         if needs_taxonomy_cache:
-            joins += """
-            LEFT JOIN taxonomy_cache tc_filter
-                ON ((d.scientific_name IS NOT NULL AND LOWER(tc_filter.scientific_name) = LOWER(d.scientific_name))
-                    OR (d.scientific_name IS NULL AND (LOWER(tc_filter.scientific_name) = LOWER(d.display_name)
-                        OR LOWER(tc_filter.common_name) = LOWER(d.display_name))))
-            """
+            joins += f"\n            LEFT JOIN taxonomy_cache tc_filter ON {cached_names_match_sql('tc_filter')}\n"
         params: list = []
         conditions = []
 
@@ -3277,7 +3289,7 @@ class DetectionRepository:
                 params.extend(any_params)
         if taxa_id is not None:
             taxa_condition, taxa_params = species_match_sql(
-                capture_taxon_match(taxa_id), "d", taxonomy_joined=needs_taxonomy_cache
+                taxon_match(taxa_id), "d", taxonomy_joined=needs_taxonomy_cache
             )
             conditions.append(taxa_condition)
             params.extend(taxa_params)

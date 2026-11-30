@@ -4,7 +4,7 @@ from datetime import datetime
 from app.repositories.detection_repository import (
     DETECTION_SELECT_COLUMNS,
     species_match_sql,
-    visit_taxon_match,
+    taxon_match,
     Detection,
     DetectionRepository,
     _row_to_detection,
@@ -217,7 +217,10 @@ class VisitRepository(DetectionRepository):
                 params.extend(values)
             clauses.append("(" + " OR ".join(species_clauses) + ")")
         if taxa_id is not None:
-            clause, values = species_match_sql(visit_taxon_match(taxa_id), "d")
+            # A subquery rather than the capture count's join: a join can repeat a visit's member.
+            clause, values = species_match_sql(
+                taxon_match(taxa_id), "d", taxonomy_lookup=await self._table_exists("taxonomy_cache")
+            )
             clauses.append(clause)
             params.extend(values)
         species_ids_clause, species_ids_params = species_ids_condition(species_ids, "d.species_id")
