@@ -9,6 +9,7 @@ from app.services.daily_history import local_midnight_utc
 from app.utils.calendar_day import clamp_window, today_so_far
 
 BoundedSpan = Literal["today", "day", "week", "month"]
+LeaderboardSpan = Literal["today", "day", "week", "month", "all"]
 # Why a window cannot be fairly compared with the one before it, whatever the history holds.
 WindowMismatch = Literal["clock_change", "shared_window", "cleanup"]
 
@@ -97,6 +98,28 @@ def leaderboard_windows(
         mismatch=mismatch,
         shortened=clamped_start > start,
     )
+
+
+def span_windows(
+    span: LeaderboardSpan,
+    *,
+    now: datetime,
+    zone: tzinfo,
+    floor: datetime | None = None,
+    ceiling: datetime | None = None,
+) -> LeaderboardWindows:
+    """The windows for ``span``, where ``all`` is the whole history a viewer may see.
+
+    ``all`` reaches back to the epoch, so everything stored counts and the window before it holds
+    nothing: there is no earlier period to compare all of history with.
+    """
+    if span != "all":
+        return leaderboard_windows(span, now=now, zone=zone, floor=floor, ceiling=ceiling)
+    epoch = datetime(1970, 1, 1)
+    end = now.astimezone(timezone.utc).replace(tzinfo=None)
+    start = max(epoch, floor) if floor is not None else epoch
+    end = min(end, ceiling) if ceiling is not None else end
+    return LeaderboardWindows(start, end, start, start, mismatch=None, shortened=False)
 
 
 def _local_utc(local: datetime, zone: tzinfo) -> datetime:

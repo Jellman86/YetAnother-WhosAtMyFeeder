@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, Request, Query, HTTPException, Path as ApiPath
 from fastapi.responses import Response
 import httpx
-from datetime import datetime, timedelta, timezone, tzinfo
+from datetime import datetime, timedelta, timezone
 import structlog
 from pydantic import BaseModel, Field
 from typing import Literal
@@ -19,9 +19,8 @@ from app.services.broadcaster import broadcaster
 from app.services.leaderboard_window import (
     LEADERBOARD_SPAN_DESCRIPTION,
     WindowMismatch,
-    LeaderboardWindows,
-    leaderboard_windows,
     previous_window_is_complete,
+    span_windows,
 )
 from app.services.weekday_hour_grid import weekday_hour_grid
 from app.config import settings
@@ -722,22 +721,6 @@ async def get_heard_groups(
     )
 
 
-def _audio_leaderboard_windows(
-    span: str, *, now: datetime, zone: tzinfo, floor: datetime | None, ceiling: datetime | None
-) -> LeaderboardWindows:
-    """The visual leaderboard's windows for ``span``, so Seen, Heard and Both count the same stretch.
-
-    ``all`` reaches back to the epoch, so every stored call counts and the prior window holds nothing.
-    """
-    if span != "all":
-        return leaderboard_windows(span, now=now, zone=zone, floor=floor, ceiling=ceiling)
-    epoch = datetime(1970, 1, 1)
-    end = now.astimezone(timezone.utc).replace(tzinfo=None)
-    start = max(epoch, floor) if floor is not None else epoch
-    end = min(end, ceiling) if ceiling is not None else end
-    return LeaderboardWindows(start, end, start, start, mismatch=None, shortened=False)
-
-
 @router.get("/species", response_model=AudioSpeciesLeaderboardResponse)
 @guest_rate_limit()
 async def get_audio_species_leaderboard(
@@ -756,7 +739,8 @@ async def get_audio_species_leaderboard(
     """
     now = datetime.now(timezone.utc)
     public_cutoff, public_end = (None, None) if auth.is_owner else public_events_window(now)
-    windows = _audio_leaderboard_windows(
+    # The visual leaderboard's windows, so Seen, Heard and Both count the same stretch.
+    windows = span_windows(
         span,
         now=now,
         zone=calendar_timezone(request),

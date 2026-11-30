@@ -51,10 +51,11 @@ from app.services.species_catalog_resolver import species_catalog_resolver
 from app.services.leaderboard_window import (
     LEADERBOARD_SPAN_DESCRIPTION,
     WindowMismatch,
-    BoundedSpan,
+    LeaderboardSpan,
     leaderboard_windows,
     previous_window_is_complete,
     sealed_history_cuts,
+    span_windows,
 )
 from app.services.nearby_species_service import nearby_species_service, reported_nearby
 from app.utils.classifier_labels import collapse_classifier_label
@@ -136,7 +137,7 @@ class LeaderboardSpeciesItemResponse(BaseModel):
 
 
 class LeaderboardSpeciesResponse(BaseModel):
-    span: BoundedSpan
+    span: LeaderboardSpan
     window_start: str
     window_end: str
     # Whether a guest's allowance moved window_start later than the span asks for.
@@ -1122,7 +1123,10 @@ def _sealed_leaderboard_row(species: SealedSpecies, *, counts: bool = True) -> d
 async def get_leaderboard_species(
     request: Request,
     auth: AuthContext = Depends(get_auth_context_with_legacy),
-    span: BoundedSpan = Query("week", description=LEADERBOARD_SPAN_DESCRIPTION),
+    span: LeaderboardSpan = Query(
+        "week",
+        description=f"{LEADERBOARD_SPAN_DESCRIPTION} `all`: the whole history, with no window before it to compare.",
+    ),
 ):
     """Leaderboard species stats for a window aligned to the current time.
 
@@ -1131,11 +1135,12 @@ async def get_leaderboard_species(
     - day: last 24 hours
     - week: last 7 days
     - month: last 30 days
+    - all: the whole history, counted by the same visit rule, with nothing earlier to compare
     """
     lang = get_user_language(request)
     now = datetime.now(timezone.utc)
     bounds = {} if auth.is_owner else public_event_query_bounds(now)
-    windows = leaderboard_windows(
+    windows = span_windows(
         span,
         now=now,
         zone=calendar_timezone(request),
@@ -1169,6 +1174,16 @@ async def get_leaderboard_species(
             totals=totals_count,
         )
         sealed_unknown = sealed.pop_unknown()
+        # One fold per window serves the ranked species and the Unknown bird row alike: over the
+        # whole history the fold is most of this route's cost (#1148).
+        visit_counts = await repo.leaderboard_visit_counts(
+            window_start=window_start,
+            window_end=window_end,
+            prev_start=prev_start,
+            prev_end=prev_end,
+            sealed_ranges=sealed.ranges,
+            selected_species="Unknown Bird",
+        )
         rows = await repo.get_species_leaderboard_window(
             window_start=window_start,
             window_end=window_end,
@@ -1177,6 +1192,7 @@ async def get_leaderboard_species(
             public_audio_evidence=not auth.is_owner,
             sealed_ranges=sealed.ranges,
             sealed_rows={key: _sealed_leaderboard_row(species) for key, species in sealed.by_key.items()},
+            visit_counts=visit_counts,
         )
         unknown = await repo.get_species_leaderboard_window_for_name(
             species_name="Unknown Bird",
@@ -1186,6 +1202,7 @@ async def get_leaderboard_species(
             prev_end=prev_end,
             public_audio_evidence=not auth.is_owner,
             sealed_ranges=sealed.ranges,
+            visit_counts=visit_counts,
         )
         if sealed_unknown:
             unknown = unknown or _sealed_leaderboard_row(sealed_unknown[0], counts=False)

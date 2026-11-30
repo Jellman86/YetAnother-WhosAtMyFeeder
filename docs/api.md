@@ -1257,8 +1257,11 @@ Notes:
   `GET /api/stats/detections/activity-heatmap` take the same `span`: `today` (local midnight to
   now, in the zone of [Calendar days and `today`](#calendar-days-and-today)), `day` (the last 24
   hours, kept under that name for existing links), `week` (the last 7 days), `month` (the last 30
-  days) and, except on `/api/leaderboard/species`, `all`. Seen and heard counts for one `span` and
-  one zone cover the same window. `today` is compared with yesterday from local midnight up to the
+  days) and `all` (the whole history a viewer may see). Seen and heard counts for one `span` and
+  one zone cover the same window. On the two rankings `all` has an empty previous window, so its
+  previous counts are 0 and `previous_window_complete` is false; `/api/leaderboard/species`
+  counts its visits with the same visit rule as the other spans, in one pass over the history, so
+  its cost grows with the number of stored captures. `today` is compared with yesterday from local midnight up to the
   same local time; the rolling spans with the same length before them. The timeline buckets
   `today` by the hour. `today` never counts a sealed day from its daily total, even one that lies
   wholly inside a day lengthened by a clock change, so its rankings agree with its hourly chart;

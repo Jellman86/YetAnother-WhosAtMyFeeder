@@ -18,6 +18,11 @@ from app.utils.canonical_species import hidden_species_exact_labels
 from app.utils.owner_confirmation import owner_confirmed_sql
 
 
+# A capture opens a visit when nothing of the same bird on the same camera finished within the gap
+# before it. One text, so numbering visits and counting them cannot disagree about where one starts.
+_OPENS_A_VISIT_SQL = "previous_finish IS NULL OR (at - previous_finish) * 86400 > ? + 0.001"
+
+
 class VisitRepository(DetectionRepository):
     async def save_event_bounds(self, event_id: str, start: object, end: object) -> bool:
         bounds = valid_event_bounds(start, end)
@@ -35,20 +40,15 @@ class VisitRepository(DetectionRepository):
         await self.db.commit()
         return changed
 
-    async def grouping_cte(
+    async def _previous_finish_cte(
         self,
         *,
         start: datetime | None = None,
         end: datetime | None = None,
         camera: str | None = None,
         hidden_only: bool = False,
-        gap_seconds: int | None = None,
     ) -> tuple[str, list]:
-        """The shared visit rule as a CTE, grouping with ``gap_seconds`` or the owner's current gap.
-
-        The gap is read here, at query time, so a saved setting applies without a restart.
-        """
-        gap = settings.visits.gap_seconds if gap_seconds is None else gap_seconds
+        """The visit rule up to ``visit_previous``: each capture beside the latest finish before it."""
         conditions = ["d.is_hidden = 1" if hidden_only else "COALESCE(d.is_hidden, 0) = 0"]
         params: list = []
         for bound, operator in ((start, ">="), (end, "<=")):
@@ -110,11 +110,28 @@ class VisitRepository(DetectionRepository):
                 PARTITION BY visit_identity, camera_name ORDER BY at, id
                 ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
             ) AS previous_finish FROM visit_identity
-        ),
+        )
+        """
+        return sql, [*params, *labels, *([camera] if camera else [])]
+
+    async def grouping_cte(
+        self,
+        *,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        camera: str | None = None,
+        hidden_only: bool = False,
+        gap_seconds: int | None = None,
+    ) -> tuple[str, list]:
+        """The shared visit rule as a CTE, grouping with ``gap_seconds`` or the owner's current gap.
+
+        The gap is read here, at query time, so a saved setting applies without a restart.
+        """
+        gap = settings.visits.gap_seconds if gap_seconds is None else gap_seconds
+        previous, params = await self._previous_finish_cte(start=start, end=end, camera=camera, hidden_only=hidden_only)
+        sql = f"""{previous},
         visit_numbered AS (
-            SELECT *, SUM(CASE WHEN previous_finish IS NULL
-                              OR (at - previous_finish) * 86400 > ? + 0.001
-                              THEN 1 ELSE 0 END) OVER (
+            SELECT *, SUM(CASE WHEN {_OPENS_A_VISIT_SQL} THEN 1 ELSE 0 END) OVER (
                 PARTITION BY visit_identity, camera_name ORDER BY at, id
                 ROWS UNBOUNDED PRECEDING
             ) AS visit_number FROM visit_previous
@@ -138,7 +155,22 @@ class VisitRepository(DetectionRepository):
             FROM visit_numbered
         )
         """
-        return sql, [*params, *labels, *([camera] if camera else []), int(gap)]
+        return sql, [*params, int(gap)]
+
+    async def openings_cte(
+        self, *, start: datetime | None = None, end: datetime | None = None, gap_seconds: int | None = None
+    ) -> tuple[str, list]:
+        """The shared visit rule cut down to ``visit_openings``: the one capture that opens each visit.
+
+        Counting visits needs only these, and numbering every capture of every visit to find them
+        costs about three times as much over a long history (#1148).
+        """
+        gap = settings.visits.gap_seconds if gap_seconds is None else gap_seconds
+        previous, params = await self._previous_finish_cte(start=start, end=end)
+        sql = f"""{previous},
+        visit_openings AS MATERIALIZED (SELECT * FROM visit_previous WHERE {_OPENS_A_VISIT_SQL})
+        """
+        return sql, [*params, int(gap)]
 
     async def species_visit_spans(
         self, *, start: datetime | None = None, end: datetime | None = None
