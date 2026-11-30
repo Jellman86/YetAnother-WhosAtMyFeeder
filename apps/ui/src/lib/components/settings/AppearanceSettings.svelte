@@ -9,7 +9,7 @@
     import AdvancedSection from './_primitives/AdvancedSection.svelte';
     import { themeStore, type TextSize } from '../../stores/theme.svelte';
     import { apiLanguage } from '../../i18n/api-language.svelte';
-    import { LANGUAGE_CHOICES } from '../../i18n/languages';
+    import { LANGUAGE_CHOICES } from '../../i18n/language-choices';
 
     let {
         currentTheme,

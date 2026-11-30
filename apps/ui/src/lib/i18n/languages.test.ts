@@ -8,6 +8,8 @@ import { authoredLocale } from './authored-locales';
 import { lintDictionaries } from './copy-lint';
 import { DRAFT_LANGUAGES, DRAFT_LOCALES, LANGUAGES, PUBLISHED_LOCALES, languagesOffered } from './languages';
 import i18nSource from './index.ts?raw';
+import choicesSource from './language-choices.ts?raw';
+import languagesSource from './languages.ts?raw';
 import sidebarPicker from '../components/LanguageSelector.svelte?raw';
 import settingsPicker from '../components/settings/AppearanceSettings.svelte?raw';
 import notificationPicker from '../components/settings/NotificationSettings.svelte?raw';
@@ -80,7 +82,7 @@ describe('the one list of languages', () => {
 
     it('is what every picker reads, so none keeps a list of its own', () => {
         for (const [picker, source] of Object.entries({ sidebarPicker, settingsPicker, setupPicker, notificationPicker, fontChoice })) {
-            expect(/from '(?:\.\.\/)+i18n\/languages'/.test(source), `${picker} reads languages.ts`).toBe(true);
+            expect(/from '(?:\.\.\/)+i18n\/(?:languages|language-choices)'/.test(source), `${picker} reads the list`).toBe(true);
             for (const { code, name } of LANGUAGES) {
                 if (code === 'en') continue;
                 expect(source.includes(name), `${picker} names ${name} itself`).toBe(false);
@@ -89,6 +91,11 @@ describe('the one list of languages', () => {
         // Notifications are written by the server, which has no words for a draft.
         expect(notificationPicker).toContain('{#each LANGUAGES as');
         expect(notificationPicker).not.toContain('LANGUAGE_CHOICES');
+    });
+
+    it('adds drafts to the choices only where a build asks for them, in words the bundler can drop', () => {
+        expect(choicesSource).toContain("import.meta.env.VITE_DRAFT_LANGUAGES === '1' ? languagesOffered(true) : LANGUAGES");
+        expect(languagesSource, 'vite.config.ts reads languages.ts, where no build-time value exists').not.toContain('import.meta.env');
     });
 
     it('matches the languages the server answers in', () => {

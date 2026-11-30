@@ -5,7 +5,8 @@ import { lazyComponent } from '../app/lazy-component';
 import { requestActivity } from '../api/core';
 import { activateApiLanguage, announceLanguageChange, askInBeforeShowing, stopHolding } from './api-language.svelte';
 import { switchLanguageTogether } from './language-switch';
-import { LANGUAGE_CHOICES, type SupportedLocale } from './languages';
+import { LANGUAGE_CHOICES } from './language-choices';
+import type { SupportedLocale } from './languages';
 import type { LocaleDictionary } from './locale-partition';
 
 type LocaleModule = { default: LocaleDictionary };

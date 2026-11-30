@@ -3,7 +3,7 @@
     import { onMount, tick } from 'svelte';
     import { setAppLocale } from '../i18n';
     import { apiLanguage } from '../i18n/api-language.svelte';
-    import { LANGUAGE_CHOICES } from '../i18n/languages';
+    import { LANGUAGE_CHOICES } from '../i18n/language-choices';
 
     const languageNames: Record<string, string> = Object.fromEntries(LANGUAGE_CHOICES.map(({ code, name }) => [code, name]));
 

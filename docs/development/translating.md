@@ -126,7 +126,8 @@ Open `http://localhost:3000`. The language pickers (the sidebar, **Settings → 
 first screen of setup) now list your language marked "(draft)". Choose it and walk through the
 pages: strings you have not translated show in English, and long words that do not fit are easiest
 to find at a narrow window width. Without `VITE_DRAFT_LANGUAGES=1` the draft is not offered and is
-not built into the app.
+not built into the app: `npm run build` fails if any of a draft, even its name, would reach the
+released app.
 
 ## Open the pull request
 

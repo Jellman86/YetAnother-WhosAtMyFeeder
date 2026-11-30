@@ -8,7 +8,7 @@
     import { accessibilityApplied } from '../../stores/accessibility_applied.svelte';
     import { accessibilityDevice, type AccessibilityChoice } from '../../settings/accessibility-device.svelte';
     import type { AccessibilityDraft } from '../../settings/accessibility-section';
-    import { LANGUAGE_CHOICES } from '../../i18n/languages';
+    import { LANGUAGE_CHOICES } from '../../i18n/language-choices';
 
     let {
         draft,
