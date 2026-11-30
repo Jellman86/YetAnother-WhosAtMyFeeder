@@ -441,7 +441,9 @@ rail, beside the top of the log. On a very wide screen the rail becomes two colu
 readable row; the order inside each holds. Every desk section is a panel (`panel`) that opens the
 same way, a display heading with an icon and a muted line naming the window (the desk's rolling 24
 hours, which the day bar names too). Counts there are visits, from the day summary, never the
-loaded page of detections, which undercounts on a busy day. The primary column is one list, not a
+loaded page of detections, which undercounts on a busy day. The day bar's **Visits** says beneath it
+how many captures they were folded from; **Species** counts named species only, as the Leaderboard
+does, and says beneath it how many Unknown birds it left out. The primary column is one list, not a
 grid of cards and not a hero photograph over a list: every row already opens its full frame. On a
 phone the log drops its panel frame so the rows keep their width.
 

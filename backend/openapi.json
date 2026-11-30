@@ -5986,6 +5986,11 @@
             ],
             "title": "Camera Visits"
           },
+          "capture_count": {
+            "default": 0,
+            "title": "Capture Count",
+            "type": "integer"
+          },
           "counted_birds": {
             "default": 0,
             "title": "Counted Birds",
@@ -6019,6 +6024,11 @@
                 "type": "null"
               }
             ]
+          },
+          "species_count": {
+            "default": 0,
+            "title": "Species Count",
+            "type": "integer"
           },
           "top_species": {
             "items": {

@@ -883,11 +883,13 @@ export interface components {
     DailySummaryResponse: {
     audio_confirmations: number;
     camera_visits?: Array<components['schemas']['DailyCameraVisits']> | null;
+    capture_count?: number;
     counted_birds?: number;
     counted_captures?: number;
     hourly_distribution: Array<number>;
     hourly_visits?: Array<number>;
     latest_detection: components['schemas']['DetectionResponse'] | null;
+    species_count?: number;
     top_species: Array<components['schemas']['DailySpeciesSummary']>;
     total_count: number;
     unknown_visit_count?: number;

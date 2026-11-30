@@ -10,6 +10,8 @@
     /** A null figure has not been measured: it is never shown as zero. */
     interface Props {
         visitCount: number | null;
+        /** The captures the visits were folded from, read with them. */
+        captureCount?: number | null;
         /** Of the visits, those that are Unknown birds: usually each its own visit until it is named, then able to join another. */
         unknownVisitCount?: number | null;
         countedBirds: number | null;
@@ -41,6 +43,7 @@
 
     let {
         visitCount,
+        captureCount = null,
         unknownVisitCount = null,
         countedBirds,
         countedCaptures,
@@ -71,22 +74,33 @@
         { value: 'rolling', label: $_('dashboard.day_bar.window', { default: 'Last 24 hours' }) }
     ]);
 
-    // Naming an Unknown bird can join it to a visit of its species, so Visits can fall while no capture
-    // is lost (#1096). The bar says how many of its visits are Unknown birds, in one line so the card
-    // never grows when they arrive, and the reason opens from that line on hover, focus or tap.
-    const unknownVisitsNote = $derived(
-        unknownVisitCount !== null && unknownVisitCount > 0
-            ? $_('dashboard.day_bar.visits_unknown_short', {
-                  values: { count: unknownVisitCount },
-                  default: '{count, plural, one {# Unknown bird} other {# Unknown birds}}'
+    // Visits are counted rather than captures on purpose; the captures they were folded from stand
+    // beneath them, as the glossary pairs them (#1152). A window with no visits has none to report.
+    const capturesNote = $derived(
+        visitCount !== null && visitCount > 0 && captureCount !== null && captureCount > 0
+            ? $_('dashboard.day_bar.visits_captures', {
+                  values: { count: captureCount },
+                  default: 'from {count, plural, one {# capture} other {# captures}}'
               })
             : ''
     );
-    const unknownVisitsExplanation = $derived(
-        unknownVisitsNote
-            ? $_('dashboard.day_bar.visits_unknown', {
+    // An Unknown bird is not a species, so Species leaves it out and says how many it left (#1146).
+    // Naming one can join it to a visit of its species, so Visits can fall while no capture is lost
+    // (#1096). The count is one line so the card never grows when they arrive, and the reason opens
+    // from that line on hover, focus or tap.
+    const unknownBirdsNote = $derived(
+        unknownVisitCount !== null && unknownVisitCount > 0
+            ? $_('dashboard.day_bar.species_unknown_short', {
                   values: { count: unknownVisitCount },
-                  default: '{count, plural, one {# of these visits is an Unknown bird.} other {# of these visits are Unknown birds.}} An Unknown bird is usually its own visit. Once it is named, by the model or by hand, it can join a visit of the same species on the same camera within the visit gap, so Visits can fall. No capture is removed.'
+                  default: 'plus {count, plural, one {# Unknown bird} other {# Unknown birds}}'
+              })
+            : ''
+    );
+    const unknownBirdsExplanation = $derived(
+        unknownBirdsNote
+            ? $_('dashboard.day_bar.species_unknown', {
+                  values: { count: unknownVisitCount },
+                  default: '{count, plural, one {# visit is an Unknown bird, which Species leaves out.} other {# visits are Unknown birds, which Species leaves out.}} An Unknown bird is usually its own visit. Once it is named, by the model or by hand, it can join a visit of the same species on the same camera within the visit gap, so Visits can fall. No capture is removed.'
               })
             : ''
     );
@@ -222,10 +236,9 @@
             visitCount,
             loading,
             'plain',
-            unknownVisitsNote,
+            capturesNote,
             '',
-            true,
-            unknownVisitsExplanation
+            true
         )}
         {#if slots.countedBirds}
             {@render figure(
@@ -239,7 +252,17 @@
                 true
             )}
         {/if}
-        {@render figure('species', $_('dashboard.stats.species'), speciesCount, loading)}
+        {@render figure(
+            'species',
+            $_('dashboard.stats.species'),
+            speciesCount,
+            loading,
+            'plain',
+            unknownBirdsNote,
+            '',
+            true,
+            unknownBirdsExplanation
+        )}
         {@render figure(
             'unresolved',
             $_('dashboard.day_bar.unresolved', { default: 'Unresolved' }),

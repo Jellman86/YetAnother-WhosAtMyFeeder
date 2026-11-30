@@ -653,6 +653,24 @@ test('a Today of Unknown bird alone says the filter hides it, not that nothing c
     await expect(page.getByRole('heading', { name: 'No visits yet today' })).toHaveCount(0);
 });
 
+test('Species counts the named species only, with Include Unknown bird ticked as well (#1146)', async ({ page }) => {
+    const confirmed = species.map((row, index) => ({ ...row, window_confirmed_count: index === 0 ? 2 : 0 }));
+    const unknown = { ...confirmed[0], species: 'Unknown Bird', common_name: null, scientific_name: null, window_count: 5, window_confirmed_count: 1 };
+    await page.route('**/api/leaderboard/species?span=today', route => route.fulfill({ json: todayRanking([...confirmed, unknown]) }));
+    await page.getByRole('button', { name: 'Today', exact: true }).click();
+    const figure = page.locator('[data-leaderboard-standing-species]');
+    const corroborated = page.locator('[data-leaderboard-corroboration]');
+    const table = page.locator('[data-leaderboard-table-rankings]');
+    await expect(figure).toHaveText('3');
+    await expect(corroborated).toContainText(/1\s*\/\s*3 species/);
+
+    await page.getByRole('checkbox', { name: 'Include Unknown bird' }).check();
+    // The Unknown bird row is shown, but it is not a species, so the figures stay as the Dashboard counts them.
+    await expect(table.getByRole('row').filter({ hasText: 'Unknown bird' })).toBeVisible();
+    await expect(figure).toHaveText('3');
+    await expect(corroborated).toContainText(/1\s*\/\s*3 species/);
+});
+
 test('while Today loads, the rows and charts on screen keep the name of the period they counted', async ({ page }) => {
     let answer: () => void = () => undefined;
     const held = new Promise<void>(resolve => { answer = resolve; });
