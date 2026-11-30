@@ -287,20 +287,28 @@ async def present_detections(
             settings.frigate.audio_correlation_window_seconds,
         )
 
-    audio_context_species_by_event: dict[str, list[str]] = {}
+    nearby_audio_by_event: dict[str, list[dict]] = {}
     for event in events:
         if not scope.is_owner and not settings.public_access.show_audio:
             continue
         if event.audio_confirmed or not event.audio_species:
             continue
-
         # The suppressed count is for the detail view, which explains an empty
         # result; the event list only needs the species it can show.
         if scope.is_owner:
-            nearby_audio, _ = owner_audio_contexts[event.frigate_event]
+            nearby_audio_by_event[event.frigate_event], _ = owner_audio_contexts[event.frigate_event]
         else:
-            nearby_audio = public_audio.get(event.frigate_event, {}).get("context", [])
-        await localize_audio_detections(nearby_audio, language, db)
+            nearby_audio_by_event[event.frigate_event] = public_audio.get(event.frigate_event, {}).get("context", [])
+    # The whole page's heard calls are named together, so the name stores are read once, not once per event.
+    await localize_audio_detections(
+        [item for nearby_audio in nearby_audio_by_event.values() for item in nearby_audio], language, db
+    )
+
+    audio_context_species_by_event: dict[str, list[str]] = {}
+    for event in events:
+        nearby_audio = nearby_audio_by_event.get(event.frigate_event)
+        if nearby_audio is None:
+            continue
 
         seen_species: set[str] = set()
         ordered_species: list[str] = []

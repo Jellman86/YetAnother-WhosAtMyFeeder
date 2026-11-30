@@ -168,6 +168,28 @@ class LocalizedNameStore:
             return None
         return row["common_name"] if row else None
 
+    def lookup_many(self, scientific_names: Iterable[Optional[str]], locale: Optional[str]) -> dict[str, str]:
+        """Names for a set of species in one read, keyed by casefolded scientific name."""
+        locale_key = _key(locale)
+        wanted = sorted({key for key in (_key(name) for name in scientific_names) if key})
+        if not locale_key or not wanted:
+            return {}
+        connection = self._connect()
+        if connection is None:
+            return {}
+        placeholders = ",".join(["?"] * len(wanted))
+        try:
+            with self._access:
+                rows = connection.execute(
+                    "SELECT scientific_name, common_name FROM species_name"
+                    f" WHERE locale = ? AND scientific_name IN ({placeholders})",
+                    (locale_key, *wanted),
+                ).fetchall()
+        except sqlite3.Error as error:
+            log.warning("Localized name lookup failed", error=str(error))
+            return {}
+        return {row["scientific_name"]: row["common_name"] for row in rows}
+
     def status(self) -> dict[str, object]:
         connection = self._connect()
         if connection is None:

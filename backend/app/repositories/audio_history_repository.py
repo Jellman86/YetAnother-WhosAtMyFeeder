@@ -7,7 +7,7 @@ before.
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone, tzinfo
@@ -39,6 +39,14 @@ if TYPE_CHECKING:
 def _audio_species_matches(species: object, scientific_name: object, primary: object) -> bool:
     key = str(primary or "").strip().casefold()
     return bool(key) and key in {str(species or "").strip().casefold(), str(scientific_name or "").strip().casefold()}
+
+
+def _scientific_name_in(names: Collection[str]) -> tuple[str, list]:
+    """A clause matching calls stored under any of these casefolded scientific names; false for none."""
+    if not names:
+        return "0", []
+    ordered = sorted(names)
+    return f"LOWER(TRIM(COALESCE(scientific_name, ''))) IN ({','.join('?' * len(ordered))})", ordered
 
 
 async def public_audio_conditions_sql(db: aiosqlite.Connection, *, match_species: bool = True) -> tuple[str, list]:
@@ -726,7 +734,15 @@ class AudioHistoryRepository:
         search: Optional[str] = None,
         search_include_source: bool = True,
         directory: AudioSourceDirectory | None = None,
+        species_named: Collection[str] = (),
+        search_named: Collection[str] = (),
     ) -> tuple[str, list]:
+        """The WHERE clause for the history filters.
+
+        `species` and `search` match the stored BirdNET-Go name as text. `species_named` and
+        `search_named` are the casefolded scientific names whose shown name matches that text,
+        so a call is also found by the name it is shown under in the reader's language (#1160).
+        """
         clauses: list[str] = ["is_hidden = 1" if only_hidden else "is_hidden = 0"]
         params: list = []
         if filter_names_a_source(source, search, search_include_source) and directory is None:
@@ -744,8 +760,9 @@ class AudioHistoryRepository:
             clauses.append("timestamp < ?")
             params.append(serialize_storage_datetime(maximum_end))
         if species:
-            clauses.append("LOWER(species) LIKE ?")
-            params.append(f"%{species.strip().casefold()}%")
+            named, named_params = _scientific_name_in(species_named)
+            clauses.append(f"(LOWER(species) LIKE ? OR {named})")
+            params.extend([f"%{species.strip().casefold()}%", *named_params])
         if scientific_name and scientific_name.strip():
             # One species exactly. `species` above is a search over the stored common name, so it
             # also finds every name that contains the text, and it never matches a translated name.
@@ -764,16 +781,18 @@ class AudioHistoryRepository:
             params.extend([source_like, source_like, *named_params])
         if search and search.strip():
             search_like = f"%{search.strip().casefold()}%"
+            shown, shown_params = _scientific_name_in(search_named)
             if search_include_source and directory is not None:
                 named, named_params = self._source_identity_clause(search, directory)
                 clauses.append(
                     "(LOWER(species) LIKE ? OR LOWER(COALESCE(scientific_name, '')) LIKE ? "
-                    f"OR LOWER(COALESCE(sensor_id, '')) LIKE ? OR LOWER(COALESCE(raw_data, '')) LIKE ? OR {named})"
+                    f"OR LOWER(COALESCE(sensor_id, '')) LIKE ? OR LOWER(COALESCE(raw_data, '')) LIKE ? OR {named} "
+                    f"OR {shown})"
                 )
-                params.extend([search_like, search_like, search_like, search_like, *named_params])
+                params.extend([search_like, search_like, search_like, search_like, *named_params, *shown_params])
             else:
-                clauses.append("(LOWER(species) LIKE ? OR LOWER(COALESCE(scientific_name, '')) LIKE ?)")
-                params.extend([search_like, search_like])
+                clauses.append(f"(LOWER(species) LIKE ? OR LOWER(COALESCE(scientific_name, '')) LIKE ? OR {shown})")
+                params.extend([search_like, search_like, *shown_params])
         if min_confidence is not None:
             clauses.append("confidence >= ?")
             params.append(float(min_confidence))
@@ -794,6 +813,8 @@ class AudioHistoryRepository:
         search: Optional[str] = None,
         search_include_source: bool = True,
         directory: AudioSourceDirectory | None = None,
+        species_named: Collection[str] = (),
+        search_named: Collection[str] = (),
     ) -> dict:
         """Return persisted BirdNET detections for history browsing.
 
@@ -811,6 +832,8 @@ class AudioHistoryRepository:
             search=search,
             search_include_source=search_include_source,
             directory=directory,
+            species_named=species_named,
+            search_named=search_named,
         )
 
         async with self.db.execute(f"SELECT COUNT(*) FROM audio_detections{where_sql}", params) as cursor:
@@ -871,6 +894,8 @@ class AudioHistoryRepository:
         search_include_source: bool = True,
         calendar_zone: tzinfo = timezone.utc,
         directory: AudioSourceDirectory | None = None,
+        species_named: Collection[str] = (),
+        search_named: Collection[str] = (),
     ) -> dict:
         """Return rollups over persisted BirdNET detections, with calls per day on ``calendar_zone``'s calendar.
 
@@ -893,6 +918,8 @@ class AudioHistoryRepository:
             search=search,
             search_include_source=search_include_source,
             directory=directory,
+            species_named=species_named,
+            search_named=search_named,
         )
 
         async with self.db.execute(
@@ -1006,6 +1033,8 @@ class AudioHistoryRepository:
         search: Optional[str] = None,
         search_include_source: bool = True,
         directory: AudioSourceDirectory | None = None,
+        species_named: Collection[str] = (),
+        search_named: Collection[str] = (),
     ) -> list[tuple[datetime, int]]:
         """Visible calls per UTC quarter hour, under the summary's filters, optionally for one species exactly.
 
@@ -1025,6 +1054,8 @@ class AudioHistoryRepository:
             search=search,
             search_include_source=search_include_source,
             directory=directory,
+            species_named=species_named,
+            search_named=search_named,
         )
         async with self.db.execute(
             f"""SELECT strftime('%Y-%m-%d %H:', timestamp)
@@ -1238,6 +1269,13 @@ class AudioHistoryRepository:
                 }
             )
         return results
+
+    async def heard_scientific_names(self) -> set[str]:
+        """Every scientific name a stored call carries, trimmed. Read from the scientific-name index alone."""
+        async with self.db.execute(
+            "SELECT DISTINCT scientific_name FROM audio_detections WHERE scientific_name IS NOT NULL"
+        ) as cursor:
+            return {str(row[0]).strip() for row in await cursor.fetchall() if str(row[0]).strip()}
 
     async def heard_by_species(
         self, *, start: datetime | None = None, end: datetime | None = None
