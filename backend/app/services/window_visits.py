@@ -56,6 +56,16 @@ class WindowVisits:
         """The species rows as the species list shows them, the Unknown birds' row included."""
         return [*self.species, *([self.unknown] if self.unknown else [])]
 
+    @property
+    def species_count(self) -> int:
+        """The named species: an Unknown bird is not one, so Species means the same on every page (#1146)."""
+        return len(self.species)
+
+    @property
+    def capture_count(self) -> int:
+        """Every capture the visits were folded from, each in exactly one row (#1152)."""
+        return sum(int(row["count"]) for row in self.rows)
+
 
 def _latest(members: Iterable[VisitMember]) -> VisitMember:
     return max(members, key=lambda member: (member.at, member.id, member.frigate_event))

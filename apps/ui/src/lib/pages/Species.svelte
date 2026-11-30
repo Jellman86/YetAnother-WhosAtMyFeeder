@@ -80,7 +80,8 @@
     import type { ChartDataset, Plugin } from 'chart.js';
     import { doughnutInsightPlugin } from '../actions/chartjs-doughnut';
     import type { TemperatureUnit } from '../utils/temperature';
-    import { evidenceFor, isCorroborated, trendMeasured, type SpeciesEvidence } from '../leaderboard/evidence';
+    import { evidenceFor, trendMeasured, type SpeciesEvidence } from '../leaderboard/evidence';
+    import { standingSpecies } from '../leaderboard/standing';
     import { heardFor, heardLookup, needsSpeciesCheck, parseSpeciesPageLink } from '../leaderboard/species-checks';
     import { shortenedWindowStart, trendGap, windowsAgree, type WindowMismatch, type WindowReading } from '../leaderboard/period';
     import { HEATMAP_SPECIES_CHOICES, busiestHourOfDay, keptHeatmapChoice, weekdayHourTable } from '../leaderboard/heatmap';
@@ -545,10 +546,9 @@
     function evidenceOf(row: LeaderboardTableRow): SpeciesEvidence {
         return rowEvidence.get(`${row.species}|${row.audio_only}`) ?? 'unknown';
     }
-    // "The rest are the camera alone" is only true when no row's evidence is unknown; where a
+    // "The rest are the camera alone" is only true when no species' evidence is unknown; where a
     // confirmation count is missing the band says so instead of counting.
-    let evidenceKnown = $derived(rowEvidence.size > 0 && [...rowEvidence.values()].every((evidence) => evidence !== 'unknown'));
-    let corroboratedCount = $derived([...rowEvidence.values()].filter(isCorroborated).length);
+    let standing = $derived(standingSpecies(leaderboardRows, evidenceOf));
     function evidenceLabel(evidence: SpeciesEvidence): string {
         if (evidence === 'confirmed') return $_('leaderboard.evidence_confirmed', { default: 'Confirmed by you' });
         if (evidence === 'seen_and_heard') return $_('leaderboard.evidence_seen_and_heard', { default: 'Also heard' });
@@ -2169,7 +2169,7 @@
         <dl class="grid grid-cols-1 gap-x-6 gap-y-5 border-y border-line py-5 @xs:grid-cols-2 @2xl:grid-cols-3 @6xl:grid-cols-6" data-leaderboard-standing>
             <div class="min-w-0">
                 <dt class="text-xs font-semibold text-muted">{$_('leaderboard.standing_species', { default: 'Species' })}</dt>
-                <dd class="mt-1 font-display text-2xl font-bold tabular-nums text-strong">{leaderboardRows.length.toLocaleString()}</dd>
+                <dd class="mt-1 font-display text-2xl font-bold tabular-nums text-strong" data-leaderboard-standing-species>{standing.count.toLocaleString()}</dd>
             </div>
             <div class="min-w-0">
                 <dt class="text-xs font-semibold text-muted">
@@ -2192,8 +2192,8 @@
             </div>
             <div class="min-w-0" data-leaderboard-corroboration>
                 <dt class="text-xs font-semibold text-muted">{audioKnown ? $_('leaderboard.standing_corroborated', { default: 'Heard or confirmed' }) : $_('leaderboard.standing_confirmed', { default: 'Confirmed by you' })}</dt>
-                {#if evidenceKnown}
-                    <dd class="mt-1 font-display text-2xl font-bold tabular-nums text-strong">{corroboratedCount}<span class="text-base font-semibold text-muted"> / {leaderboardRows.length}</span></dd>
+                {#if standing.evidenceKnown}
+                    <dd class="mt-1 font-display text-2xl font-bold tabular-nums text-strong">{standing.corroborated}<span class="text-base font-semibold text-muted"> / {standing.count}</span></dd>
                     <dd class="text-xs text-muted">{$_('leaderboard.standing_corroborated_hint', { default: 'species, the rest are the camera alone' })}</dd>
                 {:else}
                     <dd class="mt-1 font-display text-2xl font-bold text-muted">—</dd>

@@ -107,7 +107,9 @@ describe('leaderboard field-journal layout', () => {
     });
 
     it('says what stands behind each species besides the classifier', () => {
-        expect(leaderboardSource).toContain("import { evidenceFor, isCorroborated, trendMeasured, type SpeciesEvidence } from '../leaderboard/evidence'");
+        expect(leaderboardSource).toContain("import { evidenceFor, trendMeasured, type SpeciesEvidence } from '../leaderboard/evidence'");
+        // The corroboration counts named species only, as the Species figure does (#1146).
+        expect(leaderboardSource).toContain('let standing = $derived(standingSpecies(leaderboardRows, evidenceOf));');
         expect(leaderboardSource).toContain("let audioKnown = $derived(birdnetEnabled && audioLoadState === 'ready')");
         expect(leaderboardSource).toContain('data-leaderboard-evidence={evidence}');
         expect(leaderboardSource).toContain('data-leaderboard-corroboration');

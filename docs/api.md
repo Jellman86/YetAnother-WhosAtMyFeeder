@@ -1352,6 +1352,11 @@ stores it (parentheses included when the source writes them), or null when unrec
   read of the window's captures: the captures of an Unknown visit are counted only in the row named
   "Unknown Bird", even when they kept a species' catalogue id or scientific name, so the rows'
   `visit_count` values add up to `visit_count` and the Unknown row's equals `unknown_visit_count`.
+  From the same read, `species_count` is the number of named species: the `top_species` rows other
+  than "Unknown Bird", because an Unknown bird is not a species (the Dashboard's **Species**). And
+  `capture_count` is every visible capture those visits were folded from, the sum of the rows'
+  `count`, so it is never below `visit_count`. `total_count` stays the hourly capture total, read
+  separately.
   The captures of named visits are grouped by catalogue key into buckets, and buckets that are the
   same bird (same taxon, or same name when a taxon is missing) are merged into one row. A capture
   shown as Unknown bird inside a named visit never makes a bucket of its own: it joins its key's

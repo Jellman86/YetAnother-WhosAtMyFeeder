@@ -415,7 +415,8 @@
     // Visits, as the log counts them. The summary counts the whole window; until it arrives the
     // loaded visits stand in, never the frame count, which is a different unit.
     let windowVisitCount = $derived(summary?.visit_count ?? allVisits.length);
-    let windowSpeciesCount = $derived(summary?.top_species.length ?? 0);
+    // Named species only: the species list's Unknown bird row is not one (#1146).
+    let windowSpeciesCount = $derived(summary?.species_count ?? 0);
     let audioConfirmations = $derived(summary?.audio_confirmations ?? 0);
     // Configuration decides which figures the day bar holds, so loading fills cells rather than adding them.
     let daySlots = $derived(dayBarSlots({
@@ -809,6 +810,7 @@
 <div class="space-y-6">
     <DayBar
         visitCount={summary ? windowVisitCount : null}
+        captureCount={summary ? (summary.capture_count ?? 0) : null}
         unknownVisitCount={summary ? (summary.unknown_visit_count ?? 0) : null}
         countedBirds={summary ? (summary.counted_birds ?? 0) : null}
         countedCaptures={summary ? (summary.counted_captures ?? 0) : null}
