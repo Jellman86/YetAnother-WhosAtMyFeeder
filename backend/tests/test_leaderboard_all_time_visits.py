@@ -208,3 +208,160 @@ async def test_counting_openings_agrees_with_numbering_every_visit():
         assert counted.selected[0] == numbered["label:unknown bird"]
     finally:
         await _delete_events(prefix)
+
+
+async def _numbered_visit_counts(
+    db, *, key_sql: str, join_sql: str, condition_sql: str, condition_params: list, windows
+) -> dict[str, list[int]]:
+    """Visits per key by numbering every capture of every visit: the full form of the shared rule."""
+    counts: dict[str, list[int]] = {}
+    for index, (start, end) in enumerate(windows):
+        cte, params = await VisitRepository(db).grouping_cte(start=start, end=end - timedelta(microseconds=1))
+        query = f"""WITH {cte}, openings AS (
+            SELECT DISTINCT d.visit_id, {key_sql} AS key FROM visit_members d {join_sql}
+            WHERE d.visit_position = 1 AND {condition_sql}
+        ) SELECT key, COUNT(*) FROM openings GROUP BY key"""
+        async with db.execute(query, [*params, *condition_params]) as cursor:
+            for key, count in await cursor.fetchall():
+                counts.setdefault(key, [0, 0])[index] = int(count)
+    return counts
+
+
+@pytest.mark.asyncio
+async def test_counting_openings_agrees_with_numbering_every_visit_across_varied_history(monkeypatch):
+    """Every case the ranges meet folds the same way in both forms of the visit rule.
+
+    Hidden records, Unknown bird, a hidden label, a manual capture, a renamed species, a bird the
+    taxonomy cache matches twice, several cameras, events that outlast their capture, captures on
+    both window edges, a sealed range through a visit, an earlier window and four visit gaps.
+    """
+    import random
+
+    from app.repositories.detection_repository import _outside_ranges_sql
+
+    rng = random.Random(1148)
+    tag = uuid.uuid4().hex[:8]
+    prefix = f"lb-all-varied-{tag}"
+    base = datetime(2001, 3, 10, 6, 0, 0)
+    double, duplex = f"Parus testus {tag}", f"Parus duplex {tag}"
+    birds = [
+        # (display name, scientific name, species id, taxa id, event prefix)
+        (f"Robin {tag}", f"Erithacus {tag}", 990001, None, prefix),
+        (f"Robin renamed {tag}", f"Erithacus {tag}", None, None, prefix),
+        (f"Tit {tag}", None, None, 990101, prefix),
+        (double, None, None, None, prefix),
+        (duplex, None, 990301, None, prefix),
+        ("Unknown Bird", None, None, None, prefix),
+        ("life", None, None, None, prefix),
+        (f"Hand-named Wren {tag}", f"Troglodytes {tag}", None, None, f"manual_{prefix}"),
+    ]
+    steps = (0, 1, 5, 20, 29, 30, 31, 45, 90, 119, 121, 200, 900, 3000)
+    rows: list[tuple] = []
+    bounds: list[tuple] = []
+    for bird_index, (name, scientific, species_id, taxa_id, event_prefix) in enumerate(birds):
+        at = base + timedelta(seconds=rng.choice(steps))
+        for capture_index in range(40):
+            at += timedelta(seconds=rng.choice(steps), milliseconds=rng.choice((0, 0, 250)))
+            event_id = f"{event_prefix}-{bird_index}-{capture_index}"
+            camera = rng.choice(("feeder", "feeder", "feeder", "hedge", "pond"))
+            hidden = 1 if rng.random() < 0.1 else 0
+            rows.append((at.isoformat(sep=" "), name, event_id, camera, scientific, species_id, taxa_id, hidden))
+            if rng.random() < 0.25:
+                # Some events run on past their capture, holding the visit open beyond the gap.
+                end = at + timedelta(seconds=rng.randint(0, 400))
+                bounds.append((event_id, at.isoformat(sep=" "), end.isoformat(sep=" ")))
+
+    async with get_db() as db:
+        await db.executemany(
+            """INSERT INTO detections (detection_time, detection_index, score, display_name, category_name,
+                   frigate_event, camera_name, scientific_name, species_id, taxa_id, is_hidden,
+                   manual_tagged, audio_confirmed)
+               VALUES (?, 1, 0.8, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)""",
+            [
+                (at, name, name, event, camera, sci, sid, taxa, hidden)
+                for at, name, event, camera, sci, sid, taxa, hidden in rows
+            ],
+        )
+        await db.executemany(
+            "INSERT INTO detection_event_bounds (frigate_event, start_time, end_time) VALUES (?, ?, ?)", bounds
+        )
+        # Each matched once by scientific name and once by common name: one bird under two taxa,
+        # and one whose catalogue identity gives both matches the same key.
+        await db.executemany(
+            "INSERT INTO taxonomy_cache (scientific_name, common_name, taxa_id) VALUES (?, ?, ?)",
+            [
+                (double, None, 990201),
+                (f"Parus alter {tag}", double, 990202),
+                (duplex, None, 990302),
+                (f"Parus duplex alter {tag}", duplex, 990303),
+            ],
+        )
+        await db.commit()
+
+    times = sorted(datetime.fromisoformat(row[0]) for row in rows)
+    edge_start, edge_end = times[len(times) // 4], times[3 * len(times) // 4]
+    windows = [
+        # The whole stretch, with nothing before it, as All time asks.
+        (
+            base - timedelta(hours=1),
+            times[-1] + timedelta(hours=1),
+            base - timedelta(hours=1),
+            base - timedelta(hours=1),
+        ),
+        # Captures sitting exactly on both edges, and an earlier window of the same length.
+        (edge_start, edge_end, edge_start - (edge_end - edge_start), edge_start),
+        # Edges falling inside visits.
+        (edge_start + timedelta(seconds=7), edge_end - timedelta(seconds=7), base, edge_start + timedelta(seconds=7)),
+    ]
+    sealed_options = [(), ((times[len(times) // 3], times[len(times) // 2]),)]
+
+    try:
+        for gap in (0, 30, 120, 900):
+            monkeypatch.setattr(settings.visits, "gap_seconds", gap)
+            for window_start, window_end, prev_start, prev_end in windows:
+                for sealed in sealed_options:
+                    for selected in ("Unknown Bird", f"Robin {tag}"):
+                        async with get_db() as db:
+                            repo = DetectionRepository(db)
+                            counted = await repo.leaderboard_visit_counts(
+                                window_start=window_start,
+                                window_end=window_end,
+                                prev_start=prev_start,
+                                prev_end=prev_end,
+                                sealed_ranges=sealed,
+                                selected_species=selected,
+                            )
+                            live_sql, live_params = _outside_ranges_sql(sealed, "d.detection_time")
+                            spans = ((window_start, window_end), (prev_start, prev_end))
+                            numbered = await _numbered_visit_counts(
+                                db,
+                                key_sql=repo._canonical_key_sql(),
+                                join_sql=repo._taxonomy_join_sql(),
+                                condition_sql=live_sql,
+                                condition_params=live_params,
+                                windows=spans,
+                            )
+                            join_sql, species_sql, species_params = await repo._canonical_species_query_parts(
+                                detection_alias="d", species_name=selected
+                            )
+                            numbered_selected = await _numbered_visit_counts(
+                                db,
+                                key_sql="'selected'",
+                                join_sql=join_sql,
+                                condition_sql=f"({species_sql}) AND {live_sql}",
+                                condition_params=[*species_params, *live_params],
+                                windows=spans,
+                            )
+                        case = (gap, window_start, sealed, selected)
+                        assert counted.by_key == {key: tuple(value) for key, value in numbered.items()}, case
+                        assert counted.selected == tuple(numbered_selected.get("selected", [0, 0])), case
+                        if not sealed and window_start == windows[0][0]:
+                            assert counted.selected[0] > 0, case
+                            # Both taxa the cache matches count the bird's visits.
+                            assert {"taxon:990201", "taxon:990202", "species:990301"} <= set(counted.by_key), case
+    finally:
+        async with get_db() as db:
+            await db.execute("DELETE FROM taxonomy_cache WHERE taxa_id IN (990201, 990202, 990302, 990303)")
+            await db.commit()
+        await _delete_events(prefix)
+        await _delete_events(f"manual_{prefix}")
