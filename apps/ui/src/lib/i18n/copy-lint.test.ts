@@ -19,7 +19,7 @@ import { describe, expect, it } from 'vitest';
 import { loweredCounts, lowerBaseline, raisedCounts, ruleTotals } from '../../../scripts/copy-baseline.mjs';
 import { authoredLocale } from './authored-locales';
 import { COPY_RULES, GLOSSARY, PROPER_NAMES, THIRD_PARTY_TERMS, lintCopy, lintDictionaries, type CopyCounts, type CopyRule } from './copy-lint';
-import { SUPPORTED_LOCALES } from './locale-partition';
+import { PUBLISHED_LOCALES } from './languages';
 
 const BASELINE_PATH = join(process.cwd(), 'src/lib/i18n/copy-lint.baseline.json');
 const GLOSSARY_PATH = join(process.cwd(), '../../docs/standards/glossary.md');
@@ -172,7 +172,7 @@ describe('the copy lint', () => {
         ]);
     });
 
-    it('finds a status-only notification in each of the nine languages, and not a sentence that explains', () => {
+    it('finds a status-only notification in each published language, and not a sentence that explains', () => {
         const examples: Record<string, [statusOnly: string, explained: string]> = {
             en: ['Health status: degraded', 'Health needs attention: Frigate has not answered since 08:14.'],
             de: ['Zustand: Fehler', 'Zustand: Frigate antwortet seit 08:14 nicht mehr.'],
@@ -184,7 +184,7 @@ describe('the copy lint', () => {
             ja: ['システム状態: エラー', 'システム状態: Frigate が 08:14 から応答していません。'],
             zh: ['系统状态：错误', '系统状态：Frigate 自 08:14 起没有响应。']
         };
-        expect(Object.keys(examples).sort()).toEqual([...SUPPORTED_LOCALES].sort());
+        expect(Object.keys(examples).sort()).toEqual([...PUBLISHED_LOCALES].sort());
         for (const [locale, [statusOnly, explained]] of Object.entries(examples)) {
             expect(rules(locale, 'notifications.system_health_message', statusOnly), `${locale}: ${statusOnly}`).toEqual(['status-only']);
             expect(rules(locale, 'notifications.system_health_message', explained), `${locale}: ${explained}`).toEqual([]);
@@ -309,7 +309,7 @@ describe('the baseline updater', () => {
 });
 
 describe('the copy-lint gate', () => {
-    const dictionaries = Object.fromEntries(SUPPORTED_LOCALES.map((locale) => [locale, authoredLocale(locale)]));
+    const dictionaries = Object.fromEntries(PUBLISHED_LOCALES.map((locale) => [locale, authoredLocale(locale)]));
     const report = lintDictionaries(dictionaries);
     const measured = report.counts as Record<string, Record<string, number>>;
     const committed: CopyCounts = existsSync(BASELINE_PATH) ? JSON.parse(readFileSync(BASELINE_PATH, 'utf8')) : {};

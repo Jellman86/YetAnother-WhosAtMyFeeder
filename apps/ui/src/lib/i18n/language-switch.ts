@@ -1,4 +1,4 @@
-import type { SupportedLocale } from './locale-partition';
+import type { SupportedLocale } from './languages';
 
 /** What changing the language does to the page, step by step. */
 export interface LanguageSwitchSteps {

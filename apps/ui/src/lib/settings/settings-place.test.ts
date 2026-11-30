@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { authoredLocale } from '../i18n/authored-locales';
+import { PUBLISHED_LOCALES } from '../i18n/languages';
 import { SETTINGS_PART_ORDER, SETTINGS_SECTION_ORDER } from './settings-route';
 import { settingsMoreGroupPlace, settingsPartPlace, settingsSectionName, settingsSectionPlace } from './settings-place';
-
-const LANGUAGES = ['en', 'de', 'es', 'fr', 'it', 'ja', 'pt', 'ru', 'zh'] as const;
 
 function translator(language: string): (key: string) => string {
     const dictionary = authoredLocale(language) as Record<string, unknown>;
@@ -25,7 +24,7 @@ describe('a place in Settings, named from the navigation labels', () => {
         expect(settingsMoreGroupPlace('identification', 'settings.detection.hardware_title', t)).toBe('Settings → Identifying birds → More options → Hardware');
     });
 
-    it.each(LANGUAGES)('%s has a name for every section and every part', (language) => {
+    it.each([...PUBLISHED_LOCALES])('%s has a name for every section and every part', (language) => {
         const t = translator(language);
         for (const section of SETTINGS_SECTION_ORDER) expect(settingsSectionPlace(section, t)).not.toBe('');
         for (const part of SETTINGS_PART_ORDER) expect(settingsPartPlace(part, t)).not.toBe('');

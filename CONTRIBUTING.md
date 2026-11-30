@@ -30,6 +30,12 @@ npm run dev
 The Vite development proxy is configured in `apps/ui/vite.config.ts`. Adjust it
 locally if your backend is not reachable at the default development target.
 
+## Translating
+
+To add a language or improve a translation, follow the
+[translation guide](docs/development/translating.md). A new language can be sent in parts: it stays
+a hidden draft until it is complete.
+
 ## Required Checks
 
 Use the [shared regression gate](docs/development/testing.md), which defines the complete

@@ -1,6 +1,6 @@
 import { untrack } from 'svelte';
 
-import type { SupportedLocale } from './locale-partition';
+import type { SupportedLocale } from './languages';
 
 /**
  * The language whose words are on screen, set the moment the locale store changes, never one still

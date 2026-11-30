@@ -3,18 +3,9 @@
     import { onMount, tick } from 'svelte';
     import { setAppLocale } from '../i18n';
     import { apiLanguage } from '../i18n/api-language.svelte';
+    import { LANGUAGE_CHOICES } from '../i18n/language-choices';
 
-    const languageNames: Record<string, string> = {
-        en: 'English',
-        es: 'Español',
-        fr: 'Français',
-        de: 'Deutsch',
-        ja: '日本語',
-        zh: '中文',
-        ru: 'Русский',
-        pt: 'Português',
-        it: 'Italiano'
-    };
+    const languageNames: Record<string, string> = Object.fromEntries(LANGUAGE_CHOICES.map(({ code, name }) => [code, name]));
 
     let showDropdown = $state(false);
     let { dropUp = false, compact = false }: { dropUp?: boolean; compact?: boolean } = $props();
@@ -139,7 +130,7 @@
             id={menuId}
         >
             <div class="p-2 space-y-1">
-                {#each Object.entries(languageNames) as [code, name]}
+                {#each LANGUAGE_CHOICES as { code, name } (code)}
                     <button
                         onclick={() => setLanguage(code)}
                         aria-disabled={languageChanging || undefined}

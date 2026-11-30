@@ -56,6 +56,7 @@ for behavior shipped in a tagged image.
 
 - [Contributing](../CONTRIBUTING.md) · [Development workflow](../DEVELOPMENT.md) · [Architecture](../DEVELOPER.md).
 - [API reference](api.md) · [Regression testing](development/testing.md) · [Model conversion](conversions/birder-model-conversion.md).
+- [Translating YA-WAMF](development/translating.md): add a language or improve a translation.
 - [Cedar detector artifact](development/cedar-model.md) — source, conversion and runtime input contract.
 - [Offline Garden replay](development/garden-replay.md) — compare detector sampling without changing live collection or history.
 - [Engineering contract](../CLAUDE.md) · [Code quality](standards/code-quality.md) · [UI/UX](standards/ui-ux.md).

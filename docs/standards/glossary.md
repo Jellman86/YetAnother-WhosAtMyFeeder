@@ -169,6 +169,9 @@ One form per language, in every string.
 | Italian | tu | Mixed today; corrected as each namespace is revised |
 | Chinese | 你 | Mixed with 您 today; corrected as each namespace is revised |
 
+A new language adds its row here in the pull request that starts it, so every later string follows
+the same choice. [Translating YA-WAMF](../development/translating.md) describes the rest.
+
 ## 4. Sentences
 
 - **Purpose first.** Say what the thing does for the owner, then how. "Names the birds your camera
@@ -220,7 +223,7 @@ One form per language, in every string.
 | `glossary` | A word from a "Not" or "Nicht" column above, as a whole word, outside the three cases under "Where a forbidden word stays". |
 | `informal-address` | du, dein, euch and their forms in German. |
 | `unit-spacing` | A number or placeholder joined to its unit by an ordinary space. |
-| `missing-key` | A key English has and another language lacks. |
+| `missing-key` | A key English has and a published language lacks. A draft language (see [Translating YA-WAMF](../development/translating.md)) may lack keys, and is held to every other rule with no baseline. |
 
 The lint builds its patterns from the same word lists as the tables above, and the test compares
 the two in both directions: a word in a "Not" column that the lint does not refuse fails, and so

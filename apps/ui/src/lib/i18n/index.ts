@@ -5,7 +5,9 @@ import { lazyComponent } from '../app/lazy-component';
 import { requestActivity } from '../api/core';
 import { activateApiLanguage, announceLanguageChange, askInBeforeShowing, stopHolding } from './api-language.svelte';
 import { switchLanguageTogether } from './language-switch';
-import { SUPPORTED_LOCALES, type LocaleDictionary, type SupportedLocale } from './locale-partition';
+import { LANGUAGE_CHOICES } from './language-choices';
+import type { SupportedLocale } from './languages';
+import type { LocaleDictionary } from './locale-partition';
 
 type LocaleModule = { default: LocaleDictionary };
 
@@ -16,7 +18,7 @@ function normalizeLocale(value: unknown): SupportedLocale | null {
     if (typeof value !== 'string') return null;
     const base = value.trim().split(/[-_]/)[0]?.toLowerCase();
     if (!base) return null;
-    return SUPPORTED_LOCALES.find((candidate) => candidate === base) ?? null;
+    return LANGUAGE_CHOICES.find(({ code }) => code === base)?.code ?? null;
 }
 
 function determineLocale(): SupportedLocale {
@@ -65,6 +67,11 @@ registerLocaleWithRetry('zh', () => import('./locales/zh'));
 registerLocaleWithRetry('ru', () => import('./locales/ru'));
 registerLocaleWithRetry('pt', () => import('./locales/pt'));
 registerLocaleWithRetry('it', () => import('./locales/it'));
+// A draft is loaded only where drafts are offered (languages.ts). The condition is written out here
+// because the bundler drops the block, and the draft's chunk, only when it can see the constant.
+if (import.meta.env.VITE_DRAFT_LANGUAGES === '1') {
+    registerLocaleWithRetry('pl', () => import('./locales/pl'));
+}
 
 const initialLocale = determineLocale();
 

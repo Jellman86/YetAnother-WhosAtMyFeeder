@@ -1,18 +1,35 @@
+import re
+
 from app.services.i18n_service import i18n_service
+from app.utils.language import SUPPORTED_LANGUAGES
 
 
-def test_load_all_locales():
-    """All locale files should load without errors."""
-    assert len(i18n_service.translations) == 9
-    assert "en" in i18n_service.translations
-    assert "es" in i18n_service.translations
-    assert "fr" in i18n_service.translations
-    assert "de" in i18n_service.translations
-    assert "ja" in i18n_service.translations
-    assert "zh" in i18n_service.translations
-    assert "ru" in i18n_service.translations
-    assert "pt" in i18n_service.translations
-    assert "it" in i18n_service.translations
+def _leaves(node: object, prefix: str = "") -> dict[str, object]:
+    if not isinstance(node, dict):
+        return {prefix: node}
+    found: dict[str, object] = {}
+    for key, child in node.items():
+        found.update(_leaves(child, f"{prefix}.{key}" if prefix else key))
+    return found
+
+
+def _placeholders(message: object) -> list[str]:
+    return sorted(set(re.findall(r"\{(\w+)\}", str(message))))
+
+
+def test_server_strings_exist_for_exactly_the_supported_languages():
+    """A language the server answers in has a locale file, and a locale file is a language it answers in."""
+    assert sorted(i18n_service.translations) == sorted(SUPPORTED_LANGUAGES)
+
+
+def test_every_language_has_the_keys_and_placeholders_english_has():
+    """A missing key would be sent in English, and a renamed placeholder would be sent unfilled."""
+    english = _leaves(i18n_service.translations["en"])
+    for language in SUPPORTED_LANGUAGES:
+        translated = _leaves(i18n_service.translations[language])
+        assert sorted(translated) == sorted(english), language
+        differing = [key for key in english if _placeholders(translated[key]) != _placeholders(english[key])]
+        assert differing == [], language
 
 
 def test_translate_simple_key():
@@ -61,7 +78,7 @@ def test_missing_key_returns_key():
 def test_all_locales_have_core_notification_keys():
     """All locales should have core notification structure."""
     core_keys = ["notification.new_detection", "notification.detection_body", "notification.audio_confirmed"]
-    for locale in ["en", "es", "fr", "de", "ja", "zh", "ru", "pt", "it"]:
+    for locale in SUPPORTED_LANGUAGES:
         for key in core_keys:
             result = i18n_service.translate(key, locale)
             assert result != key, f"Missing translation for {key} in {locale}"
@@ -79,7 +96,7 @@ def test_all_locales_have_core_error_keys():
         "errors.events.snapshot_fetch_failed",
         "errors.events.classification_failed",
     ]
-    for locale in ["en", "es", "fr", "de", "ja", "zh", "ru", "pt", "it"]:
+    for locale in SUPPORTED_LANGUAGES:
         for key in core_keys:
             result = i18n_service.translate(key, locale)
             assert result != key, f"Missing translation for {key} in {locale}"
@@ -321,7 +338,7 @@ def test_email_errors():
         "errors.email.smtp_incomplete",
         "errors.email.send_failed",
     ]
-    for locale in ["en", "es", "fr", "de", "ja", "zh", "ru", "pt", "it"]:
+    for locale in SUPPORTED_LANGUAGES:
         for key in email_keys:
             result = i18n_service.translate(key, locale)
             assert result != key, f"Missing email translation for {key} in {locale}"

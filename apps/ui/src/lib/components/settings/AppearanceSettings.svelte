@@ -9,6 +9,7 @@
     import AdvancedSection from './_primitives/AdvancedSection.svelte';
     import { themeStore, type TextSize } from '../../stores/theme.svelte';
     import { apiLanguage } from '../../i18n/api-language.svelte';
+    import { LANGUAGE_CHOICES } from '../../i18n/language-choices';
 
     let {
         currentTheme,
@@ -33,17 +34,7 @@
     // Smallest to largest, as the select lists them.
     const TEXT_SIZES: readonly TextSize[] = ['smallest', 'smaller', 'standard', 'large', 'larger', 'extra_large', 'largest'];
 
-    const LANGUAGES = [
-        { value: 'en', label: 'English' },
-        { value: 'es', label: 'Español' },
-        { value: 'fr', label: 'Français' },
-        { value: 'de', label: 'Deutsch' },
-        { value: 'ja', label: '日本語' },
-        { value: 'zh', label: '中文' },
-        { value: 'ru', label: 'Русский' },
-        { value: 'pt', label: 'Português' },
-        { value: 'it', label: 'Italiano' }
-    ];
+    const LANGUAGES = LANGUAGE_CHOICES.map(({ code, name }) => ({ value: code, label: name }));
     const changingToName = $derived(LANGUAGES.find((language) => language.value === apiLanguage.changingTo)?.label ?? null);
 
     type NamingMode = 'standard' | 'hobbyist' | 'scientific';

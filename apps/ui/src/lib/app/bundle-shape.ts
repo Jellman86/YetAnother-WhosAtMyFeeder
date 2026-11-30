@@ -76,3 +76,29 @@ export function chunksImportingAnEntry(chunks: OutputChunks): string[] {
             chunk.imports.filter((target) => holding.has(target) && target !== fileName).map((target) => `${fileName} imports ${target}`)
         );
 }
+
+interface BundledChunk {
+    readonly fileName: string;
+    readonly moduleIds: readonly string[];
+    readonly code: string;
+}
+
+/**
+ * What an ordinary build would ship of a draft language: its loader or words, or its name from the
+ * language list. A draft is offered only to its translator, in a build made with drafts asked for,
+ * so the build fails on any of these (`vite.config.ts`).
+ */
+export function draftLanguagesInBundle(
+    chunks: readonly BundledChunk[],
+    drafts: readonly { readonly code: string; readonly name: string }[]
+): string[] {
+    return chunks.flatMap((chunk) =>
+        drafts.flatMap(({ code, name }) => {
+            const draftModule = new RegExp(`[\\\\/]i18n[\\\\/]locales[\\\\/]${code}(?:\\.ts$|[\\\\/])`);
+            return [
+                ...(chunk.code.includes(name) ? [`${chunk.fileName} holds the name of draft language ${code}`] : []),
+                ...chunk.moduleIds.filter((id) => draftModule.test(id)).map((id) => `${chunk.fileName} holds ${id}`)
+            ];
+        })
+    );
+}
