@@ -61,6 +61,7 @@
   "skip_to_content": "Skip to content",
   "working": "Working…",
   "language_load_error": "That language could not be loaded. Check your connection and try again.",
+  "language_changing": "Changing to {language}…",
   "undo": "Undo",
   "unknown": "unknown",
   "diagnostic_step_status": "Step {step} of {total}: {label}",

@@ -4,14 +4,7 @@ import { render } from 'svelte/server';
 import { addMessages, init } from 'svelte-i18n';
 import SettingsPage from './_primitives/SettingsPage.svelte';
 import enSettings from '../../i18n/locales/en/settings.json';
-import deSettings from '../../i18n/locales/de/settings.json';
-import esSettings from '../../i18n/locales/es/settings.json';
-import frSettings from '../../i18n/locales/fr/settings.json';
-import itSettings from '../../i18n/locales/it/settings.json';
-import jaSettings from '../../i18n/locales/ja/settings.json';
-import ptSettings from '../../i18n/locales/pt/settings.json';
-import ruSettings from '../../i18n/locales/ru/settings.json';
-import zhSettings from '../../i18n/locales/zh/settings.json';
+import { publishedLocales } from '../../i18n/authored-locales';
 
 // Each conflict row has the same two buttons. Moving between buttons with a screen reader must
 // still say which setting each one decides, and the name must begin with the words on screen
@@ -58,9 +51,8 @@ describe('the buttons that settle a conflict', () => {
     });
 
     it('add the setting in every language, after the visible words', () => {
-        const locales = { de: deSettings, en: enSettings, es: esSettings, fr: frSettings, it: itSettings, ja: jaSettings, pt: ptSettings, ru: ruSettings, zh: zhSettings };
-        for (const [locale, messages] of Object.entries(locales)) {
-            const suffix = (messages.save_bar as Record<string, string>).conflict_choice_for;
+        for (const [locale, messages] of publishedLocales()) {
+            const suffix = ((messages.settings as Record<string, unknown>).save_bar as Record<string, string>).conflict_choice_for;
             expect(suffix, `${locale} names the setting`).toContain('{field}');
             expect(suffix.trim().startsWith('{field}'), `${locale} keeps the visible words first`).toBe(false);
         }

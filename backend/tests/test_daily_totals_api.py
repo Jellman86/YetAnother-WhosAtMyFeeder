@@ -403,6 +403,22 @@ async def test_the_month_leaderboard_counts_a_sealed_day_from_its_totals_and_a_k
 
 
 @pytest.mark.asyncio
+async def test_the_all_time_leaderboard_keeps_the_visits_cleanup_removed_and_agrees_with_the_month(
+    serve, hide_before_sealing
+):
+    client, _db = await _with_hidden_rows(serve)
+    all_time = _leaderboard((await client.get("/api/leaderboard/species?span=all")).json())
+    month = _leaderboard((await client.get("/api/leaderboard/species?span=month")).json())
+    # Every capture lies inside the month, so the whole history counts exactly what the month does:
+    # the sealed 10th from its total, the live 20th from its stored captures, nothing hidden.
+    for species in ("Turdus merula", "Parus major"):
+        assert all_time[species]["window_count"] == month[species]["window_count"]
+        assert all_time[species]["window_visit_count"] == month[species]["window_visit_count"]
+    assert all_time["Turdus merula"]["window_visit_count"] == 4
+    assert all_time["Parus major"]["window_visit_count"] == 1
+
+
+@pytest.mark.asyncio
 async def test_a_leaderboard_window_that_opens_during_a_sealed_day_keeps_only_its_stored_captures(serve):
     rows = [
         ("edge-bb-1", "2036-02-18 08:00:00", "Turdus merula", False),

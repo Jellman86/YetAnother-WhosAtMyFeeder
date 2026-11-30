@@ -980,6 +980,7 @@
   "body": {
    "audio_confirmations": 1,
    "camera_visits": null,
+   "capture_count": 4,
    "counted_birds": 0,
    "counted_captures": 0,
    "hourly_distribution": [
@@ -1096,6 +1097,7 @@
     "weather_wind_direction": null,
     "weather_wind_speed": 3.2
    },
+   "species_count": 2,
    "top_species": [
     {
      "common_name": "de name 12716",
@@ -2957,6 +2959,7 @@
   "body": {
    "audio_confirmations": 1,
    "camera_visits": null,
+   "capture_count": 4,
    "counted_birds": 0,
    "counted_captures": 0,
    "hourly_distribution": [
@@ -3073,6 +3076,7 @@
     "weather_wind_direction": null,
     "weather_wind_speed": 3.2
    },
+   "species_count": 2,
    "top_species": [
     {
      "common_name": "Canonical Robin",
@@ -4922,6 +4926,7 @@
   "body": {
    "audio_confirmations": 0,
    "camera_visits": null,
+   "capture_count": 4,
    "counted_birds": 0,
    "counted_captures": 0,
    "hourly_distribution": [
@@ -5038,6 +5043,7 @@
     "weather_wind_direction": null,
     "weather_wind_speed": 3.2
    },
+   "species_count": 2,
    "top_species": [
     {
      "common_name": "de name 12716",
@@ -6875,6 +6881,7 @@
   "body": {
    "audio_confirmations": 0,
    "camera_visits": null,
+   "capture_count": 4,
    "counted_birds": 0,
    "counted_captures": 0,
    "hourly_distribution": [
@@ -6991,6 +6998,7 @@
     "weather_wind_direction": null,
     "weather_wind_speed": 3.2
    },
+   "species_count": 2,
    "top_species": [
     {
      "common_name": "Canonical Robin",
@@ -8947,6 +8955,7 @@
      "visits": 1
     }
    ],
+   "capture_count": 4,
    "counted_birds": 0,
    "counted_captures": 0,
    "hourly_distribution": [
@@ -9063,6 +9072,7 @@
     "weather_wind_direction": null,
     "weather_wind_speed": 3.2
    },
+   "species_count": 2,
    "top_species": [
     {
      "common_name": "de name 12716",
@@ -11055,6 +11065,7 @@
      "visits": 1
     }
    ],
+   "capture_count": 4,
    "counted_birds": 0,
    "counted_captures": 0,
    "hourly_distribution": [
@@ -11171,6 +11182,7 @@
     "weather_wind_direction": null,
     "weather_wind_speed": 3.2
    },
+   "species_count": 2,
    "top_species": [
     {
      "common_name": "Canonical Robin",

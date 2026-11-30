@@ -20,6 +20,7 @@
     import { settingsSectionName } from '../../settings/settings-place';
     import { NOTIFICATION_CUSTOM_RULES_ID } from '../../settings/notification-policy';
     import { settingsFieldErrorLookup } from '../../settings/field-error-context';
+    import { LANGUAGES } from '../../i18n/languages';
 
     // Alerts' rules: when to notify, as one sentence (the section's first screen), and the cooldown,
     // language, link and species filter (under More options). Channels are their own component.
@@ -381,15 +382,10 @@
                 aria-describedby="notification-language-desc"
                 class="select-base min-h-11 w-full"
             >
-                <option value="en">English</option>
-                <option value="es">Español</option>
-                <option value="fr">Français</option>
-                <option value="de">Deutsch</option>
-                <option value="ja">日本語</option>
-                <option value="zh">中文</option>
-                <option value="ru">Русский</option>
-                <option value="pt">Português</option>
-                <option value="it">Italiano</option>
+                <!-- The server writes notifications, and it has words only for published languages. -->
+                {#each LANGUAGES as { code, name } (code)}
+                    <option value={code}>{name}</option>
+                {/each}
             </select>
         </div>
 

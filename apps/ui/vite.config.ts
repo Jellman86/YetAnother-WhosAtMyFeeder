@@ -1,7 +1,8 @@
-import { defineConfig, type Plugin } from 'vite'
+import { defineConfig, loadEnv, type Plugin } from 'vite'
 import { composeAppVersion } from './src/lib/app/app-version.ts';
-import { chunksImportingAnEntry, viewScriptCounts, type OutputChunks } from './src/lib/app/bundle-shape.ts';
+import { chunksImportingAnEntry, draftLanguagesInBundle, viewScriptCounts, type OutputChunks } from './src/lib/app/bundle-shape.ts';
 import { sharedChunkFor } from './src/lib/app/chunk-groups.ts';
+import { DRAFT_LANGUAGES } from './src/lib/i18n/languages.ts';
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import tailwindcss from '@tailwindcss/vite'
 import { execSync } from 'child_process'
@@ -89,6 +90,31 @@ function enforceScriptsPerView(maxScripts: number): Plugin {
     };
 }
 
+/**
+ * A draft language is offered only in a translator's build (`VITE_DRAFT_LANGUAGES=1`,
+ * docs/development/translating.md). An ordinary build that would ship any of a draft, its words or
+ * only its name in the language list, fails here rather than reaching someone's feeder.
+ */
+function keepDraftLanguagesOut(draftsAskedFor: boolean): Plugin {
+    return {
+        name: 'yawamf-keep-draft-languages-out',
+        apply: 'build',
+        generateBundle(_options, bundle) {
+            if (draftsAskedFor) return;
+            const chunks = Object.values(bundle).flatMap((output) =>
+                output.type === 'chunk' ? [{ fileName: output.fileName, moduleIds: output.moduleIds, code: output.code }] : []
+            );
+            const shipped = draftLanguagesInBundle(chunks, DRAFT_LANGUAGES);
+            if (shipped.length > 0) {
+                this.error(
+                    `This build would ship a draft language: ${shipped.join(', ')}. ` +
+                    "Read drafts only behind import.meta.env.VITE_DRAFT_LANGUAGES === '1' (src/lib/i18n/language-choices.ts, src/lib/i18n/index.ts)."
+                );
+            }
+        }
+    };
+}
+
 // Get base version from VERSION file
 function getBaseVersion(): string {
     // Check environment variable first
@@ -140,7 +166,13 @@ const appVersion = composeAppVersion(baseVersion, appBranch, gitHash);
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => ({
-    plugins: [tailwindcss(), svelte(), enforceInitialJavaScriptBudget(INITIAL_JAVASCRIPT_BUDGET_BYTES), enforceScriptsPerView(MAX_VIEW_SCRIPTS)],
+    plugins: [
+        tailwindcss(),
+        svelte(),
+        enforceInitialJavaScriptBudget(INITIAL_JAVASCRIPT_BUDGET_BYTES),
+        enforceScriptsPerView(MAX_VIEW_SCRIPTS),
+        keepDraftLanguagesOut(loadEnv(mode, __dirname, 'VITE_').VITE_DRAFT_LANGUAGES === '1')
+    ],
     define: {
         __APP_VERSION__: JSON.stringify(appVersion),
         __GIT_HASH__: JSON.stringify(gitHash),

@@ -177,11 +177,15 @@ def _counts(body: dict) -> tuple[int, int]:
     """Visits and Unknown visits, after checking the response agrees with itself.
 
     The Unknown row of the species list carries the Unknown subtotal, and the species rows together
-    hold every visit exactly once: none counted twice, none left out.
+    hold every visit exactly once: none counted twice, none left out. Species counts the named rows
+    only, and the captures are every capture the rows were folded from.
     """
     row = _unknown_row(body)
     assert (row["visit_count"] if row else 0) == body["unknown_visit_count"], body["top_species"]
     assert sum(item["visit_count"] for item in body["top_species"]) == body["visit_count"], body["top_species"]
+    assert body["species_count"] == len(body["top_species"]) - (1 if row else 0), body["top_species"]
+    assert body["capture_count"] == sum(item["count"] for item in body["top_species"]), body["top_species"]
+    assert body["capture_count"] >= body["visit_count"]
     return body["visit_count"], body["unknown_visit_count"]
 
 
@@ -254,6 +258,26 @@ async def test_day_summary_says_how_many_visits_are_unknown_birds_and_counts_the
     # The named capture joined the robin's visit; every capture is still counted.
     assert (*_counts(after), after["unresolved_count"]) == (2, 1, 1)
     assert before["total_count"] == after["total_count"] == 4
+
+
+@pytest.mark.asyncio
+async def test_day_summary_species_leaves_unknown_birds_out_and_says_how_many_captures_made_the_visits():
+    await _seed(
+        ("robin-1", 0, ROBIN),
+        ("robin-2", 20, ROBIN),
+        ("dunnock-1", 300, "Prunella modularis"),
+        ("unknown-1", 900, None),
+    )
+
+    body = await _summary()
+
+    _counts(body)
+    # The Unknown bird keeps its row in the species list but is not a species (#1146).
+    assert _unknown_row(body) is not None
+    assert len(body["top_species"]) == 3
+    assert body["species_count"] == 2
+    # Four captures folded into three visits (#1152).
+    assert (body["visit_count"], body["capture_count"]) == (3, 4)
 
 
 @pytest.mark.asyncio

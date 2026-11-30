@@ -54,6 +54,8 @@ Reports, recordings, support bundles and retests help reproduce problems and che
   ignoring the period, the [earlier-visits link report (#1098)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1098), the
   [Owner confirmed filter request (#1099)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1099), confirmed on the development image, and the
   [renamed BirdNET-Go source report (#1111)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1111), with the stream id clue and a retest.
+  Thanks also for the [missing visit report (#1155)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1155), the [request to see captures beside visits (#1152)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1152),
+  and for offering the [Polish translation (#1153)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1153), which the new translation guide was written for.
 - [@zobe123](https://github.com/zobe123)
   Thanks for the [report that the Species page failed when two birds shared a German name (#938)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/938),
   with the exact taxa, the browser error and a working workaround.
@@ -75,4 +77,8 @@ Reports, recordings, support bundles and retests help reproduce problems and che
   [missing owner-confirmed photos report (#1109)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1109), which stays open until a retest
   confirms the fix.
   Thanks also for the [photo checkmark report (#1131)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1131), confirmed on the development
-  image, and the [bird names that kept the old language report (#1132)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1132).
+  image, and the [bird names that kept the old language report (#1132)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1132), retested on the
+  development image.
+  Thanks also for the [Block this species report (#1146)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1146), with two rounds of retests that found the
+  older blocked captures and the Species count difference, the [All time captures report (#1148)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1148),
+  confirmed on the development image, and the [heard-only names report (#1160)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1160), traced to its cause.

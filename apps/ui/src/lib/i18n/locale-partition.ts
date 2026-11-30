@@ -6,8 +6,6 @@ import type { addMessages } from 'svelte-i18n';
  * which makes one domain in two files impossible. `locales/<language>.ts` joins a language's files
  * into the same dictionary the app always read, and is the only module the loader imports.
  */
-export const SUPPORTED_LOCALES = ['en', 'es', 'fr', 'de', 'ja', 'zh', 'ru', 'pt', 'it'] as const;
-export type SupportedLocale = (typeof SUPPORTED_LOCALES)[number];
 /** svelte-i18n's own dictionary shape, which it does not export by name. */
 export type LocaleDictionary = Parameters<typeof addMessages>[1];
 

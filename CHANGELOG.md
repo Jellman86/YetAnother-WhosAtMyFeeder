@@ -6,6 +6,39 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [2.26.1] - 2026-11-30
+
+### Language
+
+- Bird names now change language at the same moment as the rest of the page. After #1132 the names followed a new language, but a second or two after the labels, so for a moment the page showed new-language labels beside old-language birds. Choosing a language now reads the names on screen in it first and switches the labels and the names together; the language picker and Settings say "Changing to …" while that happens. If the names are slow or cannot be read, the page still switches within about two seconds and the names follow as soon as they arrive. Heard calls change with them too, including the calls the Explorer shows between visits with Heard calls on, and the species' reference pictures stay on screen through the change instead of blinking to a blank circle.
+
+- Heard calls of a species the camera has never identified now show in your language. Until now Audio history, the **Heard** card and a visit's heard calls kept whatever language BirdNET-Go was set to for those species, so a Russian BirdNET-Go showed "Ворон" for a raven even with the page in English or Chinese. The name now comes from the scientific name BirdNET-Go sends, read from the bundled species list and your eBird names with nothing fetched from the network, and a name you gave the species yourself applies here too. Searching Audio history finds those calls by the name they now show, as well as by BirdNET-Go's own name. See [the BirdNET-Go guide](docs/integrations/birdnet-go.md#species-names-and-birdnet-gos-language). Thanks to @darkslen1 for tracing it. (#1160)
+
+- YA-WAMF can now be translated by anyone, one part at a time. A new [translation guide](docs/development/translating.md) says where the words are, how the glossary, placeholders and plurals work, and how to see a translation in the app. A new language starts as a draft that is checked on every pull request but left out of the language pickers until it is complete, so a half-finished translation never reaches your feeder. Polish is set up as the first draft (#1153). Nothing changes in the nine languages the app already has.
+
+### Needs your call and blocked species
+
+- **Block this species** now clears the suggested name on the capture you are reviewing and keeps it open as **Unknown bird** so you can choose the right species. Blocked species stay out of new-species suggestions. **Unresolved** now shows how many extra new-species suggestions are waiting in **Needs your call**. (#1146)
+
+- **Settings → Identifying birds → Blocked labels** now shows, for each blocked species, how many saved captures still use its name, with a **Review in Explorer** link that opens those captures. A capture named before its species was blocked keeps the name, and until now only a search in Explorer found it. Nothing is renamed for you: other captures of that name may be right. The count comes from the new owner-only `GET /api/settings/blocked-species/leftovers`; see [the API reference](docs/api.md). (#1146)
+
+### Counts that agree
+
+- The Leaderboard's **All time** now counts **visits**, like Today, Last 24 hours, Last 7 days and Last 30 days. It used to switch to captures, so a bird that sat on the feeder for a minute looked far busier in All time than in any other range. The top species, the share bar, the totals and the table all use the same visit rule in every range now, and All time also shows **Confirmed by you** and species that need a check. All time still has no trend, because nothing comes before it. Counting visits over a long history takes longer than counting captures did (about two seconds for 200,000 captures on a small desktop processor), while Last 7 days and Last 30 days load faster than before. `GET /api/leaderboard/species` accepts `span=all`; see [the API reference](docs/api.md). (#1148)
+
+- **Species means the same on the Dashboard and the Leaderboard.** An Unknown bird is not a
+  species, so the Dashboard's **Species** no longer counts it, and the Leaderboard leaves it out of
+  its **Species** figure and the "N / M species" beside it even with **Include Unknown bird** ticked
+  (its row still shows in the table). The two pages used to differ by one whenever the window held
+  an Unknown bird (#1146). The count of Unknown birds, and the reason Visits can fall when one is
+  named, now sit under **Species** as "plus N Unknown birds"; in v2.25.0 they were under **Visits**.
+- **Visits says how many captures it was folded from.** Under **Visits** the Dashboard now shows
+  "from N captures", so the raw total sits beside the visits without replacing them (#1152).
+  `GET /api/stats/daily-summary` adds `species_count` and `capture_count`, read with `visit_count`;
+  `top_species` and `total_count` are unchanged ([API](docs/api.md)).
+
+- **A capture listed under its species in Explorer's Captures is now under the same species in Visits.** A capture saved while iNaturalist could not be reached is named from the bundled reference, which has no taxon id. Captures found it under its species through the taxonomy cache, but Visits looked only for a stored id, so the visit was missing and the species counted 0 there. Visits and its counts now read the cache the same way. (#1155)
+
 ## [2.26.0] - 2026-11-29
 
 ### Before you update

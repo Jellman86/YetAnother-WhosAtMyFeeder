@@ -5,6 +5,15 @@ import type { paths, components } from './generated/openapi';
 import type { BirdModelRegionOverride } from '../settings/bird-model-region-override';
 import type { CropModelOverride, CropSourceOverride } from '../settings/crop-overrides';
 
+/** The saved blocked entries that visible captures are still named as. */
+export type BlockedSpeciesLeftovers = components['schemas']['BlockedSpeciesLeftoversResponse'];
+
+/** Read-only: captures that kept a name blocked after they were saved. Owner only. */
+export async function fetchBlockedSpeciesLeftovers(): Promise<BlockedSpeciesLeftovers> {
+    const response = await apiFetch(`${API_BASE}/settings/blocked-species/leftovers`);
+    return handleResponse<BlockedSpeciesLeftovers>(response);
+}
+
 export interface BlockedSpeciesEntry {
     scientific_name?: string | null;
     common_name?: string | null;

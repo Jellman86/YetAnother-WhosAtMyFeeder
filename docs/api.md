@@ -471,7 +471,7 @@ current behaviour.
   answer are kept for up to a minute too. `force_refresh=true` reads both again.
 - `GET /api/events/hidden-count` (owner)
 - `GET /api/events/new-species` (owner) — species that appeared recently with no confirmed
-  history, each represented by its latest sighting.
+  history, each represented by its latest sighting. Blocked species are excluded.
   `max_sightings` (default 3) and `window_days` (default 14) bound what still counts as new.
 - `GET /api/events/review-queue` (owner) — everything waiting on a person, for the dashboard's
   **Needs your call**: visible, undecided detections with no species or a score below the naming
@@ -483,8 +483,17 @@ current behaviour.
   whenever it was first seen in the last `window_days` and before `window_end` (a sighting at or
   after it is the next read's), in either window, and counts once when it is also a capture waiting
   in the window. Lists the oldest `limit` (default 12, up to 500), each with its `reason`, and
-  `total` counts everything however many were listed. `max_sightings` and `window_days` work as they
-  do for new species.
+  `total` counts everything however many were listed. `unresolved_count` counts captures waiting
+  in the window and `additional_new_species_count` counts the remaining new-species entries. Both
+  counts come from the same reading and ignore the list limit. `max_sightings`, `window_days`
+  and blocked species work as they do for new species.
+- `POST /api/events/{event_id}/block-species` (owner) — block the species shown for one capture.
+  Send `expected_category_name` from that capture. On success, the response is the capture as
+  **Unknown bird**, waiting for a name. Its media and rejected classification are preserved.
+  Captures outside the selected Dashboard window can be opened in Explorer. Other captures
+  keep their names. A stale decision returns `409` with the current identification, or `404` if
+  the capture is gone. Removing the block in Settings allows future identifications of the
+  species and leaves the capture's current name as saved.
 - `GET /api/events/{event_id}/classification-status` (owner)
 - `PATCH /api/events/{event_id}` (owner)
 - `PATCH /api/events/bulk/manual-tag` (owner)
@@ -1248,8 +1257,11 @@ Notes:
   `GET /api/stats/detections/activity-heatmap` take the same `span`: `today` (local midnight to
   now, in the zone of [Calendar days and `today`](#calendar-days-and-today)), `day` (the last 24
   hours, kept under that name for existing links), `week` (the last 7 days), `month` (the last 30
-  days) and, except on `/api/leaderboard/species`, `all`. Seen and heard counts for one `span` and
-  one zone cover the same window. `today` is compared with yesterday from local midnight up to the
+  days) and `all` (the whole history a viewer may see). Seen and heard counts for one `span` and
+  one zone cover the same window. On the two rankings `all` has an empty previous window, so its
+  previous counts are 0 and `previous_window_complete` is false; `/api/leaderboard/species`
+  counts its visits with the same visit rule as the other spans, in one pass over the history, so
+  its cost grows with the number of stored captures. `today` is compared with yesterday from local midnight up to the
   same local time; the rolling spans with the same length before them. The timeline buckets
   `today` by the hour. `today` never counts a sealed day from its daily total, even one that lies
   wholly inside a day lengthened by a clock change, so its rankings agree with its hourly chart;
@@ -1340,6 +1352,11 @@ stores it (parentheses included when the source writes them), or null when unrec
   read of the window's captures: the captures of an Unknown visit are counted only in the row named
   "Unknown Bird", even when they kept a species' catalogue id or scientific name, so the rows'
   `visit_count` values add up to `visit_count` and the Unknown row's equals `unknown_visit_count`.
+  From the same read, `species_count` is the number of named species: the `top_species` rows other
+  than "Unknown Bird", because an Unknown bird is not a species (the Dashboard's **Species**). And
+  `capture_count` is every visible capture those visits were folded from, the sum of the rows'
+  `count`, so it is never below `visit_count`. `total_count` stays the hourly capture total, read
+  separately.
   The captures of named visits are grouped by catalogue key into buckets, and buckets that are the
   same bird (same taxon, or same name when a taxon is missing) are merged into one row. A capture
   shown as Unknown bird inside a named visit never makes a bucket of its own: it joins its key's
@@ -1580,6 +1597,13 @@ arrived on the opt-in refill topic; see [Feeder refills over MQTT](integrations/
   the day loads. `visit_gap_seconds` is the visit gap, so a guest's page groups captures into the
   same visits as the owner's.
 - `POST /api/settings` (owner)
+- `GET /api/settings/blocked-species/leftovers` (owner) — the saved blocked species and older
+  blocked labels that visible captures are still named as. Blocking stops a species being named
+  again; it does not rename captures already saved, and those are not offered for review anywhere
+  else. Each item carries the blocked entry, `capture_count` and `explorer_species`, the
+  `species` filter value that lists those captures (`GET /api/events?species=…`). Entries with
+  no such capture are left out. Matching is the same as for new identifications; hidden captures
+  and **Unknown bird** captures are not counted. Read-only.
 
 Settings writes are partial and use the flat API field names, rather than the nested
 `config.json` layout. `visit_gap_seconds` (stored as `visits.gap_seconds`, 5 to 300, default 60,
@@ -1937,6 +1961,10 @@ snapshot, not a destructive queue-control API.
     a source whose id or any name it has carried contains the text, so filtering by a source's old
     or new name finds its whole history. As before, the text also matches a call whose own stored
     sensor or payload contains it, so a filter can return calls of more than one listed source
+  - The `species` filter and `search` of the same three endpoints match the name BirdNET-Go stored
+    and the scientific name, and also the name a call is shown under in the request's language when
+    that name comes from the species catalogue or the eBird name store (a species only ever heard),
+    so a search for the name on screen finds it
   - `GET /api/audio/history`, `GET /api/audio/summary` and `GET /api/audio/activity-heatmap` read an
     explicit `start_date`/`end_date` pair in place of `days`. Both requested ends are inclusive: a
     call at exactly `start_date` or exactly `end_date` is counted. A guest's window is then cut to the

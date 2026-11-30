@@ -8,6 +8,7 @@
     import { accessibilityApplied } from '../../stores/accessibility_applied.svelte';
     import { accessibilityDevice, type AccessibilityChoice } from '../../settings/accessibility-device.svelte';
     import type { AccessibilityDraft } from '../../settings/accessibility-section';
+    import { LANGUAGE_CHOICES } from '../../i18n/language-choices';
 
     let {
         draft,
@@ -26,9 +27,8 @@
 
     // OpenDyslexic has Latin letters only. Elsewhere its row is offered only while it is on, here or
     // for everyone, so a choice made in another language can always be set back.
-    const latinLanguages = ['en', 'es', 'fr', 'de', 'it', 'pt'];
     const currentLocale = $derived(typeof $locale === 'string' ? $locale : 'en');
-    const latinLocale = $derived(latinLanguages.includes(currentLocale));
+    const latinLocale = $derived(LANGUAGE_CHOICES.some(({ code, latinScript }) => code === currentLocale && latinScript));
     const showDyslexicFont = $derived(
         latinLocale || accessibilityApplied.dyslexiaFont || accessibilityApplied.defaultFor('dyslexiaFont') || draft.dyslexiaFont
     );

@@ -9,7 +9,9 @@ import time
 import unicodedata
 import structlog
 from pydantic import ValidationError
+from app.config_models import BlockedSpeciesEntry
 from app.models.classification_evidence import ClassificationEvidence
+from app.utils.blocked_species import is_blocked_species
 from app.utils.frigate import normalize_sub_label
 from app.utils.canonical_species import (
     UNKNOWN_BIRD_DISPLAY_LABEL,
@@ -44,6 +46,7 @@ AS_RECORDED_CANDIDATE_ID = "as-recorded"
 CHOOSE_ANOTHER_PHOTOGRAPH_FIRST = "Choose another photograph before removing this one"
 
 
+OWNER_SPECIES_REJECTION = "owner_species_rejection"
 ReviewReason = Literal["unknown_species", "low_score", "new_species"]
 
 
@@ -122,14 +125,22 @@ class SpeciesMatch:
         )
 
 
-def capture_taxon_match(taxa_id: int) -> SpeciesMatch:
-    """A capture filter by taxon id also finds a record with no id of its own through the taxonomy cache."""
+def taxon_match(taxa_id: int) -> SpeciesMatch:
+    """A filter by taxon id also finds a record with no id of its own through the taxonomy cache.
+
+    A capture saved while iNaturalist could not be reached is named from the bundled reference,
+    which carries no id, so captures and visits both read the cache or they list different records (#1155).
+    """
     return SpeciesMatch(cached_taxa_ids=(taxa_id,))
 
 
-def visit_taxon_match(taxa_id: int) -> SpeciesMatch:
-    """A visit filter by taxon id finds only the records that store it."""
-    return SpeciesMatch(taxa_ids=(taxa_id,))
+def cached_names_match_sql(cache_alias: str, alias: str = "d") -> str:
+    """The taxonomy cache rows under ``cache_alias`` that name the record under ``alias``."""
+    return (
+        f"(({alias}.scientific_name IS NOT NULL AND LOWER({cache_alias}.scientific_name) = LOWER({alias}.scientific_name))"
+        f" OR ({alias}.scientific_name IS NULL AND (LOWER({cache_alias}.scientific_name) = LOWER({alias}.display_name)"
+        f" OR LOWER({cache_alias}.common_name) = LOWER({alias}.display_name))))"
+    )
 
 
 def _label_columns(alias: str) -> tuple[str, ...]:
@@ -141,8 +152,14 @@ def _label_columns(alias: str) -> tuple[str, ...]:
     )
 
 
-def species_match_sql(match: SpeciesMatch, alias: str = "d", *, taxonomy_joined: bool = False) -> tuple[str, list]:
-    """The terms as one condition on ``alias``; a cached taxon id reads ``tc_filter`` when it is joined."""
+def species_match_sql(
+    match: SpeciesMatch, alias: str = "d", *, taxonomy_joined: bool = False, taxonomy_lookup: bool = False
+) -> tuple[str, list]:
+    """The terms as one condition on ``alias``.
+
+    A cached taxon id reads ``tc_filter`` when it is joined. With ``taxonomy_lookup`` it reads the
+    taxonomy cache in a subquery instead, for a reader that cannot take a join repeating a record.
+    """
     clauses: list[str] = []
     params: list = []
     if match.labels:
@@ -158,10 +175,18 @@ def species_match_sql(match: SpeciesMatch, alias: str = "d", *, taxonomy_joined:
         clauses.append(f"{alias}.taxa_id = ?")
         params.append(taxa_id)
     for taxa_id in match.cached_taxa_ids:
-        clauses.append(
-            f"COALESCE({alias}.taxa_id, tc_filter.taxa_id) = ?" if taxonomy_joined else f"{alias}.taxa_id = ?"
-        )
-        params.append(taxa_id)
+        if taxonomy_joined:
+            clauses.append(f"COALESCE({alias}.taxa_id, tc_filter.taxa_id) = ?")
+            params.append(taxa_id)
+        elif taxonomy_lookup:
+            clauses.append(
+                f"({alias}.taxa_id = ? OR ({alias}.taxa_id IS NULL AND EXISTS (SELECT 1 FROM taxonomy_cache tc_lookup"
+                f" WHERE tc_lookup.taxa_id = ? AND {cached_names_match_sql('tc_lookup', alias)})))"
+            )
+            params.extend([taxa_id, taxa_id])
+        else:
+            clauses.append(f"{alias}.taxa_id = ?")
+            params.append(taxa_id)
     for name in match.scientific_names:
         clauses.append(f"LOWER({alias}.scientific_name) = LOWER(?)")
         params.append(name)
@@ -259,6 +284,15 @@ def merge_species_count_rows(rows: list[dict]) -> list[dict]:
     return merged
 
 
+@dataclass(frozen=True)
+class LeaderboardVisitCounts:
+    """Visits in a leaderboard window and the one before it, as ``(window, previous)`` pairs."""
+
+    by_key: dict[str, tuple[int, int]]
+    # The visits of the one species the fold was asked to select, across every key it groups under.
+    selected: tuple[int, int] = (0, 0)
+
+
 def merge_species_leaderboard_rows(rows: list[dict]) -> list[dict]:
     """Fold leaderboard rows that are the same bird under different identity keys.
 
@@ -333,6 +367,17 @@ DETECTION_SELECT_COLUMNS = """d.id, d.detection_time, d.detection_index, d.score
                                              'score', i.score, 'model_output_index', i.model_output_index)
                           FROM detection_initial_classifications i WHERE i.detection_id = d.id
                       ) END"""
+
+
+@dataclass(frozen=True)
+class CaptureIdentity:
+    """The names and taxon one or more captures store, without the captures themselves."""
+
+    display_name: str
+    category_name: str
+    scientific_name: Optional[str] = None
+    common_name: Optional[str] = None
+    taxa_id: Optional[int] = None
 
 
 @dataclass
@@ -1568,6 +1613,7 @@ class DetectionRepository:
         model_output_index: int | None = None,
         classification_input: ClassificationEvidence | None = None,
         whole_frame_correction_of: ClassificationEvidence | None = None,
+        expected_category_name: str | None = None,
     ) -> bool:
         """Update the canonical identity without racing a manual correction.
 
@@ -1580,6 +1626,9 @@ class DetectionRepository:
         from one whole frame. It is applied only while the visit is still visible and
         still carries exactly that whole-frame input, so hiding the visit, or a newer
         identification landing, after the service's read wins over the correction.
+
+        A video result can take time to resolve taxonomy. With `expected_category_name`,
+        it leaves a capture alone if its identification changed during that work.
         """
         expected_input = (
             _classification_input_json(whole_frame_correction_of) if whole_frame_correction_of is not None else None
@@ -1605,6 +1654,7 @@ class DetectionRepository:
             WHERE frigate_event = ?
               AND (? = 1 OR COALESCE(manual_tagged, 0) = 0)
               AND (? IS NULL OR (COALESCE(is_hidden, 0) = 0 AND classification_input_json IS ?))
+              AND (? IS NULL OR category_name IS ?)
             """,
             (
                 display_name,
@@ -1626,6 +1676,8 @@ class DetectionRepository:
                 1 if manual_override else 0,
                 expected_input,
                 expected_input,
+                expected_category_name,
+                expected_category_name,
             ),
         )
         changed = await self._last_statement_changes() > 0
@@ -2054,6 +2106,8 @@ class DetectionRepository:
         excluded_labels: list[str] | None = None,
         limit: int = 20,
         before: datetime | None = None,
+        blocked_labels: Sequence[str] = (),
+        blocked_species: Sequence[BlockedSpeciesEntry] = (),
     ) -> list[tuple[Detection, int]]:
         """Species with no confirmed history, represented by their latest sighting.
 
@@ -2095,14 +2149,83 @@ class DetectionRepository:
               AND sh.confirmed = 0
               AND sh.first_seen >= ?
             ORDER BY sh.first_seen DESC
-            LIMIT ?
         """
-        params.extend([max(1, int(max_sightings)), first_seen_cutoff.isoformat(sep=" "), max(1, int(limit))])
+        params.extend([max(1, int(max_sightings)), first_seen_cutoff.isoformat(sep=" ")])
+        candidates: list[tuple[Detection, int]] = []
         async with self.db.execute(query, params) as cursor:
-            rows = await cursor.fetchall()
-        # Rows come back positional; the sighting count is the one column
-        # appended after DETECTION_SELECT_COLUMNS.
-        return [(_row_to_detection(row), int(row[-1])) for row in rows]
+            async for row in cursor:
+                detection = _row_to_detection(row)
+                if (blocked_labels or blocked_species) and await self.species_is_blocked(
+                    detection, blocked_labels=blocked_labels, blocked_species=blocked_species
+                ):
+                    continue
+                candidates.append((detection, int(row[-1])))
+                if len(candidates) >= max(1, limit):
+                    break
+        return candidates
+
+    async def count_visible_captures_by_identity(self) -> list[tuple[CaptureIdentity, int]]:
+        """Every identity a visible capture stores, with how many captures store it, largest first.
+
+        One grouped read of the history, so a rule can be applied once per identity rather than
+        once per capture.
+        """
+        async with self.db.execute(
+            """
+            SELECT d.display_name, d.category_name, d.scientific_name, d.common_name, d.taxa_id, COUNT(*) AS captures
+            FROM detections d
+            WHERE (d.is_hidden = 0 OR d.is_hidden IS NULL)
+              AND d.display_name IS NOT NULL
+            GROUP BY d.display_name, d.category_name, d.scientific_name, d.common_name, d.taxa_id
+            ORDER BY captures DESC, d.display_name ASC
+            """
+        ) as cursor:
+            return [
+                (
+                    CaptureIdentity(
+                        display_name=row[0],
+                        category_name=row[1] or row[0],
+                        scientific_name=row[2],
+                        common_name=row[3],
+                        taxa_id=row[4],
+                    ),
+                    int(row[5]),
+                )
+                for row in await cursor.fetchall()
+            ]
+
+    async def species_is_blocked(
+        self,
+        detection: Detection | CaptureIdentity,
+        *,
+        blocked_labels: Sequence[str],
+        blocked_species: Sequence[BlockedSpeciesEntry],
+    ) -> bool:
+        scientific, common, taxa_id = detection.scientific_name, detection.common_name, detection.taxa_id
+        label = detection.category_name or detection.display_name
+        if is_blocked_species(
+            blocked_labels=blocked_labels,
+            blocked_species=blocked_species,
+            label=label,
+            extra_labels=[detection.display_name],
+            scientific_name=scientific,
+            common_name=common,
+            taxa_id=taxa_id,
+        ):
+            return True
+        if not label or (scientific and common and taxa_id is not None):
+            return False
+        # Older captures can carry a localized or raw label without its canonical identity.
+        cached = await self.get_taxonomy_names(scientific or label)
+        return is_blocked_species(
+            blocked_labels=blocked_labels,
+            blocked_species=blocked_species,
+            label=label,
+            extra_labels=[detection.display_name, scientific, common],
+            scientific_name=cached["scientific_name"],
+            common_name=cached["common_name"],
+            taxa_id=taxa_id if taxa_id is not None else cached["taxa_id"],
+        )
 
     async def _scan_waiting_in_window(
         self,
@@ -2159,9 +2282,44 @@ class DetectionRepository:
         window_start: datetime,
         window_end: datetime,
         threshold: float,
+        max_sightings: int,
+        first_seen_cutoff: datetime,
+        new_species_limit: int,
+        blocked_labels: Sequence[str],
+        blocked_species: Sequence[BlockedSpeciesEntry],
+        limit: int,
+    ) -> tuple[list[ReviewQueueEntry], int, int]:
+        # The candidate groups and the unresolved count describe one SQLite snapshot.
+        await self.db.execute("BEGIN")
+        try:
+            new_species = await self.get_new_species_candidates(
+                max_sightings=max_sightings,
+                first_seen_cutoff=first_seen_cutoff,
+                excluded_labels=hidden_species_exact_labels(),
+                blocked_labels=blocked_labels,
+                blocked_species=blocked_species,
+                limit=new_species_limit,
+                before=window_end,
+            )
+            return await self._read_review_queue(
+                window_start=window_start,
+                window_end=window_end,
+                threshold=threshold,
+                new_species=new_species,
+                limit=limit,
+            )
+        finally:
+            await self.db.rollback()
+
+    async def _read_review_queue(
+        self,
+        *,
+        window_start: datetime,
+        window_end: datetime,
+        threshold: float,
         new_species: list[tuple[Detection, int]],
         limit: int,
-    ) -> tuple[list[ReviewQueueEntry], int]:
+    ) -> tuple[list[ReviewQueueEntry], int, int]:
         """What is waiting on a person, oldest first, with the full count however long the list is.
 
         A detection waits when it is visible, no person has decided it, it falls inside the
@@ -2178,6 +2336,7 @@ class DetectionRepository:
             window_end=window_end,
             threshold=threshold,
         )
+        unresolved_count = len(waiting)
         newcomers = {detection.frigate_event: detection for detection, _sightings in new_species}
         # "First of its kind here" is the sharper question than "shaky score".
         for detection, sightings in new_species:
@@ -2207,7 +2366,7 @@ class DetectionRepository:
             for event, (_at, _id, reason, sightings) in ordered
             if event in detections
         ]
-        return entries, len(waiting)
+        return entries, len(waiting), unresolved_count
 
     async def delete_by_frigate_event(self, frigate_event: str, *, preserve_favorites: bool = False) -> bool:
         """Delete a detection by Frigate event ID. Returns True if deleted."""
@@ -2915,12 +3074,7 @@ class DetectionRepository:
         """
         )
         if needs_taxonomy_cache:
-            query += """
-            LEFT JOIN taxonomy_cache tc_filter
-                ON ((d.scientific_name IS NOT NULL AND LOWER(tc_filter.scientific_name) = LOWER(d.scientific_name))
-                    OR (d.scientific_name IS NULL AND (LOWER(tc_filter.scientific_name) = LOWER(d.display_name)
-                        OR LOWER(tc_filter.common_name) = LOWER(d.display_name))))
-            """
+            query += f"\n            LEFT JOIN taxonomy_cache tc_filter ON {cached_names_match_sql('tc_filter')}\n"
         params: list = []
         conditions = []
 
@@ -3094,12 +3248,7 @@ class DetectionRepository:
         needs_taxonomy_cache = bool(has_taxonomy_cache and taxa_id is not None)
         joins = "LEFT JOIN detection_favorites f ON f.detection_id = d.id"
         if needs_taxonomy_cache:
-            joins += """
-            LEFT JOIN taxonomy_cache tc_filter
-                ON ((d.scientific_name IS NOT NULL AND LOWER(tc_filter.scientific_name) = LOWER(d.scientific_name))
-                    OR (d.scientific_name IS NULL AND (LOWER(tc_filter.scientific_name) = LOWER(d.display_name)
-                        OR LOWER(tc_filter.common_name) = LOWER(d.display_name))))
-            """
+            joins += f"\n            LEFT JOIN taxonomy_cache tc_filter ON {cached_names_match_sql('tc_filter')}\n"
         params: list = []
         conditions = []
 
@@ -3140,7 +3289,7 @@ class DetectionRepository:
                 params.extend(any_params)
         if taxa_id is not None:
             taxa_condition, taxa_params = species_match_sql(
-                capture_taxon_match(taxa_id), "d", taxonomy_joined=needs_taxonomy_cache
+                taxon_match(taxa_id), "d", taxonomy_joined=needs_taxonomy_cache
             )
             conditions.append(taxa_condition)
             params.extend(taxa_params)
@@ -3309,6 +3458,63 @@ class DetectionRepository:
         ) as cursor:
             rows = await cursor.fetchall()
             return [row[0] for row in rows]
+
+    async def latest_rejected_species(self, detection_id: int) -> tuple[str, BlockedSpeciesEntry] | None:
+        async with self.db.execute(
+            """
+            SELECT json_extract(classification_json, '$.category_name'),
+                   json_extract(classification_json, '$.scientific_name'),
+                   json_extract(classification_json, '$.common_name'),
+                   json_extract(classification_json, '$.display_name'),
+                   json_extract(classification_json, '$.taxa_id')
+            FROM detection_species_rejections WHERE detection_id = ? ORDER BY id DESC LIMIT 1
+            """,
+            (detection_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None:
+            return None
+        category, scientific, common, display, taxa_id = row
+        return category, BlockedSpeciesEntry(
+            scientific_name=scientific or category, common_name=common or display, taxa_id=taxa_id
+        )
+
+    async def reject_species(self, detection_id: int, *, video_result_blocked: bool) -> None:
+        """Archive the primary reading and clear it inside the caller's write transaction."""
+        await self.db.execute(
+            """
+            INSERT INTO detection_species_rejections (detection_id, rejected_at, classification_json)
+            SELECT id, ?, json_object(
+                'display_name', display_name, 'category_name', category_name,
+                'scientific_name', scientific_name, 'common_name', common_name,
+                'taxa_id', taxa_id, 'species_id', species_id, 'score', score, 'detection_index', detection_index,
+                'model_artifact_id', model_artifact_id, 'model_output_index', model_output_index,
+                'classification_input', CASE WHEN json_valid(classification_input_json)
+                    THEN json(classification_input_json) ELSE classification_input_json END,
+                'audio_confirmed', audio_confirmed, 'audio_species', audio_species, 'audio_score', audio_score
+            )
+            FROM detections WHERE id = ?
+            """,
+            (serialize_storage_datetime(utc_naive_now()), detection_id),
+        )
+        await self.db.execute(
+            """
+            UPDATE detections
+            SET display_name = ?, category_name = ?, score = 0, detection_index = 0,
+                scientific_name = NULL, common_name = NULL, taxa_id = NULL, species_id = NULL,
+                model_artifact_id = NULL, model_output_index = NULL, classification_input_json = ?,
+                audio_confirmed = 0, audio_species = NULL, audio_score = NULL,
+                video_result_blocked = CASE WHEN ? THEN 1 ELSE video_result_blocked END
+            WHERE id = ?
+            """,
+            (
+                UNKNOWN_BIRD_DISPLAY_LABEL,
+                UNKNOWN_BIRD_DISPLAY_LABEL,
+                _classification_input_json(ClassificationEvidence(source=OWNER_SPECIES_REJECTION)),
+                video_result_blocked,
+                detection_id,
+            ),
+        )
 
     async def apply_manual_species_tag(
         self,
@@ -4732,33 +4938,55 @@ class DetectionRepository:
                 for row in rows
             ]
 
-    async def _leaderboard_visit_counts(
+    async def leaderboard_visit_counts(
         self,
         *,
-        key_sql: str,
-        join_sql: str,
-        condition_sql: str,
-        condition_params: list,
         window_start: datetime,
         window_end: datetime,
         prev_start: datetime,
         prev_end: datetime,
-    ) -> dict[object, tuple[int, int]]:
-        """Each window counts its visible portion of a visit once."""
+        sealed_ranges: Sequence[tuple[datetime, datetime]] = (),
+        selected_species: str | None = None,
+    ) -> LeaderboardVisitCounts:
+        """Visits per canonical species in a window and the one before it, by the shared visit rule.
+
+        Each window counts its visible portion of a visit once, and is folded once: the species
+        named by ``selected_species`` (the Unknown bird row) is counted from the same fold as the
+        ranked species, because folding a long history is the costly part (#1148). Visits that open
+        inside ``sealed_ranges`` are left out; those days' totals count them.
+        """
         from app.repositories.visit_repository import VisitRepository
 
-        counts: dict[object, list[int]] = {}
+        key_sql, join_sql = self._canonical_key_sql(), self._taxonomy_join_sql()
+        live_sql, live_params = _outside_ranges_sql(sealed_ranges, "d.detection_time")
+        selected_sql, selected_params = "0", []
+        if selected_species is not None:
+            _, selected_sql, selected_params = await self._canonical_species_query_parts(
+                detection_alias="d", species_name=selected_species
+            )
+        by_key: dict[str, list[int]] = {}
+        selected = [0, 0]
         for index, (start, end) in enumerate(((window_start, window_end), (prev_start, prev_end))):
-            cte, params = await VisitRepository(self.db).grouping_cte(start=start, end=end - timedelta(microseconds=1))
-            query = f"""WITH {cte}, openings AS (
-                SELECT DISTINCT d.visit_id, {key_sql} AS key
-                FROM visit_members d {join_sql}
-                WHERE d.visit_position = 1 AND {condition_sql}
-            ) SELECT key, COUNT(*) FROM openings GROUP BY key"""
-            async with self.db.execute(query, [*params, *condition_params]) as cursor:
-                for key, count in await cursor.fetchall():
-                    counts.setdefault(key, [0, 0])[index] = int(count)
-        return {key: (value[0], value[1]) for key, value in counts.items()}
+            if start >= end:
+                continue
+            cte, params = await VisitRepository(self.db).openings_cte(start=start, end=end - timedelta(microseconds=1))
+            # The taxonomy join can match a capture twice, so a visit is counted once per key.
+            query = f"""WITH {cte}, keyed AS (
+                SELECT DISTINCT d.id, {key_sql} AS key FROM visit_openings d {join_sql} WHERE {live_sql}
+            )
+            SELECT 0 AS for_selected, key, COUNT(*) FROM keyed GROUP BY key
+            UNION ALL
+            SELECT 1, NULL, COUNT(*) FROM visit_openings d WHERE {live_sql} AND ({selected_sql})"""
+            async with self.db.execute(query, [*params, *live_params, *live_params, *selected_params]) as cursor:
+                for for_selected, key, count in await cursor.fetchall():
+                    if for_selected:
+                        selected[index] = int(count)
+                    else:
+                        by_key.setdefault(key, [0, 0])[index] = int(count)
+        return LeaderboardVisitCounts(
+            by_key={key: (value[0], value[1]) for key, value in by_key.items()},
+            selected=(selected[0], selected[1]),
+        )
 
     async def get_species_leaderboard_window(
         self,
@@ -4770,6 +4998,7 @@ class DetectionRepository:
         public_audio_evidence: bool = False,
         sealed_ranges: Sequence[tuple[datetime, datetime]] = (),
         sealed_rows: Mapping[str, dict] | None = None,
+        visit_counts: LeaderboardVisitCounts | None = None,
     ) -> list[dict]:
         """Get leaderboard stats for a rolling window and the prior window.
 
@@ -4779,6 +5008,8 @@ class DetectionRepository:
         - Captures and visits inside ``sealed_ranges`` are left out of the counts, because
           ``sealed_rows`` (keyed like the rows, by canonical key) carries those days' totals instead.
           Times, confidence and cameras still describe every stored capture in the window.
+        - ``visit_counts`` is the fold of these same windows and sealed ranges when the caller has
+          it already; without it the windows are folded here.
         """
         canonical_key = self._canonical_key_sql()
         taxonomy_join = self._taxonomy_join_sql()
@@ -4839,16 +5070,15 @@ class DetectionRepository:
         )
         async with self.db.execute(query, params) as cursor:
             rows = await cursor.fetchall()
-        visits = await self._leaderboard_visit_counts(
-            key_sql=canonical_key,
-            join_sql=taxonomy_join,
-            condition_sql=live_sql,
-            condition_params=live_params,
-            window_start=window_start,
-            window_end=window_end,
-            prev_start=prev_start,
-            prev_end=prev_end,
-        )
+        if visit_counts is None:
+            visit_counts = await self.leaderboard_visit_counts(
+                window_start=window_start,
+                window_end=window_end,
+                prev_start=prev_start,
+                prev_end=prev_end,
+                sealed_ranges=sealed_ranges,
+            )
+        visits = visit_counts.by_key
 
         by_key = {
             row[0]: {
@@ -5475,11 +5705,13 @@ class DetectionRepository:
         *,
         public_audio_evidence: bool = False,
         sealed_ranges: Sequence[tuple[datetime, datetime]] = (),
+        visit_counts: LeaderboardVisitCounts | None = None,
     ) -> dict | None:
         """Aggregate leaderboard window stats for a canonical species selection.
 
         Captures and visits inside ``sealed_ranges`` are left out of the counts; the caller adds
-        those days' totals.
+        those days' totals. ``visit_counts`` is the fold of these same windows and sealed ranges
+        with this species selected, when the caller has it already.
         """
         join_sql, species_condition, params = await self._canonical_species_query_parts(
             detection_alias="d",
@@ -5539,17 +5771,16 @@ class DetectionRepository:
             row = await cursor.fetchone()
         if not row:
             return None
-        visits = await self._leaderboard_visit_counts(
-            key_sql="'selected'",
-            join_sql=join_sql,
-            condition_sql=f"({species_condition}) AND {live_sql}",
-            condition_params=[*params, *live_params],
-            window_start=window_start,
-            window_end=window_end,
-            prev_start=prev_start,
-            prev_end=prev_end,
-        )
-        window_visits, prev_visits = visits.get("selected", (0, 0))
+        if visit_counts is None:
+            visit_counts = await self.leaderboard_visit_counts(
+                window_start=window_start,
+                window_end=window_end,
+                prev_start=prev_start,
+                prev_end=prev_end,
+                sealed_ranges=sealed_ranges,
+                selected_species=species_name,
+            )
+        window_visits, prev_visits = visit_counts.selected
         window_count = int(row[0] or 0)
         prev_count = int(row[1] or 0)
         return {

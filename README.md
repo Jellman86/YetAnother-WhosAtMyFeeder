@@ -6,10 +6,10 @@
 <p align="center"><strong>AI-powered bird feeder classification for Frigate NVR</strong></p>
 
 > [!IMPORTANT]
-> **v2.26.0 is the last release of the split `wamf-backend` and `wamf-frontend` images.**
-> Later releases use the single-container deployment.
+> **The v2.26 releases (v2.26.0 and its v2.26.1 fixes) are the last of the split `wamf-backend` and `wamf-frontend` images.**
+> From v2.27.0, releases use the single-container deployment only.
 > If you still run the two-container layout, follow the
-> [split-to-monolith migration](docs/setup/migrate-split-to-monolith.md) before updating past v2.26.0.
+> [split-to-monolith migration](docs/setup/migrate-split-to-monolith.md) before updating past v2.26.
 > Reuse your existing mounts to carry over your settings and history.
 
 <p align="center">
@@ -121,8 +121,8 @@ The [documentation hub](docs/index.md) routes you to the task you need:
 To update a Compose-managed installation, back up `/config` and `/data`, read the release's
 upgrade notes, then pull and recreate the service with the same volumes. Do not delete history
 or reset settings to try a different model. Existing split installations should follow the
-[migration guide](docs/setup/migrate-split-to-monolith.md) before updating past v2.26.0, the last
-release of the split images.
+[migration guide](docs/setup/migrate-split-to-monolith.md) before updating past v2.26, the last
+release series of the split images.
 
 ## Live instance and project
 

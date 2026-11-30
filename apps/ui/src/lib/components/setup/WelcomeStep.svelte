@@ -2,18 +2,9 @@
     import { _, locale } from 'svelte-i18n';
     import WizardStepLayout from './WizardStepLayout.svelte';
     import { setAppLocale } from '../../i18n';
+    import { LANGUAGE_CHOICES } from '../../i18n/language-choices';
 
-    const supportedLocales = [
-        { value: 'en', label: 'English' },
-        { value: 'es', label: 'Español' },
-        { value: 'fr', label: 'Français' },
-        { value: 'de', label: 'Deutsch' },
-        { value: 'ja', label: '日本語' },
-        { value: 'zh', label: '中文' },
-        { value: 'ru', label: 'Русский' },
-        { value: 'pt', label: 'Português' },
-        { value: 'it', label: 'Italiano' }
-    ];
+    const supportedLocales = LANGUAGE_CHOICES.map(({ code, name }) => ({ value: code, label: name }));
 
     let languageChanging = $state(false);
     let languageError = $state(false);

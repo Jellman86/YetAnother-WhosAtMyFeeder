@@ -47,6 +47,22 @@ class SpeciesIdentityNames:
     species_id: Optional[int] = None
 
 
+@dataclass(frozen=True)
+class SpeciesLanguageNames:
+    """One species' names as seen from one language, for naming text another source wrote.
+
+    `in_language` is the owner's rename or the catalogue's name in that language,
+    and is None when neither exists. `stand_in` is what a reader of that
+    language is shown instead: English, else the scientific name. `recorded` is
+    every vernacular name the catalogue holds for the species, casefolded, so a
+    name from elsewhere can be recognised as this species' name in some language.
+    """
+
+    in_language: Optional[str]
+    stand_in: Optional[str]
+    recorded: frozenset[str] = frozenset()
+
+
 # Joining words stay lowercase inside a name, as the catalogue's cased names write them.
 _JOINING_WORDS = frozenset({"and", "de", "in", "of", "on", "or", "the"})
 
@@ -81,6 +97,16 @@ def _clean(value: Optional[str]) -> Optional[str]:
     return text or None
 
 
+def choose_language_name(names: CatalogueNames, *, language: Optional[str]) -> Optional[str]:
+    """The name genuinely held for this language: a rename for it, a rename for every language, then the catalogue's."""
+    tag = normalize_language(language)
+    for candidate in (names.overrides.get(tag), names.overrides.get(""), names.vernacular.get(tag)):
+        cleaned = _clean(candidate)
+        if cleaned:
+            return cleaned
+    return None
+
+
 def choose_display_name(names: CatalogueNames, *, language: Optional[str]) -> Optional[str]:
     """The name to show, or None to leave the caller's own name alone.
 
@@ -92,15 +118,10 @@ def choose_display_name(names: CatalogueNames, *, language: Optional[str]) -> Op
     names all 11,276 species in English and 10,210 in Italian, so a species with
     no Italian name is an ordinary case rather than an error.
     """
-    tag = normalize_language(language)
-
-    for candidate in (
-        names.overrides.get(tag),
-        names.overrides.get(""),
-        names.vernacular.get(tag),
-        names.vernacular.get(DEFAULT_LANGUAGE),
-        names.scientific,
-    ):
+    in_language = choose_language_name(names, language=language)
+    if in_language:
+        return in_language
+    for candidate in (names.vernacular.get(DEFAULT_LANGUAGE), names.scientific):
         cleaned = _clean(candidate)
         if cleaned:
             return cleaned
@@ -215,6 +236,75 @@ class SpeciesNameLookup:
             if chosen or species_id in scientific:
                 resolved[species_id] = SpeciesIdentityNames(display=chosen, scientific=scientific.get(species_id))
         return resolved
+
+    def language_names(self, species_ids: Iterable[int], *, language: Optional[str]) -> dict[int, SpeciesLanguageNames]:
+        """Each species' name in one language, its stand-in, and every name it is recorded under.
+
+        One read of the catalogue for the whole set, so naming a page of rows
+        costs the same as naming one. Species the catalogue does not hold are
+        left out, and an unreadable catalogue yields nothing.
+        """
+        wanted = sorted({int(value) for value in species_ids if value is not None})
+        if not wanted:
+            return {}
+
+        tag = normalize_language(language)
+        placeholders = ",".join(["?"] * len(wanted))
+
+        try:
+            connection = sqlite3.connect(f"file:{self._resolved_path()}?mode=ro", uri=True)
+        except sqlite3.Error as error:
+            log.debug("Species catalogue unavailable for naming", error=str(error))
+            return {}
+
+        overrides: dict[int, dict[str, Optional[str]]] = {}
+        vernacular: dict[int, dict[str, Optional[str]]] = {}
+        recorded: dict[int, set[str]] = {}
+        scientific: dict[int, str] = {}
+        try:
+            for species_id, language_tag, name in connection.execute(
+                f"SELECT species_id, language_tag, name FROM species_name_overrides"
+                f" WHERE species_id IN ({placeholders})",
+                wanted,
+            ):
+                overrides.setdefault(int(species_id), {})[str(language_tag or "")] = name
+
+            for species_id, language_tag, name in connection.execute(
+                f"SELECT species_id, language_tag, name FROM species_names WHERE species_id IN ({placeholders})",
+                wanted,
+            ):
+                if not name:
+                    continue
+                recorded.setdefault(int(species_id), set()).add(str(name).casefold())
+                if language_tag in (tag, DEFAULT_LANGUAGE):
+                    vernacular.setdefault(int(species_id), {})[str(language_tag)] = name
+
+            for species_id, name in connection.execute(
+                f"SELECT species_id, scientific_name FROM species_concepts WHERE species_id IN ({placeholders})",
+                wanted,
+            ):
+                scientific.setdefault(int(species_id), str(name))
+        except sqlite3.Error as error:
+            log.debug("Species catalogue unreadable for naming", error=str(error))
+            return {}
+        finally:
+            connection.close()
+
+        found: dict[int, SpeciesLanguageNames] = {}
+        for species_id in wanted:
+            if species_id not in scientific and species_id not in recorded and species_id not in overrides:
+                continue
+            names = CatalogueNames(
+                overrides=overrides.get(species_id, {}),
+                vernacular=vernacular.get(species_id, {}),
+                scientific=scientific.get(species_id),
+            )
+            found[species_id] = SpeciesLanguageNames(
+                in_language=choose_language_name(names, language=tag),
+                stand_in=choose_display_name(names, language=DEFAULT_LANGUAGE),
+                recorded=frozenset(recorded.get(species_id, set())),
+            )
+        return found
 
 
 species_name_lookup = SpeciesNameLookup()

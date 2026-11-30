@@ -61,6 +61,7 @@
   "skip_to_content": "Saltar para o conteúdo",
   "working": "Processando…",
   "language_load_error": "Não foi possível carregar esse idioma. Verifique sua conexão e tente novamente.",
+  "language_changing": "Mudando para {language}…",
   "undo": "Desfazer",
   "unknown": "desconhecido",
   "diagnostic_step_status": "Etapa {step} de {total}: {label}",

@@ -11,6 +11,7 @@
     import { birdNames } from '../naming';
     import { authStore } from '../stores/auth.svelte';
     import { settingsStore } from '../stores/settings.svelte';
+    import { pictureInLanguage } from '../utils/species-picture-cache';
 
     interface Props {
         species: DailySpeciesSummary[];
@@ -30,9 +31,13 @@
         return `${speciesInfoLocale}:${name}`;
     }
 
+    // Pictures follow the words on screen, and one held in the language just left stands in until its
+    // new one arrives, so a change of language never blanks them.
+    const shownLocale = $derived(apiLanguage.shown ?? 'en');
+
     function cachedSpeciesThumb(name?: string | null): string | null {
         if (!name) return null;
-        return speciesInfoCache[speciesInfoKey(name)]?.thumbnail_url ?? null;
+        return pictureInLanguage(speciesInfoCache, name, shownLocale)?.thumbnail_url ?? null;
     }
 
     async function loadSpeciesInfo(name: string) {
@@ -88,10 +93,12 @@
             });
     });
 
-    // Asked for when the list changes, not when a lookup settles: a failed one is not asked again
-    // in a loop.
+    // Asked for when the list or the language changes, not when a lookup settles: a failed one is not
+    // asked again in a loop. A new language's pictures are asked for while its names are read, so
+    // they are there when its words are shown.
     $effect(() => {
         const shown = processedSpecies;
+        void speciesInfoLocale;
         untrack(() => {
             for (const item of shown) void loadSpeciesInfo(item.species);
         });

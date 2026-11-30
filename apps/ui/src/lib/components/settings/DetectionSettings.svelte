@@ -3,6 +3,7 @@
     import { _ } from 'svelte-i18n';
     import { searchSpecies, type SearchResult } from '../../api';
     import type { BlockedSpeciesEntry } from '../../api/settings';
+    import BlockedNameLeftovers from './BlockedNameLeftovers.svelte';
     import { getManualTagSearchOptions } from '../../search/manual-tag-search';
     import {
         buildBlockedSpeciesEntry,
@@ -24,6 +25,7 @@
         videoClassificationFrames = $bindable(15),
         blockedLabels = $bindable<string[]>([]),
         blockedSpecies = $bindable<BlockedSpeciesEntry[]>([]),
+        savedBlockedNamesKey = '',
         rangeFilterEnabled = $bindable(false),
         rangeFilterRegionLevel = $bindable<'county' | 'state' | 'country'>('county'),
         onopenlocationsettings,
@@ -39,6 +41,8 @@
         videoClassificationFrames: number;
         blockedLabels: string[];
         blockedSpecies: BlockedSpeciesEntry[];
+        /** Changes whenever the saved blocked list does, so what it left behind is read again. */
+        savedBlockedNamesKey?: string;
         rangeFilterEnabled?: boolean;
         rangeFilterRegionLevel?: 'county' | 'state' | 'country';
         onopenlocationsettings?: () => void;
@@ -284,6 +288,10 @@
 
             {#if blockedSpecies.length === 0 && blockedLabels.length === 0}
                 <p class="text-xs text-slate-600 dark:text-slate-400">{$_('settings.detection.no_blocked_labels')}</p>
+            {:else}
+                {#key savedBlockedNamesKey}
+                    <BlockedNameLeftovers {blockedSpecies} {blockedLabels} />
+                {/key}
             {/if}
         </div>
     </SettingsCard>

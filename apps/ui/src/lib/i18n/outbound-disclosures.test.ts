@@ -8,6 +8,7 @@ import ja from './locales/ja/about.json';
 import pt from './locales/pt/about.json';
 import ru from './locales/ru/about.json';
 import zh from './locales/zh/about.json';
+import { PUBLISHED_LOCALES } from './languages';
 
 /**
  * What each row of "What leaves your network" has to disclose, in every language.
@@ -25,6 +26,10 @@ const OUTBOUND: Record<Locale, Record<string, string>> = {
     ja: ja.outbound, pt: pt.outbound, ru: ru.outbound, zh: zh.outbound
 };
 const LOCALES = Object.keys(OUTBOUND) as Locale[];
+
+it('holds every published language to its disclosures', () => {
+    expect([...LOCALES].sort(), 'add the new language to OUTBOUND and to each of TERMS').toEqual([...PUBLISHED_LOCALES].sort());
+});
 
 /** A concept and the word for it in each translation, matched without regard to case. */
 const TERMS = {

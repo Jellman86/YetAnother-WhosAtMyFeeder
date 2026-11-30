@@ -66,6 +66,7 @@
     import { dailySeries } from './audio-chart-series';
     import { namesListedMoreThanOnce, sourceNameKey } from './audio-source-names';
     import { whenNearViewport } from '../actions/near-viewport';
+    import { pictureInLanguage } from '../utils/species-picture-cache';
 
     const PAGE_SIZE = 25;
 
@@ -147,9 +148,13 @@
         return `${speciesInfoLocale}:${name}`;
     }
 
+    // Pictures follow the words on screen, and one held in the language just left stands in until its
+    // new one arrives, so a change of language never blanks them.
+    const shownLocale = $derived(apiLanguage.shown ?? 'en');
+
     function cachedSpeciesThumb(name?: string | null): string | null {
         if (!name) return null;
-        return speciesInfoCache[speciesInfoKey(name)]?.thumbnail_url ?? null;
+        return pictureInLanguage(speciesInfoCache, name, shownLocale)?.thumbnail_url ?? null;
     }
 
     async function loadSpeciesInfo(name: string) {
@@ -172,11 +177,13 @@
     // The reference photos sit below the log and the charts, so they are fetched only once that list
     // comes near the screen, not as six requests on every visit.
     let topSpeciesNear = $state(false);
-    // Asked for when the list changes, not when a lookup settles: a failed one is not asked again
-    // in a loop.
+    // Asked for when the list or the language changes, not when a lookup settles: a failed one is not
+    // asked again in a loop. A new language's pictures are asked for while its names are read, so
+    // they are there when its words are shown.
     $effect(() => {
         if (!topSpeciesNear) return;
         const shown = (summary?.top_species ?? []).slice(0, 6);
+        void speciesInfoLocale;
         untrack(() => {
             for (const item of shown) if (item.species) void loadSpeciesInfo(item.species);
         });

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { SETTINGS_SECTION_ORDER, SETTINGS_SECTION_PARTS } from '../settings/settings-route';
 import { authoredLocale } from './authored-locales';
+import { PUBLISHED_LOCALES } from './languages';
 
-const LANGUAGES = ['en', 'de', 'es', 'fr', 'it', 'ja', 'pt', 'ru', 'zh'] as const;
+const LANGUAGES = PUBLISHED_LOCALES;
 
 interface Pointer {
     key: string;

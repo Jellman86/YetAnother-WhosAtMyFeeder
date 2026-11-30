@@ -18,22 +18,17 @@ function collapseTrailingParenthetical(value: string | null | undefined): string
     return text.replace(/\s*\([^()]*\)\s*$/, '').trim() || text;
 }
 
-function canonicalKey(entry: BlockedSpeciesEntry): string {
+/** One key per species: its taxon id, else its scientific name, else its common name. */
+export function blockedSpeciesKey(entry: BlockedSpeciesEntry): string {
     if (entry.taxa_id != null) return `taxa:${entry.taxa_id}`;
     if (entry.scientific_name) return `scientific:${normalizeCase(entry.scientific_name)}`;
     if (entry.common_name) return `common:${normalizeCase(entry.common_name)}`;
     return 'empty';
 }
 
-function matchesLegacyLabel(result: SearchResult, label: string): boolean {
-    const candidateValues = [
-        result.id,
-        result.display_name,
-        result.scientific_name,
-        result.common_name,
-    ];
+function namesLabel(names: (string | null | undefined)[], label: string): boolean {
     const normalizedCandidates = new Set(
-        candidateValues
+        names
             .flatMap((value) => [normalizeText(value), collapseTrailingParenthetical(value)])
             .filter((value): value is string => Boolean(value))
             .map((value) => normalizeCase(value))
@@ -50,6 +45,15 @@ function matchesLegacyLabel(result: SearchResult, label: string): boolean {
         }
     }
     return false;
+}
+
+function matchesLegacyLabel(result: SearchResult, label: string): boolean {
+    return namesLabel([result.id, result.display_name, result.scientific_name, result.common_name], label);
+}
+
+/** Whether an older free-text label names this species, as the label migration matches it. */
+export function blockedSpeciesEntryNamesLabel(entry: BlockedSpeciesEntry, label: string): boolean {
+    return namesLabel([entry.scientific_name, entry.common_name], label);
 }
 
 export function buildBlockedSpeciesEntry(result: SearchResult): BlockedSpeciesEntry | null {
@@ -77,7 +81,7 @@ export function mergeBlockedSpeciesEntries(entries: BlockedSpeciesEntry[]): Bloc
         if (entry.taxa_id == null && !entry.scientific_name && !entry.common_name) {
             continue;
         }
-        const key = canonicalKey(entry);
+        const key = blockedSpeciesKey(entry);
         if (!merged.has(key)) {
             merged.set(key, entry);
         }

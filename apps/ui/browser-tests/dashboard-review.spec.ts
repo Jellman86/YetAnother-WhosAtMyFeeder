@@ -296,3 +296,94 @@ test('a confirm taken on a visit someone else has since corrected is refused, an
     await expect(modal.locator('[data-review-position]')).toHaveText('1 of 1');
     expect(stored.category_name).toBe('Fringilla coelebs');
 });
+
+for (const ageHours of [2, 72]) {
+    test(`blocking a ${ageHours}-hour-old suggestion keeps the capture open as Unknown bird`, async ({ page }) => {
+        const record = {
+            frigate_event: 'blocked-starling', category_name: 'Onychognathus tristramii',
+            display_name: "Tristram's Starling", common_name: "Tristram's Starling",
+            scientific_name: 'Onychognathus tristramii', taxa_id: 123, camera_name: 'birdcam',
+            detection_time: new Date(Date.now() - ageHours * 3600000).toISOString(),
+            score: 0.79, manual_tagged: false,
+            classification_input: { source: 'recording_frame', supporting_frames: 2 }
+        };
+        const unknown = {
+            ...record, display_name: 'Unknown Bird', category_name: 'Unknown Bird',
+            common_name: null, scientific_name: null, taxa_id: null, score: 0,
+            classification_input: { source: 'owner_species_rejection' }
+        };
+        const waiting = { ...unknown, frigate_event: 'other-unknown', detection_time: new Date(Date.now() - 30 * 60000).toISOString() };
+        let blocked = false;
+        let unavailable = false;
+        const inWindow = ageHours < 24;
+        const now = new Date().toISOString();
+        const start = new Date(Date.now() - 86400000).toISOString();
+        await page.route(url => url.pathname.startsWith('/api/'), route => {
+            const request = route.request();
+            const { pathname } = new URL(request.url());
+            if (pathname === '/api/events/blocked-starling/block-species' && request.method() === 'POST') {
+                expect(request.postDataJSON()).toEqual({ expected_category_name: record.category_name });
+                blocked = true;
+                return route.fulfill({ json: unknown });
+            }
+            if (pathname === '/api/events') return route.fulfill({ json: [blocked ? unknown : record, waiting] });
+            if (pathname === '/api/events/review-queue') {
+                if (unavailable) return route.fulfill({ status: 503, json: { detail: 'Queue unavailable.' } });
+                const items: { event: typeof record | typeof unknown; reason: string }[] = [
+                    { event: waiting, reason: 'unknown_species' }
+                ];
+                if (!blocked || inWindow) items.unshift({ event: blocked ? unknown : record, reason: blocked ? 'unknown_species' : 'new_species' });
+                return route.fulfill({ json: {
+                    items, total: items.length, unresolved_count: blocked && inWindow ? 2 : 1,
+                    additional_new_species_count: blocked ? 0 : 1, window_start: start, window_end: now
+                } });
+            }
+            if (pathname === '/api/settings') return route.fulfill({ json: { classification_threshold: 0.6, birdnet_enabled: false } });
+            if (pathname === '/api/visits') return route.fulfill({ json: { visits: [], total: 0 } });
+            if (pathname === '/api/stats/daily-summary') return route.fulfill({ json: {
+                window_start: start, window_end: now, hourly_visits: Array(24).fill(0), top_species: [],
+                unresolved_count: blocked && inWindow ? 2 : 1, visit_count: 2, total_count: 2
+            } });
+            if (pathname === '/api/leaderboard/species') return route.fulfill({ json: noSpeciesChecks });
+            if (pathname === '/api/species/feeder') return route.fulfill({ json: [] });
+            if (pathname === '/api/species/search') return route.fulfill({ json: [
+                { id: 'Parus major', common_name: 'Great Tit', scientific_name: 'Parus major', display_name: 'Great Tit' }
+            ] });
+            if (pathname.endsWith('/snapshot/candidates')) return route.fulfill({ json: { candidates: [], birds: [] } });
+            if (/\/(?:snapshot|thumbnail)\.jpg$/.test(pathname)) return route.fulfill({
+                contentType: 'image/jpeg',
+                path: '../../backend/tests/fixtures/crop_detector_images/feeder_real/feeder_bluetit_01.jpg'
+            });
+            return route.fulfill({ status: 503, json: { detail: 'Supporting fixture reading unavailable.' } });
+        });
+
+        await openDashboard(page);
+        const figure = page.locator('[data-day-bar-figure="unresolved"]');
+        await expect(figure).toContainText('plus 1 new species to confirm');
+        const card = page.locator('[data-dashboard-review-queue]');
+        await expect(card.locator('[data-review-queue-count]')).toHaveText('2');
+        await card.getByRole('button', { name: 'Work through the queue' }).click();
+        const modal = page.locator('[data-review-queue-modal]');
+        await modal.getByRole('button', { name: 'Block this species' }).click();
+        await expect(modal).toContainText('Unknown Bird', { ignoreCase: true });
+        await expect(modal.locator('[data-review-position]')).toHaveText('1 of 2');
+        await expect(modal.getByRole('button', { name: 'Block this species' })).toHaveCount(0);
+        await expect(modal.getByRole('link', { name: 'Open this record in Explorer' })).toHaveCount(inWindow ? 0 : 1);
+        if (!inWindow) {
+            await expect(modal.getByRole('link', { name: 'Open this record in Explorer' })).toHaveAttribute('href', '/events?event=blocked-starling');
+        }
+        await modal.getByRole('searchbox').fill('Great Tit');
+        await expect(modal.getByRole('button', { name: /^Great Tit .*Identify$/ })).toBeVisible();
+        await modal.getByRole('button', { name: 'Close', exact: true }).click();
+        await expect(figure.getByText('plus 1 new species to confirm')).toHaveCount(0);
+        await card.getByRole('button', { name: 'Work through the queue' }).click();
+        await expect(modal.locator('[data-review-position]')).toHaveText(inWindow ? '1 of 2' : '1 of 1');
+        await expect(modal).toContainText('Unknown Bird', { ignoreCase: true });
+        await expect(modal.getByRole('button', { name: 'Block this species' })).toHaveCount(0);
+
+        unavailable = true;
+        await page.reload();
+        await expect(card).toContainText('The queue could not be checked');
+        await expect(figure.getByText(/new species to confirm/)).toHaveCount(0);
+    });
+}

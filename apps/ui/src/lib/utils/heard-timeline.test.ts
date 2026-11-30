@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { HeardGroup, HeardVisitCalls } from '../api/audio';
 import type { DetectionVisit } from '../api/visits';
 import type { Detection } from '../api';
-import { buildHeardTimeline, heardWindow } from './heard-timeline';
+import { buildHeardTimeline, heardWindow, sameHeardWindow } from './heard-timeline';
 
 const at = (hhmm: string): string => `2026-10-08T${hhmm}:00Z`;
 
@@ -158,5 +158,22 @@ describe('heard window', () => {
 
     it('has no window without visits', () => {
         expect(heardWindow({ visits: [], sort: 'newest', previous: null, hasNextPage: false, rangeStart: null, rangeEnd: null, now })).toBeNull();
+    });
+
+    it('is the same window when both ends agree, so a page read again asks for its calls once', () => {
+        const asked = heardWindow({ visits: page, sort: 'newest', previous: null, hasNextPage: false, rangeStart: null, rangeEnd: null, now });
+        const again = heardWindow({ visits: [...page], sort: 'newest', previous: null, hasNextPage: false, rangeStart: null, rangeEnd: null, now });
+        expect(sameHeardWindow(asked, again)).toBe(true);
+        expect(sameHeardWindow(null, null)).toBe(true);
+    });
+
+    it('is another window when a visit or the end moved, or when one side has none', () => {
+        const asked = heardWindow({ visits: page, sort: 'newest', previous: null, hasNextPage: false, rangeStart: null, rangeEnd: null, now });
+        const newVisit = heardWindow({ visits: [visit('n', '11:58', '11:59'), ...page.slice(0, 1)], sort: 'newest', previous: null, hasNextPage: true, rangeStart: null, rangeEnd: null, now });
+        const later = heardWindow({ visits: page, sort: 'newest', previous: null, hasNextPage: false, rangeStart: null, rangeEnd: null, now: new Date(at('12:01')) });
+        expect(sameHeardWindow(asked, newVisit)).toBe(false);
+        expect(sameHeardWindow(asked, later)).toBe(false);
+        expect(sameHeardWindow(asked, null)).toBe(false);
+        expect(sameHeardWindow(null, asked)).toBe(false);
     });
 });

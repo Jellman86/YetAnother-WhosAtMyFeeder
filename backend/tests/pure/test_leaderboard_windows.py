@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.services.leaderboard_window import leaderboard_windows, sealed_history_cuts
+from app.services.leaderboard_window import leaderboard_windows, sealed_history_cuts, span_windows
 
 LONDON = ZoneInfo("Europe/London")
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -141,6 +141,33 @@ def test_a_guest_ceiling_never_lets_a_window_end_past_it():
 
     assert windows.end == naive(2026, 11, 25, 12)
     assert windows.prev_end <= windows.end
+
+
+def test_all_time_reaches_back_to_the_epoch_and_has_nothing_before_it_to_compare():
+    now = utc(2026, 11, 25, 15, 30)
+
+    windows = span_windows("all", now=now, zone=LONDON)
+
+    assert (windows.start, windows.end) == (naive(1970, 1, 1), naive(2026, 11, 25, 15, 30))
+    assert windows.prev_start == windows.prev_end == windows.start
+    assert windows.comparable and not windows.shortened
+
+
+def test_a_guest_sees_all_time_only_inside_the_shared_window():
+    now = utc(2026, 11, 25, 15, 30)
+
+    windows = span_windows(
+        "all", now=now, zone=timezone.utc, floor=naive(2026, 11, 25), ceiling=naive(2026, 11, 25, 12)
+    )
+
+    assert (windows.start, windows.end) == (naive(2026, 11, 25), naive(2026, 11, 25, 12))
+    assert windows.prev_start == windows.prev_end
+
+
+def test_every_other_span_keeps_its_own_windows():
+    now = utc(2026, 11, 25, 15, 30)
+
+    assert span_windows("week", now=now, zone=LONDON) == leaderboard_windows("week", now=now, zone=LONDON)
 
 
 def test_windows_need_an_aware_instant():

@@ -61,6 +61,7 @@
   "skip_to_content": "Saltar al contenido",
   "working": "Trabajando…",
   "language_load_error": "No se ha podido cargar ese idioma. Comprueba la conexión e inténtalo de nuevo.",
+  "language_changing": "Cambiando a {language}…",
   "undo": "Deshacer",
   "unknown": "desconocido",
   "diagnostic_step_status": "Paso {step} de {total}: {label}",

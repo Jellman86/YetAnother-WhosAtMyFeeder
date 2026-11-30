@@ -1,13 +1,8 @@
 import { toLocalYMD } from '../utils/date-only';
 import { API_BASE, apiFetch, handleResponse } from './core';
 import { createSlotGate } from '../utils/concurrency';
-import type { Detection, SpeciesCount } from './types';
+import type { Detection } from './types';
 import type { components, paths } from './generated/openapi';
-
-export async function fetchSpecies(signal?: AbortSignal): Promise<SpeciesCount[]> {
-    const response = await apiFetch(`${API_BASE}/species`, { signal, timeoutMs: 15_000 });
-    return handleResponse<SpeciesCount[]>(response);
-}
 
 interface CameraStats {
     camera_name: string;
@@ -72,17 +67,26 @@ export async function fetchSpeciesInfo(
     scientificName?: string,
     rank?: 'family' | 'order'
 ): Promise<SpeciesInfo> {
-    return speciesInfoGate.run(async () => {
+    // An answer waiting for its language keeps no slot, so a change of language can look up every
+    // picture on screen before its words are shown (#1132).
+    const language: { shown?: Promise<void> } = {};
+    const info = await speciesInfoGate.run(async () => {
         const params = new URLSearchParams(scientificName ? { scientific_name: scientificName } : {});
         if (scientificName && rank) params.set('rank', rank);
         const text = params.toString();
         const query = text ? `?${text}` : '';
         const response = await apiFetch(`${API_BASE}/species/${encodeURIComponent(speciesName)}/info${query}`, {
             signal,
-            timeoutMs: 15_000
+            timeoutMs: 15_000,
+            waitForLanguageApart: (shown) => { language.shown = shown; }
         });
         return handleResponse<SpeciesInfo>(response);
     });
+    if (language.shown) {
+        await language.shown;
+        signal?.throwIfAborted();
+    }
+    return info;
 }
 
 export type CommonNameOverride = paths['/api/species/common-name-override']['get']['response'];

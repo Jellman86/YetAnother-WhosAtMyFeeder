@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { dictionaryFromDomainFiles, SUPPORTED_LOCALES } from './locale-partition';
+import { DRAFT_LOCALES, PUBLISHED_LOCALES } from './languages';
+import { dictionaryFromDomainFiles } from './locale-partition';
 
 const authoredSources = import.meta.glob<string>('./locales/**/*', {
     eager: true,
@@ -71,20 +72,26 @@ describe('locale partition', () => {
     it('authors only language modules and their domain files, so the loader reads every file', () => {
         const unread = Object.keys(authoredSources).filter((path) => {
             const language = DOMAIN_FILE.exec(path)?.[1] ?? LANGUAGE_MODULE.exec(path)?.[1];
-            return !language || !(SUPPORTED_LOCALES as readonly string[]).includes(language);
+            return !language || !([...PUBLISHED_LOCALES, ...DRAFT_LOCALES] as readonly string[]).includes(language);
         });
         expect(unread).toEqual([]);
-        for (const language of SUPPORTED_LOCALES) {
+        for (const language of [...PUBLISHED_LOCALES, ...DRAFT_LOCALES]) {
             expect(authoredSources[`./locales/${language}.ts`], `${language} language module`).toContain(
                 `import.meta.glob<LocaleDictionary>('./${language}/*.json'`
             );
         }
     });
 
-    it('gives every language the same domain files as English', () => {
+    it('gives every published language the same domain files as English', () => {
         expect(domainFiles('en').length).toBeGreaterThan(0);
-        for (const language of SUPPORTED_LOCALES) {
+        for (const language of PUBLISHED_LOCALES) {
             expect(domainFiles(language), `${language} domain files`).toEqual(domainFiles('en'));
+        }
+    });
+
+    it('lets a draft hold some of the domain files, and none English lacks', () => {
+        for (const language of DRAFT_LOCALES) {
+            expect(domainFiles(language).filter((domain) => !domainFiles('en').includes(domain)), `${language} domain files`).toEqual([]);
         }
     });
 

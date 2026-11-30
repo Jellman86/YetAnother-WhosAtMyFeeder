@@ -107,7 +107,9 @@ describe('leaderboard field-journal layout', () => {
     });
 
     it('says what stands behind each species besides the classifier', () => {
-        expect(leaderboardSource).toContain("import { evidenceFor, isCorroborated, trendMeasured, type SpeciesEvidence } from '../leaderboard/evidence'");
+        expect(leaderboardSource).toContain("import { evidenceFor, trendMeasured, type SpeciesEvidence } from '../leaderboard/evidence'");
+        // The corroboration counts named species only, as the Species figure does (#1146).
+        expect(leaderboardSource).toContain('let standing = $derived(standingSpecies(leaderboardRows, evidenceOf));');
         expect(leaderboardSource).toContain("let audioKnown = $derived(birdnetEnabled && audioLoadState === 'ready')");
         expect(leaderboardSource).toContain('data-leaderboard-evidence={evidence}');
         expect(leaderboardSource).toContain('data-leaderboard-corroboration');
@@ -116,9 +118,25 @@ describe('leaderboard field-journal layout', () => {
     it('ranks a window by visits when the route counts them, and names the unit it shows', () => {
         expect(leaderboardSource).toContain('countsAreVisits = windowCountsAreVisits(response)');
         expect(leaderboardSource).toContain("const count = visits ? (s.window_visit_count ?? 0) : (s.window_count ?? 0)");
-        expect(leaderboardSource).toContain('delta: count - prevCount');
-        // Total has no visit counts, so it must never be labelled as visits.
-        expect(leaderboardSource).toContain("species = mapAllTimeSpecies(rankingResult.value.list);\n            countsAreVisits = false;");
+        expect(leaderboardSource).toContain('delta: compared ? count - prevCount : null');
+    });
+
+    it('keeps each picture on screen through a change of language until its new one arrives (#1132)', () => {
+        // Only a few new-language pictures are read before the words change; the rest stand in from
+        // the language just left, so the trim keeps both languages while the change is under way.
+        expect(leaderboardSource).toContain('return pictureInLanguage(speciesInfoCache, speciesName, shownInfoLocale);');
+        expect(leaderboardSource).toContain('prunePictureCache({ ...speciesInfoCache, [cacheKey]: info }, [shownInfoLocale, speciesInfoLocale], MAX_SPECIES_INFO_CACHE_ENTRIES)');
+        expect(leaderboardSource).not.toContain('function pruneSpeciesInfoCache');
+    });
+
+    it('reads All time from the same route as every other range, so the unit never changes (#1148)', () => {
+        expect(leaderboardSource).toContain('fetchLeaderboardSpecies(requestedSpan, controller.signal),');
+        // The older all-species list knows captures only; asking it made All time switch units.
+        expect(leaderboardSource).not.toContain('fetchSpecies(');
+        expect(leaderboardSource).not.toContain('countsAreVisits = false;');
+        // All time has no earlier window: its rows carry no previous count, and no dated window is printed.
+        expect(leaderboardSource).toContain('species = mapWindowSpecies(response, countsAreVisits, !allTime);');
+        expect(leaderboardSource).toContain('leaderboardWindow = allTime ? null : { start: response.window_start, end: response.window_end };');
     });
 
     it('draws weather under the detections on its own axis, never as a second y-axis', () => {

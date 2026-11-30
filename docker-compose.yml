@@ -1,6 +1,6 @@
 name: YetAnother-WhosAtMyFeeder
 #-----------------------------------------------
-# LEGACY SPLIT LAYOUT: v2.26.0 is the last release of the wamf-backend and
+# LEGACY SPLIT LAYOUT: the v2.26 releases are the last of the wamf-backend and
 # wamf-frontend images. Use docker-compose.monolith.yml instead; see
 # docs/setup/migrate-split-to-monolith.md.
 #

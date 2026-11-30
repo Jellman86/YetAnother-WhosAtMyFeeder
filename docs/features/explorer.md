@@ -15,11 +15,20 @@ shows as Unknown bird, but its captures are grouped like a species, so naming on
 its visit and raise **Visits** instead. A record you added by hand stays its own visit even once it is
 named.
 
-**Unresolved** counts something else: the captures still waiting for a decision. Naming a capture at
-or above the naming threshold, or confirming it yourself, takes it out of **Unresolved**, whether or
-not it joined another visit. A batch result below the naming threshold can join a visit while the
-capture still waits in **Unresolved**. The two figures often fall together during a batch, but not
-always.
+**Unresolved** counts captures in the selected Dashboard window that have no species or scored
+below the naming threshold. Giving a capture a name at or above the threshold, or confirming a
+species yourself, takes it out of **Unresolved**. A batch result below the threshold can join a
+visit while the capture still waits for a decision.
+
+**Needs your call** also includes suggestions for species recently seen for the first time.
+The line under **Unresolved** tells you how many of those suggestions add to the work waiting.
+
+If a suggested name is wrong, choose **Block this species** to block that name and change the
+open capture to **Unknown bird**. The photo and species picker stay open so you can name the
+bird. Other captures keep their names. If you leave the dialog, the capture appears in **Needs
+your call** while it is inside the Dashboard window. For an older capture, the dialog links to
+its record in **Explorer**. You can remove the block in **Settings → Identifying birds**.
+Removing it leaves the capture's saved identification as it is.
 
 ## Show what was seen and heard
 

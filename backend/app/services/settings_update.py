@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Optional, TypeVar
 
+import structlog
 from fastapi import HTTPException
 from pydantic import BaseModel
 
@@ -23,6 +24,8 @@ from app.services.refill_mqtt import normalize_refill_topic, reserved_mqtt_topic
 
 if TYPE_CHECKING:
     from app.routers.settings import SettingsUpdate
+
+log = structlog.get_logger()
 
 AUTH_PASSWORD_REQUIRED_TO_ENABLE_MESSAGE = "Password is required when enabling authentication"
 settings_update_lock = asyncio.Lock()
@@ -807,6 +810,26 @@ async def apply_update(current: Settings, candidate: Settings) -> None:
     )
     candidate.auth.session_version = current.auth.session_version + int(credentials_changed)
     await candidate.save()
+    publish_settings(current, candidate)
+
+
+async def persist_alongside(current: Settings, candidate: Settings, commit: Callable[[], Awaitable[None]]) -> None:
+    """Persist a staged candidate together with another store's commit, all or nothing.
+
+    For a change that spans the settings file and the database. Call it under
+    ``run_settings_writer``: the file is written first, and if ``commit`` then fails the
+    file is written back from ``current`` so neither store keeps half the change. The
+    candidate is published only once both have persisted.
+    """
+    await candidate.save()
+    try:
+        await commit()
+    except BaseException:
+        try:
+            await current.save()
+        except Exception:
+            log.exception("Could not restore the settings file after the paired commit failed")
+        raise
     publish_settings(current, candidate)
 
 

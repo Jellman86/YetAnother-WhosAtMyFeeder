@@ -467,6 +467,7 @@ async def test_audio_switch_covers_visual_history_representations(private_histor
         "/api/species",
         "/api/species/Robin/stats",
         "/api/leaderboard/species?span=week",
+        "/api/leaderboard/species?span=all",
         "/api/stats/detections/daily?days=30",
         "/api/stats/detections/timeline?span=all&compare_species=Robin",
         "/api/stats/detections/activity-heatmap?span=all&species=Robin",
@@ -491,6 +492,7 @@ async def test_guest_visual_statistics_respect_history_window(private_history, m
     elif "/leaderboard/" in route:
         assert data["species"][0]["window_count"] == 1
         assert owner_data["species"][0]["window_count"] == 2
+        assert data["species"][0]["window_visit_count"] == 1
     else:
         assert data["total_count"] == 1
         assert owner_data["total_count"] == 2

@@ -17,7 +17,7 @@ it('binds Garden references to the scientific identity rather than a name-only b
     const controller = new AbortController();
     await fetchSpeciesInfo('Domestic Dog', controller.signal, 'Canis familiaris');
     expect(apiFetchMock).toHaveBeenCalledWith('/api/species/Domestic%20Dog/info?scientific_name=Canis+familiaris', {
-        signal: controller.signal, timeoutMs: 15_000
+        signal: controller.signal, timeoutMs: 15_000, waitForLanguageApart: expect.any(Function)
     });
 });
 

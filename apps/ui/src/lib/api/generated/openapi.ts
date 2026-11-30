@@ -459,10 +459,29 @@ export interface components {
     BirdWeatherTestRequest: {
     token?: string | null;
 };
+    BlockSuggestedSpeciesRequest: {
+    expected_category_name: string;
+};
+    BlockedLabelLeftoverResponse: {
+    capture_count: number;
+    explorer_species: string;
+    label: string;
+};
     BlockedSpeciesEntry: {
     common_name?: string | null;
     scientific_name?: string | null;
     taxa_id?: number | null;
+};
+    BlockedSpeciesLeftoverResponse: {
+    capture_count: number;
+    common_name?: string | null;
+    explorer_species: string;
+    scientific_name?: string | null;
+    taxa_id?: number | null;
+};
+    BlockedSpeciesLeftoversResponse: {
+    labels: Array<components['schemas']['BlockedLabelLeftoverResponse']>;
+    species: Array<components['schemas']['BlockedSpeciesLeftoverResponse']>;
 };
     BodyClassifyImageApiClassifierClassifyPost: {
     image: string;
@@ -880,11 +899,13 @@ export interface components {
     DailySummaryResponse: {
     audio_confirmations: number;
     camera_visits?: Array<components['schemas']['DailyCameraVisits']> | null;
+    capture_count?: number;
     counted_birds?: number;
     counted_captures?: number;
     hourly_distribution: Array<number>;
     hourly_visits?: Array<number>;
     latest_detection: components['schemas']['DetectionResponse'] | null;
+    species_count?: number;
     top_species: Array<components['schemas']['DailySpeciesSummary']>;
     total_count: number;
     unknown_visit_count?: number;
@@ -1081,6 +1102,7 @@ export interface components {
     video_classification_status?: string | null;
     video_classification_timestamp?: string | null;
     video_reading?: components['schemas']['ClassificationReading'] | null;
+    video_result_blocked?: boolean;
     weather_cloud_cover?: number | null;
     weather_condition?: string | null;
     weather_precipitation?: number | null;
@@ -1912,7 +1934,7 @@ export interface components {
     nearby_radius_km?: number | null;
     previous_window_complete?: boolean;
     previous_window_mismatch?: "clock_change" | "shared_window" | "cleanup" | null;
-    span: "today" | "day" | "week" | "month";
+    span: "today" | "day" | "week" | "month" | "all";
     species: Array<components['schemas']['LeaderboardSpeciesItemResponse']>;
     window_end: string;
     window_shortened?: boolean;
@@ -2511,8 +2533,10 @@ export interface components {
     species_sightings?: number | null;
 };
     ReviewQueueResponse: {
+    additional_new_species_count: number;
     items: Array<components['schemas']['ReviewQueueItem']>;
     total: number;
+    unresolved_count: number;
     window_end: string;
     window_start: string;
 };
@@ -4578,6 +4602,17 @@ export interface paths {
       response: components['schemas']['ArchiveStatusResponse'];
     };
   };
+  "/api/events/{event_id}/block-species": {
+    post: {
+      operationId: "reject_suggested_species_api_events__event_id__block_species_post";
+      path: {
+    event_id: string;
+};
+      query: never;
+      requestBody: components['schemas']['BlockSuggestedSpeciesRequest'];
+      response: components['schemas']['DetectionResponse'];
+    };
+  };
   "/api/events/{event_id}/classification-status": {
     get: {
       operationId: "get_event_classification_status_api_events__event_id__classification_status_get";
@@ -5382,7 +5417,7 @@ export interface paths {
       operationId: "get_leaderboard_species_api_leaderboard_species_get";
       path: never;
       query: {
-    span?: "today" | "day" | "week" | "month";
+    span?: "today" | "day" | "week" | "month" | "all";
 };
       requestBody: unknown;
       response: components['schemas']['LeaderboardSpeciesResponse'];
@@ -5838,6 +5873,15 @@ export interface paths {
       query: never;
       requestBody: components['schemas']['BirdWeatherTestRequest'];
       response: components['schemas']['ActionStatusResponse'];
+    };
+  };
+  "/api/settings/blocked-species/leftovers": {
+    get: {
+      operationId: "get_blocked_species_leftovers_api_settings_blocked_species_leftovers_get";
+      path: never;
+      query: never;
+      requestBody: unknown;
+      response: components['schemas']['BlockedSpeciesLeftoversResponse'];
     };
   };
   "/api/settings/export": {

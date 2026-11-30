@@ -103,6 +103,24 @@ def test_an_empty_window_has_no_visits_and_no_rows():
 
     assert summary.visits == []
     assert summary.rows == []
+    assert (summary.species_count, summary.capture_count) == (0, 0)
+
+
+def test_species_leaves_the_unknown_birds_out_and_captures_count_every_capture_once():
+    members = [
+        _member("robin-1", 0, "European Robin", visit="species:42"),
+        _member("robin-2", 0.5, "European Robin", visit="species:42", position=2),
+        _member("tit", 3, "Great Tit", visit="species:13", species_key="species:13"),
+        _member("unknown-1", 10, "Unknown Bird", visit="event:unknown-1", species_key=None),
+        _member("unknown-2", 20, "Unknown Bird", visit="event:unknown-2", species_key=None),
+    ]
+
+    summary = summarize_window_visits(members)
+
+    # An Unknown bird is not a species: two named species, whatever the Unknown birds were.
+    assert summary.species_count == 2
+    assert summary.capture_count == len(members) == sum(row["count"] for row in summary.rows)
+    assert len(summary.visits) == 4
 
 
 def test_a_named_visit_is_named_by_its_newest_named_capture_never_a_group_label():

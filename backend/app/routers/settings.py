@@ -32,6 +32,7 @@ from app.database import get_db
 from app.models.public_settings import PublicSettings, build_public_settings
 from app.repositories.detection_repository import DetectionRepository
 
+from app.services.blocked_species_leftovers import captures_still_carrying_blocked_names
 from app.services.canonical_identity_repair_service import canonical_identity_repair_service
 from app.services.telemetry_service import collect_runtime_telemetry_payload, telemetry_service
 from app.services.notification_service import notification_service
@@ -1942,6 +1943,64 @@ async def _update_settings(
     except Exception as e:
         log.warning("Failed to broadcast settings_updated event", error=safe_error_message(e))
     return SettingsUpdateResponse(status="updated")
+
+
+class BlockedSpeciesLeftoverResponse(BaseModel):
+    """A blocked species that visible captures are still named as."""
+
+    scientific_name: Optional[str] = None
+    common_name: Optional[str] = None
+    taxa_id: Optional[int] = None
+    capture_count: int = Field(description="Visible captures still named as this blocked species.")
+    explorer_species: str = Field(description="The Explorer `species` filter value that lists those captures.")
+
+
+class BlockedLabelLeftoverResponse(BaseModel):
+    """An older blocked label that visible captures still carry."""
+
+    label: str
+    capture_count: int = Field(description="Visible captures still carrying this blocked label.")
+    explorer_species: str = Field(description="The Explorer `species` filter value that lists those captures.")
+
+
+class BlockedSpeciesLeftoversResponse(BaseModel):
+    """The saved blocked entries that some visible capture still carries. Entries with none are left out."""
+
+    species: List[BlockedSpeciesLeftoverResponse]
+    labels: List[BlockedLabelLeftoverResponse]
+
+
+@router.get("/settings/blocked-species/leftovers", response_model=BlockedSpeciesLeftoversResponse)
+async def get_blocked_species_leftovers(auth: AuthContext = Depends(require_owner)):
+    """Captures that kept a name the owner has since blocked. Read-only. Owner only.
+
+    Blocking a species does not rename the captures already stored under it, and they are not
+    offered for review anywhere else, so Settings counts them per blocked entry.
+    """
+    async with get_db() as db:
+        found = await captures_still_carrying_blocked_names(
+            DetectionRepository(db),
+            blocked_labels=list(settings.classification.blocked_labels or []),
+            blocked_species=list(settings.classification.blocked_species or []),
+        )
+    return BlockedSpeciesLeftoversResponse(
+        species=[
+            BlockedSpeciesLeftoverResponse(
+                scientific_name=item.entry.scientific_name,
+                common_name=item.entry.common_name,
+                taxa_id=item.entry.taxa_id,
+                capture_count=item.capture_count,
+                explorer_species=item.explorer_species,
+            )
+            for item in found.species
+        ],
+        labels=[
+            BlockedLabelLeftoverResponse(
+                label=item.label, capture_count=item.capture_count, explorer_species=item.explorer_species
+            )
+            for item in found.labels
+        ],
+    )
 
 
 @router.get("/maintenance/stats", response_model=MaintenanceStatsResponse)

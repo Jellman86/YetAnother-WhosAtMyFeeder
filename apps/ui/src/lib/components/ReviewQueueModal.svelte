@@ -3,7 +3,7 @@
     import Separator from './Separator.svelte';
     import DialogCloseButton from './DialogCloseButton.svelte';
     import ClassificationSource from './ClassificationSource.svelte';
-    import { onDestroy, untrack } from 'svelte';
+    import { onDestroy, tick, untrack } from 'svelte';
     import { fetchFeederSpecies, fetchSnapshotCandidates, getSnapshotUrl, getThumbnailUrl, searchSpecies, updateCountedBird } from '../api';
     import type { BirdObservation, Detection, SearchResult, SnapshotCandidate } from '../api';
     import FrameStrip from './FrameStrip.svelte';
@@ -43,7 +43,9 @@
     import { SCORE_TEXT_ON_MEDIA, scoreBand } from '../utils/score-tone';
     import { findMatchingFullFrameCandidate, sameFrameCropCandidates } from '../utils/detection-evidence';
     import { WholeScenePeek } from '../utils/whole-scene-peek.svelte';
-    import { reviewReasonFor, reviewReasonNote, reviewSuggestion, type ReviewReason } from '../utils/review-queue';
+    import { reviewReasonFor, reviewReasonNote, reviewSuggestion, speciesWasRejected, type ReviewReason } from '../utils/review-queue';
+    import { deskWindowStart, type DeskWindowKind } from '../utils/desk-window';
+    import { toAppPath } from '../app/url-base';
     import { _ } from 'svelte-i18n';
 
     interface Props {
@@ -54,8 +56,9 @@
         reasons?: Map<string, ReviewReason>;
         onidentify: (detection: Detection, species: string) => Promise<void> | void;
         onhide: (detection: Detection) => Promise<void> | void;
-        /** Add the detection's species to the blocked list (#310). */
-        onblock?: (detection: Detection) => Promise<void> | void;
+        /** Block the suggested species and return the capture with its name cleared. */
+        onblock?: (detection: Detection) => Promise<Detection>;
+        windowKind?: DeskWindowKind;
         /** Delete outright, for when Frigate caught a rock rather than a bird (#375). */
         ondelete?: (detection: Detection) => Promise<void> | void;
         onopen?: (detection: Detection) => void;
@@ -63,9 +66,13 @@
         onbirdschanged?: () => void;
     }
 
-    let { queue, moreWaiting = 0, reasons, onidentify, onhide, onblock, ondelete, onopen, onclose, onbirdschanged }: Props = $props();
+    let { queue, moreWaiting = 0, reasons, onidentify, onhide, onblock, windowKind = 'rolling', ondelete, onopen, onclose, onbirdschanged }: Props = $props();
 
     let session = $state<ReviewSession>(untrack(() => createReviewSession(queue)));
+    const rejectedSpecies = $derived(speciesWasRejected(session.current));
+    const rejectedOutsideWindow = $derived(rejectedSpecies && session.current !== null
+        && Date.parse(session.current.detection_time) < deskWindowStart(windowKind, new Date()));
+    let reasonElement = $state<HTMLParagraphElement>();
     // The photograph is the record's own saved snapshot, the picture already chosen for it. The
     // candidate list only describes it: which frames exist, where the crop sits in its scene,
     // which birds were counted. A candidate file can be gone while its row remains, so the list
@@ -549,8 +556,11 @@
         if (!current || busy || !onblock) return;
         busy = true;
         try {
-            await onblock(current);
-            session = advance(session, 'resolved');
+            session = refreshCurrent(session, await onblock(current));
+            await tick();
+            reasonElement?.focus({ preventScroll: true });
+        } catch (error) {
+            if (error instanceof IdentificationChangedError) session = refreshCurrent(session, error.current);
         } finally {
             busy = false;
         }
@@ -874,11 +884,13 @@
                                 <span>{formatDate(current.detection_time)} {formatTime(current.detection_time)}</span>
                                 <Separator />
                                 <span>{current.camera_name}</span>
-                                <Separator />
-                                <span class="font-semibold tabular-nums {SCORE_TEXT_ON_MEDIA[scoreBand(current.score)]}">
-                                    <span class="sr-only">{$_('detection.confidence', { default: 'Confidence' })}</span>
-                                    {Math.round((current.score ?? 0) * 100)}%
-                                </span>
+                                {#if !rejectedSpecies}
+                                    <Separator />
+                                    <span class="font-semibold tabular-nums {SCORE_TEXT_ON_MEDIA[scoreBand(current.score)]}">
+                                        <span class="sr-only">{$_('detection.confidence', { default: 'Confidence' })}</span>
+                                        {Math.round((current.score ?? 0) * 100)}%
+                                    </span>
+                                {/if}
                                 {#if conditionText(current.weather_condition)}
                                     <Separator />
                                     <span>{conditionText(current.weather_condition)}</span>
@@ -959,10 +971,24 @@
                 <div class="flex flex-col gap-3 p-4 md:min-h-0 md:overflow-y-auto">
                     <!-- Why this needs a person, in words, with the amber wash flagged rows carry elsewhere.
                          The header already asks for the call, so there is no second heading over it. -->
-                    <p class="-mx-4 -mt-4 flex items-start gap-2 bg-attention-50 px-4 py-3 text-sm text-slate-700 dark:bg-attention-500/10 dark:text-slate-200" data-review-reason>
+                    <p class="-mx-4 -mt-4 flex items-start gap-2 bg-attention-50 px-4 py-3 text-sm text-slate-700 dark:bg-attention-500/10 dark:text-slate-200" tabindex="-1" bind:this={reasonElement} data-review-reason>
                         <span class="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-attention-500" aria-hidden="true"></span>
                         <span>
-                            {$_(reasonNote.key, { values: reasonNote.values, default: reasonNote.default })}
+                            {#if rejectedSpecies}
+                                {$_('dashboard.review_session.blocked_capture_note', { default: 'Species blocked. This capture is now an Unknown bird. Pick a species below.' })}
+                                {#if rejectedOutsideWindow}
+                                    <span class="mt-1 block">
+                                        {$_('dashboard.review_session.blocked_capture_outside_window', { default: 'If you leave, you can find this older capture in Explorer.' })}
+                                    </span>
+                                    <span class="block">
+                                        <a class="btn btn-ghost -ml-2 min-h-11 px-2 text-sm" href={toAppPath(`/events?event=${encodeURIComponent(current.frigate_event)}`)}>
+                                            {$_('dashboard.review_session.blocked_capture_explorer', { default: 'Open this record in Explorer' })}
+                                        </a>
+                                    </span>
+                                {/if}
+                            {:else}
+                                {$_(reasonNote.key, { values: reasonNote.values, default: reasonNote.default })}
+                            {/if}
                         </span>
                     </p>
 

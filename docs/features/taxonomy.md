@@ -33,7 +33,10 @@ A visit is what the dashboard shows as one row: the frames of one species on one
 within the visit gap of the one before. The gap is **Visit gap** under **Settings → Identifying
 birds → Counting visits** (60 seconds by default, from 5 to 300). A bird that stays on the feeder
 and trips the camera fifteen times, never more than the gap apart, is one visit, so a busy regular
-no longer outranks birds that come and go simply by staying longer. **Total** has no visit counts and ranks by detections, and says so.
+no longer outranks birds that come and go simply by staying longer. **All time** counts visits by
+the same rule over the whole history, so the unit is the same in every window. It has no earlier
+window, so it shows no trend, and on a long history it takes a little longer to load than the
+others because every capture is folded when you ask.
 
 Under the photographs, one band states the window: how many species, how many detections, the
 busiest hour of the day, how many species were **heard or confirmed**, what is rising and what was

@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { authoredLocale } from '../i18n/authored-locales';
+import { PUBLISHED_LOCALES } from '../i18n/languages';
 import { formatSnapshotFallbackReason, SNAPSHOT_FALLBACK_REASON_KEYS } from './snapshot-fallback-reason';
 
-const LOCALE_NAMES = ['en', 'de', 'es', 'fr', 'it', 'ja', 'pt', 'ru', 'zh'] as const;
-
 describe('formatSnapshotFallbackReason', () => {
-    it('defines every known fallback reason and both HTTP templates in all 9 locales', () => {
-        for (const name of LOCALE_NAMES) {
+    it('defines every known fallback reason and both HTTP templates in every published language', () => {
+        for (const name of PUBLISHED_LOCALES) {
             const locale = authoredLocale(name) as {
                 detection: { reclassification: { snapshot_fallback_reason: Record<string, string> } };
             };

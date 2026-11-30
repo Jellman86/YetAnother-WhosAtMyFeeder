@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chunksImportingAnEntry, viewScriptCounts, type OutputChunks } from './bundle-shape';
+import { chunksImportingAnEntry, draftLanguagesInBundle, viewScriptCounts, type OutputChunks } from './bundle-shape';
 
 const chunks: OutputChunks = {
     'entry.js': { isEntry: true, imports: ['shell.js'], dynamicImports: ['dashboard.js', 'settings.js', 'locale-en.js'] },
@@ -85,5 +85,30 @@ describe('chunksImportingAnEntry', () => {
             'locale-en.js': { isEntry: false, imports: ['shell.js'], dynamicImports: [] }
         };
         expect(chunksImportingAnEntry(deadlocked)).toEqual(['locale-en.js imports shell.js']);
+    });
+});
+
+describe('draftLanguagesInBundle', () => {
+    const drafts = [{ code: 'pl', name: 'Polski' }];
+
+    it('passes a bundle that carries no draft language', () => {
+        const bundle = [
+            { fileName: 'shell.js', moduleIds: ['/app/src/lib/i18n/languages.ts', '/app/src/lib/i18n/locales/plants.ts'], code: 'name:`Português`' },
+            { fileName: 'de.js', moduleIds: ['/app/src/lib/i18n/locales/de.ts', '/app/src/lib/i18n/locales/de/nav.json'], code: '' }
+        ];
+        expect(draftLanguagesInBundle(bundle, drafts)).toEqual([]);
+    });
+
+    it("names a chunk holding a draft's loader, its words or its name", () => {
+        const bundle = [
+            { fileName: 'shell.js', moduleIds: ['/app/src/lib/i18n/languages.ts'], code: '[{code:`pl`,name:`Polski`,latinScript:!0}]' },
+            { fileName: 'pl.js', moduleIds: ['/app/src/lib/i18n/locales/pl.ts'], code: '' },
+            { fileName: 'nav.js', moduleIds: ['C:\\app\\src\\lib\\i18n\\locales\\pl\\nav.json'], code: '' }
+        ];
+        expect(draftLanguagesInBundle(bundle, drafts)).toEqual([
+            'shell.js holds the name of draft language pl',
+            'pl.js holds /app/src/lib/i18n/locales/pl.ts',
+            'nav.js holds C:\\app\\src\\lib\\i18n\\locales\\pl\\nav.json'
+        ]);
     });
 });

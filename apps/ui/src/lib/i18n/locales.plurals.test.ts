@@ -1,16 +1,11 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { getMessageFormatter, init, locale } from 'svelte-i18n';
-import { authoredLocale } from './authored-locales';
+import { authoredLocale, publishedLocales } from './authored-locales';
+import { DRAFT_LOCALES } from './languages';
 
-const de = authoredLocale('de');
 const en = authoredLocale('en');
 const es = authoredLocale('es');
-const fr = authoredLocale('fr');
-const itLocale = authoredLocale('it');
-const ja = authoredLocale('ja');
-const pt = authoredLocale('pt');
 const ru = authoredLocale('ru');
-const zh = authoredLocale('zh');
 
 /**
  * A number followed by a fixed word reads "1 visits" in English, and in Russian "визитов" is
@@ -19,16 +14,11 @@ const zh = authoredLocale('zh');
  */
 type LocaleRoot = Record<string, unknown>;
 
-const LOCALES: Array<[string, LocaleRoot]> = [
-    ['en', en as LocaleRoot],
-    ['de', de as LocaleRoot],
-    ['es', es as LocaleRoot],
-    ['fr', fr as LocaleRoot],
-    ['it', itLocale as LocaleRoot],
-    ['ja', ja as LocaleRoot],
-    ['pt', pt as LocaleRoot],
-    ['ru', ru as LocaleRoot],
-    ['zh', zh as LocaleRoot]
+const LOCALES: Array<[string, LocaleRoot]> = publishedLocales();
+/** A draft is held to the same plural rules for the strings it already has. */
+const LOCALES_AND_DRAFTS: Array<[string, LocaleRoot]> = [
+    ...LOCALES,
+    ...DRAFT_LOCALES.map((language): [string, LocaleRoot] => [language, authoredLocale(language) as LocaleRoot])
 ];
 
 /** The plural forms each language must spell out; `other` is the fallback ICU requires. */
@@ -40,6 +30,7 @@ const REQUIRED_FORMS: Record<string, string[]> = {
     it: ['one', 'other'],
     pt: ['one', 'other'],
     ru: ['one', 'few', 'many', 'other'],
+    pl: ['one', 'few', 'many', 'other'],
     ja: ['other'],
     zh: ['other']
 };
@@ -217,7 +208,12 @@ describe('counted strings', () => {
         }
     });
 
-    for (const [localeName, messages] of LOCALES) {
+    it('knows the plural forms of every language, drafts included', () => {
+        const unknown = LOCALES_AND_DRAFTS.map(([localeName]) => localeName).filter((localeName) => !REQUIRED_FORMS[localeName]);
+        expect(unknown, 'add the language to REQUIRED_FORMS with its CLDR plural categories').toEqual([]);
+    });
+
+    for (const [localeName, messages] of LOCALES_AND_DRAFTS) {
         it(`${localeName} spells out every plural form the language needs`, () => {
             const missing: string[] = [];
             for (const [key, value] of leaves(messages)) {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { MaintenanceLastRun } from '../api/maintenance';
 import { lastRunSentence, timezoneRepairBlockedReason } from './maintenance-runs';
 import { authoredLocale } from '../i18n/authored-locales';
-import { SUPPORTED_LOCALES } from '../i18n/locale-partition';
+import { PUBLISHED_LOCALES } from '../i18n/languages';
 
 const translate = (key: string, options?: { default?: string; values?: Record<string, string | number> }): string => {
     let text = options?.default ?? key;
@@ -120,7 +120,7 @@ describe('the keys these sentences ask for', () => {
             root = (root as Record<string, unknown>)[part];
             return true;
         });
-        const missing = SUPPORTED_LOCALES.flatMap((language) => [...asked].filter((key) => !defined(authoredLocale(language), key)).map((key) => `${language} ${key}`));
+        const missing = PUBLISHED_LOCALES.flatMap((language) => [...asked].filter((key) => !defined(authoredLocale(language), key)).map((key) => `${language} ${key}`));
         expect(missing).toEqual([]);
     });
 });

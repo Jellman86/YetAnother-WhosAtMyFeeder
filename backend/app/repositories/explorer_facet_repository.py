@@ -10,7 +10,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from app.repositories.bird_observation_repository import BirdObservationRepository, events_condition
-from app.repositories.detection_repository import SpeciesMatch, capture_taxon_match, visit_taxon_match
+from app.repositories.detection_repository import SpeciesMatch, taxon_match
 from app.repositories.visit_repository import VisitRepository
 from app.services.explorer_facets import FacetScope
 
@@ -152,7 +152,7 @@ class ExplorerFacetRepository(VisitRepository):
             conditions = [*conditions, _VIDEO_ANALYSED_MEMBER if visits else _VIDEO_ANALYSED_CAPTURE]
         where = " AND ".join(conditions) or "1 = 1"
         if facet.by == "species":
-            ctes = await self._species_ctes(index, facet.options, source, record, where, condition_params, visits)
+            ctes = await self._species_ctes(index, facet.options, source, record, where, condition_params)
             if not ctes:
                 return head, head_params, [], "NULL, 0", []
             return (
@@ -176,12 +176,11 @@ class ExplorerFacetRepository(VisitRepository):
         record: str,
         where: str,
         params: list,
-        visits: bool,
     ) -> list[tuple[str, list]]:
         """The records in scope, each option's terms, and the records each option matches."""
         terms: dict[str, list[tuple[str, object]]] = {}
         for value, option in options.items():
-            match = await self._option_match(option, visits=visits)
+            match = await self._option_match(option)
             for kind in match.__dataclass_fields__:
                 terms.setdefault(kind, []).extend((value, term) for term in getattr(match, kind))
         terms = {kind: rows for kind, rows in terms.items() if rows}
@@ -248,12 +247,12 @@ class ExplorerFacetRepository(VisitRepository):
         ctes.append((f"facet_matched_{index}(option, record) AS ({' UNION ALL '.join(branches)})", []))
         return ctes
 
-    async def _option_match(self, option: OptionFilter, *, visits: bool) -> SpeciesMatch:
-        """The terms the results' filter matches for this option, in this unit."""
+    async def _option_match(self, option: OptionFilter) -> SpeciesMatch:
+        """The terms the results' filter matches for this option, in captures and visits alike."""
         if option.taxa_id is not None:
-            if visits or not await self._table_exists("taxonomy_cache"):
-                return visit_taxon_match(option.taxa_id)
-            return capture_taxon_match(option.taxa_id)
+            if not await self._table_exists("taxonomy_cache"):
+                return SpeciesMatch(taxa_ids=(option.taxa_id,))
+            return taxon_match(option.taxa_id)
         names = option.species_any or ((option.species,) if option.species else ())
         match = SpeciesMatch()
         for name in names:

@@ -2,18 +2,10 @@
     import { locale, _ } from 'svelte-i18n';
     import { onMount, tick } from 'svelte';
     import { setAppLocale } from '../i18n';
+    import { apiLanguage } from '../i18n/api-language.svelte';
+    import { LANGUAGE_CHOICES } from '../i18n/language-choices';
 
-    const languageNames: Record<string, string> = {
-        en: 'English',
-        es: 'Español',
-        fr: 'Français',
-        de: 'Deutsch',
-        ja: '日本語',
-        zh: '中文',
-        ru: 'Русский',
-        pt: 'Português',
-        it: 'Italiano'
-    };
+    const languageNames: Record<string, string> = Object.fromEntries(LANGUAGE_CHOICES.map(({ code, name }) => [code, name]));
 
     let showDropdown = $state(false);
     let { dropUp = false, compact = false }: { dropUp?: boolean; compact?: boolean } = $props();
@@ -138,7 +130,7 @@
             id={menuId}
         >
             <div class="p-2 space-y-1">
-                {#each Object.entries(languageNames) as [code, name]}
+                {#each LANGUAGE_CHOICES as { code, name } (code)}
                     <button
                         onclick={() => setLanguage(code)}
                         aria-disabled={languageChanging || undefined}
@@ -158,6 +150,12 @@
                         {/if}
                     </button>
                 {/each}
+                <!-- Always in the menu, so a screen reader hears the change begin; empty otherwise. -->
+                <p class="px-3 text-xs font-medium leading-5 text-muted" role="status" data-language-changing>
+                    {#if apiLanguage.changingTo}
+                        <span class="block py-2">{$_('common.language_changing', { default: 'Changing to {language}…', values: { language: languageNames[apiLanguage.changingTo] } })}</span>
+                    {/if}
+                </p>
                 {#if languageError}
                     <p class="px-3 py-2 text-xs font-medium leading-5 text-status-attention" role="alert">
                         {$_('common.language_load_error', { default: 'That language could not be loaded. Check your connection and try again.' })}

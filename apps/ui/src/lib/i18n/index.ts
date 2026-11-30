@@ -1,8 +1,13 @@
-import { _, init, locale, register } from 'svelte-i18n';
+import { get } from 'svelte/store';
+import { _, init, locale, register, waitLocale } from 'svelte-i18n';
 
 import { lazyComponent } from '../app/lazy-component';
-import { activateApiLanguage } from './api-language.svelte';
-import { SUPPORTED_LOCALES, type LocaleDictionary, type SupportedLocale } from './locale-partition';
+import { requestActivity } from '../api/core';
+import { activateApiLanguage, announceLanguageChange, askInBeforeShowing, stopHolding } from './api-language.svelte';
+import { switchLanguageTogether } from './language-switch';
+import { LANGUAGE_CHOICES } from './language-choices';
+import type { SupportedLocale } from './languages';
+import type { LocaleDictionary } from './locale-partition';
 
 type LocaleModule = { default: LocaleDictionary };
 
@@ -13,7 +18,7 @@ function normalizeLocale(value: unknown): SupportedLocale | null {
     if (typeof value !== 'string') return null;
     const base = value.trim().split(/[-_]/)[0]?.toLowerCase();
     if (!base) return null;
-    return SUPPORTED_LOCALES.find((candidate) => candidate === base) ?? null;
+    return LANGUAGE_CHOICES.find(({ code }) => code === base)?.code ?? null;
 }
 
 function determineLocale(): SupportedLocale {
@@ -62,6 +67,11 @@ registerLocaleWithRetry('zh', () => import('./locales/zh'));
 registerLocaleWithRetry('ru', () => import('./locales/ru'));
 registerLocaleWithRetry('pt', () => import('./locales/pt'));
 registerLocaleWithRetry('it', () => import('./locales/it'));
+// A draft is loaded only where drafts are offered (languages.ts). The condition is written out here
+// because the bundler drops the block, and the draft's chunk, only when it can see the constant.
+if (import.meta.env.VITE_DRAFT_LANGUAGES === '1') {
+    registerLocaleWithRetry('pl', () => import('./locales/pl'));
+}
 
 const initialLocale = determineLocale();
 
@@ -92,15 +102,42 @@ async function initializeI18n(): Promise<void> {
 
 export const i18nReady = initializeI18n();
 
-export async function setAppLocale(value: string): Promise<boolean> {
+let changes: Promise<unknown> = Promise.resolve();
+
+/**
+ * Changes the language on screen, its words and the server's bird names together (#1132). A second
+ * choice made while one is under way waits for it, so the last choice is the one that stays.
+ */
+export function setAppLocale(value: string): Promise<boolean> {
+    const change = changes.then(() => changeLocale(value));
+    changes = change.catch(() => undefined);
+    return change;
+}
+
+async function changeLocale(value: string): Promise<boolean> {
     const nextLocale = normalizeLocale(value);
     if (!nextLocale) return false;
 
-    try {
-        await locale.set(nextLocale);
-    } catch (error: unknown) {
-        console.error(`[i18n] Could not load ${nextLocale}.`, error);
-        return false;
+    if (nextLocale !== normalizeLocale(get(locale))) {
+        announceLanguageChange(nextLocale);
+        try {
+            await switchLanguageTogether(nextLocale, {
+                loadWords: (language) => waitLocale(language),
+                askIn: askInBeforeShowing,
+                // Loaded already, so the store changes at once, in the same step as the answers land.
+                show: (language) => {
+                    void locale.set(language);
+                    stopHolding();
+                },
+                requestActivity
+            });
+        } catch (error: unknown) {
+            console.error(`[i18n] Could not load ${nextLocale}.`, error);
+            return false;
+        } finally {
+            stopHolding();
+            announceLanguageChange(null);
+        }
     }
 
     try {

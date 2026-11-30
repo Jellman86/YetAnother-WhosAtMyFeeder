@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { authoredLocale } from '../i18n/authored-locales';
+import { PUBLISHED_LOCALES } from '../i18n/languages';
 import { SETTINGS_SECTION_ORDER } from './settings-route';
 import { settingsMoreId } from './settings-more';
 import { SETTINGS_SEARCH_INDEX, settingsSearchEntry } from './settings-search-index';
@@ -21,7 +22,6 @@ import { readSettingsMarkup, settingsComponentFiles, SETTINGS_COMPONENTS_DIR } f
  * handler. The browser suite then proves each entry lands where it says.
  */
 const COMPONENTS_DIR = SETTINGS_COMPONENTS_DIR;
-const LANGUAGES = ['en', 'de', 'es', 'fr', 'it', 'ja', 'pt', 'ru', 'zh'];
 
 /**
  * Rows built in a loop, whose anchors and labels are not literals: how many such rows the file has,
@@ -218,7 +218,7 @@ describe('the settings search index', () => {
 
     it('uses label and help keys that exist, as text, in every language', () => {
         const problems: string[] = [];
-        for (const language of LANGUAGES) {
+        for (const language of PUBLISHED_LOCALES) {
             const dictionary = authoredLocale(language);
             for (const entry of SETTINGS_SEARCH_INDEX) {
                 for (const key of [entry.labelKey, entry.helpKey]) {

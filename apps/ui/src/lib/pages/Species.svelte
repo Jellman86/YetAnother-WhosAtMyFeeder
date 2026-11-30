@@ -30,14 +30,12 @@
         getReelImageUrl,
         fetchLeaderboardSpecies,
         type LeaderboardPortrait,
-        fetchSpecies,
         fetchSpeciesInfo,
         fetchAudioSpeciesLeaderboard,
         type AudioSpeciesLeaderboardItem,
         type DetectionsActivityHeatmapResponse,
         type DetectionsTimelineSpanResponse,
         type LeaderboardSpan,
-        type SpeciesCount,
         type SpeciesInfo
     } from '../api';
     import { withAuthParams } from '../api/core';
@@ -82,7 +80,9 @@
     import type { ChartDataset, Plugin } from 'chart.js';
     import { doughnutInsightPlugin } from '../actions/chartjs-doughnut';
     import type { TemperatureUnit } from '../utils/temperature';
-    import { evidenceFor, isCorroborated, trendMeasured, type SpeciesEvidence } from '../leaderboard/evidence';
+    import { evidenceFor, trendMeasured, type SpeciesEvidence } from '../leaderboard/evidence';
+    import { standingSpecies } from '../leaderboard/standing';
+    import { pictureInLanguage, prunePictureCache } from '../utils/species-picture-cache';
     import { heardFor, heardLookup, needsSpeciesCheck, parseSpeciesPageLink } from '../leaderboard/species-checks';
     import { shortenedWindowStart, trendGap, windowsAgree, type WindowMismatch, type WindowReading } from '../leaderboard/period';
     import { HEATMAP_SPECIES_CHOICES, busiestHourOfDay, keptHeatmapChoice, weekdayHourTable } from '../leaderboard/heatmap';
@@ -270,20 +270,19 @@
     let leaderboardAbortController: AbortController | null = null;
     let leaderboardLoadGeneration = 0;
     const speciesInfoAbortController = new AbortController();
-    const MAX_SPECIES_INFO_CONCURRENCY = 3;
     const MAX_SPECIES_INFO_CACHE_ENTRIES = 100;
-    let activeSpeciesInfoRequests = 0;
-    const speciesInfoWaiters: Array<() => void> = [];
-    let destroyed = false;
     const speciesInfoLocale = $derived(apiLanguage.current ?? 'en');
 
     function getSpeciesInfoCacheKey(speciesName: string, language: string): string {
         return `${language}:${speciesName}`;
     }
 
+    // Read in the language on screen, so a change of language keeps the pictures until the words change.
+    const shownInfoLocale = $derived(apiLanguage.shown ?? 'en');
+
     function getCachedSpeciesInfo(speciesName?: string | null): SpeciesInfo | null {
         if (!speciesName) return null;
-        return speciesInfoCache[getSpeciesInfoCacheKey(speciesName, speciesInfoLocale)] || null;
+        return pictureInLanguage(speciesInfoCache, speciesName, shownInfoLocale);
     }
 
     const enrichmentModeSetting = $derived(settingsStore.settings?.enrichment_mode ?? authStore.enrichmentMode ?? 'per_enrichment');
@@ -470,14 +469,30 @@
             filmEvents: new Set(portraits.filter((portrait) => portrait.film_url).map((portrait) => portrait.frigate_event))
         })
     );
+    // One value, so rows derived again for the same species (as when a language's words load) are
+    // not a change.
+    const flaggedSpecies = $derived(showcaseRows.filter((row) => row.flagged).map((row) => row.key).join('\n'));
     $effect(() => {
         // The reference image stands in for a flagged species with no crop of its own. Every other
         // row reads its reference when it comes near the viewport, not for the whole table at load.
-        // Asked for when the rows change, not when a lookup settles: a failed one is not asked again
-        // in a loop.
-        const flagged = showcaseRows.filter((row) => row.flagged).map((row) => row.key);
+        // Asked for when the rankings are read or the language changes, not when a lookup settles:
+        // a failed one is not asked again in a loop.
+        const flagged = flaggedSpecies.split('\n').filter(Boolean);
+        void [species, audioSpecies, speciesInfoLocale];
         untrack(() => {
             for (const key of flagged) void loadSpeciesInfo(key);
+        });
+    });
+    // Each reference picture on screen is asked for in a new language while its names are read, so it
+    // is there when its words are shown. Only pictures that were found are asked for again.
+    $effect(() => {
+        const asked = speciesInfoLocale;
+        untrack(() => {
+            if (asked === shownInfoLocale) return;
+            const shownPrefix = `${shownInfoLocale}:`;
+            for (const key of Object.keys(speciesInfoCache)) {
+                if (key.startsWith(shownPrefix)) void loadSpeciesInfo(key.slice(shownPrefix.length));
+            }
         });
     });
     // A ranking row's picture: this feeder's own newest crop of the species (its portrait, else its
@@ -532,10 +547,9 @@
     function evidenceOf(row: LeaderboardTableRow): SpeciesEvidence {
         return rowEvidence.get(`${row.species}|${row.audio_only}`) ?? 'unknown';
     }
-    // "The rest are the camera alone" is only true when no row's evidence is unknown; all time has no
-    // confirmation counts, so there the band says so instead of counting.
-    let evidenceKnown = $derived(rowEvidence.size > 0 && [...rowEvidence.values()].every((evidence) => evidence !== 'unknown'));
-    let corroboratedCount = $derived([...rowEvidence.values()].filter(isCorroborated).length);
+    // "The rest are the camera alone" is only true when no species' evidence is unknown; where a
+    // confirmation count is missing the band says so instead of counting.
+    let standing = $derived(standingSpecies(leaderboardRows, evidenceOf));
     function evidenceLabel(evidence: SpeciesEvidence): string {
         if (evidence === 'confirmed') return $_('leaderboard.evidence_confirmed', { default: 'Confirmed by you' });
         if (evidence === 'seen_and_heard') return $_('leaderboard.evidence_seen_and_heard', { default: 'Also heard' });
@@ -702,7 +716,6 @@
     const leaderboardStale = new StaleTracker(120_000); // 2 minutes
 
     onDestroy(() => {
-        destroyed = true;
         leaderboardLoadGeneration += 1;
         leaderboardAbortController?.abort();
         speciesInfoAbortController.abort();
@@ -761,31 +774,14 @@
         }
     });
 
-    function mapAllTimeSpecies(list: SpeciesCount[]): LeaderboardRow[] {
-        return list.map((s) => ({
-            species: s.species,
-            scientific_name: s.scientific_name ?? null,
-            common_name: s.common_name ?? null,
-            taxa_id: null,
-            count: s.count ?? 0,
-            first_seen: s.first_seen ?? null,
-            last_seen: s.last_seen ?? null,
-            avg_confidence: s.avg_confidence ?? null,
-            camera_count: s.camera_count ?? null,
-            confirmed_count: null,
-            prev_count: null,
-            delta: null,
-            percent: null
-        }));
-    }
-
     // Windows rank by visits, the object the dashboard shows, when the route counts them; an older
     // route only has frames, and the page then says detections rather than calling them visits.
     function windowCountsAreVisits(resp: Awaited<ReturnType<typeof fetchLeaderboardSpecies>>): boolean {
         return (resp.species || []).some((s) => typeof s.window_visit_count === 'number' && s.window_visit_count > 0);
     }
 
-    function mapWindowSpecies(resp: Awaited<ReturnType<typeof fetchLeaderboardSpecies>>, visits: boolean): LeaderboardRow[] {
+    // All time has no window before it, so its rows carry no previous count to draw a trend from.
+    function mapWindowSpecies(resp: Awaited<ReturnType<typeof fetchLeaderboardSpecies>>, visits: boolean, compared: boolean): LeaderboardRow[] {
         return (resp.species || []).map((s) => {
             const count = visits ? (s.window_visit_count ?? 0) : (s.window_count ?? 0);
             const prevCount = visits ? (s.window_prev_visit_count ?? 0) : (s.window_prev_count ?? 0);
@@ -795,9 +791,9 @@
             common_name: s.common_name ?? null,
             taxa_id: s.taxa_id ?? null,
             count,
-            prev_count: prevCount,
-            delta: count - prevCount,
-            percent: prevCount > 0 ? ((count - prevCount) / prevCount) * 100 : 0,
+            prev_count: compared ? prevCount : null,
+            delta: compared ? count - prevCount : null,
+            percent: !compared ? null : prevCount > 0 ? ((count - prevCount) / prevCount) * 100 : 0,
             first_seen: s.window_first_seen ?? null,
             last_seen: s.window_last_seen ?? null,
             avg_confidence: s.window_avg_confidence ?? null,
@@ -840,15 +836,11 @@
         // answered for one window, and are then replaced together: today's visits beside thirty days
         // of calls, or old rows under new dates, would read as one count.
         const [rankingResult, audioResult] = await Promise.allSettled([
-            requestedSpan === 'all'
-                ? fetchSpecies(controller.signal).then((list) => ({ kind: 'all' as const, list }))
-                : fetchLeaderboardSpecies(requestedSpan, controller.signal).then((response) => ({ kind: 'window' as const, response })),
+            fetchLeaderboardSpecies(requestedSpan, controller.signal),
             birdnetEnabled ? fetchAudioSpeciesLeaderboard(requestedSpan, controller.signal) : Promise.resolve(null)
         ]);
         if (superseded()) return;
-        const rankingStart = rankingResult.status === 'fulfilled' && rankingResult.value.kind === 'window'
-            ? rankingResult.value.response.window_start
-            : null;
+        const rankingStart = rankingResult.status === 'fulfilled' ? rankingResult.value.window_start : null;
         const audioStart = audioResult.status === 'fulfilled' ? audioResult.value?.window_start : null;
         if (requestedSpan === 'today' && !windowsAgree([rankingStart, audioStart])) {
             if (attempt < MAX_TODAY_RELOADS) return loadLeaderboardAttempt(attempt + 1);
@@ -856,22 +848,16 @@
             return;
         }
 
-        if (rankingResult.status === 'fulfilled' && rankingResult.value.kind === 'all') {
-            species = mapAllTimeSpecies(rankingResult.value.list);
-            countsAreVisits = false;
-            loadedSpan = requestedSpan;
-            leaderboardWindow = null;
-            historyStart = null;
-            previousWindowComplete = false;
-            seenWindowCut = { shortened: false, mismatch: null };
-            nearbyCheck = null;
-        } else if (rankingResult.status === 'fulfilled' && rankingResult.value.kind === 'window') {
-            const response = rankingResult.value.response;
+        if (rankingResult.status === 'fulfilled') {
+            const response = rankingResult.value;
+            // All time is every range's count over the whole history: the same visits, with no
+            // dated window to print and nothing earlier to compare it with.
+            const allTime = requestedSpan === 'all';
             countsAreVisits = windowCountsAreVisits(response);
-            species = mapWindowSpecies(response, countsAreVisits);
+            species = mapWindowSpecies(response, countsAreVisits, !allTime);
             loadedSpan = requestedSpan;
-            leaderboardWindow = { start: response.window_start, end: response.window_end };
-            historyStart = response.history_start ?? null;
+            leaderboardWindow = allTime ? null : { start: response.window_start, end: response.window_end };
+            historyStart = allTime ? null : (response.history_start ?? null);
             previousWindowComplete = response.previous_window_complete ?? false;
             seenWindowCut = {
                 shortened: response.window_shortened ?? false,
@@ -1011,33 +997,6 @@
         }
     }
 
-    function acquireSpeciesInfoSlot(): Promise<void> {
-        if (activeSpeciesInfoRequests < MAX_SPECIES_INFO_CONCURRENCY) {
-            activeSpeciesInfoRequests += 1;
-            return Promise.resolve();
-        }
-        return new Promise((resolve) => {
-            speciesInfoWaiters.push(() => {
-                activeSpeciesInfoRequests += 1;
-                resolve();
-            });
-        });
-    }
-
-    function releaseSpeciesInfoSlot(): void {
-        activeSpeciesInfoRequests = Math.max(0, activeSpeciesInfoRequests - 1);
-        speciesInfoWaiters.shift()?.();
-    }
-
-    function pruneSpeciesInfoCache(cache: Record<string, SpeciesInfo>): Record<string, SpeciesInfo> {
-        const next = { ...cache };
-        const keys = Object.keys(next);
-        for (let index = 0; index < keys.length - MAX_SPECIES_INFO_CACHE_ENTRIES; index += 1) {
-            delete next[keys[index]];
-        }
-        return next;
-    }
-
     async function loadSpeciesInfo(speciesName: string) {
         const cacheKey = getSpeciesInfoCacheKey(speciesName, speciesInfoLocale);
         if (
@@ -1049,17 +1008,16 @@
             return;
         }
         speciesInfoPending = { ...speciesInfoPending, [cacheKey]: true };
-        await acquireSpeciesInfoSlot();
+        // Three at a time, at the API client, which frees a slot while an answer waits for its language.
         try {
-            if (destroyed) return;
             const info = await fetchSpeciesInfo(speciesName, speciesInfoAbortController.signal);
-            speciesInfoCache = pruneSpeciesInfoCache({ ...speciesInfoCache, [cacheKey]: info });
+            // A picture held in the language just left stands in until its new one arrives, so both are kept.
+            speciesInfoCache = prunePictureCache({ ...speciesInfoCache, [cacheKey]: info }, [shownInfoLocale, speciesInfoLocale], MAX_SPECIES_INFO_CACHE_ENTRIES);
         } catch (error) {
             if (!(error instanceof Error && error.name === 'AbortError')) {
                 logger.debug('Species portrait enrichment unavailable', { species: speciesName });
             }
         } finally {
-            releaseSpeciesInfoSlot();
             const { [cacheKey]: _discarded, ...rest } = speciesInfoPending;
             speciesInfoPending = rest;
         }
@@ -2204,7 +2162,7 @@
         <dl class="grid grid-cols-1 gap-x-6 gap-y-5 border-y border-line py-5 @xs:grid-cols-2 @2xl:grid-cols-3 @6xl:grid-cols-6" data-leaderboard-standing>
             <div class="min-w-0">
                 <dt class="text-xs font-semibold text-muted">{$_('leaderboard.standing_species', { default: 'Species' })}</dt>
-                <dd class="mt-1 font-display text-2xl font-bold tabular-nums text-strong">{leaderboardRows.length.toLocaleString()}</dd>
+                <dd class="mt-1 font-display text-2xl font-bold tabular-nums text-strong" data-leaderboard-standing-species>{standing.count.toLocaleString()}</dd>
             </div>
             <div class="min-w-0">
                 <dt class="text-xs font-semibold text-muted">
@@ -2227,8 +2185,8 @@
             </div>
             <div class="min-w-0" data-leaderboard-corroboration>
                 <dt class="text-xs font-semibold text-muted">{audioKnown ? $_('leaderboard.standing_corroborated', { default: 'Heard or confirmed' }) : $_('leaderboard.standing_confirmed', { default: 'Confirmed by you' })}</dt>
-                {#if evidenceKnown}
-                    <dd class="mt-1 font-display text-2xl font-bold tabular-nums text-strong">{corroboratedCount}<span class="text-base font-semibold text-muted"> / {leaderboardRows.length}</span></dd>
+                {#if standing.evidenceKnown}
+                    <dd class="mt-1 font-display text-2xl font-bold tabular-nums text-strong">{standing.corroborated}<span class="text-base font-semibold text-muted"> / {standing.count}</span></dd>
                     <dd class="text-xs text-muted">{$_('leaderboard.standing_corroborated_hint', { default: 'species, the rest are the camera alone' })}</dd>
                 {:else}
                     <dd class="mt-1 font-display text-2xl font-bold text-muted">—</dd>

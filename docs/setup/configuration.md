@@ -221,7 +221,10 @@ gap; days already kept as daily totals keep the visit counts they were saved wit
 
 Under **More options**:
 
-- **Blocked labels**.
+- **Blocked labels**. Blocking a species does not rename captures already saved under it. Where
+  some remain, **Saved before the block** lists the species with how many captures still use the
+  name and a **Review in Explorer** link that opens Explorer filtered to that species, one card per
+  capture, so each can be given its species or hidden. Nothing is renamed in bulk.
 - **Range filter**: optional, needs a location and an eBird key.
 - **Frigate and video** (starts closed, and opens when a save refuses a value inside it): sublabel
   trust, sublabel write-back and automatic video analysis.
@@ -735,7 +738,7 @@ the accessibility defaults, and **Units**.
 | **Explorer layout** | Under More options. **Cards** shows a snapshot per detection; **List** shows one compact row each, with times aligned for scanning. |
 | **Theme and look** | Light, Dark or System. The colour accent and typography are under More options, in **Fonts and colours**. |
 | **Text size** | Smallest (75%), Smaller (81%), **Standard** (87.5%, default), Large (100%), Larger (112.5%), Extra large (125%) or Largest (150%). Saved separately on each device. |
-| **Language** | The interface language. Bird names change with it on the open page: each list and chart on screen is read again in the new language, once, keeping its filters and page. Notifications have their own language setting. |
+| **Language** | The interface language. Bird names change with it on the open page: each list and chart on screen, with its heard calls and reference pictures, is read again in the new language, once, keeping its filters and page, and the labels and names switch together once those reads answer (after about two seconds at most). Notifications have their own language setting. |
 | **Date format** | Under More options. Follow browser language (default), United Kingdom (DD/MM/YYYY), United States (MM/DD/YYYY), or Japan/China (YYYY-MM-DD). Date and time choices are saved independently. |
 | **Time format** | Under More options. 12 hour, 24 hour, or **Follow browser language**. |
 | **Units** | Under More options. **Display units**: `Metric`, `Imperial`, or `British` (°C with mph and mm). Temperature, wind, rain and distances across the UI follow it. Saved for everyone who opens this install, not only this device. |

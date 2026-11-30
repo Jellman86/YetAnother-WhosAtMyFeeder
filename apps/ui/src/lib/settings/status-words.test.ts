@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { PUBLISHED_LOCALES } from '../i18n/languages';
 import { showsCause, statusCauseKey, statusCauses, statusStateKey } from './status-words';
 
 describe('the words of a status chip', () => {
@@ -28,7 +29,7 @@ describe('a status cause in words', () => {
 
     it('has words for every cause and every part, in every language', async () => {
         const { causes } = await load();
-        for (const locale of ['en', 'de', 'es', 'fr', 'it', 'ja', 'pt', 'ru', 'zh']) {
+        for (const locale of PUBLISHED_LOCALES) {
             // @ts-expect-error -- node:fs resolves at runtime, not in the app tsconfig
             const { readFileSync } = await import('node:fs');
             const status = JSON.parse(readFileSync(new URL(`../i18n/locales/${locale}/settings.json`, import.meta.url), 'utf8')).status;

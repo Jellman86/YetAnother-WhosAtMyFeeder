@@ -346,6 +346,11 @@ class DailySummaryResponse(APIModel):
     # same species on the same camera, so Visits can fall (#1096). Read from the same visit
     # openings as `visit_count`, and equal to the `top_species` "Unknown Bird" row's `visit_count`.
     unknown_visit_count: int = 0
+    # The named species among `top_species`: its "Unknown Bird" row is not a species (#1146).
+    species_count: int = 0
+    # The visible captures `visit_count`'s visits were folded from, from the same reading (#1152).
+    # `total_count` stays the hourly frame count, read on its own.
+    capture_count: int = 0
     # Visible undecided captures in this window (unknown species or below the naming threshold).
     unresolved_count: int = 0
 
@@ -746,6 +751,8 @@ async def get_daily_summary(
             counted_captures=bird_counts["captures"],
             visit_count=len(openings),
             unknown_visit_count=sum(1 for opening in openings if opening.unknown),
+            species_count=window_visits.species_count,
+            capture_count=window_visits.capture_count,
             hourly_visits=hourly_visits,
             camera_visits=camera_visits,
             unresolved_count=unresolved_count,

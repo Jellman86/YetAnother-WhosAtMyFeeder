@@ -3072,6 +3072,48 @@
         "title": "BirdWeatherTestRequest",
         "type": "object"
       },
+      "BlockSuggestedSpeciesRequest": {
+        "properties": {
+          "expected_category_name": {
+            "description": "The identification shown to the owner",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Expected Category Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_category_name"
+        ],
+        "title": "BlockSuggestedSpeciesRequest",
+        "type": "object"
+      },
+      "BlockedLabelLeftoverResponse": {
+        "description": "An older blocked label that visible captures still carry.",
+        "properties": {
+          "capture_count": {
+            "description": "Visible captures still carrying this blocked label.",
+            "title": "Capture Count",
+            "type": "integer"
+          },
+          "explorer_species": {
+            "description": "The Explorer `species` filter value that lists those captures.",
+            "title": "Explorer Species",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "capture_count",
+          "explorer_species"
+        ],
+        "title": "BlockedLabelLeftoverResponse",
+        "type": "object"
+      },
       "BlockedSpeciesEntry": {
         "properties": {
           "common_name": {
@@ -3112,6 +3154,85 @@
           }
         },
         "title": "BlockedSpeciesEntry",
+        "type": "object"
+      },
+      "BlockedSpeciesLeftoverResponse": {
+        "description": "A blocked species that visible captures are still named as.",
+        "properties": {
+          "capture_count": {
+            "description": "Visible captures still named as this blocked species.",
+            "title": "Capture Count",
+            "type": "integer"
+          },
+          "common_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Common Name"
+          },
+          "explorer_species": {
+            "description": "The Explorer `species` filter value that lists those captures.",
+            "title": "Explorer Species",
+            "type": "string"
+          },
+          "scientific_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scientific Name"
+          },
+          "taxa_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taxa Id"
+          }
+        },
+        "required": [
+          "capture_count",
+          "explorer_species"
+        ],
+        "title": "BlockedSpeciesLeftoverResponse",
+        "type": "object"
+      },
+      "BlockedSpeciesLeftoversResponse": {
+        "description": "The saved blocked entries that some visible capture still carries. Entries with none are left out.",
+        "properties": {
+          "labels": {
+            "items": {
+              "$ref": "#/components/schemas/BlockedLabelLeftoverResponse"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "species": {
+            "items": {
+              "$ref": "#/components/schemas/BlockedSpeciesLeftoverResponse"
+            },
+            "title": "Species",
+            "type": "array"
+          }
+        },
+        "required": [
+          "species",
+          "labels"
+        ],
+        "title": "BlockedSpeciesLeftoversResponse",
         "type": "object"
       },
       "Body_classify_image_api_classifier_classify_post": {
@@ -5970,6 +6091,11 @@
             ],
             "title": "Camera Visits"
           },
+          "capture_count": {
+            "default": 0,
+            "title": "Capture Count",
+            "type": "integer"
+          },
           "counted_birds": {
             "default": 0,
             "title": "Counted Birds",
@@ -6003,6 +6129,11 @@
                 "type": "null"
               }
             ]
+          },
+          "species_count": {
+            "default": 0,
+            "title": "Species Count",
+            "type": "integer"
           },
           "top_species": {
             "items": {
@@ -7730,6 +7861,11 @@
                 "type": "null"
               }
             ]
+          },
+          "video_result_blocked": {
+            "default": false,
+            "title": "Video Result Blocked",
+            "type": "boolean"
           },
           "weather_cloud_cover": {
             "anyOf": [
@@ -13572,7 +13708,8 @@
               "today",
               "day",
               "week",
-              "month"
+              "month",
+              "all"
             ],
             "title": "Span",
             "type": "string"
@@ -17934,6 +18071,11 @@
       },
       "ReviewQueueResponse": {
         "properties": {
+          "additional_new_species_count": {
+            "description": "New-species entries beyond the unresolved captures",
+            "title": "Additional New Species Count",
+            "type": "integer"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/ReviewQueueItem"
@@ -17944,6 +18086,11 @@
           "total": {
             "description": "Everything waiting, however many items were asked for",
             "title": "Total",
+            "type": "integer"
+          },
+          "unresolved_count": {
+            "description": "Undecided captures without a reliable name in the selected window",
+            "title": "Unresolved Count",
             "type": "integer"
           },
           "window_end": {
@@ -17958,6 +18105,8 @@
         "required": [
           "items",
           "total",
+          "unresolved_count",
+          "additional_new_species_count",
           "window_start",
           "window_end"
         ],
@@ -26503,7 +26652,7 @@
   },
   "info": {
     "title": "Yet Another WhosAtMyFeeder API",
-    "version": "2.26.0"
+    "version": "2.26.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -32722,6 +32871,77 @@
         "summary": "Retry Event Archive"
       }
     },
+    "/api/events/{event_id}/block-species": {
+      "post": {
+        "description": "Block the species and return the same capture waiting for identification. Owner only.",
+        "operationId": "reject_suggested_species_api_events__event_id__block_species_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "event_id",
+            "required": true,
+            "schema": {
+              "title": "Event Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BlockSuggestedSpeciesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetectionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentificationChangedResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "Reject Suggested Species"
+      }
+    },
     "/api/events/{event_id}/classification-status": {
       "get": {
         "description": "Get current video classification status for a single event. Owner only.",
@@ -37020,22 +37240,23 @@
     },
     "/api/leaderboard/species": {
       "get": {
-        "description": "Leaderboard species stats for a window aligned to the current time.\n\nSpan definitions:\n- today: local midnight to now, compared with yesterday up to the same time of day\n- day: last 24 hours\n- week: last 7 days\n- month: last 30 days",
+        "description": "Leaderboard species stats for a window aligned to the current time.\n\nSpan definitions:\n- today: local midnight to now, compared with yesterday up to the same time of day\n- day: last 24 hours\n- week: last 7 days\n- month: last 30 days\n- all: the whole history, counted by the same visit rule, with nothing earlier to compare",
         "operationId": "get_leaderboard_species_api_leaderboard_species_get",
         "parameters": [
           {
-            "description": "`today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. `day`: the last 24 hours. `week`: the last 7 days. `month`: the last 30 days.",
+            "description": "`today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. `day`: the last 24 hours. `week`: the last 7 days. `month`: the last 30 days. `all`: the whole history, with no window before it to compare.",
             "in": "query",
             "name": "span",
             "required": false,
             "schema": {
               "default": "week",
-              "description": "`today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. `day`: the last 24 hours. `week`: the last 7 days. `month`: the last 30 days.",
+              "description": "`today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. `day`: the last 24 hours. `week`: the last 7 days. `month`: the last 30 days. `all`: the whole history, with no window before it to compare.",
               "enum": [
                 "today",
                 "day",
                 "week",
-                "month"
+                "month",
+                "all"
               ],
               "title": "Span",
               "type": "string"
@@ -39152,6 +39373,36 @@
           }
         ],
         "summary": "Test Birdweather"
+      }
+    },
+    "/api/settings/blocked-species/leftovers": {
+      "get": {
+        "description": "Captures that kept a name the owner has since blocked. Read-only. Owner only.\n\nBlocking a species does not rename the captures already stored under it, and they are not\noffered for review anywhere else, so Settings counts them per blocked entry.",
+        "operationId": "get_blocked_species_leftovers_api_settings_blocked_species_leftovers_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlockedSpeciesLeftoversResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "Get Blocked Species Leftovers"
       }
     },
     "/api/settings/export": {

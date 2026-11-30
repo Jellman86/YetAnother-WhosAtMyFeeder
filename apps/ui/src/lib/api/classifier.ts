@@ -1,5 +1,6 @@
 import { API_BASE, apiFetch, apiFetchJson, fetchWithAbort, handleResponse, mapGuarded, requestScope, type Guarded } from './core';
 import type { components, paths } from './generated/openapi';
+import type { Detection } from './types';
 import { subscribeSettingsUpdates } from './settings';
 import { createSharedRead, STATUS_SHARE_MS } from './shared-read';
 
@@ -137,6 +138,25 @@ function isIdentificationChanged(payload: unknown): payload is IdentificationCha
     return typeof detail === 'object' && detail !== null && (detail as { code?: unknown }).code === 'identification_changed';
 }
 
+async function handleIdentificationResponse<T>(response: Response): Promise<T> {
+    if (response.status === 409) {
+        const payload: unknown = await response.clone().json().catch(() => null);
+        if (isIdentificationChanged(payload)) throw new IdentificationChangedError(payload.detail.message, payload.detail.current);
+    }
+    return handleResponse<T>(response);
+}
+
+export async function blockSuggestedSpecies(eventId: string, shownCategoryName: string): Promise<Detection> {
+    const body: components['schemas']['BlockSuggestedSpeciesRequest'] = { expected_category_name: shownCategoryName };
+    const response = await apiFetch(`${API_BASE}/events/${encodeURIComponent(eventId)}/block-species`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+    });
+    const capture = await handleIdentificationResponse<paths['/api/events/{event_id}/block-species']['post']['response']>(response);
+    return capture as unknown as Detection;
+}
+
 /**
  * Sets a detection's species. `shownCategoryName` is the identification the owner was looking at:
  * given, the server applies the change only while the detection still carries it, and otherwise
@@ -150,11 +170,7 @@ export async function updateDetectionSpecies(eventId: string, displayName: strin
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
     });
-    if (response.status === 409) {
-        const payload: unknown = await response.clone().json().catch(() => null);
-        if (isIdentificationChanged(payload)) throw new IdentificationChangedError(payload.detail.message, payload.detail.current);
-    }
-    return handleResponse<UpdateDetectionResult>(response);
+    return handleIdentificationResponse<UpdateDetectionResult>(response);
 }
 
 export async function bulkUpdateDetectionSpecies(eventIds: string[], displayName: string): Promise<BulkUpdateDetectionResult> {
