@@ -500,6 +500,8 @@ async def test_species_search_hydration_does_not_leave_two_rows_for_one_species(
         "scientific_name": "Parus major",
         "common_name": "Большая синица",
         "taxa_id": 145252,
+        # The name a block saves is the one the lookup found, not the reader's translation.
+        "canonical_common_name": "Great Tit",
     }
 
 

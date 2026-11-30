@@ -179,6 +179,7 @@ async def test_species_search_offers_a_stored_translated_label_once_without_aski
             "scientific_name": "Probus searchus",
             "common_name": "Поисковая проба",
             "taxa_id": 991001,
+            "canonical_common_name": "Search Prob",
         }
     ]
     get_names.assert_not_awaited()

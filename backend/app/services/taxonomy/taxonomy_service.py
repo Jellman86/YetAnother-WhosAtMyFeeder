@@ -26,6 +26,10 @@ TAXONOMY_NOT_FOUND_RETRY_SECONDS = max(
 )
 
 
+def _not_found(query_name: str) -> Dict[str, Any]:
+    return {"scientific_name": query_name, "common_name": None, "taxa_id": None, "is_not_found": True}
+
+
 def _negative_entry_expired(last_updated: Any, *, now: Optional[datetime] = None) -> bool:
     """Whether a cached not-found result is old enough to re-test.
 
@@ -141,14 +145,17 @@ class TaxonomyService:
         Get both scientific and common names for a given name.
         Checks local cache first, then pings iNaturalist.
         If configured, tries to use eBird for the common name preference.
+
+        A miss returns the queried text as `scientific_name`, which callers that label a capture
+        rely on, and sets `is_not_found`. Anything that saves or offers an identity checks that
+        flag first: the text is what was asked, not a scientific name anything resolved (#1166).
         """
         # 1. Check Cache (skip if forcing refresh)
         if not force_refresh:
             cached = await self._get_from_cache(query_name, db=db)
             if cached:
-                # If we previously found nothing, return the original name as scientific
                 if cached.get("is_not_found"):
-                    return {"scientific_name": query_name, "common_name": None, "taxa_id": None}
+                    return _not_found(query_name)
                 return cached
 
         # 2. Lookup from iNaturalist (Base)
@@ -212,7 +219,7 @@ class TaxonomyService:
                 await self._save_to_cache(
                     {"scientific_name": query_name, "common_name": None, "taxa_id": None, "is_not_found": True}, db=db
                 )
-            return {"scientific_name": query_name, "common_name": None, "taxa_id": None}
+            return _not_found(query_name)
 
         # 3. Enrichment Override (eBird)
         # If user prefers eBird common names, try to fetch and store as translation

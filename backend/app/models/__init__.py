@@ -375,3 +375,11 @@ class SpeciesSearchResult(BaseModel):
     scientific_name: str | None = None
     common_name: str | None = None
     taxa_id: int | None = None
+    canonical_common_name: str | None = Field(
+        default=None,
+        description=(
+            "The common name the taxonomy cache holds for the species, the same in every interface "
+            "language. `common_name` is in the reader's language; a saved entry keeps this one, so "
+            "a list saved from different languages names each species one way."
+        ),
+    )
