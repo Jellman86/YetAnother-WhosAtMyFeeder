@@ -124,6 +124,12 @@ export function setAuthErrorCallback(callback: () => void) {
 export interface ApiFetchOptions extends RequestInit {
     /** Abort the request after this many milliseconds. Omit for user-driven, long-running operations. */
     timeoutMs?: number;
+    /**
+     * Takes over the wait an answer asked in a language not on screen yet has before it may be used,
+     * so a caller that limits how many requests it sends can free its slot first. The answer is then
+     * passed on at once; the caller waits for the language before using it.
+     */
+    waitForLanguageApart?: (shown: Promise<void>) => void;
 }
 
 // Requests on their way, so a page can wait for the data it is filling in (a Settings part address
@@ -180,7 +186,7 @@ async function guardedRequest<T>(
     options: ApiFetchOptions,
     read: (response: Response, waitsForLanguage: boolean) => Promise<T>
 ): Promise<T> {
-    const { timeoutMs, signal: callerSignal, ...requestOptions } = options;
+    const { timeoutMs, signal: callerSignal, waitForLanguageApart, ...requestOptions } = options;
     const controller = typeof timeoutMs === 'number' || callerSignal ? new AbortController() : null;
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
     const abortFromCaller = () => controller?.abort(callerSignal?.reason);
@@ -196,7 +202,9 @@ async function guardedRequest<T>(
     }
 
     // Taken in the same step as the headers, so it belongs to the language the request asks in.
-    const shown = answerWait();
+    const languageWait = answerWait();
+    if (languageWait && waitForLanguageApart) waitForLanguageApart(languageWait);
+    const shown = waitForLanguageApart ? null : languageWait;
     requestsInFlight += 1;
     requestsStarted += 1;
     let answer: T;

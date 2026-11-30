@@ -270,11 +270,7 @@
     let leaderboardAbortController: AbortController | null = null;
     let leaderboardLoadGeneration = 0;
     const speciesInfoAbortController = new AbortController();
-    const MAX_SPECIES_INFO_CONCURRENCY = 3;
     const MAX_SPECIES_INFO_CACHE_ENTRIES = 100;
-    let activeSpeciesInfoRequests = 0;
-    const speciesInfoWaiters: Array<() => void> = [];
-    let destroyed = false;
     const speciesInfoLocale = $derived(apiLanguage.current ?? 'en');
 
     function getSpeciesInfoCacheKey(speciesName: string, language: string): string {
@@ -473,14 +469,30 @@
             filmEvents: new Set(portraits.filter((portrait) => portrait.film_url).map((portrait) => portrait.frigate_event))
         })
     );
+    // One value, so rows derived again for the same species (as when a language's words load) are
+    // not a change.
+    const flaggedSpecies = $derived(showcaseRows.filter((row) => row.flagged).map((row) => row.key).join('\n'));
     $effect(() => {
         // The reference image stands in for a flagged species with no crop of its own. Every other
         // row reads its reference when it comes near the viewport, not for the whole table at load.
-        // Asked for when the rows change, not when a lookup settles: a failed one is not asked again
-        // in a loop.
-        const flagged = showcaseRows.filter((row) => row.flagged).map((row) => row.key);
+        // Asked for when the rankings are read or the language changes, not when a lookup settles:
+        // a failed one is not asked again in a loop.
+        const flagged = flaggedSpecies.split('\n').filter(Boolean);
+        void [species, audioSpecies, speciesInfoLocale];
         untrack(() => {
             for (const key of flagged) void loadSpeciesInfo(key);
+        });
+    });
+    // Each reference picture on screen is asked for in a new language while its names are read, so it
+    // is there when its words are shown. Only pictures that were found are asked for again.
+    $effect(() => {
+        const asked = speciesInfoLocale;
+        untrack(() => {
+            if (asked === shownInfoLocale) return;
+            const shownPrefix = `${shownInfoLocale}:`;
+            for (const key of Object.keys(speciesInfoCache)) {
+                if (key.startsWith(shownPrefix)) void loadSpeciesInfo(key.slice(shownPrefix.length));
+            }
         });
     });
     // A ranking row's picture: this feeder's own newest crop of the species (its portrait, else its
@@ -705,7 +717,6 @@
     const leaderboardStale = new StaleTracker(120_000); // 2 minutes
 
     onDestroy(() => {
-        destroyed = true;
         leaderboardLoadGeneration += 1;
         leaderboardAbortController?.abort();
         speciesInfoAbortController.abort();
@@ -1014,24 +1025,6 @@
         }
     }
 
-    function acquireSpeciesInfoSlot(): Promise<void> {
-        if (activeSpeciesInfoRequests < MAX_SPECIES_INFO_CONCURRENCY) {
-            activeSpeciesInfoRequests += 1;
-            return Promise.resolve();
-        }
-        return new Promise((resolve) => {
-            speciesInfoWaiters.push(() => {
-                activeSpeciesInfoRequests += 1;
-                resolve();
-            });
-        });
-    }
-
-    function releaseSpeciesInfoSlot(): void {
-        activeSpeciesInfoRequests = Math.max(0, activeSpeciesInfoRequests - 1);
-        speciesInfoWaiters.shift()?.();
-    }
-
     function pruneSpeciesInfoCache(cache: Record<string, SpeciesInfo>): Record<string, SpeciesInfo> {
         const next = { ...cache };
         const keys = Object.keys(next);
@@ -1052,9 +1045,8 @@
             return;
         }
         speciesInfoPending = { ...speciesInfoPending, [cacheKey]: true };
-        await acquireSpeciesInfoSlot();
+        // Three at a time, at the API client, which frees a slot while an answer waits for its language.
         try {
-            if (destroyed) return;
             const info = await fetchSpeciesInfo(speciesName, speciesInfoAbortController.signal);
             speciesInfoCache = pruneSpeciesInfoCache({ ...speciesInfoCache, [cacheKey]: info });
         } catch (error) {
@@ -1062,7 +1054,6 @@
                 logger.debug('Species portrait enrichment unavailable', { species: speciesName });
             }
         } finally {
-            releaseSpeciesInfoSlot();
             const { [cacheKey]: _discarded, ...rest } = speciesInfoPending;
             speciesInfoPending = rest;
         }

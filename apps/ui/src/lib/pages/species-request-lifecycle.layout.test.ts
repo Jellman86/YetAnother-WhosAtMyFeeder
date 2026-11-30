@@ -10,10 +10,10 @@ describe('Species request lifecycle', () => {
         expect(speciesSource).toContain('signal: controller.signal');
     });
 
-    it('limits enrichment fan-out and bounds the in-memory species cache', () => {
-        expect(speciesSource).toContain('const MAX_SPECIES_INFO_CONCURRENCY = 3;');
+    // Enrichment fan-out is limited to three at a time at the API client (fanout-is-bounded.test.ts).
+    it('reads enrichment through the bounded client and bounds the in-memory species cache', () => {
+        expect(speciesSource).toContain('await fetchSpeciesInfo(speciesName, speciesInfoAbortController.signal);');
         expect(speciesSource).toContain('const MAX_SPECIES_INFO_CACHE_ENTRIES = 100;');
-        expect(speciesSource).toContain('await acquireSpeciesInfoSlot();');
         expect(speciesSource).toContain('pruneSpeciesInfoCache');
     });
 });
