@@ -175,3 +175,9 @@ export function heardWindow(input: {
     const end = input.hasNextPage ? newest : rangeEnd;
     return { start, end };
 }
+
+/** Whether two heard windows cover the same instants, so the calls read for one serve the other. */
+export function sameHeardWindow(a: { start: Date; end: Date } | null, b: { start: Date; end: Date } | null): boolean {
+    if (!a || !b) return a === b;
+    return a.start.getTime() === b.start.getTime() && a.end.getTime() === b.end.getTime();
+}

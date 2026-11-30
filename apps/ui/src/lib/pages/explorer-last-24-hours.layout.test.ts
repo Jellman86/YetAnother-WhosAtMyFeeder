@@ -21,7 +21,8 @@ describe('the Explorer reads the last 24 hours as one window (#1098)', () => {
 
     it('fixes one pair of instants for each read and keeps it local until the read succeeds', () => {
         // Calendar days and instants both come from the read's own clock, so a read after midnight is the new day.
-        expect(eventsSource).toContain('const range = explorerReadWindow(datePreset, { start: customStartDate, end: customEndDate }, new Date());');
+        expect(eventsSource).toContain('const readAt = new Date();');
+        expect(eventsSource).toContain('const range = explorerReadWindow(datePreset, { start: customStartDate, end: customEndDate }, readAt);');
         expect(eventsSource).not.toContain('let dateRange');
         expect(eventsSource).not.toContain('windowNow');
         expect(eventsSource).not.toContain('timeWindow');
@@ -41,7 +42,10 @@ describe('the Explorer reads the last 24 hours as one window (#1098)', () => {
 
     it('reads a visit\'s captures, Garden and the heard calls in the window on screen', () => {
         expect(eventsSource).toContain('const captureWindow = $derived({ ...shownWindow.current.request, onlyHidden: showHidden });');
-        expect(eventsSource).toContain('rangeStart: shownWindow.current.start,');
+        // The heard calls: the window just published with the visits, at the read's own instant, or
+        // the window on screen when they are read on their own.
+        expect(eventsSource).toContain('pageHeardWindow(nextVisits, nextPrevious, nextTotal, range, readAt)');
+        expect(eventsSource).toContain('pageHeardWindow(pageVisits, previousVisit, totalCount, shownWindow.current, new Date())');
         // Garden rows are expanded in the window their own read published, not the birds'.
         expect(eventsSource).toContain('start: shownGardenWindow.current.start?.toISOString() ?? null,');
         expect(eventsSource).not.toContain('start: shownWindow.current.start?.toISOString() ?? null,');

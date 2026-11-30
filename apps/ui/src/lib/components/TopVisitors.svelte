@@ -91,10 +91,12 @@
             });
     });
 
-    // Asked for when the list changes, not when a lookup settles: a failed one is not asked again
-    // in a loop.
+    // Asked for when the list or the language changes, not when a lookup settles: a failed one is not
+    // asked again in a loop. A new language's pictures are asked for while its names are read, so
+    // they are there when its words are shown.
     $effect(() => {
         const shown = processedSpecies;
+        void speciesInfoLocale;
         untrack(() => {
             for (const item of shown) void loadSpeciesInfo(item.species);
         });

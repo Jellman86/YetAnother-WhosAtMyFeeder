@@ -8,7 +8,7 @@
     import HeardBandCard from '../components/HeardBandCard.svelte';
     import { hasCaptureFooter, visitCompanionSpecies } from '../utils/visit-captures';
     import { fetchHeardGroups, type HeardGroup, type HeardVisitCalls } from '../api/audio';
-    import { buildHeardTimeline, heardWindow, type HeardBand } from '../utils/heard-timeline';
+    import { buildHeardTimeline, heardWindow, sameHeardWindow, type HeardBand } from '../utils/heard-timeline';
     import { explorerHeardStore } from '../stores/explorer_heard.svelte';
     import GardenExplorerRow from '../components/GardenExplorerRow.svelte';
     import GardenExplorerCard from '../components/GardenExplorerCard.svelte';
@@ -243,8 +243,9 @@
     const shownGardenWindow = new ShownExplorerWindow();
 
     /**
-     * `language`: the same view read again for a new language. Its filter options then go out with
-     * the results, not after them, so their names are ready when the new words are shown (#1132).
+     * `language`: the same view read again for a new language. Its filter options and the calls heard
+     * between the visits on screen then go out with the results, not after them, so their names are
+     * ready when the new words are shown (#1132).
      */
     async function loadEvents({ language = false }: { language?: boolean } = {}) {
         // A link naming a species by its name reads the value its option offers, once the options are known.
@@ -270,10 +271,14 @@
         writeAddress();
         try {
             // One pair of instants for the whole read, so its visits, captures, count, Garden and calls agree.
-            const range = explorerReadWindow(datePreset, { start: customStartDate, end: customEndDate }, new Date());
+            const readAt = new Date();
+            const range = explorerReadWindow(datePreset, { start: customStartDate, end: customEndDate }, readAt);
             // The counts are read over this same window, so a count and its results share their bounds.
             const startFacetCounts = gardenOnly ? null : syncFacetCounts(facetChoice, range.request);
             if (language) startFacetCounts?.();
+            // The visits on screen are the ones being read again, so their calls can be asked for now.
+            const heardAsked = language && heardActive ? pageHeardWindow(pageVisits, previousVisit, totalCount, range, readAt) : null;
+            if (heardAsked) void loadHeard(heardAsked);
             let newEvents: Detection[];
             let nextTotal: number;
             let nextVisits: DetectionVisit[] = [];
@@ -395,7 +400,9 @@
             previousVisit = nextPrevious;
             totalCount = nextTotal;
             measured = true;
-            void loadHeard();
+            // Asked again only when the visits read moved the window the calls were asked for.
+            const heardSpan = pageHeardWindow(nextVisits, nextPrevious, nextTotal, range, readAt);
+            if (!heardAsked || !sameHeardWindow(heardAsked, heardSpan)) void loadHeard(heardSpan);
             if (!firstPage) void loadGarden();
             if (pendingEventId) {
                 const target = newEvents.find((event) => event.frigate_event === pendingEventId);
@@ -1475,22 +1482,34 @@
 
     const HEARD_MAX_SPAN_MS = 93 * 24 * 60 * 60 * 1000;
 
-    async function loadHeard(): Promise<void> {
+    /** The span of calls a page of visits owns, read over `bounds` at `now`. */
+    function pageHeardWindow(
+        visits: DetectionVisit[],
+        previous: DetectionVisit | null,
+        total: number,
+        bounds: { start: Date | null; end: Date | null },
+        now: Date
+    ): { start: Date; end: Date } | null {
+        return heardWindow({
+            visits,
+            sort: sortOrder === 'oldest' ? 'oldest' : 'newest',
+            previous,
+            hasNextPage: currentPage * pageSize < total,
+            rangeStart: bounds.start,
+            rangeEnd: bounds.end,
+            now
+        });
+    }
+
+    async function loadHeard(
+        span: { start: Date; end: Date } | null = pageHeardWindow(pageVisits, previousVisit, totalCount, shownWindow.current, new Date())
+    ): Promise<void> {
         const generation = ++heardLoadGeneration;
         if (!heardActive) {
             heardGroups = null;
             heardFailed = false;
             return;
         }
-        const span = heardWindow({
-            visits: pageVisits,
-            sort: sortOrder === 'oldest' ? 'oldest' : 'newest',
-            previous: previousVisit,
-            hasNextPage: currentPage * pageSize < totalCount,
-            rangeStart: shownWindow.current.start,
-            rangeEnd: shownWindow.current.end,
-            now: new Date()
-        });
         if (!span) {
             heardGroups = [];
             heardCallCount = 0;
