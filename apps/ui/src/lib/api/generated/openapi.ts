@@ -1916,7 +1916,7 @@ export interface components {
     nearby_radius_km?: number | null;
     previous_window_complete?: boolean;
     previous_window_mismatch?: "clock_change" | "shared_window" | "cleanup" | null;
-    span: "today" | "day" | "week" | "month";
+    span: "today" | "day" | "week" | "month" | "all";
     species: Array<components['schemas']['LeaderboardSpeciesItemResponse']>;
     window_end: string;
     window_shortened?: boolean;
@@ -5399,7 +5399,7 @@ export interface paths {
       operationId: "get_leaderboard_species_api_leaderboard_species_get";
       path: never;
       query: {
-    span?: "today" | "day" | "week" | "month";
+    span?: "today" | "day" | "week" | "month" | "all";
 };
       requestBody: unknown;
       response: components['schemas']['LeaderboardSpeciesResponse'];

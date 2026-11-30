@@ -1,7 +1,7 @@
 import { API_BASE, apiFetch, apiFetchJson, handleResponse } from './core';
 import type { paths } from './generated/openapi';
 
-export type LeaderboardSpan = 'all' | paths['/api/leaderboard/species']['get']['query']['span'];
+export type LeaderboardSpan = paths['/api/leaderboard/species']['get']['query']['span'];
 
 export type LeaderboardSpeciesResponse = paths['/api/leaderboard/species']['get']['response'];
 

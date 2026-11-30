@@ -30,14 +30,12 @@
         getReelImageUrl,
         fetchLeaderboardSpecies,
         type LeaderboardPortrait,
-        fetchSpecies,
         fetchSpeciesInfo,
         fetchAudioSpeciesLeaderboard,
         type AudioSpeciesLeaderboardItem,
         type DetectionsActivityHeatmapResponse,
         type DetectionsTimelineSpanResponse,
         type LeaderboardSpan,
-        type SpeciesCount,
         type SpeciesInfo
     } from '../api';
     import { withAuthParams } from '../api/core';
@@ -547,8 +545,8 @@
     function evidenceOf(row: LeaderboardTableRow): SpeciesEvidence {
         return rowEvidence.get(`${row.species}|${row.audio_only}`) ?? 'unknown';
     }
-    // "The rest are the camera alone" is only true when no row's evidence is unknown; all time has no
-    // confirmation counts, so there the band says so instead of counting.
+    // "The rest are the camera alone" is only true when no row's evidence is unknown; where a
+    // confirmation count is missing the band says so instead of counting.
     let evidenceKnown = $derived(rowEvidence.size > 0 && [...rowEvidence.values()].every((evidence) => evidence !== 'unknown'));
     let corroboratedCount = $derived([...rowEvidence.values()].filter(isCorroborated).length);
     function evidenceLabel(evidence: SpeciesEvidence): string {
@@ -775,31 +773,14 @@
         }
     });
 
-    function mapAllTimeSpecies(list: SpeciesCount[]): LeaderboardRow[] {
-        return list.map((s) => ({
-            species: s.species,
-            scientific_name: s.scientific_name ?? null,
-            common_name: s.common_name ?? null,
-            taxa_id: null,
-            count: s.count ?? 0,
-            first_seen: s.first_seen ?? null,
-            last_seen: s.last_seen ?? null,
-            avg_confidence: s.avg_confidence ?? null,
-            camera_count: s.camera_count ?? null,
-            confirmed_count: null,
-            prev_count: null,
-            delta: null,
-            percent: null
-        }));
-    }
-
     // Windows rank by visits, the object the dashboard shows, when the route counts them; an older
     // route only has frames, and the page then says detections rather than calling them visits.
     function windowCountsAreVisits(resp: Awaited<ReturnType<typeof fetchLeaderboardSpecies>>): boolean {
         return (resp.species || []).some((s) => typeof s.window_visit_count === 'number' && s.window_visit_count > 0);
     }
 
-    function mapWindowSpecies(resp: Awaited<ReturnType<typeof fetchLeaderboardSpecies>>, visits: boolean): LeaderboardRow[] {
+    // All time has no window before it, so its rows carry no previous count to draw a trend from.
+    function mapWindowSpecies(resp: Awaited<ReturnType<typeof fetchLeaderboardSpecies>>, visits: boolean, compared: boolean): LeaderboardRow[] {
         return (resp.species || []).map((s) => {
             const count = visits ? (s.window_visit_count ?? 0) : (s.window_count ?? 0);
             const prevCount = visits ? (s.window_prev_visit_count ?? 0) : (s.window_prev_count ?? 0);
@@ -809,9 +790,9 @@
             common_name: s.common_name ?? null,
             taxa_id: s.taxa_id ?? null,
             count,
-            prev_count: prevCount,
-            delta: count - prevCount,
-            percent: prevCount > 0 ? ((count - prevCount) / prevCount) * 100 : 0,
+            prev_count: compared ? prevCount : null,
+            delta: compared ? count - prevCount : null,
+            percent: !compared ? null : prevCount > 0 ? ((count - prevCount) / prevCount) * 100 : 0,
             first_seen: s.window_first_seen ?? null,
             last_seen: s.window_last_seen ?? null,
             avg_confidence: s.window_avg_confidence ?? null,
@@ -854,15 +835,11 @@
         // answered for one window, and are then replaced together: today's visits beside thirty days
         // of calls, or old rows under new dates, would read as one count.
         const [rankingResult, audioResult] = await Promise.allSettled([
-            requestedSpan === 'all'
-                ? fetchSpecies(controller.signal).then((list) => ({ kind: 'all' as const, list }))
-                : fetchLeaderboardSpecies(requestedSpan, controller.signal).then((response) => ({ kind: 'window' as const, response })),
+            fetchLeaderboardSpecies(requestedSpan, controller.signal),
             birdnetEnabled ? fetchAudioSpeciesLeaderboard(requestedSpan, controller.signal) : Promise.resolve(null)
         ]);
         if (superseded()) return;
-        const rankingStart = rankingResult.status === 'fulfilled' && rankingResult.value.kind === 'window'
-            ? rankingResult.value.response.window_start
-            : null;
+        const rankingStart = rankingResult.status === 'fulfilled' ? rankingResult.value.window_start : null;
         const audioStart = audioResult.status === 'fulfilled' ? audioResult.value?.window_start : null;
         if (requestedSpan === 'today' && !windowsAgree([rankingStart, audioStart])) {
             if (attempt < MAX_TODAY_RELOADS) return loadLeaderboardAttempt(attempt + 1);
@@ -870,22 +847,16 @@
             return;
         }
 
-        if (rankingResult.status === 'fulfilled' && rankingResult.value.kind === 'all') {
-            species = mapAllTimeSpecies(rankingResult.value.list);
-            countsAreVisits = false;
-            loadedSpan = requestedSpan;
-            leaderboardWindow = null;
-            historyStart = null;
-            previousWindowComplete = false;
-            seenWindowCut = { shortened: false, mismatch: null };
-            nearbyCheck = null;
-        } else if (rankingResult.status === 'fulfilled' && rankingResult.value.kind === 'window') {
-            const response = rankingResult.value.response;
+        if (rankingResult.status === 'fulfilled') {
+            const response = rankingResult.value;
+            // All time is every range's count over the whole history: the same visits, with no
+            // dated window to print and nothing earlier to compare it with.
+            const allTime = requestedSpan === 'all';
             countsAreVisits = windowCountsAreVisits(response);
-            species = mapWindowSpecies(response, countsAreVisits);
+            species = mapWindowSpecies(response, countsAreVisits, !allTime);
             loadedSpan = requestedSpan;
-            leaderboardWindow = { start: response.window_start, end: response.window_end };
-            historyStart = response.history_start ?? null;
+            leaderboardWindow = allTime ? null : { start: response.window_start, end: response.window_end };
+            historyStart = allTime ? null : (response.history_start ?? null);
             previousWindowComplete = response.previous_window_complete ?? false;
             seenWindowCut = {
                 shortened: response.window_shortened ?? false,

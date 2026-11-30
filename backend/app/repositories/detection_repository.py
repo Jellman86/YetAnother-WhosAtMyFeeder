@@ -262,6 +262,15 @@ def merge_species_count_rows(rows: list[dict]) -> list[dict]:
     return merged
 
 
+@dataclass(frozen=True)
+class LeaderboardVisitCounts:
+    """Visits in a leaderboard window and the one before it, as ``(window, previous)`` pairs."""
+
+    by_key: dict[str, tuple[int, int]]
+    # The visits of the one species the fold was asked to select, across every key it groups under.
+    selected: tuple[int, int] = (0, 0)
+
+
 def merge_species_leaderboard_rows(rows: list[dict]) -> list[dict]:
     """Fold leaderboard rows that are the same bird under different identity keys.
 
@@ -4876,33 +4885,55 @@ class DetectionRepository:
                 for row in rows
             ]
 
-    async def _leaderboard_visit_counts(
+    async def leaderboard_visit_counts(
         self,
         *,
-        key_sql: str,
-        join_sql: str,
-        condition_sql: str,
-        condition_params: list,
         window_start: datetime,
         window_end: datetime,
         prev_start: datetime,
         prev_end: datetime,
-    ) -> dict[object, tuple[int, int]]:
-        """Each window counts its visible portion of a visit once."""
+        sealed_ranges: Sequence[tuple[datetime, datetime]] = (),
+        selected_species: str | None = None,
+    ) -> LeaderboardVisitCounts:
+        """Visits per canonical species in a window and the one before it, by the shared visit rule.
+
+        Each window counts its visible portion of a visit once, and is folded once: the species
+        named by ``selected_species`` (the Unknown bird row) is counted from the same fold as the
+        ranked species, because folding a long history is the costly part (#1148). Visits that open
+        inside ``sealed_ranges`` are left out; those days' totals count them.
+        """
         from app.repositories.visit_repository import VisitRepository
 
-        counts: dict[object, list[int]] = {}
+        key_sql, join_sql = self._canonical_key_sql(), self._taxonomy_join_sql()
+        live_sql, live_params = _outside_ranges_sql(sealed_ranges, "d.detection_time")
+        selected_sql, selected_params = "0", []
+        if selected_species is not None:
+            _, selected_sql, selected_params = await self._canonical_species_query_parts(
+                detection_alias="d", species_name=selected_species
+            )
+        by_key: dict[str, list[int]] = {}
+        selected = [0, 0]
         for index, (start, end) in enumerate(((window_start, window_end), (prev_start, prev_end))):
-            cte, params = await VisitRepository(self.db).grouping_cte(start=start, end=end - timedelta(microseconds=1))
-            query = f"""WITH {cte}, openings AS (
-                SELECT DISTINCT d.visit_id, {key_sql} AS key
-                FROM visit_members d {join_sql}
-                WHERE d.visit_position = 1 AND {condition_sql}
-            ) SELECT key, COUNT(*) FROM openings GROUP BY key"""
-            async with self.db.execute(query, [*params, *condition_params]) as cursor:
-                for key, count in await cursor.fetchall():
-                    counts.setdefault(key, [0, 0])[index] = int(count)
-        return {key: (value[0], value[1]) for key, value in counts.items()}
+            if start >= end:
+                continue
+            cte, params = await VisitRepository(self.db).openings_cte(start=start, end=end - timedelta(microseconds=1))
+            # The taxonomy join can match a capture twice, so a visit is counted once per key.
+            query = f"""WITH {cte}, keyed AS (
+                SELECT DISTINCT d.id, {key_sql} AS key FROM visit_openings d {join_sql} WHERE {live_sql}
+            )
+            SELECT 0 AS for_selected, key, COUNT(*) FROM keyed GROUP BY key
+            UNION ALL
+            SELECT 1, NULL, COUNT(*) FROM visit_openings d WHERE {live_sql} AND ({selected_sql})"""
+            async with self.db.execute(query, [*params, *live_params, *live_params, *selected_params]) as cursor:
+                for for_selected, key, count in await cursor.fetchall():
+                    if for_selected:
+                        selected[index] = int(count)
+                    else:
+                        by_key.setdefault(key, [0, 0])[index] = int(count)
+        return LeaderboardVisitCounts(
+            by_key={key: (value[0], value[1]) for key, value in by_key.items()},
+            selected=(selected[0], selected[1]),
+        )
 
     async def get_species_leaderboard_window(
         self,
@@ -4914,6 +4945,7 @@ class DetectionRepository:
         public_audio_evidence: bool = False,
         sealed_ranges: Sequence[tuple[datetime, datetime]] = (),
         sealed_rows: Mapping[str, dict] | None = None,
+        visit_counts: LeaderboardVisitCounts | None = None,
     ) -> list[dict]:
         """Get leaderboard stats for a rolling window and the prior window.
 
@@ -4923,6 +4955,8 @@ class DetectionRepository:
         - Captures and visits inside ``sealed_ranges`` are left out of the counts, because
           ``sealed_rows`` (keyed like the rows, by canonical key) carries those days' totals instead.
           Times, confidence and cameras still describe every stored capture in the window.
+        - ``visit_counts`` is the fold of these same windows and sealed ranges when the caller has
+          it already; without it the windows are folded here.
         """
         canonical_key = self._canonical_key_sql()
         taxonomy_join = self._taxonomy_join_sql()
@@ -4983,16 +5017,15 @@ class DetectionRepository:
         )
         async with self.db.execute(query, params) as cursor:
             rows = await cursor.fetchall()
-        visits = await self._leaderboard_visit_counts(
-            key_sql=canonical_key,
-            join_sql=taxonomy_join,
-            condition_sql=live_sql,
-            condition_params=live_params,
-            window_start=window_start,
-            window_end=window_end,
-            prev_start=prev_start,
-            prev_end=prev_end,
-        )
+        if visit_counts is None:
+            visit_counts = await self.leaderboard_visit_counts(
+                window_start=window_start,
+                window_end=window_end,
+                prev_start=prev_start,
+                prev_end=prev_end,
+                sealed_ranges=sealed_ranges,
+            )
+        visits = visit_counts.by_key
 
         by_key = {
             row[0]: {
@@ -5619,11 +5652,13 @@ class DetectionRepository:
         *,
         public_audio_evidence: bool = False,
         sealed_ranges: Sequence[tuple[datetime, datetime]] = (),
+        visit_counts: LeaderboardVisitCounts | None = None,
     ) -> dict | None:
         """Aggregate leaderboard window stats for a canonical species selection.
 
         Captures and visits inside ``sealed_ranges`` are left out of the counts; the caller adds
-        those days' totals.
+        those days' totals. ``visit_counts`` is the fold of these same windows and sealed ranges
+        with this species selected, when the caller has it already.
         """
         join_sql, species_condition, params = await self._canonical_species_query_parts(
             detection_alias="d",
@@ -5683,17 +5718,16 @@ class DetectionRepository:
             row = await cursor.fetchone()
         if not row:
             return None
-        visits = await self._leaderboard_visit_counts(
-            key_sql="'selected'",
-            join_sql=join_sql,
-            condition_sql=f"({species_condition}) AND {live_sql}",
-            condition_params=[*params, *live_params],
-            window_start=window_start,
-            window_end=window_end,
-            prev_start=prev_start,
-            prev_end=prev_end,
-        )
-        window_visits, prev_visits = visits.get("selected", (0, 0))
+        if visit_counts is None:
+            visit_counts = await self.leaderboard_visit_counts(
+                window_start=window_start,
+                window_end=window_end,
+                prev_start=prev_start,
+                prev_end=prev_end,
+                sealed_ranges=sealed_ranges,
+                selected_species=species_name,
+            )
+        window_visits, prev_visits = visit_counts.selected
         window_count = int(row[0] or 0)
         prev_count = int(row[1] or 0)
         return {

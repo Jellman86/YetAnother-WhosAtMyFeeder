@@ -564,6 +564,44 @@ test('the hour and weekday heatmap says sealed days have no time of day rather t
     );
 });
 
+test('All time counts visits as Today does, from the same route, and claims no trend', async ({ page }) => {
+    // One approach is several captures, so a species has fewer visits than captures in every range.
+    const visited = (visits: number[]) => species.map((row, index) => ({
+        ...row, window_visit_count: visits[index], window_prev_visit_count: 0, window_prev_count: 0, window_confirmed_count: 0,
+    }));
+    const asked: string[] = [];
+    await page.route(url => url.pathname === '/api/leaderboard/species', route => {
+        const span = new URL(route.request().url()).searchParams.get('span') ?? '';
+        asked.push(span);
+        return route.fulfill({ json: {
+            span, species: visited(span === 'all' ? [900, 600, 400] : [9, 6, 4]),
+            window_start: span === 'all' ? '1970-01-01T00:00:00Z' : start, window_end: end,
+            previous_window_complete: false, previous_window_mismatch: null, nearby_check: 'off',
+        } });
+    });
+    const standing = page.locator('[data-leaderboard-standing]');
+    const table = page.locator('[data-leaderboard-table-rankings]');
+    const robin = table.getByRole('row').filter({ hasText: 'Robin' });
+
+    await page.getByRole('button', { name: 'Today', exact: true }).click();
+    await expect(page.locator('[data-leaderboard-rankings-window]')).toContainText('Today');
+    await expect(table.getByRole('columnheader', { name: 'Visits', exact: true })).toBeVisible();
+    await expect(standing.getByText('Visits', { exact: true })).toBeVisible();
+    await expect(robin).toContainText('9');
+
+    await page.getByRole('button', { name: 'All time', exact: true }).click();
+    await expect(page.locator('[data-leaderboard-rankings-window]')).toContainText('All time');
+    // The unit does not change with the range (#1148): the same heading, the whole history's visits.
+    await expect(table.getByRole('columnheader', { name: 'Visits', exact: true })).toBeVisible();
+    await expect(table.getByRole('columnheader', { name: 'Captures', exact: true })).toHaveCount(0);
+    await expect(standing.getByText('Visits', { exact: true })).toBeVisible();
+    await expect(standing.getByText('1,900', { exact: true })).toBeVisible();
+    await expect(robin).toContainText('900');
+    await expect(standing).toContainText('No earlier window for all time');
+    // The fixture refuses any other route, so the older all-species list was not asked.
+    expect(asked).toContain('all');
+});
+
 const todayRanking = (species: unknown[], extra: Record<string, unknown> = {}) => ({
     span: 'today', species, window_start: start, window_end: end,
     previous_window_complete: false, previous_window_mismatch: null, nearby_check: 'off', ...extra,

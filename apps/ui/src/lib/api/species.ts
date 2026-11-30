@@ -1,13 +1,8 @@
 import { toLocalYMD } from '../utils/date-only';
 import { API_BASE, apiFetch, handleResponse } from './core';
 import { createSlotGate } from '../utils/concurrency';
-import type { Detection, SpeciesCount } from './types';
+import type { Detection } from './types';
 import type { components, paths } from './generated/openapi';
-
-export async function fetchSpecies(signal?: AbortSignal): Promise<SpeciesCount[]> {
-    const response = await apiFetch(`${API_BASE}/species`, { signal, timeoutMs: 15_000 });
-    return handleResponse<SpeciesCount[]>(response);
-}
 
 interface CameraStats {
     camera_name: string;

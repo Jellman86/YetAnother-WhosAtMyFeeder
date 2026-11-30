@@ -13593,7 +13593,8 @@
               "today",
               "day",
               "week",
-              "month"
+              "month",
+              "all"
             ],
             "title": "Span",
             "type": "string"
@@ -37124,22 +37125,23 @@
     },
     "/api/leaderboard/species": {
       "get": {
-        "description": "Leaderboard species stats for a window aligned to the current time.\n\nSpan definitions:\n- today: local midnight to now, compared with yesterday up to the same time of day\n- day: last 24 hours\n- week: last 7 days\n- month: last 30 days",
+        "description": "Leaderboard species stats for a window aligned to the current time.\n\nSpan definitions:\n- today: local midnight to now, compared with yesterday up to the same time of day\n- day: last 24 hours\n- week: last 7 days\n- month: last 30 days\n- all: the whole history, counted by the same visit rule, with nothing earlier to compare",
         "operationId": "get_leaderboard_species_api_leaderboard_species_get",
         "parameters": [
           {
-            "description": "`today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. `day`: the last 24 hours. `week`: the last 7 days. `month`: the last 30 days.",
+            "description": "`today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. `day`: the last 24 hours. `week`: the last 7 days. `month`: the last 30 days. `all`: the whole history, with no window before it to compare.",
             "in": "query",
             "name": "span",
             "required": false,
             "schema": {
               "default": "week",
-              "description": "`today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. `day`: the last 24 hours. `week`: the last 7 days. `month`: the last 30 days.",
+              "description": "`today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. `day`: the last 24 hours. `week`: the last 7 days. `month`: the last 30 days. `all`: the whole history, with no window before it to compare.",
               "enum": [
                 "today",
                 "day",
                 "week",
-                "month"
+                "month",
+                "all"
               ],
               "title": "Span",
               "type": "string"
