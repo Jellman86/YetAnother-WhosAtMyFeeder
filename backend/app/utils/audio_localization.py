@@ -154,6 +154,32 @@ async def _name_from_scientific_names(detections: list[dict], lang: str) -> None
             d["species"] = chosen
 
 
+async def scientific_names_shown_as(text: str | None, lang: str, heard: Iterable[str]) -> frozenset[str]:
+    """The casefolded scientific names, out of `heard`, whose local name in `lang` contains `text`.
+
+    A heard-only species is shown under the local stores' name, not the string
+    BirdNET-Go stored, so a search for the name on screen needs this to find it.
+    Local files only, read once per call, off the event loop; nothing on failure.
+    """
+    needle = (text or "").strip().casefold()
+    names = {name.strip() for name in heard if name and name.strip()}
+    if not needle or not names:
+        return frozenset()
+    try:
+        local_names = await asyncio.to_thread(_local_names_for, names, normalize_language(lang))
+    except Exception as exc:
+        log.warning("Audio name search fallback failed", lang=lang, error=str(exc))
+        return frozenset()
+    matched: set[str] = set()
+    for key, (catalogue, ebird_name) in local_names.items():
+        shown = [ebird_name]
+        if catalogue is not None:
+            shown.extend((catalogue.in_language, catalogue.stand_in))
+        if any(name and needle in name.casefold() for name in shown):
+            matched.add(key)
+    return frozenset(matched)
+
+
 async def localize_audio_detections(
     detections: list[dict],
     lang: str,

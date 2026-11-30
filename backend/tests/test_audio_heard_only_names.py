@@ -284,3 +284,80 @@ async def test_the_ebird_store_is_read_under_the_regional_locale_the_owner_confi
     await localize_audio_detections(rows, "pt")
 
     assert rows[0]["species"] == "chapim-de-crista"
+
+
+async def _store_heard_raven_and_tit() -> None:
+    stamp = (datetime.now(timezone.utc) - timedelta(hours=1)).replace(microsecond=0, tzinfo=None)
+    async with get_db() as db:
+        await db.executemany(
+            """INSERT INTO audio_detections (timestamp, species, confidence, sensor_id, raw_data, scientific_name)
+               VALUES (?, ?, 0.9, 'Garden Mic', ?, ?)""",
+            [
+                (stamp.isoformat(sep=" "), "Ворон", json.dumps({"detectionId": 1}), "Corvus corax"),
+                (stamp.isoformat(sep=" "), "Хохлатая синица", json.dumps({"detectionId": 2}), "Lophophanes cristatus"),
+            ],
+        )
+        await db.commit()
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("empty_taxonomy")
+@pytest.mark.parametrize(
+    ("accept_language", "params", "expected"),
+    [
+        # The name now shown on the row finds it, in the reader's language.
+        ("en", {"search": "northern rav"}, ["Northern Raven"]),
+        ("zh", {"search": "渡鸦"}, ["渡鸦"]),
+        ("en", {"species": "Northern Raven"}, ["Northern Raven"]),
+        # The string BirdNET-Go stored still finds it.
+        ("en", {"search": "синица"}, ["Crested Tit"]),
+        ("en", {"species": "синица"}, ["Crested Tit"]),
+        # The scientific name still finds it, and a name for another species does not.
+        ("en", {"search": "corvus"}, ["Northern Raven"]),
+        ("en", {"search": "crested"}, ["Crested Tit"]),
+        ("en", {"search": "渡鸦"}, []),
+    ],
+)
+async def test_audio_history_search_finds_a_heard_only_species_by_the_name_it_shows(
+    local_names, monkeypatch, accept_language, params, expected
+):
+    monkeypatch.setattr(settings.auth, "enabled", False)
+    monkeypatch.setattr(settings.public_access, "enabled", False)
+    await _store_heard_raven_and_tit()
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        headers = {"Accept-Language": accept_language}
+        history = await client.get("/api/audio/history", params={"days": 2, **params}, headers=headers)
+        summary = await client.get("/api/audio/summary", params={"days": 2, **params}, headers=headers)
+        heatmap = await client.get("/api/audio/activity-heatmap", params={"days": 2, **params}, headers=headers)
+
+    assert history.status_code == 200, history.text
+    assert [item["species"] for item in history.json()["items"]] == expected
+    assert summary.status_code == 200, summary.text
+    assert summary.json()["total"] == len(expected)
+    assert [item["species"] for item in summary.json()["top_species"]] == expected
+    assert heatmap.status_code == 200, heatmap.text
+    assert heatmap.json()["total_count"] == len(expected)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("empty_taxonomy")
+async def test_a_history_page_without_a_search_reads_the_catalogue_once(local_names, monkeypatch):
+    monkeypatch.setattr(settings.auth, "enabled", False)
+    monkeypatch.setattr(settings.public_access, "enabled", False)
+    await _store_heard_raven_and_tit()
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        plain = await client.get("/api/audio/history", params={"days": 2}, headers={"Accept-Language": "en"})
+        assert plain.status_code == 200, plain.text
+        assert len(local_names.calls) == 1
+
+        searched = await client.get(
+            "/api/audio/history", params={"days": 2, "search": "raven"}, headers={"Accept-Language": "en"}
+        )
+        assert searched.status_code == 200, searched.text
+        # One read to match the search and one to name the page.
+        assert len(local_names.calls) == 3
+

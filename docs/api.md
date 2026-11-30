@@ -1961,6 +1961,10 @@ snapshot, not a destructive queue-control API.
     a source whose id or any name it has carried contains the text, so filtering by a source's old
     or new name finds its whole history. As before, the text also matches a call whose own stored
     sensor or payload contains it, so a filter can return calls of more than one listed source
+  - The `species` filter and `search` of the same three endpoints match the name BirdNET-Go stored
+    and the scientific name, and also the name a call is shown under in the request's language when
+    that name comes from the species catalogue or the eBird name store (a species only ever heard),
+    so a search for the name on screen finds it
   - `GET /api/audio/history`, `GET /api/audio/summary` and `GET /api/audio/activity-heatmap` read an
     explicit `start_date`/`end_date` pair in place of `days`. Both requested ends are inclusive: a
     call at exactly `start_date` or exactly `end_date` is counted. A guest's window is then cut to the

@@ -33,7 +33,7 @@ from app.utils.audio_source_identity import AudioSourceDirectory
 from app.repositories.detection_repository import DetectionRepository, match_audio_history_visual_events
 from app.utils.language import get_user_language
 from app.utils.timezone import calendar_timezone
-from app.utils.audio_localization import localize_audio_detections
+from app.utils.audio_localization import localize_audio_detections, scientific_names_shown_as
 from app.utils.canonical_species import should_hide_species_label
 from app.utils.api_datetime import parse_storage_datetime, serialize_api_datetime
 from app.utils.public_access import privacy_checked_db, public_event_visible, public_events_window
@@ -316,6 +316,23 @@ async def _viewer_source_directory(
     )
 
 
+async def _names_shown_as(
+    repo: AudioHistoryRepository, lang: str, species: str | None, search: str | None
+) -> tuple[frozenset[str], frozenset[str]]:
+    """The scientific names whose shown name matches the species filter and the search, in that order.
+
+    The stored text is matched in SQL; this adds the name a call is shown under, which for a
+    species only ever heard comes from the local name stores rather than BirdNET-Go (#1160).
+    """
+    if not (species and species.strip()) and not (search and search.strip()):
+        return frozenset(), frozenset()
+    heard = await repo.heard_scientific_names()
+    return (
+        await scientific_names_shown_as(species, lang, heard),
+        await scientific_names_shown_as(search, lang, heard),
+    )
+
+
 @router.get("/recent", response_model=list[AudioDetectionResponse])
 @guest_rate_limit()
 async def get_recent_audio(
@@ -388,6 +405,7 @@ async def get_audio_history(
                 if filter_names_a_source(source, search, not hide_sensor)
                 else None
             )
+            species_named, search_named = await _names_shown_as(audio_repo, lang, species, search)
             result = await audio_repo.get_audio_history(
                 start_date=window.start_date,
                 end_date=window.end_date,
@@ -401,6 +419,8 @@ async def get_audio_history(
                 limit=limit,
                 offset=offset,
                 directory=directory,
+                species_named=species_named,
+                search_named=search_named,
             )
         if result["items"]:
             correlation_window = max(0, int(settings.frigate.audio_correlation_window_seconds))
@@ -468,6 +488,7 @@ async def get_audio_summary(
     async with privacy_checked_db(get_db) as db:
         repo = AudioHistoryRepository(db)
         async with repo.one_reading():
+            species_named, search_named = await _names_shown_as(repo, lang, species, search)
             result = await repo.get_audio_history_summary(
                 directory=await _viewer_source_directory(
                     repo, public_start=window.public_start, public_end=window.public_end, only_hidden=only_hidden
@@ -482,6 +503,8 @@ async def get_audio_summary(
                 search=search,
                 search_include_source=not hide_sensor,
                 calendar_zone=calendar_timezone(request),
+                species_named=species_named,
+                search_named=search_named,
             )
     # The scientific name stays: `species` is translated, so it is the only name the activity grid
     # can be asked for exactly.
@@ -534,12 +557,14 @@ async def get_audio_activity_heatmap(
     if only_hidden and not auth.is_owner:
         raise HTTPException(status_code=403, detail="Owner privileges required to view hidden audio detections")
     window = _history_window(days, start_date, end_date, auth)
+    lang = get_user_language(request) or "en"
     hide_sensor = not auth.is_owner and settings.public_access.enabled and not settings.public_access.show_camera_names
     if hide_sensor:
         source = None
     async with privacy_checked_db(get_db) as db:
         repo = AudioHistoryRepository(db)
         async with repo.one_reading():
+            species_named, search_named = await _names_shown_as(repo, lang, species, search)
             utc_quarter_hour_counts = await repo.get_audio_activity_utc_quarter_hour_counts(
                 directory=(
                     await _viewer_source_directory(
@@ -558,6 +583,8 @@ async def get_audio_activity_heatmap(
                 only_hidden=only_hidden,
                 search=search,
                 search_include_source=not hide_sensor,
+                species_named=species_named,
+                search_named=search_named,
             )
     grid = weekday_hour_grid(utc_quarter_hour_counts, calendar_timezone(request))
     return AudioActivityHeatmapResponse(
