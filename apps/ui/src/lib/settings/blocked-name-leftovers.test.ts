@@ -29,6 +29,27 @@ describe('captures that still carry a blocked name', () => {
         expect(blockedNameLeftoverLines([ibis], [], report)).toEqual([]);
     });
 
+    it('counts an older saved label under the species chip the page shows it as', () => {
+        // Settings shows a saved label that names one species as that species, without saving it
+        // back, so the report still has it among the labels.
+        const report = { species: [], labels: [{ label: "tristram's starling", capture_count: 2, explorer_species: 'taxa:123' }] };
+
+        expect(blockedNameLeftoverLines([starling], [], report)).toEqual([
+            { name: "Tristram's Starling (Onychognathus tristramii)", captureCount: 2, explorerSpecies: 'taxa:123' }
+        ]);
+    });
+
+    it('prefers the saved species over an older label naming the same species', () => {
+        const report = {
+            species: [{ ...starling, capture_count: 3, explorer_species: 'taxa:123' }],
+            labels: [{ label: 'Onychognathus tristramii', capture_count: 2, explorer_species: 'taxa:123' }]
+        };
+
+        expect(blockedNameLeftoverLines([starling], [], report)).toEqual([
+            { name: "Tristram's Starling (Onychognathus tristramii)", captureCount: 3, explorerSpecies: 'taxa:123' }
+        ]);
+    });
+
     it('links to the Explorer showing that species as captures, so the cards number what the line counts', () => {
         const path = blockedNameReviewPath('taxa:123');
 

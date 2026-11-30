@@ -26,15 +26,9 @@ export function blockedSpeciesKey(entry: BlockedSpeciesEntry): string {
     return 'empty';
 }
 
-function matchesLegacyLabel(result: SearchResult, label: string): boolean {
-    const candidateValues = [
-        result.id,
-        result.display_name,
-        result.scientific_name,
-        result.common_name,
-    ];
+function namesLabel(names: (string | null | undefined)[], label: string): boolean {
     const normalizedCandidates = new Set(
-        candidateValues
+        names
             .flatMap((value) => [normalizeText(value), collapseTrailingParenthetical(value)])
             .filter((value): value is string => Boolean(value))
             .map((value) => normalizeCase(value))
@@ -51,6 +45,15 @@ function matchesLegacyLabel(result: SearchResult, label: string): boolean {
         }
     }
     return false;
+}
+
+function matchesLegacyLabel(result: SearchResult, label: string): boolean {
+    return namesLabel([result.id, result.display_name, result.scientific_name, result.common_name], label);
+}
+
+/** Whether an older free-text label names this species, as the label migration matches it. */
+export function blockedSpeciesEntryNamesLabel(entry: BlockedSpeciesEntry, label: string): boolean {
+    return namesLabel([entry.scientific_name, entry.common_name], label);
 }
 
 export function buildBlockedSpeciesEntry(result: SearchResult): BlockedSpeciesEntry | null {
