@@ -261,3 +261,12 @@ def test_concurrent_readers_and_writers_do_not_trip_over_the_connection(store):
 
     assert errors == []
     assert store.lookup("Genus species7", "fr") == "Nom 7"
+
+
+def test_a_page_of_scientific_names_is_read_in_one_batch(store):
+    store.upsert_many("de", [("Cyanistes caeruleus", "Blaumeise"), ("Corvus corax", "Kolkrabe")])
+
+    found = store.lookup_many(["Corvus corax", " cyanistes CAERULEUS", "Avis ignota", ""], "de")
+
+    assert found == {"corvus corax": "Kolkrabe", "cyanistes caeruleus": "Blaumeise"}
+    assert store.lookup_many(["Corvus corax"], "fr") == {}

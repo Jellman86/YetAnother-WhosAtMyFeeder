@@ -3,12 +3,24 @@
 BirdNET-Go publishes `comName` in whichever locale it is configured for.
 These helpers canonicalize those strings to the user's display language
 via `taxonomy_cache` — the same transform applied to visual detections.
+
+A species only ever heard has no cache row (#1160), so a row the cache cannot
+name falls back to its scientific name, read against the local species
+catalogue and eBird name store. Both are local files, read once per page.
 """
+
+import asyncio
+from typing import Iterable, Optional
 
 import structlog
 import aiosqlite
 from app.database import get_db
+from app.services.audio_identity import resolve_audio_identity
+from app.services.localized_names import localized_names
+from app.services.species_catalog_resolver import species_catalog_resolver
+from app.services.species_names import SpeciesLanguageNames, normalize_language, species_name_lookup
 from app.services.taxonomy.taxonomy_service import taxonomy_service
+from app.utils.heard_only_names import name_from_scientific_name
 
 log = structlog.get_logger()
 
@@ -99,6 +111,45 @@ async def _taxa_ids_for(
         return await resolve_all(conn)
 
 
+def _local_names_for(
+    scientific_names: Iterable[str], language: str
+) -> dict[str, tuple[Optional[SpeciesLanguageNames], Optional[str]]]:
+    """Catalogue and eBird names for a set of scientific names, keyed casefolded.
+
+    Synchronous file reads, one batch per store: run it off the event loop.
+    """
+    names = {name.strip() for name in scientific_names if name and name.strip()}
+    identities = {name.casefold(): resolve_audio_identity(name, resolver=species_catalog_resolver) for name in names}
+    catalogue = species_name_lookup.language_names(
+        {species_id for species_id in identities.values() if species_id is not None}, language=language
+    )
+    # The eBird store holds the owner's configured locale only, and never English.
+    ebird = localized_names.lookup_many(names, language) if language != "en" else {}
+    return {
+        key: (catalogue.get(species_id) if species_id is not None else None, ebird.get(key))
+        for key, species_id in identities.items()
+    }
+
+
+async def _name_from_scientific_names(detections: list[dict], lang: str) -> None:
+    """In-place: name each row the cache could not by its scientific name, where a local store can."""
+    scientific_names = {(d.get("scientific_name") or "").strip() for d in detections} - {""}
+    if not scientific_names:
+        return
+    language = normalize_language(lang)
+    try:
+        local_names = await asyncio.to_thread(_local_names_for, scientific_names, language)
+    except Exception as exc:
+        log.warning("Audio scientific-name fallback failed", lang=language, error=str(exc))
+        return
+    for d in detections:
+        scientific = (d.get("scientific_name") or "").strip()
+        catalogue, ebird_name = local_names.get(scientific.casefold(), (None, None))
+        chosen = name_from_scientific_name((d.get("species") or "").strip(), catalogue=catalogue, ebird_name=ebird_name)
+        if chosen:
+            d["species"] = chosen
+
+
 async def localize_audio_detections(
     detections: list[dict],
     lang: str,
@@ -107,20 +158,23 @@ async def localize_audio_detections(
     """In-place: replace locale-dependent `species` in a list of audio detection dicts.
 
     Each dict should have a `scientific_name` key (may be None/empty) and a
-    `species` key. Dicts that yield no resolvable taxa_id by either path
-    are left unchanged — graceful degradation.
+    `species` key. A dict the taxonomy cache cannot name is named from its
+    scientific name by the local stores; one neither can name is left
+    unchanged — graceful degradation.
 
     Call it after giving any pooled connection back. Naming a species can ask
     a provider over the network, and the lookups open their own short-lived
     connection for the cache; they are never handed the caller's (#392).
     """
     taxa_id_cache = await _taxa_ids_for(detections, db)
+    unnamed: list[dict] = []
     for d in detections:
         scientific = (d.get("scientific_name") or "").strip()
         species = (d.get("species") or "").strip()
         taxa_id = taxa_id_cache.get((scientific, species))
 
         if not taxa_id:
+            unnamed.append(d)
             continue
 
         # A caller that still holds a connection lends it for the cache read, so the
@@ -139,6 +193,10 @@ async def localize_audio_detections(
 
         if resolved:
             d["species"] = resolved
+        else:
+            unnamed.append(d)
+
+    await _name_from_scientific_names(unnamed, lang)
 
 
 async def localize_audio_species_name(
@@ -173,7 +231,7 @@ async def localize_audio_species_name(
     # Unconfirmed: look up scientific_name from audio_detections, then go
     # through the same shared resolver so we benefit from common_name and
     # translation fallbacks.
-    async def read_scientific_and_resolve(conn: aiosqlite.Connection) -> int | None:
+    async def read_scientific_and_resolve(conn: aiosqlite.Connection) -> tuple[str | None, int | None]:
         try:
             async with conn.execute(
                 "SELECT scientific_name FROM audio_detections WHERE species = ? AND scientific_name IS NOT NULL LIMIT 1",
@@ -184,21 +242,27 @@ async def localize_audio_species_name(
             log.warning("Audio scientific_name lookup failed", species=comname, error=str(exc))
             row = None
         scientific = row[0].strip() if row and row[0] else None
-        return await _resolve_taxa_id(conn, scientific, comname)
+        return scientific, await _resolve_taxa_id(conn, scientific, comname)
 
     if db is not None:
-        taxa_id = await read_scientific_and_resolve(db)
+        scientific, taxa_id = await read_scientific_and_resolve(db)
     else:
         async with get_db() as conn:
-            taxa_id = await read_scientific_and_resolve(conn)
-    if not taxa_id:
-        return None
+            scientific, taxa_id = await read_scientific_and_resolve(conn)
 
-    try:
-        if lang != "en":
-            return await taxonomy_service.get_localized_common_name(taxa_id, lang, db=db)
-        else:
-            return await taxonomy_service.get_canonical_english_name(taxa_id, db=db)
-    except Exception as exc:
-        log.warning("Audio unconfirmed name localization failed", species=comname, error=str(exc))
-        return None
+    resolved = None
+    if taxa_id:
+        try:
+            if lang != "en":
+                resolved = await taxonomy_service.get_localized_common_name(taxa_id, lang, db=db)
+            else:
+                resolved = await taxonomy_service.get_canonical_english_name(taxa_id, db=db)
+        except Exception as exc:
+            log.warning("Audio unconfirmed name localization failed", species=comname, error=str(exc))
+    if resolved:
+        return resolved
+
+    stored = comname.strip()
+    rows = [{"species": stored, "scientific_name": scientific}]
+    await _name_from_scientific_names(rows, lang)
+    return rows[0]["species"] if rows[0]["species"] != stored else None
