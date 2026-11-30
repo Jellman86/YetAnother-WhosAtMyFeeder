@@ -3,7 +3,7 @@ import { appApiPath, normalizeBackendPath } from '../app/url-base';
 export const API_BASE = appApiPath('/api');
 
 import { discardBody, readApiErrorMessage } from './error-message';
-import { requestLanguage } from '../i18n/api-language.svelte';
+import { answerWait, requestLanguage } from '../i18n/api-language.svelte';
 import { logger } from '../utils/logger';
 
 // API Key Management
@@ -129,7 +129,13 @@ export interface ApiFetchOptions extends RequestInit {
 // Requests on their way, so a page can wait for the data it is filling in (a Settings part address
 // lands once its section has its answers). The live stream is an EventSource, not counted here.
 let requestsInFlight = 0;
+let requestsStarted = 0;
 const idleWaiters = new Set<() => void>();
+
+/** How many requests are on their way, and how many have ever gone out. */
+export function requestActivity(): { onTheirWay: number; started: number } {
+    return { onTheirWay: requestsInFlight, started: requestsStarted };
+}
 
 /**
  * Calls `onIdle` once no request is in flight: at once when none is, or when the last one in flight
@@ -166,9 +172,14 @@ function requestFinished(): void {
 /**
  * One request with the caller's abort and the timeout attached, held until `read` has finished
  * with the response. Releasing at the headers, as `apiFetch` does, leaves a body that stalls
- * afterwards with no timeout and nothing to cancel it.
+ * afterwards with no timeout and nothing to cancel it. An answer asked in a language whose words
+ * are not on screen yet is passed on once they are, so its names and the words land together.
  */
-async function guardedRequest<T>(url: string, options: ApiFetchOptions, read: (response: Response) => Promise<T>): Promise<T> {
+async function guardedRequest<T>(
+    url: string,
+    options: ApiFetchOptions,
+    read: (response: Response, waitsForLanguage: boolean) => Promise<T>
+): Promise<T> {
     const { timeoutMs, signal: callerSignal, ...requestOptions } = options;
     const controller = typeof timeoutMs === 'number' || callerSignal ? new AbortController() : null;
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -184,7 +195,11 @@ async function guardedRequest<T>(url: string, options: ApiFetchOptions, read: (r
         }, timeoutMs);
     }
 
+    // Taken in the same step as the headers, so it belongs to the language the request asks in.
+    const shown = answerWait();
     requestsInFlight += 1;
+    requestsStarted += 1;
+    let answer: T;
     try {
         const response = await fetch(normalizeBackendPath(url), {
             ...requestOptions,
@@ -195,7 +210,7 @@ async function guardedRequest<T>(url: string, options: ApiFetchOptions, read: (r
             authErrorCallback();
         }
         try {
-            return await read(response);
+            answer = await read(response, shown !== null);
         } catch (error) {
             // A body left unread on the way out would hold the connection open with nothing timing it.
             discardBody(response);
@@ -206,6 +221,15 @@ async function guardedRequest<T>(url: string, options: ApiFetchOptions, read: (r
         callerSignal?.removeEventListener('abort', abortFromCaller);
         requestFinished();
     }
+    if (shown) {
+        await shown;
+        // Cancelled while it waited: the caller has moved on, as it would have from a read on its way.
+        if (callerSignal?.aborted) {
+            if (answer instanceof Response) discardBody(answer);
+            throw callerSignal.reason instanceof Error ? callerSignal.reason : new DOMException('The read was cancelled.', 'AbortError');
+        }
+    }
+    return answer;
 }
 
 /**
@@ -213,8 +237,23 @@ async function guardedRequest<T>(url: string, options: ApiFetchOptions, read: (r
  * to the headers only, so a caller that streams a long body (a download, a clip) is never cut off
  * by it; a caller that wants the whole body covered uses `apiFetchJson`.
  */
+/** JSON bodies read while their response waited for its language to reach the screen. */
+const readEarly = new WeakMap<Response, { body: unknown }>();
+
 export function apiFetch(url: string, options: ApiFetchOptions = {}): Promise<Response> {
-    return guardedRequest(url, options, async (response) => response);
+    return guardedRequest(url, options, async (response, waitsForLanguage) => {
+        // Read while it waits for its language, so `handleResponse` gives the answer in the same step
+        // as the words change: reading the body afterwards would land it a frame later. Only JSON:
+        // a download keeps streaming to its caller.
+        if (waitsForLanguage && response.ok && response.headers.get('content-type')?.includes('json')) {
+            try {
+                readEarly.set(response, { body: await response.clone().json() });
+            } catch {
+                // Not JSON, or cut off: the caller reads it as it would have and meets the same error.
+            }
+        }
+        return response;
+    });
 }
 
 /** The deadline a guarded read gets when the one it was given is not a positive, finite wait. */
@@ -372,5 +411,7 @@ export async function handleResponse<T>(response: Response): Promise<T> {
         const error = await readApiErrorMessage(response, `HTTP ${response.status}`);
         throw new ApiRequestError(error, response.status);
     }
+    const early = readEarly.get(response);
+    if (early) return early.body as T;
     return response.json();
 }

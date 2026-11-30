@@ -61,6 +61,7 @@
   "skip_to_content": "Aller au contenu",
   "working": "En cours…",
   "language_load_error": "Cette langue n’a pas pu être chargée. Vérifiez votre connexion et réessayez.",
+  "language_changing": "Passage à {language}…",
   "undo": "Annuler",
   "unknown": "inconnu",
   "diagnostic_step_status": "Étape {step} sur {total} : {label}",

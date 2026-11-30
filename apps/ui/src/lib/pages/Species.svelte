@@ -281,9 +281,12 @@
         return `${language}:${speciesName}`;
     }
 
+    // Read in the language on screen, so a change of language keeps the pictures until the words change.
+    const shownInfoLocale = $derived(apiLanguage.shown ?? 'en');
+
     function getCachedSpeciesInfo(speciesName?: string | null): SpeciesInfo | null {
         if (!speciesName) return null;
-        return speciesInfoCache[getSpeciesInfoCacheKey(speciesName, speciesInfoLocale)] || null;
+        return speciesInfoCache[getSpeciesInfoCacheKey(speciesName, shownInfoLocale)] || null;
     }
 
     const enrichmentModeSetting = $derived(settingsStore.settings?.enrichment_mode ?? authStore.enrichmentMode ?? 'per_enrichment');

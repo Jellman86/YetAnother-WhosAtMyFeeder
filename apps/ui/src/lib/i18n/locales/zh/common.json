@@ -61,6 +61,7 @@
   "skip_to_content": "跳到主要内容",
   "working": "处理中…",
   "language_load_error": "无法加载该语言。请检查网络连接后重试。",
+  "language_changing": "正在切换到{language}…",
   "undo": "撤销",
   "unknown": "未知",
   "diagnostic_step_status": "第 {step} 步，共 {total} 步：{label}",

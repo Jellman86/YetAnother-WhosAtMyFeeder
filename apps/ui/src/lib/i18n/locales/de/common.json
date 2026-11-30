@@ -61,6 +61,7 @@
   "skip_to_content": "Zum Inhalt springen",
   "working": "Arbeite…",
   "language_load_error": "Diese Sprache konnte nicht geladen werden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
+  "language_changing": "Sprache wird auf {language} umgestellt…",
   "undo": "Rückgängig",
   "unknown": "unbekannt",
   "diagnostic_step_status": "Schritt {step} von {total}: {label}",
