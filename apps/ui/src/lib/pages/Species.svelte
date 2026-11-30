@@ -82,6 +82,7 @@
     import type { TemperatureUnit } from '../utils/temperature';
     import { evidenceFor, trendMeasured, type SpeciesEvidence } from '../leaderboard/evidence';
     import { standingSpecies } from '../leaderboard/standing';
+    import { pictureInLanguage, prunePictureCache } from '../utils/species-picture-cache';
     import { heardFor, heardLookup, needsSpeciesCheck, parseSpeciesPageLink } from '../leaderboard/species-checks';
     import { shortenedWindowStart, trendGap, windowsAgree, type WindowMismatch, type WindowReading } from '../leaderboard/period';
     import { HEATMAP_SPECIES_CHOICES, busiestHourOfDay, keptHeatmapChoice, weekdayHourTable } from '../leaderboard/heatmap';
@@ -281,7 +282,7 @@
 
     function getCachedSpeciesInfo(speciesName?: string | null): SpeciesInfo | null {
         if (!speciesName) return null;
-        return speciesInfoCache[getSpeciesInfoCacheKey(speciesName, shownInfoLocale)] || null;
+        return pictureInLanguage(speciesInfoCache, speciesName, shownInfoLocale);
     }
 
     const enrichmentModeSetting = $derived(settingsStore.settings?.enrichment_mode ?? authStore.enrichmentMode ?? 'per_enrichment');
@@ -996,15 +997,6 @@
         }
     }
 
-    function pruneSpeciesInfoCache(cache: Record<string, SpeciesInfo>): Record<string, SpeciesInfo> {
-        const next = { ...cache };
-        const keys = Object.keys(next);
-        for (let index = 0; index < keys.length - MAX_SPECIES_INFO_CACHE_ENTRIES; index += 1) {
-            delete next[keys[index]];
-        }
-        return next;
-    }
-
     async function loadSpeciesInfo(speciesName: string) {
         const cacheKey = getSpeciesInfoCacheKey(speciesName, speciesInfoLocale);
         if (
@@ -1019,7 +1011,8 @@
         // Three at a time, at the API client, which frees a slot while an answer waits for its language.
         try {
             const info = await fetchSpeciesInfo(speciesName, speciesInfoAbortController.signal);
-            speciesInfoCache = pruneSpeciesInfoCache({ ...speciesInfoCache, [cacheKey]: info });
+            // A picture held in the language just left stands in until its new one arrives, so both are kept.
+            speciesInfoCache = prunePictureCache({ ...speciesInfoCache, [cacheKey]: info }, [shownInfoLocale, speciesInfoLocale], MAX_SPECIES_INFO_CACHE_ENTRIES);
         } catch (error) {
             if (!(error instanceof Error && error.name === 'AbortError')) {
                 logger.debug('Species portrait enrichment unavailable', { species: speciesName });

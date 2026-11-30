@@ -14,6 +14,6 @@ describe('Species request lifecycle', () => {
     it('reads enrichment through the bounded client and bounds the in-memory species cache', () => {
         expect(speciesSource).toContain('await fetchSpeciesInfo(speciesName, speciesInfoAbortController.signal);');
         expect(speciesSource).toContain('const MAX_SPECIES_INFO_CACHE_ENTRIES = 100;');
-        expect(speciesSource).toContain('pruneSpeciesInfoCache');
+        expect(speciesSource).toContain('prunePictureCache(');
     });
 });

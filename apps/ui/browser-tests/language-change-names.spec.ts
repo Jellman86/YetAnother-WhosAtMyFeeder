@@ -558,3 +558,62 @@ test('the Leaderboard keeps its reference pictures through the change of languag
     expect(painted.filter((frame) => frame.language === 'ru').length).toBeGreaterThan(10);
     expect(painted.filter((frame) => frame.pictures < before)).toEqual([]);
 });
+
+test('the Leaderboard keeps every reference picture through the change of language, however many it holds', async ({ page }) => {
+    // More rows than the change can read new pictures for before its words are shown, and more than
+    // half the picture cache: each row keeps its picture until the new language's arrives.
+    const many = 60;
+    await replayFeeder(page, 'light', {}, (json, url, request) => {
+        const answer = inLanguage(json, language(request));
+        if (url.pathname !== '/api/leaderboard/species' || !answer || typeof answer !== 'object') return answer;
+        const template = ((answer as { species?: Record<string, unknown>[] }).species ?? [])[0] ?? {};
+        const russian = language(request) === 'ru';
+        return {
+            ...answer,
+            species: Array.from({ length: many }, (_, index) => ({
+                ...template,
+                species: `Bird ${index}`,
+                common_name: russian ? `Птица ${index}` : `Bird ${index}`,
+                scientific_name: `Avis numerus${index}`,
+                taxa_id: 900000 + index,
+                window_count: many - index,
+                window_visit_count: many - index,
+                reported_nearby: false,
+                window_confirmed_count: 0,
+                window_audio_confirmed_count: 0
+            }))
+        };
+    });
+    await page.route((url) => /^\/api\/species\/[^/]+\/info$/.test(url.pathname), (route) => {
+        const name = decodeURIComponent(new URL(route.request().url()).pathname.split('/')[3]);
+        const picture = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><title>${name}</title></svg>`)}`;
+        return route.fulfill({ json: { title: name, thumbnail_url: picture, source: 'wikipedia' } });
+    });
+    await slowRussianReads(page);
+    await page.route((url) => url.pathname.startsWith('/api/about/showcase/'), (route) => route.fulfill({ status: 404 }));
+    await page.setViewportSize({ width: 1440, height: 950 });
+    await page.goto('/species');
+    const rankings = page.locator('[data-leaderboard-rankings]');
+    await expect(rankings.getByText('Bird 0', { exact: true }).first()).toBeVisible({ timeout: 15000 });
+    const photos = '[data-leaderboard-species-portrait="photo"]';
+    await expect.poll(() => page.locator(photos).count(), { timeout: 15000 }).toBeGreaterThan(0);
+    await page.waitForTimeout(2000);
+    const before = await page.locator(photos).count();
+    await page.evaluate((photos) => {
+        const frames: { language: string; pictures: number }[] = [];
+        (window as { pictureFrames?: typeof frames }).pictureFrames = frames;
+        const sample = () => {
+            frames.push({ language: document.documentElement.lang, pictures: document.querySelectorAll(photos).length });
+            requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+    }, photos);
+
+    await chooseRussian(page);
+    await expect(rankings.getByText('Птица 0', { exact: true }).first()).toBeVisible();
+    await page.waitForTimeout(1000);
+
+    const painted = await page.evaluate(() => (window as { pictureFrames?: { language: string; pictures: number }[] }).pictureFrames ?? []);
+    expect(painted.filter((frame) => frame.language === 'ru').length).toBeGreaterThan(10);
+    expect(painted.filter((frame) => frame.pictures < before)).toEqual([]);
+});
