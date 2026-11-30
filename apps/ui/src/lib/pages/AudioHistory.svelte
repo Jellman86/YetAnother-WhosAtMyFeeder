@@ -66,6 +66,7 @@
     import { dailySeries } from './audio-chart-series';
     import { namesListedMoreThanOnce, sourceNameKey } from './audio-source-names';
     import { whenNearViewport } from '../actions/near-viewport';
+    import { pictureInLanguage } from '../utils/species-picture-cache';
 
     const PAGE_SIZE = 25;
 
@@ -147,12 +148,13 @@
         return `${speciesInfoLocale}:${name}`;
     }
 
-    // Pictures follow the words on screen, so a change of language keeps them until the words change.
+    // Pictures follow the words on screen, and one held in the language just left stands in until its
+    // new one arrives, so a change of language never blanks them.
     const shownLocale = $derived(apiLanguage.shown ?? 'en');
 
     function cachedSpeciesThumb(name?: string | null): string | null {
         if (!name) return null;
-        return speciesInfoCache[`${shownLocale}:${name}`]?.thumbnail_url ?? null;
+        return pictureInLanguage(speciesInfoCache, name, shownLocale)?.thumbnail_url ?? null;
     }
 
     async function loadSpeciesInfo(name: string) {

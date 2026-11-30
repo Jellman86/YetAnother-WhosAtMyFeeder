@@ -121,6 +121,14 @@ describe('leaderboard field-journal layout', () => {
         expect(leaderboardSource).toContain('delta: compared ? count - prevCount : null');
     });
 
+    it('keeps each picture on screen through a change of language until its new one arrives (#1132)', () => {
+        // Only a few new-language pictures are read before the words change; the rest stand in from
+        // the language just left, so the trim keeps both languages while the change is under way.
+        expect(leaderboardSource).toContain('return pictureInLanguage(speciesInfoCache, speciesName, shownInfoLocale);');
+        expect(leaderboardSource).toContain('prunePictureCache({ ...speciesInfoCache, [cacheKey]: info }, [shownInfoLocale, speciesInfoLocale], MAX_SPECIES_INFO_CACHE_ENTRIES)');
+        expect(leaderboardSource).not.toContain('function pruneSpeciesInfoCache');
+    });
+
     it('reads All time from the same route as every other range, so the unit never changes (#1148)', () => {
         expect(leaderboardSource).toContain('fetchLeaderboardSpecies(requestedSpan, controller.signal),');
         // The older all-species list knows captures only; asking it made All time switch units.
