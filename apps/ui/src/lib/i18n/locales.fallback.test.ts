@@ -4,6 +4,7 @@ import { _, dictionary } from 'svelte-i18n';
 
 import { authoredLocale } from './authored-locales';
 import { i18nReady, setAppLocale } from './index';
+import { PUBLISHED_LOCALES } from './languages';
 
 /**
  * A translation can lag behind English, or fail to load one of its files. The application's own
@@ -27,6 +28,7 @@ vi.mock('./locales/pt/nav.json', (original) => withoutSettingsEntry(original));
 vi.mock('./locales/ru/nav.json', (original) => withoutSettingsEntry(original));
 vi.mock('./locales/zh/nav.json', (original) => withoutSettingsEntry(original));
 
+// `vi.mock` is hoisted and takes a literal path, so the list above is written out by hand.
 const TRANSLATIONS = ['de', 'es', 'fr', 'it', 'ja', 'pt', 'ru', 'zh'] as const;
 
 function navigation(language: string): Record<string, string> {
@@ -38,6 +40,12 @@ beforeAll(async () => {
 });
 
 describe('English fallback for keys a translation lacks', () => {
+    it('covers every published translation', () => {
+        expect([...TRANSLATIONS].sort(), 'add a vi.mock line and a TRANSLATIONS entry for the new language').toEqual(
+            PUBLISHED_LOCALES.filter((language) => language !== 'en').sort()
+        );
+    });
+
     it('loads exactly the authored English dictionary', async () => {
         expect(await setAppLocale('en')).toBe(true);
         expect(get(dictionary).en).toEqual(authoredLocale('en'));

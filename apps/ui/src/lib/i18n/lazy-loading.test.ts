@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
 import i18nSource from './index.ts?raw';
+import { PUBLISHED_LOCALES } from './languages';
 import mainSource from '../../main.ts?raw';
 
 describe('translation delivery', () => {
     it('loads each language on demand instead of bundling every language up front', () => {
         expect(i18nSource).not.toMatch(/^import\s[^;]*\.\/locales\//m);
-        for (const locale of ['en', 'es', 'fr', 'de', 'ja', 'zh', 'ru', 'pt', 'it']) {
+        for (const locale of PUBLISHED_LOCALES) {
             expect(i18nSource).toContain(`registerLocaleWithRetry('${locale}', () => import('./locales/${locale}'));`);
         }
         expect(i18nSource).toContain("fallbackLocale: 'en'");

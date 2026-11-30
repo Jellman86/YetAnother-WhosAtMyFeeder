@@ -1,21 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { authoredLocale } from './authored-locales';
+import { publishedLocales } from './authored-locales';
 
 import notableNearbySource from '../components/NotableNearby.svelte?raw';
 import detectionModalSource from '../components/record/RecordSpeciesReference.svelte?raw';
 import speciesDetailSource from '../components/SpeciesDetailModal.svelte?raw';
 import integrationSettingsSource from '../components/settings/IntegrationSettings.svelte?raw';
 
-const de = authoredLocale('de');
-const en = authoredLocale('en');
-const es = authoredLocale('es');
-const fr = authoredLocale('fr');
-const itLocale = authoredLocale('it');
-const ja = authoredLocale('ja');
-const pt = authoredLocale('pt');
-const ru = authoredLocale('ru');
-const zh = authoredLocale('zh');
 
 // The structural audit proves every locale carries the same placeholders. This
 // test closes the other half of the contract: that the components actually pass
@@ -23,17 +14,7 @@ const zh = authoredLocale('zh');
 
 type LocaleRoot = Record<string, unknown>;
 
-const LOCALES: Array<[string, LocaleRoot]> = [
-    ['de', de as LocaleRoot],
-    ['en', en as LocaleRoot],
-    ['es', es as LocaleRoot],
-    ['fr', fr as LocaleRoot],
-    ['it', itLocale as LocaleRoot],
-    ['ja', ja as LocaleRoot],
-    ['pt', pt as LocaleRoot],
-    ['ru', ru as LocaleRoot],
-    ['zh', zh as LocaleRoot]
-];
+const LOCALES: Array<[string, LocaleRoot]> = publishedLocales();
 
 function pick(obj: LocaleRoot, path: string): unknown {
     return path.split('.').reduce<unknown>((current, segment) => {

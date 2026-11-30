@@ -1,16 +1,8 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { getMessageFormatter, init } from 'svelte-i18n';
-import { authoredLocale } from './authored-locales';
+import { authoredLocale, publishedTranslations } from './authored-locales';
 
-const de = authoredLocale('de');
 const en = authoredLocale('en');
-const es = authoredLocale('es');
-const fr = authoredLocale('fr');
-const itLocale = authoredLocale('it');
-const ja = authoredLocale('ja');
-const pt = authoredLocale('pt');
-const ru = authoredLocale('ru');
-const zh = authoredLocale('zh');
 
 type LocaleRoot = Record<string, unknown>;
 
@@ -53,16 +45,7 @@ function pick(obj: LocaleRoot, path: string): unknown {
     }, obj);
 }
 
-const NON_ENGLISH_LOCALES: Array<[string, LocaleRoot]> = [
-    ['de', de as LocaleRoot],
-    ['es', es as LocaleRoot],
-    ['fr', fr as LocaleRoot],
-    ['it', itLocale as LocaleRoot],
-    ['ja', ja as LocaleRoot],
-    ['pt', pt as LocaleRoot],
-    ['ru', ru as LocaleRoot],
-    ['zh', zh as LocaleRoot]
-];
+const NON_ENGLISH_LOCALES: Array<[string, LocaleRoot]> = publishedTranslations();
 
 const REQUIRED_ACTIVE_KEYS = [
     'auth.public_view',

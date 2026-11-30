@@ -186,6 +186,9 @@ sources — is [`docs/standards/code-quality.md`](docs/standards/code-quality.md
 - User-facing strings go through i18n (`svelte-i18n`); new keys land in
   the English domain file they belong to, `apps/ui/src/lib/i18n/locales/en/<domain>.json` (for example
   `locales/en/settings.json` for `settings.*` keys), with `{ default: '…' }` fallbacks in code.
+  The languages are listed once, in `apps/ui/src/lib/i18n/languages.ts`; a new one starts there as a
+  draft, hidden from the pickers until it is complete
+  ([`docs/development/translating.md`](docs/development/translating.md)).
 
 The full researched standard — the 10 heuristics, WCAG 2.2 AA checklist, and Refactoring UI
 craft rules, with authoritative sources — is [`docs/standards/ui-ux.md`](docs/standards/ui-ux.md).

@@ -1,16 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { authoredLocale } from './authored-locales';
+import { authoredLocale, publishedTranslations } from './authored-locales';
 import baseline from './locales.identical-baseline.json';
 
-const de = authoredLocale('de');
 const en = authoredLocale('en');
-const es = authoredLocale('es');
-const fr = authoredLocale('fr');
-const itLocale = authoredLocale('it');
-const ja = authoredLocale('ja');
-const pt = authoredLocale('pt');
-const ru = authoredLocale('ru');
-const zh = authoredLocale('zh');
 
 // Ratchet guard against silent translation rot. The structural audit
 // (`locales.audit.test.ts`) already enforces key parity and placeholder
@@ -65,16 +57,7 @@ function newIdenticalKeys(locale: LocaleRoot, allowed: Set<string>): string[] {
         .sort();
 }
 
-const LOCALES: Array<[string, LocaleRoot]> = [
-    ['de', de as LocaleRoot],
-    ['es', es as LocaleRoot],
-    ['fr', fr as LocaleRoot],
-    ['it', itLocale as LocaleRoot],
-    ['ja', ja as LocaleRoot],
-    ['pt', pt as LocaleRoot],
-    ['ru', ru as LocaleRoot],
-    ['zh', zh as LocaleRoot]
-];
+const LOCALES: Array<[string, LocaleRoot]> = publishedTranslations();
 
 describe('no untranslated-string regressions', () => {
     for (const [name, locale] of LOCALES) {

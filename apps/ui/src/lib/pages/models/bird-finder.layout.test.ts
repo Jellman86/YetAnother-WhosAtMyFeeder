@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import modelManagerSource from './ModelManager.svelte?raw';
 import enSettings from '../../i18n/locales/en/settings.json';
 import { authoredLocale } from '../../i18n/authored-locales';
+import { PUBLISHED_LOCALES } from '../../i18n/languages';
 import panelSource from './FinderDevicePanel.svelte?raw';
 import modelSettingsSource from '../../components/settings/ModelSettings.svelte?raw';
 import modelStepSource from '../../components/setup/ModelStep.svelte?raw';
@@ -57,7 +58,7 @@ describe('bird finder choice', () => {
     it('never says "in this image, on this host, or for the active model" again, in any language', () => {
         const guess = /in this image, on this host, or for the active model/;
         for (const source of [modelManagerSource, panelSource, modelSettingsSource, modelStepSource]) expect(source).not.toMatch(guess);
-        for (const language of ['en', 'de', 'es', 'fr', 'it', 'ja', 'pt', 'ru', 'zh']) {
+        for (const language of PUBLISHED_LOCALES) {
             const detection = (authoredLocale(language).settings as { detection: Record<string, unknown> }).detection;
             expect(String(detection.provider_saved_unavailable)).toContain('{provider}');
             expect(String(detection.bird_finder_device_unpassed_saved).match(/\{provider\}/g)?.length).toBeGreaterThanOrEqual(1);

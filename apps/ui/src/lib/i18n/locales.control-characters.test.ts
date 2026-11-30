@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { DRAFT_LOCALES, PUBLISHED_LOCALES } from './languages';
+
 /**
  * A control character in a translation is invisible in an editor and shows as a box, or as
  * nothing, where punctuation was meant: French once read "Réessayez si cela continue" with a
@@ -30,12 +32,13 @@ function controlCharacters(value: unknown, path: string): string[] {
 describe('locale files hold no control characters', () => {
     const files = Object.entries(FILES).sort(([a], [b]) => a.localeCompare(b));
 
-    it('reads every namespace of all nine languages', () => {
+    it('reads every namespace of every published language, and whatever a draft holds', () => {
         const languages = new Set(files.map(([file]) => file.split('/')[2]));
-        expect([...languages].sort()).toEqual(['de', 'en', 'es', 'fr', 'it', 'ja', 'pt', 'ru', 'zh']);
+        expect([...languages].filter((language) => !(DRAFT_LOCALES as readonly string[]).includes(language)).sort()).toEqual([...PUBLISHED_LOCALES].sort());
         const perLanguage = files.filter(([file]) => file.startsWith('./locales/en/')).length;
         expect(perLanguage).toBeGreaterThan(20);
-        expect(files).toHaveLength(perLanguage * languages.size);
+        const published = files.filter(([file]) => (PUBLISHED_LOCALES as readonly string[]).includes(file.split('/')[2]));
+        expect(published).toHaveLength(perLanguage * PUBLISHED_LOCALES.length);
     });
 
     it.each(files)('%s', (file, text) => {

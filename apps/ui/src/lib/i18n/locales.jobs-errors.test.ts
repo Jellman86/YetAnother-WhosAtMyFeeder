@@ -1,15 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { authoredLocale } from './authored-locales';
+import { publishedLocales } from './authored-locales';
 
-const de = authoredLocale('de');
-const en = authoredLocale('en');
-const es = authoredLocale('es');
-const fr = authoredLocale('fr');
-const itLocale = authoredLocale('it');
-const ja = authoredLocale('ja');
-const pt = authoredLocale('pt');
-const ru = authoredLocale('ru');
-const zh = authoredLocale('zh');
 
 type LocaleRoot = Record<string, unknown>;
 
@@ -54,17 +45,7 @@ const REQUIRED_KEYS = [
     'jobs.earlier_incidents_desc',
 ];
 
-const LOCALES: Array<[string, LocaleRoot]> = [
-    ['en', en as LocaleRoot],
-    ['de', de as LocaleRoot],
-    ['es', es as LocaleRoot],
-    ['fr', fr as LocaleRoot],
-    ['it', itLocale as LocaleRoot],
-    ['ja', ja as LocaleRoot],
-    ['pt', pt as LocaleRoot],
-    ['ru', ru as LocaleRoot],
-    ['zh', zh as LocaleRoot]
-];
+const LOCALES: Array<[string, LocaleRoot]> = publishedLocales();
 
 describe('locale coverage for notifications/jobs/errors', () => {
     for (const [localeName, locale] of LOCALES) {
