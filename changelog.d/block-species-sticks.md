@@ -1,1 +1,0 @@
-- **Block this species** now clears the suggested name on the capture you are reviewing and keeps it open as **Unknown bird** so you can choose the right species. Blocked species stay out of new-species suggestions. **Unresolved** now shows how many extra new-species suggestions are waiting in **Needs your call**. (#1146)

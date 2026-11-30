@@ -43,9 +43,9 @@ variant keeps ONNX CPU fallback and the same `/config` and `/data` volumes. See
 ## Legacy Split Example
 
 > [!WARNING]
-> **v2.26.0 is the last split release.** Use the monolithic example above for new installs.
+> **The v2.26 releases are the last split releases.** Use the monolithic example above for new installs.
 > If you run the split images, [migrate to the monolith](migrate-split-to-monolith.md)
-> before updating past v2.26.0.
+> before updating past v2.26.
 
 The example below shows the legacy two-container layout for reference.
 
