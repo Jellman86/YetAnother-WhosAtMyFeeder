@@ -1177,7 +1177,10 @@ Notes:
   `camera_count` empty, because a daily total has no capture times or scores. Those fields, and
   the rolling `count_1d`, `count_7d`, `count_30d`, `days_seen_*` and `trend_*` figures, still
   describe stored captures only. A guest takes no sealed day that began before the shared window.
-- `GET /api/species/search`
+- `GET /api/species/search` A result's `common_name` is in the request language;
+  `canonical_common_name` is the name the taxonomy cache holds for the species, the same in every
+  language, and is what Settings saves for a blocked species. A name no lookup resolved comes back
+  with `scientific_name` empty rather than the searched text.
 - `GET /api/species/{species_name}/stats` On days sealed by cleanup, `total_sightings`,
   `daily_distribution` and `monthly_distribution` count the species' daily totals instead of
   the few captures kept from those days, so nothing is counted twice; captures Frigate lost from
@@ -1604,6 +1607,13 @@ arrived on the opt-in refill topic; see [Feeder refills over MQTT](integrations/
   `species` filter value that lists those captures (`GET /api/events?species=…`). Entries with
   no such capture are left out. Matching is the same as for new identifications; hidden captures
   and **Unknown bird** captures are not counted. Read-only.
+- `POST /api/settings/species-names` (owner): names saved species entries (blocked species,
+  notification species filters) in the request language. The body is `{"entries": [...]}` (up to
+  500, each with `scientific_name`, `common_name` and `taxa_id` as saved); the answer is
+  `{"names": [...]}`, one per entry in the same order. An entry is named by its taxon id, else by a
+  scientific name the taxonomy cache or the species catalogue resolves; it is `null` where neither
+  exists, and the page then shows the saved common name, then the scientific name. Saves nothing:
+  the saved common name is what blocking matches on.
 
 Settings writes are partial and use the flat API field names, rather than the nested
 `config.json` layout. `visit_gap_seconds` (stored as `visits.gap_seconds`, 5 to 300, default 60,

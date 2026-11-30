@@ -225,6 +225,11 @@ Under **More options**:
   some remain, **Saved before the block** lists the species with how many captures still use the
   name and a **Review in Explorer** link that opens Explorer filtered to that species, one card per
   capture, so each can be given its species or hidden. Nothing is renamed in bulk.
+  Each blocked species is shown in the language the page is in, and follows a change of language
+  at once. A species is saved under one name whatever language it was added in; blocking matches
+  that name, its scientific name and its taxon, so a camera label or a BirdNET-Go call in another
+  language is still blocked. A name nothing could identify stays blocked as written and is shown
+  as written.
 - **Range filter**: optional, needs a location and an eBird key.
 - **Frigate and video** (starts closed, and opens when a save refuses a value inside it): sublabel
   trust, sublabel write-back and automatic video analysis.
