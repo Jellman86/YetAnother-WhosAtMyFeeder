@@ -3072,6 +3072,22 @@
         "title": "BirdWeatherTestRequest",
         "type": "object"
       },
+      "BlockSuggestedSpeciesRequest": {
+        "properties": {
+          "expected_category_name": {
+            "description": "The identification shown to the owner",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Expected Category Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_category_name"
+        ],
+        "title": "BlockSuggestedSpeciesRequest",
+        "type": "object"
+      },
       "BlockedSpeciesEntry": {
         "properties": {
           "common_name": {
@@ -7730,6 +7746,11 @@
                 "type": "null"
               }
             ]
+          },
+          "video_result_blocked": {
+            "default": false,
+            "title": "Video Result Blocked",
+            "type": "boolean"
           },
           "weather_cloud_cover": {
             "anyOf": [
@@ -17934,6 +17955,11 @@
       },
       "ReviewQueueResponse": {
         "properties": {
+          "additional_new_species_count": {
+            "description": "New-species entries beyond the unresolved captures",
+            "title": "Additional New Species Count",
+            "type": "integer"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/ReviewQueueItem"
@@ -17944,6 +17970,11 @@
           "total": {
             "description": "Everything waiting, however many items were asked for",
             "title": "Total",
+            "type": "integer"
+          },
+          "unresolved_count": {
+            "description": "Undecided captures without a reliable name in the selected window",
+            "title": "Unresolved Count",
             "type": "integer"
           },
           "window_end": {
@@ -17958,6 +17989,8 @@
         "required": [
           "items",
           "total",
+          "unresolved_count",
+          "additional_new_species_count",
           "window_start",
           "window_end"
         ],
@@ -32720,6 +32753,77 @@
           }
         ],
         "summary": "Retry Event Archive"
+      }
+    },
+    "/api/events/{event_id}/block-species": {
+      "post": {
+        "description": "Block the species and return the same capture waiting for identification. Owner only.",
+        "operationId": "reject_suggested_species_api_events__event_id__block_species_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "event_id",
+            "required": true,
+            "schema": {
+              "title": "Event Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BlockSuggestedSpeciesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetectionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentificationChangedResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "Reject Suggested Species"
       }
     },
     "/api/events/{event_id}/classification-status": {

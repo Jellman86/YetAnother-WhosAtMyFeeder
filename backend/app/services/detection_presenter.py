@@ -433,6 +433,7 @@ async def present_detections(
             video_classification_model_name=video_classification_model_name(event.video_classification_model_id),
             video_classification_input_source=event.video_classification_input_source,
             video_classification_diagnostics=event.video_classification_diagnostics,
+            video_result_blocked=scope.is_owner and bool(getattr(event, "video_result_blocked", False)),
             ai_analysis=event.ai_analysis,
             ai_analysis_timestamp=event.ai_analysis_timestamp,
         )

@@ -98,6 +98,7 @@
     "unavailable": "利用できません",
     "birds_scope_short": "{count, plural, other {解析済み # 件のキャプチャから}}",
     "nothing_to_review": "確認待ちなし",
+    "additional_new_species": "{count, plural, other {ほかに確認待ちの新しい種が#種}}",
     "seen_and_heard": "見て聞いた"
   },
   "desk": {
@@ -171,7 +172,9 @@
     "new_species_note": "この場所で初めての{species}です。確認、修正、または種のブロックができます。",
     "confirm_species": "{species}を確認",
     "block_species": "この種をブロック",
-    "species_blocked": "{species}をブロックしました。今後の検出は破棄されます。",
+    "blocked_capture_note": "この種をブロックしました。この記録は不明な鳥として残ります。下から種を選んでください。",
+    "blocked_capture_outside_window": "画面を閉じても、この過去の記録はエクスプローラーで開けます。",
+    "blocked_capture_explorer": "エクスプローラーでこの記録を開く",
     "inspecting_bird": "拡大表示: {bird}",
     "inspecting_frame_read": "確認中: {read}",
     "inspecting_frame": "別のフレームを確認中",

@@ -1269,6 +1269,17 @@ class DetectionService:
                     video_index, scientific_name, frigate_event, model_sha256=video_model_sha256
                 )
 
+                # Taxonomy lookup and audio correlation can outlast an owner's block.
+                if is_blocked_species(
+                    blocked_labels=settings.classification.blocked_labels,
+                    blocked_species=settings.classification.blocked_species,
+                    label=video_label,
+                    scientific_name=scientific_name,
+                    common_name=common_name,
+                    taxa_id=taxa_id,
+                ):
+                    return False
+
                 primary_updated = await repo.update_primary_classification(
                     frigate_event=frigate_event,
                     display_name=display_name,
@@ -1292,12 +1303,13 @@ class DetectionService:
                     model_artifact_id=shadow.model_artifact_id,
                     model_output_index=shadow.model_output_index,
                     whole_frame_correction_of=whole_frame_correction_of,
+                    expected_category_name=existing.category_name,
                 )
                 if not primary_updated:
                     log.info(
                         "Whole-frame correction skipped because the visit changed before the write"
                         if whole_frame_correction_of is not None
-                        else "Primary refinement skipped because identification became manual",
+                        else "Primary refinement skipped because the identification changed",
                         event_id=frigate_event,
                         video_label=new_species,
                     )

@@ -471,7 +471,7 @@ current behaviour.
   answer are kept for up to a minute too. `force_refresh=true` reads both again.
 - `GET /api/events/hidden-count` (owner)
 - `GET /api/events/new-species` (owner) — species that appeared recently with no confirmed
-  history, each represented by its latest sighting.
+  history, each represented by its latest sighting. Blocked species are excluded.
   `max_sightings` (default 3) and `window_days` (default 14) bound what still counts as new.
 - `GET /api/events/review-queue` (owner) — everything waiting on a person, for the dashboard's
   **Needs your call**: visible, undecided detections with no species or a score below the naming
@@ -483,8 +483,17 @@ current behaviour.
   whenever it was first seen in the last `window_days` and before `window_end` (a sighting at or
   after it is the next read's), in either window, and counts once when it is also a capture waiting
   in the window. Lists the oldest `limit` (default 12, up to 500), each with its `reason`, and
-  `total` counts everything however many were listed. `max_sightings` and `window_days` work as they
-  do for new species.
+  `total` counts everything however many were listed. `unresolved_count` counts captures waiting
+  in the window and `additional_new_species_count` counts the remaining new-species entries. Both
+  counts come from the same reading and ignore the list limit. `max_sightings`, `window_days`
+  and blocked species work as they do for new species.
+- `POST /api/events/{event_id}/block-species` (owner) — block the species shown for one capture.
+  Send `expected_category_name` from that capture. On success, the response is the capture as
+  **Unknown bird**, waiting for a name. Its media and rejected classification are preserved.
+  Captures outside the selected Dashboard window can be opened in Explorer. Other captures
+  keep their names. A stale decision returns `409` with the current identification, or `404` if
+  the capture is gone. Removing the block in Settings allows future identifications of the
+  species and leaves the capture's current name as saved.
 - `GET /api/events/{event_id}/classification-status` (owner)
 - `PATCH /api/events/{event_id}` (owner)
 - `PATCH /api/events/bulk/manual-tag` (owner)

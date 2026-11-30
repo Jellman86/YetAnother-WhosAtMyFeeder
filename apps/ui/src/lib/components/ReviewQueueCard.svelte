@@ -3,7 +3,7 @@
     import { getThumbnailUrl } from '../api';
     import type { Detection } from '../api';
     import { detectionsStore } from '../stores/detections.svelte';
-    import { reviewReasonFor, reviewReasonMessage, type ReviewQueue } from '../utils/review-queue';
+    import { reviewReasonFor, reviewReasonMessage, speciesWasRejected, type ReviewQueue } from '../utils/review-queue';
     import MediaImage from './MediaImage.svelte';
     import Separator from './Separator.svelte';
     import { formatDate, formatTime } from '../utils/datetime';
@@ -178,9 +178,11 @@
                                 {when(detection)}<span class="hidden sm:inline" data-review-queue-camera><span class="whitespace-nowrap"><Separator spaced />{detection.camera_name}</span></span>
                             </span>
                         </span>
-                        <span class="shrink-0 text-2xs font-bold tabular-nums {SCORE_TEXT[scoreBand(detection.score)]}" data-review-queue-score>
-                            {Math.round((detection.score ?? 0) * 100)}%
-                        </span>
+                        {#if !speciesWasRejected(detection)}
+                            <span class="shrink-0 text-2xs font-bold tabular-nums {SCORE_TEXT[scoreBand(detection.score)]}" data-review-queue-score>
+                                {Math.round((detection.score ?? 0) * 100)}%
+                            </span>
+                        {/if}
                     </button>
                 </li>
             {/each}

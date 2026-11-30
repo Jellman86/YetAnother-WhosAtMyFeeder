@@ -98,6 +98,7 @@
     "unavailable": "not available",
     "birds_scope_short": "from {count, plural, one {# analysed capture} other {# analysed captures}}",
     "nothing_to_review": "nothing needs your call",
+    "additional_new_species": "plus {count, plural, one {# new species to confirm} other {# new species to confirm}}",
     "seen_and_heard": "seen and heard"
   },
   "desk": {
@@ -171,7 +172,9 @@
     "new_species_note": "First {species} recorded here. Confirm it, correct it, or block the species.",
     "confirm_species": "Confirm {species}",
     "block_species": "Block this species",
-    "species_blocked": "{species} blocked. It will not be recorded from now on.",
+    "blocked_capture_note": "Species blocked. This capture is now an Unknown bird. Pick a species below.",
+    "blocked_capture_outside_window": "If you leave, you can find this older capture in Explorer.",
+    "blocked_capture_explorer": "Open this record in Explorer",
     "inspecting_bird": "Closer look: {bird}",
     "inspecting_frame_read": "Inspecting: {read}",
     "inspecting_frame": "Inspecting another frame",

@@ -259,6 +259,7 @@ export function toDetection(data: SseData): Detection {
         scientific_name: data.scientific_name,
         common_name: data.common_name,
         taxa_id: data.taxa_id,
+        species_id: data.species_id,
         video_classification_score: data.video_classification_score,
         video_classification_label: data.video_classification_label,
         video_classification_status: data.video_classification_status,
@@ -269,7 +270,8 @@ export function toDetection(data: SseData): Detection {
         video_classification_model_id: data.video_classification_model_id,
         video_classification_model_name: data.video_classification_model_name,
         video_classification_input_source: data.video_classification_input_source,
-        video_classification_timestamp: data.video_classification_timestamp
+        video_classification_timestamp: data.video_classification_timestamp,
+        video_result_blocked: data.video_result_blocked
     };
 }
 

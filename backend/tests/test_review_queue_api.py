@@ -277,3 +277,37 @@ async def test_guests_cannot_read_the_queue(monkeypatch):
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get("/api/events/review-queue")
     assert response.status_code in {401, 403}
+
+
+@pytest.mark.asyncio
+async def test_blocked_species_are_filtered_from_both_new_species_reads(monkeypatch):
+    from app.config_models import BlockedSpeciesEntry
+
+    monkeypatch.setattr(settings.classification, "blocked_labels", ["Other Bird"])
+    monkeypatch.setattr(
+        settings.classification, "blocked_species", [BlockedSpeciesEntry(scientific_name="Onychognathus tristramii")]
+    )
+    await seed("blocked", name="Tristram's Starling", scientific="Onychognathus tristramii")
+    await seed("blocked-label", name="Alt name", category="Other Bird (Adult Male)", scientific="Other bird")
+    await seed("still-shown", name="Great Tit", scientific="Parus major")
+
+    data = await read_queue("?limit=1")
+    assert events(data) == ["still-shown"]
+    assert data["total"] == data["additional_new_species_count"] == 1
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/api/events/new-species?max_sightings=3")
+    assert [item["frigate_event"] for item in response.json()["items"]] == ["still-shown"]
+
+
+@pytest.mark.asyncio
+async def test_additional_new_species_count_excludes_overlap_even_when_the_read_is_paginated():
+    await seed("unnamed", name="Unknown Bird", age_hours=4, scientific=None)
+    await seed("both", name="Hadeda Ibis", age_hours=3, scientific="Bostrychia hagedash", score=0.2)
+    await seed("newer", name="Great Tit", age_hours=2, scientific="Parus major")
+    await seed("outside", name="Black Swan", age_hours=72, scientific="Cygnus atratus", score=0.2)
+
+    data = await read_queue("?limit=1")
+    assert data["total"] == 4
+    assert data["unresolved_count"] == 2
+    assert data["additional_new_species_count"] == 2
+    assert events(data) == ["outside"]

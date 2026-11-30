@@ -166,6 +166,7 @@ class DetectionBirdSummary(BaseModel):
 
 
 class DetectionResponse(Detection):
+    video_result_blocked: bool = Field(default=False, exclude_if=lambda blocked: not blocked)
     has_clip: bool = False  # Clip availability from Frigate
     has_snapshot: bool = True  # Snapshot availability from Frigate
     has_frigate_event: bool = True  # Event still exists in Frigate
