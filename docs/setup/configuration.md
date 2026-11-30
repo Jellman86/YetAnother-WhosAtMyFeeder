@@ -221,7 +221,10 @@ gap; days already kept as daily totals keep the visit counts they were saved wit
 
 Under **More options**:
 
-- **Blocked labels**.
+- **Blocked labels**. Blocking a species does not rename captures already saved under it. Where
+  some remain, **Saved before the block** lists the species with how many captures still use the
+  name and a **Review in Explorer** link that opens Explorer filtered to that species, one card per
+  capture, so each can be given its species or hidden. Nothing is renamed in bulk.
 - **Range filter**: optional, needs a location and an eBird key.
 - **Frigate and video** (starts closed, and opens when a save refuses a value inside it): sublabel
   trust, sublabel write-back and automatic video analysis.

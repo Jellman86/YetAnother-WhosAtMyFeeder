@@ -347,6 +347,17 @@ DETECTION_SELECT_COLUMNS = """d.id, d.detection_time, d.detection_index, d.score
                       ) END"""
 
 
+@dataclass(frozen=True)
+class CaptureIdentity:
+    """The names and taxon one or more captures store, without the captures themselves."""
+
+    display_name: str
+    category_name: str
+    scientific_name: Optional[str] = None
+    common_name: Optional[str] = None
+    taxa_id: Optional[int] = None
+
+
 @dataclass
 class Detection:
     detection_time: datetime
@@ -2131,9 +2142,39 @@ class DetectionRepository:
                     break
         return candidates
 
+    async def count_visible_captures_by_identity(self) -> list[tuple[CaptureIdentity, int]]:
+        """Every identity a visible capture stores, with how many captures store it, largest first.
+
+        One grouped read of the history, so a rule can be applied once per identity rather than
+        once per capture.
+        """
+        async with self.db.execute(
+            """
+            SELECT d.display_name, d.category_name, d.scientific_name, d.common_name, d.taxa_id, COUNT(*) AS captures
+            FROM detections d
+            WHERE (d.is_hidden = 0 OR d.is_hidden IS NULL)
+              AND d.display_name IS NOT NULL
+            GROUP BY d.display_name, d.category_name, d.scientific_name, d.common_name, d.taxa_id
+            ORDER BY captures DESC, d.display_name ASC
+            """
+        ) as cursor:
+            return [
+                (
+                    CaptureIdentity(
+                        display_name=row[0],
+                        category_name=row[1] or row[0],
+                        scientific_name=row[2],
+                        common_name=row[3],
+                        taxa_id=row[4],
+                    ),
+                    int(row[5]),
+                )
+                for row in await cursor.fetchall()
+            ]
+
     async def species_is_blocked(
         self,
-        detection: Detection,
+        detection: Detection | CaptureIdentity,
         *,
         blocked_labels: Sequence[str],
         blocked_species: Sequence[BlockedSpeciesEntry],

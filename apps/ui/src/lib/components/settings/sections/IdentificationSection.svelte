@@ -51,6 +51,7 @@
         videoClassificationFrames = $bindable(),
         blockedLabels = $bindable(),
         blockedSpecies = $bindable(),
+        savedBlockedNamesKey,
         videoCircuitOpen,
         videoCircuitUntil,
         videoCircuitFailures,
@@ -167,6 +168,7 @@
                 bind:videoClassificationFrames
                 bind:blockedLabels
                 bind:blockedSpecies
+                {savedBlockedNamesKey}
                 {onopenlocationsettings}
                 bind:rangeFilterEnabled
                 bind:rangeFilterRegionLevel

@@ -1597,6 +1597,13 @@ arrived on the opt-in refill topic; see [Feeder refills over MQTT](integrations/
   the day loads. `visit_gap_seconds` is the visit gap, so a guest's page groups captures into the
   same visits as the owner's.
 - `POST /api/settings` (owner)
+- `GET /api/settings/blocked-species/leftovers` (owner) — the saved blocked species and older
+  blocked labels that visible captures are still named as. Blocking stops a species being named
+  again; it does not rename captures already saved, and those are not offered for review anywhere
+  else. Each item carries the blocked entry, `capture_count` and `explorer_species`, the
+  `species` filter value that lists those captures (`GET /api/events?species=…`). Entries with
+  no such capture are left out. Matching is the same as for new identifications; hidden captures
+  and **Unknown bird** captures are not counted. Read-only.
 
 Settings writes are partial and use the flat API field names, rather than the nested
 `config.json` layout. `visit_gap_seconds` (stored as `visits.gap_seconds`, 5 to 300, default 60,
