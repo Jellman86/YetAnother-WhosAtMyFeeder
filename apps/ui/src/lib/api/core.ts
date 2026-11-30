@@ -221,7 +221,14 @@ async function guardedRequest<T>(
         callerSignal?.removeEventListener('abort', abortFromCaller);
         requestFinished();
     }
-    if (shown) await shown;
+    if (shown) {
+        await shown;
+        // Cancelled while it waited: the caller has moved on, as it would have from a read on its way.
+        if (callerSignal?.aborted) {
+            if (answer instanceof Response) discardBody(answer);
+            throw callerSignal.reason instanceof Error ? callerSignal.reason : new DOMException('The read was cancelled.', 'AbortError');
+        }
+    }
     return answer;
 }
 

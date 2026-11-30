@@ -69,3 +69,18 @@ it('passes a failed read on at once while a language is being shown', async () =
     await expect(apiFetchJson('/api/species', { timeoutMs: 1000 })).rejects.toThrow();
     stopHolding();
 });
+
+it('cancels a held answer whose read was cancelled while it waited for the language', async () => {
+    activateApiLanguage('en');
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ common_name: 'Большая синица' })));
+    askInBeforeShowing('ru');
+    const cancel = new AbortController();
+
+    const read = apiFetchJson('/api/species', { timeoutMs: 1000, signal: cancel.signal });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    cancel.abort();
+    activateApiLanguage('ru');
+    stopHolding();
+
+    await expect(read).rejects.toMatchObject({ name: 'AbortError' });
+});
