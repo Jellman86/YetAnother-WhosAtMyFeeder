@@ -1188,6 +1188,7 @@
     "no_blocked_labels": "No labels blocked yet.",
     "blocked_label_remove": "Remove {label} from blocked list",
     "blocked_leftovers_title": "Saved before the block",
+    "blocked_leftover_name": "{name}:",
     "blocked_leftover_count": "{count, plural, one {# capture still uses this name.} other {# captures still use this name.}}",
     "blocked_leftover_review": "Review in Explorer",
     "blocked_leftover_review_named": "Review in Explorer: {name}",

@@ -39,7 +39,7 @@
                     <span class="attention-dot -translate-y-0.5" aria-hidden="true"></span>
                     <div class="flex min-w-0 flex-1 flex-wrap items-center gap-x-4">
                         <span class="min-w-0 flex-1 basis-64 py-2 text-sm text-ink">
-                            <span class="font-semibold text-strong">{line.name}</span>:
+                            <span class="font-semibold text-strong">{$_('settings.detection.blocked_leftover_name', { values: { name: line.name }, default: '{name}:' })}</span>
                             {$_('settings.detection.blocked_leftover_count', {
                                 values: { count: line.captureCount },
                                 default: '{count, plural, one {# capture still uses this name.} other {# captures still use this name.}}'

@@ -1182,6 +1182,7 @@
     "no_blocked_labels": "まだブロックされたラベルはありません。",
     "blocked_label_remove": "ブロックリストから {label} を削除",
     "blocked_leftovers_title": "ブロック前に保存されたもの",
+    "blocked_leftover_name": "{name}：",
     "blocked_leftover_count": "{count, plural, other {# 件の撮影がまだこの名前を使っています。}}",
     "blocked_leftover_review": "Explorer で確認",
     "blocked_leftover_review_named": "Explorer で確認: {name}",

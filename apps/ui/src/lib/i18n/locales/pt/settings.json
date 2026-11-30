@@ -1182,6 +1182,7 @@
     "no_blocked_labels": "Nenhuma etiqueta bloqueada ainda.",
     "blocked_label_remove": "Remover {label} da lista de bloqueio",
     "blocked_leftovers_title": "Guardadas antes do bloqueio",
+    "blocked_leftover_name": "{name}:",
     "blocked_leftover_count": "{count, plural, one {# captura ainda usa este nome.} other {# capturas ainda usam este nome.}}",
     "blocked_leftover_review": "Rever no Explorer",
     "blocked_leftover_review_named": "Rever no Explorer: {name}",
