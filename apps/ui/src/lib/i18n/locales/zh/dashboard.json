@@ -98,6 +98,7 @@
     "unavailable": "不可用",
     "birds_scope_short": "{count, plural, other {来自 # 个已分析的捕获}}",
     "nothing_to_review": "无需复核",
+    "additional_new_species": "{count, plural, other {另有 # 个新物种待确认}}",
     "seen_and_heard": "既见又闻"
   },
   "desk": {
@@ -171,7 +172,9 @@
     "new_species_note": "这里首次记录到{species}。可以确认、更正或屏蔽该物种。",
     "confirm_species": "确认{species}",
     "block_species": "屏蔽该物种",
-    "species_blocked": "已屏蔽{species}。之后的检测将被丢弃。",
+    "blocked_capture_note": "已屏蔽该物种。这条记录现标为未知鸟类。请在下方选择物种。",
+    "blocked_capture_outside_window": "关闭后，您仍可在「探索」中找到这条较早的记录。",
+    "blocked_capture_explorer": "在「探索」中打开这条记录",
     "inspecting_bird": "放大查看：{bird}",
     "inspecting_frame_read": "正在查看：{read}",
     "inspecting_frame": "正在查看其他画面",

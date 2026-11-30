@@ -37,9 +37,9 @@ describe('a new species asks for one human call in the review queue (#310)', () 
         expect(modalSource).toContain('identify(suggestion)');
     });
 
-    it('blocking appends to the settings list and refreshes the queue', () => {
-        expect(dashboardSource).toContain('blocked_species: [');
-        expect(dashboardSource).toContain('...existing');
+    it('blocking saves the decision on the current capture and refreshes the queue', () => {
+        expect(dashboardSource).toContain('await blockSuggestedSpecies(detection.frigate_event');
+        expect(modalSource).toContain('refreshCurrent(session, await onblock(current))');
         const refreshes = dashboardSource.split('loadReviewQueue();').length - 1;
         expect(refreshes).toBeGreaterThanOrEqual(3);
     });

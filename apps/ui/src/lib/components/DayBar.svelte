@@ -16,6 +16,7 @@
         countedCaptures: number | null;
         speciesCount: number | null;
         unresolvedCount: number | null;
+        additionalNewSpeciesCount?: number;
         /** Other work may wait on a person (a species check), so zero unresolved is not "nothing needs your call". */
         othersAwaitReview?: boolean;
         audioCalls: number | null;
@@ -45,6 +46,7 @@
         countedCaptures,
         speciesCount,
         unresolvedCount,
+        additionalNewSpeciesCount = 0,
         othersAwaitReview = false,
         audioCalls,
         audioConfirmations,
@@ -243,8 +245,13 @@
             $_('dashboard.day_bar.unresolved', { default: 'Unresolved' }),
             unresolvedCount,
             loading,
-            unresolvedCount !== null && unresolvedCount > 0 ? 'attention' : 'clear',
-            unresolvedCount === 0 && !othersAwaitReview ? $_('dashboard.day_bar.nothing_to_review', { default: 'nothing needs your call' }) : '',
+            (unresolvedCount ?? 0) > 0 || additionalNewSpeciesCount > 0 ? 'attention' : 'clear',
+            additionalNewSpeciesCount > 0
+                ? $_('dashboard.day_bar.additional_new_species', {
+                      values: { count: additionalNewSpeciesCount },
+                      default: 'plus {count, plural, one {# new species to confirm} other {# new species to confirm}}'
+                  })
+                : unresolvedCount === 0 && !othersAwaitReview ? $_('dashboard.day_bar.nothing_to_review', { default: 'nothing needs your call' }) : '',
             '',
             true
         )}

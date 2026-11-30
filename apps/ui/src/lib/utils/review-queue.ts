@@ -12,12 +12,17 @@ export interface ReviewReasonMessage {
     values?: { count: number };
 }
 
+export function speciesWasRejected(detection: Detection | null): boolean {
+    return detection?.classification_input?.source === 'owner_species_rejection';
+}
+
 /**
  * The reason a queued visit states. The queue's own reason wins. A visit that arrived without one
  * is judged by what it shows: a bird with no species is unknown, never "below the naming
  * threshold", and a named one is waiting on its score.
  */
 export function reviewReasonFor(detection: Detection, reasons: ReadonlyMap<string, ReviewReason> | undefined): ReviewReason {
+    if (speciesWasRejected(detection)) return 'unknown_species';
     const given = reasons?.get(detection.frigate_event);
     if (given) return given;
     const name = (detection.display_name ?? '').trim();
@@ -98,6 +103,8 @@ export interface QueuedDetection {
 export interface ReviewQueueReading {
     entries: readonly QueuedDetection[];
     total: number;
+    unresolvedCount?: number;
+    additionalNewSpeciesCount?: number;
 }
 
 export const EMPTY_REVIEW_QUEUE_READING: ReviewQueueReading = { entries: [], total: 0 };
@@ -109,7 +116,9 @@ export function readingFromResponse(response: ReviewQueueResponse): ReviewQueueR
             reason: item.reason,
             sightings: item.species_sightings ?? null
         })),
-        total: response.total
+        total: response.total,
+        unresolvedCount: response.unresolved_count,
+        additionalNewSpeciesCount: response.additional_new_species_count
     };
 }
 

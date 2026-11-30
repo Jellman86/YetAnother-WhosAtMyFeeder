@@ -21,7 +21,7 @@
     import { detectionsStore } from '../stores/detections.svelte';
     import { toastStore } from '../stores/toast.svelte';
     import type { AudioSummaryResponse, Detection, DailySummary } from '../api';
-    import { deleteDetection, hideDetection, IdentificationChangedError, updateDetectionSpecies, fetchAudioSummary, fetchDailySummary, fetchReviewQueue, updateSettings, fetchLeaderboardSpecies, fetchAudioSpeciesLeaderboard } from '../api';
+    import { blockSuggestedSpecies, deleteDetection, hideDetection, IdentificationChangedError, updateDetectionSpecies, fetchAudioSummary, fetchDailySummary, fetchReviewQueue, fetchLeaderboardSpecies, fetchAudioSpeciesLeaderboard } from '../api';
     import { readRangeCheck, speciesChecksLink, type RangeCheckReading } from '../leaderboard/species-checks';
     import { needsYourCall, type ReadingStatus, type SpeciesChecksView } from '../utils/needs-your-call';
     import type { DomesticBirdKey } from '../utils/domestic-birds';
@@ -213,29 +213,21 @@
         }
     }
 
-    async function blockFromQueue(detection: Detection): Promise<void> {
+    async function blockFromQueue(detection: Detection): Promise<Detection> {
         try {
-            const existing = settingsStore.settings?.blocked_species ?? [];
-            await updateSettings({
-                blocked_species: [
-                    ...existing,
-                    {
-                        scientific_name: detection.scientific_name ?? null,
-                        common_name: detection.common_name ?? detection.display_name,
-                        taxa_id: detection.taxa_id ?? null
-                    }
-                ]
-            });
-            await settingsStore.load();
-            toastStore.show(
-                $_('dashboard.review_session.species_blocked', {
-                    values: { species: $birdNames(detection, settingsStore.displayCommonNames, settingsStore.scientificNamePrimary).primary },
-                    default: '{species} blocked. It will not be recorded from now on.'
-                }),
-                'success'
-            );
+            const updated = await blockSuggestedSpecies(detection.frigate_event, detection.category_name ?? detection.display_name);
+            detectionsStore.recordOwnerSpeciesChoice(updated);
+            void settingsStore.load();
             loadReviewQueue();
+            void loadSummary();
+            return updated;
         } catch (e) {
+            if (e instanceof IdentificationChangedError) {
+                detectionsStore.updateDetection({ ...detection, ...e.current });
+                toastStore.show(e.message, 'info');
+                loadReviewQueue();
+                throw e;
+            }
             toastStore.show(getErrorMessage(e), 'error');
             throw e;
         }
@@ -529,8 +521,9 @@
     let summaryPending = $derived(summary === null && summaryLoading);
     let summaryUnavailable = $derived(summary === null && !summaryLoading);
     let queueStatus = $derived<ReadingStatus>(reviewReadingStatus);
+    let countedQueue = $derived(canReview && queueStatus === 'ready' ? reviewReading : null);
     let unresolvedCount = $derived<number | null>(
-        typeof summary?.unresolved_count === 'number' ? summary.unresolved_count : null
+        countedQueue?.unresolvedCount ?? (typeof summary?.unresolved_count === 'number' ? summary.unresolved_count : null)
     );
 
     // A guest's Today starts where the owner's shared history does when that is after their midnight.
@@ -821,6 +814,7 @@
         countedCaptures={summary ? (summary.counted_captures ?? 0) : null}
         speciesCount={summary ? windowSpeciesCount : null}
         unresolvedCount={unresolvedCount}
+        additionalNewSpeciesCount={countedQueue?.additionalNewSpeciesCount ?? 0}
         othersAwaitReview={canReview && ((needsCall.checks !== 'clear' && needsCall.checks !== 'off') || needsCall.visits !== 'clear')}
         audioCalls={audioSummary?.total ?? null}
         audioConfirmations={summary ? audioConfirmations : null}
@@ -961,6 +955,7 @@
                 onidentify={identifyFromQueue}
                 onhide={hideFromQueue}
                 onblock={blockFromQueue}
+                windowKind={deskKind}
                 ondelete={deleteFromQueue}
                 onopen={(detection) => { reviewSessionOpen = false; openRecord(detection); }}
                 onclose={() => (reviewSessionOpen = false)}

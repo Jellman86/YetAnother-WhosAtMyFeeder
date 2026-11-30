@@ -98,6 +98,7 @@
     "unavailable": "indisponível",
     "birds_scope_short": "de {count, plural, one {# captura analisada} other {# capturas analisadas}}",
     "nothing_to_review": "nada para rever",
+    "additional_new_species": "{count, plural, one {mais # espécie nova a confirmar} other {mais # espécies novas a confirmar}}",
     "seen_and_heard": "vistos e ouvidos"
   },
   "desk": {
@@ -171,7 +172,9 @@
     "new_species_note": "Primeiro {species} registrado aqui. Confirme, corrija ou bloqueie a espécie.",
     "confirm_species": "Confirmar {species}",
     "block_species": "Bloquear esta espécie",
-    "species_blocked": "{species} bloqueado. Detecções futuras serão descartadas.",
+    "blocked_capture_note": "Espécie bloqueada. Esta captura está agora registada como Ave desconhecida. Escolha uma espécie abaixo.",
+    "blocked_capture_outside_window": "Se fechar esta janela, pode encontrar esta captura anterior em Explorar.",
+    "blocked_capture_explorer": "Abrir este registo em Explorar",
     "inspecting_bird": "Visão de perto: {bird}",
     "inspecting_frame_read": "Inspecionando: {read}",
     "inspecting_frame": "Inspecionando outro quadro",
