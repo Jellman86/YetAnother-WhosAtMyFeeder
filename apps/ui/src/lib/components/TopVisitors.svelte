@@ -30,9 +30,12 @@
         return `${speciesInfoLocale}:${name}`;
     }
 
+    // Pictures follow the words on screen, so a change of language keeps them until the words change.
+    const shownLocale = $derived(apiLanguage.shown ?? 'en');
+
     function cachedSpeciesThumb(name?: string | null): string | null {
         if (!name) return null;
-        return speciesInfoCache[speciesInfoKey(name)]?.thumbnail_url ?? null;
+        return speciesInfoCache[`${shownLocale}:${name}`]?.thumbnail_url ?? null;
     }
 
     async function loadSpeciesInfo(name: string) {

@@ -32,6 +32,13 @@ export const apiLanguage = {
     get current(): SupportedLocale | null {
         return askedIn;
     },
+    /**
+     * The language whose words are on screen. During a change it trails `current`: what is shown
+     * from a cache keyed by language reads this one, so the page stays whole until its words change.
+     */
+    get shown(): SupportedLocale | null {
+        return activated;
+    },
     /** The language being changed to, while its words and names load; null otherwise. */
     get changingTo(): SupportedLocale | null {
         return changingTo;

@@ -333,6 +333,36 @@ test('the Explorer species filter changes language in the same frame as its labe
     expect(painted.filter((frame) => frame.russianHeading !== frame.russianName)).toEqual([]);
 });
 
+test('the Dashboard keeps its top visitors\' pictures while the new language is read', async ({ page }) => {
+    await replayInLanguage(page);
+    await page.route((url) => url.pathname.startsWith('/api/'), async (route) => {
+        if (language(route.request()) === 'ru') await new Promise((resolve) => setTimeout(resolve, 600));
+        await route.fallback().catch(() => {});
+    });
+    await page.goto('/');
+    const pictures = page.locator('[data-dashboard-species-portrait] img');
+    await expect(pictures).toHaveCount(5, { timeout: 15000 });
+    await page.evaluate(() => {
+        const frames: { language: string; pictures: number }[] = [];
+        (window as { pictureFrames?: typeof frames }).pictureFrames = frames;
+        const sample = () => {
+            frames.push({
+                language: document.documentElement.lang,
+                pictures: document.querySelectorAll('[data-dashboard-species-portrait] img').length
+            });
+            requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+    });
+
+    await chooseRussian(page);
+
+    const painted = await page.evaluate(() => (window as { pictureFrames?: { language: string; pictures: number }[] }).pictureFrames ?? []);
+    expect(painted.filter((frame) => frame.language === 'en').length).toBeGreaterThan(10);
+    // Until the words change, the page is the English one it was, pictures and all.
+    expect(painted.filter((frame) => frame.language === 'en' && frame.pictures !== 5)).toEqual([]);
+});
+
 test('the change is shown where the language was chosen while the names are read', async ({ page }) => {
     let releaseRussian: () => void = () => {};
     const russianHeld = new Promise<void>((resolve) => { releaseRussian = resolve; });
