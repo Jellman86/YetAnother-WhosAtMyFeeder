@@ -242,7 +242,11 @@
      */
     const shownGardenWindow = new ShownExplorerWindow();
 
-    async function loadEvents() {
+    /**
+     * `language`: the same view read again for a new language. Its filter options then go out with
+     * the results, not after them, so their names are ready when the new words are shown (#1132).
+     */
+    async function loadEvents({ language = false }: { language?: boolean } = {}) {
         // A link naming a species by its name reads the value its option offers, once the options are known.
         if (availableSpecies.length) normaliseSpeciesFilter();
         const load = eventsLoad.begin();
@@ -269,6 +273,7 @@
             const range = explorerReadWindow(datePreset, { start: customStartDate, end: customEndDate }, new Date());
             // The counts are read over this same window, so a count and its results share their bounds.
             const startFacetCounts = gardenOnly ? null : syncFacetCounts(facetChoice, range.request);
+            if (language) startFacetCounts?.();
             let newEvents: Detection[];
             let nextTotal: number;
             let nextVisits: DetectionVisit[] = [];
@@ -358,7 +363,7 @@
                 }
             } finally {
                 // A read replaced meanwhile, by another read or by Garden animals alone, asks for no counts.
-                if (load.isCurrent()) startFacetCounts?.();
+                if (load.isCurrent() && !language) startFacetCounts?.();
             }
             if (!load.isCurrent()) return;
             // The first page is drawn once, with its Garden captures already in their places. Drawn
@@ -943,7 +948,7 @@
 
     // Results and filter options carry the server's names. The same filters, page and open record
     // are read again in the new language; its counts stay in view, dimmed, until they land.
-    rereadOnLanguageChange(() => { void loadEvents(); });
+    rereadOnLanguageChange(() => { void loadEvents({ language: true }); });
 
     // Records left the visitor's history: drop what is held at once. Reading again waits for the
     // scheduled history refresh, which advances the version above, so a narrowing asks for nothing

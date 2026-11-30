@@ -298,6 +298,41 @@ test('the labels and the bird names change in the same frame when the names are 
     await expectSamePage(page);
 });
 
+test('the Explorer species filter changes language in the same frame as its labels', async ({ page }) => {
+    await replayInLanguage(page);
+    // Every Russian read is slow, as on a busy server, so a read that waits for another lands late.
+    await page.route((url) => url.pathname.startsWith('/api/'), async (route) => {
+        if (language(route.request()) === 'ru') await new Promise((resolve) => setTimeout(resolve, 600));
+        await route.fallback().catch(() => {});
+    });
+    await page.goto('/events');
+    const facet = page.locator('[data-explorer-species-facet]');
+    await expect(facet.getByText('Great Tit', { exact: true }).first()).toBeVisible({ timeout: 15000 });
+    await page.evaluate(() => {
+        const frames: Frame[] = [];
+        (window as { facetFrames?: Frame[] }).facetFrames = frames;
+        const sample = () => {
+            const rail = document.querySelector('[data-explorer-species-facet]')?.textContent ?? '';
+            frames.push({
+                russianHeading: rail.includes('Все виды'),
+                englishHeading: rail.includes('All species'),
+                russianName: rail.includes('Большая синица'),
+                englishName: rail.includes('Great Tit')
+            });
+            requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+    });
+
+    await chooseRussian(page);
+    await expect(facet.getByText('Большая синица', { exact: true }).first()).toBeVisible();
+    await page.waitForTimeout(300);
+
+    const painted = await page.evaluate(() => (window as { facetFrames?: Frame[] }).facetFrames ?? []);
+    expect(painted.some((frame) => frame.englishHeading && frame.englishName)).toBe(true);
+    expect(painted.filter((frame) => frame.russianHeading !== frame.russianName)).toEqual([]);
+});
+
 test('the change is shown where the language was chosen while the names are read', async ({ page }) => {
     let releaseRussian: () => void = () => {};
     const russianHeld = new Promise<void>((resolve) => { releaseRussian = resolve; });
