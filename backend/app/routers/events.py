@@ -32,6 +32,7 @@ from app.services.detection_presenter import (
 )
 from app.services.explorer_search import bird_taxon_members
 from app.services.explorer_facets import Facet, FacetScope, facet_scope, viewer_scope
+from app.services.review_species_block import block_suggested_species
 from app.services.taxonomy.taxonomy_service import taxonomy_service
 from app.services.audio.audio_service import audio_service
 from app.services.i18n_service import i18n_service
@@ -53,7 +54,6 @@ from app.utils.calendar_day import CalendarDay, calendar_window, clamp_window, l
 from app.utils.timezone import calendar_timezone
 from app.utils.api_datetime import ExactInstant, serialize_api_datetime, utc_naive_datetime, utc_naive_now
 from app.utils.canonical_species import (
-    hidden_species_exact_labels,
     UNKNOWN_BIRD_DISPLAY_LABEL as CANONICAL_UNKNOWN_BIRD_DISPLAY_LABEL,
     should_hide_species_label,
     unknown_species_labels,
@@ -1155,6 +1155,8 @@ async def get_new_species_queue(
             max_sightings=max_sightings,
             first_seen_cutoff=cutoff,
             excluded_labels=[*settings.classification.unknown_bird_labels, "Unknown Bird"],
+            blocked_labels=settings.classification.blocked_labels,
+            blocked_species=settings.classification.blocked_species,
         )
     return NewSpeciesQueueResponse(
         items=[
@@ -1189,6 +1191,8 @@ class ReviewQueueItem(BaseModel):
 class ReviewQueueResponse(BaseModel):
     items: List[ReviewQueueItem]
     total: int = Field(description="Everything waiting, however many items were asked for")
+    unresolved_count: int = Field(description="Undecided captures without a reliable name in the selected window")
+    additional_new_species_count: int = Field(description="New-species entries beyond the unresolved captures")
     window_start: str
     window_end: str
 
@@ -1229,19 +1233,15 @@ async def get_review_queue(
         window_start = window_end - timedelta(hours=window_hours)
     async with get_db() as db:
         repo = DetectionRepository(db)
-        new_species = await repo.get_new_species_candidates(
-            max_sightings=max_sightings,
-            first_seen_cutoff=window_end - timedelta(days=window_days),
-            excluded_labels=hidden_species_exact_labels(),
-            limit=REVIEW_QUEUE_NEW_SPECIES_LIMIT,
-            # As of the window's end, exclusive, as the waiting captures are counted.
-            before=window_end,
-        )
-        entries, total = await repo.get_review_queue(
+        entries, total, unresolved_count = await repo.get_review_queue(
             window_start=window_start,
             window_end=window_end,
             threshold=settings.classification.threshold,
-            new_species=new_species,
+            max_sightings=max_sightings,
+            first_seen_cutoff=window_end - timedelta(days=window_days),
+            blocked_labels=settings.classification.blocked_labels,
+            blocked_species=settings.classification.blocked_species,
+            new_species_limit=REVIEW_QUEUE_NEW_SPECIES_LIMIT,
             limit=limit,
         )
     presented = await present_events([entry.detection for entry in entries], request, auth)
@@ -1257,6 +1257,8 @@ async def get_review_queue(
             if entry.detection.frigate_event in by_event
         ],
         total=total,
+        unresolved_count=unresolved_count,
+        additional_new_species_count=total - unresolved_count,
         window_start=serialize_api_datetime(window_start) or "",
         window_end=serialize_api_datetime(window_end) or "",
     )
@@ -1576,6 +1578,12 @@ class IdentificationChangedResponse(BaseModel):
     detail: IdentificationChangedDetail
 
 
+class BlockSuggestedSpeciesRequest(BaseModel):
+    expected_category_name: str = Field(
+        min_length=1, max_length=1024, description="The identification shown to the owner"
+    )
+
+
 class BulkManualTagRequest(BaseModel):
     """Request to manually update multiple detections to the same species."""
 
@@ -1745,6 +1753,31 @@ async def _identification_changed(repo: DetectionRepository, event_id: str, lang
         ),
     )
     return HTTPException(status_code=409, detail=detail.model_dump())
+
+
+@router.post(
+    "/events/{event_id}/block-species",
+    response_model=DetectionResponse,
+    responses={409: {"model": IdentificationChangedResponse}},
+)
+async def reject_suggested_species(
+    event_id: str, update: BlockSuggestedSpeciesRequest, request: Request, auth: AuthContext = Depends(require_owner)
+) -> DetectionResponse:
+    """Block the species and return the same capture waiting for identification. Owner only."""
+    result = await block_suggested_species(event_id, update.expected_category_name)
+    if result is None:
+        async with get_db() as db:
+            raise await _identification_changed(DetectionRepository(db), event_id, get_user_language(request))
+    capture = result.capture
+    await broadcaster.broadcast(
+        {"type": "detection_updated", "data": _detection_updated_payload(capture, overrides={"species_id": None})}
+    )
+    if result.blocked_list_changed:
+        # The same notice a Settings save sends, so another open tab knows its copy of the list is stale.
+        await broadcaster.broadcast(
+            {"type": "settings_updated", "data": {"changed_fields": ["blocked_species"], "updated_by": auth.username}}
+        )
+    return (await present_events([capture], request, auth))[0]
 
 
 async def _apply_manual_tag_update(

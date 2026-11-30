@@ -459,6 +459,9 @@ export interface components {
     BirdWeatherTestRequest: {
     token?: string | null;
 };
+    BlockSuggestedSpeciesRequest: {
+    expected_category_name: string;
+};
     BlockedSpeciesEntry: {
     common_name?: string | null;
     scientific_name?: string | null;
@@ -1081,6 +1084,7 @@ export interface components {
     video_classification_status?: string | null;
     video_classification_timestamp?: string | null;
     video_reading?: components['schemas']['ClassificationReading'] | null;
+    video_result_blocked?: boolean;
     weather_cloud_cover?: number | null;
     weather_condition?: string | null;
     weather_precipitation?: number | null;
@@ -2511,8 +2515,10 @@ export interface components {
     species_sightings?: number | null;
 };
     ReviewQueueResponse: {
+    additional_new_species_count: number;
     items: Array<components['schemas']['ReviewQueueItem']>;
     total: number;
+    unresolved_count: number;
     window_end: string;
     window_start: string;
 };
@@ -4576,6 +4582,17 @@ export interface paths {
       query: never;
       requestBody: unknown;
       response: components['schemas']['ArchiveStatusResponse'];
+    };
+  };
+  "/api/events/{event_id}/block-species": {
+    post: {
+      operationId: "reject_suggested_species_api_events__event_id__block_species_post";
+      path: {
+    event_id: string;
+};
+      query: never;
+      requestBody: components['schemas']['BlockSuggestedSpeciesRequest'];
+      response: components['schemas']['DetectionResponse'];
     };
   };
   "/api/events/{event_id}/classification-status": {

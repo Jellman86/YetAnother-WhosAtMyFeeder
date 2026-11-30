@@ -9,7 +9,9 @@ import time
 import unicodedata
 import structlog
 from pydantic import ValidationError
+from app.config_models import BlockedSpeciesEntry
 from app.models.classification_evidence import ClassificationEvidence
+from app.utils.blocked_species import is_blocked_species
 from app.utils.frigate import normalize_sub_label
 from app.utils.canonical_species import (
     UNKNOWN_BIRD_DISPLAY_LABEL,
@@ -44,6 +46,7 @@ AS_RECORDED_CANDIDATE_ID = "as-recorded"
 CHOOSE_ANOTHER_PHOTOGRAPH_FIRST = "Choose another photograph before removing this one"
 
 
+OWNER_SPECIES_REJECTION = "owner_species_rejection"
 ReviewReason = Literal["unknown_species", "low_score", "new_species"]
 
 
@@ -1568,6 +1571,7 @@ class DetectionRepository:
         model_output_index: int | None = None,
         classification_input: ClassificationEvidence | None = None,
         whole_frame_correction_of: ClassificationEvidence | None = None,
+        expected_category_name: str | None = None,
     ) -> bool:
         """Update the canonical identity without racing a manual correction.
 
@@ -1580,6 +1584,9 @@ class DetectionRepository:
         from one whole frame. It is applied only while the visit is still visible and
         still carries exactly that whole-frame input, so hiding the visit, or a newer
         identification landing, after the service's read wins over the correction.
+
+        A video result can take time to resolve taxonomy. With `expected_category_name`,
+        it leaves a capture alone if its identification changed during that work.
         """
         expected_input = (
             _classification_input_json(whole_frame_correction_of) if whole_frame_correction_of is not None else None
@@ -1605,6 +1612,7 @@ class DetectionRepository:
             WHERE frigate_event = ?
               AND (? = 1 OR COALESCE(manual_tagged, 0) = 0)
               AND (? IS NULL OR (COALESCE(is_hidden, 0) = 0 AND classification_input_json IS ?))
+              AND (? IS NULL OR category_name IS ?)
             """,
             (
                 display_name,
@@ -1626,6 +1634,8 @@ class DetectionRepository:
                 1 if manual_override else 0,
                 expected_input,
                 expected_input,
+                expected_category_name,
+                expected_category_name,
             ),
         )
         changed = await self._last_statement_changes() > 0
@@ -2054,6 +2064,8 @@ class DetectionRepository:
         excluded_labels: list[str] | None = None,
         limit: int = 20,
         before: datetime | None = None,
+        blocked_labels: Sequence[str] = (),
+        blocked_species: Sequence[BlockedSpeciesEntry] = (),
     ) -> list[tuple[Detection, int]]:
         """Species with no confirmed history, represented by their latest sighting.
 
@@ -2095,14 +2107,53 @@ class DetectionRepository:
               AND sh.confirmed = 0
               AND sh.first_seen >= ?
             ORDER BY sh.first_seen DESC
-            LIMIT ?
         """
-        params.extend([max(1, int(max_sightings)), first_seen_cutoff.isoformat(sep=" "), max(1, int(limit))])
+        params.extend([max(1, int(max_sightings)), first_seen_cutoff.isoformat(sep=" ")])
+        candidates: list[tuple[Detection, int]] = []
         async with self.db.execute(query, params) as cursor:
-            rows = await cursor.fetchall()
-        # Rows come back positional; the sighting count is the one column
-        # appended after DETECTION_SELECT_COLUMNS.
-        return [(_row_to_detection(row), int(row[-1])) for row in rows]
+            async for row in cursor:
+                detection = _row_to_detection(row)
+                if (blocked_labels or blocked_species) and await self.species_is_blocked(
+                    detection, blocked_labels=blocked_labels, blocked_species=blocked_species
+                ):
+                    continue
+                candidates.append((detection, int(row[-1])))
+                if len(candidates) >= max(1, limit):
+                    break
+        return candidates
+
+    async def species_is_blocked(
+        self,
+        detection: Detection,
+        *,
+        blocked_labels: Sequence[str],
+        blocked_species: Sequence[BlockedSpeciesEntry],
+    ) -> bool:
+        scientific, common, taxa_id = detection.scientific_name, detection.common_name, detection.taxa_id
+        label = detection.category_name or detection.display_name
+        if is_blocked_species(
+            blocked_labels=blocked_labels,
+            blocked_species=blocked_species,
+            label=label,
+            extra_labels=[detection.display_name],
+            scientific_name=scientific,
+            common_name=common,
+            taxa_id=taxa_id,
+        ):
+            return True
+        if not label or (scientific and common and taxa_id is not None):
+            return False
+        # Older captures can carry a localized or raw label without its canonical identity.
+        cached = await self.get_taxonomy_names(scientific or label)
+        return is_blocked_species(
+            blocked_labels=blocked_labels,
+            blocked_species=blocked_species,
+            label=label,
+            extra_labels=[detection.display_name, scientific, common],
+            scientific_name=cached["scientific_name"],
+            common_name=cached["common_name"],
+            taxa_id=taxa_id if taxa_id is not None else cached["taxa_id"],
+        )
 
     async def _scan_waiting_in_window(
         self,
@@ -2159,9 +2210,44 @@ class DetectionRepository:
         window_start: datetime,
         window_end: datetime,
         threshold: float,
+        max_sightings: int,
+        first_seen_cutoff: datetime,
+        new_species_limit: int,
+        blocked_labels: Sequence[str],
+        blocked_species: Sequence[BlockedSpeciesEntry],
+        limit: int,
+    ) -> tuple[list[ReviewQueueEntry], int, int]:
+        # The candidate groups and the unresolved count describe one SQLite snapshot.
+        await self.db.execute("BEGIN")
+        try:
+            new_species = await self.get_new_species_candidates(
+                max_sightings=max_sightings,
+                first_seen_cutoff=first_seen_cutoff,
+                excluded_labels=hidden_species_exact_labels(),
+                blocked_labels=blocked_labels,
+                blocked_species=blocked_species,
+                limit=new_species_limit,
+                before=window_end,
+            )
+            return await self._read_review_queue(
+                window_start=window_start,
+                window_end=window_end,
+                threshold=threshold,
+                new_species=new_species,
+                limit=limit,
+            )
+        finally:
+            await self.db.rollback()
+
+    async def _read_review_queue(
+        self,
+        *,
+        window_start: datetime,
+        window_end: datetime,
+        threshold: float,
         new_species: list[tuple[Detection, int]],
         limit: int,
-    ) -> tuple[list[ReviewQueueEntry], int]:
+    ) -> tuple[list[ReviewQueueEntry], int, int]:
         """What is waiting on a person, oldest first, with the full count however long the list is.
 
         A detection waits when it is visible, no person has decided it, it falls inside the
@@ -2178,6 +2264,7 @@ class DetectionRepository:
             window_end=window_end,
             threshold=threshold,
         )
+        unresolved_count = len(waiting)
         newcomers = {detection.frigate_event: detection for detection, _sightings in new_species}
         # "First of its kind here" is the sharper question than "shaky score".
         for detection, sightings in new_species:
@@ -2207,7 +2294,7 @@ class DetectionRepository:
             for event, (_at, _id, reason, sightings) in ordered
             if event in detections
         ]
-        return entries, len(waiting)
+        return entries, len(waiting), unresolved_count
 
     async def delete_by_frigate_event(self, frigate_event: str, *, preserve_favorites: bool = False) -> bool:
         """Delete a detection by Frigate event ID. Returns True if deleted."""
@@ -3309,6 +3396,63 @@ class DetectionRepository:
         ) as cursor:
             rows = await cursor.fetchall()
             return [row[0] for row in rows]
+
+    async def latest_rejected_species(self, detection_id: int) -> tuple[str, BlockedSpeciesEntry] | None:
+        async with self.db.execute(
+            """
+            SELECT json_extract(classification_json, '$.category_name'),
+                   json_extract(classification_json, '$.scientific_name'),
+                   json_extract(classification_json, '$.common_name'),
+                   json_extract(classification_json, '$.display_name'),
+                   json_extract(classification_json, '$.taxa_id')
+            FROM detection_species_rejections WHERE detection_id = ? ORDER BY id DESC LIMIT 1
+            """,
+            (detection_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None:
+            return None
+        category, scientific, common, display, taxa_id = row
+        return category, BlockedSpeciesEntry(
+            scientific_name=scientific or category, common_name=common or display, taxa_id=taxa_id
+        )
+
+    async def reject_species(self, detection_id: int, *, video_result_blocked: bool) -> None:
+        """Archive the primary reading and clear it inside the caller's write transaction."""
+        await self.db.execute(
+            """
+            INSERT INTO detection_species_rejections (detection_id, rejected_at, classification_json)
+            SELECT id, ?, json_object(
+                'display_name', display_name, 'category_name', category_name,
+                'scientific_name', scientific_name, 'common_name', common_name,
+                'taxa_id', taxa_id, 'species_id', species_id, 'score', score, 'detection_index', detection_index,
+                'model_artifact_id', model_artifact_id, 'model_output_index', model_output_index,
+                'classification_input', CASE WHEN json_valid(classification_input_json)
+                    THEN json(classification_input_json) ELSE classification_input_json END,
+                'audio_confirmed', audio_confirmed, 'audio_species', audio_species, 'audio_score', audio_score
+            )
+            FROM detections WHERE id = ?
+            """,
+            (serialize_storage_datetime(utc_naive_now()), detection_id),
+        )
+        await self.db.execute(
+            """
+            UPDATE detections
+            SET display_name = ?, category_name = ?, score = 0, detection_index = 0,
+                scientific_name = NULL, common_name = NULL, taxa_id = NULL, species_id = NULL,
+                model_artifact_id = NULL, model_output_index = NULL, classification_input_json = ?,
+                audio_confirmed = 0, audio_species = NULL, audio_score = NULL,
+                video_result_blocked = CASE WHEN ? THEN 1 ELSE video_result_blocked END
+            WHERE id = ?
+            """,
+            (
+                UNKNOWN_BIRD_DISPLAY_LABEL,
+                UNKNOWN_BIRD_DISPLAY_LABEL,
+                _classification_input_json(ClassificationEvidence(source=OWNER_SPECIES_REJECTION)),
+                video_result_blocked,
+                detection_id,
+            ),
+        )
 
     async def apply_manual_species_tag(
         self,

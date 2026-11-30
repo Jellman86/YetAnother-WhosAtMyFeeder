@@ -258,3 +258,42 @@ def test_only_the_settings_writer_saves_the_live_settings():
         if re.search(r"\bsettings\.save\(", line)
     ]
     assert direct_saves == []
+
+
+@pytest.mark.asyncio
+async def test_a_failed_paired_commit_writes_the_settings_file_back_and_publishes_nothing(isolated_settings):
+    from app.config_models import BlockedSpeciesEntry
+    from app.services.settings_update import persist_alongside
+
+    settings.classification.blocked_species = []
+    await settings.save()
+    candidate = settings.model_copy(deep=True)
+    candidate.classification.blocked_species.append(BlockedSpeciesEntry(scientific_name="Onychognathus tristramii"))
+
+    async def failing_commit() -> None:
+        raise OSError("database is locked")
+
+    with pytest.raises(OSError):
+        await persist_alongside(settings, candidate, failing_commit)
+
+    assert settings.classification.blocked_species == []
+    saved = json.loads(config_module.CONFIG_PATH.read_text(encoding="utf-8"))
+    assert saved["classification"]["blocked_species"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_paired_commit_publishes_the_candidate_once_both_persist(isolated_settings):
+    from app.config_models import BlockedSpeciesEntry
+    from app.services.settings_update import persist_alongside
+
+    settings.classification.blocked_species = []
+    candidate = settings.model_copy(deep=True)
+    candidate.classification.blocked_species.append(BlockedSpeciesEntry(scientific_name="Onychognathus tristramii"))
+    committed = AsyncMock()
+
+    await persist_alongside(settings, candidate, committed)
+
+    committed.assert_awaited_once()
+    assert [entry.scientific_name for entry in settings.classification.blocked_species] == ["Onychognathus tristramii"]
+    saved = json.loads(config_module.CONFIG_PATH.read_text(encoding="utf-8"))
+    assert saved["classification"]["blocked_species"][0]["scientific_name"] == "Onychognathus tristramii"
