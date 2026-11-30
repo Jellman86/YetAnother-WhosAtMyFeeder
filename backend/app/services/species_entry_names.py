@@ -55,8 +55,7 @@ async def names_for_entries(entries: Sequence[BlockedSpeciesEntry], language: st
 
     # The connection is given back first: a name the cache lacks may be asked of the provider.
     taxon_names = {
-        taxa_id: await _taxon_name(taxa_id, language)
-        for taxa_id in {taxon_of(entry) for entry in entries} - {None}
+        taxa_id: await _taxon_name(taxa_id, language) for taxa_id in {taxon_of(entry) for entry in entries} - {None}
     }
     names: list[str | None] = [taxon_names.get(taxon_of(entry)) for entry in entries]
 

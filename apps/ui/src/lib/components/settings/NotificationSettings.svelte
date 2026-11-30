@@ -9,6 +9,7 @@
         formatBlockedSpeciesLabel,
         mergeBlockedSpeciesEntries,
     } from '../../settings/blocked-species';
+    import { followSpeciesEntryNames } from '../../settings/species-entry-names.svelte';
     import SettingsCard from './_primitives/SettingsCard.svelte';
     import SettingsToggle from './_primitives/SettingsToggle.svelte';
     import SettingsRow from './_primitives/SettingsRow.svelte';
@@ -159,6 +160,8 @@
             legacySpeciesWhitelist = [];
         }
     }
+
+    const filterSpeciesNames = followSpeciesEntryNames(() => filterSpeciesEntries);
 
     function speciesEntryKey(entry: BlockedSpeciesEntry): string {
         if (entry.taxa_id != null) return `taxa:${entry.taxa_id}`;
@@ -516,10 +519,10 @@
                     <div class="mt-4 flex flex-wrap gap-2">
                         {#each filterSpeciesEntries as entry}
                             <span class="group flex items-center gap-2 px-3 py-1.5 bg-white dark:bg-slate-800 border border-brand-200 dark:border-brand-700/50 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300">
-                                {formatBlockedSpeciesLabel(entry)}
+                                {formatBlockedSpeciesLabel(entry, filterSpeciesNames.shownName(entry))}
                                 <button
                                     onclick={() => removeSpeciesFilterEntry(entry)}
-                                    aria-label={$_('settings.notifications.species_filter_remove_label', { values: { species: formatBlockedSpeciesLabel(entry) } })}
+                                    aria-label={$_('settings.notifications.species_filter_remove_label', { values: { species: formatBlockedSpeciesLabel(entry, filterSpeciesNames.shownName(entry)) } })}
                                     class="text-slate-600 dark:text-slate-400 hover:text-red-500 transition-colors"
                                 >
                                     x

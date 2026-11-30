@@ -23,6 +23,14 @@ describe('captures that still carry a blocked name', () => {
         ]);
     });
 
+    it('names each line as its chip is shown, in the language on screen', () => {
+        const report = { species: [{ ...starling, capture_count: 3, explorer_species: 'taxa:123' }], labels: [] };
+
+        expect(blockedNameLeftoverLines([starling], [], report, () => 'Storno di Tristram')).toEqual([
+            { name: 'Storno di Tristram (Onychognathus tristramii)', captureCount: 3, explorerSpecies: 'taxa:123' }
+        ]);
+    });
+
     it('says nothing about an entry removed from the list, or one the server did not report', () => {
         const report = { species: [{ ...starling, capture_count: 3, explorer_species: 'taxa:123' }], labels: [{ label: 'Gone', capture_count: 1, explorer_species: 'Gone' }] };
 

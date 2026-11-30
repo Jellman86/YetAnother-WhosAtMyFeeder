@@ -14,6 +14,21 @@ export async function fetchBlockedSpeciesLeftovers(): Promise<BlockedSpeciesLeft
     return handleResponse<BlockedSpeciesLeftovers>(response);
 }
 
+type SpeciesEntryNames = components['schemas']['SpeciesEntryNamesResponse'];
+
+/**
+ * The name each saved species entry is shown under, in the request language, in the order given.
+ * Null where an entry has no identity to name it by. Owner only; saves nothing.
+ */
+export async function fetchSpeciesEntryNames(entries: BlockedSpeciesEntry[]): Promise<(string | null)[]> {
+    const response = await apiFetch(`${API_BASE}/settings/species-names`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entries })
+    });
+    return (await handleResponse<SpeciesEntryNames>(response)).names;
+}
+
 export interface BlockedSpeciesEntry {
     scientific_name?: string | null;
     common_name?: string | null;

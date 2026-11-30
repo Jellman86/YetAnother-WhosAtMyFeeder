@@ -92,9 +92,7 @@ async def test_a_lookup_that_misses_during_the_search_adds_no_scientific_name():
     with patch("app.routers.species.taxonomy_service.get_names", new=AsyncMock(return_value=miss)):
         results = await _search(label, [label])
 
-    assert [(item["scientific_name"], item["common_name"], item["taxa_id"]) for item in results] == [
-        (None, None, None)
-    ]
+    assert [(item["scientific_name"], item["common_name"], item["taxa_id"]) for item in results] == [(None, None, None)]
 
 
 @pytest.mark.asyncio
