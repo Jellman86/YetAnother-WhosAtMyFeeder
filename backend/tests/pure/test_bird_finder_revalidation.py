@@ -1162,6 +1162,7 @@ async def test_new_frames_with_production_birds_rerun_an_empty_baseline_within_t
         ],
         "image_flavor": "intel",
     }
+    monkeypatch.setattr(recovery, "selected_finder", lambda: (recovery.RFDETR_FINDER, "abc"))
     now = datetime(2026, 12, 1, 8, 26, tzinfo=timezone.utc)
     runner = recovery.BirdFinderRevalidation(clock=lambda: now)
     await runner.run()
@@ -1247,3 +1248,28 @@ async def test_an_owner_empty_baseline_under_the_old_admission_rule_does_not_hol
     recovery._write_ledger_entry(owner_key, {key: value for key, value in stored.items() if key != "comparison_policy"})
     await runner.run()
     environment.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_finder_whose_sweep_probes_every_device_keeps_the_long_empty_baseline_wait(environment, monkeypatch):
+    # Only the wide-frame finder's sweep stops at an empty CPU baseline; this one
+    # would compile and run each accelerator again on every short retry.
+    from datetime import datetime, timedelta, timezone
+
+    environment.return_value = {
+        "baseline_status": "no_positive",
+        "eligible_providers": ["cpu"],
+        "providers": [{"provider": "cpu", "ok": True}, {"provider": "intel_npu", "baseline_has_birds": False}],
+        "image_flavor": "intel",
+    }
+    now = datetime(2026, 12, 1, 8, 26, tzinfo=timezone.utc)
+    runner = recovery.BirdFinderRevalidation(clock=lambda: now)
+    await runner.run()
+    monkeypatch.setattr(recovery, "recent_bird_photos", lambda: ["/photos/new-bird.jpg"])
+    monkeypatch.setattr(recovery, "photos_with_production_birds", lambda photos: 1)
+    now += timedelta(hours=1)
+    await runner.run()
+    assert environment.await_count == 1
+    now += timedelta(hours=3)
+    await runner.run()
+    assert environment.await_count == 2

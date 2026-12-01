@@ -445,9 +445,10 @@ def photo_set_signature(photos: list[str]) -> str:
 # A busy feeder saves a snapshot most minutes, so a changed photo set alone
 # would rerun a full device check on every five-minute scheduler pass. Each
 # further empty baseline doubles the wait, up to once a day. When the new set
-# holds frames the running finder already cropped a bird from, an empty CPU
-# baseline is unexpected and the CPU alone answers it again (no accelerator
-# runs without a bird to compare), so it starts at half an hour.
+# holds frames the running wide-frame finder already cropped a bird from, an
+# empty CPU baseline is unexpected and the CPU alone answers it again (its
+# sweep runs no accelerator without a bird to compare), so it starts at half
+# an hour.
 EMPTY_BASELINE_FIRST_WAIT = timedelta(hours=4)
 EMPTY_BASELINE_FIRST_WAIT_WITH_BIRDS = timedelta(minutes=30)
 EMPTY_BASELINE_MAX_WAIT = timedelta(hours=24)
@@ -740,7 +741,9 @@ class BirdFinderRevalidation:
         if photos is None:
             photos = load_photos() if load_photos is not None else []
         photo_signature = photo_set_signature(photos)
-        production_birds = photos_with_production_birds(photos) > 0
+        # Only the wide-frame finder's sweep stops at an empty CPU baseline;
+        # another finder's sweep would run every accelerator on each retry.
+        production_birds = model_id == RFDETR_FINDER and photos_with_production_birds(photos) > 0
         if owner_applies and not retry_due(
             owner_check, photo_signature=photo_signature, now=now, production_birds=production_birds
         ):
