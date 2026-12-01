@@ -56,6 +56,7 @@ Reports, recordings, support bundles and retests help reproduce problems and che
   [renamed BirdNET-Go source report (#1111)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1111), with the stream id clue and a retest.
   Thanks also for the [missing visit report (#1155)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1155), the [request to see captures beside visits (#1152)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1152),
   and for offering the [Polish translation (#1153)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1153), which the new translation guide was written for.
+  Thanks also for confirming the Explorer's visits and captures count on the development image.
 - [@zobe123](https://github.com/zobe123)
   Thanks for the [report that the Species page failed when two birds shared a German name (#938)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/938),
   with the exact taxa, the browser error and a working workaround.
@@ -82,3 +83,5 @@ Reports, recordings, support bundles and retests help reproduce problems and che
   Thanks also for the [Block this species report (#1146)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1146), with two rounds of retests that found the
   older blocked captures and the Species count difference, the [All time captures report (#1148)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1148),
   confirmed on the development image, and the [heard-only names report (#1160)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1160), traced to its cause.
+  Thanks also for tracing the Audio history search reports ([#1162](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1162), [#1164](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1164), [#1167](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1167)), the
+  [blocked species language report (#1165)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1165) and the [made-up scientific name report (#1166)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1166).

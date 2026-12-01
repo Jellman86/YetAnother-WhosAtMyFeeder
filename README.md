@@ -6,7 +6,7 @@
 <p align="center"><strong>AI-powered bird feeder classification for Frigate NVR</strong></p>
 
 > [!IMPORTANT]
-> **The v2.26 releases (v2.26.0 and its v2.26.1 fixes) are the last of the split `wamf-backend` and `wamf-frontend` images.**
+> **The v2.26 releases (v2.26.0 and its v2.26.1 and v2.26.2 fixes) are the last of the split `wamf-backend` and `wamf-frontend` images.**
 > From v2.27.0, releases use the single-container deployment only.
 > If you still run the two-container layout, follow the
 > [split-to-monolith migration](docs/setup/migrate-split-to-monolith.md) before updating past v2.26.
