@@ -1612,8 +1612,10 @@ arrived on the opt-in refill topic; see [Feeder refills over MQTT](integrations/
   500, each with `scientific_name`, `common_name` and `taxa_id` as saved); the answer is
   `{"names": [...]}`, one per entry in the same order. An entry is named by its taxon id, else by a
   scientific name the taxonomy cache or the species catalogue resolves; it is `null` where neither
-  exists, and the page then shows the saved common name, then the scientific name. Saves nothing:
-  the saved common name is what blocking matches on.
+  exists, and the page then shows the saved common name, then the scientific name. A name the
+  taxonomy cache does not hold in that language is asked of iNaturalist, at most 12 per request and
+  4 at a time; the answer is cached, so a long list is named over a few reads. Saves nothing: the
+  saved common name is what blocking matches on.
 
 Settings writes are partial and use the flat API field names, rather than the nested
 `config.json` layout. `visit_gap_seconds` (stored as `visits.gap_seconds`, 5 to 300, default 60,

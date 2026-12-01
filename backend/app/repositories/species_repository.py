@@ -70,6 +70,20 @@ class SpeciesRepository:
             rows = await cursor.fetchall()
         return {str(name).casefold(): int(taxa_id) for name, taxa_id in rows}
 
+    async def translated_common_names(self, taxa_ids: Sequence[int], language: str) -> dict[int, str]:
+        """The common name the cache holds for each taxon in `language`, where it holds one."""
+        wanted = sorted(set(taxa_ids))
+        if not wanted:
+            return {}
+        placeholders = ",".join("?" * len(wanted))
+        async with self.db.execute(
+            f"""SELECT taxa_id, common_name FROM taxonomy_translations
+                WHERE language_code = ? AND taxa_id IN ({placeholders})""",
+            [language, *wanted],
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return {int(taxa_id): str(name) for taxa_id, name in rows if name}
+
     async def lookup_taxonomy(self, candidate: str, language: str) -> tuple[str | None, str | None, int | None] | None:
         return await self.lookup_taxonomy_for_names([candidate], language)
 

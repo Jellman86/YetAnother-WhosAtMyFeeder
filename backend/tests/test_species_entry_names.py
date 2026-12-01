@@ -150,3 +150,56 @@ async def test_reading_names_leaves_the_saved_list_alone(monkeypatch):
     await names_for([TITMOUSE_ADDED_IN_RUSSIAN], "en")
 
     assert [entry.common_name for entry in settings.classification.blocked_species] == ["Американская гренадерка"]
+
+
+@pytest.mark.asyncio
+async def test_a_guest_or_a_stranger_cannot_read_saved_names(monkeypatch):
+    from app.auth import create_access_token
+
+    monkeypatch.setattr(settings.auth, "enabled", True)
+    monkeypatch.setattr(settings.auth, "session_secret", "species-entry-names-secret-with-enough-characters")
+    monkeypatch.setattr(settings, "api_key", None)
+    monkeypatch.setattr(settings.public_access, "enabled", True)
+    body = {"entries": [TITMOUSE_ADDED_IN_RUSSIAN]}
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        anonymous = await client.post(NAMES, json=body)
+        guest = await client.post(
+            NAMES, json=body, headers={"Authorization": "Bearer " + create_access_token("names-guest", "guest")}
+        )
+
+    assert anonymous.status_code in (401, 403)
+    assert guest.status_code == 403
+    assert "Titmouse" not in anonymous.text + guest.text
+
+
+@pytest.mark.asyncio
+async def test_a_list_longer_than_settings_can_hold_is_refused():
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(NAMES, json={"entries": [{"common_name": f"Bird {n}"} for n in range(501)]})
+
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_a_long_list_asks_the_provider_for_a_few_names_each_read():
+    from app.services import species_entry_names
+
+    uncached = [{"common_name": f"Bird {n}", "taxa_id": 900000 + n} for n in range(30)]
+    asked: list[int] = []
+
+    async def provider(self, taxa_id: int, lang: str) -> str:
+        asked.append(taxa_id)
+        return f"Uccello {taxa_id}"
+
+    with patch("app.services.taxonomy.taxonomy_service.TaxonomyService._lookup_localized_inaturalist", new=provider):
+        first = await names_for([TITMOUSE_ADDED_IN_RUSSIAN, *uncached], "it")
+        assert len(asked) == species_entry_names.TAXON_NAME_PROVIDER_LOOKUPS_PER_READ
+        assert first[0] == "Cincia bicolore"
+        assert sum(name is not None for name in first[1:]) == len(asked)
+
+        await names_for([TITMOUSE_ADDED_IN_RUSSIAN, *uncached], "it")
+
+    # The second read asks for the next few, never again for a name it has cached.
+    assert len(asked) == 2 * species_entry_names.TAXON_NAME_PROVIDER_LOOKUPS_PER_READ
+    assert len(set(asked)) == len(asked)
