@@ -73,6 +73,17 @@ describe('the names saved species entries are shown under', () => {
         expect(names.shownName(titmouse)).toBe('Cincia bicolore');
     });
 
+    it('shows the saved names, not the previous language, when the read after a language change fails', async () => {
+        const read = vi.fn().mockResolvedValueOnce(['Tufted Titmouse', 'Eurasian Crag Martin']).mockRejectedValueOnce(new Error('offline'));
+        const names = new SpeciesEntryNames(read);
+        await names.readMissing([titmouse, martin]);
+
+        await names.readAgain([titmouse, martin]);
+
+        expect(names.shownName(titmouse)).toBeNull();
+        expect(names.shownName(martin)).toBeNull();
+    });
+
     it('asks nothing for an empty list', async () => {
         const read = vi.fn();
         const names = new SpeciesEntryNames(read);

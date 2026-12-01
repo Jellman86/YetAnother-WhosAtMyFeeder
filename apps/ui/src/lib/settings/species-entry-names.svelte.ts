@@ -57,6 +57,12 @@ export class SpeciesEntryNames {
         } catch (error) {
             console.warn('Could not read species names in this language; showing the saved names', error);
             for (const key of keys) asked.delete(key);
+            // Names kept from the previous language would claim a language the page is no longer in.
+            if (language === this.#language && keys.some((key) => this.#names.has(key))) {
+                const names = new Map(this.#names);
+                for (const key of keys) names.delete(key);
+                this.#names = names;
+            }
             return;
         }
         if (language !== this.#language) return;
