@@ -59,7 +59,7 @@
     import { currentMoment, groupCandidatesIntoMoments, outlineLabelClass, outlineLabelPlace, preferredCandidate, type FrameMoment } from '../utils/frame-moments';
     import { WholeScenePeek } from '../utils/whole-scene-peek.svelte';
     import { photoFitFor, type PhotoFit } from '../utils/photo-fit';
-    import { feederSpeciesEmptyNote, speciesPickerHeading, speciesPickerNames } from '../utils/species-picker';
+    import { feederSpeciesEmptyNote, speciesPickerHeading, speciesPickerNames, withoutCurrentSpecies } from '../utils/species-picker';
     import { detectionsStore, type ReclassificationProgress } from '../stores/detections.svelte';
     import { settingsStore } from '../stores/settings.svelte';
     import { authStore } from '../stores/auth.svelte';
@@ -691,6 +691,8 @@
     let isSearching = $state(false);
     let feederSpeciesFailed = $state(false);
     const tagSearching = $derived(tagSearchQuery.trim().length > 0);
+    // Until something is typed, the record's own species is left out: this picker is for a different one.
+    const tagChoices = $derived(tagSearching ? searchResults : withoutCurrentSpecies(searchResults, detection));
     const debugUiEnabled = $derived(settingsStore.settings?.debug_ui_enabled ?? false);
     let isDarkMode = $state(false);
 
@@ -2647,7 +2649,7 @@
                         <p id="manual-tag-species-choices" class="px-4 pb-1 pt-2 text-2xs font-semibold text-muted">
                             {speciesPickerHeading(tagSearching, $_)}
                         </p>
-                        {#each searchResults as result}
+                        {#each tagChoices as result}
                             {@const names = speciesPickerNames(result)}
                             {@const isPending = updatingTag && pendingManualTagId === result.id}
                             <button
@@ -2670,12 +2672,12 @@
                                 {/if}
                             </button>
                         {/each}
-                        {#if searchResults.length === 0}
+                        {#if tagChoices.length === 0}
                             <p class="px-4 py-6 text-sm text-muted italic text-center">
                                 {#if tagSearching}
                                     {isSearching ? $_('common.loading') : $_('detection.tagging.no_results')}
                                 {:else}
-                                    {feederSpeciesEmptyNote({ loading: isSearching, failed: feederSpeciesFailed, recordedCount: 0 }, $_)}
+                                    {feederSpeciesEmptyNote({ loading: isSearching, failed: feederSpeciesFailed, recordedCount: searchResults.length }, $_)}
                                 {/if}
                             </p>
                         {/if}

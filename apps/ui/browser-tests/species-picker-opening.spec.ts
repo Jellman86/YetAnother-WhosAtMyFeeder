@@ -85,6 +85,8 @@ test.describe('Pick a different species', () => {
         await expect(picker.getByText('Seen at this feeder', { exact: true })).toBeVisible();
         await expect(picker.getByRole('button', { name: /^Dunnock Prunella modularis$/ })).toBeVisible();
         await expect(picker.getByRole('button', { name: /^European Robin Erithacus rubecula$/ })).toBeVisible();
+        // The record's own species (a Eurasian Blue Tit) is left out: the picker is for a different one.
+        await expect(picker).not.toContainText('Eurasian Blue Tit');
         for (const label of modelOnly) await expect(picker).not.toContainText(label);
 
         await picker.getByRole('textbox', { name: 'Search species…' }).fill('Goldcrest');
@@ -96,6 +98,12 @@ test.describe('Pick a different species', () => {
         const picker = await openRecordPicker(page, { results: [] });
         await expect(picker).toContainText('No species recorded yet. Search the full list above.');
         await expect(picker).not.toContainText('No matching species found');
+    });
+
+    test('when the only species recorded is the record\'s own, says no other species', async ({ page }) => {
+        const picker = await openRecordPicker(page, { results: [blueTit] });
+        await expect(picker).toContainText('No other species recorded yet. Search the full list above.');
+        await expect(picker.getByRole('button', { name: /^Eurasian Blue Tit/ })).toHaveCount(0);
     });
 
     test('when this feeder\'s species cannot load, says so instead of offering model labels', async ({ page }) => {
