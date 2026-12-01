@@ -1964,7 +1964,14 @@ snapshot, not a destructive queue-control API.
   - The `species` filter and `search` of the same three endpoints match the name BirdNET-Go stored
     and the scientific name, and also the name a call is shown under in the request's language when
     that name comes from the species catalogue or the eBird name store (a species only ever heard),
-    so a search for the name on screen finds it
+    so a search for the name on screen finds it. From three characters they also match the species
+    catalogue's other names for a heard species: its names in every language the catalogue holds,
+    its recorded scientific synonyms, and the names recorded under those synonyms (so
+    `Eurasian Jackdaw` finds calls of *Coloeus monedula*). A text found in the other names of more
+    than 20 heard species is too common to be a name, and then only the shown name is matched. The
+    shown and catalogue names are compared case-insensitively in any script; the stored name and the
+    scientific name are compared by SQLite, which ignores case for ASCII letters only. All of it is
+    read from local files
   - `GET /api/audio/history`, `GET /api/audio/summary` and `GET /api/audio/activity-heatmap` read an
     explicit `start_date`/`end_date` pair in place of `days`. Both requested ends are inclusive: a
     call at exactly `start_date` or exactly `end_date` is counted. A guest's window is then cut to the

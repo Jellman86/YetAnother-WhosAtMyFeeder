@@ -739,9 +739,11 @@ class AudioHistoryRepository:
     ) -> tuple[str, list]:
         """The WHERE clause for the history filters.
 
-        `species` and `search` match the stored BirdNET-Go name as text. `species_named` and
-        `search_named` are the casefolded scientific names whose shown name matches that text,
-        so a call is also found by the name it is shown under in the reader's language (#1160).
+        `species` and `search` match the stored BirdNET-Go name and the scientific name as text
+        (#1167). `species_named` and `search_named` are the casefolded scientific names with a
+        name matching that text, so a call is also found by the name it is shown under in the
+        reader's language (#1160) and by the catalogue's other names for it (#1162). Both are
+        casefolded in Python, since SQLite's LOWER() folds ASCII only.
         """
         clauses: list[str] = ["is_hidden = 1" if only_hidden else "is_hidden = 0"]
         params: list = []
@@ -760,9 +762,10 @@ class AudioHistoryRepository:
             clauses.append("timestamp < ?")
             params.append(serialize_storage_datetime(maximum_end))
         if species:
+            species_like = f"%{species.strip().casefold()}%"
             named, named_params = _scientific_name_in(species_named)
-            clauses.append(f"(LOWER(species) LIKE ? OR {named})")
-            params.extend([f"%{species.strip().casefold()}%", *named_params])
+            clauses.append(f"(LOWER(species) LIKE ? OR LOWER(COALESCE(scientific_name, '')) LIKE ? OR {named})")
+            params.extend([species_like, species_like, *named_params])
         if scientific_name and scientific_name.strip():
             # One species exactly. `species` above is a search over the stored common name, so it
             # also finds every name that contains the text, and it never matches a translated name.

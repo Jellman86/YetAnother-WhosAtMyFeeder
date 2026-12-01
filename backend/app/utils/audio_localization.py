@@ -21,7 +21,7 @@ from app.services.localized_names import localized_names
 from app.services.species_catalog_resolver import species_catalog_resolver
 from app.services.species_names import SpeciesLanguageNames, normalize_language, species_name_lookup
 from app.services.taxonomy.taxonomy_service import taxonomy_service
-from app.utils.heard_only_names import name_from_scientific_name
+from app.utils.heard_only_names import name_from_scientific_name, species_named_by
 
 log = structlog.get_logger()
 
@@ -154,30 +154,48 @@ async def _name_from_scientific_names(detections: list[dict], lang: str) -> None
             d["species"] = chosen
 
 
-async def scientific_names_shown_as(text: str | None, lang: str, heard: Iterable[str]) -> frozenset[str]:
-    """The casefolded scientific names, out of `heard`, whose local name in `lang` contains `text`.
+def _search_names_for(
+    scientific_names: Iterable[str], language: str
+) -> tuple[dict[str, list[Optional[str]]], dict[str, frozenset[str]]]:
+    """The names each species is shown under in `language`, and every other name the catalogue records.
 
-    A heard-only species is shown under the local stores' name, not the string
-    BirdNET-Go stored, so a search for the name on screen needs this to find it.
-    Local files only, read once per call, off the event loop; nothing on failure.
+    Both keyed by casefolded scientific name. Synchronous file reads: run it off the event loop.
     """
-    needle = (text or "").strip().casefold()
+    local_names = _local_names_for(scientific_names, language)
+    shown: dict[str, list[Optional[str]]] = {}
+    for key, (catalogue, ebird_name) in local_names.items():
+        shown[key] = [ebird_name]
+        if catalogue is not None:
+            shown[key].extend((catalogue.in_language, catalogue.stand_in))
+    identities = {
+        key: species_id
+        for key in local_names
+        if (species_id := resolve_audio_identity(key, resolver=species_catalog_resolver)) is not None
+    }
+    recorded = species_name_lookup.other_names(set(identities.values()))
+    other = {key: recorded[species_id] for key, species_id in identities.items() if species_id in recorded}
+    return shown, other
+
+
+async def scientific_names_known_as(text: str | None, lang: str, heard: Iterable[str]) -> frozenset[str]:
+    """The casefolded scientific names, out of `heard`, with a name containing `text`.
+
+    A heard-only species is shown under the local stores' name, not the string BirdNET-Go
+    stored, so a search for the name on screen needs this to find it (#1160). Any other name the
+    catalogue records for it, in another language or under a former genus, finds it too (#1162),
+    within the limits `species_named_by` sets. Local files only, read once per call, off the event
+    loop; nothing on failure.
+    """
+    needle = (text or "").strip()
     names = {name.strip() for name in heard if name and name.strip()}
     if not needle or not names:
         return frozenset()
     try:
-        local_names = await asyncio.to_thread(_local_names_for, names, normalize_language(lang))
+        shown, other = await asyncio.to_thread(_search_names_for, names, normalize_language(lang))
     except Exception as exc:
         log.warning("Audio name search fallback failed", lang=lang, error=str(exc))
         return frozenset()
-    matched: set[str] = set()
-    for key, (catalogue, ebird_name) in local_names.items():
-        shown = [ebird_name]
-        if catalogue is not None:
-            shown.extend((catalogue.in_language, catalogue.stand_in))
-        if any(name and needle in name.casefold() for name in shown):
-            matched.add(key)
-    return frozenset(matched)
+    return species_named_by(needle, shown=shown, other=other)
 
 
 async def localize_audio_detections(
