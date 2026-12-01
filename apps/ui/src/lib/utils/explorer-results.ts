@@ -46,11 +46,13 @@ export interface ExplorerCountMessage {
 /**
  * The count states visits and captures together (#1152). The unit the results are listed in
  * leads, so it is the figure the pages and the filter counts follow; the other unit of the same
- * results follows it. With no other figure read, the listed one stands alone.
+ * results follows it. With no other figure read, or nothing found, the listed one stands alone:
+ * "0 visits, from 0 captures" would state a zero the count otherwise leaves out.
  */
 export function explorerCountMessage(unit: 'visits' | 'captures', total: number, other: number | null): ExplorerCountMessage {
+    const alone = other === null || total === 0;
     if (unit === 'visits') {
-        return other === null
+        return alone
             ? { key: 'visits.total', values: { count: total }, fallback: '{count, plural, one {# visit} other {# visits}}' }
             : {
                   key: 'visits.total_from_captures',
@@ -58,7 +60,7 @@ export function explorerCountMessage(unit: 'visits' | 'captures', total: number,
                   fallback: '{count, plural, one {# visit} other {# visits}}, from {captures, plural, one {# capture} other {# captures}}'
               };
     }
-    return other === null
+    return alone
         ? { key: 'visits.total_captures', values: { count: total }, fallback: '{count, plural, one {# capture} other {# captures}}' }
         : {
               key: 'visits.total_captures_in_visits',

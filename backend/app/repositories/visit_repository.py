@@ -448,7 +448,9 @@ class VisitRepository(DetectionRepository):
 
         The captures are exactly the capture count's (``capture_filter_sql``), so the number matches the
         capture list. The visits are grouped over every camera, as visits never span two. Each capture
-        belongs to one visit, so the visits are never more than the captures.
+        belongs to one visit, so the visits are never more than the captures. A visit is told apart by
+        its bird, camera and number, so the photo each visit shows is never chosen: that ordering
+        doubled the cost over a long history, and the Captures view waits on this count.
         """
         joins, conditions, params = await self.capture_filter_sql(
             start_date=start,
@@ -471,7 +473,8 @@ class VisitRepository(DetectionRepository):
         where = " AND ".join(conditions) or "1 = 1"
         query = f"""WITH {cte}, counted_captures AS (SELECT DISTINCT d.id FROM detections d {joins} WHERE {where})
             SELECT (SELECT COUNT(*) FROM counted_captures),
-                (SELECT COUNT(DISTINCT m.visit_id) FROM visit_members m WHERE m.id IN (SELECT id FROM counted_captures))"""
+                (SELECT COUNT(*) FROM (SELECT DISTINCT m.visit_identity, m.camera_name, m.visit_number
+                    FROM visit_numbered m WHERE m.id IN (SELECT id FROM counted_captures)))"""
         async with self.db.execute(query, [*cte_params, *params]) as cursor:
             captures, visits = await cursor.fetchone()
         return int(captures), int(visits)

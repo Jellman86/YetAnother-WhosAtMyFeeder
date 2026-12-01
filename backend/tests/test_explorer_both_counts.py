@@ -79,6 +79,13 @@ async def history(migrated_history_db, monkeypatch):
         # The owner named one capture of a three-capture visit: the visit is confirmed, two of its captures are not.
         async with get_db() as db:
             await db.execute("UPDATE detections SET manual_tagged = 1 WHERE frigate_event = 'bb-3'")
+            # One capture of that visit also holds a robin: "Multiple bird species" picks one capture of three.
+            await db.executemany(
+                """INSERT INTO bird_observations (frigate_event, bird_index, candidate_id, clip_variant,
+                frame_index, crop_box_json, species, classifier_score, manual_species, is_hidden)
+                VALUES ('bb-2', ?, 'crop', 'event', 0, '[0,0,10,10]', ?, .9, 0, 0)""",
+                [(0, "Turdus merula"), (1, "Erithacus rubecula")],
+            )
             await db.commit()
         yield
     finally:
@@ -142,6 +149,7 @@ SCOPES = [
     {**TODAY_WINDOW, "favorites": "true"},
     {"audio_confirmed_only": "true"},
     {**TODAY_WINDOW, "owner_confirmed_only": "true"},
+    {**TODAY_WINDOW, "multiple_species_only": "true"},
     {**TODAY_WINDOW, "only_hidden": "true"},
     _GUEST,
     (_GUEST, {"species": DOVE}),
@@ -154,6 +162,7 @@ SCOPE_IDS = [
     "favourites",
     "audio",
     "owner-confirmed",
+    "multiple-species",
     "hidden",
     "guest",
     "guest-species",
@@ -226,12 +235,17 @@ async def test_the_fixture_holds_the_known_pairs():
         _, today = await _visits_view(client, TODAY_WINDOW)
         _, favourites_as_visits = await _visits_view(client, {**TODAY_WINDOW, "favorites": "true"})
         _, favourites_as_captures = await _captures_view(client, {**TODAY_WINDOW, "favorites": "true"})
+        _, mixed_as_visits = await _visits_view(client, {**TODAY_WINDOW, "multiple_species_only": "true"})
+        _, mixed_as_captures = await _captures_view(client, {**TODAY_WINDOW, "multiple_species_only": "true"})
 
     # Today: blackbird 2 visits of 4, the stored dove's visit of 3, nine more single-capture visits.
     assert today == (12, 16)
     # A favourite marks a whole visit in Visits, and only itself in Captures.
     assert favourites_as_visits == (3, 7)
     assert favourites_as_captures == (3, 3)
+    # So does a capture holding two species: its visit of three in Visits, the one capture in Captures.
+    assert mixed_as_visits == (1, 3)
+    assert mixed_as_captures == (1, 1)
 
 
 @pytest.mark.asyncio
@@ -271,3 +285,26 @@ async def test_a_capture_arriving_after_one_read_is_in_both_numbers_of_the_next(
 
     # The new capture joins the patio blackbird's visit: one more capture, no more visits.
     assert after == (before[0], before[1] + 1) == as_visits
+
+
+@pytest.mark.asyncio
+async def test_the_capture_count_numbers_visits_without_ordering_their_photos():
+    # Over a long history the Captures view waits on this count, and choosing each visit's
+    # representative, latest and first capture doubles the cost of finding which visit a capture is in.
+    from app.repositories.visit_repository import VisitRepository
+
+    async with get_db() as db:
+        statements: list[str] = []
+        await db.set_trace_callback(statements.append)
+        try:
+            counts = await VisitRepository(db).capture_and_visit_counts(
+                start=TODAY, end=TODAY.replace(hour=23, minute=59, second=59), gap_seconds=120, favorite_only=True
+            )
+        finally:
+            await db.set_trace_callback(None)
+        [statement] = [text for text in statements if "visit_source AS" in text]
+        async with db.execute(f"EXPLAIN QUERY PLAN {statement}") as cursor:
+            plan = " ".join(str(row[3]) for row in await cursor.fetchall())
+
+    assert counts == (3, 3)
+    assert "visit_members" not in plan, plan

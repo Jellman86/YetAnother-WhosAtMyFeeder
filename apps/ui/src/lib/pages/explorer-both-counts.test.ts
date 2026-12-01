@@ -49,6 +49,13 @@ describe('the Explorer count states visits and captures together', () => {
         expect(say('captures', 107, null)).toBe('107 captures');
     });
 
+    it('states no second zero when nothing was found', async () => {
+        // A figure that would be zero is left out of the count; with no results the other is zero too.
+        await locale.set('en');
+        expect(say('visits', 0, 0)).toBe('0 visits');
+        expect(say('captures', 0, 0)).toBe('0 captures');
+    });
+
     it('takes only a real number from the server as the other figure', () => {
         expect(measuredFigure(107)).toBe(107);
         expect(measuredFigure(0)).toBe(0);
