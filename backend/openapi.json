@@ -17799,6 +17799,34 @@
         "title": "RecordingClipFetchResponse",
         "type": "object"
       },
+      "RefillCameraList": {
+        "properties": {
+          "cameras": {
+            "description": "The cameras a refill may name, in the order Settings or Frigate lists them",
+            "items": {
+              "type": "string"
+            },
+            "title": "Cameras",
+            "type": "array"
+          },
+          "source": {
+            "description": "chosen: the cameras chosen under Cameras to watch; frigate: none are chosen, so every Frigate camera is watched and this is Frigate's list; frigate_unreadable: none are chosen and Frigate's list could not be read, so a refill can be recorded only without a camera",
+            "enum": [
+              "chosen",
+              "frigate",
+              "frigate_unreadable"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cameras",
+          "source"
+        ],
+        "title": "RefillCameraList",
+        "type": "object"
+      },
       "RestoreDiagnosticsRequest": {
         "properties": {
           "ids": {
@@ -39180,6 +39208,39 @@
           }
         ],
         "summary": "Create Refill",
+        "tags": [
+          "refills"
+        ]
+      }
+    },
+    "/api/refills/cameras": {
+      "get": {
+        "description": "The cameras a refill may name, as the record dialog offers them.",
+        "operationId": "list_refill_cameras_api_refills_cameras_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefillCameraList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "List Refill Cameras",
         "tags": [
           "refills"
         ]

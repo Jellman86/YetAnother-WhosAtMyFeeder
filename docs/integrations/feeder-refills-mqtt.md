@@ -36,7 +36,9 @@ A message is a small JSON object. Every field is optional:
 
 YA-WAMF applies the same rules as a refill recorded by hand:
 
-- A time in the future, or a camera YA-WAMF does not watch, is refused.
+- A time in the future, or a camera YA-WAMF does not watch, is refused. With no camera chosen
+  under Cameras to watch, every Frigate camera is watched, so any camera Frigate lists is accepted;
+  if Frigate cannot be reached when the message arrives, a message naming a camera is refused.
 - Two refills of the same camera (or of no camera) within 15 minutes are one refill. A
   door that opens and closes, or a button pressed twice, records once.
 - The same `id` records one refill, even when the message is delivered again. A refill keeps up

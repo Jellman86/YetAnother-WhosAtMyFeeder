@@ -136,12 +136,27 @@ describe('refillAge', () => {
 });
 
 describe('camerasToOffer', () => {
-    it('preselects the only camera when exactly one is configured', () => {
-        expect(camerasToOffer(['birdcam'])).toEqual({ options: ['birdcam'], preselected: 'birdcam' });
+    const read = (cameras: string[], source: 'chosen' | 'frigate' | 'frigate_unreadable' = 'chosen') => ({ state: 'read' as const, list: { cameras, source } });
+
+    it('preselects the only camera when exactly one can be named', () => {
+        expect(camerasToOffer(read(['birdcam']))).toEqual({ options: ['birdcam'], preselected: 'birdcam', unavailable: null });
     });
 
-    it('preselects no camera when several or none are configured, and lists each name once', () => {
-        expect(camerasToOffer(['birdcam', 'patiocam', 'birdcam', ' '])).toEqual({ options: ['birdcam', 'patiocam'], preselected: '' });
-        expect(camerasToOffer(undefined)).toEqual({ options: [], preselected: '' });
+    it('preselects no camera when several can be named, and lists each name once', () => {
+        expect(camerasToOffer(read(['birdcam', 'patiocam', 'birdcam', ' ']))).toEqual({ options: ['birdcam', 'patiocam'], preselected: '', unavailable: null });
+    });
+
+    it('offers Frigate\'s cameras when every Frigate camera is watched, as in #1174', () => {
+        expect(camerasToOffer(read(['birdcam'], 'frigate'))).toEqual({ options: ['birdcam'], preselected: 'birdcam', unavailable: null });
+    });
+
+    it('says why only No camera can be chosen', () => {
+        expect(camerasToOffer({ state: 'reading' }).unavailable).toBe('reading');
+        expect(camerasToOffer({ state: 'failed' }).unavailable).toBe('failed');
+        expect(camerasToOffer(read([], 'frigate_unreadable')).unavailable).toBe('frigate_unreadable');
+        expect(camerasToOffer(read([], 'frigate')).unavailable).toBe('no_cameras');
+        for (const state of [{ state: 'reading' as const }, { state: 'failed' as const }, read([], 'frigate_unreadable'), read([], 'frigate')]) {
+            expect(camerasToOffer(state)).toMatchObject({ options: [], preselected: '' });
+        }
     });
 });

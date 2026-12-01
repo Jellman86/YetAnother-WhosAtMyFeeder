@@ -2495,6 +2495,10 @@ export interface components {
     recording_state: "complete" | "partial";
     status: "ready" | "partial";
 };
+    RefillCameraList: {
+    cameras: Array<string>;
+    source: "chosen" | "frigate" | "frigate_unreadable";
+};
     RestoreDiagnosticsRequest: {
     ids: Array<string>;
 };
@@ -5827,6 +5831,15 @@ export interface paths {
       query: never;
       requestBody: components['schemas']['FeederRefillCreate'];
       response: components['schemas']['FeederRefillRecorded'];
+    };
+  };
+  "/api/refills/cameras": {
+    get: {
+      operationId: "list_refill_cameras_api_refills_cameras_get";
+      path: never;
+      query: never;
+      requestBody: unknown;
+      response: components['schemas']['RefillCameraList'];
     };
   };
   "/api/refills/{refill_id}": {

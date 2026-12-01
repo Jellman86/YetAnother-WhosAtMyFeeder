@@ -7,6 +7,12 @@ const REFILL_TIMEOUT_MS = 15_000;
 export type TimelineRefill = components['schemas']['DetectionsTimelineRefill'];
 type FeederRefillCreate = components['schemas']['FeederRefillCreate'];
 export type FeederRefillRecorded = components['schemas']['FeederRefillRecorded'];
+type RefillCameraList = components['schemas']['RefillCameraList'];
+
+/** The cameras a refill may name: those chosen in Settings, or Frigate's when every camera is watched. */
+export function fetchRefillCameras(signal?: AbortSignal): Promise<RefillCameraList> {
+    return apiFetchJson<RefillCameraList>(`${API_BASE}/refills/cameras`, { signal, timeoutMs: REFILL_TIMEOUT_MS });
+}
 
 /** Record a refill. A repeat of one already stored records nothing and returns that one. */
 export function recordRefill(input: FeederRefillCreate): Promise<FeederRefillRecorded> {

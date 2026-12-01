@@ -16,11 +16,11 @@ from typing import Literal
 
 import structlog
 
-from app.config import settings
 from app.config_models import FrigateSettings
 from app.database import get_db
 from app.repositories.feeder_refill_repository import FeederRefillRepository
 from app.services.feeder_refills import RefillRefused, RefillRequest, record_refill
+from app.services.refill_cameras import refill_cameras_for
 from app.utils.api_datetime import parse_exact_instant
 
 log = structlog.get_logger()
@@ -157,13 +157,14 @@ async def record_refill_message(payload: bytes, *, retained: bool, now: datetime
     except RefillMessageIgnored as ignored:
         log.warning("Refill message ignored", reason=ignored.reason, payload_len=len(payload), retained=retained)
         return f"ignored:{ignored.reason}"
+    cameras = await refill_cameras_for(request.camera_name)
     try:
         async with get_db() as db:
             decision = await record_refill(
                 FeederRefillRepository(db),
                 request,
                 now=now,
-                configured_cameras=settings.frigate.camera,
+                cameras=cameras,
                 daily_cap=REFILL_MQTT_DAILY_CAP,
                 max_event_ids_per_refill=REFILL_MQTT_EVENT_IDS_PER_REFILL,
             )
