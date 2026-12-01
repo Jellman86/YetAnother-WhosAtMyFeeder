@@ -112,7 +112,7 @@ async def _taxa_ids_for(
         return await resolve_all(conn)
 
 
-def _local_names_for(
+def local_names_for(
     scientific_names: Iterable[str], language: str
 ) -> dict[str, tuple[Optional[SpeciesLanguageNames], Optional[str]]]:
     """Catalogue and eBird names for a set of scientific names, keyed casefolded.
@@ -142,7 +142,7 @@ async def _name_from_scientific_names(detections: list[dict], lang: str) -> None
         return
     language = normalize_language(lang)
     try:
-        local_names = await asyncio.to_thread(_local_names_for, scientific_names, language)
+        local_names = await asyncio.to_thread(local_names_for, scientific_names, language)
     except Exception as exc:
         log.warning("Audio scientific-name fallback failed", lang=language, error=str(exc))
         return
@@ -161,7 +161,7 @@ def _search_names_for(
 
     Both keyed by casefolded scientific name. Synchronous file reads: run it off the event loop.
     """
-    local_names = _local_names_for(scientific_names, language)
+    local_names = local_names_for(scientific_names, language)
     shown: dict[str, list[Optional[str]]] = {}
     for key, (catalogue, ebird_name) in local_names.items():
         shown[key] = [ebird_name]

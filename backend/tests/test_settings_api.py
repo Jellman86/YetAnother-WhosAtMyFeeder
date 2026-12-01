@@ -1340,6 +1340,40 @@ async def test_settings_roundtrip_blocked_species(client: httpx.AsyncClient):
 
 
 @pytest.mark.asyncio
+async def test_an_older_tab_saving_a_copied_scientific_name_back_keeps_the_block(client: httpx.AsyncClient):
+    """An open tab from before #1166 still holds the searched text in both names; saving it is tidied."""
+    from app.utils.blocked_species import is_blocked_species
+
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+    before_payload = (await client.get("/api/settings")).json()
+    old_shape = {"scientific_name": "Tristrams starling", "common_name": "Tristrams starling", "taxa_id": None}
+    update_payload = {
+        "frigate_url": before_payload["frigate_url"],
+        "mqtt_server": before_payload["mqtt_server"],
+        "classification_threshold": before_payload["classification_threshold"],
+        "blocked_species": [old_shape],
+    }
+
+    try:
+        for _ in range(2):
+            post_resp = await client.post("/api/settings", json=update_payload)
+            assert post_resp.status_code == 200, post_resp.text
+            after_payload = (await client.get("/api/settings")).json()
+            assert after_payload["blocked_species"] == [
+                {"scientific_name": None, "common_name": "Tristrams starling", "taxa_id": None}
+            ]
+        assert is_blocked_species(
+            blocked_labels=[], blocked_species=settings.classification.blocked_species, label="Tristrams starling"
+        )
+    finally:
+        restore_resp = await client.post(
+            "/api/settings", json={**update_payload, "blocked_species": before_payload["blocked_species"]}
+        )
+        assert restore_resp.status_code == 200, restore_resp.text
+
+
+@pytest.mark.asyncio
 async def test_settings_roundtrip_notification_species_filters(client: httpx.AsyncClient):
     settings.auth.enabled = False
     settings.public_access.enabled = False

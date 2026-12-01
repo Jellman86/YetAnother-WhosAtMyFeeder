@@ -5,7 +5,7 @@ import httpx
 from typing import Any, List, Optional, Literal, TypeVar
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError, create_model, field_validator
 import structlog
@@ -33,6 +33,8 @@ from app.models.public_settings import PublicSettings, build_public_settings
 from app.repositories.detection_repository import DetectionRepository
 
 from app.services.blocked_species_leftovers import captures_still_carrying_blocked_names
+from app.services.species_entry_names import names_for_entries
+from app.utils.language import get_user_language
 from app.services.canonical_identity_repair_service import canonical_identity_repair_service
 from app.services.telemetry_service import collect_runtime_telemetry_payload, telemetry_service
 from app.services.notification_service import notification_service
@@ -1968,6 +1970,36 @@ class BlockedSpeciesLeftoversResponse(BaseModel):
 
     species: List[BlockedSpeciesLeftoverResponse]
     labels: List[BlockedLabelLeftoverResponse]
+
+
+class SpeciesEntryNamesRequest(BaseModel):
+    """Saved species entries to name, as Settings holds them (blocked species, notification filters)."""
+
+    entries: List[BlockedSpeciesEntry] = Field(max_length=500)
+
+
+class SpeciesEntryNamesResponse(BaseModel):
+    """One name per entry, in the order asked."""
+
+    names: List[Optional[str]] = Field(
+        description=(
+            "The entry's common name in the request language, or null where it has no taxon id and no "
+            "scientific name that resolves to a real taxon; show the saved common name, then the "
+            "scientific name, instead."
+        )
+    )
+
+
+@router.post("/settings/species-names", response_model=SpeciesEntryNamesResponse)
+async def name_species_entries(
+    request: Request, body: SpeciesEntryNamesRequest, auth: AuthContext = Depends(require_owner)
+):
+    """Names for saved species entries in the reader's language. Owner only; saves nothing.
+
+    The saved common name is what blocking matches on, so the language shown is worked out when the
+    list is read and never written back (#1165).
+    """
+    return SpeciesEntryNamesResponse(names=await names_for_entries(body.entries, get_user_language(request)))
 
 
 @router.get("/settings/blocked-species/leftovers", response_model=BlockedSpeciesLeftoversResponse)

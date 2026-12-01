@@ -294,7 +294,7 @@ async def _lookup_species_search_taxonomy(
         if text and text not in candidates:
             candidates.append(text)
 
-    taxonomy = await SpeciesRepository(db).lookup_taxonomy_for_names(candidates, lang)
+    taxonomy = await SpeciesRepository(db).lookup_taxonomy_for_names(candidates, lang, accept_not_found=False)
     if taxonomy:
         return taxonomy
 
@@ -361,7 +361,7 @@ def _dedupe_species_search_results(results: list[dict]) -> list[dict]:
         survivor = _pick_preferred_species_search_result(existing, result)
         replaced = result if survivor is existing else existing
         merged = dict(survivor)
-        for field in ("scientific_name", "common_name", "taxa_id"):
+        for field in ("scientific_name", "common_name", "taxa_id", "canonical_common_name"):
             if merged.get(field) in (None, "") and replaced.get(field) not in (None, ""):
                 merged[field] = replaced[field]
         deduped[key] = merged
@@ -404,7 +404,9 @@ async def _hydrate_species_search_results(
                 log.warning("Species search taxonomy hydration failed", label=label, error=safe_error_message(exc))
                 return
 
-            if not taxonomy:
+            # A miss hands back the searched text as its scientific name. Offering that would let
+            # the blocked species picker save an identity nothing resolved (#1166).
+            if not taxonomy or taxonomy.get("is_not_found"):
                 return
 
             if not item.get("scientific_name") and taxonomy.get("scientific_name"):
@@ -431,6 +433,7 @@ async def _hydrate_species_search_results(
 
             if not item.get("common_name") and common_name:
                 item["common_name"] = common_name
+                item["canonical_common_name"] = taxonomy.get("common_name")
 
     await asyncio.gather(*(_hydrate_one(item) for item in candidates), return_exceptions=True)
 
@@ -607,7 +610,26 @@ async def search_species(
         # first pass already decided they were different.
         results = _dedupe_species_search_results(results)
 
+    await _add_names_to_save(results, lang)
     return results
+
+
+async def _add_names_to_save(results: list[dict], lang: str) -> None:
+    """In place: the name a saved entry keeps, which does not depend on the reader's language.
+
+    Only a taxon's name is ever translated here, so a result without a taxon id already shows the
+    name it was found under.
+    """
+    for result in results:
+        result["canonical_common_name"] = result.get("canonical_common_name") or result.get("common_name")
+    translated = [result for result in results if result.get("taxa_id") and lang != "en"]
+    if not translated:
+        return
+    async with get_db() as db:
+        for result in translated:
+            canonical = await taxonomy_service.get_canonical_english_name(int(result["taxa_id"]), db=db)
+            if canonical:
+                result["canonical_common_name"] = canonical
 
 
 def _is_bird_article(data: dict) -> bool:

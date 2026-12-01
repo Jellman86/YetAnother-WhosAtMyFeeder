@@ -253,3 +253,25 @@ async def test_block_tells_other_open_tabs_that_the_blocked_list_changed(monkeyp
 
     changes = [call.args[0] for call in sent.await_args_list if call.args[0]["type"] == "settings_updated"]
     assert [change["data"]["changed_fields"] for change in changes] == [["blocked_species"]]
+
+
+@pytest.mark.asyncio
+async def test_blocking_a_name_no_lookup_resolved_saves_no_scientific_name():
+    """The label is not a scientific name just because nothing else named the bird (#1166)."""
+    label = "Tristrams starling"
+    async with get_db() as db:
+        await db.execute(
+            """
+            INSERT INTO detections (frigate_event, camera_name, detection_time, detection_index, score,
+                                    display_name, category_name, classification_input_json)
+            VALUES ('unresolved', 'feeder', ?, 0, 0.79, ?, ?, ?)
+            """,
+            (serialize_storage_datetime(utc_naive_now() - timedelta(hours=2)), label, label, PHOTO_INPUT),
+        )
+        await db.commit()
+
+    assert (await block("unresolved", label)).status_code == 200
+
+    assert [entry.model_dump() for entry in settings.classification.blocked_species] == [
+        {"scientific_name": None, "common_name": label, "taxa_id": None}
+    ]
