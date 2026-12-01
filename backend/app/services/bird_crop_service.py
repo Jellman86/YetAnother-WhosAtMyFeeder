@@ -7,7 +7,7 @@ import os
 import threading
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Callable
+from typing import Any, Callable, TypedDict
 
 import cv2
 import numpy as np
@@ -170,6 +170,12 @@ class _OpenVINODetectorSession:
                 except Exception:
                     outputs.append(np.array(values[_openvino_port_name(port, "")]))
         return outputs
+
+
+class ClassificationCandidateAdmission(TypedDict):
+    confidence_threshold_ceiling: float
+    min_crop_size_ceiling: int
+    minimum_output_size: int
 
 
 class BirdCropService:
@@ -466,9 +472,7 @@ class BirdCropService:
                 [raw_candidate],
                 detector_tier="accurate",
                 fallback_reason=None,
-                confidence_threshold_ceiling=self.CLASSIFICATION_CANDIDATE_CONFIDENCE_FLOOR,
-                min_crop_size_ceiling=self.CLASSIFICATION_CANDIDATE_MIN_DETECTION_SIZE,
-                minimum_output_size=self.CLASSIFICATION_CANDIDATE_MIN_OUTPUT_SIZE,
+                **self.classification_candidate_admission(),
             )
             if not isinstance(result.get("crop_image"), Image.Image):
                 continue
@@ -663,9 +667,7 @@ class BirdCropService:
                 [candidate],
                 detector_tier="accurate",
                 fallback_reason=None,
-                confidence_threshold_ceiling=self.CLASSIFICATION_CANDIDATE_CONFIDENCE_FLOOR,
-                min_crop_size_ceiling=self.CLASSIFICATION_CANDIDATE_MIN_DETECTION_SIZE,
-                minimum_output_size=self.CLASSIFICATION_CANDIDATE_MIN_OUTPUT_SIZE,
+                **self.classification_candidate_admission(),
             )
             if not isinstance(result.get("crop_image"), Image.Image):
                 continue
@@ -734,9 +736,7 @@ class BirdCropService:
         result, available = self._generate_crop_for_tier(
             image,
             "accurate",
-            confidence_threshold_ceiling=self.CLASSIFICATION_CANDIDATE_CONFIDENCE_FLOOR,
-            min_crop_size_ceiling=self.CLASSIFICATION_CANDIDATE_MIN_DETECTION_SIZE,
-            minimum_output_size=self.CLASSIFICATION_CANDIDATE_MIN_OUTPUT_SIZE,
+            **self.classification_candidate_admission(),
         )
         return self._annotate_candidate_strategy(result, strategy=strategy), available
 
@@ -901,6 +901,18 @@ class BirdCropService:
         existing = str(updated.get("fallback_reason") or "").strip()
         updated["fallback_reason"] = f"{reason}:{existing}" if existing else reason
         return updated
+
+    def classification_candidate_admission(self) -> ClassificationCandidateAdmission:
+        """Which detections the running finder keeps as a bird and how it crops them.
+
+        Small, distant birds count down to the small-detection size and are cut at
+        the minimum output size. The device check admits birds by this same rule.
+        """
+        return {
+            "confidence_threshold_ceiling": self.CLASSIFICATION_CANDIDATE_CONFIDENCE_FLOOR,
+            "min_crop_size_ceiling": self.CLASSIFICATION_CANDIDATE_MIN_DETECTION_SIZE,
+            "minimum_output_size": self.CLASSIFICATION_CANDIDATE_MIN_OUTPUT_SIZE,
+        }
 
     def get_classification_candidate_crop_policy(self) -> dict[str, float | int | str | bool]:
         """Describe the bounded policy used for evidence-only crop candidates."""

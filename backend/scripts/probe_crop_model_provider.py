@@ -147,9 +147,7 @@ def _top_detection(
         candidates,
         detector_tier=tier,
         fallback_reason=None,
-        confidence_threshold_ceiling=service.CLASSIFICATION_CANDIDATE_CONFIDENCE_FLOOR if accurate else None,
-        min_crop_size_ceiling=service.CLASSIFICATION_CANDIDATE_MIN_DETECTION_SIZE if accurate else None,
-        minimum_output_size=service.CLASSIFICATION_CANDIDATE_MIN_OUTPUT_SIZE if accurate else None,
+        **(service.classification_candidate_admission() if accurate else {}),
     )
     if selected.get("box") is None or selected.get("confidence") is None:
         return None
