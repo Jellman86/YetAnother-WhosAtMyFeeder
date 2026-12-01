@@ -186,7 +186,15 @@
     "other_confident_hidden": "{count, plural, one {# recadrage sûr} other {# recadrages sûrs}} de {species} masqués.",
     "other_confident_showing": "Affichage de {count, plural, one {# recadrage sûr} other {# recadrages sûrs}} de {species}.",
     "show_other_confident": "Afficher",
-    "hide_other_confident": "Masquer"
+    "hide_other_confident": "Masquer",
+    "decision_saved": "Enregistrée comme {species}.",
+    "decision_hidden": "Masquée comme n'étant pas un oiseau.",
+    "decision_blocked": "{species} bloquée.",
+    "decision_undone": "Annulé. Cette capture est revenue à son état précédent.",
+    "undo_changed": "Cette capture a changé après votre décision, elle n'a donc pas été annulée. Ouvrez sa fiche pour voir ce qu'elle indique maintenant.",
+    "undo_unavailable": "Cette décision ne peut plus être annulée. Corrigez-la depuis la fiche de la capture.",
+    "undo_failed": "Impossible d'annuler. Vérifiez la connexion et réessayez.",
+    "undo_not_offered": "Sa photo a changé avec l'espèce, elle ne peut donc pas être annulée ici."
   },
   "provider_checking": "Vérification de l’accélérateur après un changement du moteur",
   "provider_fallback": "Le fournisseur d’inférence sélectionné ne fonctionne pas",

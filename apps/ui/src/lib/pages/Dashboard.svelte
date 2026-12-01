@@ -20,8 +20,8 @@
     import { createObservationProjectionLoader } from '../app/observation-projection-loader';
     import { detectionsStore } from '../stores/detections.svelte';
     import { toastStore } from '../stores/toast.svelte';
-    import type { AudioSummaryResponse, Detection, DailySummary } from '../api';
-    import { blockSuggestedSpecies, deleteDetection, hideDetection, IdentificationChangedError, updateDetectionSpecies, fetchAudioSummary, fetchDailySummary, fetchReviewQueue, fetchLeaderboardSpecies, fetchAudioSpeciesLeaderboard } from '../api';
+    import type { AudioSummaryResponse, BlockedCapture, Detection, DailySummary } from '../api';
+    import { blockSuggestedSpecies, deleteDetection, hideDetection, IdentificationChangedError, undoReviewDecision, UndoRefusedError, updateDetectionSpecies, fetchAudioSummary, fetchDailySummary, fetchReviewQueue, fetchLeaderboardSpecies, fetchAudioSpeciesLeaderboard } from '../api';
     import { readRangeCheck, speciesChecksLink, type RangeCheckReading } from '../leaderboard/species-checks';
     import { needsYourCall, type ReadingStatus, type SpeciesChecksView } from '../utils/needs-your-call';
     import type { DomesticBirdKey } from '../utils/domestic-birds';
@@ -166,14 +166,15 @@
         if (!canReview) reviewSessionOpen = false;
     });
 
-    async function identifyFromQueue(detection: Detection, species: string): Promise<void> {
+    async function identifyFromQueue(detection: Detection, species: string): Promise<string | null> {
         try {
             // The queue shows a snapshot; the server applies this only while the visit still reads as shown.
             const result = await updateDetectionSpecies(detection.frigate_event, species, detection.category_name);
             detectionsStore.recordOwnerSpeciesChoice(applyManualTagResult(detection, result));
-            toastStore.show($_('detection.species_updated', { default: 'Species updated' }), 'success');
+            // The dialog's own line says what was saved and offers Undo, so no toast competes with it.
             loadReviewQueue();
             void loadSummary();
+            return result.undo_token ?? null;
         } catch (e) {
             if (e instanceof IdentificationChangedError) {
                 // Changed elsewhere: say what it reads now, and show that rather than the old copy.
@@ -187,13 +188,14 @@
         }
     }
 
-    async function hideFromQueue(detection: Detection): Promise<void> {
+    async function hideFromQueue(detection: Detection): Promise<string | null> {
         try {
-            await hideDetection(detection.frigate_event);
+            const result = await hideDetection(detection.frigate_event);
             detectionsStore.removeDetection(detection.frigate_event, detection.detection_time);
             reviewReading = withoutEvent(reviewReading, detection.frigate_event);
             loadReviewQueue();
             void loadSummary();
+            return result.undo_token ?? null;
         } catch (e) {
             toastStore.show(getErrorMessage(e), 'error');
             throw e;
@@ -213,14 +215,14 @@
         }
     }
 
-    async function blockFromQueue(detection: Detection): Promise<Detection> {
+    async function blockFromQueue(detection: Detection): Promise<BlockedCapture> {
         try {
-            const updated = await blockSuggestedSpecies(detection.frigate_event, detection.category_name ?? detection.display_name);
-            detectionsStore.recordOwnerSpeciesChoice(updated);
+            const blocked = await blockSuggestedSpecies(detection.frigate_event, detection.category_name ?? detection.display_name);
+            detectionsStore.recordOwnerSpeciesChoice(blocked.capture);
             void settingsStore.load();
             loadReviewQueue();
             void loadSummary();
-            return updated;
+            return blocked;
         } catch (e) {
             if (e instanceof IdentificationChangedError) {
                 detectionsStore.updateDetection({ ...detection, ...e.current });
@@ -229,6 +231,22 @@
                 throw e;
             }
             toastStore.show(getErrorMessage(e), 'error');
+            throw e;
+        }
+    }
+
+    async function undoFromQueue(detection: Detection, undoToken: string): Promise<Detection> {
+        try {
+            const restored = await undoReviewDecision(detection.frigate_event, undoToken);
+            // Back as it was: undecided, visible again after Not a bird, and named again after a block.
+            detectionsStore.updateDetection(restored);
+            void settingsStore.load();
+            loadReviewQueue();
+            void loadSummary();
+            return restored;
+        } catch (e) {
+            // A refusal is said on the dialog's own line, next to the decision it is about.
+            if (!(e instanceof UndoRefusedError)) toastStore.show(getErrorMessage(e), 'error');
             throw e;
         }
     }
@@ -957,6 +975,7 @@
                 onidentify={identifyFromQueue}
                 onhide={hideFromQueue}
                 onblock={blockFromQueue}
+                onundo={undoFromQueue}
                 windowKind={deskKind}
                 ondelete={deleteFromQueue}
                 onopen={(detection) => { reviewSessionOpen = false; openRecord(detection); }}

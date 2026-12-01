@@ -186,7 +186,15 @@
     "other_confident_hidden": "{count, plural, one {# recorte confiável} other {# recortes confiáveis}} de {species} ocultos.",
     "other_confident_showing": "Mostrando {count, plural, one {# recorte confiável} other {# recortes confiáveis}} de {species}.",
     "show_other_confident": "Mostrar",
-    "hide_other_confident": "Ocultar"
+    "hide_other_confident": "Ocultar",
+    "decision_saved": "Guardada como {species}.",
+    "decision_hidden": "Ocultada por não ser uma ave.",
+    "decision_blocked": "{species} bloqueada.",
+    "decision_undone": "Desfeito. Esta captura voltou a ficar como estava.",
+    "undo_changed": "Esta captura mudou depois da sua decisão, por isso não foi desfeita. Abra o registo para ver o que indica agora.",
+    "undo_unavailable": "Esta decisão já não pode ser desfeita. Corrija-a a partir do registo da captura.",
+    "undo_failed": "Não foi possível desfazer. Verifique a ligação e tente novamente.",
+    "undo_not_offered": "A foto mudou com a espécie, por isso não pode ser desfeita aqui."
   },
   "provider_checking": "Verificando o acelerador após uma alteração do ambiente de execução",
   "provider_fallback": "O provedor de inferência selecionado não está em execução",

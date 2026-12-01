@@ -49,7 +49,9 @@
       "reclassification_failed": "重新分类失败",
       "video_analysis_paused": "由于推理连续失败，视频分析已暂时暂停。请稍后重试。",
       "video_analysis_capacity": "视频分析已达到处理上限。请在当前任务完成后重试。",
-      "identification_changed": "此次到访已在别处更改。现在显示为 {species}。"
+      "identification_changed": "此次到访已在别处更改。现在显示为 {species}。",
+      "decision_changed": "这条记录在你做出决定后已更改，因此未撤销。",
+      "undo_unavailable": "此决定已无法撤销。请重新决定以更正这条记录。"
     },
     "species": {
       "unknown_bird": "未知鸟类",

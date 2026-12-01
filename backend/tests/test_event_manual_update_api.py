@@ -147,7 +147,10 @@ async def test_manual_update_confirms_exact_existing_species_without_rewriting_t
             )
 
         assert response.status_code == 200, response.text
-        assert response.json() == {
+        answer = response.json()
+        # The confirmation can be undone from Needs your call (#1179).
+        assert isinstance(answer.pop("undo_token"), str)
+        assert answer == {
             "status": "unchanged",
             "event_id": event_id,
             "new_species": "Blue Tit",

@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from app.config_models import BlockedSpeciesEntry
 from app.models.classification_evidence import ClassificationEvidence
 from app.utils.blocked_species import is_blocked_species
+from app.utils.decision_undo import DECISION_COLUMNS, DecisionState
 from app.utils.frigate import normalize_sub_label
 from app.utils.canonical_species import (
     UNKNOWN_BIRD_DISPLAY_LABEL,
@@ -1909,8 +1910,11 @@ class DetectionRepository:
         await self.db.commit()
         return changed > 0
 
-    async def toggle_hidden(self, frigate_event: str) -> Optional[bool]:
-        """Toggle the hidden status of a detection. Returns new hidden status or None if not found."""
+    async def toggle_hidden(self, frigate_event: str, *, commit: bool = True) -> Optional[bool]:
+        """Toggle the hidden status of a detection. Returns new hidden status or None if not found.
+
+        With ``commit=False`` the caller commits, so it can read the result inside the same write.
+        """
         detection = await self.get_by_frigate_event(frigate_event)
         if not detection:
             return None
@@ -1919,7 +1923,8 @@ class DetectionRepository:
         await self.db.execute(
             "UPDATE detections SET is_hidden = ? WHERE frigate_event = ?", (1 if new_status else 0, frigate_event)
         )
-        await self.db.commit()
+        if commit:
+            await self.db.commit()
         return new_status
 
     async def favorite_detection(self, frigate_event: str, created_by: Optional[str] = None) -> Optional[bool]:
@@ -3515,6 +3520,82 @@ class DetectionRepository:
                 detection_id,
             ),
         )
+
+    async def read_decision_state(self, frigate_event: str) -> DecisionState | None:
+        """The capture's decision fields and the rows a decision adds or replaces, for undo (#1179)."""
+        columns = ", ".join(DECISION_COLUMNS)
+        async with self.db.execute(
+            f"SELECT id, {columns} FROM detections WHERE frigate_event = ?", (frigate_event,)
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None:
+            return None
+        detection_id = int(row[0])
+        choice = None
+        if await self._table_exists("detection_species_choices"):
+            async with self.db.execute(
+                """SELECT category_name, display_name, scientific_name, common_name
+                   FROM detection_species_choices WHERE detection_id = ?""",
+                (detection_id,),
+            ) as cursor:
+                choice_row = await cursor.fetchone()
+            choice = tuple(choice_row) if choice_row is not None else None
+        feedback_ids: frozenset[int] = frozenset()
+        if await self._table_exists("classification_feedback"):
+            async with self.db.execute(
+                "SELECT id FROM classification_feedback WHERE frigate_event = ?", (frigate_event,)
+            ) as cursor:
+                feedback_ids = frozenset(int(r[0]) for r in await cursor.fetchall())
+        rejection_ids: frozenset[int] = frozenset()
+        if await self._table_exists("detection_species_rejections"):
+            async with self.db.execute(
+                "SELECT id FROM detection_species_rejections WHERE detection_id = ?", (detection_id,)
+            ) as cursor:
+                rejection_ids = frozenset(int(r[0]) for r in await cursor.fetchall())
+        return DecisionState(
+            detection_id=detection_id,
+            columns=dict(zip(DECISION_COLUMNS, row[1:])),
+            species_choice=choice,
+            feedback_ids=feedback_ids,
+            rejection_ids=rejection_ids,
+        )
+
+    async def restore_decision_state(
+        self,
+        *,
+        detection_id: int,
+        columns: Mapping[str, object],
+        species_choice: tuple[object, ...] | None,
+        remove_feedback_ids: Collection[int],
+        remove_rejection_ids: Collection[int],
+    ) -> None:
+        """Write a capture's prior decision state back inside the caller's write transaction."""
+        unknown = set(columns) - set(DECISION_COLUMNS)
+        if unknown:
+            raise ValueError(f"Not a decision column: {sorted(unknown)}")
+        if columns:
+            assignments = ", ".join(f"{column} = ?" for column in columns)
+            await self.db.execute(
+                f"UPDATE detections SET {assignments} WHERE id = ?", (*columns.values(), detection_id)
+            )
+        if await self._table_exists("detection_species_choices"):
+            await self.db.execute("DELETE FROM detection_species_choices WHERE detection_id = ?", (detection_id,))
+            if species_choice is not None:
+                await self.db.execute(
+                    """INSERT INTO detection_species_choices
+                       (detection_id, category_name, display_name, scientific_name, common_name)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    (detection_id, *species_choice),
+                )
+        if remove_feedback_ids:
+            await self.db.executemany(
+                "DELETE FROM classification_feedback WHERE id = ?", [(i,) for i in remove_feedback_ids]
+            )
+        if remove_rejection_ids:
+            await self.db.executemany(
+                "DELETE FROM detection_species_rejections WHERE id = ? AND detection_id = ?",
+                [(i, detection_id) for i in remove_rejection_ids],
+            )
 
     async def apply_manual_species_tag(
         self,

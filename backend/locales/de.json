@@ -49,7 +49,9 @@
       "reclassification_failed": "Neuklassifizierung fehlgeschlagen",
       "video_analysis_paused": "Die Videoanalyse wurde nach wiederholten Inferenzfehlern vorübergehend angehalten. Versuchen Sie es später erneut.",
       "video_analysis_capacity": "Die Videoanalyse ist ausgelastet. Versuchen Sie es erneut, wenn die aktuellen Aufträge abgeschlossen sind.",
-      "identification_changed": "Dieser Besuch wurde an anderer Stelle geändert. Er lautet jetzt {species}."
+      "identification_changed": "Dieser Besuch wurde an anderer Stelle geändert. Er lautet jetzt {species}.",
+      "decision_changed": "Diese Aufnahme wurde nach Ihrer Entscheidung geändert und deshalb nicht rückgängig gemacht.",
+      "undo_unavailable": "Diese Entscheidung kann nicht mehr rückgängig gemacht werden. Korrigieren Sie die Aufnahme, indem Sie erneut entscheiden."
     },
     "species": {
       "unknown_bird": "Unbekannter Vogel",

@@ -146,14 +146,60 @@ async function handleIdentificationResponse<T>(response: Response): Promise<T> {
     return handleResponse<T>(response);
 }
 
-export async function blockSuggestedSpecies(eventId: string, shownCategoryName: string): Promise<Detection> {
+/** A capture after Block this species, and the token that undoes the block (null when it cannot be undone). */
+export interface BlockedCapture {
+    capture: Detection;
+    undoToken: string | null;
+}
+
+export async function blockSuggestedSpecies(eventId: string, shownCategoryName: string): Promise<BlockedCapture> {
     const body: components['schemas']['BlockSuggestedSpeciesRequest'] = { expected_category_name: shownCategoryName };
     const response = await apiFetch(`${API_BASE}/events/${encodeURIComponent(eventId)}/block-species`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body)
     });
-    const capture = await handleIdentificationResponse<paths['/api/events/{event_id}/block-species']['post']['response']>(response);
+    const { undo_token: undoToken, ...capture } =
+        await handleIdentificationResponse<paths['/api/events/{event_id}/block-species']['post']['response']>(response);
+    return { capture: capture as unknown as Detection, undoToken: undoToken ?? null };
+}
+
+/** The 409 or 410 body of POST /api/events/{event_id}/undo-decision, as the API declares it. */
+type UndoRefusedResponse = components['schemas']['UndoRefusedResponse'];
+export type UndoRefusedReason = UndoRefusedResponse['detail']['code'];
+
+/** The server wrote nothing: the capture changed after the decision, or its undo is gone. */
+export class UndoRefusedError extends Error {
+    readonly reason: UndoRefusedReason;
+
+    constructor(message: string, reason: UndoRefusedReason) {
+        super(message);
+        this.name = 'UndoRefusedError';
+        this.reason = reason;
+    }
+}
+
+function isUndoRefused(payload: unknown): payload is UndoRefusedResponse {
+    if (typeof payload !== 'object' || payload === null || !('detail' in payload)) return false;
+    const detail = (payload as { detail: unknown }).detail;
+    if (typeof detail !== 'object' || detail === null) return false;
+    const code = (detail as { code?: unknown }).code;
+    return code === 'decision_changed' || code === 'undo_unavailable';
+}
+
+/** Puts a capture back as it was before a Needs your call decision, and returns it as it reads now (#1179). */
+export async function undoReviewDecision(eventId: string, undoToken: string): Promise<Detection> {
+    const body: components['schemas']['UndoDecisionRequest'] = { undo_token: undoToken };
+    const response = await apiFetch(`${API_BASE}/events/${encodeURIComponent(eventId)}/undo-decision`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+    });
+    if (response.status === 409 || response.status === 410) {
+        const payload: unknown = await response.clone().json().catch(() => null);
+        if (isUndoRefused(payload)) throw new UndoRefusedError(payload.detail.message, payload.detail.code);
+    }
+    const capture = await handleResponse<paths['/api/events/{event_id}/undo-decision']['post']['response']>(response);
     return capture as unknown as Detection;
 }
 

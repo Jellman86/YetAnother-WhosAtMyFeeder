@@ -49,7 +49,9 @@
       "reclassification_failed": "Reclassification failed",
       "video_analysis_paused": "Video analysis is temporarily paused after repeated inference failures. Try again later.",
       "video_analysis_capacity": "Video analysis is at capacity. Try again after the current jobs finish.",
-      "identification_changed": "This visit was changed elsewhere. It now reads {species}."
+      "identification_changed": "This visit was changed elsewhere. It now reads {species}.",
+      "decision_changed": "This capture changed after your decision, so it was not undone.",
+      "undo_unavailable": "This decision can no longer be undone. Correct the capture by deciding again."
     },
     "species": {
       "unknown_bird": "Unknown Bird",

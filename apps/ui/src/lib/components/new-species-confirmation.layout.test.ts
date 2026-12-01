@@ -34,12 +34,13 @@ describe('a new species asks for one human call in the review queue (#310)', () 
         // Confirm is the detection's own species through the same identify
         // path, which the backend records as a manual confirmation.
         expect(modalSource).toContain('reviewSuggestion(current, reason)');
-        expect(modalSource).toContain('identify(suggestion)');
+        expect(modalSource).toContain('identify(suggestion, ');
     });
 
     it('blocking saves the decision on the current capture and refreshes the queue', () => {
         expect(dashboardSource).toContain('await blockSuggestedSpecies(detection.frigate_event');
-        expect(modalSource).toContain('refreshCurrent(session, await onblock(current))');
+        expect(modalSource).toContain('await onblock(current);');
+        expect(modalSource).toContain('session = refreshCurrent(session, capture);');
         const refreshes = dashboardSource.split('loadReviewQueue();').length - 1;
         expect(refreshes).toBeGreaterThanOrEqual(3);
     });

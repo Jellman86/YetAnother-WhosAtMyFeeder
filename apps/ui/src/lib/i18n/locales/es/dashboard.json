@@ -186,7 +186,15 @@
     "other_confident_hidden": "{count, plural, one {# recorte seguro} other {# recortes seguros}} de {species} ocultos.",
     "other_confident_showing": "Mostrando {count, plural, one {# recorte seguro} other {# recortes seguros}} de {species}.",
     "show_other_confident": "Mostrar",
-    "hide_other_confident": "Ocultar"
+    "hide_other_confident": "Ocultar",
+    "decision_saved": "Guardada como {species}.",
+    "decision_hidden": "Ocultada: no es un ave.",
+    "decision_blocked": "{species} bloqueada.",
+    "decision_undone": "Deshecho. Esta captura vuelve a estar como antes.",
+    "undo_changed": "Esta captura cambió después de tu decisión, así que no se deshizo. Abre su registro para ver lo que indica ahora.",
+    "undo_unavailable": "Esta decisión ya no se puede deshacer. Corrígela desde el registro de la captura.",
+    "undo_failed": "No se pudo deshacer. Comprueba la conexión e inténtalo de nuevo.",
+    "undo_not_offered": "Su foto cambió con la especie, así que no se puede deshacer aquí."
   },
   "provider_checking": "Comprobando el acelerador tras un cambio del entorno",
   "provider_fallback": "El proveedor de inferencia seleccionado no está en ejecución",
