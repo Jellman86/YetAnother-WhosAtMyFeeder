@@ -482,9 +482,9 @@ def retry_due(
     """Only a completed comparison consumes a runtime/preference context.
 
     ``photo_signature=None`` asks the time rules alone, before any photo is
-    listed, so it answers for the soonest wait a new photo set could earn.
-    ``production_birds`` says the new set holds frames the finder already
-    cropped a bird from.
+    listed; the caller then passes ``production_birds`` for the soonest wait
+    this finder could earn. Otherwise ``production_birds`` says the new set
+    holds frames the finder already cropped a bird from.
     """
     state = entry.get("state")
     code = entry.get("reason_code")
@@ -497,10 +497,7 @@ def retry_due(
     # the next check by its whole offset.
     clock_ran_ahead = checked > now
     if code == "no_positive_baseline":
-        wait = empty_baseline_wait(
-            int(entry.get("empty_baseline_count") or 1),
-            production_birds=production_birds or photo_signature is None,
-        )
+        wait = empty_baseline_wait(int(entry.get("empty_baseline_count") or 1), production_birds=production_birds)
         photos_changed = photo_signature is None or entry.get("photo_signature") != photo_signature
         return photos_changed and (clock_ran_ahead or now >= checked + wait)
     count = int(entry.get("attempt_count") or 1)
@@ -728,22 +725,31 @@ class BirdFinderRevalidation:
         # Time decides first, so a settled context never lists the snapshot
         # cache; the photo set is read only when a check could actually run.
         now = self._clock()
+        # Only the wide-frame finder's sweep stops at an empty CPU baseline;
+        # another finder's sweep would run every accelerator on each retry, so
+        # it never earns the short wait.
+        short_wait_possible = model_id == RFDETR_FINDER
         owner_check = attempts.get(f"{OWNER_CHECK_PREFIX}{model_id}")
         owner_applies = _owner_check_covers(owner_check, artifact=artifact, preference=preference, stale=stale)
-        if owner_applies and not retry_due(owner_check, photo_signature=None, now=now):
+        if owner_applies and not retry_due(
+            owner_check, photo_signature=None, now=now, production_birds=short_wait_possible
+        ):
             return PreparedFinderCheck(status)
         entry = attempts.get(key)
         previous_code = None
         if entry is not None:
             previous_code = "interrupted" if entry.get("state") == "running" else entry.get("reason_code")
-            if not retry_due(entry | {"reason_code": previous_code}, photo_signature=None, now=now):
+            if not retry_due(
+                entry | {"reason_code": previous_code},
+                photo_signature=None,
+                now=now,
+                production_birds=short_wait_possible,
+            ):
                 return PreparedFinderCheck(_entry_status(entry))
         if photos is None:
             photos = load_photos() if load_photos is not None else []
         photo_signature = photo_set_signature(photos)
-        # Only the wide-frame finder's sweep stops at an empty CPU baseline;
-        # another finder's sweep would run every accelerator on each retry.
-        production_birds = model_id == RFDETR_FINDER and photos_with_production_birds(photos) > 0
+        production_birds = short_wait_possible and photos_with_production_birds(photos) > 0
         if owner_applies and not retry_due(
             owner_check, photo_signature=photo_signature, now=now, production_birds=production_birds
         ):

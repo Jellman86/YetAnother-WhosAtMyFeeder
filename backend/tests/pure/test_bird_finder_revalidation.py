@@ -1126,9 +1126,9 @@ def test_an_empty_baseline_retries_sooner_once_frames_production_found_birds_in_
     assert recovery.retry_due(entry, photo_signature="new", now=due, production_birds=True)
     # The same photos never rerun, however long the wait.
     assert not recovery.retry_due(entry, photo_signature="old", now=due + timedelta(days=2), production_birds=True)
-    # The time-only question, asked before the cache is listed, cannot know about birds yet.
-    assert recovery.retry_due(entry, photo_signature=None, now=due)
-    assert not recovery.retry_due(entry, photo_signature=None, now=almost)
+    # The time-only question, asked before the cache is listed, answers for the soonest wait.
+    assert recovery.retry_due(entry, photo_signature=None, now=due, production_birds=True)
+    assert not recovery.retry_due(entry, photo_signature=None, now=almost, production_birds=True)
 
 
 def test_frames_without_a_production_bird_keep_the_long_empty_baseline_wait():
@@ -1272,4 +1272,31 @@ async def test_a_finder_whose_sweep_probes_every_device_keeps_the_long_empty_bas
     assert environment.await_count == 1
     now += timedelta(hours=3)
     await runner.run()
+    assert environment.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_a_finder_that_keeps_the_long_wait_does_not_list_snapshots_before_it(environment, monkeypatch):
+    # Listing the snapshot cache reads every file name in it; a finder that cannot
+    # earn the short wait has nothing to learn from it before the long wait ends.
+    from datetime import datetime, timedelta, timezone
+
+    environment.return_value = {
+        "baseline_status": "no_positive",
+        "eligible_providers": ["cpu"],
+        "providers": [{"provider": "cpu", "ok": True}, {"provider": "intel_npu", "baseline_has_birds": False}],
+        "image_flavor": "intel",
+    }
+    now = datetime(2026, 12, 1, 8, 26, tzinfo=timezone.utc)
+    runner = recovery.BirdFinderRevalidation(clock=lambda: now)
+    await runner.run()
+    listings = []
+    monkeypatch.setattr(recovery, "recent_bird_photos", lambda: listings.append(1) or ["/photos/new.jpg"])
+    for _ in range(6):
+        now += timedelta(minutes=30)
+        await runner.run()
+    assert listings == []
+    now += timedelta(hours=1)
+    await runner.run()
+    assert listings == [1]
     assert environment.await_count == 2
