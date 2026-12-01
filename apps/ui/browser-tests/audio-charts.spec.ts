@@ -154,6 +154,28 @@ test('filters apply on Enter and say when the form differs from the list', async
     await expect(changed).toHaveText('');
 });
 
+test('the search field shows one clear control, the app\'s own', async ({ page }) => {
+    const search = page.getByRole('searchbox', { name: 'Search call history' });
+    await search.fill('Dunnock');
+
+    const clear = page.getByRole('button', { name: 'Clear search' });
+    await expect(clear).toBeVisible();
+    // Chromium's own cancel control would otherwise sit beside it (#1164). getComputedStyle cannot read
+    // that pseudo-element, so read the rule that hides it for this field.
+    const hidesNativeCancel = await search.evaluate(input => {
+        const rules = (list: CSSRuleList): CSSRule[] => [...list].flatMap(rule => 'cssRules' in rule ? [rule, ...rules((rule as CSSGroupingRule).cssRules)] : [rule]);
+        return [...document.styleSheets].flatMap(sheet => rules(sheet.cssRules)).some(rule => {
+            if (!(rule instanceof CSSStyleRule) || !rule.selectorText.endsWith('::-webkit-search-cancel-button')) return false;
+            return input.matches(rule.selectorText.slice(0, -'::-webkit-search-cancel-button'.length)) && rule.style.display === 'none';
+        });
+    });
+    expect(hidesNativeCancel).toBe(true);
+
+    await clear.click();
+    await expect(search).toHaveValue('');
+    await expect(clear).toBeHidden();
+});
+
 test('a spectrogram that fails to load falls back to the placeholder', async ({ page }) => {
     await page.route('**/api/audio/history?*', route => route.fulfill({ json: {
         items: [{ id: 1, birdnet_id: 501, species: 'Dunnock', confidence: 0.91, timestamp: '2026-09-26T08:15:00Z', source_name: 'BirdCam' }],

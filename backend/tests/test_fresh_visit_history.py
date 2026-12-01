@@ -92,7 +92,7 @@ async def test_fresh_database_empty_visits_filters_and_stats_do_not_start_media_
         for suffix in ("", "?multiple_species_only=true", "?offset=100&multiple_species_only=true"):
             response = await client.get("/api/visits" + suffix)
             assert response.status_code == 200, response.text
-            assert response.json() == {"visits": [], "total": 0, "gap_seconds": 60}
+            assert response.json() == {"visits": [], "total": 0, "capture_total": 0, "gap_seconds": 60}
         missing = await client.get("/api/visits/not-imported-yet/captures")
         assert missing.status_code == 404
         for url in ("/api/events?multiple_species_only=true", "/api/events/count?multiple_species_only=true"):
@@ -128,7 +128,7 @@ async def test_out_of_order_backfill_recomputes_complete_visits_without_count_in
     assert history.broadcast.await_count == 4
     async with history.database() as db:
         repo = VisitRepository(db)
-        rows, total = await repo.list_visits(start=START, end=START + timedelta(minutes=10), sort="oldest")
+        rows, total, _ = await repo.list_visits(start=START, end=START + timedelta(minutes=10), sort="oldest")
         assert total == 2
         assert [(row["visit_id"], row["capture_count"]) for row in rows] == [
             ("fresh-backfill-0", 3),
@@ -193,7 +193,7 @@ async def test_unknown_manual_and_hidden_imports_cannot_bridge_visible_known_vis
                 event, stamp + seconds, stamp + seconds + (180 if event != "known-first" else 10)
             )
             assert saved == (not event.startswith("manual_"))
-        rows, total = await repo.list_visits(start=START, end=START + timedelta(minutes=10))
+        rows, total, _ = await repo.list_visits(start=START, end=START + timedelta(minutes=10))
         assert total == 6
         assert all(row["capture_count"] == 1 for row in rows)
         assert "hidden-bridge" not in {row["visit_id"] for row in rows}

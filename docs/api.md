@@ -370,7 +370,13 @@ curl -fsS "http://localhost:9852/api/events/count?start_time=2026-11-24T10:00:00
   arriving, page with `sort=oldest`: new captures only add to the end, whereas newest-first pages
   shift by one for each capture that arrives between requests.
 - `GET /api/events/count` Counts every event matching the same filters, for clients that want
-  the total before paging.
+  the total before paging. With `with_visit_count=true` the response also has `visit_count`: the
+  visits those captures belong to, grouped by the shared visit rule over every camera and counted
+  in the same statement as `count`, so it is never more than `count`. It is `null` when not asked
+  for, and with `include_hidden` (hidden and visible records are grouped apart). Grouping the
+  period makes it slower than the plain count on a long history: the Explorer's Captures view asks
+  for both, draws its list with the plain count, and says "107 captures in 94 visits" when this
+  one lands.
 
 Every detection carries `illuminance_lux`: the light level in lux that a configured
 [Home Assistant illuminance entity](integrations/home-assistant.md#illuminance-entity) measured
@@ -399,7 +405,8 @@ measurement, never derived, and is not rewritten later. Live `detection` and
   exact UTC `start_time`/`end_time`, which take precedence, `species`, `camera`, `favorites`,
   `audio_confirmed_only`, `only_hidden`, `multiple_species_only`, `owner_confirmed_only` and `sort`
   (`newest`, `oldest`, `confidence`). Returns `visits`, `total` (every matching visit, so a client can tell how many
-  pages remain) and `gap_seconds`, the visit gap these visits were grouped with. Frigate is asked about each visit's `representative` capture
+  pages remain), `capture_total` (every capture those matching visits hold, the sum of their
+  `capture_count`s, read in the same statement as `total` and so never fewer) and `gap_seconds`, the visit gap these visits were grouped with. Frigate is asked about each visit's `representative` capture
   only, at most one call per visit on the page. `latest` and `peak_capture` report the photo and
   clip this server holds, with `frigate_event_check: "not_checked"`. Each visit includes
   `visit_id` (its first accessible capture ID), start/end, full `capture_count`, best score, review/audio/owner-confirmation
@@ -1177,7 +1184,10 @@ Notes:
   `camera_count` empty, because a daily total has no capture times or scores. Those fields, and
   the rolling `count_1d`, `count_7d`, `count_30d`, `days_seen_*` and `trend_*` figures, still
   describe stored captures only. A guest takes no sealed day that began before the shared window.
-- `GET /api/species/search`
+- `GET /api/species/search` A result's `common_name` is in the request language;
+  `canonical_common_name` is the name the taxonomy cache holds for the species, the same in every
+  language, and is what Settings saves for a blocked species. A name no lookup resolved comes back
+  with `scientific_name` empty rather than the searched text.
 - `GET /api/species/{species_name}/stats` On days sealed by cleanup, `total_sightings`,
   `daily_distribution` and `monthly_distribution` count the species' daily totals instead of
   the few captures kept from those days, so nothing is counted twice; captures Frigate lost from
@@ -1604,6 +1614,15 @@ arrived on the opt-in refill topic; see [Feeder refills over MQTT](integrations/
   `species` filter value that lists those captures (`GET /api/events?species=…`). Entries with
   no such capture are left out. Matching is the same as for new identifications; hidden captures
   and **Unknown bird** captures are not counted. Read-only.
+- `POST /api/settings/species-names` (owner): names saved species entries (blocked species,
+  notification species filters) in the request language. The body is `{"entries": [...]}` (up to
+  500, each with `scientific_name`, `common_name` and `taxa_id` as saved); the answer is
+  `{"names": [...]}`, one per entry in the same order. An entry is named by its taxon id, else by a
+  scientific name the taxonomy cache or the species catalogue resolves; it is `null` where neither
+  exists, and the page then shows the saved common name, then the scientific name. A name the
+  taxonomy cache does not hold in that language is asked of iNaturalist, at most 12 per request and
+  4 at a time; the answer is cached, so a long list is named over a few reads. Saves nothing: the
+  saved common name is what blocking matches on.
 
 Settings writes are partial and use the flat API field names, rather than the nested
 `config.json` layout. `visit_gap_seconds` (stored as `visits.gap_seconds`, 5 to 300, default 60,
@@ -1964,7 +1983,14 @@ snapshot, not a destructive queue-control API.
   - The `species` filter and `search` of the same three endpoints match the name BirdNET-Go stored
     and the scientific name, and also the name a call is shown under in the request's language when
     that name comes from the species catalogue or the eBird name store (a species only ever heard),
-    so a search for the name on screen finds it
+    so a search for the name on screen finds it. From three characters they also match the species
+    catalogue's other names for a heard species: its names in every language the catalogue holds,
+    its recorded scientific synonyms, and the names recorded under those synonyms (so
+    `Eurasian Jackdaw` finds calls of *Coloeus monedula*). A text found in the other names of more
+    than 20 heard species is too common to be a name, and then only the shown name is matched. The
+    shown and catalogue names are compared case-insensitively in any script; the stored name and the
+    scientific name are compared by SQLite, which ignores case for ASCII letters only. All of it is
+    read from local files
   - `GET /api/audio/history`, `GET /api/audio/summary` and `GET /api/audio/activity-heatmap` read an
     explicit `start_date`/`end_date` pair in place of `days`. Both requested ends are inclusive: a
     call at exactly `start_date` or exactly `end_date` is counted. A guest's window is then cut to the

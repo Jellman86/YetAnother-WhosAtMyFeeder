@@ -56,10 +56,15 @@ export function blockedSpeciesEntryNamesLabel(entry: BlockedSpeciesEntry, label:
     return namesLabel([entry.scientific_name, entry.common_name], label);
 }
 
+/**
+ * The entry a search result saves. It keeps the name the species is known by in every language, not
+ * the reader's translation, so a list added to in different languages names each species one way;
+ * the page shows each in the language on screen (#1165).
+ */
 export function buildBlockedSpeciesEntry(result: SearchResult): BlockedSpeciesEntry | null {
     const entry: BlockedSpeciesEntry = {
         scientific_name: normalizeText(result.scientific_name),
-        common_name: normalizeText(result.common_name),
+        common_name: normalizeText(result.canonical_common_name) ?? normalizeText(result.common_name),
         taxa_id: result.taxa_id ?? null,
     };
 
@@ -90,8 +95,9 @@ export function mergeBlockedSpeciesEntries(entries: BlockedSpeciesEntry[]): Bloc
     return Array.from(merged.values());
 }
 
-export function formatBlockedSpeciesLabel(entry: BlockedSpeciesEntry): string {
-    const commonName = normalizeText(entry.common_name);
+/** The entry's chip text: the name for the language on screen when one was read, else the saved one. */
+export function formatBlockedSpeciesLabel(entry: BlockedSpeciesEntry, shownName: string | null = null): string {
+    const commonName = normalizeText(shownName) ?? normalizeText(entry.common_name);
     const scientificName = normalizeText(entry.scientific_name);
     if (commonName && scientificName && commonName !== scientificName) {
         return `${commonName} (${scientificName})`;

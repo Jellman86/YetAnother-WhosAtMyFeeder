@@ -6,6 +6,22 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [2.26.2] - 2026-12-01
+
+### Names and search
+
+- **Audio history search is easier to use.** The search field showed two clear buttons in Chrome and Edge; it now shows only its own. The **Species** filter now finds a call by its scientific name, as the search box already did, so `Coloeus monedula` finds your jackdaw calls in either place. Both also find a call by another name the bundled species list holds for the bird, such as its name in another language or an older name, so "Eurasian Jackdaw" finds calls shown as "Western Jackdaw" and "Dohle" finds them with the page in English. What each call is shown as does not change. Thanks to @darkslen1 for tracing all three. (#1164, #1167, #1162)
+- **Blocked species are shown in your language.** Each one in **Settings → Identifying birds → Blocked labels** kept the language it was added in, so a list built up over time mixed Russian, English and Italian names. The list now shows every species in the page's language and changes with it, without a reload, and **Saved before the block** and the notification species filter follow it too. Showing a name never changes what is saved: blocking still matches the saved name, the scientific name and the taxon, so a camera label or a BirdNET-Go call in any language stays blocked. A species you block from now on is saved under one name, whatever language the page is in. Thanks to @darkslen1 for tracing it. (#1165)
+- **A name nothing could identify is no longer saved as a scientific name.** When iNaturalist did not know a searched name, the species search offered the searched text as its scientific name, and blocking it saved an entry such as "Tristrams starling (Tristrams starling)" that looked identified but was not. The search now leaves the scientific name empty when no lookup resolved it. Entries already saved that way, with the same text in both names and no taxon, are tidied when the settings are read: the text stays, and the species stays blocked. **Block this species** on a capture named only by such a label saves it the same way. Thanks to @darkslen1 for the report. (#1166)
+
+### Explorer
+
+- **The Explorer says how many visits and captures it found, together.** Before, its count gave only the figure for the view you were in, so seeing both meant switching between **Visits** and **Captures**. Now **Visits** reads, for example, *94 visits, from 107 captures*, and **Captures** reads *107 captures in 94 visits*, for the same filters, period and camera. Both figures of a pair always come from one reading, so they always agree. Visits reads them with its list. Captures shows its list and capture count first and adds the visits when they have been counted, which can take a moment on a long history, so the list never waits for it. With a filter that picks single captures, such as **Favourites**, the two views can differ: a visit with one favourite counts all its captures under Visits, while Captures lists only the favourite. `GET /api/visits` adds `capture_total`, and `GET /api/events/count` adds `visit_count` when asked with `with_visit_count=true` (see `docs/api.md`). Thanks to @miroslawkluz for the suggestion. (#1152)
+
+### Bird finder
+
+- **The bird finder's device check finds the small birds the finder finds.** With **Wide frame (RF-DETR Nano)**, the automatic device check after an update could report that the CPU found no birds in the saved photos, even though the finder had cropped a bird from every one of them. The finder then stayed on the CPU for days and Health read Degraded. The check ignored any bird smaller than 64 pixels across, while the finder keeps birds down to 24 pixels, so a set of photos with only distant magpies looked empty. The check now counts birds by the finder's own rule. A check that still finds no birds tries again after half an hour when newer photos include frames where the finder found a bird, rather than waiting four hours or more. A graphics or NPU device is still used only after it matched the CPU on bird photos.
+
 ## [2.26.1] - 2026-11-30
 
 ### Language

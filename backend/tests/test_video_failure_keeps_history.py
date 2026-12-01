@@ -99,7 +99,7 @@ async def _history(event_id: str, day: int) -> dict:
     async with get_db() as db:
         detection = await DetectionRepository(db).get_by_frigate_event(event_id)
         counts = await BirdObservationRepository(db).count_visible_between(start, end)
-        _visits, visit_total = await VisitRepository(db).list_visits(start=start, end=end, camera=CAMERA)
+        _visits, visit_total, _ = await VisitRepository(db).list_visits(start=start, end=end, camera=CAMERA)
         (birds,) = await (
             await db.execute("SELECT COUNT(*) FROM bird_observations WHERE frigate_event=?", (event_id,))
         ).fetchone()

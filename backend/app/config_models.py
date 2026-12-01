@@ -928,6 +928,21 @@ class BlockedSpeciesEntry(BaseModel):
             raise ValueError("blocked species entry requires at least one identity field")
         return self
 
+    @model_validator(mode="after")
+    def _drop_copied_scientific_name(self) -> "BlockedSpeciesEntry":
+        # A failed lookup once returned the searched text as the scientific name, so blocks were
+        # saved with the same text in both fields and no taxon id (#1166). That names nothing. The
+        # text stays as the common name, which still blocks it; cleaning on every read covers a
+        # saved config, an older open tab saving it back, and Block this species alike.
+        if (
+            self.taxa_id is None
+            and self.scientific_name
+            and self.common_name
+            and self.scientific_name.casefold() == self.common_name.casefold()
+        ):
+            self.scientific_name = None
+        return self
+
 
 def normalize_blocked_species_entries(raw_value: Any) -> list["BlockedSpeciesEntry"]:
     if not isinstance(raw_value, list):

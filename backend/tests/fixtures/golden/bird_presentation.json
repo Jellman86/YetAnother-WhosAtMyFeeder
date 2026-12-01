@@ -1423,6 +1423,7 @@
  },
  "guest_with_audio de /api/visits?start_date=2033-06-01&end_date=2033-06-30": {
   "body": {
+   "capture_total": 4,
    "gap_seconds": 60,
    "total": 4,
    "visits": [
@@ -3402,6 +3403,7 @@
  },
  "guest_with_audio en /api/visits?start_date=2033-06-01&end_date=2033-06-30": {
   "body": {
+   "capture_total": 4,
    "gap_seconds": 60,
    "total": 4,
    "visits": [
@@ -5365,6 +5367,7 @@
  },
  "guest_without_audio de /api/visits?start_date=2033-06-01&end_date=2033-06-30": {
   "body": {
+   "capture_total": 4,
    "gap_seconds": 60,
    "total": 4,
    "visits": [
@@ -7320,6 +7323,7 @@
  },
  "guest_without_audio en /api/visits?start_date=2033-06-01&end_date=2033-06-30": {
   "body": {
+   "capture_total": 4,
    "gap_seconds": 60,
    "total": 4,
    "visits": [
@@ -9406,6 +9410,7 @@
  },
  "owner de /api/visits?start_date=2033-06-01&end_date=2033-06-30": {
   "body": {
+   "capture_total": 4,
    "gap_seconds": 60,
    "total": 4,
    "visits": [
@@ -11516,6 +11521,7 @@
  },
  "owner en /api/visits?start_date=2033-06-01&end_date=2033-06-30": {
   "body": {
+   "capture_total": 4,
    "gap_seconds": 60,
    "total": 4,
    "visits": [

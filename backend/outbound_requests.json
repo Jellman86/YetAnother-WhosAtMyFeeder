@@ -841,6 +841,9 @@
       "app/services/species_catalog_compatibility.py": [
         "app/services/model_manager.py"
       ],
+      "app/services/species_entry_names.py": [
+        "app/services/taxonomy/taxonomy_service.py"
+      ],
       "app/services/system_status_readings.py": [
         "app/services/mqtt_service.py"
       ],

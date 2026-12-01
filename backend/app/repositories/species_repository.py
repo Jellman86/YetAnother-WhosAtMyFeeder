@@ -51,18 +51,53 @@ class SpeciesRepository:
             matches = bare_labels
         return next(iter(matches.values())) if len(matches) == 1 else None
 
+    async def taxa_ids_for_scientific_names(self, names: Sequence[str]) -> dict[str, int]:
+        """The taxon id the cache holds for each scientific name, keyed casefolded.
+
+        Only a row a lookup resolved counts: a not-found row keeps the text it was asked for in its
+        scientific name column, which names no taxon.
+        """
+        wanted = sorted({name.strip().casefold() for name in names if name and name.strip()})
+        if not wanted:
+            return {}
+        placeholders = ",".join("?" * len(wanted))
+        async with self.db.execute(
+            f"""SELECT LOWER(scientific_name), taxa_id FROM taxonomy_cache
+                WHERE LOWER(scientific_name) IN ({placeholders})
+                  AND taxa_id IS NOT NULL AND COALESCE(is_not_found, 0) = 0""",
+            wanted,
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return {str(name).casefold(): int(taxa_id) for name, taxa_id in rows}
+
+    async def translated_common_names(self, taxa_ids: Sequence[int], language: str) -> dict[int, str]:
+        """The common name the cache holds for each taxon in `language`, where it holds one."""
+        wanted = sorted(set(taxa_ids))
+        if not wanted:
+            return {}
+        placeholders = ",".join("?" * len(wanted))
+        async with self.db.execute(
+            f"""SELECT taxa_id, common_name FROM taxonomy_translations
+                WHERE language_code = ? AND taxa_id IN ({placeholders})""",
+            [language, *wanted],
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return {int(taxa_id): str(name) for taxa_id, name in rows if name}
+
     async def lookup_taxonomy(self, candidate: str, language: str) -> tuple[str | None, str | None, int | None] | None:
         return await self.lookup_taxonomy_for_names([candidate], language)
 
     async def lookup_taxonomy_for_names(
-        self, names: Sequence[str], language: str
+        self, names: Sequence[str], language: str, *, accept_not_found: bool = True
     ) -> tuple[str | None, str | None, int | None] | None:
         """The species the first resolvable name stands for, named in the reader's language.
 
         Every name is tried against the cache's own names before any is tried as a translation, so
         a label shaped "Local name (Scientific name)" keeps its scientific identity even when the
         local name means another species in some language. A not-found placeholder is the last
-        resort: it records that iNaturalist had no answer, not what the name means.
+        resort: it records that iNaturalist had no answer, not what the name means. A caller that
+        offers the answer as an identity to save passes `accept_not_found=False`, because the
+        placeholder's scientific name is only the text that was looked up (#1166).
 
         A translation never overrules a scientific name the label states itself: "Probmes (Probus
         novus)" stays unresolved rather than becoming the species "Probmes" means in another
@@ -88,7 +123,7 @@ class SpeciesRepository:
             if vetoing_names and str(row[0] or "").strip().casefold() not in vetoing_names:
                 continue
             return await self._name_for_reader(row, language)
-        if placeholder is not None:
+        if placeholder is not None and accept_not_found:
             return await self._name_for_reader(placeholder, language)
         return None
 

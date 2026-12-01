@@ -82,12 +82,12 @@ async def test_a_shorter_gap_splits_a_busy_feeder_into_more_visits(repo, gap):
     window = {"start": START, "end": START + timedelta(minutes=5)}
 
     gap(60)
-    visits, total = await repo.list_visits(**window)
+    visits, total, _ = await repo.list_visits(**window)
     assert total == 1
     assert visits[0]["capture_count"] == 5
 
     gap(10)
-    visits, total = await repo.list_visits(**window)
+    visits, total, _ = await repo.list_visits(**window)
     assert total == 2
     assert sorted(visit["capture_count"] for visit in visits) == [2, 3]
 
@@ -96,7 +96,7 @@ async def test_a_shorter_gap_splits_a_busy_feeder_into_more_visits(repo, gap):
 async def test_a_capture_exactly_one_gap_after_the_last_stays_in_the_visit(repo, gap):
     await busy_feeder(repo)
     gap(8)
-    _, total = await repo.list_visits(start=START, end=START + timedelta(minutes=5))
+    _, total, _ = await repo.list_visits(start=START, end=START + timedelta(minutes=5))
     # 0, 8, 16 are one gap apart each; 41 and 49 likewise; the 25-second pause splits them.
     assert total == 2
 

@@ -19,7 +19,8 @@ export interface BlockedNameLeftoverLine {
 export function blockedNameLeftoverLines(
     blockedSpecies: BlockedSpeciesEntry[],
     blockedLabels: string[],
-    report: BlockedSpeciesLeftovers
+    report: BlockedSpeciesLeftovers,
+    shownName: (entry: BlockedSpeciesEntry) => string | null = () => null
 ): BlockedNameLeftoverLine[] {
     const lines: BlockedNameLeftoverLine[] = [];
     for (const entry of blockedSpecies) {
@@ -27,7 +28,7 @@ export function blockedNameLeftoverLines(
         const found =
             report.species.find((item) => blockedSpeciesKey(item) === key) ??
             report.labels.find((item) => !blockedLabels.includes(item.label) && blockedSpeciesEntryNamesLabel(entry, item.label));
-        if (found) lines.push({ name: formatBlockedSpeciesLabel(entry), captureCount: found.capture_count, explorerSpecies: found.explorer_species });
+        if (found) lines.push({ name: formatBlockedSpeciesLabel(entry, shownName(entry)), captureCount: found.capture_count, explorerSpecies: found.explorer_species });
     }
     for (const label of blockedLabels) {
         const found = report.labels.find((item) => item.label === label);

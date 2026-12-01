@@ -8039,6 +8039,10 @@
       },
       "DetectionVisitsResponse": {
         "properties": {
+          "capture_total": {
+            "title": "Capture Total",
+            "type": "integer"
+          },
           "gap_seconds": {
             "title": "Gap Seconds",
             "type": "integer"
@@ -8058,6 +8062,7 @@
         "required": [
           "visits",
           "total",
+          "capture_total",
           "gap_seconds"
         ],
         "title": "DetectionVisitsResponse",
@@ -9466,6 +9471,17 @@
           "filtered": {
             "title": "Filtered",
             "type": "boolean"
+          },
+          "visit_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visit Count"
           }
         },
         "required": [
@@ -23954,6 +23970,49 @@
         "title": "SpeciesCountItem",
         "type": "object"
       },
+      "SpeciesEntryNamesRequest": {
+        "description": "Saved species entries to name, as Settings holds them (blocked species, notification filters).",
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/BlockedSpeciesEntry"
+            },
+            "maxItems": 500,
+            "title": "Entries",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "title": "SpeciesEntryNamesRequest",
+        "type": "object"
+      },
+      "SpeciesEntryNamesResponse": {
+        "description": "One name per entry, in the order asked.",
+        "properties": {
+          "names": {
+            "description": "The entry's common name in the request language, or null where it has no taxon id and no scientific name that resolves to a real taxon; show the saved common name, then the scientific name, instead.",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Names",
+            "type": "array"
+          }
+        },
+        "required": [
+          "names"
+        ],
+        "title": "SpeciesEntryNamesResponse",
+        "type": "object"
+      },
       "SpeciesInfo": {
         "properties": {
           "cached_at": {
@@ -24184,6 +24243,18 @@
       "SpeciesSearchResult": {
         "description": "One taxonomy match returned by the species search / manual-tag picker.",
         "properties": {
+          "canonical_common_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The common name the taxonomy cache holds for the species, the same in every interface language. `common_name` is in the reader's language; a saved entry keeps this one, so a list saved from different languages names each species one way.",
+            "title": "Canonical Common Name"
+          },
           "common_name": {
             "anyOf": [
               {
@@ -26652,7 +26723,7 @@
   },
   "info": {
     "title": "Yet Another WhosAtMyFeeder API",
-    "version": "2.26.1"
+    "version": "2.26.2"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -32037,6 +32108,18 @@
               ],
               "description": "Catalogue taxon: only species at or beneath it (see /explorer/search)",
               "title": "Taxon"
+            }
+          },
+          {
+            "description": "Also count the visits the counted captures belong to, in the same reading. Not available with include_hidden, as hidden and visible records are grouped apart",
+            "in": "query",
+            "name": "with_visit_count",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Also count the visits the counted captures belong to, in the same reading. Not available with include_hidden, as hidden and visible records are grouped apart",
+              "title": "With Visit Count",
+              "type": "boolean"
             }
           }
         ],
@@ -39713,6 +39796,56 @@
           }
         ],
         "summary": "Get Public Settings"
+      }
+    },
+    "/api/settings/species-names": {
+      "post": {
+        "description": "Names for saved species entries in the reader's language. Owner only; saves nothing.\n\nThe saved common name is what blocking matches on, so the language shown is worked out when the\nlist is read and never written back (#1165).",
+        "operationId": "name_species_entries_api_settings_species_names_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpeciesEntryNamesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpeciesEntryNamesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "Name Species Entries"
       }
     },
     "/api/setup/state": {

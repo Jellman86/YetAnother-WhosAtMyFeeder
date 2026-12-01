@@ -407,6 +407,44 @@ def test_crop_probe_ignores_raw_proposals_below_the_runtime_evidence_floor():
     assert admitted["confidence"] == pytest.approx(0.021)
 
 
+def _runtime_finder_boxes(service, monkeypatch, image, candidate):
+    """The boxes the running multi-bird finder crops for one raw detection."""
+    monkeypatch.setattr(service, "_ensure_model_for_tier", lambda tier: object())
+    monkeypatch.setattr(service, "_infer_frame_candidates", lambda model, frame: [dict(candidate)])
+    monkeypatch.setattr(service, "generate_classification_candidate_crop", lambda frame: {"reason": "no_bird"})
+    return [[float(value) for value in crop["box"]] for crop in service.generate_classification_candidate_crops(image)]
+
+
+@pytest.mark.parametrize(
+    "side, confidence", [(20, 0.7), (24, 0.7), (40, 0.7), (63, 0.7), (64, 0.7), (120, 0.7), (40, 0.021)]
+)
+def test_crop_probe_admits_exactly_the_birds_the_runtime_finder_keeps(side, confidence, monkeypatch):
+    # A magpie across a feeder camera's 2688x1512 frame is a 40 to 60 pixel box.
+    # The runtime finder keeps it as a bird and crops it, so a device check that
+    # dropped it found no birds on frames full of them.
+    service = BirdCropService(detector_tier="accurate")
+    image = Image.new("RGB", (2688, 1512), "black")
+    candidate = {"box": [1200, 700, 1200 + side, 700 + side], "confidence": confidence}
+
+    probed = _top_detection(service, [candidate], image, tier="accurate")
+
+    runtime = _runtime_finder_boxes(service, monkeypatch, image, candidate)
+    assert ([probed["box"]] if probed else []) == runtime
+    assert bool(runtime) is (side >= service.CLASSIFICATION_CANDIDATE_MIN_DETECTION_SIZE)
+
+
+def test_crop_probe_follows_the_runtime_finder_when_its_admission_rule_changes(monkeypatch):
+    # One rule, not a copy: tightening the finder's admission tightens the check with it.
+    service = BirdCropService(detector_tier="accurate")
+    image = Image.new("RGB", (2688, 1512), "black")
+    candidate = {"box": [1200, 700, 1240, 740], "confidence": 0.7}
+    stricter = service.classification_candidate_admission() | {"min_crop_size_ceiling": 48}
+    monkeypatch.setattr(service, "classification_candidate_admission", lambda: stricter)
+
+    assert _runtime_finder_boxes(service, monkeypatch, image, candidate) == []
+    assert _top_detection(service, [candidate], image, tier="accurate") is None
+
+
 class _FakeManager:
     def __init__(self, active):
         self.active_model_id = active

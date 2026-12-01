@@ -366,6 +366,16 @@ and stays when the rail is hidden; on a phone it heads the rail, above the resul
 and beside the **Filters** button. The count has a line of its own at every width (beneath the
 header row on a desktop, above the search on a phone): it arrives after the page is drawn and
 its length depends on what was found, so nothing shares its row that a longer count could wrap.
+The count states visits and captures together, both figures from one reading: the unit the
+results are listed in leads, so it is the figure the pages and the filter counts follow ("94
+visits, from 107 captures" in Visits, "107 captures in 94 visits" in Captures). Visits reads the
+pair with its list. Counting visits for Captures groups the whole period, which takes seconds on a
+long history, so the Captures list is drawn with its plain capture count and the pair replaces that
+count, whole, when it lands; the line is one line either way, so nothing moves. A view switched
+mid-read keeps the old figures under their own unit until the new read lands. On a
+phone the notes beside the count (captures waiting for the automatic check, Garden visits and calls
+on the page) take a line of their own beneath it, held from the first paint whenever the reader can
+be shown one, so the count landing never moves the page.
 A figure that would be zero is left out of the count rather than stated. The header row holds the
 page's controls on a desktop (**Heard calls**, the rail toggle, **Cards**/**List**,
 **Multi-select**, and last the owner's **Add observation**, a kit button with its icon, since the

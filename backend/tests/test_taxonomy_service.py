@@ -67,6 +67,22 @@ async def test_get_names_not_found(taxonomy_service):
         # Should save the failure to cache
         mock_save.assert_called_once()
         assert mock_save.call_args[0][0]["is_not_found"] is True
+        # The searched text is not a scientific name: the miss says so (#1166).
+        assert result["is_not_found"] is True
+
+
+@pytest.mark.asyncio
+async def test_get_names_reports_a_cached_miss_as_a_miss(taxonomy_service):
+    cached_miss = {"scientific_name": "Tristrams starling", "common_name": None, "taxa_id": None, "is_not_found": True}
+    with (
+        patch.object(taxonomy_service, "_get_from_cache", AsyncMock(return_value=cached_miss)),
+        patch.object(taxonomy_service, "_lookup_inaturalist", AsyncMock()) as provider,
+    ):
+        result = await taxonomy_service.get_names("Tristrams starling")
+
+    assert result["is_not_found"] is True
+    assert result["taxa_id"] is None
+    provider.assert_not_called()
 
 
 def test_negative_cache_entry_expires_after_the_retry_window():

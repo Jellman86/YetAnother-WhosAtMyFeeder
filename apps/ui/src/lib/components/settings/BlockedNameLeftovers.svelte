@@ -7,12 +7,21 @@
 
     // Blocking stops a species being named again; it does not rename what is already saved. Those
     // captures have a name, so nothing else asks about them: this is the one place they are counted.
-    let { blockedSpecies, blockedLabels }: { blockedSpecies: BlockedSpeciesEntry[]; blockedLabels: string[] } = $props();
+    let {
+        blockedSpecies,
+        blockedLabels,
+        shownName
+    }: {
+        blockedSpecies: BlockedSpeciesEntry[];
+        blockedLabels: string[];
+        /** The name a blocked entry's chip shows in the language on screen, so each line matches it. */
+        shownName: (entry: BlockedSpeciesEntry) => string | null;
+    } = $props();
 
     let report = $state.raw<BlockedSpeciesLeftovers | null>(null);
     let failed = $state(false);
 
-    const lines = $derived(report ? blockedNameLeftoverLines(blockedSpecies, blockedLabels, report) : []);
+    const lines = $derived(report ? blockedNameLeftoverLines(blockedSpecies, blockedLabels, report, shownName) : []);
 
     onMount(async () => {
         try {

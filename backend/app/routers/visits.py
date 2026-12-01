@@ -63,7 +63,7 @@ async def get_visits(
     gap_seconds = settings.visits.gap_seconds
     async with get_db() as db:
         repo = VisitRepository(db)
-        headers, total = await repo.list_visits(
+        headers, total, capture_total = await repo.list_visits(
             gap_seconds=gap_seconds,
             species_ids=species_ids,
             start=start,
@@ -125,7 +125,7 @@ async def get_visits(
                 peak_capture=by_id.get(header.get("peak_event")),
             )
         )
-    return DetectionVisitsResponse(visits=visits, total=total, gap_seconds=gap_seconds)
+    return DetectionVisitsResponse(visits=visits, total=total, capture_total=capture_total, gap_seconds=gap_seconds)
 
 
 @router.get("/visits/{visit_id}/captures", response_model=VisitCapturesResponse)

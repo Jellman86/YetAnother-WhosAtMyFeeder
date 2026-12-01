@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Page, type Request } from '@playwright/test';
 
 // The whole Settings page on fixture data, for tests of tab drafts and Apply. GET /api/settings
 // returns `saved` over a minimal connection, every POST is recorded and merged into what the next
@@ -19,7 +19,7 @@ export interface SettingsHarnessOptions {
      * Answers a request the harness would otherwise answer with an empty body; undefined passes.
      * A promise holds the answer until it settles, as a slow upstream does.
      */
-    respond?: (path: string, method: string) => HarnessAnswer | undefined | Promise<HarnessAnswer | undefined>;
+    respond?: (path: string, method: string, request: Request) => HarnessAnswer | undefined | Promise<HarnessAnswer | undefined>;
     /** Answers a settings write instead of accepting it, e.g. to refuse it; undefined accepts it. */
     refuseWrite?: (payload: FixtureSettings) => { status: number; json: unknown } | undefined;
     /** The tab to open on, as its route; Connection when omitted. */
@@ -49,7 +49,7 @@ export async function openSettings(page: Page, saved: FixtureSettings = {}, opti
             }
             return route.fulfill({ json: settings });
         }
-        const answer = await options.respond?.(path, request.method());
+        const answer = await options.respond?.(path, request.method(), request);
         // A held answer can outlive the request: the page may have cancelled it meanwhile.
         if (answer) return route.fulfill(answer).catch(() => undefined);
         if (path === '/api/models/installed' || path === '/api/models/available') return route.fulfill({ json: [] });

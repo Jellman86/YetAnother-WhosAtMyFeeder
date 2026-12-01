@@ -10,6 +10,7 @@
         formatBlockedSpeciesLabel,
         mergeBlockedSpeciesEntries
     } from '../../settings/blocked-species';
+    import { followSpeciesEntryNames } from '../../settings/species-entry-names.svelte';
     import SettingsCard from './_primitives/SettingsCard.svelte';
     import RangeFilterSettings from './RangeFilterSettings.svelte';
     import SettingsRow from './_primitives/SettingsRow.svelte';
@@ -51,6 +52,8 @@
         onopenmanualobservation?: () => void;
     } = $props();
 
+
+    const blockedSpeciesNames = followSpeciesEntryNames(() => blockedSpecies);
 
     let blockedSpeciesSearchQuery = $state('');
     let blockedSpeciesSearchResults = $state<SearchResult[]>([]);
@@ -244,12 +247,12 @@
                     <p class="mb-3 text-sm font-semibold text-slate-700 dark:text-slate-200">{$_('settings.detection.blocked_species_structured', { default: 'Blocked species' })}</p>
                     <div class="flex flex-wrap gap-2">
                         {#each blockedSpecies as entry}
-                            <span class="group flex min-h-11 items-center gap-2 rounded-xl border border-red-200 bg-red-50 pl-3 text-xs font-semibold text-red-700 dark:border-red-900/70 dark:bg-red-950/30 dark:text-red-200">
-                                {formatBlockedSpeciesLabel(entry)}
+                            <span data-blocked-species-chip class="group flex min-h-11 items-center gap-2 rounded-xl border border-red-200 bg-red-50 pl-3 text-xs font-semibold text-red-700 dark:border-red-900/70 dark:bg-red-950/30 dark:text-red-200">
+                                {formatBlockedSpeciesLabel(entry, blockedSpeciesNames.shownName(entry))}
                                 <button
                                     type="button"
                                     onclick={() => removeBlockedSpecies(entry)}
-                                    aria-label={$_('settings.detection.blocked_label_remove', { values: { label: formatBlockedSpeciesLabel(entry) } })}
+                                    aria-label={$_('settings.detection.blocked_label_remove', { values: { label: formatBlockedSpeciesLabel(entry, blockedSpeciesNames.shownName(entry)) } })}
                                     class="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl text-red-700 dark:text-red-300 transition-colors hover:bg-red-100 hover:text-red-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-red-500 dark:hover:bg-red-900/40 dark:hover:text-red-100"
                                 >
                                     <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
@@ -290,7 +293,7 @@
                 <p class="text-xs text-slate-600 dark:text-slate-400">{$_('settings.detection.no_blocked_labels')}</p>
             {:else}
                 {#key savedBlockedNamesKey}
-                    <BlockedNameLeftovers {blockedSpecies} {blockedLabels} />
+                    <BlockedNameLeftovers {blockedSpecies} {blockedLabels} shownName={(entry) => blockedSpeciesNames.shownName(entry)} />
                 {/key}
             {/if}
         </div>

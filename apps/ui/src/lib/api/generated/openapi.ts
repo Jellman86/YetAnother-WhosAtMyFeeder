@@ -1125,6 +1125,7 @@ export interface components {
     visit_id: string;
 };
     DetectionVisitsResponse: {
+    capture_total: number;
     gap_seconds: number;
     total: number;
     visits: Array<components['schemas']['DetectionVisitResponse']>;
@@ -1348,6 +1349,7 @@ export interface components {
     EventsCountResponse: {
     count: number;
     filtered: boolean;
+    visit_count?: number | null;
 };
     ExplorerSearchRecord: {
     camera?: string | null;
@@ -3148,6 +3150,12 @@ export interface components {
     trend_delta?: number;
     trend_percent?: number;
 };
+    SpeciesEntryNamesRequest: {
+    entries: Array<components['schemas']['BlockedSpeciesEntry']>;
+};
+    SpeciesEntryNamesResponse: {
+    names: Array<string | null>;
+};
     SpeciesInfo: {
     cached_at?: string | null;
     conservation_status?: string | null;
@@ -3173,6 +3181,7 @@ export interface components {
     taxon_key?: number | null;
 };
     SpeciesSearchResult: {
+    canonical_common_name?: string | null;
     common_name?: string | null;
     display_name: string;
     id: string;
@@ -4480,6 +4489,7 @@ export interface paths {
     start_date?: string | "today" | null;
     start_time?: string | null;
     taxon?: number | null;
+    with_visit_count?: boolean;
 };
       requestBody: unknown;
       response: components['schemas']['EventsCountResponse'];
@@ -5945,6 +5955,15 @@ export interface paths {
       query: never;
       requestBody: unknown;
       response: components['schemas']['PublicSettings'];
+    };
+  };
+  "/api/settings/species-names": {
+    post: {
+      operationId: "name_species_entries_api_settings_species_names_post";
+      path: never;
+      query: never;
+      requestBody: components['schemas']['SpeciesEntryNamesRequest'];
+      response: components['schemas']['SpeciesEntryNamesResponse'];
     };
   };
   "/api/setup/state": {

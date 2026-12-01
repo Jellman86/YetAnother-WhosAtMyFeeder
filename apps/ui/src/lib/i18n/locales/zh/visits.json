@@ -2,6 +2,8 @@
   "captures": "{count, plural, one {# 次拍摄} other {# 次拍摄}}",
   "total": "{count, plural, one {# 次到访} other {# 次到访}}",
   "total_captures": "{count, plural, one {# 次拍摄} other {# 次拍摄}}",
+  "total_from_captures": "{count, plural, other {# 次到访}}，{captures, plural, other {来自 # 次拍摄}}",
+  "total_captures_in_visits": "{count, plural, other {# 次拍摄}}，{visits, plural, other {属于 # 次到访}}",
   "visits": "到访",
   "capture_view": "拍摄",
   "grouping": "合并拍摄",

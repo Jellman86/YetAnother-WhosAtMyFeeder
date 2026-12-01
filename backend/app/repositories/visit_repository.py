@@ -1,5 +1,6 @@
 from collections.abc import Collection
 from datetime import datetime
+from typing import NamedTuple
 
 from app.repositories.detection_repository import (
     DETECTION_SELECT_COLUMNS,
@@ -21,6 +22,14 @@ from app.utils.owner_confirmation import owner_confirmed_sql
 # A capture opens a visit when nothing of the same bird on the same camera finished within the gap
 # before it. One text, so numbering visits and counting them cannot disagree about where one starts.
 _OPENS_A_VISIT_SQL = "previous_finish IS NULL OR (at - previous_finish) * 86400 > ? + 0.001"
+
+
+class VisitPage(NamedTuple):
+    """A page of visit headers, with the visits that match and the captures they hold, read together."""
+
+    headers: list[dict]
+    total: int
+    capture_total: int
 
 
 class VisitRepository(DetectionRepository):
@@ -325,7 +334,12 @@ class VisitRepository(DetectionRepository):
         owner_confirmed_only: bool = False,
         species_ids: Collection[int] | None = None,
         gap_seconds: int | None = None,
-    ) -> tuple[list[dict], int]:
+    ) -> VisitPage:
+        """A page of the matching visits, with every matching visit and every capture they hold counted.
+
+        The counts are taken in the page's own statement, so they describe the same reading as the
+        visits on the page, and a visit holds at least one capture, so captures are never fewer.
+        """
         cte, params, condition, values, mixed_events = await self.visit_match(
             start=start,
             end=end,
@@ -395,21 +409,75 @@ class VisitRepository(DetectionRepository):
             "confidence": "best_score DESC, latest_time DESC",
         }.get(sort, "latest_time DESC")
         async with self.db.execute(
-            f"WITH {cte} SELECT *, COUNT(*) OVER () AS total FROM visit_headers ORDER BY {order}, visit_id LIMIT ? OFFSET ?",
+            f"WITH {cte} SELECT *, COUNT(*) OVER () AS total, SUM(capture_count) OVER () AS capture_total "
+            f"FROM visit_headers ORDER BY {order}, visit_id LIMIT ? OFFSET ?",
             [*params, limit, offset],
         ) as cursor:
             rows = await cursor.fetchall()
             names = [column[0] for column in cursor.description]
         headers = [dict(zip(names, row, strict=True)) for row in rows]
         if headers:
-            total = int(headers[0]["total"])
-        else:
-            async with self.db.execute(
-                f"WITH {source_cte} SELECT COUNT(DISTINCT d.visit_id) FROM visit_members d WHERE {condition}",
-                source_params,
-            ) as cursor:
-                total = int((await cursor.fetchone())[0])
-        return headers, total
+            return VisitPage(headers, int(headers[0]["total"]), int(headers[0]["capture_total"]))
+        async with self.db.execute(
+            f"WITH {source_cte} SELECT COUNT(DISTINCT visit_id), COUNT(*) FROM visit_members WHERE visit_id IN "
+            f"(SELECT d.visit_id FROM visit_members d WHERE {condition})",
+            source_params,
+        ) as cursor:
+            total, capture_total = await cursor.fetchone()
+        return VisitPage(headers, int(total), int(capture_total))
+
+    async def capture_and_visit_counts(
+        self,
+        *,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        hidden_only: bool = False,
+        gap_seconds: int | None = None,
+        species: str | None = None,
+        species_any: list[str] | None = None,
+        taxa_id: int | None = None,
+        camera: str | None = None,
+        favorite_only: bool = False,
+        audio_confirmed_only: bool = False,
+        public_audio_evidence: bool = False,
+        multiple_species_only: bool = False,
+        owner_confirmed_only: bool = False,
+        species_ids: Collection[int] | None = None,
+    ) -> tuple[int, int]:
+        """The captures the capture count finds, and the visits they belong to, in one statement.
+
+        The captures are exactly the capture count's (``capture_filter_sql``), so the number matches the
+        capture list. The visits are grouped over every camera, as visits never span two. Each capture
+        belongs to one visit, so the visits are never more than the captures. A visit is told apart by
+        its bird, camera and number, so the photo each visit shows is never chosen: that ordering
+        doubled the cost over a long history, and the Captures view waits on this count.
+        """
+        joins, conditions, params = await self.capture_filter_sql(
+            start_date=start,
+            end_date=end,
+            hidden_only=hidden_only,
+            species=species,
+            species_any=species_any,
+            taxa_id=taxa_id,
+            camera=camera,
+            favorite_only=favorite_only,
+            audio_confirmed_only=audio_confirmed_only,
+            public_audio_evidence=public_audio_evidence,
+            multiple_species_only=multiple_species_only,
+            owner_confirmed_only=owner_confirmed_only,
+            species_ids=species_ids,
+        )
+        cte, cte_params = await self.grouping_cte(
+            start=start, end=end, hidden_only=hidden_only, gap_seconds=gap_seconds
+        )
+        where = " AND ".join(conditions) or "1 = 1"
+        query = f"""WITH {cte}, counted_captures AS (SELECT DISTINCT d.id FROM detections d {joins} WHERE {where})
+            SELECT (SELECT COUNT(*) FROM counted_captures),
+                (SELECT COUNT(*) FROM (SELECT DISTINCT m.visit_identity, m.camera_name, m.visit_number
+                    FROM visit_numbered m WHERE m.id IN (SELECT id FROM counted_captures)))"""
+        async with self.db.execute(query, [*cte_params, *params]) as cursor:
+            captures, visits = await cursor.fetchone()
+        return int(captures), int(visits)
 
     async def confirmed_visit_spans(self, *, start: datetime, end: datetime, public_audio: bool = False) -> list[dict]:
         """Visits in a window that the pipeline confirmed with a matching call.

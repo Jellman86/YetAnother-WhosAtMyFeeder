@@ -174,6 +174,14 @@ re-checks the chosen finder once on this host's own recent bird snapshots, but o
 NPU devices that finder passed before. A finder that never passed on an accelerator here still
 needs the owner's check. If no bird snapshots are saved yet, the re-check waits for a later restart.
 
+The check counts a bird on the CPU by the same rule the finder uses when it runs: small, distant birds
+count down to 24 pixels across. A device is compared only on photos where the CPU found a bird. If the
+CPU finds none, the finder stays on the CPU and the check tries again on a newer set of photos after
+four hours. For **Wide frame (RF-DETR Nano)** it tries after half an hour when the new photos include
+frames where the finder already found a bird; that retry runs only on the CPU, because this check
+does not start a graphics or NPU device without a bird to compare. Each further empty result doubles
+the wait, up to once a day.
+
 - **Standard (YOLOX-Tiny)** is the default. It is small and quick, but misses many birds that are
   small in a wide frame.
 - **Wide frame (RF-DETR Nano)** reads the whole frame and four overlapping tiles. It finds far more
