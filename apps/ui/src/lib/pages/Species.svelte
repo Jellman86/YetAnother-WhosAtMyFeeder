@@ -269,6 +269,11 @@
     let trendMode = $state<TrendMode>('off');
     let leaderboardAbortController: AbortController | null = null;
     let leaderboardLoadGeneration = 0;
+    // The compare species the timeline on screen was asked for, or null when none is on screen.
+    let chartedCompareSpecies: string[] | null = null;
+    // A timeline read on its own, after Include Unknown bird changed; any newer read or load drops it.
+    let timelineAbortController: AbortController | null = null;
+    let timelineReadGeneration = 0;
     const speciesInfoAbortController = new AbortController();
     const MAX_SPECIES_INFO_CACHE_ENTRIES = 100;
     const speciesInfoLocale = $derived(apiLanguage.current ?? 'en');
@@ -718,6 +723,7 @@
     onDestroy(() => {
         leaderboardLoadGeneration += 1;
         leaderboardAbortController?.abort();
+        dropTimelineRead();
         speciesInfoAbortController.abort();
     });
 
@@ -739,6 +745,7 @@
             species = [];
             audioSpecies = [];
             timeline = null;
+            chartedCompareSpecies = null;
             leaderboardWindow = null;
             historyStart = null;
             audioHistoryStart = null;
@@ -825,6 +832,7 @@
 
     async function loadLeaderboardAttempt(attempt: number): Promise<void> {
         leaderboardAbortController?.abort();
+        dropTimelineRead();
         const controller = new AbortController();
         leaderboardAbortController = controller;
         const loadGeneration = ++leaderboardLoadGeneration;
@@ -934,9 +942,10 @@
             timeline = null;
             activityHeatmap = null;
             chartsDayChanged = true;
+            chartedCompareSpecies = null;
             logger.warn('Leaderboard charts answered for another day', { attempts: attempt + 1 });
         } else {
-            commitCharts(timelineResult, heatmapResult);
+            commitCharts(timelineResult, heatmapResult, compareSpecies);
             if (refillWritesSettled !== refillWritesBeforeCharts && showRefills) void readRefillsAgain();
         }
 
@@ -962,26 +971,13 @@
 
     function commitCharts(
         timelineResult: PromiseSettledResult<DetectionsTimelineSpanResponse>,
-        heatmapResult: PromiseSettledResult<DetectionsActivityHeatmapResponse>
+        heatmapResult: PromiseSettledResult<DetectionsActivityHeatmapResponse>,
+        compareSpecies: string[]
     ): void {
         hiddenDonutState = { theme: '', indices: [] };
-        hiddenTimelineSeries = [];
         chartsDayChanged = false;
-        refillReadGeneration += 1;
-        refillsUnread = false;
         refillStatus = null;
-        if (timelineResult.status === 'fulfilled') {
-            timeline = timelineResult.value;
-        } else {
-            timeline = null;
-            if (isTransientRequestError(timelineResult.reason)) {
-                logger.warn('Leaderboard timeline fetch failed (transient)', {
-                    message: getErrorMessage(timelineResult.reason)
-                });
-            } else {
-                logger.error('Failed to load leaderboard timeline', timelineResult.reason);
-            }
-        }
+        commitTimeline(timelineResult, compareSpecies);
 
         if (heatmapResult.status === 'fulfilled') {
             activityHeatmap = heatmapResult.value;
@@ -995,6 +991,77 @@
                 logger.error('Failed to load activity heatmap', heatmapResult.reason);
             }
         }
+    }
+
+    /** Puts a timeline answer on screen; a refill read asked for before it would bring back its old series. */
+    function commitTimeline(result: PromiseSettledResult<DetectionsTimelineSpanResponse>, compareSpecies: string[]): void {
+        hiddenTimelineSeries = [];
+        refillReadGeneration += 1;
+        refillsUnread = false;
+        if (result.status === 'fulfilled') {
+            timeline = result.value;
+            chartedCompareSpecies = compareSpecies;
+            return;
+        }
+        timeline = null;
+        chartedCompareSpecies = null;
+        if (isTransientRequestError(result.reason)) {
+            logger.warn('Leaderboard timeline fetch failed (transient)', { message: getErrorMessage(result.reason) });
+        } else {
+            logger.error('Failed to load leaderboard timeline', result.reason);
+        }
+    }
+
+    function dropTimelineRead(): void {
+        timelineReadGeneration += 1;
+        timelineAbortController?.abort();
+        timelineAbortController = null;
+    }
+
+    /**
+     * Include Unknown bird decides whether Unknown bird is one of the timeline's own series or part of
+     * Other (#1176). The rankings, the composition and the heatmaps already hold Unknown bird, so only
+     * the timeline is read again, and the rest of the page stays as it is.
+     */
+    function setIncludeUnknownBird(include: boolean): void {
+        includeUnknownBird = include;
+        // A load on its way may have chosen its compare species before the box changed.
+        if (loading) {
+            void loadLeaderboard();
+            return;
+        }
+        void readTimelineForCompareSpecies();
+    }
+
+    async function readTimelineForCompareSpecies(): Promise<void> {
+        dropTimelineRead();
+        const compareSpecies = selectCompareSpecies(species);
+        if (chartedCompareSpecies && sameSpeciesList(compareSpecies, chartedCompareSpecies)) return;
+        const generation = timelineReadGeneration;
+        const controller = new AbortController();
+        timelineAbortController = controller;
+        const requestedSpan = loadedSpan ?? span;
+        const refillWritesBefore = refillWritesSettled;
+        let result: PromiseSettledResult<DetectionsTimelineSpanResponse>;
+        try {
+            const value = await fetchDetectionsTimelineSpan(requestedSpan, { includeWeather: true, compareSpecies, signal: controller.signal });
+            result = { status: 'fulfilled', value };
+        } catch (reason) {
+            result = { status: 'rejected', reason };
+        }
+        if (generation !== timelineReadGeneration || controller.signal.aborted) return;
+        timelineAbortController = null;
+        if (requestedSpan === 'today' && result.status === 'fulfilled' && !windowsAgree([leaderboardWindow?.start, result.value.window_start])) {
+            // The day turned since the rankings were read: the whole board is read for the new day.
+            void loadLeaderboard();
+            return;
+        }
+        commitTimeline(result, compareSpecies);
+        if (refillWritesSettled !== refillWritesBefore && showRefills) void readRefillsAgain();
+    }
+
+    function sameSpeciesList(a: string[], b: string[]): boolean {
+        return a.length === b.length && a.every((name, index) => name === b[index]);
     }
 
     async function loadSpeciesInfo(speciesName: string) {
@@ -2060,12 +2127,12 @@
                     />
                 {/if}
                 <label class="hidden min-h-11 items-center gap-2 text-sm text-ink select-none sm:inline-flex">
-                    <input type="checkbox" class="h-4 w-4 rounded-sm accent-accent focus-ring" bind:checked={includeUnknownBird} />
+                    <input type="checkbox" class="h-4 w-4 rounded-sm accent-accent focus-ring" checked={includeUnknownBird} onchange={(event) => setIncludeUnknownBird(event.currentTarget.checked)} />
                     {$_('leaderboard.include_unknown')}
                 </label>
                 <Disclosure class="sm:hidden" label={$_('leaderboard.more_options', { default: 'More' })} data-leaderboard-more-controls>
                     <label class="inline-flex min-h-11 items-center gap-2 text-sm text-ink select-none">
-                        <input type="checkbox" class="h-4 w-4 rounded-sm accent-accent focus-ring" bind:checked={includeUnknownBird} />
+                        <input type="checkbox" class="h-4 w-4 rounded-sm accent-accent focus-ring" checked={includeUnknownBird} onchange={(event) => setIncludeUnknownBird(event.currentTarget.checked)} />
                         {$_('leaderboard.include_unknown')}
                     </label>
                 </Disclosure>

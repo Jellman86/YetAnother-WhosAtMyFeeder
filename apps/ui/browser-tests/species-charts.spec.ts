@@ -671,6 +671,101 @@ test('Species counts the named species only, with Include Unknown bird ticked as
     await expect(corroborated).toContainText(/1\s*\/\s*3 species/);
 });
 
+// A week of Robin, Dunnock, Wren and Unknown bird captures. Each timeline answer carries a series
+// for every compare species it was asked for, and the totals hold the Unknown bird captures, so
+// what is not asked for falls into Other.
+const withUnknown = [...species, { ...species[2], species: 'Unknown Bird', common_name: null, scientific_name: null, window_count: 9 }];
+const perBucket: Record<string, number> = { Robin: 3, Dunnock: 2, Wren: 1, 'Unknown Bird': 2 };
+function timelineFor(compare: string[]) {
+    return {
+        span: 'month', bucket: 'day', total_count: points.length * 8, window_start: start, window_end: end,
+        points: points.map(point => ({ ...point, count: 8 })),
+        compare_series: compare.map(name => ({
+            species: name,
+            points: points.map(point => ({ bucket_start: point.bucket_start, count: perBucket[name] ?? 0 })),
+        })),
+    };
+}
+async function trendLabels(page: import('@playwright/test').Page): Promise<string[] | undefined> {
+    return page.locator('canvas[aria-label^="Captures over time"]').evaluate(node => {
+        const chart = (node as HTMLCanvasElement & { __chartjs?: { data: { datasets: Array<{ label?: string }> } } }).__chartjs;
+        return chart?.data.datasets.map(dataset => dataset.label ?? '');
+    });
+}
+
+for (const view of ['owner', 'guest'] as const) {
+    test(`Include Unknown bird asks Captures over time again with its own series, without reloading the rankings (${view}, #1176)`, async ({ page }) => {
+        let rankings = 0;
+        const asked: string[][] = [];
+        await page.route('**/api/leaderboard/species?*', route => {
+            rankings += 1;
+            return route.fulfill({ json: { span: 'month', species: withUnknown, window_start: start, window_end: end } });
+        });
+        await page.route('**/api/stats/detections/timeline?*', route => {
+            const compare = new URL(route.request().url()).searchParams.getAll('compare_species');
+            asked.push(compare);
+            return route.fulfill({ json: timelineFor(compare) });
+        });
+        await page.goto(`/browser-tests/species-charts.html${view === 'guest' ? '?guest' : ''}`);
+
+        await expect.poll(() => trendLabels(page)).toEqual(['Robin', 'Dunnock', 'Wren', 'Other']);
+        expect(asked.at(-1)).toEqual(['Robin', 'Dunnock', 'Wren']);
+        // The page loaded before this test's routes may still have asked through them; count from here.
+        rankings = 0;
+        asked.length = 0;
+
+        await page.getByRole('checkbox', { name: 'Include Unknown bird' }).check();
+        await expect.poll(() => asked.at(-1)).toEqual(['Robin', 'Dunnock', 'Wren', 'Unknown Bird']);
+        await expect.poll(() => trendLabels(page)).toEqual(['Robin', 'Dunnock', 'Wren', 'Unknown bird']);
+        const legend = page.getByRole('group', { name: 'Series in this chart' });
+        await expect(legend.getByRole('button', { name: 'Hide Unknown bird', exact: true })).toBeVisible();
+        await expect(legend.getByRole('button', { name: 'Hide Other', exact: true })).toHaveCount(0);
+
+        await page.getByRole('checkbox', { name: 'Include Unknown bird' }).uncheck();
+        await expect.poll(() => asked.at(-1)).toEqual(['Robin', 'Dunnock', 'Wren']);
+        await expect.poll(() => trendLabels(page)).toEqual(['Robin', 'Dunnock', 'Wren', 'Other']);
+        // Only the timeline was read again: the rankings on screen already hold Unknown bird.
+        expect(rankings).toBe(0);
+        expect(asked).toEqual([['Robin', 'Dunnock', 'Wren', 'Unknown Bird'], ['Robin', 'Dunnock', 'Wren']]);
+    });
+}
+
+test('a timeline answer for an earlier tick of Include Unknown bird never replaces a newer one (#1176)', async ({ page }) => {
+    const asked: string[][] = [];
+    let releaseFirstTick: () => void = () => undefined;
+    const firstTickHeld = new Promise<void>(resolve => { releaseFirstTick = resolve; });
+    let firstTickAnswered = false;
+    await page.route('**/api/leaderboard/species?*', route => route.fulfill({ json: { span: 'month', species: withUnknown, window_start: start, window_end: end } }));
+    await page.route('**/api/stats/detections/timeline?*', async route => {
+        const compare = new URL(route.request().url()).searchParams.getAll('compare_species');
+        asked.push(compare);
+        // The first answer with Unknown bird arrives last of all.
+        const held = compare.includes('Unknown Bird') && asked.filter(list => list.includes('Unknown Bird')).length === 1;
+        if (held) await firstTickHeld;
+        // The page may have given up on the held request; that answer then has nowhere to go.
+        await route.fulfill({ json: timelineFor(compare) }).catch(() => undefined);
+        if (held) firstTickAnswered = true;
+    });
+    await page.reload();
+    await expect.poll(() => trendLabels(page)).toEqual(['Robin', 'Dunnock', 'Wren', 'Other']);
+
+    const box = page.getByRole('checkbox', { name: 'Include Unknown bird' });
+    await box.check();
+    await expect.poll(() => asked.filter(list => list.includes('Unknown Bird')).length).toBe(1);
+    await box.uncheck();
+    await box.check();
+    await expect.poll(() => asked.filter(list => list.includes('Unknown Bird')).length).toBe(2);
+    await expect.poll(() => trendLabels(page)).toEqual(['Robin', 'Dunnock', 'Wren', 'Unknown bird']);
+    await box.uncheck();
+    await expect.poll(() => trendLabels(page)).toEqual(['Robin', 'Dunnock', 'Wren', 'Other']);
+
+    releaseFirstTick();
+    await expect.poll(() => firstTickAnswered).toBe(true);
+    await page.waitForTimeout(200);
+    await expect.poll(() => trendLabels(page)).toEqual(['Robin', 'Dunnock', 'Wren', 'Other']);
+    await expect(page.getByRole('group', { name: 'Series in this chart' }).getByRole('button', { name: 'Hide Unknown bird', exact: true })).toHaveCount(0);
+});
+
 test('while Today loads, the rows and charts on screen keep the name of the period they counted', async ({ page }) => {
     let answer: () => void = () => undefined;
     const held = new Promise<void>(resolve => { answer = resolve; });
