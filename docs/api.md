@@ -1968,8 +1968,10 @@ snapshot, not a destructive queue-control API.
     catalogue's other names for a heard species: its names in every language the catalogue holds,
     its recorded scientific synonyms, and the names recorded under those synonyms (so
     `Eurasian Jackdaw` finds calls of *Coloeus monedula*). A text found in the other names of more
-    than 20 heard species is too common to be a name, and then only the shown name is matched. All
-    of it is compared case-insensitively in any script and read from local files
+    than 20 heard species is too common to be a name, and then only the shown name is matched. The
+    shown and catalogue names are compared case-insensitively in any script; the stored name and the
+    scientific name are compared by SQLite, which ignores case for ASCII letters only. All of it is
+    read from local files
   - `GET /api/audio/history`, `GET /api/audio/summary` and `GET /api/audio/activity-heatmap` read an
     explicit `start_date`/`end_date` pair in place of `days`. Both requested ends are inclusive: a
     call at exactly `start_date` or exactly `end_date` is counted. A guest's window is then cut to the

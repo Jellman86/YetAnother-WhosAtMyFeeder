@@ -443,6 +443,33 @@ def test_a_species_other_names_include_every_language_and_its_recorded_synonyms(
     }
 
 
+def test_a_synonym_recorded_for_two_species_names_neither(tmp_path):
+    path = tmp_path / "catalog.db"
+    _catalogue(path)
+    with sqlite3.connect(path) as db:
+        # A name the bird list files under two species belongs to neither for sure, and nor do the
+        # names recorded under it, so a search must not join the two birds through it.
+        db.executemany(
+            "INSERT INTO species_aliases(alias,alias_kind,species_id,resolution,source) "
+            "VALUES ('Corvus dubius','synonym',?,'resolved','catalogue-of-life')",
+            [(JACKDAW_ID,), (RAVEN_ID,)],
+        )
+        db.execute("INSERT INTO species(species_id,rank,status) VALUES (21900,'species','accepted')")
+        db.execute(
+            "INSERT INTO species_concepts(species_id,provider,provider_taxon_id,source_release,scientific_name) "
+            "VALUES (21900,'google-speciesnet','Corvus dubius','14.2','Corvus dubius')"
+        )
+        db.execute(
+            "INSERT INTO species_names(species_id,language_tag,name,name_kind,preferred,provider,source_release) "
+            "VALUES (21900,'en','dubious crow','vernacular',1,'google-speciesnet','14.2')"
+        )
+
+    names = SpeciesNameLookup(path).other_names([JACKDAW_ID, RAVEN_ID])
+
+    assert names[JACKDAW_ID] == frozenset({"western jackdaw", "галка", "dohle", "corvus monedula", "eurasian jackdaw"})
+    assert names[RAVEN_ID] == frozenset({"northern raven", "ворон", "渡鸦"})
+
+
 def test_an_unreadable_catalogue_has_no_other_names(tmp_path):
     assert SpeciesNameLookup(tmp_path / "absent.db").other_names([JACKDAW_ID]) == {}
 
