@@ -299,6 +299,12 @@ async def test_a_guest_token_can_neither_read_nor_write_refills(owner_api):
     assert await stored_count() == 1
 
 
+@pytest.fixture(autouse=True)
+def fresh_frigate_camera_list(monkeypatch):
+    # Each test reads Frigate's camera list afresh, not one an earlier test kept.
+    monkeypatch.setattr(refill_cameras, "_frigate_cameras_read", None)
+
+
 def frigate_answers(monkeypatch, config: dict | None) -> list[int]:
     """Stand in for Frigate's config read; the list counts the reads."""
     reads: list[int] = []
@@ -376,3 +382,28 @@ async def test_a_frigate_that_cannot_be_reached_leaves_the_list_unreadable_withi
     # Inside the dialog's 15 second wait, so the dialog can say why rather than time out.
     assert waits == [refill_cameras.FRIGATE_CONFIG_TIMEOUT_SECONDS]
     assert refill_cameras.FRIGATE_CONFIG_TIMEOUT_SECONDS < 15
+
+
+@pytest.mark.asyncio
+async def test_frigate_camera_list_is_reused_for_a_minute_and_an_unread_one_is_not_kept(owner_api, monkeypatch):
+    monkeypatch.setattr(settings.frigate, "camera", [])
+    clock = [1000.0]
+    monkeypatch.setattr(refill_cameras, "monotonic", lambda: clock[0])
+    answers: list[dict | None] = [None, {"cameras": {"birdcam": {}}}, {"cameras": {"birdcam": {}, "patiocam": {}}}]
+    reads: list[int] = []
+
+    async def read_frigate_config():
+        reads.append(1)
+        return answers[len(reads) - 1]
+
+    monkeypatch.setattr(refill_cameras, "read_frigate_config", read_frigate_config)
+    # Frigate was down: the next dialog asks again rather than repeating the failure.
+    assert (await owner_api.get("/api/refills/cameras")).json()["source"] == "frigate_unreadable"
+    assert (await owner_api.get("/api/refills/cameras")).json() == {"cameras": ["birdcam"], "source": "frigate"}
+    clock[0] += refill_cameras.FRIGATE_CAMERAS_REUSE_SECONDS - 1
+    assert (await owner_api.get("/api/refills/cameras")).json()["cameras"] == ["birdcam"]
+    assert len(reads) == 2
+    # A camera added in Frigate is offered once the kept list is a minute old.
+    clock[0] += 1
+    assert (await owner_api.get("/api/refills/cameras")).json()["cameras"] == ["birdcam", "patiocam"]
+    assert len(reads) == 3

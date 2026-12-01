@@ -1598,8 +1598,8 @@ arrived on the opt-in refill topic; see [Feeder refills over MQTT](integrations/
   sent before, or `within_cooldown` when the same camera (or no camera) already has a refill
   within 15 minutes of this one. Event IDs from cooldown repeats are remembered until the
   associated refill is deleted. Future times, cameras not in `GET /api/refills/cameras` (with
-  every Frigate camera watched, YA-WAMF reads Frigate's list when a camera is named, and refuses the
-  camera when that list cannot be read), notes over 280 characters, and
+  every Frigate camera watched, YA-WAMF reads Frigate's list when a camera is named, keeps a list
+  it read for a minute, and refuses the camera when that list cannot be read), notes over 280 characters, and
   event IDs that are empty, over 128 characters, have surrounding whitespace, or contain
   non-printable characters return `422`. A blank camera name means no camera. Line breaks and
   tabs in a note become spaces. `source` accepts `manual` or `api` (the default).
