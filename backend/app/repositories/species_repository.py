@@ -296,15 +296,17 @@ class SpeciesRepository:
                 labels.extend(value for value in row if value)
         return labels
 
-    async def most_detected_labels(self, limit: int) -> list[str]:
-        """Species this installation actually sees, most visible detections first."""
+    async def most_detected_labels(self) -> list[str]:
+        """Every species name this installation has recorded on a visible capture, most captures first.
+
+        Not limited: the caller drops names it will not offer (Unknown bird, blocked species) and
+        then takes its page, and an installation records tens of species, not thousands.
+        """
         async with self.db.execute(
             """SELECT display_name FROM detections
                WHERE is_hidden = 0 AND TRIM(COALESCE(display_name, '')) != ''
                GROUP BY display_name
-               ORDER BY COUNT(*) DESC, MAX(detection_time) DESC
-               LIMIT ?""",
-            (max(0, int(limit)),),
+               ORDER BY COUNT(*) DESC, MAX(detection_time) DESC"""
         ) as cursor:
             return [row[0] for row in await cursor.fetchall()]
 

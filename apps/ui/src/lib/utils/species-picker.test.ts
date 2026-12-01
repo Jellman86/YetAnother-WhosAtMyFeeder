@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SearchResult } from '../api';
-import { speciesPickerNames, withoutCurrentSpecies } from './species-picker';
+import { feederSpeciesEmptyNote, speciesPickerHeading, speciesPickerNames, withoutCurrentSpecies } from './species-picker';
 
 const result = (overrides: Partial<SearchResult>): SearchResult => ({
     id: 'Prunella modularis',
@@ -38,5 +38,33 @@ describe('choosing a different species', () => {
 
     it('keeps every row when the record has no name to compare', () => {
         expect(withoutCurrentSpecies([dunnock, goldcrest], null)).toEqual([dunnock, goldcrest]);
+    });
+});
+
+describe('the opening list of a species picker (#1175)', () => {
+    const translate = (key: string, options: { default: string }): string => `${key}|${options.default}`;
+
+    it('is headed as this feeder\'s species until something is typed, then as all species', () => {
+        expect(speciesPickerHeading(false, translate)).toBe('dashboard.review_session.seen_here|Seen at this feeder');
+        expect(speciesPickerHeading(true, translate)).toBe('dashboard.review_session.all_species|All species');
+    });
+
+    it('says the feeder has recorded nothing yet when it has no history', () => {
+        expect(feederSpeciesEmptyNote({ loading: false, failed: false, recordedCount: 0 }, translate)).toBe(
+            'dashboard.review_session.no_suggestions|No species recorded yet. Search the full list above.'
+        );
+    });
+
+    it('says no other species when the only one recorded is the one the capture already carries', () => {
+        expect(feederSpeciesEmptyNote({ loading: false, failed: false, recordedCount: 1 }, translate)).toBe(
+            'dashboard.review_session.no_other_suggestions|No other species recorded yet. Search the full list above.'
+        );
+    });
+
+    it('says loading while the list is on its way, and points to the search when it cannot load', () => {
+        expect(feederSpeciesEmptyNote({ loading: true, failed: false, recordedCount: 0 }, translate)).toBe('common.loading|Loading…');
+        expect(feederSpeciesEmptyNote({ loading: false, failed: true, recordedCount: 0 }, translate)).toBe(
+            "dashboard.review_session.suggestions_unavailable|Couldn't load this feeder's species. Search the full list above."
+        );
     });
 });

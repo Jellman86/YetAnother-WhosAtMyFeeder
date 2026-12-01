@@ -31,7 +31,7 @@
         shouldAutoFocusUncertainBird,
         singleUncertainBirdToSync
     } from '../utils/review-focus';
-    import { speciesPickerNames, withoutCurrentSpecies } from '../utils/species-picker';
+    import { feederSpeciesEmptyNote, speciesPickerHeading, speciesPickerNames, withoutCurrentSpecies } from '../utils/species-picker';
     import { getManualTagSearchOptions } from '../search/manual-tag-search';
     import { confirmAction } from '../stores/confirm_dialog.svelte';
     import { advance, createReviewSession, refreshCurrent, type ReviewSession } from '../utils/review-session';
@@ -191,8 +191,8 @@
     // An 11,000-label list sorted alphabetically opens on earthworms and spiders, which is
     // no help at a bird feeder. Until someone types, offer what this feeder actually sees.
     // The same opening list as "Pick a different species" on the full record (#503): the
-    // feeder's own species, most visits first. Today's sightings alone offered two species
-    // on a feeder with forty, and never the likely answer to a first-time oddity.
+    // feeder's own species, most visits first, and nothing it has never recorded (#1175).
+    // Today's sightings alone offered two species on a feeder with forty.
     let feederSpecies = $state.raw<SearchResult[] | null>(null);
     let feederSpeciesFailed = $state(false);
     fetchFeederSpecies()
@@ -1031,9 +1031,7 @@
                     </label>
 
                     <p id="review-species-choices" class="-mb-1 text-2xs font-semibold text-slate-600 dark:text-slate-400">
-                        {searching
-                            ? $_('dashboard.review_session.all_species', { default: 'All species' })
-                            : $_('dashboard.review_session.seen_here', { default: 'Seen at this feeder' })}
+                        {speciesPickerHeading(searching, $_)}
                     </p>
 
                     <!-- One list, rows split by hairlines rather than a stack of cards. -->
@@ -1074,16 +1072,15 @@
                                     {$_('dashboard.review_session.no_matches', {
                                         default: 'No species matches that. Try fewer letters.'
                                     })}
-                                {:else if feederSpeciesFailed}
-                                    {$_('dashboard.review_session.suggestions_unavailable', {
-                                        default: "Couldn't load this feeder's species. Search the full list above."
-                                    })}
-                                {:else if feederSpecies === null}
-                                    {$_('common.loading')}
                                 {:else}
-                                    {$_('dashboard.review_session.no_suggestions', {
-                                        default: 'No species recorded yet. Search the full list above.'
-                                    })}
+                                    {feederSpeciesEmptyNote(
+                                        {
+                                            loading: feederSpecies === null && !feederSpeciesFailed,
+                                            failed: feederSpeciesFailed,
+                                            recordedCount: feederSpecies?.length ?? 0
+                                        },
+                                        $_
+                                    )}
                                 {/if}
                             </li>
                         {/each}

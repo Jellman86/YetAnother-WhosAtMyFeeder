@@ -439,18 +439,21 @@
                         </button>
                     {/if}
 
-                    <p class="eyebrow mt-2">{$_('leaderboard.check.regulars', { default: 'This feeder’s regulars' })}</p>
-                    <div class="grid grid-cols-2 gap-2">
-                        {#each quickChoices as choice (choice.id)}
-                            {@const names = speciesPickerNames(choice)}
-                            <button
-                                type="button"
-                                class="min-h-12 rounded-xl border px-3 py-2 text-left text-base font-semibold transition {picked?.id === choice.id ? 'border-accent-line bg-accent-soft' : 'border-line bg-surface hover:border-accent-line'}"
-                                aria-pressed={picked?.id === choice.id}
-                                onclick={() => (picked = picked?.id === choice.id ? null : choice)}
-                            >{names.primary}</button>
-                        {/each}
-                    </div>
+                    <!-- Only species this feeder has recorded are regulars (#1175); a feeder with no others has none to show. -->
+                    {#if quickChoices.length > 0}
+                        <p class="eyebrow mt-2">{$_('leaderboard.check.regulars', { default: 'This feeder’s regulars' })}</p>
+                        <div class="grid grid-cols-2 gap-2">
+                            {#each quickChoices as choice (choice.id)}
+                                {@const names = speciesPickerNames(choice)}
+                                <button
+                                    type="button"
+                                    class="min-h-12 rounded-xl border px-3 py-2 text-left text-base font-semibold transition {picked?.id === choice.id ? 'border-accent-line bg-accent-soft' : 'border-line bg-surface hover:border-accent-line'}"
+                                    aria-pressed={picked?.id === choice.id}
+                                    onclick={() => (picked = picked?.id === choice.id ? null : choice)}
+                                >{names.primary}</button>
+                            {/each}
+                        </div>
+                    {/if}
                     <label class="block">
                         <span class="sr-only">{$_('leaderboard.check.search', { default: 'Search all species' })}</span>
                         <input class="input-base min-h-12 text-base" type="search" bind:value={searchTerm} placeholder={$_('leaderboard.check.search', { default: 'Search all species' })} autocomplete="off" />

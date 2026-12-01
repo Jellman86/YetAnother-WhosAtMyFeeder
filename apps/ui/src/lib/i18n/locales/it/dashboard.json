@@ -165,6 +165,7 @@
     "all_species": "Tutte le specie",
     "seen_here": "Viste a questa mangiatoia",
     "no_suggestions": "Nessuna specie registrata. Cerca nell'elenco completo sopra.",
+    "no_other_suggestions": "Nessun'altra specie registrata. Cerca nell'elenco completo sopra.",
     "suggestions_unavailable": "Impossibile caricare le specie di questa mangiatoia. Cerca nell'elenco completo sopra.",
     "crop": "Ritaglio migliore",
     "full_frame": "Fotogramma intero",

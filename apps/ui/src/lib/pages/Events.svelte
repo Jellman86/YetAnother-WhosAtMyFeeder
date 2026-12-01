@@ -72,7 +72,7 @@
     import ReclassificationOverlay from '../components/ReclassificationOverlay.svelte';
     import { toLocalYMD } from '../utils/date-only';
     import { getErrorMessage } from '../utils/error-handling';
-    import { speciesPickerNames } from '../utils/species-picker';
+    import { feederSpeciesEmptyNote, speciesPickerHeading, speciesPickerNames } from '../utils/species-picker';
     import { explanation } from '../utils/explanation';
     import { explorerCountMessage, explorerPane, measuredFigure } from '../utils/explorer-results';
     import { explorerReadWindow, parseExplorerQuery, rereadsAfterRecordChange, writeExplorerQuery, type ExplorerQuery, type ExplorerWindow } from '../utils/explorer-query';
@@ -196,6 +196,8 @@
     let bulkTagPendingId = $state<string | null>(null);
     let bulkSearchTimeout: ReturnType<typeof setTimeout> | null = null;
     let bulkSearching = $state(false);
+    let bulkFeederSpeciesFailed = $state(false);
+    const bulkTagSearchTyped = $derived(bulkTagSearchQuery.trim().length > 0);
     let bulkDeleting = $state(false);
     let bulkReclassifying = $state(false);
     let fullVisitAvailability = $derived(fullVisitStore.availability);
@@ -208,6 +210,9 @@
     let reclassifyCompletionRefreshTimeout: number | null = null;
     let eventMetadataRefreshTimeout: number | null = null;
     const eventsLoad = createLatestRequest();
+    // Only the newest species read fills the bulk picker: a typed search that answers after the
+    // field was cleared would otherwise sit under "Seen at this feeder" (#1175).
+    const bulkSpeciesSearch = createLatestRequest();
     let handledVisibleReclassifyCompletions = $state<Record<string, number>>({});
     let refreshingFilterOptions = $state(false);
     /** The filters of the bird results read last: the counts beside the filters describe them. */
@@ -770,6 +775,7 @@
                 clearTimeout(bulkSearchTimeout);
                 bulkSearchTimeout = null;
             }
+            bulkSpeciesSearch.supersede();
             bulkTagSearchQuery = '';
             bulkSearchResults = [];
             bulkSearching = false;
@@ -784,29 +790,40 @@
         }
 
         if (query.length === 0) {
+            const read = bulkSpeciesSearch.begin();
             bulkSearching = true;
+            bulkFeederSpeciesFailed = false;
             (async () => {
                 try {
-                    bulkSearchResults = await fetchFeederSpecies();
+                    const results = await fetchFeederSpecies();
+                    if (read.isCurrent()) bulkSearchResults = results;
                 } catch (e) {
                     console.error('Bulk species search failed', e);
-                    bulkSearchResults = await classifierLabelsStore.searchFallback('', 20);
+                    // Only this feeder's own species open the list (#1175); typing reaches the rest.
+                    if (read.isCurrent()) {
+                        bulkSearchResults = [];
+                        bulkFeederSpeciesFailed = true;
+                    }
                 } finally {
-                    bulkSearching = false;
+                    if (read.isCurrent()) bulkSearching = false;
                 }
             })();
             return;
         }
 
+        bulkSpeciesSearch.supersede();
         bulkSearchTimeout = setTimeout(async () => {
+            const read = bulkSpeciesSearch.begin();
             bulkSearching = true;
             try {
-                bulkSearchResults = await searchSpecies(query);
+                const results = await searchSpecies(query);
+                if (read.isCurrent()) bulkSearchResults = results;
             } catch (e) {
                 console.error('Bulk species search failed', e);
-                bulkSearchResults = await classifierLabelsStore.searchFallback(query);
+                const fallback = await classifierLabelsStore.searchFallback(query);
+                if (read.isCurrent()) bulkSearchResults = fallback;
             } finally {
-                bulkSearching = false;
+                if (read.isCurrent()) bulkSearching = false;
             }
         }, 300);
     });
@@ -2816,7 +2833,10 @@
                     class="w-full px-4 py-2 text-sm rounded-xl input-base"
                 />
             </div>
-            <div class="max-h-72 overflow-y-auto overscroll-contain p-1">
+            <div class="max-h-72 overflow-y-auto overscroll-contain p-1" role="group" aria-labelledby="bulk-tag-species-choices">
+                <p id="bulk-tag-species-choices" class="px-4 pb-1 pt-2 text-2xs font-semibold text-muted">
+                    {speciesPickerHeading(bulkTagSearchTyped, $_)}
+                </p>
                 {#each bulkSearchResults as result}
                     {@const names = speciesPickerNames(result)}
                     {@const isPending = bulkTagging && bulkTagPendingId === result.id}
@@ -2842,7 +2862,11 @@
                 {/each}
                 {#if bulkSearchResults.length === 0}
                     <p class="px-4 py-6 text-sm text-muted italic text-center">
-                        {bulkSearching ? $_('common.loading') : $_('detection.tagging.no_results')}
+                        {#if bulkTagSearchTyped}
+                            {bulkSearching ? $_('common.loading') : $_('detection.tagging.no_results')}
+                        {:else}
+                            {feederSpeciesEmptyNote({ loading: bulkSearching, failed: bulkFeederSpeciesFailed, recordedCount: 0 }, $_)}
+                        {/if}
                     </p>
                 {/if}
             </div>

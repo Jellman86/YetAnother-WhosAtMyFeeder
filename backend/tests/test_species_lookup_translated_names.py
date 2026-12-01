@@ -155,10 +155,10 @@ async def test_species_search_offers_a_stored_translated_label_once_without_aski
     get_names = AsyncMock(return_value=None)
     try:
         with (
-            patch("app.routers.species.get_classifier", return_value=type("C", (), {"labels": ["Probus searchus"]})()),
+            patch("app.routers.species.get_classifier", return_value=type("C", (), {"labels": []})()),
             patch(
                 "app.repositories.species_repository.SpeciesRepository.most_detected_labels",
-                new=AsyncMock(return_value=["Поисковая проба"]),
+                new=AsyncMock(return_value=["Probus searchus", "Поисковая проба"]),
             ),
             patch("app.routers.species.taxonomy_service.get_names", new=get_names),
         ):

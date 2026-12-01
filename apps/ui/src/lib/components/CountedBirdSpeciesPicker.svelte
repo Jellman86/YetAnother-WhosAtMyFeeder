@@ -2,7 +2,7 @@
     import { _ } from 'svelte-i18n';
     import { searchSpecies, type SearchResult } from '../api';
     import { getManualTagSearchOptions } from '../search/manual-tag-search';
-    import { speciesPickerNames } from '../utils/species-picker';
+    import { feederSpeciesEmptyNote, speciesPickerNames } from '../utils/species-picker';
 
     let { birdLabel, busy, onsave }: { birdLabel: string; busy: boolean; onsave: (species: string) => void } = $props();
     let input = $state('');
@@ -43,6 +43,8 @@
     <p class="text-xs text-slate-600 dark:text-slate-400" aria-live="polite">
         {#if !current}
             {$_('common.loading', { default: 'Loading…' })}
+        {:else if !term && (current.failed || matches.length === 0)}
+            {feederSpeciesEmptyNote({ loading: false, failed: current.failed, recordedCount: 0 }, $_)}
         {:else if current.failed}
             {$_('dashboard.review_session.search_failed', { default: 'Couldn’t search species. Edit the search to try again.' })}
         {:else if matches.length === 0}
