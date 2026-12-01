@@ -64,13 +64,15 @@ describe('the Explorer count states visits and captures together', () => {
         expect(measuredFigure(Number.NaN)).toBeNull();
     });
 
-    it('reads the other figure in the same request as the listed one, never a request of its own', () => {
+    it('reads both figures of a pair in one request, and never makes the Captures list wait for its visits', () => {
         // Visits: the captures the visits hold come in the visits read itself.
         expect(eventsPageSource).toContain('nextOther = measuredFigure(result.capture_total);');
-        // Captures: the visits come in the capture count the page already asks for.
-        expect(eventsPageSource).toContain('withVisitCount: true,');
-        expect(eventsPageSource).toContain('nextOther = measuredFigure(countRes.visit_count);');
-        // Both figures are applied together, so the line never pairs a new figure with an old one.
         expect(eventsPageSource).toMatch(/totalCount = nextTotal;\s*otherCount = nextOther;/);
+        // Captures: the list waits only for the plain count; the pair is its own request, read alongside.
+        expect(eventsPageSource).toContain('pairRead = fetchEventsCount({ ...counted, withVisitCount: true, requestKey: EVENTS_PAGE_REQUEST_KEYS.pair })');
+        const listRead = eventsPageSource.slice(eventsPageSource.indexOf('const [captures, countRes] = await Promise.all(['));
+        expect(listRead.slice(0, listRead.indexOf(']);'))).not.toContain('withVisitCount');
+        // The pair replaces the count whole, from its own response, and only for the read that asked for it.
+        expect(eventsPageSource).toMatch(/if \(!pair \|\| !load\.isCurrent\(\)\) return;\s*totalCount = pair\.count;\s*otherCount = measuredFigure\(pair\.visit_count\);/);
     });
 });

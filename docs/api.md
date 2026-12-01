@@ -373,8 +373,10 @@ curl -fsS "http://localhost:9852/api/events/count?start_time=2026-11-24T10:00:00
   the total before paging. With `with_visit_count=true` the response also has `visit_count`: the
   visits those captures belong to, grouped by the shared visit rule over every camera and counted
   in the same statement as `count`, so it is never more than `count`. It is `null` when not asked
-  for, and with `include_hidden` (hidden and visible records are grouped apart). The Explorer's
-  Captures view reads it to say "107 captures in 94 visits".
+  for, and with `include_hidden` (hidden and visible records are grouped apart). Grouping the
+  period makes it slower than the plain count on a long history: the Explorer's Captures view asks
+  for both, draws its list with the plain count, and says "107 captures in 94 visits" when this
+  one lands.
 
 Every detection carries `illuminance_lux`: the light level in lux that a configured
 [Home Assistant illuminance entity](integrations/home-assistant.md#illuminance-entity) measured

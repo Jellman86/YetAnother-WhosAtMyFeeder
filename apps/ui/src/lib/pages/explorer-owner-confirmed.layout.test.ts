@@ -31,7 +31,9 @@ describe('the Owner confirmed filter in the Explorer', () => {
     it('reaches the visits, the captures and their count', () => {
         expect(eventsSource).toMatch(/multipleSpeciesOnly, ownerConfirmedOnly,\n\s+requestKey: EVENTS_PAGE_REQUEST_KEYS\.visits/);
         expect(eventsSource).toMatch(/ownerConfirmedOnly,\n\s+fields: 'list'/);
-        expect(eventsSource).toMatch(/ownerConfirmedOnly,\n\s+withVisitCount: true,\n\s+requestKey: EVENTS_PAGE_REQUEST_KEYS\.count/);
+        // The plain count and the visit count share one set of filters, owner confirmed among them.
+        expect(eventsSource).toMatch(/multipleSpeciesOnly,\n\s+ownerConfirmedOnly\n\s+\};/);
+        expect(eventsSource).toContain('fetchEventsCount({ ...counted, requestKey: EVENTS_PAGE_REQUEST_KEYS.count })');
     });
 
     it('is cleared by every reset', () => {

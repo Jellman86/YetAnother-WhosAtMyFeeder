@@ -218,14 +218,40 @@ for (const [name, viewport] of [['a 1440 px desktop', { width: 1440, height: 900
         await page.getByRole('button', { name: 'Captures', exact: true }).click();
         if (viewport.width < 1024) await page.locator('[data-explorer-sheet-close]').click();
         await expect(count).toHaveText('937 captures in 763 visits');
-        // One capture count, which brings the visits with it.
-        expect(counts).toHaveLength(1);
-        expect(counts[0].searchParams.get('with_visit_count')).toBe('true');
+        // The plain capture count the list pages by, and one count that brings the visits with it.
+        expect(counts.map(url => url.searchParams.get('with_visit_count')).sort()).toEqual([null, 'true']);
         // Both sentences keep to one line of their own; on a phone the notes beside them have the next.
         expect((await figures.boundingBox())?.height).toBe(line?.height);
         expect(line?.height).toBeLessThan(24);
     });
 }
+
+test('the Captures list is drawn before its visits are counted, and the pair lands in the line it holds (#1152)', async ({ page }) => {
+    // Counting visits groups the whole period, which takes seconds on a long history; the list must not wait for it.
+    let release = (): void => undefined;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await feeder(page, { width: 1440, height: 900 }, { minutesApart: 1 });
+    await page.route(url => url.pathname === '/api/events/count' && url.searchParams.get('with_visit_count') === 'true', async route => {
+        await held;
+        await route.fulfill({ json: { count: 937, filtered: false, visit_count: 763 } });
+    });
+    await page.goto('/events?show=captures');
+    const count = page.locator('[data-explorer-count]');
+    const card = page.locator('[data-detection-card]').first();
+    await expect(card).toBeVisible();
+    // Until the visits are counted, the plain capture count stands alone: never half of a pair.
+    await expect(count).toHaveText('937 captures');
+    await page.waitForTimeout(1_000);
+    await expect(count).toHaveText('937 captures');
+    const before = await card.boundingBox();
+    await page.evaluate(() => { (window as unknown as { explorerShifts: Shift[] }).explorerShifts.length = 0; });
+
+    release();
+    await expect(count).toHaveText('937 captures in 763 visits');
+    expect((await card.boundingBox())?.y).toBe(before?.y);
+    const shifts = await shiftsOf(page);
+    expect(total(shifts), named(shifts)).toBeLessThan(0.02);
+});
 
 test('a page from two days names each day with a plain count, and one day narrows the page to itself', async ({ page }) => {
     const shifts = await coldLoadShifts(page, { width: 1440, height: 900 });

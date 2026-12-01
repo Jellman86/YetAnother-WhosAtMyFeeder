@@ -35,6 +35,7 @@
         type Detection,
         type EventFilters,
         type EventFilterSpecies,
+        type EventsCountResponse,
         type SearchResult
     } from '../api';
     import ExplorerFilters from '../components/ExplorerFilters.svelte';
@@ -287,6 +288,7 @@
             let nextTotal: number;
             let nextOther: number | null = null;
             let nextUnit: 'visits' | 'captures' = 'captures';
+            let pairRead: Promise<EventsCountResponse | null> | null = null;
             let nextVisits: DetectionVisit[] = [];
             let nextPrevious: DetectionVisit | null = null;
             if (gardenOnly) {
@@ -342,6 +344,22 @@
                     nextOther = measuredFigure(result.capture_total);
                     nextUnit = 'visits';
                 } else {
+                    const counted = {
+                        ...range.request,
+                        species: speciesFilter || undefined,
+                        camera: cameraFilter || undefined,
+                        taxon: taxonFilter ?? undefined,
+                        onlyHidden: showHidden,
+                        favoritesOnly,
+                        audioConfirmedOnly,
+                        multipleSpeciesOnly,
+                        ownerConfirmedOnly
+                    };
+                    // Counting the visits groups the whole period, seconds on a long history, so the list
+                    // never waits for it: the plain count it pages by comes first, and the pair, both
+                    // figures from one reading, replaces it when it lands. A failed pair leaves the count.
+                    pairRead = fetchEventsCount({ ...counted, withVisitCount: true, requestKey: EVENTS_PAGE_REQUEST_KEYS.pair })
+                        .then((pair) => pair, () => null);
                     const [captures, countRes] = await Promise.all([
                     fetchEvents({
                         limit: pageSize,
@@ -359,23 +377,10 @@
                         fields: 'list',
                         requestKey: EVENTS_PAGE_REQUEST_KEYS.list
                     }),
-                    fetchEventsCount({
-                        ...range.request,
-                        species: speciesFilter || undefined,
-                        camera: cameraFilter || undefined,
-                        taxon: taxonFilter ?? undefined,
-                        onlyHidden: showHidden,
-                        favoritesOnly,
-                        audioConfirmedOnly,
-                        multipleSpeciesOnly,
-                        ownerConfirmedOnly,
-                        withVisitCount: true,
-                        requestKey: EVENTS_PAGE_REQUEST_KEYS.count
-                    })
+                    fetchEventsCount({ ...counted, requestKey: EVENTS_PAGE_REQUEST_KEYS.count })
                     ]);
                     newEvents = captures;
                     nextTotal = countRes.count;
-                    nextOther = measuredFigure(countRes.visit_count);
                 }
             } finally {
                 // A read replaced meanwhile, by another read or by Garden animals alone, asks for no counts.
@@ -413,6 +418,11 @@
             otherCount = nextOther;
             countUnit = nextUnit;
             measured = true;
+            void pairRead?.then((pair) => {
+                if (!pair || !load.isCurrent()) return;
+                totalCount = pair.count;
+                otherCount = measuredFigure(pair.visit_count);
+            });
             // Asked again only when the visits read moved the window the calls were asked for.
             const heardSpan = pageHeardWindow(nextVisits, nextPrevious, nextTotal, range, readAt);
             if (!heardAsked || !sameHeardWindow(heardAsked, heardSpan)) void loadHeard(heardSpan);
