@@ -693,6 +693,21 @@ async function trendLabels(page: import('@playwright/test').Page): Promise<strin
     });
 }
 
+// The colour Captures over time and Species composition give Unknown bird: one bird, one colour.
+async function unknownBirdColours(page: import('@playwright/test').Page): Promise<{ trend: string; composition: string }> {
+    const trend = await page.locator('canvas[aria-label^="Captures over time"]').evaluate(node => {
+        const chart = (node as HTMLCanvasElement & { __chartjs?: { data: { datasets: Array<{ label?: string; borderColor?: unknown }> } } }).__chartjs;
+        return String(chart?.data.datasets.find(dataset => dataset.label === 'Unknown bird')?.borderColor ?? '');
+    });
+    const composition = await page.locator('canvas[aria-label="Species composition"]').evaluate(node => {
+        const chart = (node as HTMLCanvasElement & { __chartjs?: { data: { labels?: unknown[]; datasets: Array<{ backgroundColor?: unknown }> } } }).__chartjs;
+        const index = chart?.data.labels?.indexOf('Unknown bird') ?? -1;
+        const colours = chart?.data.datasets[0]?.backgroundColor;
+        return Array.isArray(colours) && index >= 0 ? String(colours[index]) : '';
+    });
+    return { trend, composition };
+}
+
 for (const view of ['owner', 'guest'] as const) {
     test(`Include Unknown bird asks Captures over time again with its own series, without reloading the rankings (${view}, #1176)`, async ({ page }) => {
         let rankings = 0;
@@ -720,6 +735,11 @@ for (const view of ['owner', 'guest'] as const) {
         const legend = page.getByRole('group', { name: 'Series in this chart' });
         await expect(legend.getByRole('button', { name: 'Hide Unknown bird', exact: true })).toBeVisible();
         await expect(legend.getByRole('button', { name: 'Hide Other', exact: true })).toHaveCount(0);
+        await page.locator('canvas[aria-label="Species composition"]').scrollIntoViewIfNeeded();
+        await expect.poll(async () => {
+            const { trend, composition } = await unknownBirdColours(page);
+            return trend !== '' && trend === composition;
+        }).toBe(true);
 
         await page.getByRole('checkbox', { name: 'Include Unknown bird' }).uncheck();
         await expect.poll(() => asked.at(-1)).toEqual(['Robin', 'Dunnock', 'Wren']);
@@ -764,6 +784,84 @@ test('a timeline answer for an earlier tick of Include Unknown bird never replac
     await page.waitForTimeout(200);
     await expect.poll(() => trendLabels(page)).toEqual(['Robin', 'Dunnock', 'Wren', 'Other']);
     await expect(page.getByRole('group', { name: 'Series in this chart' }).getByRole('button', { name: 'Hide Unknown bird', exact: true })).toHaveCount(0);
+});
+
+test('ticking Include Unknown bird while the board is still reading its charts draws Unknown bird all the same (#1176)', async ({ page }) => {
+    const asked: string[][] = [];
+    let reloaded = false;
+    let loadHeld = false;
+    let releaseLoad: () => void = () => undefined;
+    const loadAnswer = new Promise<void>(resolve => { releaseLoad = resolve; });
+    await page.route('**/api/leaderboard/species?*', route => route.fulfill({ json: { span: 'month', species: withUnknown, window_start: start, window_end: end } }));
+    await page.route('**/api/stats/detections/timeline?*', async route => {
+        const compare = new URL(route.request().url()).searchParams.getAll('compare_species');
+        if (!reloaded) return route.fulfill({ json: timelineFor(compare) });
+        asked.push(compare);
+        // The load has chosen its compare species and waits for its chart while the box is ticked.
+        if (asked.length === 1) {
+            loadHeld = true;
+            await loadAnswer;
+        }
+        await route.fulfill({ json: timelineFor(compare) }).catch(() => undefined);
+    });
+    reloaded = true;
+    await page.reload();
+    await expect.poll(() => loadHeld).toBe(true);
+    expect(asked[0]).toEqual(['Robin', 'Dunnock', 'Wren']);
+
+    await page.getByRole('checkbox', { name: 'Include Unknown bird' }).check();
+    await expect.poll(() => asked.at(-1)).toEqual(['Robin', 'Dunnock', 'Wren', 'Unknown Bird']);
+    await expect.poll(() => trendLabels(page)).toEqual(['Robin', 'Dunnock', 'Wren', 'Unknown bird']);
+
+    // The load's answer, chosen before the tick, arrives last and has nowhere to go.
+    releaseLoad();
+    await page.waitForTimeout(200);
+    await expect.poll(() => trendLabels(page)).toEqual(['Robin', 'Dunnock', 'Wren', 'Unknown bird']);
+});
+
+test('a refill read asked for before a tick of Include Unknown bird cannot bring back the old series (#1176)', async ({ page }) => {
+    const saved: Array<{ id: number; refilled_at: string; camera_name: string | null; note: string | null }> = [];
+    let refillReadHeld = false;
+    let refillReadAnswered = false;
+    let releaseRefillRead: () => void = () => undefined;
+    const refillReadAnswer = new Promise<void>(resolve => { releaseRefillRead = resolve; });
+    await page.route('**/api/leaderboard/species?*', route => route.fulfill({ json: { span: 'month', species: withUnknown, window_start: start, window_end: end } }));
+    await page.route('**/api/refills', async route => {
+        const body = route.request().postDataJSON() as { refilled_at: string; camera_name: string | null; note: string | null };
+        const refill = { id: 40 + saved.length, refilled_at: body.refilled_at, camera_name: body.camera_name, note: body.note };
+        saved.push(refill);
+        await route.fulfill({ status: 201, json: { outcome: 'recorded', refill: { ...refill, source: 'manual', source_event_id: null, created_at: refill.refilled_at } } });
+    });
+    await page.route('**/api/stats/detections/timeline?*', async route => {
+        const compare = new URL(route.request().url()).searchParams.getAll('compare_species');
+        const answer = { ...timelineFor(compare), refills: [...saved], latest_refill: saved.at(-1) ?? null };
+        // The read after the write still asks for the series on screen before the tick; it answers last.
+        const held = saved.length > 0 && !refillReadHeld && !compare.includes('Unknown Bird');
+        if (held) {
+            refillReadHeld = true;
+            await refillReadAnswer;
+        }
+        await route.fulfill({ json: answer }).catch(() => undefined);
+        if (held) refillReadAnswered = true;
+    });
+    await page.goto('/browser-tests/species-charts.html?cameras=birdcam');
+    await expect.poll(() => trendLabels(page)).toEqual(['Robin', 'Dunnock', 'Wren', 'Other']);
+
+    await page.getByRole('button', { name: 'Record a refill' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Filled at').fill('2026-09-05T07:15');
+    await dialog.getByRole('button', { name: 'Record refill' }).click();
+    await expect.poll(() => refillReadHeld).toBe(true);
+
+    await page.getByRole('checkbox', { name: 'Include Unknown bird' }).check();
+    await expect.poll(() => trendLabels(page)).toEqual(['Robin', 'Dunnock', 'Wren', 'Unknown bird']);
+    await expect(page.locator('[data-leaderboard-refill-key]')).toBeVisible();
+
+    releaseRefillRead();
+    await expect.poll(() => refillReadAnswered).toBe(true);
+    await page.waitForTimeout(200);
+    await expect.poll(() => trendLabels(page)).toEqual(['Robin', 'Dunnock', 'Wren', 'Unknown bird']);
+    await expect(page.locator('[data-leaderboard-refill-key]')).toBeVisible();
 });
 
 test('while Today loads, the rows and charts on screen keep the name of the period they counted', async ({ page }) => {
