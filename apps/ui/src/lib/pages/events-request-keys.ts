@@ -7,5 +7,7 @@ export const EVENTS_PAGE_REQUEST_KEYS = {
     visits: 'events-page:visits',
     list: 'events-page:list',
     count: 'events-page:count',
+    /** The Captures view's visit count, read after its list so the list never waits for it. */
+    pair: 'events-page:pair',
     deepLink: 'events-page:deep-link'
 } as const;

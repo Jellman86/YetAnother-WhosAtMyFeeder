@@ -2,6 +2,8 @@
   "captures": "{count, plural, one {# 件の撮影} other {# 件の撮影}}",
   "total": "{count, plural, one {# 回の訪問} other {# 回の訪問}}",
   "total_captures": "{count, plural, one {# 件の撮影} other {# 件の撮影}}",
+  "total_from_captures": "{count, plural, other {# 回の訪問}}（{captures, plural, other {# 件の撮影から}}）",
+  "total_captures_in_visits": "{count, plural, other {# 件の撮影}}（{visits, plural, other {# 回の訪問}}）",
   "visits": "訪問",
   "capture_view": "撮影",
   "grouping": "撮影をまとめる",

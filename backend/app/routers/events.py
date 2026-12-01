@@ -15,6 +15,7 @@ from app.database import get_db
 from app.models import DetectionListItemResponse, DetectionResponse
 from app.repositories.detection_repository import DetectionRepository, Detection as StoredDetection
 from app.repositories.explorer_facet_repository import ExplorerFacetRepository, FacetCount, OptionFilter
+from app.repositories.visit_repository import VisitRepository
 from app.config import settings
 from app.services.classifier_service import get_classifier
 from app.services.frigate_client import frigate_client
@@ -602,6 +603,8 @@ class EventsCountResponse(BaseModel):
 
     count: int
     filtered: bool
+    #: The visits the counted captures belong to, read with them; null unless `with_visit_count` asked for it.
+    visit_count: Optional[int] = None
 
 
 async def _event_filter_options(
@@ -1285,6 +1288,11 @@ async def get_events_count(
     taxon: Optional[int] = Query(
         default=None, ge=1, description="Catalogue taxon: only species at or beneath it (see /explorer/search)"
     ),
+    with_visit_count: bool = Query(
+        default=False,
+        description="Also count the visits the counted captures belong to, in the same reading. "
+        "Not available with include_hidden, as hidden and visible records are grouped apart",
+    ),
     auth: AuthContext = Depends(get_auth_context_with_legacy),
 ):
     """Get total count of events (optionally filtered). Public users see limited historical data."""
@@ -1309,22 +1317,35 @@ async def get_events_count(
         species_name, taxa_id = parse_species_filter(species)
         species_name, species_aliases = resolve_species_display_filter_aliases(species_name, taxa_id)
 
-        count = await repo.get_count(
-            start_date=start_datetime,
-            end_date=end_datetime,
-            species=species_name,
-            species_any=species_aliases,
-            taxa_id=taxa_id,
-            camera=camera,
-            include_hidden=include_hidden,
-            hidden_only=only_hidden,
-            favorite_only=favorites,
-            audio_confirmed_only=audio_confirmed_only,
-            public_audio_evidence=not auth.is_owner,
-            multiple_species_only=multiple_species_only and auth.is_owner,
-            owner_confirmed_only=owner_confirmed_only and auth.is_owner,
-            species_ids=species_ids,
-        )
+        capture_filters = {
+            "species": species_name,
+            "species_any": species_aliases,
+            "taxa_id": taxa_id,
+            "camera": camera,
+            "favorite_only": favorites,
+            "audio_confirmed_only": audio_confirmed_only,
+            "public_audio_evidence": not auth.is_owner,
+            "multiple_species_only": multiple_species_only and auth.is_owner,
+            "owner_confirmed_only": owner_confirmed_only and auth.is_owner,
+            "species_ids": species_ids,
+        }
+        visit_count: int | None = None
+        if with_visit_count and (only_hidden or not include_hidden):
+            count, visit_count = await VisitRepository(db).capture_and_visit_counts(
+                start=start_datetime,
+                end=end_datetime,
+                hidden_only=only_hidden,
+                gap_seconds=settings.visits.gap_seconds,
+                **capture_filters,
+            )
+        else:
+            count = await repo.get_count(
+                start_date=start_datetime,
+                end_date=end_datetime,
+                include_hidden=include_hidden,
+                hidden_only=only_hidden,
+                **capture_filters,
+            )
 
         # Determine if any filters are applied
         filtered = any(
@@ -1343,7 +1364,7 @@ async def get_events_count(
             ]
         )
 
-        return EventsCountResponse(count=count, filtered=filtered)
+        return EventsCountResponse(count=count, filtered=filtered, visit_count=visit_count)
 
 
 @router.delete("/events/{event_id}", response_model=DeleteEventResponse)

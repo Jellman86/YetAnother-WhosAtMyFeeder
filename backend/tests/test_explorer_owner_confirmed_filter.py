@@ -100,7 +100,7 @@ async def test_sql_rule_matches_the_badge_rule_for_every_label(repo):
     listed = await repo.get_all(start_date=START, end_date=end, owner_confirmed_only=True)
     assert {row.frigate_event for row in listed} == expected
     assert await repo.get_count(start_date=START, end_date=end, owner_confirmed_only=True) == len(expected)
-    headers, total = await repo.list_visits(start=START, end=end, owner_confirmed_only=True)
+    headers, total, _ = await repo.list_visits(start=START, end=end, owner_confirmed_only=True)
     assert total == len(expected)
     assert {header["visit_id"] for header in headers} == expected
 
@@ -127,10 +127,10 @@ async def test_unknown_labels_with_odd_spacing_confirm_nothing_in_any_read(repo)
         row.frigate_event for row in await repo.get_all(start_date=START, end_date=end, owner_confirmed_only=True)
     ] == [named]
     assert await repo.get_count(start_date=START, end_date=end, owner_confirmed_only=True) == 1
-    headers, total = await repo.list_visits(start=START, end=end, owner_confirmed_only=True)
+    headers, total, _ = await repo.list_visits(start=START, end=end, owner_confirmed_only=True)
     assert total == 1
     assert [header["visit_id"] for header in headers] == [named]
-    unfiltered, _ = await repo.list_visits(start=START, end=end)
+    unfiltered, _, _ = await repo.list_visits(start=START, end=end)
     assert {header["visit_id"] for header in unfiltered if header["owner_confirmed"]} == {named}
 
 
@@ -165,7 +165,7 @@ async def test_a_visit_matches_on_one_confirmed_capture_and_expands_to_all_of_th
     await capture(repo, 1, 20, manual=True)
     await capture(repo, 2, 40)
     await capture(repo, 3, 600, species="Erithacus rubecula")
-    headers, total = await repo.list_visits(**window(owner_confirmed_only=True))
+    headers, total, _ = await repo.list_visits(**window(owner_confirmed_only=True))
     assert total == 1
     assert headers[0]["visit_id"] == first
     assert headers[0]["capture_count"] == 3
@@ -181,9 +181,9 @@ async def test_a_confirmation_outside_the_view_does_not_make_a_visit_match(repo,
     seconds = -120 if where == "before_window" else 10
     await capture(repo, 0, seconds, manual=True, hidden=int(where == "hidden"))
     await capture(repo, 1, 20)
-    headers, total = await repo.list_visits(**window(owner_confirmed_only=True))
+    headers, total, _ = await repo.list_visits(**window(owner_confirmed_only=True))
     assert (headers, total) == ([], 0)
-    unfiltered, _ = await repo.list_visits(**window())
+    unfiltered, _, _ = await repo.list_visits(**window())
     assert all(not header["owner_confirmed"] for header in unfiltered)
 
 
@@ -201,7 +201,7 @@ async def test_favourites_and_owner_confirmed_match_a_visit_that_wears_both_badg
     await capture(repo, 1, 20, manual=True)
     await capture(repo, 2, 600, species="Erithacus rubecula", favorite=True)
     await capture(repo, 3, 1200, species="Parus major", manual=True)
-    headers, total = await repo.list_visits(**window(favorites=True, owner_confirmed_only=True))
+    headers, total, _ = await repo.list_visits(**window(favorites=True, owner_confirmed_only=True))
     assert total == 1
     assert headers[0]["visit_id"] == both
     assert headers[0]["capture_count"] == 2
@@ -217,9 +217,9 @@ async def test_filtered_visit_pages_and_their_total_hold_beyond_the_last_page(re
     for number in range(3):
         await capture(repo, number, number * 600, manual=True)
     await capture(repo, 9, 2400)
-    page, total = await repo.list_visits(**window(owner_confirmed_only=True, limit=2))
+    page, total, _ = await repo.list_visits(**window(owner_confirmed_only=True, limit=2))
     assert (len(page), total) == (2, 3)
-    page, total = await repo.list_visits(**window(owner_confirmed_only=True, limit=2, offset=10))
+    page, total, _ = await repo.list_visits(**window(owner_confirmed_only=True, limit=2, offset=10))
     assert (page, total) == ([], 3)
 
 
@@ -282,7 +282,7 @@ async def test_owner_filters_visits_captures_and_counts_by_owner_confirmation(re
         listed = await client.get(f"/api/events?{DAY}&owner_confirmed_only=true")
         assert [row["frigate_event"] for row in listed.json()] == ["confirmed-test-1"]
         counted = await client.get(f"/api/events/count?{DAY}&owner_confirmed_only=true")
-        assert counted.json() == {"count": 1, "filtered": True}
+        assert counted.json() == {"count": 1, "filtered": True, "visit_count": None}
         unfiltered = await client.get(f"/api/visits?{DAY}")
         badges = {visit["visit_id"]: visit["owner_confirmed"] for visit in unfiltered.json()["visits"]}
         assert badges == {confirmed: True, "confirmed-test-2": False}

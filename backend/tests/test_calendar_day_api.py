@@ -117,7 +117,7 @@ async def test_an_unknown_day_keyword_is_rejected(client):
 async def test_events_count_shares_the_calendar_day(client):
     response = await client.get("/api/events/count?start_date=today&end_date=today")
     assert response.status_code == 200, response.text
-    assert response.json() == {"count": 2, "filtered": True}
+    assert response.json() == {"count": 2, "filtered": True, "visit_count": None}
 
 
 @pytest.mark.asyncio

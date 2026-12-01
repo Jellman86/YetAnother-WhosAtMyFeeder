@@ -55,12 +55,12 @@ async def test_blackbird_burst_is_one_visit_before_pagination(repo):
         await capture(repo, number, seconds)
     await capture(repo, 20, 70, species="Erithacus rubecula")
     await capture(repo, 21, 75, camera="patio")
-    visits, total = await repo.list_visits(start=START, end=START + timedelta(hours=1), limit=1)
+    visits, total, _ = await repo.list_visits(start=START, end=START + timedelta(hours=1), limit=1)
     assert total == 3
     assert visits[0]["capture_count"] == 13
     assert visits[0]["visit_id"] == "visit-test-0"
     await capture(repo, 22, 150)
-    visits, total = await repo.list_visits(start=START, end=START + timedelta(hours=1), limit=1)
+    visits, total, _ = await repo.list_visits(start=START, end=START + timedelta(hours=1), limit=1)
     assert visits[0]["visit_id"] == "visit-test-0"
     assert visits[0]["capture_count"] == 14
     captures, count = await repo.visit_captures("visit-test-0", start=START, end=START + timedelta(hours=1), limit=5)
@@ -72,7 +72,7 @@ async def test_blackbird_burst_is_one_visit_before_pagination(repo):
 async def test_unique_catalogue_identity_bridges_legacy_rows(repo):
     await capture(repo, 0, 0, species_id=777)
     await capture(repo, 1, 20)
-    visits, total = await repo.list_visits(start=START, end=START + timedelta(minutes=1))
+    visits, total, _ = await repo.list_visits(start=START, end=START + timedelta(minutes=1))
     assert total == 1
     assert visits[0]["capture_count"] == 2
 
@@ -88,7 +88,7 @@ async def test_running_end_time_keeps_overlapping_short_events_together(repo):
     await capture(repo, 1, 20)
     await capture(repo, 2, 200)
     await capture(repo, 3, 301)
-    visits, total = await repo.list_visits(start=START, end=START + timedelta(minutes=10))
+    visits, total, _ = await repo.list_visits(start=START, end=START + timedelta(minutes=10))
     assert total == 2
     assert sorted(v["capture_count"] for v in visits) == [1, 3]
 
@@ -100,7 +100,7 @@ async def test_favorites_match_complete_visit_and_hidden_captures_cannot_bridge(
     await capture(repo, 2, 80, favorite=True)
     await capture(repo, 3, 130, hidden=1)
     await capture(repo, 4, 180)
-    visits, total = await repo.list_visits(start=START, end=START + timedelta(minutes=10), favorites=True)
+    visits, total, _ = await repo.list_visits(start=START, end=START + timedelta(minutes=10), favorites=True)
     assert total == 1
     assert visits[0]["capture_count"] == 3
     captures, count = await repo.visit_captures("visit-test-3", start=START, end=START + timedelta(minutes=10))
@@ -119,7 +119,7 @@ async def test_manual_uploads_and_unresolved_birds_do_not_claim_one_individual(r
         )
     await repo.db.commit()
     try:
-        _, total = await repo.list_visits(start=START, end=START + timedelta(minutes=1))
+        _, total, _ = await repo.list_visits(start=START, end=START + timedelta(minutes=1))
         assert total == 4
     finally:
         await repo.db.execute("DELETE FROM detections WHERE frigate_event LIKE 'manual_visit-test-%'")
@@ -270,7 +270,9 @@ async def test_multiple_species_filter_matches_full_visit_and_named_species_only
     await birds(repo, first, ["Turdus merula", "Turdus merula"])
     await birds(repo, multiple, ["Turdus merula", "Erithacus rubecula"])
     await birds(repo, unknown, ["Turdus merula", "Unknown Bird"])
-    headers, total = await repo.list_visits(start=START, end=START + timedelta(minutes=5), multiple_species_only=True)
+    headers, total, _ = await repo.list_visits(
+        start=START, end=START + timedelta(minutes=5), multiple_species_only=True
+    )
     assert total == 1
     assert headers[0]["capture_count"] == 2
     assert headers[0]["peak_event"] == multiple
@@ -294,10 +296,10 @@ async def test_multiple_species_filter_points_the_visit_at_the_capture_that_hold
     await birds(repo, mixed, ["Turdus merula", "Erithacus rubecula"])
     window = {"start": START, "end": START + timedelta(minutes=5)}
 
-    unfiltered, _ = await repo.list_visits(**window)
+    unfiltered, _, _ = await repo.list_visits(**window)
     assert unfiltered[0]["peak_event"] == busiest
 
-    filtered, total = await repo.list_visits(**window, multiple_species_only=True)
+    filtered, total, _ = await repo.list_visits(**window, multiple_species_only=True)
     assert total == 1
     assert filtered[0]["capture_count"] == 2
     assert filtered[0]["peak_event"] == mixed
@@ -353,7 +355,7 @@ async def test_date_boundary_counts_each_windows_visible_visit_once(repo):
     await capture(repo, 0, seconds - 20)
     await capture(repo, 1, seconds + 20)
     for start, end in [(START, midnight - timedelta(microseconds=1)), (midnight, midnight + timedelta(hours=1))]:
-        visits, total = await repo.list_visits(start=start, end=end)
+        visits, total, _ = await repo.list_visits(start=start, end=end)
         assert total == 1
         assert visits[0]["capture_count"] == 1
         assert len((await repo.get_window_visits(start, end)).visits) == 1
@@ -533,7 +535,7 @@ async def test_ambiguous_scientific_identity_cannot_bridge_distinct_ids(repo, co
             "UPDATE detections SET taxa_id = ? WHERE frigate_event = ?", [(1, "visit-test-0"), (2, "visit-test-1")]
         )
         await repo.db.commit()
-    visits, count = await repo.list_visits(start=START, end=START + timedelta(minutes=1))
+    visits, count, _ = await repo.list_visits(start=START, end=START + timedelta(minutes=1))
     assert count == 3
     assert all(visit["capture_count"] == 1 for visit in visits)
 
@@ -641,7 +643,9 @@ async def test_multiple_species_filter_includes_unknown_crop_with_resolved_paren
     assert resolved[0]["identity_source"] == "visit"
     assert {bird["species"] for bird in resolved} == {"Turdus merula", "Erithacus rubecula"}
     assert (await observations.list_for_event(event))[0]["species"] == "Unknown Bird"
-    headers, total = await repo.list_visits(start=START, end=START + timedelta(minutes=5), multiple_species_only=True)
+    headers, total, _ = await repo.list_visits(
+        start=START, end=START + timedelta(minutes=5), multiple_species_only=True
+    )
     assert total == 1
     assert headers[0]["visit_id"] == event
     raw = await repo.get_all(start_date=START, end_date=START + timedelta(minutes=5), multiple_species_only=True)
@@ -674,13 +678,15 @@ async def test_visit_page_total_survives_offset_beyond_end_with_identity_filter(
     await capture(repo, 2, 200)
     await birds(repo, mixed, ["Turdus merula", "Erithacus rubecula"])
     end = START + timedelta(minutes=5)
-    page, total = await repo.list_visits(start=START, end=end, offset=100)
+    page, total, _ = await repo.list_visits(start=START, end=end, offset=100)
     assert page == []
     assert total == 2
-    page, total = await repo.list_visits(start=START, end=end, offset=100, favorites=True, multiple_species_only=True)
+    page, total, _ = await repo.list_visits(
+        start=START, end=end, offset=100, favorites=True, multiple_species_only=True
+    )
     assert page == []
     assert total == 1
-    page, total = await repo.list_visits(start=START, end=end, favorites=True, multiple_species_only=True)
+    page, total, _ = await repo.list_visits(start=START, end=end, favorites=True, multiple_species_only=True)
     assert total == 1
     assert page[0]["visit_id"] == first
     assert page[0]["capture_count"] == 2
@@ -698,10 +704,10 @@ async def test_visit_peak_uses_visible_birds_and_remains_private(repo):
     )
     await repo.db.commit()
     end = START + timedelta(minutes=1)
-    page, total = await repo.list_visits(start=START, end=end)
+    page, total, _ = await repo.list_visits(start=START, end=end)
     assert total == 1
     assert page[0]["peak_event"] == first
-    public, public_total = await repo.list_visits(start=START, end=end, public_audio=True)
+    public, public_total, _ = await repo.list_visits(start=START, end=end, public_audio=True)
     assert public_total == total
     assert public[0]["peak_event"] is None
 
@@ -709,7 +715,7 @@ async def test_visit_peak_uses_visible_birds_and_remains_private(repo):
 @pytest.mark.asyncio
 async def test_visit_end_retains_subsecond_capture_time(repo):
     await capture(repo, 0, 0.937179)
-    visits, total = await repo.list_visits(start=START, end=START + timedelta(minutes=1))
+    visits, total, _ = await repo.list_visits(start=START, end=START + timedelta(minutes=1))
     assert total == 1
     assert datetime.fromisoformat(visits[0]["end_time"]) >= START + timedelta(seconds=0.937179)
 
@@ -739,8 +745,8 @@ async def test_camera_filter_does_not_change_identity_or_expanded_membership(rep
     await capture(repo, 1, 20, camera="feeder")
     await capture(repo, 2, 25, camera="patio", species_id=888)
     options = {"start": START, "end": START + timedelta(minutes=1)}
-    all_visits, _ = await repo.list_visits(**options)
-    filtered, _ = await repo.list_visits(**options, camera="feeder")
+    all_visits, _, _ = await repo.list_visits(**options)
+    filtered, _, _ = await repo.list_visits(**options, camera="feeder")
     expected = [v for v in all_visits if v["visit_id"] != "visit-test-2"]
     assert [(v["visit_id"], v["capture_count"]) for v in filtered] == [
         (v["visit_id"], v["capture_count"]) for v in expected
@@ -760,14 +766,14 @@ async def test_a_favourite_capture_is_the_visits_photo(repo):
     await capture(repo, 2, 40)
     window = {"start": START, "end": START + timedelta(minutes=5)}
 
-    visits, _total = await repo.list_visits(**window)
+    visits, _total, _ = await repo.list_visits(**window)
     assert visits[0]["representative_event"] == "visit-test-0"
 
-    favourites_only, _total = await repo.list_visits(**window, favorites=True)
+    favourites_only, _total, _ = await repo.list_visits(**window, favorites=True)
     assert favourites_only[0]["representative_event"] == "visit-test-0"
 
     await capture(repo, 3, 60, favorite=True)
-    visits, _total = await repo.list_visits(**window)
+    visits, _total, _ = await repo.list_visits(**window)
     assert visits[0]["representative_event"] == "visit-test-3"
 
 
@@ -816,7 +822,7 @@ async def test_recent_visit_peak_work_is_bounded_by_matching_history(repo):
 
         await repo.db.set_progress_handler(progress, 100)
         try:
-            page, total = await repo.list_visits(start=START, end=START + timedelta(minutes=1))
+            page, total, _ = await repo.list_visits(start=START, end=START + timedelta(minutes=1))
         finally:
             await repo.db.set_progress_handler(None, 0)
         assert total == 1

@@ -142,13 +142,15 @@ export interface EventsCountOptions {
     multipleSpeciesOnly?: boolean;
     ownerConfirmedOnly?: boolean;
     taxon?: number;
+    /** Also count the visits the counted captures belong to, in the same reading. */
+    withVisitCount?: boolean;
     requestKey?: string | null;
 }
 
 export type EventsCountResponse = paths['/api/events/count']['get']['response'];
 
 export async function fetchEventsCount(options: EventsCountOptions = {}): Promise<EventsCountResponse> {
-    const { startDate, endDate, startTime, endTime, species, camera, includeHidden, onlyHidden, favoritesOnly, audioConfirmedOnly, multipleSpeciesOnly, ownerConfirmedOnly, taxon, requestKey } = options;
+    const { startDate, endDate, startTime, endTime, species, camera, includeHidden, onlyHidden, favoritesOnly, audioConfirmedOnly, multipleSpeciesOnly, ownerConfirmedOnly, taxon, withVisitCount, requestKey } = options;
     const params = new URLSearchParams();
     if (startDate) params.set('start_date', startDate);
     if (endDate) params.set('end_date', endDate);
@@ -163,6 +165,7 @@ export async function fetchEventsCount(options: EventsCountOptions = {}): Promis
     if (multipleSpeciesOnly) params.set('multiple_species_only', 'true');
     if (ownerConfirmedOnly) params.set('owner_confirmed_only', 'true');
     if (taxon) params.set('taxon', String(taxon));
+    if (withVisitCount) params.set('with_visit_count', 'true');
 
     const filterKey = [
         'events-count',
@@ -177,7 +180,8 @@ export async function fetchEventsCount(options: EventsCountOptions = {}): Promis
         startDate || 'none',
         endDate || 'none',
         startTime || 'none',
-        endTime || 'none'
+        endTime || 'none',
+        withVisitCount ? 'with-visits' : 'captures-only'
     ].join('-');
     return fetchWithAbort<EventsCountResponse>(
         requestKey === undefined ? filterKey : requestKey,

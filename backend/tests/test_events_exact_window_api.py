@@ -138,7 +138,7 @@ async def test_exact_instants_outrank_calendar_days(client):
 @pytest.mark.asyncio
 async def test_a_count_with_only_an_exact_bound_says_it_is_filtered(client):
     response = await client.get("/api/events/count?start_time=2034-03-10T23:00:00Z")
-    assert response.json() == {"count": 2, "filtered": True}
+    assert response.json() == {"count": 2, "filtered": True, "visit_count": None}
 
 
 @pytest.mark.asyncio

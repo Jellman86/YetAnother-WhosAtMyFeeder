@@ -370,7 +370,13 @@ curl -fsS "http://localhost:9852/api/events/count?start_time=2026-11-24T10:00:00
   arriving, page with `sort=oldest`: new captures only add to the end, whereas newest-first pages
   shift by one for each capture that arrives between requests.
 - `GET /api/events/count` Counts every event matching the same filters, for clients that want
-  the total before paging.
+  the total before paging. With `with_visit_count=true` the response also has `visit_count`: the
+  visits those captures belong to, grouped by the shared visit rule over every camera and counted
+  in the same statement as `count`, so it is never more than `count`. It is `null` when not asked
+  for, and with `include_hidden` (hidden and visible records are grouped apart). Grouping the
+  period makes it slower than the plain count on a long history: the Explorer's Captures view asks
+  for both, draws its list with the plain count, and says "107 captures in 94 visits" when this
+  one lands.
 
 Every detection carries `illuminance_lux`: the light level in lux that a configured
 [Home Assistant illuminance entity](integrations/home-assistant.md#illuminance-entity) measured
@@ -399,7 +405,8 @@ measurement, never derived, and is not rewritten later. Live `detection` and
   exact UTC `start_time`/`end_time`, which take precedence, `species`, `camera`, `favorites`,
   `audio_confirmed_only`, `only_hidden`, `multiple_species_only`, `owner_confirmed_only` and `sort`
   (`newest`, `oldest`, `confidence`). Returns `visits`, `total` (every matching visit, so a client can tell how many
-  pages remain) and `gap_seconds`, the visit gap these visits were grouped with. Frigate is asked about each visit's `representative` capture
+  pages remain), `capture_total` (every capture those matching visits hold, the sum of their
+  `capture_count`s, read in the same statement as `total` and so never fewer) and `gap_seconds`, the visit gap these visits were grouped with. Frigate is asked about each visit's `representative` capture
   only, at most one call per visit on the page. `latest` and `peak_capture` report the photo and
   clip this server holds, with `frigate_event_check: "not_checked"`. Each visit includes
   `visit_id` (its first accessible capture ID), start/end, full `capture_count`, best score, review/audio/owner-confirmation
