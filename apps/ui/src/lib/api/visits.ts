@@ -72,7 +72,7 @@ function query(options: VisitOptions): URLSearchParams {
 /** The visits reads' deadline, body included, unless a caller sets its own. */
 const VISITS_TIMEOUT_MS = 30_000;
 
-export function fetchVisits(options: VisitOptions = {}): Guarded<{ visits: DetectionVisit[]; total: number; gap_seconds: number }> {
+export function fetchVisits(options: VisitOptions = {}): Guarded<{ visits: DetectionVisit[]; total: number; capture_total: number; gap_seconds: number }> {
     // A caller's own key is kept beside its signal; only the shared default key gives way to a signal.
     const read = fetchWithAbort<paths['/api/visits']['get']['response']>(
         options.requestKey ?? (options.signal ? null : 'visits'),

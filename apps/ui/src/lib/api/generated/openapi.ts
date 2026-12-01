@@ -1125,6 +1125,7 @@ export interface components {
     visit_id: string;
 };
     DetectionVisitsResponse: {
+    capture_total: number;
     gap_seconds: number;
     total: number;
     visits: Array<components['schemas']['DetectionVisitResponse']>;
@@ -1348,6 +1349,7 @@ export interface components {
     EventsCountResponse: {
     count: number;
     filtered: boolean;
+    visit_count?: number | null;
 };
     ExplorerSearchRecord: {
     camera?: string | null;
@@ -4487,6 +4489,7 @@ export interface paths {
     start_date?: string | "today" | null;
     start_time?: string | null;
     taxon?: number | null;
+    with_visit_count?: boolean;
 };
       requestBody: unknown;
       response: components['schemas']['EventsCountResponse'];

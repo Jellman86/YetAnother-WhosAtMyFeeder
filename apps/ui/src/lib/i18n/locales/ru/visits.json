@@ -2,6 +2,8 @@
   "captures": "{count, plural, one {# снимок} few {# снимка} many {# снимков} other {# снимка}}",
   "total": "{count, plural, one {# визит} few {# визита} many {# визитов} other {# визита}}",
   "total_captures": "{count, plural, one {# снимок} few {# снимка} many {# снимков} other {# снимка}}",
+  "total_from_captures": "{count, plural, one {# визит} few {# визита} many {# визитов} other {# визита}}, из {captures, plural, one {# снимка} few {# снимков} many {# снимков} other {# снимка}}",
+  "total_captures_in_visits": "{count, plural, one {# снимок} few {# снимка} many {# снимков} other {# снимка}} в {visits, plural, one {# визите} few {# визитах} many {# визитах} other {# визита}}",
   "visits": "Визиты",
   "capture_view": "Снимки",
   "grouping": "Группировать снимки",

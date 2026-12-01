@@ -35,3 +35,39 @@ export function explorerPane({ loading, failed, measured, entries, filtered }: E
     if (!measured) return { state: 'idle', stale: false, count };
     return { state: filtered ? 'empty-filtered' : 'empty', stale: false, count };
 }
+
+/** The count line's sentence: an i18n key, its values, and the English the code falls back to. */
+export interface ExplorerCountMessage {
+    key: string;
+    values: Record<string, number>;
+    fallback: string;
+}
+
+/**
+ * The count states visits and captures together (#1152). The unit the results are listed in
+ * leads, so it is the figure the pages and the filter counts follow; the other unit of the same
+ * results follows it. With no other figure read, the listed one stands alone.
+ */
+export function explorerCountMessage(unit: 'visits' | 'captures', total: number, other: number | null): ExplorerCountMessage {
+    if (unit === 'visits') {
+        return other === null
+            ? { key: 'visits.total', values: { count: total }, fallback: '{count, plural, one {# visit} other {# visits}}' }
+            : {
+                  key: 'visits.total_from_captures',
+                  values: { count: total, captures: other },
+                  fallback: '{count, plural, one {# visit} other {# visits}}, from {captures, plural, one {# capture} other {# captures}}'
+              };
+    }
+    return other === null
+        ? { key: 'visits.total_captures', values: { count: total }, fallback: '{count, plural, one {# capture} other {# captures}}' }
+        : {
+              key: 'visits.total_captures_in_visits',
+              values: { count: total, visits: other },
+              fallback: '{count, plural, one {# capture} other {# captures}} in {visits, plural, one {# visit} other {# visits}}'
+          };
+}
+
+/** A count from the server, or null when the response did not carry one. */
+export function measuredFigure(value: number | null | undefined): number | null {
+    return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}

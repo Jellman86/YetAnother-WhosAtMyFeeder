@@ -349,12 +349,12 @@ async def test_backfill_into_fresh_database_groups_out_of_order_overlapping_even
     began = datetime.fromtimestamp(start, timezone.utc).replace(tzinfo=None)
     async with replay.database() as db:
         repo = VisitRepository(db)
-        assert await repo.list_visits(multiple_species_only=True) == ([], 0)
+        assert await repo.list_visits(multiple_species_only=True) == ([], 0, 0)
     for event in events:
         assert await replay.service.process_historical_event(event) == ("new", None)
     async with replay.database() as db:
         repo = VisitRepository(db)
-        visits, total = await repo.list_visits(start=began, end=began + timedelta(minutes=10))
+        visits, total, _ = await repo.list_visits(start=began, end=began + timedelta(minutes=10))
         assert total == 1
         assert visits[0]["visit_id"] == "first-capture"
         assert visits[0]["capture_count"] == 3

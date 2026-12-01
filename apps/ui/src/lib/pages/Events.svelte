@@ -73,7 +73,7 @@
     import { getErrorMessage } from '../utils/error-handling';
     import { speciesPickerNames } from '../utils/species-picker';
     import { explanation } from '../utils/explanation';
-    import { explorerPane } from '../utils/explorer-results';
+    import { explorerCountMessage, explorerPane, measuredFigure } from '../utils/explorer-results';
     import { explorerReadWindow, parseExplorerQuery, rereadsAfterRecordChange, writeExplorerQuery, type ExplorerQuery, type ExplorerWindow } from '../utils/explorer-query';
     import { ShownExplorerWindow } from '../utils/explorer-shown-window.svelte';
     import { explorerCameraOptions, seenGardenCameras } from '../utils/explorer-cameras';
@@ -117,6 +117,10 @@
     let currentPage = $state(1);
     let pageSize = $state(24);
     let totalCount = $state(0);
+    /** The other unit of the same results, read with `totalCount`: captures in Visits, visits in Captures. */
+    let otherCount = $state<number | null>(null);
+    /** The unit `totalCount` was read in, kept with it so a view switched mid-read never relabels the old figures. */
+    let countUnit = $state<'visits' | 'captures'>('visits');
     let availableSpecies: EventFilterSpecies[] = $state([]);
     let availableCameras: string[] = $state([]);
     let eventFilters = $state<EventFilters | null>(null);
@@ -281,6 +285,8 @@
             if (heardAsked) void loadHeard(heardAsked);
             let newEvents: Detection[];
             let nextTotal: number;
+            let nextOther: number | null = null;
+            let nextUnit: 'visits' | 'captures' = 'captures';
             let nextVisits: DetectionVisit[] = [];
             let nextPrevious: DetectionVisit | null = null;
             if (gardenOnly) {
@@ -303,6 +309,7 @@
                 pageVisits = [];
                 previousVisit = null;
                 totalCount = page.total;
+                otherCount = null;
                 serverGardenVisits = page.visits;
                 gardenItems = page.visits.map((visit) => visit.representative);
                 gardenCamerasSeen = seenGardenCameras(gardenCamerasSeen, gardenItems);
@@ -332,6 +339,8 @@
                     nextVisits = result.visits.slice(padded);
                     newEvents = nextVisits.map((visit) => visit.representative);
                     nextTotal = result.total;
+                    nextOther = measuredFigure(result.capture_total);
+                    nextUnit = 'visits';
                 } else {
                     const [captures, countRes] = await Promise.all([
                     fetchEvents({
@@ -360,11 +369,13 @@
                         audioConfirmedOnly,
                         multipleSpeciesOnly,
                         ownerConfirmedOnly,
+                        withVisitCount: true,
                         requestKey: EVENTS_PAGE_REQUEST_KEYS.count
                     })
                     ]);
                     newEvents = captures;
                     nextTotal = countRes.count;
+                    nextOther = measuredFigure(countRes.visit_count);
                 }
             } finally {
                 // A read replaced meanwhile, by another read or by Garden animals alone, asks for no counts.
@@ -399,6 +410,8 @@
             unnamedSinceVisitRead = new Set();
             previousVisit = nextPrevious;
             totalCount = nextTotal;
+            otherCount = nextOther;
+            countUnit = nextUnit;
             measured = true;
             // Asked again only when the visits read moved the window the calls were asked for.
             const heardSpan = pageHeardWindow(nextVisits, nextPrevious, nextTotal, range, readAt);
@@ -424,6 +437,7 @@
             if (authStore.isGuest) {
                 events = [];
                 totalCount = 0;
+                otherCount = null;
             }
             error = gardenOnly || (groupVisits && !selectionMode)
                 ? $_('events.load_failed', { default: 'The visits could not be loaded. Your history is unchanged.' })
@@ -892,6 +906,7 @@
         events = [];
         pageVisits = [];
         totalCount = 0;
+        otherCount = null;
         loading = true;
         measured = false;
         error = null;
@@ -2039,6 +2054,12 @@
     const heardToggleAvailable = $derived(audioHistoryAvailable && groupVisits && !selectionMode && !gardenOnly);
     const multiSelectAvailable = $derived(authStore.hasOwnerAccess && !gardenOnly);
     const pane = $derived(explorerPane({ loading, failed: error !== null, measured, entries: entries.length, filtered: hasActiveExplorerFilters }));
+    const countMessage = $derived(explorerCountMessage(countUnit, totalCount, otherCount));
+    const showAwaitingCheck = $derived(pane.count === 'measured' && gardenAwaitingCheck > 0 && authStore.hasOwnerAccess);
+    const showGardenOnPage = $derived(pane.count === 'measured' && gardenInTimeline && gardenItems !== null && shownGarden.length > 0);
+    const showHeardOnPage = $derived(pane.count === 'measured' && heardActive && heardGroups !== null);
+    /** A note beside the count can be shown to this reader, so a phone holds its line from the first paint. */
+    const countNotesHeld = $derived(heardActive || gardenInTimeline || (gardenOnly && authStore.hasOwnerAccess));
 
 </script>
 
@@ -2149,24 +2170,29 @@
                 {:else if pane.count === 'unavailable'}
                     <span class="font-semibold text-ink">{$_('events.count_unavailable', { default: 'Count unavailable' })}</span>
                 {:else}
-                <span class="font-semibold text-ink">{gardenOnly
+                <span class="font-semibold text-ink" data-explorer-count-figures>{gardenOnly
                     ? $_('garden.explorer.entry_total', { values: { count: totalCount, captures: gardenCaptureTotal }, default: '{count, plural, one {# Garden visit} other {# Garden visits}} · {captures, plural, one {# capture} other {# captures}}' })
-                    : groupVisits && !selectionMode
-                    ? $_('visits.total', { values: { count: totalCount }, default: '{count} visits' })
-                    : $_('visits.total_captures', { values: { count: totalCount }, default: '{count} captures' })}</span>
+                    : $_(countMessage.key, { values: countMessage.values, default: countMessage.fallback })}</span>
                 {/if}
-                {#if pane.count === 'measured' && gardenAwaitingCheck > 0 && authStore.hasOwnerAccess}
-                    <Separator />
-                    <span data-garden-awaiting-check>{$_('garden.explorer.awaiting_check', { values: { count: gardenAwaitingCheck }, default: '{count, plural, one {# camera capture waiting for the automatic check} other {# camera captures waiting for the automatic check}}' })}</span>
-                {/if}
-                <!-- Said only when there is one: "0 Garden visits on this page" read as a fault. -->
-                {#if pane.count === 'measured' && gardenInTimeline && gardenItems !== null && shownGarden.length > 0}
-                    <Separator />
-                    {$_('garden.explorer.count_on_page', { values: { count: shownGarden.length }, default: '{count, plural, one {# Garden visit on this page} other {# Garden visits on this page}}' })}
-                {/if}
-                {#if pane.count === 'measured' && heardActive && heardGroups !== null}
-                    <Separator />
-                    {$_('events.heard.count_on_page', { values: { count: heardShownCalls }, default: '{count} calls heard on this page' })}
+                <!-- On a phone the notes beside the count take a line of their own, held from the first
+                     paint whenever this reader can be shown one: the longer count and a note no longer
+                     share a phone's line, and a line that appeared with them would move the page. -->
+                {#if countNotesHeld}
+                    <span class="max-sm:block max-sm:min-h-lh" data-explorer-count-notes>
+                        {#if showAwaitingCheck}
+                            <span class="max-sm:hidden"><Separator /></span>
+                            <span data-garden-awaiting-check>{$_('garden.explorer.awaiting_check', { values: { count: gardenAwaitingCheck }, default: '{count, plural, one {# camera capture waiting for the automatic check} other {# camera captures waiting for the automatic check}}' })}</span>
+                        {/if}
+                        <!-- Said only when there is one: "0 Garden visits on this page" read as a fault. -->
+                        {#if showGardenOnPage}
+                            <span class={showAwaitingCheck ? '' : 'max-sm:hidden'}><Separator /></span>
+                            {$_('garden.explorer.count_on_page', { values: { count: shownGarden.length }, default: '{count, plural, one {# Garden visit on this page} other {# Garden visits on this page}}' })}
+                        {/if}
+                        {#if showHeardOnPage}
+                            <span class={showAwaitingCheck || showGardenOnPage ? '' : 'max-sm:hidden'}><Separator /></span>
+                            {$_('events.heard.count_on_page', { values: { count: heardShownCalls }, default: '{count} calls heard on this page' })}
+                        {/if}
+                    </span>
                 {/if}
             </div>
         </div>

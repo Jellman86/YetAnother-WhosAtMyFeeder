@@ -228,6 +228,8 @@ class DetectionVisitResponse(APIModel):
 class DetectionVisitsResponse(BaseModel):
     visits: list[DetectionVisitResponse]
     total: int
+    #: Every capture the `total` matching visits hold, read with them, so never fewer than `total`.
+    capture_total: int
     gap_seconds: int
 
 

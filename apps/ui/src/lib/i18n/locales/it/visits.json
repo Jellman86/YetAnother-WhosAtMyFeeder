@@ -2,6 +2,8 @@
   "captures": "{count, plural, one {# acquisizione} other {# acquisizioni}}",
   "total": "{count, plural, one {# visita} other {# visite}}",
   "total_captures": "{count, plural, one {# acquisizione} other {# acquisizioni}}",
+  "total_from_captures": "{count, plural, one {# visita} other {# visite}}, da {captures, plural, one {# acquisizione} other {# acquisizioni}}",
+  "total_captures_in_visits": "{count, plural, one {# acquisizione} other {# acquisizioni}} in {visits, plural, one {# visita} other {# visite}}",
   "visits": "Visite",
   "capture_view": "Acquisizioni",
   "grouping": "Raggruppa acquisizioni",

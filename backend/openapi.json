@@ -8039,6 +8039,10 @@
       },
       "DetectionVisitsResponse": {
         "properties": {
+          "capture_total": {
+            "title": "Capture Total",
+            "type": "integer"
+          },
           "gap_seconds": {
             "title": "Gap Seconds",
             "type": "integer"
@@ -8058,6 +8062,7 @@
         "required": [
           "visits",
           "total",
+          "capture_total",
           "gap_seconds"
         ],
         "title": "DetectionVisitsResponse",
@@ -9466,6 +9471,17 @@
           "filtered": {
             "title": "Filtered",
             "type": "boolean"
+          },
+          "visit_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visit Count"
           }
         },
         "required": [
@@ -32092,6 +32108,18 @@
               ],
               "description": "Catalogue taxon: only species at or beneath it (see /explorer/search)",
               "title": "Taxon"
+            }
+          },
+          {
+            "description": "Also count the visits the counted captures belong to, in the same reading. Not available with include_hidden, as hidden and visible records are grouped apart",
+            "in": "query",
+            "name": "with_visit_count",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Also count the visits the counted captures belong to, in the same reading. Not available with include_hidden, as hidden and visible records are grouped apart",
+              "title": "With Visit Count",
+              "type": "boolean"
             }
           }
         ],

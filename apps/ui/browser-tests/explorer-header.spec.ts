@@ -83,14 +83,14 @@ async function feeder(page: Page, viewport: { width: number; height: number }, {
             '/api/settings': settings,
             '/api/settings/public': {},
             '/api/events': Array.from({ length: 24 }, (_, index) => record(index, minutesApart)),
-            '/api/events/count': { count: 937 },
+            '/api/events/count': { count: 937, filtered: false, visit_count: 763 },
             '/api/events/hidden-count': { count: 0 },
             '/api/events/filters': {
                 species: species.map(([scientific, common], index) => ({ value: scientific, display_name: common, scientific_name: scientific, common_name: common, count: 160 - index * 20 })),
                 cameras: ['birdtable', 'feeder'], camera_counts: { birdtable: 400, feeder: 363 },
                 totals: { total: 763, favorites: 9, audio_matched: 12 }
             },
-            '/api/visits': { total: 763, gap_seconds: 60, visits: Array.from({ length: 24 }, (_, index) => visit(index, minutesApart)) },
+            '/api/visits': { total: 763, capture_total: 937, gap_seconds: 60, visits: Array.from({ length: 24 }, (_, index) => visit(index, minutesApart)) },
             '/api/garden/visits': { visits: [], total: 0, capture_total: 0, awaiting_check: awaitingCheck, limit: 24, offset: 0 },
             '/api/update-status': { update_available: false },
             '/api/events/review-queue': { items: [], total: 0 },
@@ -191,13 +191,41 @@ test('on a desktop the count has a line of its own, so its length cannot wrap th
     expect(count.y).toBeGreaterThanOrEqual(search.y + search.height);
 });
 
-test('a page from one day has no day strip, and a count with nothing to add says only the visits', async ({ page }) => {
+test('a page from one day has no day strip, and a count with nothing to add says only the visits and their captures', async ({ page }) => {
     await coldLoadShifts(page, { width: 1440, height: 900 }, { minutesApart: 1 });
     await expectClockPinnedToFixture(page);
     await expect(page.locator('[data-events-timeline]')).toHaveCount(0);
     // "0 Garden visits on this page" read as a fault; a figure is given only when there is one.
-    await expect(page.locator('[data-explorer-count]')).toHaveText('763 visits');
+    await expect(page.locator('[data-explorer-count]')).toHaveText('763 visits, from 937 captures');
 });
+
+for (const [name, viewport] of [['a 1440 px desktop', { width: 1440, height: 900 }], ['a 390 px phone', { width: 390, height: 844 }]] as const) {
+    test(`on ${name} the count states visits and captures together in either view, each read with its results (#1152)`, async ({ page }) => {
+        const counts: URL[] = [];
+        page.on('request', request => {
+            const url = new URL(request.url());
+            if (url.pathname === '/api/events/count') counts.push(url);
+        });
+        await coldLoadShifts(page, viewport, { minutesApart: 1 });
+        const count = page.locator('[data-explorer-count]');
+        await expect(count).toHaveText('763 visits, from 937 captures');
+        // The captures came with the visits: Visits asks for no count of its own.
+        expect(counts).toHaveLength(0);
+        const figures = count.locator('[data-explorer-count-figures]');
+        const line = await figures.boundingBox();
+
+        if (viewport.width < 1024) await page.locator('[data-explorer-filter-toggle]').click();
+        await page.getByRole('button', { name: 'Captures', exact: true }).click();
+        if (viewport.width < 1024) await page.locator('[data-explorer-sheet-close]').click();
+        await expect(count).toHaveText('937 captures in 763 visits');
+        // One capture count, which brings the visits with it.
+        expect(counts).toHaveLength(1);
+        expect(counts[0].searchParams.get('with_visit_count')).toBe('true');
+        // Both sentences keep to one line of their own; on a phone the notes beside them have the next.
+        expect((await figures.boundingBox())?.height).toBe(line?.height);
+        expect(line?.height).toBeLessThan(24);
+    });
+}
 
 test('a page from two days names each day with a plain count, and one day narrows the page to itself', async ({ page }) => {
     const shifts = await coldLoadShifts(page, { width: 1440, height: 900 });
