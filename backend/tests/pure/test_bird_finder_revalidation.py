@@ -365,8 +365,8 @@ def test_an_unchanged_snapshot_directory_is_not_listed_again(tmp_path, monkeypat
 
     monkeypatch.setattr(media_cache, "SNAPSHOTS_DIR", tmp_path)
     calls = []
-    real = recovery.select_check_frames
-    monkeypatch.setattr(recovery, "select_check_frames", lambda *a, **k: calls.append(1) or real(*a, **k))
+    real = recovery.select_check_panel
+    monkeypatch.setattr(recovery, "select_check_panel", lambda *a, **k: calls.append(1) or real(*a, **k))
     for index in range(3):
         _jpeg(tmp_path / f"v{index}__full_frame__f1__{index:010x}__image.jpg", (1280, 720), 100 + index)
     first = recovery.recent_bird_photos()
@@ -1078,3 +1078,172 @@ def test_the_finder_trusts_only_confirmed_uncropped_sources():
     assert "frigate_thumbnail" not in recovery.FINDER_FRAME_SOURCES
     # Never wider than what classification already calls an uncropped frame.
     assert recovery.FINDER_FRAME_SOURCES <= provenance._FULL_FRAME_SNAPSHOT_SOURCES
+
+
+def test_the_panel_names_the_frames_production_already_found_a_bird_in(tmp_path):
+    for name, size, mtime in [
+        ("v1__full_frame__f510__bbbbbbbbbb__image.jpg", (1280, 720), 101),
+        ("v1__model_crop__f510__c1__cccccccccc__image.jpg", (160, 160), 102),
+        ("v2__full_frame__f1__eeeeeeeeee__image.jpg", (1280, 720), 90),
+        ("v3__full_frame__f1__ffffffffff__image.jpg", (1280, 720), 80),
+    ]:
+        _jpeg(tmp_path / name, size, mtime)
+    panel = recovery.select_check_panel(tmp_path, limit=12)
+    assert len(panel.frames) == 3
+    assert {os.path.basename(path) for path in panel.production_birds} == {
+        "v1__full_frame__f510__bbbbbbbbbb__image.jpg"
+    }
+    assert recovery.select_check_frames(tmp_path, limit=12) == panel.frames
+
+
+def test_cached_selection_reports_which_listed_frames_production_found_a_bird_in(tmp_path, monkeypatch):
+    from app.services import media_cache
+
+    monkeypatch.setattr(media_cache, "SNAPSHOTS_DIR", tmp_path)
+    for index in range(3):
+        _jpeg(tmp_path / f"v{index}__full_frame__f1__{index:010x}__image.jpg", (1280, 720), 100 + index)
+    _jpeg(tmp_path / "v0__model_crop__f1__c1__aaaaaaaaaa__image.jpg", (160, 160), 100)
+    photos = recovery.recent_bird_photos()
+    assert recovery.photos_with_production_birds(photos) == 1
+    assert recovery.photos_with_production_birds(["/elsewhere/v0__full_frame__f1__0000000000__image.jpg"]) == 0
+
+
+@pytest.mark.parametrize("count, minutes", [(1, 30), (2, 60), (3, 120), (4, 240), (7, 24 * 60), (12, 24 * 60)])
+def test_an_empty_baseline_retries_sooner_once_frames_production_found_birds_in_arrive(count, minutes):
+    from datetime import datetime, timedelta, timezone
+
+    checked = datetime(2026, 12, 1, 8, 26, tzinfo=timezone.utc)
+    entry = {
+        "state": "failed",
+        "reason_code": "no_positive_baseline",
+        "photo_signature": "old",
+        "empty_baseline_count": count,
+        "checked_at": checked.isoformat(),
+    }
+    due = checked + timedelta(minutes=minutes)
+    almost = due - timedelta(minutes=1)
+    assert not recovery.retry_due(entry, photo_signature="new", now=almost, production_birds=True)
+    assert recovery.retry_due(entry, photo_signature="new", now=due, production_birds=True)
+    # The same photos never rerun, however long the wait.
+    assert not recovery.retry_due(entry, photo_signature="old", now=due + timedelta(days=2), production_birds=True)
+    # The time-only question, asked before the cache is listed, cannot know about birds yet.
+    assert recovery.retry_due(entry, photo_signature=None, now=due)
+    assert not recovery.retry_due(entry, photo_signature=None, now=almost)
+
+
+def test_frames_without_a_production_bird_keep_the_long_empty_baseline_wait():
+    # A feeder with genuinely no birds in its frames must not rerun the CPU baseline every half hour.
+    from datetime import datetime, timedelta, timezone
+
+    checked = datetime(2026, 12, 1, 8, 26, tzinfo=timezone.utc)
+    entry = {
+        "state": "failed",
+        "reason_code": "no_positive_baseline",
+        "photo_signature": "old",
+        "empty_baseline_count": 1,
+        "checked_at": checked.isoformat(),
+    }
+    assert not recovery.retry_due(
+        entry, photo_signature="new", now=checked + timedelta(hours=3), production_birds=False
+    )
+    assert recovery.retry_due(entry, photo_signature="new", now=checked + timedelta(hours=4), production_birds=False)
+
+
+@pytest.mark.asyncio
+async def test_new_frames_with_production_birds_rerun_an_empty_baseline_within_the_hour(environment, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    environment.return_value = {
+        "baseline_status": "no_positive",
+        "eligible_providers": ["cpu"],
+        "providers": [
+            {"provider": "cpu", "ok": True},
+            {"provider": "intel_npu", "ok": False, "baseline_has_birds": False},
+        ],
+        "image_flavor": "intel",
+    }
+    now = datetime(2026, 12, 1, 8, 26, tzinfo=timezone.utc)
+    runner = recovery.BirdFinderRevalidation(clock=lambda: now)
+    await runner.run()
+    assert runner.status()["reason_code"] == "no_positive_baseline"
+
+    birds = ["/photos/new-bird.jpg", "/photos/b.jpg"]
+    monkeypatch.setattr(recovery, "recent_bird_photos", lambda: birds)
+    monkeypatch.setattr(recovery, "photos_with_production_birds", lambda photos: 1)
+    now += timedelta(minutes=20)
+    await runner.run()
+    assert environment.await_count == 1
+    now += timedelta(minutes=15)
+    await runner.run()
+    assert environment.await_count == 2
+
+    # Without a frame production found a bird in, the next set waits the long schedule.
+    monkeypatch.setattr(recovery, "recent_bird_photos", lambda: ["/photos/empty-perch.jpg"])
+    monkeypatch.setattr(recovery, "photos_with_production_birds", lambda photos: 0)
+    now += timedelta(hours=2)
+    await runner.run()
+    assert environment.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_an_empty_baseline_under_the_old_admission_rule_does_not_hold_back_the_check(environment):
+    # Quark's ledger on 2026-12-01: two empty baselines judged with the 64-pixel floor, eight hours to wait.
+    from datetime import datetime, timezone
+
+    legacy_key = validation._identity_digest(
+        {
+            "model": FINDER,
+            "artifact": "abc",
+            "preference": "auto",
+            "comparison_policy": 3,
+            "photo_selection": recovery.PHOTO_SELECTION_POLICY,
+            "runtime": {
+                provider: validation.current_provider_runtime_signature(provider)
+                for provider in sorted({"cpu", "intel_gpu", "intel_npu"})
+            },
+        }
+    )
+    recovery._write_ledger_entry(
+        legacy_key,
+        {
+            "state": "failed",
+            "reason_code": "no_positive_baseline",
+            "model_id": FINDER,
+            "artifact_sha256": "abc",
+            "attempt_count": 1,
+            "empty_baseline_count": 2,
+            "checked_at": datetime.now(timezone.utc).isoformat(),
+            "photo_signature": recovery.photo_set_signature(["/photos/a.jpg", "/photos/b.jpg"]),
+            "requested_providers": ["intel_gpu", "intel_npu"],
+        },
+    )
+    await recovery.BirdFinderRevalidation().run()
+    environment.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_an_owner_empty_baseline_under_the_old_admission_rule_does_not_hold_back_the_check(environment):
+    from datetime import datetime, timezone
+
+    now = datetime(2026, 12, 1, 9, tzinfo=timezone.utc)
+    runner = recovery.BirdFinderRevalidation(clock=lambda: now)
+    empty = {
+        "baseline_status": "no_positive",
+        "eligible_providers": ["cpu"],
+        "providers": [
+            {"provider": "cpu", "ok": True},
+            {"provider": "intel_npu", "baseline_has_birds": False},
+            {"provider": "intel_gpu", "baseline_has_birds": False},
+        ],
+    }
+    await runner.record_owner_check(FINDER, "abc", empty)
+    owner_key = f"{recovery.OWNER_CHECK_PREFIX}{FINDER}"
+    stored = recovery._read_ledger()[owner_key]
+    assert stored["comparison_policy"] == recovery.COMPARISON_POLICY
+    await runner.run()
+    environment.assert_not_awaited()
+
+    # The same owner check written before the admission rule changed answers nothing now.
+    recovery._write_ledger_entry(owner_key, {key: value for key, value in stored.items() if key != "comparison_policy"})
+    await runner.run()
+    environment.assert_awaited_once()

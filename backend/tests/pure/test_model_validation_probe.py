@@ -407,6 +407,31 @@ def test_crop_probe_ignores_raw_proposals_below_the_runtime_evidence_floor():
     assert admitted["confidence"] == pytest.approx(0.021)
 
 
+@pytest.mark.parametrize("side", [20, 24, 40, 63, 64, 120])
+def test_crop_probe_admits_exactly_the_birds_the_runtime_finder_keeps(side):
+    # A magpie across a feeder camera's 2688x1512 frame is a 40 to 60 pixel box.
+    # The runtime finder keeps it as a bird and crops it, so a device check that
+    # dropped it found no birds on frames full of them.
+    service = BirdCropService(detector_tier="accurate")
+    image = Image.new("RGB", (2688, 1512), "black")
+    candidate = {"box": [1200, 700, 1200 + side, 700 + side], "confidence": 0.7}
+
+    runtime = service._select_best_valid_candidate(
+        image,
+        [candidate],
+        detector_tier="accurate",
+        fallback_reason=None,
+        confidence_threshold_ceiling=service.CLASSIFICATION_CANDIDATE_CONFIDENCE_FLOOR,
+        min_crop_size_ceiling=service.CLASSIFICATION_CANDIDATE_MIN_DETECTION_SIZE,
+        minimum_output_size=service.CLASSIFICATION_CANDIDATE_MIN_OUTPUT_SIZE,
+    )
+    probed = _top_detection(service, [candidate], image, tier="accurate")
+
+    assert (probed is not None) is (runtime.get("reason") == "selected")
+    if probed is not None:
+        assert probed["box"] == [float(value) for value in runtime["box"]]
+
+
 class _FakeManager:
     def __init__(self, active):
         self.active_model_id = active

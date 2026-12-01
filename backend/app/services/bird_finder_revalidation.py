@@ -106,6 +106,9 @@ MAX_FRAME_BYTES = 24 * 1024 * 1024
 MAX_METADATA_BYTES = 64 * 1024
 # Part of the retry ledger key: a new selection rule deserves a fresh check.
 PHOTO_SELECTION_POLICY = 2
+# Also part of the key. 4: the CPU baseline admits birds by the running
+# finder's small-detection rule, so empty baselines judged before are void.
+COMPARISON_POLICY = 4
 
 _FULL_FRAME_WITH_BIRD, _FULL_FRAME, _EVENT_SNAPSHOT = 0, 1, 2
 # Event-snapshot sources that are confirmed whole camera frames. Stricter than
@@ -218,12 +221,25 @@ def _is_full_camera_frame(path: str, *, expected_sha256: str | None = None) -> b
     return True
 
 
+@dataclass(frozen=True)
+class CheckPanel:
+    frames: list[str]
+    # Frames the running finder already cropped a bird from, so an empty CPU
+    # baseline on them is news rather than an empty feeder.
+    production_birds: frozenset[str] = frozenset()
+
+
 def select_check_frames(directory: Path, *, limit: int) -> list[str]:
-    """Full camera frames for a device check: newest visits first, one per visit, then a second.
+    """Full camera frames for a device check: newest visits first, one per visit, then a second."""
+    return select_check_panel(directory, limit=limit).frames
+
+
+def select_check_panel(directory: Path, *, limit: int) -> CheckPanel:
+    """The check's frames and which of them production already found a bird in.
 
     Saved full frames are tried across all visits before any event snapshot, so
     a run of small or cropped snapshots cannot spend the read budget first.
-    Returns nothing when fewer than ``MIN_CHECK_FRAMES`` qualify.
+    Returns no frames when fewer than ``MIN_CHECK_FRAMES`` qualify.
     """
     from app.services.media_cache import cache_name_event_id
 
@@ -249,7 +265,7 @@ def select_check_frames(directory: Path, *, limit: int) -> list[str]:
                     continue
                 candidates.setdefault(visit, []).append((kind, frame, -modified, entry.path))
     except OSError:
-        return []
+        return CheckPanel([])
 
     def full_frames(visit: str, frames: list[tuple[str, str | None, float, str]]) -> list[tuple[int, float, str]]:
         # A crop at the same frame means production found a bird in it.
@@ -264,6 +280,7 @@ def select_check_frames(directory: Path, *, limit: int) -> list[str]:
         return [(visit, [path for _, _, path in frames]) for visit, frames in ordered]
 
     by_visit = {visit: full_frames(visit, frames) for visit, frames in candidates.items()}
+    with_birds = {path for frames in by_visit.values() for rank, _, path in frames if rank == _FULL_FRAME_WITH_BIRD}
     stages = [
         # Saved full frames across every visit first, then a second from the
         # same visits; event snapshots only fill what remains, so a run of small
@@ -305,7 +322,9 @@ def select_check_frames(directory: Path, *, limit: int) -> list[str]:
                         taken[visit] = taken.get(visit, 0) + 1
                         taken_this_stage[visit] = taken_this_stage.get(visit, 0) + 1
                         break
-    return chosen if len(chosen) >= MIN_CHECK_FRAMES else []
+    if len(chosen) < MIN_CHECK_FRAMES:
+        return CheckPanel([])
+    return CheckPanel(chosen, frozenset(path for path in chosen if path in with_birds))
 
 
 # Only reached when a check is due or waiting for frames; a settled context
@@ -313,10 +332,10 @@ def select_check_frames(directory: Path, *, limit: int) -> list[str]:
 # timestamps can leave the directory mtime unchanged across a write.
 SELECTION_CACHE_MAX_AGE_SECONDS = 30 * 60
 _monotonic = time.monotonic
-_selection_cache: tuple[str, int, int, float, list[str], bool] | None = None
+_selection_cache: tuple[str, int, int, float, CheckPanel, bool] | None = None
 
 
-def _cached_selection() -> tuple[list[str], bool]:
+def _cached_selection() -> tuple[CheckPanel, bool]:
     """The panel and whether any snapshot exists, listed again only after the directory changes.
 
     Any write, rename or delete in the snapshot cache changes its mtime, so an
@@ -330,18 +349,18 @@ def _cached_selection() -> tuple[list[str], bool]:
     try:
         info = os.stat(directory)
     except OSError:
-        return [], False
+        return CheckPanel([]), False
     now = _monotonic()
     if (
         _selection_cache is not None
         and _selection_cache[:3] == (directory, info.st_mtime_ns, info.st_ino)
         and now - _selection_cache[3] < SELECTION_CACHE_MAX_AGE_SECONDS
     ):
-        return list(_selection_cache[4]), _selection_cache[5]
-    frames = select_check_frames(SNAPSHOTS_DIR, limit=MAX_CHECK_PHOTOS)
-    present = bool(frames) or _any_snapshot(directory)
-    _selection_cache = (directory, info.st_mtime_ns, info.st_ino, now, list(frames), present)
-    return frames, present
+        return _selection_cache[4], _selection_cache[5]
+    panel = select_check_panel(SNAPSHOTS_DIR, limit=MAX_CHECK_PHOTOS)
+    present = bool(panel.frames) or _any_snapshot(directory)
+    _selection_cache = (directory, info.st_mtime_ns, info.st_ino, now, panel, present)
+    return panel, present
 
 
 def _any_snapshot(directory: str) -> bool:
@@ -354,7 +373,12 @@ def _any_snapshot(directory: str) -> bool:
 
 def recent_bird_photos() -> list[str]:
     """This host's own full camera frames: real feeder views that never leave the process."""
-    return _cached_selection()[0]
+    return list(_cached_selection()[0].frames)
+
+
+def photos_with_production_birds(photos: list[str]) -> int:
+    """How many of these frames the running finder already cropped a bird from."""
+    return len(set(photos) & _cached_selection()[0].production_birds)
 
 
 def saved_bird_photos_present() -> bool:
@@ -420,8 +444,12 @@ def photo_set_signature(photos: list[str]) -> str:
 
 # A busy feeder saves a snapshot most minutes, so a changed photo set alone
 # would rerun a full device check on every five-minute scheduler pass. Each
-# further empty baseline doubles the wait, up to once a day.
+# further empty baseline doubles the wait, up to once a day. When the new set
+# holds frames the running finder already cropped a bird from, an empty CPU
+# baseline is unexpected and the CPU alone answers it again (no accelerator
+# runs without a bird to compare), so it starts at half an hour.
 EMPTY_BASELINE_FIRST_WAIT = timedelta(hours=4)
+EMPTY_BASELINE_FIRST_WAIT_WITH_BIRDS = timedelta(minutes=30)
 EMPTY_BASELINE_MAX_WAIT = timedelta(hours=24)
 # Results that settle a runtime/preference context: rerunning cannot change them.
 FINAL_FAILURE_CODES = frozenset({"mismatch", "no_accelerator"})
@@ -442,14 +470,20 @@ def _latest_first_key(entry: dict[str, Any]) -> datetime:
     return _parse_utc(entry.get("checked_at")) or datetime.min.replace(tzinfo=timezone.utc)
 
 
-def empty_baseline_wait(rechecks: int) -> timedelta:
-    return min(EMPTY_BASELINE_FIRST_WAIT * 2 ** min(max(rechecks, 1) - 1, 5), EMPTY_BASELINE_MAX_WAIT)
+def empty_baseline_wait(rechecks: int, *, production_birds: bool = False) -> timedelta:
+    first = EMPTY_BASELINE_FIRST_WAIT_WITH_BIRDS if production_birds else EMPTY_BASELINE_FIRST_WAIT
+    return min(first * 2 ** min(max(rechecks, 1) - 1, 6), EMPTY_BASELINE_MAX_WAIT)
 
 
-def retry_due(entry: dict[str, Any], *, photo_signature: str | None, now: datetime) -> bool:
+def retry_due(
+    entry: dict[str, Any], *, photo_signature: str | None, now: datetime, production_birds: bool = False
+) -> bool:
     """Only a completed comparison consumes a runtime/preference context.
 
-    ``photo_signature=None`` asks the time rules alone, before any photo is listed.
+    ``photo_signature=None`` asks the time rules alone, before any photo is
+    listed, so it answers for the soonest wait a new photo set could earn.
+    ``production_birds`` says the new set holds frames the finder already
+    cropped a bird from.
     """
     state = entry.get("state")
     code = entry.get("reason_code")
@@ -462,7 +496,10 @@ def retry_due(entry: dict[str, Any], *, photo_signature: str | None, now: dateti
     # the next check by its whole offset.
     clock_ran_ahead = checked > now
     if code == "no_positive_baseline":
-        wait = empty_baseline_wait(int(entry.get("empty_baseline_count") or 1))
+        wait = empty_baseline_wait(
+            int(entry.get("empty_baseline_count") or 1),
+            production_birds=production_birds or photo_signature is None,
+        )
         photos_changed = photo_signature is None or entry.get("photo_signature") != photo_signature
         return photos_changed and (clock_ran_ahead or now >= checked + wait)
     count = int(entry.get("attempt_count") or 1)
@@ -540,6 +577,7 @@ def _owner_check_covers(entry: Any, *, artifact: str | None, preference: str, st
         and entry.get("artifact_sha256") == artifact
         and entry.get("preference") == preference
         and entry.get("photo_selection") == PHOTO_SELECTION_POLICY
+        and entry.get("comparison_policy") == COMPARISON_POLICY
         and set(stale) <= set(entry.get("requested_providers") or [])
         and _runtime_signatures_current(entry)
     )
@@ -678,7 +716,7 @@ class BirdFinderRevalidation:
                 "model": model_id,
                 "artifact": artifact,
                 "preference": preference,
-                "comparison_policy": 3,
+                "comparison_policy": COMPARISON_POLICY,
                 "photo_selection": PHOTO_SELECTION_POLICY,
                 "runtime": {
                     provider: validation.current_provider_runtime_signature(provider)
@@ -702,13 +740,21 @@ class BirdFinderRevalidation:
         if photos is None:
             photos = load_photos() if load_photos is not None else []
         photo_signature = photo_set_signature(photos)
-        if owner_applies and not retry_due(owner_check, photo_signature=photo_signature, now=now):
+        production_birds = photos_with_production_birds(photos) > 0
+        if owner_applies and not retry_due(
+            owner_check, photo_signature=photo_signature, now=now, production_birds=production_birds
+        ):
             return PreparedFinderCheck(status)
         count = 1
         empty_baselines = 0
         if entry is not None:
             status = _entry_status(entry)
-            if not retry_due(entry | {"reason_code": previous_code}, photo_signature=photo_signature, now=now):
+            if not retry_due(
+                entry | {"reason_code": previous_code},
+                photo_signature=photo_signature,
+                now=now,
+                production_birds=production_birds,
+            ):
                 return PreparedFinderCheck(status)
             if status.reason_code == "no_positive_baseline":
                 empty_baselines = int(entry.get("empty_baseline_count") or 1)
@@ -770,6 +816,7 @@ class BirdFinderRevalidation:
             "requested_providers": accelerators,
             "preference": settings.classification.bird_crop_inference_provider,
             "photo_selection": PHOTO_SELECTION_POLICY,
+            "comparison_policy": COMPARISON_POLICY,
             "photo_signature": "",
             "runtime_signatures": {
                 provider: validation.current_provider_runtime_signature(provider)
