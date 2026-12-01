@@ -137,16 +137,17 @@ def _top_detection(
     # not arbitrary sub-threshold YOLO proposals.  The accurate tier's 0.02
     # evidence path is deliberately included; thumbnails still use the normal
     # 0.05 floor.  This catches hardware disagreement that could affect runtime
-    # while ignoring meaningless near-zero hard-negative noise.
-    confidence_ceiling = (
-        service.CLASSIFICATION_CANDIDATE_CONFIDENCE_FLOOR if str(tier).strip().lower() == "accurate" else None
-    )
+    # while ignoring meaningless near-zero hard-negative noise. The accurate
+    # finder also keeps birds down to its small-detection size and crops them
+    # at its minimum output size; a 64-pixel floor here dropped every distant
+    # bird and left feeder frames looking empty to the check.
+    accurate = str(tier).strip().lower() == "accurate"
     selected = service._select_best_valid_candidate(
         image,
         candidates,
         detector_tier=tier,
         fallback_reason=None,
-        confidence_threshold_ceiling=confidence_ceiling,
+        **(service.classification_candidate_admission() if accurate else {}),
     )
     if selected.get("box") is None or selected.get("confidence") is None:
         return None
