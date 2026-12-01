@@ -40,3 +40,39 @@ export function withoutCurrentSpecies(results: SearchResult[], current: NamedSpe
             )
     );
 }
+
+type Translate = (key: string, options: { default: string }) => string;
+
+/**
+ * The heading over a species picker's list. Until something is typed the list holds only the
+ * species this feeder has recorded (#1175); typing searches every species.
+ */
+export function speciesPickerHeading(searching: boolean, translate: Translate): string {
+    return searching
+        ? translate('dashboard.review_session.all_species', { default: 'All species' })
+        : translate('dashboard.review_session.seen_here', { default: 'Seen at this feeder' });
+}
+
+interface FeederSpeciesState {
+    loading: boolean;
+    failed: boolean;
+    /** How many species the feeder list held before the capture's own species was left out. */
+    recordedCount: number;
+}
+
+/** What the opening list says when it has no rows to offer, always pointing at the search. */
+export function feederSpeciesEmptyNote(state: FeederSpeciesState, translate: Translate): string {
+    if (state.loading) return translate('common.loading', { default: 'Loading…' });
+    if (state.failed) {
+        return translate('dashboard.review_session.suggestions_unavailable', {
+            default: "Couldn't load this feeder's species. Search the full list above."
+        });
+    }
+    return state.recordedCount > 0
+        ? translate('dashboard.review_session.no_other_suggestions', {
+              default: 'No other species recorded yet. Search the full list above.'
+          })
+        : translate('dashboard.review_session.no_suggestions', {
+              default: 'No species recorded yet. Search the full list above.'
+          });
+}

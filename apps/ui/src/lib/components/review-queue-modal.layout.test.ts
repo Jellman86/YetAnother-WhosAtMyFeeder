@@ -26,7 +26,7 @@ describe('review queue walk-through', () => {
     });
 
     it('offers species this feeder sees before the full label list', () => {
-        expect(modalSource).toContain('dashboard.review_session.seen_here');
+        expect(modalSource).toContain('speciesPickerHeading(searching, $_)');
         // The alphabetical head of an 11,000-label list is invertebrates, not birds.
         expect(modalSource).not.toContain('labels.slice(0, 8)');
     });
@@ -37,7 +37,7 @@ describe('review queue walk-through', () => {
         expect(modalSource).toContain('fetchFeederSpecies()');
         expect(modalSource).toContain('withoutCurrentSpecies(');
         expect(modalSource).toContain('speciesPickerNames(');
-        expect(modalSource).toContain('dashboard.review_session.suggestions_unavailable');
+        expect(modalSource).toContain('feederSpeciesEmptyNote(');
         expect(dashboardSource).not.toContain('recentSpecies');
         expect(dashboardSource).not.toContain('suggestions=');
     });

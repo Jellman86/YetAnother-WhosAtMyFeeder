@@ -40064,7 +40064,7 @@
     },
     "/api/species/search": {
       "get": {
-        "description": "Search classifier labels plus cached/stored taxa and return taxonomy info.",
+        "description": "Species matching `q` among classifier labels and cached or stored taxa, with taxonomy.\n\nAn empty `q` is a picker opening and returns only the species this feeder has recorded.",
         "operationId": "search_species_api_species_search_get",
         "parameters": [
           {

@@ -1184,7 +1184,11 @@ Notes:
   `camera_count` empty, because a daily total has no capture times or scores. Those fields, and
   the rolling `count_1d`, `count_7d`, `count_30d`, `days_seen_*` and `trend_*` figures, still
   describe stored captures only. A guest takes no sealed day that began before the shared window.
-- `GET /api/species/search` A result's `common_name` is in the request language;
+- `GET /api/species/search` With an empty `q`, returns only the species this installation has
+  recorded on a visible capture, most captures first, up to `limit`; Unknown bird and blocked
+  species are left out, and a guest gets an empty list. It no longer adds classifier labels never
+  recorded here. A non-empty `q` searches classifier labels and cached or stored taxa as before.
+  A result's `common_name` is in the request language;
   `canonical_common_name` is the name the taxonomy cache holds for the species, the same in every
   language, and is what Settings saves for a blocked species. A name no lookup resolved comes back
   with `scientific_name` empty rather than the searched text.

@@ -864,7 +864,8 @@ need review, but a named detection is not flagged against an invented threshold.
 **Pickers open on what is likely, not on what is first.** The classifier knows eleven thousand
 labels and sorts them alphabetically, so an unfiltered list opens on earthworms and spiders. Any
 species picker offers what this feeder has actually recorded, most frequent first, and searches the
-full list only once someone types.
+full list only once someone types. The opening list holds nothing else: a label this feeder has never
+recorded under "Seen at this feeder" is one stray click from a wrong record (#1175).
 
 ---
 

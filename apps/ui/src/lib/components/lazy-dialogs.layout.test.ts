@@ -36,9 +36,11 @@ describe('classifier labels', () => {
         expect(source).not.toMatch(/\bclassifierLabels\b/);
     });
 
-    it('are read by the record dialog only when its species search fails', () => {
+    it('are read by the record dialog only when a typed species search fails', () => {
         expect(detectionModal).not.toContain('classifierLabels:');
-        expect(detectionModal).toContain("classifierLabelsStore.searchFallback('', 20)");
+        expect(detectionModal).toContain('classifierLabelsStore.searchFallback(query)');
+        // The opening list is this feeder's own species; model labels never stand in for it (#1175).
+        expect(detectionModal).not.toContain("searchFallback(''");
         expect(detectionModal).toContain('if (!hasOwnerDetectionActions || !showTagDropdown) return;');
     });
 

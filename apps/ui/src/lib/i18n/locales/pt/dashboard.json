@@ -165,6 +165,7 @@
     "all_species": "Todas as espécies",
     "seen_here": "Vistas neste comedouro",
     "no_suggestions": "Ainda não há espécies registadas. Procure na lista completa acima.",
+    "no_other_suggestions": "Ainda não há outras espécies registadas. Procure na lista completa acima.",
     "suggestions_unavailable": "Não foi possível carregar as espécies deste comedouro. Procure na lista completa acima.",
     "crop": "Melhor recorte",
     "full_frame": "Imagem completa",

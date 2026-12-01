@@ -59,7 +59,7 @@
     import { currentMoment, groupCandidatesIntoMoments, outlineLabelClass, outlineLabelPlace, preferredCandidate, type FrameMoment } from '../utils/frame-moments';
     import { WholeScenePeek } from '../utils/whole-scene-peek.svelte';
     import { photoFitFor, type PhotoFit } from '../utils/photo-fit';
-    import { speciesPickerNames } from '../utils/species-picker';
+    import { feederSpeciesEmptyNote, speciesPickerHeading, speciesPickerNames } from '../utils/species-picker';
     import { detectionsStore, type ReclassificationProgress } from '../stores/detections.svelte';
     import { settingsStore } from '../stores/settings.svelte';
     import { authStore } from '../stores/auth.svelte';
@@ -689,6 +689,8 @@
     let tagSearchQuery = $state('');
     let searchResults = $state<SearchResult[]>([]);
     let isSearching = $state(false);
+    let feederSpeciesFailed = $state(false);
+    const tagSearching = $derived(tagSearchQuery.trim().length > 0);
     const debugUiEnabled = $derived(settingsStore.settings?.debug_ui_enabled ?? false);
     let isDarkMode = $state(false);
 
@@ -1218,13 +1220,16 @@
         if (query.length === 0) {
             clearTimeout(searchTimeout);
             isSearching = true;
+            feederSpeciesFailed = false;
             (async () => {
                 try {
                     searchResults = await fetchFeederSpecies();
                 } catch (e) {
                     console.error("Search failed", e);
-                    // The raw classifier labels stand in only when the catalogue search fails, so they are read then.
-                    searchResults = await classifierLabelsStore.searchFallback('', 20);
+                    // The opening list is this feeder's own species (#1175). Model labels it never
+                    // recorded do not stand in for it; the search below still reaches every species.
+                    searchResults = [];
+                    feederSpeciesFailed = true;
                 } finally {
                     isSearching = false;
                 }
@@ -2638,7 +2643,10 @@
                             class="input-base min-h-11 text-base sm:text-sm"
                         />
                     </div>
-                    <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1">
+                    <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1" role="group" aria-labelledby="manual-tag-species-choices">
+                        <p id="manual-tag-species-choices" class="px-4 pb-1 pt-2 text-2xs font-semibold text-muted">
+                            {speciesPickerHeading(tagSearching, $_)}
+                        </p>
                         {#each searchResults as result}
                             {@const names = speciesPickerNames(result)}
                             {@const isPending = updatingTag && pendingManualTagId === result.id}
@@ -2664,7 +2672,11 @@
                         {/each}
                         {#if searchResults.length === 0}
                             <p class="px-4 py-6 text-sm text-muted italic text-center">
-                                {isSearching ? $_('common.loading') : $_('detection.tagging.no_results')}
+                                {#if tagSearching}
+                                    {isSearching ? $_('common.loading') : $_('detection.tagging.no_results')}
+                                {:else}
+                                    {feederSpeciesEmptyNote({ loading: isSearching, failed: feederSpeciesFailed, recordedCount: 0 }, $_)}
+                                {/if}
                             </p>
                         {/if}
                     </div>
