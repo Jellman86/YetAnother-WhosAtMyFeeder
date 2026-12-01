@@ -2068,9 +2068,10 @@
     let leaderboardAiBlocks = $derived(() => (leaderboardAnalysis ? parseAiAnalysis(leaderboardAnalysis) : []));
 </script>
 
-<!-- The owner's refill line, actions and list (#946), under the timeline. -->
-{#snippet refillPanel()}
-                    <div class="mt-4 border-t border-line pt-4" data-leaderboard-refills>
+<!-- The owner's refill line, actions and list (#946), under the timeline. Directly under the empty
+     state it takes that state's rule instead of drawing a second one. -->
+{#snippet refillPanel(ruleAbove: boolean)}
+                    <div class="mt-4 pt-4 {ruleAbove ? 'border-t border-line' : ''}" data-leaderboard-refills>
                         <div class="flex flex-wrap items-center justify-between gap-3">
                             <p class="min-w-0 flex-1 basis-64 text-sm text-ink" data-leaderboard-last-refill>{lastRefillLine}</p>
                             {#if refillsUnread}
@@ -2121,12 +2122,12 @@
 
 <!-- Captures over time, with its refills. An owner also sees it under an empty window, so a refill
      can be recorded before the first visit of the day and its marker shown (#1174). -->
-{#snippet timelineFigure()}
+{#snippet timelineFigure(ruleAbove: boolean)}
             <ChartFigure
                 title={$_('leaderboard.detections_over_time')}
                 description={timelineCaption()}
                 table={timelineTable}
-                class="border-y border-line py-6"
+                class="{ruleAbove ? 'border-y' : 'border-b'} border-line py-6"
             >
                 <div class="mt-6 w-full shrink-0 {isStackedChart() ? 'chart-h-tall' : 'chart-h'}">
                     {#if timeline?.points?.length}
@@ -2178,7 +2179,7 @@
                 {/if}
 
                 {#if showRefills}
-                    {@render refillPanel()}
+                    {@render refillPanel(true)}
                 {/if}
 
                 {#if canUseLeaderboardAnalysis && (leaderboardAnalysisLoading || leaderboardAnalysisError || leaderboardAnalysis)}
@@ -2389,33 +2390,36 @@
     {:else if error && leaderboardRows.length === 0}
         <!-- The alert above says the rankings did not load; an empty board would claim they were measured. -->
     {:else if leaderboardRows.length === 0}
-        <div class="border-y border-line py-14 text-center">
-            {#if todayMeasuredEmpty}
-                <h2 class="text-lg font-semibold text-strong mb-2">{$_('leaderboard.today_empty_title', { default: 'No visits yet today' })}</h2>
-            {:else}
-                <h2 class="text-lg font-semibold text-strong mb-2">{$_('leaderboard.no_species')}</h2>
-            {/if}
-            <p class="text-muted">
-                {sourceMode === 'heard'
-                    ? $_('leaderboard.no_audio_species', { default: 'No calls were heard in this window.' })
-                    : species.length > 0 && !includeUnknownBird
-                    ? $_('leaderboard.only_unknown_desc')
-                    : todayMeasuredEmpty
-                    ? $_('leaderboard.today_empty_desc', { default: 'Today counts from midnight, so it starts empty each morning. Visits appear here as they arrive. Choose Last 24 hours to include yesterday evening.' })
-                    : $_('leaderboard.no_species_desc')}
-            </p>
-        </div>
-        {#if showRefills}
-            <!-- An empty window still takes a refill: a feeder is often filled before the first
-                 visit of the day (#1174). The chart shows where the refill falls once it is saved. -->
-            <div class="mt-8" data-leaderboard-empty-refills>
-                {#if timeline?.points?.length}
-                    {@render timelineFigure()}
+        <!-- One block, so what follows the empty state sits under its rule, not a page gap and a second rule. -->
+        <div data-leaderboard-empty-window>
+            <div class="border-y border-line py-14 text-center">
+                {#if todayMeasuredEmpty}
+                    <h2 class="text-lg font-semibold text-strong mb-2">{$_('leaderboard.today_empty_title', { default: 'No visits yet today' })}</h2>
                 {:else}
-                    {@render refillPanel()}
+                    <h2 class="text-lg font-semibold text-strong mb-2">{$_('leaderboard.no_species')}</h2>
                 {/if}
+                <p class="text-muted">
+                    {sourceMode === 'heard'
+                        ? $_('leaderboard.no_audio_species', { default: 'No calls were heard in this window.' })
+                        : species.length > 0 && !includeUnknownBird
+                        ? $_('leaderboard.only_unknown_desc')
+                        : todayMeasuredEmpty
+                        ? $_('leaderboard.today_empty_desc', { default: 'Today counts from midnight, so it starts empty each morning. Visits appear here as they arrive. Choose Last 24 hours to include yesterday evening.' })
+                        : $_('leaderboard.no_species_desc')}
+                </p>
             </div>
-        {/if}
+            {#if showRefills}
+                <!-- An empty window still takes a refill: a feeder is often filled before the first
+                     visit of the day (#1174). The chart shows where the refill falls once it is saved. -->
+                <div data-leaderboard-empty-refills>
+                    {#if timeline?.points?.length}
+                        {@render timelineFigure(false)}
+                    {:else}
+                        {@render refillPanel(false)}
+                    {/if}
+                </div>
+            {/if}
+        </div>
     {:else}
         <!-- The page uses the width it has: at 1280 px and wider the standing figures, which summarise
              rather than ask for anything, stand in a side column beside the wall; the rankings table
@@ -2678,7 +2682,7 @@
                 </div>
             </header>
 
-            {@render timelineFigure()}
+            {@render timelineFigure(true)}
 
             <div class="grid grid-cols-1 gap-8 xl:grid-cols-5">
                 <ChartFigure

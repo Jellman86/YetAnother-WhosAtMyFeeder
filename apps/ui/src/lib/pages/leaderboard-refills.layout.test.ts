@@ -17,8 +17,22 @@ describe('refills on the Leaderboard', () => {
         const empty = leaderboardSource.slice(leaderboardSource.indexOf("{:else if leaderboardRows.length === 0}"), leaderboardSource.indexOf('data-leaderboard-layout'));
         expect(empty).toContain("$_('leaderboard.today_empty_title'");
         expect(empty).toContain('{#if showRefills}');
-        expect(empty).toContain('{@render timelineFigure()}');
-        expect(empty).toContain('{@render refillPanel()}');
+        expect(empty).toContain('{@render timelineFigure(false)}');
+        expect(empty).toContain('{@render refillPanel(false)}');
+    });
+
+    it('follow the empty state under its one rule, not a second rule of their own (#1174)', () => {
+        const empty = leaderboardSource.slice(leaderboardSource.indexOf("{:else if leaderboardRows.length === 0}"), leaderboardSource.indexOf('data-leaderboard-layout'));
+        expect(empty).toContain('<div class="border-y border-line py-14 text-center">');
+        // The page spaces its children apart, so the empty state and what follows are one child.
+        expect(empty).toContain('<div data-leaderboard-empty-window>');
+        expect(empty).toContain('<div data-leaderboard-empty-refills>');
+        expect(leaderboardSource).toContain("class=\"{ruleAbove ? 'border-y' : 'border-b'} border-line py-6\"");
+        expect(leaderboardSource).toContain("<div class=\"mt-4 pt-4 {ruleAbove ? 'border-t border-line' : ''}\" data-leaderboard-refills>");
+        // A full window keeps the figure's own rules, and the panel inside it keeps its rule.
+        const full = leaderboardSource.slice(leaderboardSource.indexOf('data-leaderboard-layout'));
+        expect(full).toContain('{@render timelineFigure(true)}');
+        expect(leaderboardSource).toContain('{@render refillPanel(true)}');
     });
 
     it('ask the server which cameras a refill may name, never the settings list', () => {
