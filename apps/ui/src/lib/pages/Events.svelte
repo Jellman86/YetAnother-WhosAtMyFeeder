@@ -210,6 +210,9 @@
     let reclassifyCompletionRefreshTimeout: number | null = null;
     let eventMetadataRefreshTimeout: number | null = null;
     const eventsLoad = createLatestRequest();
+    // Only the newest species read fills the bulk picker: a typed search that answers after the
+    // field was cleared would otherwise sit under "Seen at this feeder" (#1175).
+    const bulkSpeciesSearch = createLatestRequest();
     let handledVisibleReclassifyCompletions = $state<Record<string, number>>({});
     let refreshingFilterOptions = $state(false);
     /** The filters of the bird results read last: the counts beside the filters describe them. */
@@ -772,6 +775,7 @@
                 clearTimeout(bulkSearchTimeout);
                 bulkSearchTimeout = null;
             }
+            bulkSpeciesSearch.supersede();
             bulkTagSearchQuery = '';
             bulkSearchResults = [];
             bulkSearching = false;
@@ -786,32 +790,40 @@
         }
 
         if (query.length === 0) {
+            const read = bulkSpeciesSearch.begin();
             bulkSearching = true;
             bulkFeederSpeciesFailed = false;
             (async () => {
                 try {
-                    bulkSearchResults = await fetchFeederSpecies();
+                    const results = await fetchFeederSpecies();
+                    if (read.isCurrent()) bulkSearchResults = results;
                 } catch (e) {
                     console.error('Bulk species search failed', e);
                     // Only this feeder's own species open the list (#1175); typing reaches the rest.
-                    bulkSearchResults = [];
-                    bulkFeederSpeciesFailed = true;
+                    if (read.isCurrent()) {
+                        bulkSearchResults = [];
+                        bulkFeederSpeciesFailed = true;
+                    }
                 } finally {
-                    bulkSearching = false;
+                    if (read.isCurrent()) bulkSearching = false;
                 }
             })();
             return;
         }
 
+        bulkSpeciesSearch.supersede();
         bulkSearchTimeout = setTimeout(async () => {
+            const read = bulkSpeciesSearch.begin();
             bulkSearching = true;
             try {
-                bulkSearchResults = await searchSpecies(query);
+                const results = await searchSpecies(query);
+                if (read.isCurrent()) bulkSearchResults = results;
             } catch (e) {
                 console.error('Bulk species search failed', e);
-                bulkSearchResults = await classifierLabelsStore.searchFallback(query);
+                const fallback = await classifierLabelsStore.searchFallback(query);
+                if (read.isCurrent()) bulkSearchResults = fallback;
             } finally {
-                bulkSearching = false;
+                if (read.isCurrent()) bulkSearching = false;
             }
         }, 300);
     });

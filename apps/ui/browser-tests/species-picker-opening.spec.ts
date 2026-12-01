@@ -12,7 +12,7 @@ const goldcrest = species('Goldcrest', 'Regulus regulus');
 // What the model knows but this feeder has never recorded. The opening list must never offer it.
 const modelOnly = ['Aaa model label', 'Abbott\'s Babbler'];
 
-type Opening = { status?: number; results: Species[] };
+type Opening = { status?: number; results: Species[]; typedDelayMs?: number };
 
 async function serve(page: Page, opening: Opening): Promise<void> {
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -24,7 +24,8 @@ async function serve(page: Page, opening: Opening): Promise<void> {
         if (path === '/api/species/search') {
             const query = url.searchParams.get('q') ?? '';
             if (!query) return route.fulfill({ status: opening.status ?? 200, json: opening.results });
-            return route.fulfill({ json: /gold|regulus/i.test(query) ? [goldcrest] : [] });
+            if (opening.typedDelayMs) await new Promise(resolve => setTimeout(resolve, opening.typedDelayMs));
+            return route.fulfill({ json: /gold|regulus/i.test(query) ? [goldcrest] : [] }).catch(() => undefined);
         }
         // The raw label list stands in only for a failed typed search, never for the opening list.
         if (path === '/api/classifier/labels') return route.fulfill({ json: { labels: modelOnly } });
@@ -104,6 +105,23 @@ test.describe('Pick a different species', () => {
         const picker = await openRecordPicker(page, { results: [blueTit] });
         await expect(picker).toContainText('No other species recorded yet. Search the full list above.');
         await expect(picker.getByRole('button', { name: /^Eurasian Blue Tit/ })).toHaveCount(0);
+    });
+
+    test('a typed search that answers after the field is cleared does not land under Seen at this feeder', async ({ page }) => {
+        const picker = await openRecordPicker(page, { results: [dunnock, robin, blueTit], typedDelayMs: 1500 });
+        await expect(picker.getByRole('button', { name: /^Dunnock Prunella modularis$/ })).toBeVisible();
+        const search = picker.getByRole('textbox', { name: 'Search species…' });
+        const typedAnswer = page.waitForResponse(response => new URL(response.url()).searchParams.get('q') === 'Goldcrest');
+        await search.fill('Goldcrest');
+        await page.waitForRequest(request => new URL(request.url()).searchParams.get('q') === 'Goldcrest');
+        await search.fill('');
+        await expect(picker.getByRole('button', { name: /^Dunnock Prunella modularis$/ })).toBeVisible();
+        await typedAnswer;
+        // Let the late answer be read and rendered before checking it was dropped.
+        await page.evaluate(() => new Promise(resolve => setTimeout(() => requestAnimationFrame(() => resolve(null)), 200)));
+        await expect(picker.getByText('Seen at this feeder', { exact: true })).toBeVisible();
+        await expect(picker.getByRole('button', { name: /^Goldcrest/ })).toHaveCount(0);
+        await expect(picker.getByRole('button', { name: /^European Robin Erithacus rubecula$/ })).toBeVisible();
     });
 
     test('when this feeder\'s species cannot load, says so instead of offering model labels', async ({ page }) => {

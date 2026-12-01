@@ -59,6 +59,7 @@
     import { currentMoment, groupCandidatesIntoMoments, outlineLabelClass, outlineLabelPlace, preferredCandidate, type FrameMoment } from '../utils/frame-moments';
     import { WholeScenePeek } from '../utils/whole-scene-peek.svelte';
     import { photoFitFor, type PhotoFit } from '../utils/photo-fit';
+    import { createLatestRequest } from '../utils/latest-request';
     import { feederSpeciesEmptyNote, speciesPickerHeading, speciesPickerNames, withoutCurrentSpecies } from '../utils/species-picker';
     import { detectionsStore, type ReclassificationProgress } from '../stores/detections.svelte';
     import { settingsStore } from '../stores/settings.svelte';
@@ -1215,42 +1216,52 @@
     });
 
     // Searching starts when the owner opens the species picker, not when a record opens.
+    // Only the newest read fills the list: a typed search that answers after the field was
+    // cleared would otherwise sit under "Seen at this feeder" (#1175).
     let searchTimeout: ReturnType<typeof setTimeout> | undefined;
+    const tagSearch = createLatestRequest();
     $effect(() => {
         if (!hasOwnerDetectionActions || !showTagDropdown) return;
         const query = tagSearchQuery.trim();
+        clearTimeout(searchTimeout);
         if (query.length === 0) {
-            clearTimeout(searchTimeout);
+            const read = tagSearch.begin();
             isSearching = true;
             feederSpeciesFailed = false;
             (async () => {
                 try {
-                    searchResults = await fetchFeederSpecies();
+                    const results = await fetchFeederSpecies();
+                    if (read.isCurrent()) searchResults = results;
                 } catch (e) {
                     console.error("Search failed", e);
                     // The opening list is this feeder's own species (#1175). Model labels it never
                     // recorded do not stand in for it; the search below still reaches every species.
-                    searchResults = [];
-                    feederSpeciesFailed = true;
+                    if (read.isCurrent()) {
+                        searchResults = [];
+                        feederSpeciesFailed = true;
+                    }
                 } finally {
-                    isSearching = false;
+                    if (read.isCurrent()) isSearching = false;
                 }
             })();
             return;
         }
 
-        clearTimeout(searchTimeout);
+        tagSearch.supersede();
         searchTimeout = setTimeout(async () => {
+            const read = tagSearch.begin();
             isSearching = true;
             try {
                 // Use backend search for rich taxonomy results
                 const searchOptions = getManualTagSearchOptions(query);
-                searchResults = await searchSpecies(query, searchOptions.limit, searchOptions.hydrateMissing);
+                const results = await searchSpecies(query, searchOptions.limit, searchOptions.hydrateMissing);
+                if (read.isCurrent()) searchResults = results;
             } catch (e) {
                 console.error("Search failed", e);
-                searchResults = await classifierLabelsStore.searchFallback(query);
+                const fallback = await classifierLabelsStore.searchFallback(query);
+                if (read.isCurrent()) searchResults = fallback;
             } finally {
-                isSearching = false;
+                if (read.isCurrent()) isSearching = false;
             }
         }, 300);
     });
