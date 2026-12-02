@@ -282,8 +282,12 @@
       "next": "Check that a model is loaded in Settings → Identifying birds."
     },
     "save_and_notify_failed": {
-      "title": "A visit was named but could not be saved.",
-      "next": "Check that the data folder has free space and can be written to."
+      "title": "Saving a capture stopped with an error.",
+      "next": "The capture may be missing from your history. Most often the data folder is full or cannot be written to, so check that first. The exact error is under Technical details."
+    },
+    "save_slow": {
+      "title": "Saving a capture took longer than usual.",
+      "next": "A slow save is given more time instead of being stopped after 6 seconds. A busy disk or database usually causes this, for example while a backup or a large clean-up runs. If it happens often, check Notifications and database above."
     },
     "stale_job": {
       "title": "A background job stopped making progress.",

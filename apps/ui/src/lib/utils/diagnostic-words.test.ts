@@ -78,6 +78,17 @@ describe('diagnosticWordsKey', () => {
         }
     });
 
+    it('words a slow save apart from a failed one, so a busy disk is not reported as a full one', () => {
+        // Past its 6-second threshold a save is warned about, not stopped (#1191).
+        expect(diagnosticWordsKey('save_slow')).toBe('save_slow');
+        const words = enJobs.diagnostic_words as Record<string, { title: string; next: string }>;
+        expect(words.save_slow.title).not.toMatch(/could not|failed|error|dropped/i);
+        expect(words.save_slow.next).not.toMatch(/full|free space/i);
+        // A failed save may have come after the database write, so it never claims the capture is gone.
+        expect(words.save_and_notify_failed.next).toMatch(/may be missing/);
+        expect(words.save_and_notify_failed.next).toMatch(/full or cannot be written to/);
+    });
+
     it('gives any other code a generic cause, never the raw message as its title', () => {
         expect(diagnosticWordsKey('drop_something_new')).toBe('generic');
         expect(diagnosticWordsKey('refresh_failed')).toBe('generic');

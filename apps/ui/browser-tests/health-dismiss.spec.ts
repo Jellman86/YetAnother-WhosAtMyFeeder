@@ -254,3 +254,20 @@ test('with every live check passing, dismissing the recorded incidents leaves th
     }
     await expect(status.locator('[data-health-status-pill]')).toHaveText('Healthy');
 });
+
+test('a slow save is not reported as a failed one, and a failed save keeps the disk advice (#1191)', async ({ page }) => {
+    await openHealth(page, { extra: [
+        { id: 'diag:fixture:slow', component: 'event_processor', reason_code: 'save_slow', message: 'The capture save exceeded its warning threshold.', last_seen: '2026-11-18T07:50:00Z' },
+        { id: 'diag:fixture:failed', component: 'event_processor', reason_code: 'drop_save_and_notify_failed', message: 'Dropped event due to save_and_notify_failed', last_seen: '2026-11-18T07:45:00Z' }
+    ] });
+    const backend = page.locator('[data-health-backend-diagnostics]');
+    const slow = backend.locator('[data-health-diagnostic]').filter({ hasText: 'Saving a capture took longer than usual.' });
+    await expect(slow).toHaveCount(1);
+    await expect(slow).toContainText('A busy disk or database usually causes this');
+    await expect(slow).not.toContainText('error');
+    await expect(slow).not.toContainText('full or cannot be written to');
+    const failed = backend.locator('[data-health-diagnostic]').filter({ hasText: 'Saving a capture stopped with an error.' });
+    await expect(failed).toHaveCount(1);
+    await expect(failed).toContainText('The capture may be missing from your history.');
+    await expect(failed).toContainText('the data folder is full or cannot be written to');
+});

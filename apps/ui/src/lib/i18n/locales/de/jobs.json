@@ -282,8 +282,12 @@
       "next": "Prüfen Sie unter Einstellungen → Vögel bestimmen, ob ein Modell geladen ist."
     },
     "save_and_notify_failed": {
-      "title": "Ein Besuch wurde benannt, konnte aber nicht gespeichert werden.",
-      "next": "Prüfen Sie, ob der Datenordner freien Speicher hat und beschreibbar ist."
+      "title": "Das Speichern einer Aufnahme wurde mit einem Fehler abgebrochen.",
+      "next": "Die Aufnahme fehlt möglicherweise in Ihrem Verlauf. Meist ist der Datenordner voll oder nicht beschreibbar; prüfen Sie das zuerst. Der genaue Fehler steht unter „Technische Details“."
+    },
+    "save_slow": {
+      "title": "Das Speichern einer Aufnahme hat länger gedauert als üblich.",
+      "next": "Ein langsames Speichern erhält mehr Zeit, statt nach 6 Sekunden abgebrochen zu werden. Meist ist der Datenträger oder die Datenbank ausgelastet, etwa während einer Sicherung oder einer großen Bereinigung. Wenn es oft vorkommt, prüfen Sie oben Benachrichtigungen und Datenbank."
     },
     "stale_job": {
       "title": "Ein Hintergrundjob kommt nicht mehr voran.",

@@ -282,8 +282,12 @@
       "next": "Comprueba que hay un modelo cargado en Ajustes → Identificar aves."
     },
     "save_and_notify_failed": {
-      "title": "Se identificó una detección, pero no se pudo guardar.",
-      "next": "Comprueba que la carpeta de datos tiene espacio libre y se puede escribir en ella."
+      "title": "Guardar una captura se detuvo con un error.",
+      "next": "Puede que la captura no esté en tu historial. Lo más habitual es que la carpeta de datos esté llena o no se pueda escribir en ella, así que comprueba eso primero. El error exacto está en los detalles técnicos."
+    },
+    "save_slow": {
+      "title": "Guardar una captura tardó más de lo habitual.",
+      "next": "Un guardado lento recibe más tiempo en lugar de detenerse a los 6 segundos. Suele deberse a un disco o una base de datos ocupados, por ejemplo durante una copia de seguridad o una limpieza grande. Si ocurre a menudo, revisa Notificaciones y BD arriba."
     },
     "stale_job": {
       "title": "Una tarea en segundo plano dejó de avanzar.",
