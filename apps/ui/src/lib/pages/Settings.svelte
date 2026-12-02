@@ -994,8 +994,10 @@
     );
 
     // Leaving Settings with unsaved edits asks first; moving between its sections keeps the draft.
+    // Until the form is filled from the saved settings its fields are blanks, not edits, so there is
+    // nothing to lose and nothing to ask about.
     onMount(() => unsavedChanges.hold((to) => {
-        if (!isDirty || to.startsWith('/settings')) return null;
+        if (settingsFormLoads === 0 || !isDirty || to.startsWith('/settings')) return null;
         return {
             title: $_('settings.leave.title', { default: 'Leave without saving?' }),
             message: $_('settings.leave.message', {
@@ -1635,13 +1637,17 @@
     // Self-heal non-canonical routes that arrive after mount (popstate from a
     // bookmark to /settings/foo, manual address-bar edit, etc.). canonicalSettingsPath
     // returns null for already-canonical inputs so this is a no-op in steady state.
+    // Only the address is followed: navigating reads and writes the route and the unsaved-changes
+    // question, which tracked here re-ran this effect until Svelte stopped it.
     $effect(() => {
         if (typeof window === 'undefined') return;
         if (!currentRoute || !currentRoute.startsWith('/settings')) return;
         const canonical = canonicalSettingsPath(currentRoute.replace(/#.*$/, ''), anchor.replace(/^#/, ''));
         if (canonical && canonical !== currentRoute) {
-            if (onNavigate) onNavigate(canonical, { replace: true });
-            else window.history.replaceState(null, '', toAppPath(canonical));
+            untrack(() => {
+                if (onNavigate) onNavigate(canonical, { replace: true });
+                else window.history.replaceState(null, '', toAppPath(canonical));
+            });
         }
     });
 

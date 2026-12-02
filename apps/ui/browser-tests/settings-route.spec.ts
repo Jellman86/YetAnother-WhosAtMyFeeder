@@ -219,7 +219,7 @@ test('a loose address keeps its part when it is rewritten, so a reload lands the
 });
 
 test('Health is a page of its own, and the old Settings addresses open it', async ({ page }) => {
-    await openOwnerShell(page);
+    const errors = await openOwnerShell(page);
     for (const address of ['/settings/health', '/settings#health', '/settings/#health', '/settings/errors', '/notifications/errors']) {
         await page.goto(address);
         // The first open compiles the Health page on the dev server, which is slow under load.
@@ -228,6 +228,29 @@ test('Health is a page of its own, and the old Settings addresses open it', asyn
     }
     await expect(page.locator('#app-sidebar').getByRole('button', { name: 'Health', exact: true })).toHaveAttribute('aria-current', 'page');
     await expect(settingsNav(page)).toHaveCount(0);
+    // Rewriting an old address from Settings once looped until Svelte stopped it, which spent most of
+    // this test's time.
+    expect(errors).toEqual([]);
+});
+
+test('an old Health address reached with unsaved changes asks before leaving, once, without looping', async ({ page }) => {
+    const errors = await openOwnerShell(page);
+    await page.goto('/settings/cameras');
+    await expectSection(page, '/settings/cameras', 'Cameras & connection');
+    await page.locator('#mqtt-server').fill('broker.lan');
+    await expect(page.getByRole('region', { name: 'Unsaved changes' })).toContainText('1 unsaved change');
+
+    await page.evaluate(() => {
+        history.pushState(null, '', '/settings#health');
+        dispatchEvent(new PopStateEvent('popstate'));
+    });
+
+    const leaveDialog = page.getByRole('alertdialog', { name: 'Leave without saving?' });
+    await expect(leaveDialog).toBeVisible();
+    await leaveDialog.getByRole('button', { name: 'Leave without saving', exact: true }).click();
+    await expect.poll(() => pathname(page)).toBe('/system-health');
+    await expect(page.getByRole('heading', { level: 1, name: 'Health' })).toBeVisible();
+    expect(errors).toEqual([]);
 });
 
 test('choosing a section, Back and a later non-canonical address all keep the section and the URL together', async ({ page }) => {
