@@ -314,6 +314,8 @@ class DailySpeciesSummary(APIModel):
     # into one. `count` stays the detection (frame) count.
     visit_count: int = 0
     latest_event: str  # Used for thumbnail
+    # When `latest_event` was captured: the species' last sighting in the window.
+    last_seen: Optional[datetime] = None
     scientific_name: str | None = None
     common_name: str | None = None
     taxa_id: int | None = None
@@ -674,6 +676,7 @@ async def get_daily_summary(
                     count=s["count"],
                     visit_count=int(s.get("visit_count") or 0),
                     latest_event=s["latest_event"],
+                    last_seen=s.get("latest_detection_time"),
                     scientific_name=s.get("scientific_name"),
                     common_name=common_name,
                     taxa_id=taxa_id,
@@ -688,6 +691,7 @@ async def get_daily_summary(
                     count=unknown["count"],
                     visit_count=unknown["visit_count"],
                     latest_event=unknown["latest_event"],
+                    last_seen=unknown["latest_detection_time"],
                 )
             )
         # Visits first, as the dashboard counts them; frames break ties.

@@ -355,13 +355,20 @@ it to the visits, the captures, their count, Garden and the heard calls, so ever
 covers the same 24 hours.
 
 ```bash
-# Everything from today, oldest first in pages of 500, then today's visits in one request.
+# Signed in: everything from today, oldest first in pages of 500, then today's visits in one request.
 curl -fsS "http://localhost:9852/api/events?start_date=today&end_date=today&sort=oldest&limit=500"
 curl -fsS "http://localhost:9852/api/visits?start_date=today&end_date=today&limit=500"
 # The captures and their count over an exact 24 hours.
 curl -fsS "http://localhost:9852/api/events?start_time=2026-11-24T10:00:00Z&end_time=2026-11-25T10:00:00Z"
 curl -fsS "http://localhost:9852/api/events/count?start_time=2026-11-24T10:00:00Z&end_time=2026-11-25T10:00:00Z"
 ```
+
+A request that is not signed in is a guest's. A guest gets at most 50 results per request from
+`GET /api/events` and `GET /api/visits`, whatever `limit` asks for, so the examples above return 50
+at a time without sign-in: page on with `offset` for the rest. For a day's totals in one request,
+read `GET /api/stats/daily-summary?window=today` (see [Statistics](#statistics)): its visits,
+captures and species cover the whole window with no cap, and each `top_species` row says when that
+species was `last_seen`.
 
 - `GET /api/events` Returns one page of events (`limit` 1 to 500, 50 by default; `offset` skips
   that many). While more events match, the response carries an `X-Next-Offset` header with the
@@ -1394,7 +1401,10 @@ stores it (parentheses included when the source writes them), or null when unrec
   and taxonomy come only from named captures: within a bucket, from its newest named capture, with a
   missing taxon or common name taken from its other named captures when they agree. A merge keeps
   the name of the bucket with more captures (ties by catalogue key), so a row can carry another
-  bucket's name. A row's `latest_event` is its newest capture of any kind. Rows are ordered by visits, then captures.
+  bucket's name. A row's `latest_event` is its newest capture of any kind, and `last_seen` is when
+  that capture was made (UTC, written like `window_start`), so the photo and the last sighting are
+  always the same capture. A hidden capture never counts, and for a guest only captures inside the
+  shared window do. Rows are ordered by visits, then captures.
   A legacy group label is grouped like a species by the visit rule, so naming one of its captures
   can split its visit instead, and a record added by hand stays its own visit even once named. `unresolved_count` counts visible undecided captures inside
   the same effective window (unknown species or scored below the naming threshold, excluding manually
