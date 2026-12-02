@@ -146,6 +146,7 @@
   "review_session": {
     "position": "{position} of {total}",
     "summary": "{resolved} decided, {skipped} skipped",
+    "summary_with_elsewhere": "{resolved} decided, {skipped} skipped, {elsewhere} no longer waiting",
     "done": "Queue clear",
     "more_waiting": "{count, plural, one {# more is waiting. Open the queue again to carry on.} other {# more are waiting. Open the queue again to carry on.}}",
     "done_with_skips": "Queue worked through",
@@ -154,6 +155,7 @@
     "skipped_saved": "{count, plural, one {It comes after the others next time.} other {They come after the others next time.}}",
     "skipped_saving": "{count, plural, one {Saving the skip.} other {Saving the skips.}}",
     "skipped_not_saved": "{count, plural, one {# skip was not saved, so that capture may come first again next time.} other {# skips were not saved, so those captures may come first again next time.}}",
+    "left_elsewhere_note": "{count, plural, one {# capture no longer needs your call. It was decided or hidden elsewhere, or fell outside the Dashboard window.} other {# captures no longer need your call. They were decided or hidden elsewhere, or fell outside the Dashboard window.}}",
     "skip_not_saved": "Couldn't save the skip, so this capture may come first again next time.",
     "back": "Back to the dashboard",
     "threshold_note": "The model scored this below the naming threshold.",

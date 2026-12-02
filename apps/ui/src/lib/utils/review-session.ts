@@ -8,7 +8,8 @@ import type { Detection } from '../api';
  * round again after the others. Skipped a second time, it is left for the next session, so the
  * walkthrough always ends.
  */
-export interface ReviewSession {
+/** What a walkthrough holds; everything else in a session is read from it. */
+interface Walk {
     /** The captures in the order they come up; those before `index` have been handled. */
     readonly items: readonly Detection[];
     readonly index: number;
@@ -19,6 +20,11 @@ export interface ReviewSession {
     readonly sentToEnd: ReadonlySet<string>;
     /** Every capture decided in this session. */
     readonly decided: ReadonlySet<string>;
+    /** Captures that left because the server said they no longer wait (decided or hidden elsewhere). */
+    readonly leftElsewhere: number;
+}
+
+export interface ReviewSession extends Walk {
     readonly current: Detection | null;
     /** Steps already taken through the walkthrough. */
     readonly handled: number;
@@ -31,14 +37,8 @@ export interface ReviewSession {
 
 export type ReviewOutcome = 'resolved' | 'skipped';
 
-function build(
-    items: readonly Detection[],
-    index: number,
-    resolved: number,
-    skipped: number,
-    sentToEnd: ReadonlySet<string>,
-    decided: ReadonlySet<string>
-): ReviewSession {
+function build(walk: Walk): ReviewSession {
+    const { items, index, resolved, skipped, sentToEnd, decided, leftElsewhere } = walk;
     const total = items.length + sentToEnd.size;
     const handled = Math.min(index + sentToEnd.size, total);
     return {
@@ -48,6 +48,7 @@ function build(
         skipped,
         sentToEnd,
         decided,
+        leftElsewhere,
         current: items[index] ?? null,
         handled,
         position: Math.min(handled + 1, total),
@@ -57,7 +58,7 @@ function build(
 }
 
 export function createReviewSession(items: readonly Detection[]): ReviewSession {
-    return build([...items], 0, 0, 0, new Set(), new Set());
+    return build({ items: [...items], index: 0, resolved: 0, skipped: 0, sentToEnd: new Set(), decided: new Set(), leftElsewhere: 0 });
 }
 
 export function advance(session: ReviewSession, outcome: ReviewOutcome): ReviewSession {
@@ -65,12 +66,21 @@ export function advance(session: ReviewSession, outcome: ReviewOutcome): ReviewS
     if (!current) return session;
     const seenBefore = sentToEnd.has(current.frigate_event);
     if (outcome === 'resolved') {
-        const nowDecided = new Set([...decided, current.frigate_event]);
-        return build(items, index + 1, resolved + 1, seenBefore ? skipped - 1 : skipped, sentToEnd, nowDecided);
+        return build({
+            ...session,
+            index: index + 1,
+            resolved: resolved + 1,
+            skipped: seenBefore ? skipped - 1 : skipped,
+            decided: new Set([...decided, current.frigate_event])
+        });
     }
-    if (seenBefore) return build(items, index + 1, resolved, skipped, sentToEnd, decided);
-    const reordered = [...items.slice(0, index), ...items.slice(index + 1), current];
-    return build(reordered, index, resolved, skipped + 1, new Set([...sentToEnd, current.frigate_event]), decided);
+    if (seenBefore) return build({ ...session, index: index + 1 });
+    return build({
+        ...session,
+        items: [...items.slice(0, index), ...items.slice(index + 1), current],
+        skipped: skipped + 1,
+        sentToEnd: new Set([...sentToEnd, current.frigate_event])
+    });
 }
 
 /**
@@ -94,14 +104,13 @@ export function retire(session: ReviewSession, eventIds: ReadonlySet<string>): R
     const gone = new Set(leaving.map((item) => item.frigate_event));
     const before = session.items.slice(0, session.index).filter((item) => gone.has(item.frigate_event)).length;
     const wereSkipped = leaving.filter((item) => session.sentToEnd.has(item.frigate_event)).length;
-    return build(
-        session.items.filter((item) => !gone.has(item.frigate_event)),
-        session.index - before,
-        session.resolved,
-        Math.max(session.skipped - wereSkipped, 0),
-        session.sentToEnd,
-        session.decided
-    );
+    return build({
+        ...session,
+        items: session.items.filter((item) => !gone.has(item.frigate_event)),
+        index: session.index - before,
+        skipped: Math.max(session.skipped - wereSkipped, 0),
+        leftElsewhere: session.leftElsewhere + leaving.length
+    });
 }
 
 /** The captures skipped in this walkthrough that still wait, in the order they were skipped. */
@@ -117,7 +126,7 @@ export function stillSkipped(session: ReviewSession): string[] {
 export function refreshCurrent(session: ReviewSession, changes: Partial<Detection>): ReviewSession {
     if (!session.current) return session;
     const items = session.items.map((item, index) => (index === session.index ? { ...item, ...changes } : item));
-    return build(items, session.index, session.resolved, session.skipped, session.sentToEnd, session.decided);
+    return build({ ...session, items });
 }
 
 /**
@@ -130,7 +139,7 @@ export function returnTo(before: ReviewSession, eventId: string, restored: Detec
     const index = before.items.findIndex((item) => item.frigate_event === eventId);
     if (index === -1) return before;
     const items = before.items.map((item, at) => (at === index ? restored : item));
-    return build(items, index, before.resolved, before.skipped, before.sentToEnd, before.decided);
+    return build({ ...before, items, index });
 }
 
 export function remaining(session: ReviewSession): number {

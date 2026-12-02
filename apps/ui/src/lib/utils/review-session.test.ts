@@ -295,3 +295,18 @@ describe('stillSkipped', () => {
         expect(session.skipped).toBe(1);
     });
 });
+
+describe('leftElsewhere', () => {
+    it('counts the captures that left because they no longer wait, through every later step', () => {
+        let session = advance(createReviewSession(queue), 'skipped');
+        session = retire(session, new Set(['a']));
+        expect(session.leftElsewhere).toBe(1);
+
+        session = advance(advance(session, 'resolved'), 'skipped');
+        session = advance(session, 'skipped');
+
+        expect(session.done).toBe(true);
+        expect(session.leftElsewhere).toBe(1);
+        expect(retire(session, new Set(['a']))).toBe(session);
+    });
+});

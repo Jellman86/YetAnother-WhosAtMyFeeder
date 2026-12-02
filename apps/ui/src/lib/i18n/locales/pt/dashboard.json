@@ -146,6 +146,7 @@
   "review_session": {
     "position": "{position} de {total}",
     "summary": "{resolved} decididas, {skipped} ignoradas",
+    "summary_with_elsewhere": "{resolved} decididas, {skipped} ignoradas, {elsewhere} já não aguardam",
     "done": "Fila vazia",
     "more_waiting": "{count, plural, one {Falta # em espera. Abra a fila novamente para continuar.} other {Faltam # em espera. Abra a fila novamente para continuar.}}",
     "done_with_skips": "Fila concluída",
@@ -154,6 +155,7 @@
     "skipped_saved": "{count, plural, one {Da próxima vez vem depois das outras.} other {Da próxima vez vêm depois das outras.}}",
     "skipped_saving": "{count, plural, one {A guardar o adiamento.} other {A guardar os adiamentos.}}",
     "skipped_not_saved": "{count, plural, one {# adiamento não foi guardado, por isso essa captura pode voltar a aparecer primeiro da próxima vez.} other {# adiamentos não foram guardados, por isso essas capturas podem voltar a aparecer primeiro da próxima vez.}}",
+    "left_elsewhere_note": "{count, plural, one {# captura já não precisa da sua decisão. Foi decidida ou ocultada noutro lugar, ou ficou fora do período do painel.} other {# capturas já não precisam da sua decisão. Foram decididas ou ocultadas noutro lugar, ou ficaram fora do período do painel.}}",
     "skip_not_saved": "Não foi possível guardar o adiamento, por isso esta captura pode voltar a aparecer primeiro da próxima vez.",
     "back": "Voltar ao painel",
     "threshold_note": "O modelo ficou abaixo do limiar de identificação.",

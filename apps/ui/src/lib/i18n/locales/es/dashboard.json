@@ -146,6 +146,7 @@
   "review_session": {
     "position": "{position} de {total}",
     "summary": "{resolved} decididas, {skipped} omitidas",
+    "summary_with_elsewhere": "{resolved} decididas, {skipped} omitidas, {elsewhere} ya no esperan",
     "done": "Cola vacía",
     "more_waiting": "{count, plural, one {Queda # más en espera. Abre la cola de nuevo para continuar.} other {Quedan # más en espera. Abre la cola de nuevo para continuar.}}",
     "done_with_skips": "Cola completada",
@@ -154,6 +155,7 @@
     "skipped_saved": "{count, plural, one {La próxima vez saldrá después de las demás.} other {La próxima vez saldrán después de las demás.}}",
     "skipped_saving": "{count, plural, one {Guardando el salto.} other {Guardando los saltos.}}",
     "skipped_not_saved": "{count, plural, one {# salto no se guardó, así que esa captura puede volver a salir la primera la próxima vez.} other {# saltos no se guardaron, así que esas capturas pueden volver a salir las primeras la próxima vez.}}",
+    "left_elsewhere_note": "{count, plural, one {# captura ya no necesita tu decisión. Se decidió u ocultó en otro lugar, o quedó fuera del periodo del panel.} other {# capturas ya no necesitan tu decisión. Se decidieron u ocultaron en otro lugar, o quedaron fuera del periodo del panel.}}",
     "skip_not_saved": "No se pudo guardar el salto, así que esta captura puede volver a salir la primera la próxima vez.",
     "back": "Volver al panel",
     "threshold_note": "El modelo quedó por debajo del umbral de identificación.",

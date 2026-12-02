@@ -81,7 +81,10 @@
     let walkState = $state<ReviewSession>(untrack(() => createReviewSession(queue)));
     // A capture decided elsewhere leaves however late its skip's answer arrives, even mid-decision:
     // every step reads this view, so nothing is ever offered on a capture that no longer waits.
-    const session = $derived(retire(walkState, retired));
+    // The capture whose decision is on its way stays put: a refusal of its earlier skip may be that
+    // very decision arriving first, and the decision's answer and its Undo need the capture here.
+    let deciding = $state<string | null>(null);
+    const session = $derived(retire(walkState, exceptDeciding(retired, deciding)));
     const rejectedSpecies = $derived(speciesWasRejected(session.current));
     const rejectedOutsideWindow = $derived(rejectedSpecies && session.current !== null
         && Date.parse(session.current.detection_time) < deskWindowStart(windowKind, new Date()));
@@ -603,7 +606,8 @@
     async function undoLastDecision(): Promise<void> {
         const decision = lastDecision;
         if (!decision?.undoToken || !onundo || busy) return;
-        const decidedCapture = session.items.find((item) => item.frigate_event === decision.eventId);
+        // From the walkthrough as it was before the decision: the capture is there whatever happened since.
+        const decidedCapture = decision.before.items.find((item) => item.frigate_event === decision.eventId);
         if (!decidedCapture) return;
         busy = true;
         undoStatus = 'working';
@@ -627,6 +631,11 @@
         }
     }
 
+    function exceptDeciding(eventIds: ReadonlySet<string>, eventId: string | null): ReadonlySet<string> {
+        if (eventId === null || !eventIds.has(eventId)) return eventIds;
+        return new Set([...eventIds].filter((id) => id !== eventId));
+    }
+
     /** Shows what a capture reads now, while it is still the one on screen. */
     function refreshShown(eventId: string, changes: Partial<Detection>): void {
         if (session.current?.frigate_event === eventId) walkState = refreshCurrent(session, changes);
@@ -638,6 +647,7 @@
         const syncTarget = singleUncertainBirdToSync(countedBirds, confidenceThreshold);
         const before = session;
         busy = true;
+        deciding = current.frigate_event;
         try {
             const undoToken = (await onidentify(current, species)) ?? null;
             if (syncTarget) {
@@ -660,6 +670,7 @@
             else throw error;
         } finally {
             busy = false;
+            deciding = null;
         }
     }
 
@@ -668,12 +679,14 @@
         if (!current || busy) return;
         const before = session;
         busy = true;
+        deciding = current.frigate_event;
         try {
             const undoToken = (await onhide(current)) ?? null;
             decided({ eventId: current.frigate_event, kind: 'hidden', species: '', undoToken, before });
             walkState = advancePast(session, current.frigate_event, 'resolved');
         } finally {
             busy = false;
+            deciding = null;
         }
     }
 
@@ -684,6 +697,7 @@
             || current.display_name;
         const before = session;
         busy = true;
+        deciding = current.frigate_event;
         try {
             const { capture, undoToken } = await onblock(current);
             refreshShown(current.frigate_event, capture);
@@ -694,6 +708,7 @@
             if (error instanceof IdentificationChangedError) refreshShown(current.frigate_event, error.current);
         } finally {
             busy = false;
+            deciding = null;
         }
     }
 
@@ -708,6 +723,7 @@
             confirmLabel: $_('dashboard.review_session.delete', { default: 'Delete permanently' })
         }))) return;
         busy = true;
+        deciding = current.frigate_event;
         try {
             await ondelete(current);
             // Deleting cannot be undone, and the dialog said so before it happened.
@@ -715,6 +731,7 @@
             walkState = advancePast(session, current.frigate_event, 'resolved');
         } finally {
             busy = false;
+            deciding = null;
         }
     }
 
@@ -780,10 +797,15 @@
                 </h2>
                 <p class="shrink-0 text-xs tabular-nums text-slate-600 dark:text-slate-400" data-review-position>
                     {session.done
-                        ? $_('dashboard.review_session.summary', {
-                              values: { resolved: session.resolved, skipped: session.skipped },
-                              default: '{resolved} decided, {skipped} skipped'
-                          })
+                        ? session.leftElsewhere > 0
+                            ? $_('dashboard.review_session.summary_with_elsewhere', {
+                                  values: { resolved: session.resolved, skipped: session.skipped, elsewhere: session.leftElsewhere },
+                                  default: '{resolved} decided, {skipped} skipped, {elsewhere} no longer waiting'
+                              })
+                            : $_('dashboard.review_session.summary', {
+                                  values: { resolved: session.resolved, skipped: session.skipped },
+                                  default: '{resolved} decided, {skipped} skipped'
+                              })
                         : $_('dashboard.review_session.position', {
                               values: { position: session.position, total: session.total },
                               default: '{position} of {total}'
@@ -840,21 +862,33 @@
                         ? $_('dashboard.review_session.done_with_skips', { default: 'Queue worked through' })
                         : $_('dashboard.review_session.done', { default: 'Queue clear' })}
                 </h3>
-                <p class="max-w-sm text-sm text-slate-600 dark:text-slate-300" data-review-skipped-note={session.skipped > 0 ? '' : undefined}>
-                    {session.skipped > 0
-                        ? [
-                              $_('dashboard.review_session.skipped_note', {
-                                  values: { count: session.skipped },
-                                  default: '{count, plural, one {# left for later. It stays in the queue.} other {# left for later. They stay in the queue.}}'
-                              }),
-                              skippedPlacement
-                          ].filter(Boolean).join(' ')
-                        : moreWaiting > 0
-                          ? ''
-                          : $_('dashboard.review_session.done_note', {
-                                default: 'Every visit has a species. Your corrections feed the per-camera ranking.'
-                            })}
-                </p>
+                {#if session.skipped > 0}
+                    <p class="max-w-sm text-sm text-muted" data-review-skipped-note>
+                        {[
+                            $_('dashboard.review_session.skipped_note', {
+                                values: { count: session.skipped },
+                                default: '{count, plural, one {# left for later. It stays in the queue.} other {# left for later. They stay in the queue.}}'
+                            }),
+                            skippedPlacement
+                        ].filter(Boolean).join(' ')}
+                    </p>
+                {/if}
+                {#if session.leftElsewhere > 0}
+                    <!-- A capture that left this way was not given a species here, so nothing claims it was. -->
+                    <p class="max-w-sm text-sm text-muted" data-review-left-elsewhere>
+                        {$_('dashboard.review_session.left_elsewhere_note', {
+                            values: { count: session.leftElsewhere },
+                            default: '{count, plural, one {# capture no longer needs your call. It was decided or hidden elsewhere, or fell outside the Dashboard window.} other {# captures no longer need your call. They were decided or hidden elsewhere, or fell outside the Dashboard window.}}'
+                        })}
+                    </p>
+                {/if}
+                {#if session.skipped === 0 && session.leftElsewhere === 0 && moreWaiting === 0}
+                    <p class="max-w-sm text-sm text-muted">
+                        {$_('dashboard.review_session.done_note', {
+                            default: 'Every visit has a species. Your corrections feed the per-camera ranking.'
+                        })}
+                    </p>
+                {/if}
                 {#if moreWaiting > 0}
                     <p class="max-w-sm text-sm font-semibold text-attention-800 dark:text-attention-300" data-review-more-waiting>
                         {$_('dashboard.review_session.more_waiting', { values: { count: moreWaiting }, default: '{count, plural, one {# more is waiting. Open the queue again to carry on.} other {# more are waiting. Open the queue again to carry on.}}' })}

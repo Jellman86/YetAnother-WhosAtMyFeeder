@@ -146,6 +146,7 @@
   "review_session": {
     "position": "{total} 件中 {position} 件目",
     "summary": "{resolved} 件を判断、{skipped} 件をスキップ",
+    "summary_with_elsewhere": "{resolved} 件を判断、{skipped} 件をスキップ、{elsewhere} 件は待機不要",
     "done": "キューは空です",
     "more_waiting": "{count, plural, other {あと # 件が待機中です。続けるにはキューをもう一度開いてください。}}",
     "done_with_skips": "キューを処理しました",
@@ -154,6 +155,7 @@
     "skipped_saved": "{count, plural, other {次回はほかのものの後に表示されます。}}",
     "skipped_saving": "{count, plural, other {スキップを保存しています。}}",
     "skipped_not_saved": "{count, plural, other {# 件のスキップを保存できませんでした。次回もそのキャプチャが最初に表示されることがあります。}}",
+    "left_elsewhere_note": "{count, plural, other {# 件のキャプチャは確認が不要になりました。ほかの場所で判断または非表示にされたか、ダッシュボードの期間外になりました。}}",
     "skip_not_saved": "スキップを保存できませんでした。次回もこのキャプチャが最初に表示されることがあります。",
     "back": "ダッシュボードに戻る",
     "threshold_note": "このモデルの判定は識別のしきい値を下回りました。",

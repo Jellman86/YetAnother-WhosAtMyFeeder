@@ -23,7 +23,7 @@
     import type { AudioSummaryResponse, BlockedCapture, Detection, DailySummary } from '../api';
     import { blockSuggestedSpecies, deferReview, deleteDetection, hideDetection, IdentificationChangedError, undoReviewDecision, UndoRefusedError, updateDetectionSpecies, fetchAudioSummary, fetchDailySummary, fetchReviewQueue, fetchLeaderboardSpecies, fetchAudioSpeciesLeaderboard } from '../api';
     import { readRangeCheck, speciesChecksLink, type RangeCheckReading } from '../leaderboard/species-checks';
-    import { latestSkipStatuses, retiredSince, serializeSkipWrites, skipSettled, skipStarted, withSkipsApplied, type SkipRecord } from '../utils/review-skips';
+    import { latestSkipStatuses, retiredSince, serializeSkipWrites, skipSettled, skipStarted, skipsSuperseded, withSkipsApplied, type SkipRecord } from '../utils/review-skips';
     import { needsYourCall, type ReadingStatus, type SpeciesChecksView } from '../utils/needs-your-call';
     import type { DomesticBirdKey } from '../utils/domestic-birds';
     import { DomesticBirdOffers } from '../utils/domestic-bird-offers.svelte';
@@ -239,6 +239,9 @@
     async function undoFromQueue(detection: Detection, undoToken: string): Promise<Detection> {
         try {
             const restored = await undoReviewDecision(detection.frigate_event, undoToken);
+            // Any skip of it sent so far was refused because of the decision just undone, not elsewhere.
+            undoneSkips.set(detection.frigate_event, skipTickets);
+            skipRecords = skipsSuperseded(skipRecords, detection.frigate_event, skipTickets);
             // Back as it was: undecided, visible again after Not a bird, and named again after a block.
             detectionsStore.updateDetection(restored);
             void settingsStore.load();
@@ -257,6 +260,8 @@
     // reading counts when it began, so the skips it could not know about are applied to it.
     let skipRecords = $state.raw<readonly SkipRecord[]>([]);
     let skipTickets = 0;
+    // Per capture, the last skip whose refusal an undone decision has since taken back.
+    const undoneSkips = new Map<string, number>();
     let queueReadCount = 0;
     let reviewReadingCount = $state(0);
     const writeSkip = serializeSkipWrites(async (eventId) => (await deferReview(eventId)).deferred);
@@ -264,9 +269,11 @@
     function skipFromQueue(detection: Detection): void {
         const ticket = ++skipTickets;
         skipRecords = skipStarted(skipRecords, detection.frigate_event, ticket);
-        void writeSkip(detection.frigate_event).then((outcome) => {
+        void writeSkip(detection.frigate_event).then((answer) => {
+            // Refused because of a decision made here and undone since: the capture waits again, unsaved.
+            const outcome = answer === 'retired' && ticket <= (undoneSkips.get(detection.frigate_event) ?? 0) ? 'failed' : answer;
             skipRecords = skipSettled(skipRecords, ticket, outcome, queueReadCount);
-            if (outcome === 'failed') {
+            if (answer === 'failed') {
                 logger.warn('Skip not saved', { event_id: detection.frigate_event });
                 toastStore.show(
                     $_('dashboard.review_session.skip_not_saved', {

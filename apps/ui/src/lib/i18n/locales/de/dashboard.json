@@ -146,6 +146,7 @@
   "review_session": {
     "position": "{position} von {total}",
     "summary": "{resolved} entschieden, {skipped} übersprungen",
+    "summary_with_elsewhere": "{resolved} entschieden, {skipped} übersprungen, {elsewhere} warten nicht mehr",
     "done": "Warteschlange leer",
     "more_waiting": "{count, plural, one {# weiterer Eintrag wartet. Öffnen Sie die Warteschlange erneut, um fortzufahren.} other {# weitere Einträge warten. Öffnen Sie die Warteschlange erneut, um fortzufahren.}}",
     "done_with_skips": "Warteschlange durchgearbeitet",
@@ -154,6 +155,7 @@
     "skipped_saved": "{count, plural, one {Sie kommt beim nächsten Mal nach den anderen.} other {Sie kommen beim nächsten Mal nach den anderen.}}",
     "skipped_saving": "{count, plural, one {Das Überspringen wird gespeichert.} other {Das Überspringen wird gespeichert.}}",
     "skipped_not_saved": "{count, plural, one {# Überspringen wurde nicht gespeichert, daher kann diese Aufnahme beim nächsten Mal wieder zuerst kommen.} other {# Überspringen wurden nicht gespeichert, daher können diese Aufnahmen beim nächsten Mal wieder zuerst kommen.}}",
+    "left_elsewhere_note": "{count, plural, one {# Aufnahme erfordert Ihre Entscheidung nicht mehr. Sie wurde anderswo entschieden oder ausgeblendet oder liegt außerhalb des Dashboard-Zeitraums.} other {# Aufnahmen erfordern Ihre Entscheidung nicht mehr. Sie wurden anderswo entschieden oder ausgeblendet oder liegen außerhalb des Dashboard-Zeitraums.}}",
     "skip_not_saved": "Das Überspringen wurde nicht gespeichert. Diese Aufnahme kann beim nächsten Mal wieder zuerst kommen.",
     "back": "Zurück zum Dashboard",
     "threshold_note": "Das Modell lag unter der Benennungsschwelle.",

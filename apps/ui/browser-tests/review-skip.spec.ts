@@ -29,6 +29,8 @@ interface Server {
     answers?: Record<string, 'saved' | 'unavailable' | 'decided'>;
     /** Skip requests held open until the test lets them through. */
     holds?: Map<string, Promise<void>>;
+    /** A decision the server has saved but whose reply is held until the test lets it through. */
+    decisionHolds?: Map<string, Promise<void>>;
 }
 
 function gate(): { promise: Promise<void>; release: () => void } {
@@ -49,6 +51,8 @@ async function serve(page: Page, queue: Array<ReturnType<typeof capture>>, serve
             await server.holds?.get(id);
             const answer = server.answers?.[id] ?? server.deferAnswer;
             if (answer === 'unavailable') return route.fulfill({ status: 503, json: { detail: 'Service unavailable' } });
+            // A capture already decided, here or elsewhere, is left alone.
+            if (decided.has(id)) return route.fulfill({ json: { event_id: id, deferred: false } });
             if (answer === 'decided') {
                 // Decided in another tab while the skip was on its way: the server leaves it alone.
                 decided.add(id);
@@ -59,6 +63,7 @@ async function serve(page: Page, queue: Array<ReturnType<typeof capture>>, serve
         }
         if (request.method() === 'PATCH' && original) {
             decided.add(id);
+            await server.decisionHolds?.get(id);
             return route.fulfill({ json: {
                 status: 'updated', event_id: id, new_species: 'Eurasian Tree Sparrow', category_name: 'Passer montanus',
                 scientific_name: 'Passer montanus', common_name: 'Eurasian Tree Sparrow', manual_tagged: true, undo_token: `token-${id}`
@@ -294,7 +299,7 @@ test('a capture decided elsewhere leaves the walkthrough when its skip comes bac
     await expect(modal.locator('img[src*="cap-alpha"]')).toHaveCount(0);
     await skip(modal);
     await skip(modal);
-    await expect(position(modal)).toHaveText('0 decided, 2 skipped');
+    await expect(position(modal)).toHaveText('0 decided, 2 skipped, 1 no longer waiting');
 });
 
 test('a capture decided elsewhere leaves while it is on screen, taking its decision buttons with it', async ({ page }) => {
@@ -314,7 +319,7 @@ test('a capture decided elsewhere leaves while it is on screen, taking its decis
     await showing(modal, 'cap-bravo');
     await expect(modal.locator('img[src*="cap-alpha"]')).toHaveCount(0);
     await skip(modal);
-    await expect(position(modal)).toHaveText('0 decided, 1 skipped');
+    await expect(position(modal)).toHaveText('0 decided, 1 skipped, 1 no longer waiting');
 });
 
 test('a capture decided elsewhere also leaves a walkthrough opened again before its skip came back', async ({ page }) => {
@@ -338,4 +343,60 @@ test('a capture decided elsewhere also leaves a walkthrough opened again before 
 
     await showing(modal, 'cap-bravo');
     await expect(modal.locator('img[src*="cap-alpha"]')).toHaveCount(0);
+});
+
+for (const order of ['the skip', 'the decision'] as const) {
+    test(`Undo of a decision made while its earlier skip was still on its way works when ${order} answers first`, async ({ page }) => {
+        const alphaSkip = gate();
+        const alphaDecision = gate();
+        const server: Server = {
+            deferred: [], deferAnswer: 'saved', undoes: [], started: [],
+            holds: new Map([['cap-alpha', alphaSkip.promise]]), decisionHolds: new Map([['cap-alpha', alphaDecision.promise]])
+        };
+        await serve(page, [capture('cap-alpha', 30), capture('cap-bravo', 20)], server);
+        const modal = await openQueue(page);
+        await skip(modal);
+        await skip(modal);
+        await showing(modal, 'cap-alpha');
+        // The server saves the pick before it reaches Alpha's skip, so that skip is refused.
+        await pickSparrow(modal);
+
+        if (order === 'the skip') {
+            alphaSkip.release();
+            await expect.poll(() => server.started).toEqual(['cap-alpha', 'cap-bravo']);
+            alphaDecision.release();
+        } else {
+            alphaDecision.release();
+            await expect(modal.locator('[data-review-decision]')).toContainText('Saved as Eurasian Tree Sparrow.');
+            alphaSkip.release();
+            await expect.poll(() => server.started).toEqual(['cap-alpha', 'cap-bravo']);
+        }
+        await expect(modal.locator('[data-review-decision]')).toContainText('Saved as Eurasian Tree Sparrow.');
+        await showing(modal, 'cap-bravo');
+
+        await modal.locator('[data-review-decision]').getByRole('button', { name: 'Undo' }).click();
+
+        await expect.poll(() => server.undoes).toEqual(['cap-alpha']);
+        await expect(modal.locator('[data-review-decision]')).toContainText('Undone. This capture is back as it was.');
+        await showing(modal, 'cap-alpha');
+        await expect(modal.locator('img[src*="cap-bravo"]')).toHaveCount(0);
+        // Alpha waits again: skipping it now is saved, and both come round after the others next time.
+        await skip(modal);
+        await skip(modal);
+        await expect(position(modal)).toHaveText('0 decided, 2 skipped');
+        await expect.poll(() => server.deferred).toEqual(['cap-bravo', 'cap-alpha', 'cap-bravo']);
+        await expect(modal.locator('[data-review-skipped-note]')).toContainText('They come after the others next time.');
+    });
+}
+
+test('a walkthrough whose only capture was hidden elsewhere says so, and never that every visit has a species', async ({ page }) => {
+    const server: Server = { deferred: [], deferAnswer: 'saved', undoes: [], started: [], answers: { 'cap-alpha': 'decided' } };
+    await serve(page, [capture('cap-alpha', 30)], server);
+    const modal = await openQueue(page);
+
+    await skip(modal);
+
+    await expect(position(modal)).toHaveText('0 decided, 0 skipped, 1 no longer waiting');
+    await expect(modal).toContainText('1 capture no longer needs your call. It was decided or hidden elsewhere, or fell outside the Dashboard window.');
+    await expect(modal).not.toContainText('Every visit has a species');
 });

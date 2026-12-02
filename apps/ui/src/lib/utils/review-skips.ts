@@ -51,6 +51,18 @@ export function skipSettled(
     return records.map((record) => (record.ticket === ticket ? { ...record, status: outcome, settledAt: readingCount } : record));
 }
 
+/**
+ * After a decision is undone, a refusal of an earlier skip of that capture no longer stands: the
+ * decision that caused it is gone and the capture waits again. Its skip was not saved, so it is
+ * recorded as one that never arrived. Skips after `upToTicket` are left alone.
+ */
+export function skipsSuperseded(records: readonly SkipRecord[], eventId: string, upToTicket: number): readonly SkipRecord[] {
+    const superseded = (record: SkipRecord): boolean =>
+        record.eventId === eventId && record.ticket <= upToTicket && record.status === 'retired';
+    if (!records.some(superseded)) return records;
+    return records.map((record) => (superseded(record) ? { ...record, status: 'failed' } : record));
+}
+
 export function latestSkipStatuses(records: readonly SkipRecord[]): ReadonlyMap<string, SkipStatus> {
     return new Map(records.map((record) => [record.eventId, record.status]));
 }

@@ -7,6 +7,7 @@ import {
     serializeSkipWrites,
     skipSettled,
     skipStarted,
+    skipsSuperseded,
     withSkipsApplied,
     type SkipRecord
 } from './review-skips';
@@ -149,5 +150,24 @@ describe('retiredSince', () => {
         records = skipSettled(records, 2, 'retired', 5);
 
         expect([...retiredSince(records, 3)]).toEqual(['bravo']);
+    });
+});
+
+describe('skipsSuperseded', () => {
+    it('turns a refusal caused by a decision since undone into a skip that was not saved', () => {
+        let records = skipStarted(skipStarted([], 'alpha', 1), 'bravo', 2);
+        records = skipSettled(records, 1, 'retired', 3);
+        records = skipSettled(records, 2, 'retired', 3);
+
+        records = skipsSuperseded(records, 'alpha', 2);
+
+        expect([...latestSkipStatuses(records)]).toEqual([['alpha', 'failed'], ['bravo', 'retired']]);
+        expect([...retiredSince(records, 0)]).toEqual(['bravo']);
+    });
+
+    it('leaves a newer skip of the same capture alone', () => {
+        const records = skipSettled(skipStarted([], 'alpha', 5), 5, 'retired', 3);
+
+        expect(skipsSuperseded(records, 'alpha', 4)).toBe(records);
     });
 });
