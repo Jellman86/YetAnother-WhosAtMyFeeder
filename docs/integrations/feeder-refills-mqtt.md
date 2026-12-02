@@ -59,9 +59,11 @@ an `id`, so each delivery is the same refill, and an `at` time, so a late delive
 the time of the refill and not when it arrived. A retained message without either is ignored.
 An empty message, which is how a retained message is cleared, is always ignored.
 
-It is simplest not to retain these messages at all. If you do, and you delete a refill a retained
-message recorded, clear the retained message first (publish an empty retained message to the
-topic). Otherwise the next reconnect records that refill again.
+It is simplest not to retain these messages at all. If you do, deleting a refill in YA-WAMF keeps
+it deleted: YA-WAMF remembers the event IDs of the last 500 deleted refills and refuses a message
+that carries one, so a reconnect or restart does not record it again. The refusal is logged as
+`deleted_refill`. To stop that delivery altogether, clear the retained message (publish an empty
+retained message to the topic).
 
 ## Home Assistant
 
