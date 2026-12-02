@@ -282,8 +282,12 @@
       "next": "Verifique se há um modelo carregado em Definições → Modelos."
     },
     "save_and_notify_failed": {
-      "title": "Uma deteção foi identificada, mas não foi possível guardá-la.",
-      "next": "Verifique se a pasta de dados tem espaço livre e pode ser escrita."
+      "title": "Salvar uma captura parou com um erro.",
+      "next": "A captura pode estar faltando no seu histórico. Na maioria das vezes, a pasta de dados está cheia ou não permite escrita, então verifique isso primeiro."
+    },
+    "save_slow": {
+      "title": "Salvar uma captura demorou mais do que o normal.",
+      "next": "Um salvamento lento recebe mais tempo em vez de ser interrompido após 6 segundos. Isso costuma acontecer quando o disco ou o banco de dados está ocupado, por exemplo durante um backup ou uma limpeza grande. Se acontecer com frequência, verifique Notificações e BD acima."
     },
     "stale_job": {
       "title": "Uma tarefa em segundo plano deixou de avançar.",

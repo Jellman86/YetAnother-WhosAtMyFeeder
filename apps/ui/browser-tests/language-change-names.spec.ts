@@ -524,7 +524,10 @@ test('Audio history\'s calls change language in the same frame as their labels',
     await expect(log.getByText('Лесная завирушка', { exact: true }).first()).toBeVisible();
     await page.waitForTimeout(300);
 
-    expectOneLanguagePerFrame(await frames());
+    const painted = await frames();
+    expectOneLanguagePerFrame(painted);
+    // The same calls are read again in the new language, so the log keeps them on screen throughout.
+    expect(painted.filter((frame) => !frame.englishName && !frame.russianName)).toEqual([]);
 });
 
 test('the Leaderboard keeps its reference pictures through the change of language', async ({ page }) => {

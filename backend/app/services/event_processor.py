@@ -383,6 +383,19 @@ class EventProcessor:
             timeout_seconds=timeout_seconds,
         )
 
+    def _record_slow_save(self, event_id: str, threshold_seconds: float) -> None:
+        error_diagnostics_history.record(
+            source="event_pipeline",
+            component="event_processor",
+            stage="save_and_notify",
+            reason_code="save_slow",
+            message="The capture save exceeded its warning threshold.",
+            severity="warning",
+            event_id=event_id,
+            context={"stage": "save_and_notify", "threshold_seconds": threshold_seconds},
+        )
+        log.warning("Detection save is still running", event_id=event_id, threshold_seconds=threshold_seconds)
+
     def _record_stage_failure(self, stage: str, event_id: str, error: str, error_type: str | None = None) -> None:
         self._stage_failures[stage] += 1
         error_type = error_type or "UnknownError"
@@ -482,7 +495,15 @@ class EventProcessor:
         coro,
         fallback: Any = None,
     ) -> tuple[bool, Any]:
+        slow_save_warning: asyncio.TimerHandle | None = None
         try:
+            if stage == "save_and_notify":
+                # MQTT writes are durable under pool pressure. Cancelling the save can
+                # drop a capture or report a drop after its upsert already committed.
+                slow_save_warning = asyncio.get_running_loop().call_later(
+                    timeout_seconds, self._record_slow_save, event_id, timeout_seconds
+                )
+                return True, await coro
             return True, await asyncio.wait_for(coro, timeout=timeout_seconds)
         except asyncio.TimeoutError:
             self._record_stage_timeout(stage, event_id, timeout_seconds)
@@ -543,6 +564,9 @@ class EventProcessor:
                 exc_info=True,
             )
             return False, fallback
+        finally:
+            if slow_save_warning is not None:
+                slow_save_warning.cancel()
 
     async def _lookup_taxonomy_aliases(self, query: str, event_id: str | None = None) -> Dict[str, Any]:
         try:
@@ -903,7 +927,7 @@ class EventProcessor:
 
         if isinstance(save_result, tuple):
             changed, was_inserted = save_result
-            # Queue admission is outside the save deadline. Once the database
+            # Queue admission is separate from the save. Once the database
             # commit succeeds, an overloaded optional integration must not
             # cancel notification hand-off or classify the detection as lost.
             await self._enqueue_notification_flow(

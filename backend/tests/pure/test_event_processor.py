@@ -760,6 +760,67 @@ async def test_slow_post_commit_work_cannot_delay_notification_handoff():
 
 
 @pytest.mark.asyncio
+async def test_slow_durable_save_finishes_without_dropping_the_capture(monkeypatch):
+    processor = EventProcessor(MagicMock())
+    processor._classify_snapshot = AsyncMock(
+        return_value=([{"label": "Cardinal", "score": 0.95, "index": 1}], b"img", "frigate_snapshot_cropped")
+    )
+    processor._gather_context_data = AsyncMock(return_value={"audio_match": None, "weather_data": {}})
+    processor._correlate_audio = AsyncMock(
+        return_value={
+            "label": "Cardinal",
+            "score": 0.95,
+            "index": 1,
+            "audio_confirmed": False,
+            "audio_species": None,
+            "audio_score": None,
+        }
+    )
+    processor.detection_service.filter_and_label = MagicMock(
+        return_value=({"label": "Cardinal", "score": 0.95, "index": 1}, None)
+    )
+    processor._enqueue_notification_flow = AsyncMock()
+    processor._handle_detection_post_commit = AsyncMock()
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    slow_notice = asyncio.Event()
+
+    async def save(**_kwargs):
+        entered.set()
+        await release.wait()
+        return True, True
+
+    def record(**kwargs):
+        if kwargs["reason_code"] == "save_slow":
+            slow_notice.set()
+
+    processor.detection_service.save_detection = AsyncMock(side_effect=save)
+    monkeypatch.setattr("app.services.event_processor.EVENT_STAGE_TIMEOUT_SAVE_AND_NOTIFY_SECONDS", 0.01)
+    monkeypatch.setattr("app.services.event_processor.error_diagnostics_history.record", record)
+    payload = b'{"type":"new","after":{"id":"evt-slow-save","label":"bird","camera":"cam1","start_time":1700000000}}'
+    processing = asyncio.create_task(processor.process_mqtt_message(payload))
+    try:
+        await asyncio.wait_for(entered.wait(), 1)
+        notice = asyncio.create_task(slow_notice.wait())
+        try:
+            done, _ = await asyncio.wait({processing, notice}, timeout=1, return_when=asyncio.FIRST_COMPLETED)
+            assert done == {notice}, "the slow-save notice must arrive before the save ends"
+        finally:
+            notice.cancel()
+            await asyncio.gather(notice, return_exceptions=True)
+        assert processor.get_status()["fault_drop_reasons"] == {}
+        processor._enqueue_notification_flow.assert_not_awaited()
+    finally:
+        release.set()
+        await processing
+    assert processor.get_status()["completed_events"] == 1
+    assert processor.get_status()["fault_drop_reasons"] == {}
+    processor.detection_service.save_detection.assert_awaited_once()
+    processor._enqueue_notification_flow.assert_awaited_once()
+    processor._handle_detection_post_commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_post_commit_side_effect_failure_does_not_turn_saved_detection_into_pipeline_failure():
     processor = EventProcessor(MagicMock())
     event = SimpleNamespace(

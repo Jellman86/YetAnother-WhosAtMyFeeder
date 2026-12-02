@@ -45,6 +45,8 @@
     "cache_size_loading": "Wird gemessen…",
     "cache_size_unavailable": "Konnte nicht geladen werden",
     "cache_size_retry": "Erneut versuchen",
+    "cache_size_slow": "Die Messung läuft noch. Ein großer Medienordner auf einem ausgelasteten Datenträger kann einige Minuten brauchen.",
+    "cache_size_failed_reason": "Die Messung wurde abgebrochen oder hat zu lange gedauert. Versuchen Sie es erneut, um noch einmal zu messen. Ein großer Medienordner auf einem ausgelasteten Datenträger kann einige Minuten brauchen.",
     "cache_clear_button": "Zwischengespeicherte Dateien löschen",
     "cache_cleanup_confirm": "Zwischengespeicherte Fotos und Clips löschen, die älter als die Aufbewahrungsdauer sind, sowie zwischengespeicherte Dateien, die zu keiner Aufnahme mehr gehören? Favoriten und die neuesten behaltenen Aufnahmen jeder Art bleiben erhalten. Dies kann nicht rückgängig gemacht werden.",
     "config_backup_title": "Konfigurationssicherung",

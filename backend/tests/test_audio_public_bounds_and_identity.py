@@ -229,21 +229,26 @@ async def test_stable_source_ids_disambiguate_same_names_and_allow_renamed_alias
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("found", [True, False])
-async def test_owner_audio_hide_broadcasts_only_after_success(bounded_audio, monkeypatch, found):
+@pytest.mark.parametrize("hidden", [True, False])
+@pytest.mark.parametrize("bulk", [True, False])
+async def test_owner_audio_visibility_broadcasts_only_after_success(bounded_audio, monkeypatch, found, hidden, bulk):
     from app.services.broadcaster import broadcaster
 
     sender = AsyncMock()
-    monkeypatch.setattr(audio.audio_service, "set_hidden", AsyncMock(return_value=found))
+    if bulk:
+        monkeypatch.setattr(audio.audio_service, "set_hidden_bulk", AsyncMock(return_value=[101] if found else []))
+    else:
+        monkeypatch.setattr(audio.audio_service, "set_hidden", AsyncMock(return_value=found))
     monkeypatch.setattr(broadcaster, "broadcast", sender)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture") as client:
         response = await client.patch(
-            "/api/audio/history/101",
-            json={"hidden": True},
+            "/api/audio/history/visibility" if bulk else "/api/audio/history/101",
+            json={"ids": [101], "hidden": hidden} if bulk else {"hidden": hidden},
             headers={"Authorization": f"Bearer {create_access_token('owner')}"},
         )
-    assert response.status_code == (200 if found else 404), response.text
+    assert response.status_code == (200 if bulk or found else 404), response.text
     if found:
-        sender.assert_awaited_once_with({"type": "audio_history_changed"})
+        sender.assert_awaited_once_with({"type": "audio_history_changed", "data": {"is_hidden": hidden}})
     else:
         sender.assert_not_awaited()
 

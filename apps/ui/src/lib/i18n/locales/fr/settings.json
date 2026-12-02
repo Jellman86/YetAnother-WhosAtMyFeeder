@@ -45,6 +45,8 @@
     "cache_size_loading": "Mesure en cours…",
     "cache_size_unavailable": "Chargement impossible",
     "cache_size_retry": "Réessayer",
+    "cache_size_slow": "Mesure toujours en cours. Un grand dossier de médias sur un disque occupé peut prendre quelques minutes.",
+    "cache_size_failed_reason": "La mesure s’est arrêtée ou a manqué de temps. Réessayez pour mesurer à nouveau. Un grand dossier de médias sur un disque occupé peut prendre quelques minutes.",
     "cache_clear_button": "Effacer les fichiers en cache",
     "cache_cleanup_confirm": "Supprimer les photos et clips en cache plus anciens que la durée de conservation, ainsi que les fichiers en cache qui n'appartiennent plus à aucune détection ? Les favoris et les captures récentes conservées de chaque espèce restent. Cette action est irréversible.",
     "config_backup_title": "Sauvegarde de la configuration",

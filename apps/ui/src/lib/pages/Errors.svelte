@@ -1091,7 +1091,7 @@
                                 <p class="text-sm text-ink">{overallSummary()}</p>
                             {/if}
                             {#if notices.length > 0}
-                                <!-- Recorded but rare: listed with its count, camera and time, never counted as open. -->
+                                <!-- Notices keep their count, camera and time without adding an open issue. -->
                                 <div class="mt-3 border-t border-line-soft pt-3" data-health-notices>
                                     <h4 class="eyebrow">{$_('jobs.errors_notices_title', { default: 'Noted, not an open issue' })}</h4>
                                     <ul class="mt-1 divide-y divide-line-soft">

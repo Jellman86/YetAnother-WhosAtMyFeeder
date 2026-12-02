@@ -104,7 +104,7 @@ async def set_audio_visibility_bulk(
     """Hide or restore multiple BirdNET-Go audio detections in one call (owner only)."""
     updated_ids = await audio_service.set_hidden_bulk(body.ids, body.hidden)
     if updated_ids:
-        await broadcaster.broadcast({"type": "audio_history_changed"})
+        await broadcaster.broadcast({"type": "audio_history_changed", "data": {"is_hidden": body.hidden}})
     return AudioBulkVisibilityResponse(updated_count=len(updated_ids), ids=updated_ids, hidden=body.hidden)
 
 
@@ -116,7 +116,7 @@ async def set_audio_visibility(
 ) -> AudioVisibilityResponse:
     if not await audio_service.set_hidden(detection_id, body.hidden):
         raise HTTPException(status_code=404, detail="Audio detection not found")
-    await broadcaster.broadcast({"type": "audio_history_changed"})
+    await broadcaster.broadcast({"type": "audio_history_changed", "data": {"is_hidden": body.hidden}})
     return AudioVisibilityResponse(id=detection_id, hidden=body.hidden)
 
 

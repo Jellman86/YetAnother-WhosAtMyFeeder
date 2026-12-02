@@ -321,6 +321,8 @@ async def test_guest_sse_tells_a_narrowing_apart_from_a_change_without_any_field
             "public_history_changed",
         ),
         ({"type": "detection_updated", "data": "malformed"}, "public_history_changed"),
+        ({"type": "audio_history_changed", "data": {"is_hidden": True, "secret": "x"}}, "public_history_narrowed"),
+        ({"type": "audio_history_changed", "data": {"is_hidden": False, "secret": "x"}}, "public_history_changed"),
     ]
     try:
         await response.body_iterator.__anext__()
