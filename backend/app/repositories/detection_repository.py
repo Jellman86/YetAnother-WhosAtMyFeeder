@@ -3979,9 +3979,11 @@ class DetectionRepository:
             """SELECT scientific_name, COALESCE(manual_common_name, common_name), taxa_id,
                       manual_common_name
                FROM taxonomy_cache
-               WHERE LOWER(scientific_name) = LOWER(?)
-                  OR LOWER(common_name) = LOWER(?)
-                  OR LOWER(manual_common_name) = LOWER(?)""",
+               WHERE (LOWER(scientific_name) = LOWER(?)
+                      OR LOWER(common_name) = LOWER(?)
+                      OR LOWER(manual_common_name) = LOWER(?))
+                 -- A cached miss keeps the searched text where a scientific name goes; it names nothing.
+                 AND COALESCE(is_not_found, 0) = 0""",
             (name, name, name),
         ) as cursor:
             row = await cursor.fetchone()
@@ -4065,7 +4067,8 @@ class DetectionRepository:
         if result["taxa_id"] is None and normalized_lookup:
             async with self.db.execute(
                 """SELECT scientific_name, COALESCE(manual_common_name, common_name),
-                          taxa_id, manual_common_name FROM taxonomy_cache"""
+                          taxa_id, manual_common_name FROM taxonomy_cache
+                   WHERE COALESCE(is_not_found, 0) = 0"""
             ) as cursor:
                 rows = await cursor.fetchall()
             for row in rows:

@@ -753,3 +753,12 @@ async def test_an_unchanged_redelivery_after_the_upgrade_finds_the_call_and_keep
         ) as cursor:
             assert await cursor.fetchone() == (1, 1)
     assert len(audio_service._buffer) == 0
+
+
+@pytest.mark.asyncio
+async def test_a_call_named_with_text_nothing_resolves_keeps_no_scientific_name(audio_service):
+    miss = {"scientific_name": "Garden mystery bird", "common_name": None, "taxa_id": None, "is_not_found": True}
+    with patch("app.services.taxonomy.taxonomy_service.taxonomy_service.get_names", new=AsyncMock(return_value=miss)):
+        await audio_service.add_detection({"species": "Garden mystery bird", "confidence": 0.85, "sensor_id": "mic1"})
+
+    assert audio_service._buffer[-1].scientific_name is None

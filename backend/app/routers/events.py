@@ -1795,7 +1795,8 @@ async def _prefetch_manual_tag_taxonomy(
 
     try:
         result = await taxonomy_service.get_names(taxonomy_lookup_name, force_refresh=True)
-        taxonomy = result if isinstance(result, dict) else {}
+        # A miss hands back the searched text as its scientific name; it names nothing (#1166).
+        taxonomy = result if isinstance(result, dict) and not result.get("is_not_found") else {}
     except Exception as exc:
         log.warning(
             "Manual tag taxonomy lookup failed; using local alias resolution fallback",
@@ -2021,12 +2022,13 @@ async def _apply_manual_tag_update(
 
     taxonomy = prefetched_taxonomy if normalized_label != "Unknown Bird" else {}
 
-    sci_name = taxonomy.get("scientific_name") or resolved_aliases.get("scientific_name") or normalized_label
+    # A name nothing resolves stays the capture's label, without a scientific name (#1166).
+    sci_name = taxonomy.get("scientific_name") or resolved_aliases.get("scientific_name")
     com_name = taxonomy.get("common_name") or resolved_aliases.get("common_name")
     t_id = taxonomy.get("taxa_id") if taxonomy.get("taxa_id") is not None else resolved_aliases.get("taxa_id")
 
-    if sci_name and (not com_name or t_id is None):
-        canonical_cache_names = await repo.get_taxonomy_names(sci_name)
+    if not sci_name or not com_name or t_id is None:
+        canonical_cache_names = await repo.get_taxonomy_names(sci_name or normalized_label)
         if canonical_cache_names.get("scientific_name"):
             sci_name = canonical_cache_names["scientific_name"]
         if not com_name and canonical_cache_names.get("common_name"):
@@ -2057,7 +2059,7 @@ async def _apply_manual_tag_update(
     try:
         audio_confirmed, audio_species, audio_score = await audio_service.correlate_species(
             target_time=detection.detection_time,
-            species_name=sci_name,
+            species_name=sci_name or normalized_label,
             camera_name=detection.camera_name,
             taxonomy={"scientific_name": sci_name, "common_name": com_name},
         )
