@@ -702,7 +702,8 @@ clip exists, then two actions: **Open the record** and **Open {species}**. Once 
 next visit's pop-out is immediate and the pop-out glides to it. It sits against the viewport on the
 side that points into the wall, follows its tile while the page scrolls, can be reached with the
 pointer so its text can be read and its actions used, and closes on Escape, on leaving, or when its
-tile leaves the screen. Because it holds actions it is a `group` named for the visit, not a tooltip.
+tile leaves the screen. While focus is on a pop-out action, moving the pointer keeps that preview
+open on the same visit. Because it holds actions it is a `group` named for the visit, not a tooltip.
 
 Every photograph is a link to the record of the capture it shows (`/events?event=…`, the destination
 the species dialog's own captures use), so a click, Enter or a tap opens that capture however old the

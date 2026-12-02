@@ -377,6 +377,35 @@ test('the pop-out offers the record and the species, and the keyboard reaches bo
     await expect(popout).toHaveCount(0);
 });
 
+for (const pointerMove of ['onto another tile', 'out of the preview'] as const) {
+    test(`keyboard focus stays in the preview when the pointer moves ${pointerMove}`, async ({ page }) => {
+        wallCaptures = captures(30);
+        await page.reload();
+        const tiles = page.locator('[data-capture-wall-tile]');
+        const first = tiles.first();
+        await first.focus();
+        await page.keyboard.press('ArrowRight');
+        await page.keyboard.press('ArrowLeft');
+        const preview = page.locator('[data-capture-wall-popout]');
+        const record = preview.locator('[data-capture-wall-popout-record]');
+        await page.keyboard.press('Tab');
+        await expect(record).toBeFocused();
+        const recordHref = await first.getAttribute('href');
+
+        await page.clock.install();
+        await record.hover();
+        if (pointerMove === 'onto another tile') await tiles.nth(3).hover();
+        else await page.mouse.move(0, 0);
+        await page.clock.runFor(250);
+
+        await expect(record).toHaveAttribute('href', recordHref ?? '');
+        await expect(record).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(preview).toHaveCount(0);
+        await expect(first).toBeFocused();
+    });
+}
+
 test.describe('on touch', () => {
     test.use({ hasTouch: true });
 

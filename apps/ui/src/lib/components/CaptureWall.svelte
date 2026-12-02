@@ -220,10 +220,15 @@
         anchor = anchorOf(trigger);
         activeTile = tile.key;
     }
+    function hasPopoutFocus(): boolean {
+        return popoutElement?.contains(document.activeElement) === true;
+    }
     function scheduleClose(): void {
         clearTimeout(intentTimer);
         clearTimeout(closeTimer);
-        closeTimer = setTimeout(closeAll, GRACE_MS);
+        closeTimer = setTimeout(() => {
+            if (!hasPopoutFocus()) closeAll();
+        }, GRACE_MS);
     }
     function holdOpen(): void {
         clearTimeout(closeTimer);
@@ -232,7 +237,7 @@
         // Focus inside the pop-out goes back to its visit before the pop-out goes, so it is never
         // dropped on the page. Focusing the visit that is already open changes nothing, and the
         // state below is cleared after it.
-        if (popoutElement?.contains(document.activeElement)) activeElement?.focus({ preventScroll: true });
+        if (hasPopoutFocus()) activeElement?.focus({ preventScroll: true });
         clearTimeout(intentTimer);
         clearTimeout(closeTimer);
         activeTile = null;
@@ -246,7 +251,7 @@
 
     // A mouse or pen hovers; touch has no hover, so it falls through to the tap that opens the record.
     function hoverTile(event: PointerEvent, tile: WallTile): void {
-        if (event.pointerType === 'touch') return;
+        if (event.pointerType === 'touch' || hasPopoutFocus()) return;
         const trigger = event.currentTarget as HTMLElement;
         clearTimeout(closeTimer);
         if (activeTile !== null) {
