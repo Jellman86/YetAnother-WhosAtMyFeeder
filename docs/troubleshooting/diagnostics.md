@@ -74,6 +74,25 @@ event** with a link to what to change. The backend decides this once and reports
 `event_pipeline.snapshot_misses_common` in `/health`. A snapshot that timed out, or a visit that
 could not be saved, is a fault from the first time.
 
+## A slow save
+
+Saving a capture normally takes a fraction of a second. When it takes longer than 6 seconds,
+the save continues and Health records **Saving a capture took longer than usual.** under
+**Noted, not an open issue**. Each Frigate message still has a 90-second deadline. If a save
+runs past that, YA-WAMF stops the message's work and records the timeout in the log. A busy
+disk or database can slow a save down during a backup or a large clean-up. If it happens often, check
+**Notifications and database** on Health, which shows how long the database has made work wait.
+
+**Saving a capture stopped with an error.** is a different entry: a step of the save raised an
+error. Most often the data folder is full or cannot be written to, but the error can also come
+after the capture was written to the database, so the capture may or may not be in your history.
+For the exception, expand **Technical details** on the separate **A Frigate event could not be
+processed because one of its steps failed** entry for the same event.
+
+Earlier versions stopped every save at 6 seconds and reported **A visit was named but could not be
+saved** with advice about free space, although the database could already have kept the capture
+([#1191](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1191)).
+
 ## Dismissing a warning
 
 Each entry in **Backend warnings and errors**, each earlier incident and each open incident that

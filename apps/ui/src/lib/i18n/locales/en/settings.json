@@ -52,6 +52,8 @@
     "cache_size_loading": "Measuring…",
     "cache_size_unavailable": "Couldn't load",
     "cache_size_retry": "Retry",
+    "cache_size_slow": "Still measuring. A large media folder on a busy disk can take a few minutes.",
+    "cache_size_failed_reason": "The measurement stopped or ran out of time. Retry to measure again. A large media folder on a busy disk can take a few minutes.",
     "cache_clear_button": "Clear cached files",
     "cache_cleanup_confirm": "Delete cached photos and clips older than the retention period, and cached files that no longer belong to a capture? Favourites and each species' newest kept captures stay. This cannot be undone.",
     "config_backup_title": "Configuration backup",

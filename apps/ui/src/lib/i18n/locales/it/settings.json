@@ -45,6 +45,8 @@
     "cache_size_loading": "Misurazione…",
     "cache_size_unavailable": "Impossibile caricare",
     "cache_size_retry": "Riprova",
+    "cache_size_slow": "Misurazione ancora in corso. Una cartella dei media grande su un disco occupato può richiedere alcuni minuti.",
+    "cache_size_failed_reason": "La misurazione si è interrotta o è andata oltre il tempo disponibile. Riprova per misurare di nuovo. Una cartella dei media grande su un disco occupato può richiedere alcuni minuti.",
     "cache_clear_button": "Cancella file in cache",
     "cache_cleanup_confirm": "Eliminare foto e clip in cache più vecchi del periodo di conservazione e i file in cache che non appartengono più a nessun rilevamento? I preferiti e le catture più recenti conservate di ogni specie restano. L'operazione non può essere annullata.",
     "config_backup_title": "Backup della configurazione",

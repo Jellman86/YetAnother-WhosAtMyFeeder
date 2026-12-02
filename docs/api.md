@@ -1857,9 +1857,18 @@ return 422. It does not reclassify saved detections or wait indefinitely for an 
   `completed_at`, `stats` (the cache-stats shape only on success), and `error`.
   Poll with the returned `measurement_id`; polling never starts a new scan.
   Up to 16 process-local results are retained. A missing/expired id or restart
-  returns `404`; start a new measurement to recover. The UI bounds each request
-  to ten seconds and the polling session to ten minutes, retaining the pending
-  id for Retry. Slow filesystem I/O continues independently of the request.
+  returns `404`; start a new measurement to recover. Each id has a 120-second
+  deadline on the server. An id whose measurement finished before its deadline
+  stays `completed`; one whose measurement had not finished by then reports
+  `failed` from then on, even if that measurement finishes later, so no poll
+  waits forever on a walk that never returns. A request without
+  `measurement_id` then gets a new id with its own deadline: while the earlier
+  measurement is still running the new id waits on it rather than starting a
+  second one, and once it has ended a new measurement starts. The UI bounds each request to ten seconds and the polling session
+  to ten minutes, retaining the pending id for Retry; after ten seconds of
+  measuring it says a large media folder can take a few minutes, and a `failed`
+  id shows **Couldn't load** with **Retry**. Slow filesystem I/O continues
+  independently of the request.
 - `GET /api/cache/stats` (owner). Includes `storage_available` (false when the media folder cannot
   be written, so nothing is being kept), `archive_count`, `archive_size_bytes` and the favourite
   counts by archive state. `garden_count`, `garden_size_bytes` and `garden_size_mb` describe the kept

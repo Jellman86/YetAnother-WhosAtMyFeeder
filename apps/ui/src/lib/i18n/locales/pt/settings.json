@@ -45,6 +45,8 @@
     "cache_size_loading": "A medir…",
     "cache_size_unavailable": "Não foi possível carregar",
     "cache_size_retry": "Tentar novamente",
+    "cache_size_slow": "Ainda medindo. Uma pasta de mídia grande em um disco ocupado pode levar alguns minutos.",
+    "cache_size_failed_reason": "A medição parou ou excedeu o tempo. Tente novamente para medir outra vez. Uma pasta de mídia grande em um disco ocupado pode levar alguns minutos.",
     "cache_clear_button": "Limpar arquivos em cache",
     "cache_cleanup_confirm": "Excluir as fotos e clipes em cache mais antigos que o período de retenção e os arquivos em cache que não pertencem mais a nenhuma detecção? Os favoritos e as capturas mais recentes mantidas de cada espécie permanecem. Esta ação não pode ser desfeita.",
     "config_backup_title": "Cópia de segurança da configuração",

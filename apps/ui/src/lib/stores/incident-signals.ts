@@ -105,9 +105,8 @@ interface NoticeIncident {
 }
 
 /**
- * Recorded faults that are only a notice while they are rare. Frigate keeps no snapshot for a bird
- * that only flies past, so one miss is listed without opening an issue; the backend says when
- * misses are common, and a reading that does not say keeps the issue open.
+ * Recorded events Health can list without opening an issue. For Frigate snapshot misses,
+ * the backend decides whether they are common enough to open an issue.
  */
 export const NOTICE_INCIDENTS: readonly NoticeIncident[] = [
     {
@@ -117,5 +116,11 @@ export const NOTICE_INCIDENTS: readonly NoticeIncident[] = [
             const common = read('event_pipeline.snapshot_misses_common');
             return typeof common === 'boolean' ? common : null;
         }
+    },
+    {
+        // This records elapsed time alone. An actual save failure has its own diagnostic.
+        component: 'event_processor',
+        reasons: ['save_slow'],
+        isCommon: () => false
     }
 ];

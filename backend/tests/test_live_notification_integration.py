@@ -159,6 +159,38 @@ async def test_notification_modes_persist_once_across_duplicate_updates_and_ends
 
 
 @pytest.mark.asyncio
+async def test_busy_database_defers_the_save_without_losing_the_capture(pipeline, monkeypatch):
+    monkeypatch.setattr(settings.notifications, "mode", "standard")
+    monkeypatch.setattr(event_module, "EVENT_STAGE_TIMEOUT_SAVE_AND_NOTIFY_SECONDS", 0.01)
+    slow_notice = asyncio.Event()
+    record = event_module.error_diagnostics_history.record
+
+    def report(**kwargs):
+        record(**kwargs)
+        if kwargs["reason_code"] == "save_slow":
+            slow_notice.set()
+
+    monkeypatch.setattr(event_module.error_diagnostics_history, "record", report)
+    async with pipeline.database() as writer:
+        await writer.execute("BEGIN IMMEDIATE")
+        delivery = asyncio.create_task(pipeline.deliver("new"))
+        try:
+            await asyncio.wait_for(slow_notice.wait(), 3)
+            assert await pipeline.stored() is None
+            pipeline.send.assert_not_awaited()
+        finally:
+            await writer.rollback()
+            await asyncio.wait_for(delivery, 3)
+
+    assert await pipeline.stored() is not None
+    await pipeline.deliver("update")
+    await pipeline.deliver("end")
+    pipeline.send.assert_awaited_once()
+    async with pipeline.database() as db, db.execute("SELECT COUNT(*) FROM detections") as cursor:
+        assert await cursor.fetchone() == (1,)
+
+
+@pytest.mark.asyncio
 async def test_failed_delivery_is_not_marked_sent_and_can_retry_on_end(pipeline):
     pipeline.send.side_effect = [False, True]
     await pipeline.deliver("new")

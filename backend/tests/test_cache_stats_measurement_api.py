@@ -1,14 +1,17 @@
 """Each storage poll is short even when the shared filesystem walk has not returned."""
 
 import asyncio
+from threading import Event
 
 import httpx
 import pytest
 import pytest_asyncio
 
 from app.auth import AuthContext, AuthLevel, require_owner
+from app import database
 from app.main import app
 from app.routers import settings as settings_router
+from app.services import cache_stats_measurements
 from app.services.cache_stats_measurements import CacheStatsMeasurements
 
 
@@ -72,6 +75,59 @@ async def test_owner_can_poll_one_walk_through_short_requests(owner_client, monk
     finally:
         release.set()
         await asyncio.sleep(0)
+
+
+@pytest.mark.asyncio
+async def test_measurement_deadline_leaves_the_running_database_query_and_pool_intact(
+    owner_client, monkeypatch, tmp_path
+):
+    pool = database.DatabasePool(str(tmp_path / "measurements.sqlite"), pool_size=1)
+    await pool.initialize()
+    monkeypatch.setattr(database, "_db_pool", pool)
+    now = 0.0
+    monkeypatch.setattr(cache_stats_measurements, "monotonic", lambda: now)
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    finished = asyncio.Event()
+    release = Event()
+    calls = 0
+
+    def hold_sqlite_worker() -> int:
+        loop.call_soon_threadsafe(started.set)
+        return int(release.wait(5))
+
+    async def collect():
+        nonlocal calls
+        calls += 1
+        async with database.get_db() as conn:
+            await conn.create_function("blocked_archive_read", 0, hold_sqlite_worker)
+            async with conn.execute("SELECT blocked_archive_read()") as cursor:
+                assert await cursor.fetchone() == (1,)
+        finished.set()
+        return stats()
+
+    monkeypatch.setattr(settings_router, "cache_stats_measurements", CacheStatsMeasurements(collect))
+    try:
+        first = (await owner_client.get("/api/cache/measurement")).json()
+        await asyncio.wait_for(started.wait(), 2)
+        now += cache_stats_measurements.CACHE_STATS_MEASUREMENT_TIMEOUT_SECONDS
+        failed = (await owner_client.get("/api/cache/measurement", params={"measurement_id": first["id"]})).json()
+        assert failed["status"] == "failed"
+        assert failed["stats"] is None
+        retry = (await owner_client.get("/api/cache/measurement")).json()
+        assert retry["id"] != first["id"] and retry["status"] == "running"
+        assert pool.get_status()["checked_out"] == 1
+
+        release.set()
+        await asyncio.wait_for(finished.wait(), 2)
+        completed = (await owner_client.get("/api/cache/measurement", params={"measurement_id": retry["id"]})).json()
+        assert completed["status"] == "completed"
+        assert completed["stats"]["total_size_bytes"] == 1024
+        assert calls == 1
+        assert pool.get_status()["available_connections"] == 1
+    finally:
+        release.set()
+        await pool.close_all()
 
 
 @pytest.mark.asyncio
