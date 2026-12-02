@@ -282,8 +282,12 @@
       "next": "Verifica che un modello sia caricato in Impostazioni → Identificare gli uccelli."
     },
     "save_and_notify_failed": {
-      "title": "Un rilevamento è stato identificato ma non è stato possibile salvarlo.",
-      "next": "Verifica che la cartella dati abbia spazio libero e sia scrivibile."
+      "title": "Il salvataggio di una cattura si è interrotto con un errore.",
+      "next": "La cattura potrebbe mancare dalla tua cronologia. Il caso più comune è una cartella dati piena o non scrivibile, quindi controlla prima questo."
+    },
+    "save_slow": {
+      "title": "Il salvataggio di una cattura ha richiesto più tempo del solito.",
+      "next": "Un salvataggio lento riceve più tempo invece di essere interrotto dopo 6 secondi. Di solito la causa è un disco o un database occupato, per esempio durante un backup o una pulizia ampia. Se succede spesso, controlla Notifiche e DB sopra."
     },
     "stale_job": {
       "title": "Un’attività in background ha smesso di avanzare.",

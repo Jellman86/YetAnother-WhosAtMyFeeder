@@ -86,6 +86,19 @@
 
     let configImportInput = $state<HTMLInputElement | null>(null);
 
+    // A large media folder on a busy disk can take minutes to measure. After a short wait the
+    // row says why it is still measuring, rather than showing "Measuring…" with no reason.
+    const SLOW_MEASUREMENT_HINT_MS = 10_000;
+    let measurementSlow = $state(false);
+    $effect(() => {
+        if (!cacheStatsLoading) {
+            measurementSlow = false;
+            return;
+        }
+        const timer = setTimeout(() => { measurementSlow = true; }, SLOW_MEASUREMENT_HINT_MS);
+        return () => clearTimeout(timer);
+    });
+
     const safeCount = (value: unknown): number => {
         const parsed = Number(value ?? 0);
         return Number.isFinite(parsed) ? Math.max(0, Math.floor(parsed)) : 0;
@@ -359,29 +372,40 @@
             />
         </SettingsRow>
 
-        <div class="border-t border-line-soft pt-4 flex items-center justify-between gap-3">
-            <span class="text-base font-semibold text-strong">{$_('settings.data.cache_size')}</span>
-            <span class="flex flex-wrap items-center justify-end gap-2">
-                {#if cacheStats}
-                    <span class="text-sm tabular-nums text-ink" data-cache-size>{cacheStats.total_size_mb} MB</span>
-                {/if}
-                {#if cacheStatsLoading}
-                    <span class="text-sm text-slate-600 dark:text-slate-300" role="status" data-cache-size-loading>
-                        {$_('settings.data.cache_size_loading', { default: 'Measuring…' })}
-                    </span>
-                {:else if cacheStatsError}
-                    <span class="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300" data-cache-size-unavailable>
-                        {$_('settings.data.cache_size_unavailable', { default: "Couldn't load" })}
-                        {#if onRetryCacheStats}
-                            <button type="button" class="btn btn-ghost min-h-11 px-2 text-sm" onclick={onRetryCacheStats} data-cache-size-retry>
-                                {$_('settings.data.cache_size_retry', { default: 'Retry' })}
-                            </button>
-                        {/if}
-                    </span>
-                {:else if !cacheStats}
-                    <span class="text-sm tabular-nums text-ink" data-cache-size>…</span>
-                {/if}
-            </span>
+        <div class="border-t border-line-soft pt-4 flex flex-col gap-1" data-cache-usage>
+            <div class="flex items-center justify-between gap-3">
+                <span class="text-base font-semibold text-strong">{$_('settings.data.cache_size')}</span>
+                <span class="flex flex-wrap items-center justify-end gap-2">
+                    {#if cacheStats}
+                        <span class="text-sm tabular-nums text-ink" data-cache-size>{cacheStats.total_size_mb} MB</span>
+                    {/if}
+                    {#if cacheStatsLoading}
+                        <span class="text-sm text-slate-600 dark:text-slate-300" role="status" data-cache-size-loading>
+                            {$_('settings.data.cache_size_loading', { default: 'Measuring…' })}
+                        </span>
+                    {:else if cacheStatsError}
+                        <span class="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300" data-cache-size-unavailable>
+                            {$_('settings.data.cache_size_unavailable', { default: "Couldn't load" })}
+                            {#if onRetryCacheStats}
+                                <button type="button" class="btn btn-ghost min-h-11 px-2 text-sm" onclick={onRetryCacheStats} data-cache-size-retry>
+                                    {$_('settings.data.cache_size_retry', { default: 'Retry' })}
+                                </button>
+                            {/if}
+                        </span>
+                    {:else if !cacheStats}
+                        <span class="text-sm tabular-nums text-ink" data-cache-size>…</span>
+                    {/if}
+                </span>
+            </div>
+            {#if cacheStatsLoading && measurementSlow}
+                <p class="text-xs text-muted" data-cache-size-slow>
+                    {$_('settings.data.cache_size_slow', { default: 'Still measuring. A large media folder on a busy disk can take a few minutes.' })}
+                </p>
+            {:else if !cacheStatsLoading && cacheStatsError}
+                <p class="text-xs text-muted" data-cache-size-failed-reason>
+                    {$_('settings.data.cache_size_failed_reason', { default: 'The measurement stopped or ran out of time. Retry to measure again. A large media folder on a busy disk can take a few minutes.' })}
+                </p>
+            {/if}
         </div>
         {#if cacheStats && (cacheStats.garden_count ?? 0) > 0}
             <p class="px-4 text-xs text-slate-600 dark:text-slate-300" data-cache-garden-share>

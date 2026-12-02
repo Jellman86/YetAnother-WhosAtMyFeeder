@@ -45,6 +45,8 @@
     "cache_size_loading": "正在测量…",
     "cache_size_unavailable": "无法加载",
     "cache_size_retry": "重试",
+    "cache_size_slow": "仍在测量。繁忙磁盘上的大型媒体文件夹可能需要几分钟。",
+    "cache_size_failed_reason": "测量已停止或超时。请重试以重新测量。繁忙磁盘上的大型媒体文件夹可能需要几分钟。",
     "cache_clear_button": "清除缓存文件",
     "cache_cleanup_confirm": "删除超过保留期限的缓存照片和片段，以及不再属于任何检测记录的缓存文件？收藏和每个物种保留的最新拍摄记录不受影响。此操作无法撤销。",
     "config_backup_title": "配置备份",

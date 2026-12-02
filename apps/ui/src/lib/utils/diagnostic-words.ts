@@ -13,6 +13,7 @@ const WORDED = new Set([
     'classify_snapshot_lease_expired',
     'classifier_empty_results',
     'save_and_notify_failed',
+    'save_slow',
     'stage_failure',
     'stage_timeout',
     'live_event_stale',
