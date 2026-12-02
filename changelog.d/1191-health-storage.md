@@ -3,7 +3,7 @@
   but could not be saved**, with advice to check free space, even when the disk had room and the
   database had already kept the capture. Now a save past 6 seconds is not stopped there; it keeps
   the 90 seconds every Frigate message already has, and Health records **Saving a capture took
-  longer than usual.** with the usual cause, a busy disk or database. A save that stops with an
+  longer than usual.** as a notice without changing the Health verdict. A save that stops with an
   error now says **Saving a capture stopped with an error.**, that the capture may be missing,
   and to check first that the data folder is not full or read-only. Thanks to @byrnes-patrick for
   the report and the diagnostics file. (#1191)

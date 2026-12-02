@@ -283,7 +283,7 @@
     },
     "save_and_notify_failed": {
       "title": "Saving a capture stopped with an error.",
-      "next": "The capture may be missing from your history. Most often the data folder is full or cannot be written to, so check that first. The exact error is under Technical details."
+      "next": "The capture may be missing from your history. Most often the data folder is full or cannot be written to, so check that first."
     },
     "save_slow": {
       "title": "Saving a capture took longer than usual.",

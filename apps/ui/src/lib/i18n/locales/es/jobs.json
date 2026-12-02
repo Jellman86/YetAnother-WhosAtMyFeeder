@@ -283,7 +283,7 @@
     },
     "save_and_notify_failed": {
       "title": "Guardar una captura se detuvo con un error.",
-      "next": "Puede que la captura no esté en tu historial. Lo más habitual es que la carpeta de datos esté llena o no se pueda escribir en ella, así que comprueba eso primero. El error exacto está en los detalles técnicos."
+      "next": "Puede que la captura no esté en tu historial. Lo más habitual es que la carpeta de datos esté llena o no se pueda escribir en ella, así que comprueba eso primero."
     },
     "save_slow": {
       "title": "Guardar una captura tardó más de lo habitual.",

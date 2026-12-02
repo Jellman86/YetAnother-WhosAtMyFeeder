@@ -87,6 +87,7 @@ describe('diagnosticWordsKey', () => {
         // A failed save may have come after the database write, so it never claims the capture is gone.
         expect(words.save_and_notify_failed.next).toMatch(/may be missing/);
         expect(words.save_and_notify_failed.next).toMatch(/full or cannot be written to/);
+        expect(words.save_and_notify_failed.next).not.toMatch(/technical details/i);
     });
 
     it('gives any other code a generic cause, never the raw message as its title', () => {

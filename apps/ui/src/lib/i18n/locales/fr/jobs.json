@@ -283,7 +283,7 @@
     },
     "save_and_notify_failed": {
       "title": "L’enregistrement d’une capture s’est arrêté sur une erreur.",
-      "next": "La capture peut manquer dans votre historique. Le plus souvent, le dossier de données est plein ou on ne peut pas y écrire ; vérifiez cela d’abord. L’erreur exacte figure dans les détails techniques."
+      "next": "La capture peut manquer dans votre historique. Le plus souvent, le dossier de données est plein ou on ne peut pas y écrire ; vérifiez cela d’abord."
     },
     "save_slow": {
       "title": "L’enregistrement d’une capture a pris plus de temps que d’habitude.",

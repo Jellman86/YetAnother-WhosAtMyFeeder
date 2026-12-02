@@ -11,6 +11,7 @@ interface FixtureEntry {
     reason_code: string;
     message: string;
     last_seen: string;
+    severity?: 'error' | 'warning';
     count?: number;
     /** How many occurrences the fixture server's dismissal covers, as the real one keeps it. */
     dismissedCount?: number;
@@ -31,14 +32,17 @@ function fixtureWorkspace(entries: FixtureEntry[], connections: unknown) {
             total_events: entries.length,
             filtered_events: entries.length,
             returned_events: entries.length,
-            severity_counts: { error: entries.length },
+            severity_counts: {
+                error: entries.filter((entry) => entry.severity !== 'warning').length,
+                warning: entries.filter((entry) => entry.severity === 'warning').length
+            },
             component_counts: {},
             // The server's answer is rebuilt on every read, so a dismissal shows on the next one.
             get events() {
-                return entries.map(({ dismissedCount, ...entry }) => ({
+                return entries.map(({ dismissedCount, severity = 'error', ...entry }) => ({
                     ...entry,
                     source: 'event_pipeline',
-                    severity: 'error',
+                    severity,
                     timestamp: entry.last_seen,
                     first_seen: entry.last_seen,
                     count: entry.count ?? 1,
@@ -255,9 +259,25 @@ test('with every live check passing, dismissing the recorded incidents leaves th
     await expect(status.locator('[data-health-status-pill]')).toHaveText('Healthy');
 });
 
+const slowSave: FixtureEntry = {
+    id: 'diag:fixture:slow', component: 'event_processor', reason_code: 'save_slow', severity: 'warning',
+    message: 'The capture save exceeded its warning threshold.', last_seen: '2026-11-18T07:50:00Z'
+};
+
+test('a completed slow save stays visible without degrading Health (#1191)', async ({ page }) => {
+    await replayFeeder(page, 'light', { '/api/diagnostics/workspace': fixtureWorkspace([slowSave], CONNECTED) });
+    await page.goto('/system-health');
+
+    const status = page.locator('[data-health-status]');
+    await expect(status.locator('[data-health-notice]')).toContainText('Saving a capture took longer than usual.');
+    await expect(status.locator('[data-health-status-pill]')).toHaveText('Healthy');
+    await expect(status.locator('[data-health-open-incident]')).toHaveCount(0);
+    await expect(page.locator('[data-health-backend-diagnostics] [data-health-diagnostic]')).toContainText('Saving a capture took longer than usual.');
+});
+
 test('a slow save is not reported as a failed one, and a failed save keeps the disk advice (#1191)', async ({ page }) => {
     await openHealth(page, { extra: [
-        { id: 'diag:fixture:slow', component: 'event_processor', reason_code: 'save_slow', message: 'The capture save exceeded its warning threshold.', last_seen: '2026-11-18T07:50:00Z' },
+        slowSave,
         { id: 'diag:fixture:failed', component: 'event_processor', reason_code: 'drop_save_and_notify_failed', message: 'Dropped event due to save_and_notify_failed', last_seen: '2026-11-18T07:45:00Z' }
     ] });
     const backend = page.locator('[data-health-backend-diagnostics]');
@@ -270,4 +290,5 @@ test('a slow save is not reported as a failed one, and a failed save keeps the d
     await expect(failed).toHaveCount(1);
     await expect(failed).toContainText('The capture may be missing from your history.');
     await expect(failed).toContainText('the data folder is full or cannot be written to');
+    await expect(page.locator('[data-health-open-incident]').filter({ hasText: 'Saving a capture stopped with an error.' })).toHaveCount(1);
 });

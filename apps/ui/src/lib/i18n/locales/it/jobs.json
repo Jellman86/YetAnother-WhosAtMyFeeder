@@ -283,7 +283,7 @@
     },
     "save_and_notify_failed": {
       "title": "Il salvataggio di una cattura si è interrotto con un errore.",
-      "next": "La cattura potrebbe mancare dalla tua cronologia. Il caso più comune è una cartella dati piena o non scrivibile, quindi controlla prima questo. L’errore esatto è nei dettagli tecnici."
+      "next": "La cattura potrebbe mancare dalla tua cronologia. Il caso più comune è una cartella dati piena o non scrivibile, quindi controlla prima questo."
     },
     "save_slow": {
       "title": "Il salvataggio di una cattura ha richiesto più tempo del solito.",

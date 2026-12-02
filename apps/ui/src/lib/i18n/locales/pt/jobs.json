@@ -283,7 +283,7 @@
     },
     "save_and_notify_failed": {
       "title": "Salvar uma captura parou com um erro.",
-      "next": "A captura pode estar faltando no seu histórico. Na maioria das vezes, a pasta de dados está cheia ou não permite escrita, então verifique isso primeiro. O erro exato está nos detalhes técnicos."
+      "next": "A captura pode estar faltando no seu histórico. Na maioria das vezes, a pasta de dados está cheia ou não permite escrita, então verifique isso primeiro."
     },
     "save_slow": {
       "title": "Salvar uma captura demorou mais do que o normal.",
