@@ -67,15 +67,15 @@ describe('BirdNET history listening-log layout', () => {
 
 it('revalidates newly admitted guest history versions without repeating mount loads', () => {
     expect(audioHistorySource).toContain('let handledPublicHistoryVersion = detectionsStore.publicHistoryVersion;');
-    expect(audioHistorySource).toContain('if (version <= handledPublicHistoryVersion || !authStore.isGuest) return;');
+    expect(audioHistorySource).toContain('if (version === handledPublicHistoryVersion) return;');
+    expect(audioHistorySource).toContain('if (version > 0 && authStore.isGuest) untrack(() => { void audioHistoryLoader.load(); });');
     expect(audioHistorySource).toContain('selectedSpecies = null;');
     expect(audioHistorySource).toContain('audioHistoryLoader.dispose();');
 });
 
 it('withdraws a visitor\'s rows only when records left what they may see, and keeps them through an ordinary refresh', () => {
     expect(audioHistorySource).toContain('let handledNarrowingEpoch = detectionsStore.publicNarrowingEpoch;');
-    expect(audioHistorySource).toContain('const narrowed = detectionsStore.publicNarrowingEpoch !== handledNarrowingEpoch;');
-    expect(audioHistorySource).toContain('void audioHistoryLoader.load(narrowed);');
+    expect(audioHistorySource).toContain('untrack(audioHistoryLoader.invalidate);');
 });
 
 it('keeps the reading on screen while the same question is read again, and shows the skeleton only for a new one', () => {
@@ -88,5 +88,6 @@ it('keeps the reading on screen while the same question is read again, and shows
 });
 
 it('takes a hidden or restored call off the page as soon as the server accepts it', () => {
-    expect(audioHistorySource.match(/history = withoutCalls\(history, /g)?.length).toBe(2);
+    expect(audioHistorySource).toContain('removeCallsThatLeftTheReading([id], hidden);');
+    expect(audioHistorySource).toContain('removeCallsThatLeftTheReading(updatedIds, hidden);');
 });

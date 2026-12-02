@@ -364,23 +364,33 @@
         hiddenCount = 0;
     });
 
-    // A visitor's history changed. When records left what they may see, the rows on screen may hold
-    // them and are withdrawn before the read; any other change (a new call) is read again in place.
-    let handledPublicHistoryVersion = detectionsStore.publicHistoryVersion;
+    // Withdraw shared results before the scheduled refresh can run or an earlier read can land.
     let handledNarrowingEpoch = detectionsStore.publicNarrowingEpoch;
     $effect(() => {
+        const epoch = detectionsStore.publicNarrowingEpoch;
+        if (epoch === handledNarrowingEpoch) return;
+        handledNarrowingEpoch = epoch;
+        if (authStore.isGuest) untrack(audioHistoryLoader.invalidate);
+    });
+
+    let handledPublicHistoryVersion = detectionsStore.publicHistoryVersion;
+    $effect(() => {
         const version = detectionsStore.publicHistoryVersion;
-        if (version <= handledPublicHistoryVersion || !authStore.isGuest) return;
+        if (version === handledPublicHistoryVersion) return;
         handledPublicHistoryVersion = version;
-        untrack(() => {
-            const narrowed = detectionsStore.publicNarrowingEpoch !== handledNarrowingEpoch;
-            handledNarrowingEpoch = detectionsStore.publicNarrowingEpoch;
-            void audioHistoryLoader.load(narrowed);
-        });
+        if (version > 0 && authStore.isGuest) untrack(() => { void audioHistoryLoader.load(); });
     });
 
     // The same filters and page, named in the new language; the rows on screen stay until it answers.
     rereadOnLanguageChange(() => { void audioHistoryLoader.load(); });
+
+    function removeCallsThatLeftTheReading(ids: readonly number[], hidden: boolean): void {
+        if (!shownRequest || Boolean(shownRequest.list.only_hidden) === hidden) return;
+        const remaining = withoutCalls(history, ids);
+        if (remaining === history) return;
+        if (!loading && remaining?.items.length === 0 && offset > 0) offset = Math.max(0, offset - PAGE_SIZE);
+        history = remaining;
+    }
 
     async function changeVisibility(id: number, hidden: boolean, recordUndo = true): Promise<void> {
         if (!authStore.canModify || changingVisibility) return;
@@ -390,9 +400,7 @@
             await setAudioHidden(id, hidden);
             lastVisibilityChange = recordUndo ? { ids: [id], hidden } : null;
             selectedIds = selectedIds.filter((item) => item !== id);
-            if (detections.length === 1 && offset > 0) offset = Math.max(0, offset - PAGE_SIZE);
-            // Hidden or restored, the call has left this list; the figures change with the next reading.
-            history = withoutCalls(history, [id]);
+            removeCallsThatLeftTheReading([id], hidden);
             await loadAudioHistory();
         } catch (e) {
             visibilityError = getErrorMessage(e);
@@ -410,10 +418,7 @@
             const updatedIds = res.ids.length > 0 ? res.ids : ids;
             lastVisibilityChange = recordUndo ? { ids: updatedIds, hidden } : null;
             selectedIds = selectedIds.filter((item) => !updatedIds.includes(item));
-            if (detections.length > 0 && detections.every((item) => updatedIds.includes(item.id)) && offset > 0) {
-                offset = Math.max(0, offset - PAGE_SIZE);
-            }
-            history = withoutCalls(history, updatedIds);
+            removeCallsThatLeftTheReading(updatedIds, hidden);
             await loadAudioHistory();
         } catch (e) {
             visibilityError = getErrorMessage(e);

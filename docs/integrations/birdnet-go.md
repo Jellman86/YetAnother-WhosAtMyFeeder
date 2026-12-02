@@ -259,9 +259,11 @@ BirdNET-Go deletions are not automatically synced; a missing clip alone is not e
 A hidden or restored call leaves the list at once. The rest of the list and the figures stay on
 screen while the page reads the same window again, with the **Refresh** button showing that it is
 busy, and the counts change when that reading arrives. If it cannot be read, the page keeps the
-earlier reading and says it may be out of date. A change of language, and a guest's refresh, keep
-the reading on screen the same way. Only a different window, filter, search or page, or a guest's
-refresh after shared records were withdrawn, shows the loading rows.
+earlier reading and says it may be out of date. A language change or an ordinary guest refresh
+also keeps the reading on screen. If shared records are withdrawn, for example when an owner
+hides a call, guest Audio history clears the previous reading as soon as it receives the update.
+The next scheduled refresh reads what is still shared. Changing the window, filter, search or
+page also shows loading rows.
 
 Hidden rows remain as local tombstones, including during retention cleanup, so an MQTT replay
 cannot restore them. During a database outage new audio is not used for correlation because its

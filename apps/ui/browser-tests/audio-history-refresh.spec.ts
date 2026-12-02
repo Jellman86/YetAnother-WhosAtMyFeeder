@@ -18,13 +18,17 @@ interface Server {
     hold(): void;
     release(): void;
     failReads(): void;
+    hideCall(id: number): void;
+    holdWrites(): { received: Promise<void>; release(): void };
 }
 
-async function serve(page: Page): Promise<Server> {
+async function serve(page: Page, guest = false): Promise<Server> {
     const state = calls.map((call) => ({ ...call }));
     let held: Promise<void> | null = null;
     let open: () => void = () => {};
     let failing = false;
+    let writeHeld: Promise<void> | null = null;
+    let writeReceived = () => {};
     const waitIfHeld = async () => { if (held) await held; };
     await page.route((url) => url.pathname.startsWith('/api/'), async (route) => {
         const url = new URL(route.request().url());
@@ -37,6 +41,8 @@ async function serve(page: Page): Promise<Server> {
         if (url.pathname === '/api/audio/history/visibility' && method === 'PATCH') {
             const body = route.request().postDataJSON() as { ids: number[]; hidden: boolean };
             for (const item of state) if (body.ids.includes(item.id)) item.hidden = body.hidden;
+            writeReceived();
+            await writeHeld;
             return route.fulfill({ json: { updated_count: body.ids.length, ids: body.ids, hidden: body.hidden } });
         }
         if (url.pathname.startsWith('/api/audio/history/') && method === 'PATCH') {
@@ -44,6 +50,8 @@ async function serve(page: Page): Promise<Server> {
             const body = route.request().postDataJSON() as { hidden: boolean };
             const found = state.find((item) => item.id === id);
             if (found) found.hidden = body.hidden;
+            writeReceived();
+            await writeHeld;
             return route.fulfill({ json: { id, hidden: body.hidden } });
         }
         if (['/api/audio/history', '/api/audio/summary', '/api/audio/activity-heatmap'].includes(url.pathname)) {
@@ -71,6 +79,15 @@ async function serve(page: Page): Promise<Server> {
             });
         }
         if (url.pathname.startsWith('/api/audio/spectrogram/')) return route.fulfill({ status: 404 });
+        if (guest && url.pathname === '/api/auth/status') {
+            return route.fulfill({ json: {
+                auth_required: true, is_authenticated: false, needs_initial_setup: false, public_access_enabled: true,
+                birdnet_enabled: true, public_access_show_audio: true, public_access_rate_limit_per_minute: 100
+            } });
+        }
+        if (guest && url.pathname === '/api/events') return route.fulfill({ json: [] });
+        if (guest && url.pathname === '/api/events/count') return route.fulfill({ json: { count: 0 } });
+        if (guest) return route.fulfill({ json: {} });
         if (url.pathname === '/api/settings' || url.pathname.includes('/species/') && url.pathname.endsWith('/info')) {
             return route.fulfill({ json: {} });
         }
@@ -79,7 +96,17 @@ async function serve(page: Page): Promise<Server> {
     return {
         hold() { held = new Promise<void>((resolve) => { open = resolve; }); },
         release() { held = null; open(); },
-        failReads() { failing = true; }
+        failReads() { failing = true; },
+        hideCall(id) {
+            const call = state.find((item) => item.id === id);
+            if (call) call.hidden = true;
+        },
+        holdWrites() {
+            let release = () => {};
+            const received = new Promise<void>((resolve) => { writeReceived = resolve; });
+            writeHeld = new Promise<void>((resolve) => { release = resolve; });
+            return { received, release };
+        }
     };
 }
 
@@ -166,4 +193,56 @@ test('another window is a new question, so its loading rows replace the old wind
     await expect(rows(page)).toHaveCount(0);
     server.release();
     await expect(rows(page)).toHaveCount(3);
+});
+
+test('a late restore acknowledgment keeps the restored call in an already refreshed visible list', async ({ page }) => {
+    const server = await openPage(page);
+    await page.locator('[data-audio-visibility-toggle]').nth(1).click();
+    await expect(rows(page)).toHaveCount(2);
+    await page.locator('[data-audio-hidden-toggle]').click();
+    await expect(rows(page)).toContainText('Eurasian Wren');
+
+    const write = server.holdWrites();
+    await page.locator('[data-audio-visibility-toggle]').click();
+    await write.received;
+    await page.getByRole('button', { name: 'Show visible calls' }).click();
+    await expect(rows(page)).toHaveCount(3);
+    server.failReads();
+    write.release();
+    await expect(page.locator('[data-audio-stale]')).toBeVisible();
+    await expect(rows(page)).toHaveCount(3);
+});
+
+test('guest history clears withdrawn audio immediately and does not revive it if refresh fails', async ({ page }) => {
+    await page.addInitScript(() => {
+        class FakeEventSource extends EventTarget {
+            readyState = 1;
+            onopen?: () => void;
+            onmessage?: (event: MessageEvent) => void;
+            constructor() {
+                super();
+                Object.assign(window, { emitHistoryNarrowed: () => this.onmessage?.(new MessageEvent('message', {
+                    data: JSON.stringify({ type: 'public_history_narrowed' })
+                })) });
+                queueMicrotask(() => this.onopen?.());
+            }
+            close() { this.readyState = 2; }
+        }
+        Object.assign(window, { EventSource: FakeEventSource });
+    });
+    const server = await serve(page, true);
+    await page.goto('/audio');
+    await expect(rows(page)).toHaveCount(3);
+    const signalName = 'emitHistoryNarrowed';
+    await expect.poll(() => page.evaluate((key) => key in window, signalName)).toBe(true);
+    await page.clock.pauseAt(new Date(Date.now() + 1000));
+    server.hideCall(102);
+    server.failReads();
+    await page.evaluate((key) => Reflect.get(window, key)(), signalName);
+
+    await expect(rows(page)).toHaveCount(0, { timeout: 2000 });
+    await expect(callsHeardFigure(page)).not.toContainText('3');
+    await page.clock.runFor(10_000);
+    await expect(page.locator('[data-audio-read-failed]')).toBeVisible();
+    await expect(rows(page)).toHaveCount(0);
 });

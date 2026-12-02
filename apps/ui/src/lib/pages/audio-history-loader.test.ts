@@ -41,6 +41,31 @@ it('ignores a response after the page is disposed', async () => {
     expect(apply).not.toHaveBeenCalled(); expect(finish).not.toHaveBeenCalled();
 });
 
+it('withdraws a narrowed reading without a new request and ignores a response already in flight', async () => {
+    let release: (value: AudioHistoryResponse) => void = () => undefined;
+    const fetchHistory = vi.fn()
+        .mockResolvedValueOnce(history('Now hidden bird'))
+        .mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }))
+        .mockRejectedValueOnce(new Error('503'));
+    const apply = vi.fn();
+    const clear = vi.fn();
+    const fail = vi.fn();
+    const loader = createAudioHistoryLoader({
+        fetchHistory, fetchSummary: async () => summary('Public bird'), fetchHeatmap: async () => grid(1),
+        begin: vi.fn(), apply, clear, fail, finish: vi.fn()
+    });
+    await loader.load();
+    const previous = loader.load();
+    loader.invalidate();
+    expect(clear).toHaveBeenCalledOnce();
+    expect(fetchHistory).toHaveBeenCalledTimes(2);
+    release(history('Now hidden bird'));
+    await previous;
+    expect(apply).toHaveBeenCalledOnce();
+    await loader.load();
+    expect(fail).toHaveBeenCalledWith(expect.any(Error), { stale: false });
+});
+
 it('keeps the last reading, marked stale, when the same request fails on refresh', async () => {
     let key = 'days=7';
     const fetchHistory = vi.fn().mockResolvedValueOnce(history('Robin')).mockRejectedValueOnce(new Error('500'));

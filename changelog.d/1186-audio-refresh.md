@@ -4,6 +4,6 @@
   restored leaves the list at once, the rest of the list and the figures stay where they are, and
   the counts change when the new reading arrives. The **Refresh** button shows that the page is
   busy. If that reading fails, the earlier one stays and the page says it may be out of date. A
-  change of language and a guest's refresh no longer blank the list either. A different window,
-  filter, search or page still shows the loading rows, because the calls on screen belong to
-  another question. Thanks to @darkslen1 for tracing it. (#1186)
+  language change and an ordinary guest refresh keep the list on screen too. If a call is hidden,
+  guest Audio history clears the shared reading until it can refresh. A different window, filter,
+  search or page still shows the loading rows. Thanks to @darkslen1 for tracing it. (#1186)

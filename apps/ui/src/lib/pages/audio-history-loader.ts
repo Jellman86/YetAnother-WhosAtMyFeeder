@@ -39,16 +39,17 @@ export function createAudioHistoryLoader<Request = undefined>(options: {
 }) {
     let generation = 0;
     let shownKey: string | null = null;
+    function clearReading(): void {
+        shownKey = null;
+        options.clear();
+    }
     return {
         async load(invalidated = false): Promise<void> {
             const requestGeneration = ++generation;
             // Without a resolver there is nothing to settle, and every callback ignores its argument.
             const request = (options.resolveRequest ? options.resolveRequest() : undefined) as Request;
             const key = options.requestKey?.(request) ?? '';
-            if (invalidated) {
-                options.clear();
-                shownKey = null;
-            }
+            if (invalidated) clearReading();
             options.begin({ refreshing: shownKey !== null && shownKey === key });
             // Settled on its own, so its failure can neither reject the list's read nor go unhandled.
             const heatmapRead: Promise<AudioHeatmapRead> = options.fetchHeatmap(request).then(
@@ -65,14 +66,16 @@ export function createAudioHistoryLoader<Request = undefined>(options: {
             } catch (error) {
                 if (requestGeneration !== generation) return;
                 const stale = shownKey !== null && shownKey === key;
-                if (!stale) {
-                    options.clear();
-                    shownKey = null;
-                }
+                if (!stale) clearReading();
                 options.fail(error, { stale });
             } finally {
                 if (requestGeneration === generation) options.finish();
             }
+        },
+        invalidate() {
+            generation += 1;
+            clearReading();
+            options.begin({ refreshing: false });
         },
         dispose() { generation += 1; }
     };
