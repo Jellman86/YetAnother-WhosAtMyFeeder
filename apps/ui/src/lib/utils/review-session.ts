@@ -17,6 +17,8 @@ export interface ReviewSession {
     readonly skipped: number;
     /** Every capture already sent to the end once in this session. */
     readonly sentToEnd: ReadonlySet<string>;
+    /** Every capture decided in this session. */
+    readonly decided: ReadonlySet<string>;
     readonly current: Detection | null;
     /** Steps already taken through the walkthrough. */
     readonly handled: number;
@@ -34,7 +36,8 @@ function build(
     index: number,
     resolved: number,
     skipped: number,
-    sentToEnd: ReadonlySet<string>
+    sentToEnd: ReadonlySet<string>,
+    decided: ReadonlySet<string>
 ): ReviewSession {
     const total = items.length + sentToEnd.size;
     const handled = Math.min(index + sentToEnd.size, total);
@@ -44,6 +47,7 @@ function build(
         resolved,
         skipped,
         sentToEnd,
+        decided,
         current: items[index] ?? null,
         handled,
         position: Math.min(handled + 1, total),
@@ -53,19 +57,57 @@ function build(
 }
 
 export function createReviewSession(items: readonly Detection[]): ReviewSession {
-    return build([...items], 0, 0, 0, new Set());
+    return build([...items], 0, 0, 0, new Set(), new Set());
 }
 
 export function advance(session: ReviewSession, outcome: ReviewOutcome): ReviewSession {
-    const { items, index, resolved, skipped, sentToEnd, current } = session;
+    const { items, index, resolved, skipped, sentToEnd, decided, current } = session;
     if (!current) return session;
     const seenBefore = sentToEnd.has(current.frigate_event);
     if (outcome === 'resolved') {
-        return build(items, index + 1, resolved + 1, seenBefore ? skipped - 1 : skipped, sentToEnd);
+        const nowDecided = new Set([...decided, current.frigate_event]);
+        return build(items, index + 1, resolved + 1, seenBefore ? skipped - 1 : skipped, sentToEnd, nowDecided);
     }
-    if (seenBefore) return build(items, index + 1, resolved, skipped, sentToEnd);
+    if (seenBefore) return build(items, index + 1, resolved, skipped, sentToEnd, decided);
     const reordered = [...items.slice(0, index), ...items.slice(index + 1), current];
-    return build(reordered, index, resolved, skipped + 1, new Set([...sentToEnd, current.frigate_event]));
+    return build(reordered, index, resolved, skipped + 1, new Set([...sentToEnd, current.frigate_event]), decided);
+}
+
+/**
+ * Moves on from a capture once its decision is saved, unless it already left the walkthrough
+ * while the decision was on its way.
+ */
+export function advancePast(session: ReviewSession, eventId: string, outcome: ReviewOutcome): ReviewSession {
+    return session.current?.frigate_event === eventId ? advance(session, outcome) : session;
+}
+
+/**
+ * Without the captures the server said were already decided elsewhere when their skip arrived
+ * (#1183). They no longer wait, so they never come round again and no decision is offered on them.
+ * A capture decided in this walkthrough stays, so Undo can still go back to it.
+ */
+export function retire(session: ReviewSession, eventIds: ReadonlySet<string>): ReviewSession {
+    const leaving = session.items.filter(
+        (item) => eventIds.has(item.frigate_event) && !session.decided.has(item.frigate_event)
+    );
+    if (leaving.length === 0) return session;
+    const gone = new Set(leaving.map((item) => item.frigate_event));
+    const before = session.items.slice(0, session.index).filter((item) => gone.has(item.frigate_event)).length;
+    const wereSkipped = leaving.filter((item) => session.sentToEnd.has(item.frigate_event)).length;
+    return build(
+        session.items.filter((item) => !gone.has(item.frigate_event)),
+        session.index - before,
+        session.resolved,
+        Math.max(session.skipped - wereSkipped, 0),
+        session.sentToEnd,
+        session.decided
+    );
+}
+
+/** The captures skipped in this walkthrough that still wait, in the order they were skipped. */
+export function stillSkipped(session: ReviewSession): string[] {
+    const waiting = new Set(session.items.map((item) => item.frigate_event));
+    return [...session.sentToEnd].filter((eventId) => waiting.has(eventId) && !session.decided.has(eventId));
 }
 
 /**
@@ -75,7 +117,7 @@ export function advance(session: ReviewSession, outcome: ReviewOutcome): ReviewS
 export function refreshCurrent(session: ReviewSession, changes: Partial<Detection>): ReviewSession {
     if (!session.current) return session;
     const items = session.items.map((item, index) => (index === session.index ? { ...item, ...changes } : item));
-    return build(items, session.index, session.resolved, session.skipped, session.sentToEnd);
+    return build(items, session.index, session.resolved, session.skipped, session.sentToEnd, session.decided);
 }
 
 /**
@@ -88,7 +130,7 @@ export function returnTo(before: ReviewSession, eventId: string, restored: Detec
     const index = before.items.findIndex((item) => item.frigate_event === eventId);
     if (index === -1) return before;
     const items = before.items.map((item, at) => (at === index ? restored : item));
-    return build(items, index, before.resolved, before.skipped, before.sentToEnd);
+    return build(items, index, before.resolved, before.skipped, before.sentToEnd, before.decided);
 }
 
 export function remaining(session: ReviewSession): number {

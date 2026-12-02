@@ -34,7 +34,8 @@
     import { feederSpeciesEmptyNote, speciesPickerHeading, speciesPickerNames, withoutCurrentSpecies } from '../utils/species-picker';
     import { getManualTagSearchOptions } from '../search/manual-tag-search';
     import { confirmAction } from '../stores/confirm_dialog.svelte';
-    import { advance, createReviewSession, refreshCurrent, returnTo, type ReviewSession } from '../utils/review-session';
+    import { advance, advancePast, createReviewSession, refreshCurrent, retire, returnTo, stillSkipped, type ReviewSession } from '../utils/review-session';
+    import type { SkipStatus } from '../utils/review-skips';
     import { IdentificationChangedError, UndoRefusedError, type BlockedCapture } from '../api/classifier';
     import { formatDate, formatTime } from '../utils/datetime';
     import { trapFocus } from '../utils/focus-trap';
@@ -63,6 +64,10 @@
         onundo?: (detection: Detection, undoToken: string) => Promise<Detection>;
         /** Skip for now: send the capture to the back of the queue for next time too (#1183). */
         onskip?: (detection: Detection) => void;
+        /** How each capture's latest skip is getting on with the server. */
+        skipStatuses?: ReadonlyMap<string, SkipStatus>;
+        /** Captures the server said were already decided elsewhere when their skip arrived. */
+        retired?: ReadonlySet<string>;
         windowKind?: DeskWindowKind;
         /** Delete outright, for when Frigate caught a rock rather than a bird (#375). */
         ondelete?: (detection: Detection) => Promise<void> | void;
@@ -71,9 +76,12 @@
         onbirdschanged?: () => void;
     }
 
-    let { queue, moreWaiting = 0, reasons, onidentify, onhide, onblock, onundo, onskip, windowKind = 'rolling', ondelete, onopen, onclose, onbirdschanged }: Props = $props();
+    let { queue, moreWaiting = 0, reasons, onidentify, onhide, onblock, onundo, onskip, skipStatuses, retired = new Set(), windowKind = 'rolling', ondelete, onopen, onclose, onbirdschanged }: Props = $props();
 
-    let session = $state<ReviewSession>(untrack(() => createReviewSession(queue)));
+    let walkState = $state<ReviewSession>(untrack(() => createReviewSession(queue)));
+    // A capture decided elsewhere leaves however late its skip's answer arrives, even mid-decision:
+    // every step reads this view, so nothing is ever offered on a capture that no longer waits.
+    const session = $derived(retire(walkState, retired));
     const rejectedSpecies = $derived(speciesWasRejected(session.current));
     const rejectedOutsideWindow = $derived(rejectedSpecies && session.current !== null
         && Date.parse(session.current.detection_time) < deskWindowStart(windowKind, new Date()));
@@ -564,6 +572,30 @@
             ? saved
             : `${saved} ${$_('dashboard.review_session.undo_not_offered', { default: 'Its photo changed with the species, so it cannot be undone here.' })}`;
     });
+    // Where the skipped captures go next time is said only once the server has every skip; a skip
+    // that never arrived is named instead, as the page's error already said when it failed.
+    const skippedPlacement = $derived.by((): string => {
+        const waiting = stillSkipped(session);
+        if (waiting.length === 0 || !onskip) return '';
+        const statuses = waiting.map((eventId) => skipStatuses?.get(eventId));
+        const failed = statuses.filter((status) => status === 'failed').length;
+        if (failed > 0) {
+            return $_('dashboard.review_session.skipped_not_saved', {
+                values: { count: failed },
+                default: '{count, plural, one {# skip was not saved, so that capture may come first again next time.} other {# skips were not saved, so those captures may come first again next time.}}'
+            });
+        }
+        if (statuses.some((status) => status !== 'saved')) {
+            return $_('dashboard.review_session.skipped_saving', {
+                values: { count: waiting.length },
+                default: '{count, plural, one {Saving the skip.} other {Saving the skips.}}'
+            });
+        }
+        return $_('dashboard.review_session.skipped_saved', {
+            values: { count: waiting.length },
+            default: '{count, plural, one {It comes after the others next time.} other {They come after the others next time.}}'
+        });
+    });
     const canUndo = $derived(
         Boolean(lastDecision?.undoToken && onundo) && (undoStatus === 'ready' || undoStatus === 'working' || undoStatus === 'failed')
     );
@@ -577,7 +609,7 @@
         undoStatus = 'working';
         try {
             const restored = await onundo(decidedCapture, decision.undoToken);
-            session = returnTo(decision.before, decision.eventId, { ...decidedCapture, ...restored });
+            walkState = returnTo(decision.before, decision.eventId, { ...decidedCapture, ...restored });
             lastDecision = { ...decision, undoToken: null };
             undoStatus = 'undone';
             await tick();
@@ -593,6 +625,11 @@
         } finally {
             busy = false;
         }
+    }
+
+    /** Shows what a capture reads now, while it is still the one on screen. */
+    function refreshShown(eventId: string, changes: Partial<Detection>): void {
+        if (session.current?.frigate_event === eventId) walkState = refreshCurrent(session, changes);
     }
 
     async function identify(species: string, savedAs: string): Promise<void> {
@@ -616,10 +653,10 @@
                 }
             }
             decided({ eventId: current.frigate_event, kind: 'saved', species: savedAs, undoToken, before });
-            session = advance(session, 'resolved');
+            walkState = advancePast(session, current.frigate_event, 'resolved');
         } catch (error) {
             // Someone else decided first: stay on the visit and show what it says now.
-            if (error instanceof IdentificationChangedError) session = refreshCurrent(session, error.current);
+            if (error instanceof IdentificationChangedError) refreshShown(current.frigate_event, error.current);
             else throw error;
         } finally {
             busy = false;
@@ -634,7 +671,7 @@
         try {
             const undoToken = (await onhide(current)) ?? null;
             decided({ eventId: current.frigate_event, kind: 'hidden', species: '', undoToken, before });
-            session = advance(session, 'resolved');
+            walkState = advancePast(session, current.frigate_event, 'resolved');
         } finally {
             busy = false;
         }
@@ -649,12 +686,12 @@
         busy = true;
         try {
             const { capture, undoToken } = await onblock(current);
-            session = refreshCurrent(session, capture);
+            refreshShown(current.frigate_event, capture);
             decided({ eventId: current.frigate_event, kind: 'blocked', species: blockedName, undoToken, before });
             await tick();
             reasonElement?.focus({ preventScroll: true });
         } catch (error) {
-            if (error instanceof IdentificationChangedError) session = refreshCurrent(session, error.current);
+            if (error instanceof IdentificationChangedError) refreshShown(current.frigate_event, error.current);
         } finally {
             busy = false;
         }
@@ -675,7 +712,7 @@
             await ondelete(current);
             // Deleting cannot be undone, and the dialog said so before it happened.
             lastDecision = null;
-            session = advance(session, 'resolved');
+            walkState = advancePast(session, current.frigate_event, 'resolved');
         } finally {
             busy = false;
         }
@@ -684,7 +721,7 @@
     function skip(): void {
         const current = session.current;
         if (busy || !current) return;
-        session = advance(session, 'skipped');
+        walkState = advance(session, 'skipped');
         // Saved in the background: the walkthrough never waits on it, and the page says if it failed.
         onskip?.(current);
     }
@@ -803,12 +840,15 @@
                         ? $_('dashboard.review_session.done_with_skips', { default: 'Queue worked through' })
                         : $_('dashboard.review_session.done', { default: 'Queue clear' })}
                 </h3>
-                <p class="max-w-sm text-sm text-slate-600 dark:text-slate-300">
+                <p class="max-w-sm text-sm text-slate-600 dark:text-slate-300" data-review-skipped-note={session.skipped > 0 ? '' : undefined}>
                     {session.skipped > 0
-                        ? $_('dashboard.review_session.skipped_note', {
-                              values: { count: session.skipped },
-                              default: '{count, plural, one {# left for later. It stays in the queue.} other {# left for later. They stay in the queue.}}'
-                          })
+                        ? [
+                              $_('dashboard.review_session.skipped_note', {
+                                  values: { count: session.skipped },
+                                  default: '{count, plural, one {# left for later. It stays in the queue.} other {# left for later. They stay in the queue.}}'
+                              }),
+                              skippedPlacement
+                          ].filter(Boolean).join(' ')
                         : moreWaiting > 0
                           ? ''
                           : $_('dashboard.review_session.done_note', {

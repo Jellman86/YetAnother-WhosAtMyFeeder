@@ -23,6 +23,7 @@
     import type { AudioSummaryResponse, BlockedCapture, Detection, DailySummary } from '../api';
     import { blockSuggestedSpecies, deferReview, deleteDetection, hideDetection, IdentificationChangedError, undoReviewDecision, UndoRefusedError, updateDetectionSpecies, fetchAudioSummary, fetchDailySummary, fetchReviewQueue, fetchLeaderboardSpecies, fetchAudioSpeciesLeaderboard } from '../api';
     import { readRangeCheck, speciesChecksLink, type RangeCheckReading } from '../leaderboard/species-checks';
+    import { latestSkipStatuses, retiredSince, serializeSkipWrites, skipSettled, skipStarted, withSkipsApplied, type SkipRecord } from '../utils/review-skips';
     import { needsYourCall, type ReadingStatus, type SpeciesChecksView } from '../utils/needs-your-call';
     import type { DomesticBirdKey } from '../utils/domestic-birds';
     import { DomesticBirdOffers } from '../utils/domestic-bird-offers.svelte';
@@ -202,21 +203,6 @@
         }
     }
 
-    async function deferFromQueue(detection: Detection): Promise<void> {
-        try {
-            await deferReview(detection.frigate_event);
-            loadReviewQueue();
-        } catch (e) {
-            logger.warn('Skip not saved', { event_id: detection.frigate_event, message: getErrorMessage(e) });
-            toastStore.show(
-                $_('dashboard.review_session.skip_not_saved', {
-                    default: "Couldn't save the skip, so this capture may come first again next time."
-                }),
-                'error'
-            );
-        }
-    }
-
     async function deleteFromQueue(detection: Detection): Promise<void> {
         try {
             await deleteDetection(detection.frigate_event);
@@ -266,6 +252,33 @@
         }
     }
 
+    // Skip for now (#1183): the walkthrough moves on at once and the skips are saved behind it, one at
+    // a time in click order, here rather than in the dialog so closing it never drops one. Each
+    // reading counts when it began, so the skips it could not know about are applied to it.
+    let skipRecords = $state.raw<readonly SkipRecord[]>([]);
+    let skipTickets = 0;
+    let queueReadCount = 0;
+    let reviewReadingCount = $state(0);
+    const writeSkip = serializeSkipWrites(async (eventId) => (await deferReview(eventId)).deferred);
+
+    function skipFromQueue(detection: Detection): void {
+        const ticket = ++skipTickets;
+        skipRecords = skipStarted(skipRecords, detection.frigate_event, ticket);
+        void writeSkip(detection.frigate_event).then((outcome) => {
+            skipRecords = skipSettled(skipRecords, ticket, outcome, queueReadCount);
+            if (outcome === 'failed') {
+                logger.warn('Skip not saved', { event_id: detection.frigate_event });
+                toastStore.show(
+                    $_('dashboard.review_session.skip_not_saved', {
+                        default: "Couldn't save the skip, so this capture may come first again next time."
+                    }),
+                    'error'
+                );
+            }
+            loadReviewQueue();
+        });
+    }
+
     // What is waiting comes from the server, so it covers the whole day and every new species (#917)
     // rather than however much of the day still fits in the recent history.
     const REVIEW_QUEUE_READ_LIMIT = 8;
@@ -285,12 +298,16 @@
 
     const reviewQueueLoader = createObservationProjectionLoader({
         // Needs your call waits on the captures of the desk's window, as the Unresolved figure counts them.
-        fetch: (signal) => readDeskDay(
-            (window) => fetchReviewQueue({ limit: REVIEW_QUEUE_READ_LIMIT, window: window.kind, signal }),
-            (response) => [response.window_start]
-        ),
-        apply: ({ value: response }) => {
+        fetch: (signal) => {
+            const readingCount = ++queueReadCount;
+            return readDeskDay(
+                (window) => fetchReviewQueue({ limit: REVIEW_QUEUE_READ_LIMIT, window: window.kind, signal }),
+                (response) => [response.window_start]
+            ).then((read) => ({ ...read, readingCount }));
+        },
+        apply: ({ value: response, readingCount }) => {
             reviewReading = readingFromResponse(response);
+            reviewReadingCount = readingCount;
             reviewReadingStatus = 'ready';
             dayReadFailed.queue = false;
         },
@@ -326,28 +343,31 @@
         reviewSessionRequest += 1;
     });
 
-    let reviewQueue = $derived(buildReviewQueue(reviewReading, { reviewThreshold, knownDetections: detectionsStore.detections, localChoices: detectionsStore.patchMap }));
+    let reviewQueue = $derived(buildReviewQueue(withSkipsApplied(reviewReading, skipRecords, reviewReadingCount), { reviewThreshold, knownDetections: detectionsStore.detections, localChoices: detectionsStore.patchMap }));
 
     // The walkthrough needs more than the card previews, so it reads its own list when opened.
     let reviewSessionReading = $state.raw<ReviewQueueReading>(EMPTY_REVIEW_QUEUE_READING);
+    let reviewSessionReadingCount = $state(0);
     let reviewSessionOpening = false;
     let reviewSessionRequest = 0;
     // The walkthrough captures its list when it opens; a new list for a new day opens it afresh.
     let reviewSessionKey = $state(0);
-    function readReviewSession(): Promise<ReviewQueueReading> {
+    function readReviewSession(): Promise<{ reading: ReviewQueueReading; readingCount: number }> {
+        const readingCount = ++queueReadCount;
         return readDeskDay(
             (window) => fetchReviewQueue({ limit: REVIEW_SESSION_READ_LIMIT, window: window.kind }),
             (response) => [response.window_start]
-        ).then(({ value }) => readingFromResponse(value));
+        ).then(({ value }) => ({ reading: readingFromResponse(value), readingCount }));
     }
     async function openReviewSession(): Promise<void> {
         if (reviewSessionOpening) return;
         reviewSessionOpening = true;
         const request = ++reviewSessionRequest;
         try {
-            const reading = await readReviewSession();
+            const { reading, readingCount } = await readReviewSession();
             if (request !== reviewSessionRequest) return;
             reviewSessionReading = reading;
+            reviewSessionReadingCount = readingCount;
             reviewSessionOpen = true;
         } catch (e) {
             if (request !== reviewSessionRequest) return;
@@ -361,9 +381,10 @@
     async function refreshReviewSession(): Promise<void> {
         const request = ++reviewSessionRequest;
         try {
-            const reading = await readReviewSession();
+            const { reading, readingCount } = await readReviewSession();
             if (request !== reviewSessionRequest || !reviewSessionOpen) return;
             reviewSessionReading = reading;
+            reviewSessionReadingCount = readingCount;
             reviewSessionKey += 1;
         } catch {
             if (request === reviewSessionRequest) reviewSessionOpen = false;
@@ -974,7 +995,7 @@
 
 {#if reviewSessionOpen && canReview}
     {#key reviewSessionKey}
-    {@const fullQueue = buildReviewQueue(reviewSessionReading, {
+    {@const fullQueue = buildReviewQueue(withSkipsApplied(reviewSessionReading, skipRecords, reviewSessionReadingCount), {
         reviewThreshold,
         limit: Number.MAX_SAFE_INTEGER,
         knownDetections: detectionsStore.detections,
@@ -991,7 +1012,9 @@
                 onhide={hideFromQueue}
                 onblock={blockFromQueue}
                 onundo={undoFromQueue}
-                onskip={(detection) => void deferFromQueue(detection)}
+                onskip={skipFromQueue}
+                skipStatuses={latestSkipStatuses(skipRecords)}
+                retired={retiredSince(skipRecords, reviewSessionReadingCount)}
                 windowKind={deskKind}
                 ondelete={deleteFromQueue}
                 onopen={(detection) => { reviewSessionOpen = false; openRecord(detection); }}

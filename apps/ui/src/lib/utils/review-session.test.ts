@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Detection } from '../api';
-import { advance, createReviewSession, refreshCurrent, remaining, returnTo } from './review-session';
+import { advance, advancePast, createReviewSession, refreshCurrent, remaining, retire, returnTo, stillSkipped } from './review-session';
 
 function detection(id: string): Detection {
     return {
@@ -212,5 +212,86 @@ describe('returnTo', () => {
     it('leaves the session alone for a capture it does not hold', () => {
         const before = createReviewSession(queue);
         expect(returnTo(before, 'elsewhere', queue[0])).toBe(before);
+    });
+});
+
+describe('retire (#1183)', () => {
+    it('drops a skipped capture the server says was already decided, before it comes round again', () => {
+        let session = advance(createReviewSession(queue), 'skipped');
+        expect(session.current?.frigate_event).toBe('b');
+
+        session = retire(session, new Set(['a']));
+
+        expect(session.items.map((item) => item.frigate_event)).toEqual(['b', 'c']);
+        expect(session.current?.frigate_event).toBe('b');
+        expect(session.skipped).toBe(0);
+        expect(stillSkipped(session)).toEqual([]);
+        session = advance(advance(session, 'skipped'), 'skipped');
+        // Only b and c come round again; a never does.
+        expect(session.items.map((item) => item.frigate_event)).toEqual(['b', 'c']);
+        expect(session.current?.frigate_event).toBe('b');
+    });
+
+    it('moves on from the capture in hand when it is the one retired, so no decision is offered on it', () => {
+        let session = advance(createReviewSession([detection('a')].concat(queue.slice(1, 2))), 'skipped');
+        session = advance(session, 'skipped');
+        expect(session.current?.frigate_event).toBe('a');
+
+        session = retire(session, new Set(['a']));
+
+        expect(session.current?.frigate_event).toBe('b');
+        expect(session.skipped).toBe(1);
+    });
+
+    it('leaves alone a capture decided in this walkthrough', () => {
+        let session = advance(createReviewSession(queue), 'skipped');
+        session = advance(advance(advance(session, 'resolved'), 'resolved'), 'resolved');
+        expect(session.done).toBe(true);
+
+        expect(retire(session, new Set(['a']))).toBe(session);
+    });
+
+    it('keeps the steps already taken when a capture leaves after its second visit', () => {
+        let session = advance(createReviewSession(queue), 'skipped');
+        session = advance(advance(session, 'resolved'), 'resolved');
+        session = advance(session, 'skipped');
+        expect(session.done).toBe(true);
+
+        session = retire(session, new Set(['a']));
+
+        expect(session.done).toBe(true);
+        expect(session.resolved).toBe(2);
+        expect(session.skipped).toBe(0);
+    });
+
+    it('is the same session when nothing it holds was retired', () => {
+        const session = createReviewSession(queue);
+        expect(retire(session, new Set(['elsewhere']))).toBe(session);
+        expect(retire(session, new Set())).toBe(session);
+    });
+});
+
+describe('advancePast', () => {
+    it('moves on from the capture just decided', () => {
+        const session = advancePast(createReviewSession(queue), 'a', 'resolved');
+        expect(session.current?.frigate_event).toBe('b');
+        expect(session.resolved).toBe(1);
+    });
+
+    it('stays put when that capture already left while the decision was saving', () => {
+        const session = retire(advance(createReviewSession(queue), 'skipped'), new Set(['a']));
+        expect(advancePast(session, 'a', 'resolved')).toBe(session);
+    });
+});
+
+describe('stillSkipped', () => {
+    it('lists the captures skipped and not decided since, in the order they were skipped', () => {
+        let session = advance(createReviewSession(queue), 'skipped');
+        session = advance(session, 'skipped');
+        session = advance(session, 'resolved');
+        session = advance(session, 'resolved');
+
+        expect(stillSkipped(session)).toEqual(['b']);
+        expect(session.skipped).toBe(1);
     });
 });

@@ -40,7 +40,7 @@ describe('a new species asks for one human call in the review queue (#310)', () 
     it('blocking saves the decision on the current capture and refreshes the queue', () => {
         expect(dashboardSource).toContain('await blockSuggestedSpecies(detection.frigate_event');
         expect(modalSource).toContain('await onblock(current);');
-        expect(modalSource).toContain('session = refreshCurrent(session, capture);');
+        expect(modalSource).toContain('refreshShown(current.frigate_event, capture);');
         const refreshes = dashboardSource.split('loadReviewQueue();').length - 1;
         expect(refreshes).toBeGreaterThanOrEqual(3);
     });
