@@ -22,7 +22,8 @@ NOW = datetime(2034, 3, 10, 18, 0, 0)
 
 
 @pytest_asyncio.fixture(autouse=True)
-async def isolated_db(monkeypatch):
+async def isolated_db(migrated_history_db, monkeypatch):
+    monkeypatch.setenv("DB_PATH", str(migrated_history_db))
     monkeypatch.setattr(stats_router, "utc_naive_now", lambda: NOW)
     monkeypatch.setattr(settings.auth, "enabled", True)
     monkeypatch.setattr(settings.auth, "initial_setup_complete", True)
@@ -32,9 +33,6 @@ async def isolated_db(monkeypatch):
     monkeypatch.setattr(settings.public_access, "show_historical_days", 7)
     await init_db()
     try:
-        async with get_db() as db:
-            await db.execute("DELETE FROM detections")
-            await db.commit()
         yield
     finally:
         await close_db()
@@ -44,7 +42,7 @@ def _owner_headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {create_access_token('owner')}"}
 
 
-async def _seed(rows: list[tuple[str, datetime, str, str | None, int]]) -> None:
+async def _seed(rows: list[tuple[str, datetime | str, str, str | None, int]]) -> None:
     async with get_db() as db:
         await db.executemany(
             """
@@ -55,17 +53,25 @@ async def _seed(rows: list[tuple[str, datetime, str, str | None, int]]) -> None:
             VALUES (?, 'birdcam', ?, 1, 0.9, ?, ?, ?, ?, 0)
             """,
             [
-                (event, serialize_storage_datetime(at), name, name, scientific, hidden)
+                (
+                    event,
+                    serialize_storage_datetime(at) if isinstance(at, datetime) else at,
+                    name,
+                    name,
+                    scientific,
+                    hidden,
+                )
                 for event, at, name, scientific, hidden in rows
             ],
         )
         await db.commit()
 
 
-async def _summaries(window: str) -> tuple[dict, dict]:
+async def _summaries(window: str, zone: str = "UTC") -> tuple[dict, dict]:
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        owner = await client.get(f"/api/stats/daily-summary?window={window}", headers=_owner_headers())
-        guest = await client.get(f"/api/stats/daily-summary?window={window}")
+        headers = {"X-Timezone": zone}
+        owner = await client.get(f"/api/stats/daily-summary?window={window}", headers={**headers, **_owner_headers()})
+        guest = await client.get(f"/api/stats/daily-summary?window={window}", headers=headers)
     assert owner.status_code == 200, owner.text
     assert guest.status_code == 200, guest.text
     return owner.json(), guest.json()
@@ -82,7 +88,8 @@ async def test_last_seen_is_the_latest_visible_capture_in_todays_window_for_owne
             # Yesterday's robin is outside today's window.
             ("robin-yesterday", datetime(2034, 3, 9, 23, 0), "European Robin", "Erithacus rubecula", 0),
             ("robin-morning", datetime(2034, 3, 10, 7, 0), "European Robin", "Erithacus rubecula", 0),
-            ("robin-late", datetime(2034, 3, 10, 9, 30, 15), "European Robin", "Erithacus rubecula", 0),
+            # A legacy offset timestamp still gives the same UTC instant in the response.
+            ("robin-late", "2034-03-10 15:30:15.123456+06:00", "European Robin", "Erithacus rubecula", 0),
             # A hidden capture later in the day is not the robin's last sighting.
             ("robin-hidden", datetime(2034, 3, 10, 11, 0), "European Robin", "Erithacus rubecula", 1),
             ("wren", datetime(2034, 3, 10, 8, 15), "Eurasian Wren", "Troglodytes troglodytes", 0),
@@ -90,10 +97,10 @@ async def test_last_seen_is_the_latest_visible_capture_in_todays_window_for_owne
         ]
     )
 
-    owner, guest = await _summaries("today")
+    owner, guest = await _summaries("today", zone="America/New_York")
 
     expected = {
-        "European Robin": ("robin-late", "2034-03-10T09:30:15Z"),
+        "European Robin": ("robin-late", "2034-03-10T09:30:15.123456Z"),
         "Eurasian Wren": ("wren", "2034-03-10T08:15:00Z"),
         "Unknown Bird": ("unknown", "2034-03-10T12:45:00Z"),
     }
@@ -101,7 +108,8 @@ async def test_last_seen_is_the_latest_visible_capture_in_todays_window_for_owne
         rows = _rows_by_species(body)
         assert {name: (row["latest_event"], row["last_seen"]) for name, row in rows.items()} == expected
         # The same UTC format as the window bounds in this response.
-        assert body["window_start"] == "2034-03-10T00:00:00Z"
+        assert body["window_start"] == "2034-03-10T05:00:00Z"
+        assert body["window_end"] == "2034-03-10T18:00:00Z"
 
 
 @pytest.mark.asyncio
@@ -112,34 +120,45 @@ async def test_a_guest_never_sees_a_last_seen_before_the_shared_history_starts(m
     await _seed(
         [
             ("wren-night", datetime(2034, 3, 9, 21, 0), "Eurasian Wren", "Troglodytes troglodytes", 0),
-            ("robin", datetime(2034, 3, 10, 9, 0), "European Robin", "Erithacus rubecula", 0),
+            ("wren-offset", "2034-03-10 01:10:00+02:00", "Eurasian Wren", "Troglodytes troglodytes", 0),
+            ("robin", "2034-03-10T09:00:00Z", "European Robin", "Erithacus rubecula", 0),
         ]
     )
 
     owner, guest = await _summaries("rolling")
 
-    assert _rows_by_species(owner)["Eurasian Wren"]["last_seen"] == "2034-03-09T21:00:00Z"
-    assert "Eurasian Wren" not in _rows_by_species(guest)
-    assert _rows_by_species(guest)["European Robin"]["last_seen"] == "2034-03-10T09:00:00Z"
+    owner_wren = _rows_by_species(owner)["Eurasian Wren"]
+    assert (owner_wren["latest_event"], owner_wren["last_seen"]) == ("wren-offset", "2034-03-09T23:10:00Z")
+    guest_rows = _rows_by_species(guest)
+    assert list(guest_rows) == ["European Robin"]
+    assert (guest_rows["European Robin"]["latest_event"], guest_rows["European Robin"]["last_seen"]) == (
+        "robin",
+        "2034-03-10T09:00:00Z",
+    )
 
 
 @pytest.mark.asyncio
 async def test_last_seen_follows_latest_event_when_one_bird_arrives_under_two_identity_keys():
-    # One robin stored once by scientific name and once by name alone: the rows fold into one,
-    # and its photo and last sighting must still name the same capture.
+    # The catalogue-keyed bucket keeps its name after it absorbs the taxon-keyed bucket.
+    # The second bucket's newer capture supplies both the photo and the time.
     await _seed(
         [
-            ("robin-keyed", datetime(2034, 3, 10, 10, 0), "European Robin", "Erithacus rubecula", 0),
-            ("robin-unkeyed", datetime(2034, 3, 10, 14, 5), "European Robin", None, 0),
+            ("robin-catalogue", datetime(2034, 3, 10, 10, 0), "European Robin", "Erithacus rubecula", 0),
+            ("robin-taxon", datetime(2034, 3, 10, 14, 5), "Redbreast", "Erithacus rubecula", 0),
         ]
     )
-
-    owner, _guest = await _summaries("today")
-
     async with get_db() as db:
-        async with db.execute("SELECT frigate_event, detection_time FROM detections") as cursor:
-            stored = {event: at for event, at in await cursor.fetchall()}
-    for row in owner["top_species"]:
-        captured_at = datetime.fromisoformat(str(stored[row["latest_event"]]))
-        assert row["last_seen"] == captured_at.strftime("%Y-%m-%dT%H:%M:%SZ")
-    assert any(row["latest_event"] == "robin-unkeyed" for row in owner["top_species"])
+        await db.execute(
+            "UPDATE detections SET taxa_id = 12716 WHERE frigate_event IN ('robin-catalogue', 'robin-taxon')"
+        )
+        await db.execute("UPDATE detections SET species_id = 1 WHERE frigate_event = 'robin-catalogue'")
+        await db.commit()
+
+    owner, guest = await _summaries("today")
+
+    for body in (owner, guest):
+        (robin,) = body["top_species"]
+        assert robin["species"] == "European Robin"
+        assert robin["count"] == 2
+        assert robin["latest_event"] == "robin-taxon"
+        assert robin["last_seen"] == "2034-03-10T14:05:00Z"

@@ -355,20 +355,25 @@ it to the visits, the captures, their count, Garden and the heard calls, so ever
 covers the same 24 hours.
 
 ```bash
-# Signed in: everything from today, oldest first in pages of 500, then today's visits in one request.
-curl -fsS "http://localhost:9852/api/events?start_date=today&end_date=today&sort=oldest&limit=500"
-curl -fsS "http://localhost:9852/api/visits?start_date=today&end_date=today&limit=500"
+# With an owner token, request the first page of today's captures, then the first page of visits.
+curl -fsS -H "Authorization: Bearer <token>" \
+  "http://localhost:9852/api/events?start_date=today&end_date=today&sort=oldest&limit=500"
+curl -fsS -H "Authorization: Bearer <token>" \
+  "http://localhost:9852/api/visits?start_date=today&end_date=today&limit=500"
 # The captures and their count over an exact 24 hours.
 curl -fsS "http://localhost:9852/api/events?start_time=2026-11-24T10:00:00Z&end_time=2026-11-25T10:00:00Z"
 curl -fsS "http://localhost:9852/api/events/count?start_time=2026-11-24T10:00:00Z&end_time=2026-11-25T10:00:00Z"
 ```
 
-A request that is not signed in is a guest's. A guest gets at most 50 results per request from
-`GET /api/events` and `GET /api/visits`, whatever `limit` asks for, so the examples above return 50
-at a time without sign-in: page on with `offset` for the rest. For a day's totals in one request,
-read `GET /api/stats/daily-summary?window=today` (see [Statistics](#statistics)): its visits,
-captures and species cover the whole window with no cap, and each `top_species` row says when that
-species was `last_seen`.
+When sign-in and public access are both enabled, requests without credentials use guest access.
+Guests get at most 50 results per request from `GET /api/events` and `GET /api/visits`. Use `offset`
+to read more pages. With sign-in off, requests have owner access. With sign-in on and public
+access off, requests without credentials return `401`.
+
+For a day's totals in one request, use `GET /api/stats/daily-summary?window=today`. It counts
+visits, captures and species across the full effective window, including any limits set by the
+guest history settings. It has no page size limit, and each `top_species` row includes
+`last_seen`. See [Statistics](#statistics).
 
 - `GET /api/events` Returns one page of events (`limit` 1 to 500, 50 by default; `offset` skips
   that many). While more events match, the response carries an `X-Next-Offset` header with the

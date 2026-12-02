@@ -6055,7 +6055,9 @@ class DetectionRepository:
         from app.repositories.visit_repository import VisitRepository
         from app.services.window_visits import VisitMember, WindowVisits, summarize_window_visits
 
-        visit_cte, visit_params = await VisitRepository(self.db).grouping_cte(start=start_date, end=end_date)
+        visit_cte, visit_params = await VisitRepository(self.db).grouping_cte(
+            start=start_date, end=end_date, exact_utc_window=True
+        )
         canonical_key = self._canonical_key_sql(taxonomy_alias=None)
         async with self.db.execute(
             f"""WITH {visit_cte}
