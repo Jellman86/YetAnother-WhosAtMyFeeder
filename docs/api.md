@@ -510,10 +510,10 @@ current behaviour.
   order they were last skipped (see `defer-review` below). A skipped entry is still counted.
 - `POST /api/events/{event_id}/defer-review` (owner) — **Skip for now**: send a waiting capture to
   the back of the review queue, on every device. Answers `{"event_id": "…", "deferred": true}`.
-  Skipping again moves it behind the captures skipped since. A capture already decided or hidden is
-  left unchanged and answers `"deferred": false`; `404` when there is no such capture. Deciding,
-  hiding or deleting the capture clears the skip, and `undo-decision` restores it with the rest of
-  the capture.
+  Skipping again moves it behind the captures skipped since. A decided or hidden capture, one dated
+  in the future, or one older than the longest supported queue lookback stays unchanged and answers
+  `"deferred": false`. A missing capture returns `404`. Deciding, hiding or deleting the capture
+  clears the skip, and `undo-decision` restores it with the rest of the capture.
 - `POST /api/events/{event_id}/block-species` (owner) — block the species shown for one capture.
   Send `expected_category_name` from that capture. On success, the response is the capture as
   **Unknown bird**, waiting for a name. Its media and rejected classification are preserved.

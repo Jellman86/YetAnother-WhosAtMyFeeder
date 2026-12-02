@@ -14,6 +14,7 @@ from app.utils.diagnostic_redaction import safe_error_message
 from app.database import get_db
 from app.models import DetectionListItemResponse, DetectionResponse
 from app.repositories.detection_repository import DetectionRepository, Detection as StoredDetection
+from app.repositories.detection_repository import REVIEW_QUEUE_MAX_NEW_SPECIES_DAYS
 from app.repositories.explorer_facet_repository import ExplorerFacetRepository, FacetCount, OptionFilter
 from app.repositories.visit_repository import VisitRepository
 from app.config import settings
@@ -1152,7 +1153,9 @@ class NewSpeciesQueueResponse(BaseModel):
 @router.get("/events/new-species", response_model=NewSpeciesQueueResponse)
 async def get_new_species_queue(
     max_sightings: int = Query(default=3, ge=1, le=50, description="A species with more sightings is established"),
-    window_days: int = Query(default=14, ge=1, le=365, description="Only species first seen this recently"),
+    window_days: int = Query(
+        default=14, ge=1, le=REVIEW_QUEUE_MAX_NEW_SPECIES_DAYS, description="Only species first seen this recently"
+    ),
     auth: AuthContext = Depends(require_owner),
 ):
     """Species that appeared recently and no person has confirmed (#310).
@@ -1230,7 +1233,9 @@ async def get_review_queue(
         default=24, ge=1, le=168, description="How far back a detection can still be waiting, for the rolling window"
     ),
     max_sightings: int = Query(default=3, ge=1, le=50, description="A species with more sightings is established"),
-    window_days: int = Query(default=14, ge=1, le=365, description="Only species first seen this recently"),
+    window_days: int = Query(
+        default=14, ge=1, le=REVIEW_QUEUE_MAX_NEW_SPECIES_DAYS, description="Only species first seen this recently"
+    ),
     auth: AuthContext = Depends(require_owner),
 ):
     """Everything waiting on a person: the source of Needs your call (#917).
@@ -1454,7 +1459,7 @@ async def toggle_hide_event(event_id: str, request: Request, auth: AuthContext =
 class ReviewDeferralResponse(BaseModel):
     event_id: str
     deferred: bool = Field(
-        description="Whether the capture now waits at the back of the queue; false for one already decided or hidden"
+        description="Whether the skip was saved. False for a decided, hidden or out-of-range capture."
     )
 
 

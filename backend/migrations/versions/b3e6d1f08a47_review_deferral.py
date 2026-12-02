@@ -6,7 +6,8 @@ skipped. A capture that is decided or hidden no longer waits, so the trigger cle
 in the same statement whichever path wrote the decision; deleting the row removes it with it.
 
 Additive and nullable. Existing rows stay NULL: nothing was skipped before this column existed.
-Downgrade removes the trigger and the column alone.
+The clock keeps skip times in write order even when the wall clock repeats or runs backward.
+Downgrade removes the trigger, clock and column.
 
 Revision ID: b3e6d1f08a47
 Revises: 8c4c2e710ac3
@@ -31,6 +32,12 @@ def _has_column() -> bool:
 def upgrade() -> None:
     if not _has_column():
         op.execute(f"ALTER TABLE detections ADD COLUMN {COLUMN} TEXT")
+    op.execute("""
+        CREATE TABLE IF NOT EXISTS review_deferral_clock (
+            singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+            last_deferred_at TEXT NOT NULL
+        )
+    """)
     op.execute(f"""
         CREATE TRIGGER IF NOT EXISTS {TRIGGER}
         AFTER UPDATE OF manual_tagged, is_hidden ON detections
@@ -44,6 +51,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.execute(f"DROP TRIGGER IF EXISTS {TRIGGER}")
+    op.execute("DROP TABLE IF EXISTS review_deferral_clock")
     # Rebuilding detections would disrupt its evidence triggers and foreign keys.
     if _has_column():
         op.execute(f"ALTER TABLE detections DROP COLUMN {COLUMN}")

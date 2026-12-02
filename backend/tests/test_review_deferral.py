@@ -12,6 +12,7 @@ import pytest
 
 from app.config import settings
 from app.database import get_db
+from app.repositories import detection_repository
 from app.utils.api_datetime import serialize_storage_datetime, utc_naive_now
 from tests.test_undo_review_decision import (  # noqa: F401 - the fixtures are used by name
     SPARROW_COMMON,
@@ -123,6 +124,57 @@ async def test_deferred_captures_come_back_in_the_order_they_were_skipped():
     data = await queue()
 
     assert listed(data) == ["unknown-2", "unknown-3", "unknown-1", "unknown-0"]
+
+
+@pytest.mark.asyncio
+async def test_skips_at_the_same_clock_instant_follow_write_order(monkeypatch):
+    await clear_detections()
+    await seed_established_species()
+    for index in range(3):
+        await seed_unknown(f"unknown-{index}", age_hours=10 - index)
+    fixed_time = utc_naive_now()
+    monkeypatch.setattr(detection_repository, "utc_naive_now", lambda: fixed_time)
+
+    for event in ("unknown-1", "unknown-0"):
+        assert (await defer(event)).json()["deferred"] is True
+
+    assert listed(await queue()) == ["unknown-2", "unknown-1", "unknown-0"]
+    assert (await defer("unknown-1")).json()["deferred"] is True
+    assert listed(await queue()) == ["unknown-2", "unknown-0", "unknown-1"]
+
+
+@pytest.mark.asyncio
+async def test_undo_restores_skip_order_even_when_the_only_deferral_was_cleared(monkeypatch):
+    await clear_detections()
+    await seed_established_species()
+    await seed_unknown("older", age_hours=4)
+    await seed_unknown("newer", age_hours=2)
+    fixed_time = utc_naive_now()
+    monkeypatch.setattr(detection_repository, "utc_naive_now", lambda: fixed_time)
+
+    assert (await defer("newer")).json()["deferred"] is True
+    earlier_skip = await deferred_at("newer")
+    async with api() as client:
+        decision = await client.post("/api/events/newer/hide")
+    assert decision.status_code == 200, decision.text
+    assert await deferred_at("newer") is None
+    assert (await defer("older")).json()["deferred"] is True
+    response = await undo("newer", decision.json()["undo_token"])
+
+    assert response.status_code == 200, response.text
+    assert await deferred_at("newer") == earlier_skip
+    assert listed(await queue()) == ["newer", "older"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("age_hours", [400 * 24, -2])
+async def test_a_capture_outside_the_longest_supported_lookback_is_not_deferred(age_hours):
+    await clear_detections()
+    await seed_unknown("out-of-window", age_hours=age_hours)
+    response = await defer("out-of-window")
+    assert response.status_code == 200, response.text
+    assert response.json()["deferred"] is False
+    assert await deferred_at("out-of-window") is None
 
 
 @pytest.mark.asyncio

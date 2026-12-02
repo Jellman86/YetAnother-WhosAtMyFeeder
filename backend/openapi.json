@@ -18768,7 +18768,7 @@
       "ReviewDeferralResponse": {
         "properties": {
           "deferred": {
-            "description": "Whether the capture now waits at the back of the queue; false for one already decided or hidden",
+            "description": "Whether the skip was saved. False for a decided, hidden or out-of-range capture.",
             "title": "Deferred",
             "type": "boolean"
           },

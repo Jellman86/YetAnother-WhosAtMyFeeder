@@ -44,6 +44,8 @@ def test_review_deferral_migration_upgrade_downgrade_reupgrade(tmp_path):
         upgraded = _schema(db)
         # Nothing was skipped before this column existed.
         assert db.execute("SELECT review_deferred_at FROM detections").fetchall() == [(None,)] * 3
+        assert db.execute("SELECT last_deferred_at FROM review_deferral_clock").fetchall() == []
+        db.execute("INSERT INTO review_deferral_clock VALUES (1, '2026-12-01 09:00:00.000000')")
         db.execute("UPDATE detections SET review_deferred_at = '2026-12-01 09:00:00.000000'")
         db.execute("UPDATE detections SET manual_tagged = 1 WHERE frigate_event = 'decided'")
         db.execute("UPDATE detections SET is_hidden = 1 WHERE frigate_event = 'hidden'")
@@ -65,6 +67,9 @@ def test_review_deferral_migration_upgrade_downgrade_reupgrade(tmp_path):
     alembic("upgrade", REVISION)
     with sqlite3.connect(path) as db:
         assert _schema(db) == upgraded
+        assert db.execute("SELECT last_deferred_at FROM review_deferral_clock").fetchone() == (
+            "2026-12-01 09:00:00.000000",
+        )
 
     alembic("downgrade", PARENT)
     with sqlite3.connect(path) as db:
@@ -76,5 +81,6 @@ def test_review_deferral_migration_upgrade_downgrade_reupgrade(tmp_path):
     with sqlite3.connect(path) as db:
         assert _schema(db) == upgraded
         assert db.execute("SELECT review_deferred_at FROM detections").fetchall() == [(None,)] * 3
+        assert db.execute("SELECT last_deferred_at FROM review_deferral_clock").fetchall() == []
         db.execute("PRAGMA foreign_keys=ON")
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []

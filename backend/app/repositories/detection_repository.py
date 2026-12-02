@@ -48,6 +48,7 @@ CHOOSE_ANOTHER_PHOTOGRAPH_FIRST = "Choose another photograph before removing thi
 
 
 OWNER_SPECIES_REJECTION = "owner_species_rejection"
+REVIEW_QUEUE_MAX_NEW_SPECIES_DAYS = 365
 ReviewReason = Literal["unknown_species", "low_score", "new_species"]
 
 
@@ -2419,25 +2420,43 @@ class DetectionRepository:
     async def defer_review(self, frigate_event: str) -> Optional[bool]:
         """Send a capture to the back of Needs your call (#1183). None when there is no such capture.
 
-        Only a capture still waiting for a person is marked: a decided or hidden one is left as it
-        is, so the mark never outlives the decision that cleared it. Skipping again moves it behind
-        the captures skipped since.
+        A decided or hidden capture, or one outside the longest supported queue lookback, is left
+        unchanged. Skipping again moves it behind the captures skipped since.
         """
-        async with self.db.execute(
-            """
-            UPDATE detections SET review_deferred_at = ?
-            WHERE frigate_event = ?
-              AND COALESCE(is_hidden, 0) = 0
-              AND COALESCE(manual_tagged, 0) = 0
-            """,
-            (serialize_storage_datetime(utc_naive_now()), frigate_event),
-        ) as cursor:
-            deferred = (cursor.rowcount or 0) > 0
-        await self.db.commit()
-        if deferred:
+        await self.db.execute("BEGIN IMMEDIATE")
+        try:
+            async with self.db.execute(
+                "SELECT id, detection_time, is_hidden, manual_tagged FROM detections WHERE frigate_event = ?",
+                (frigate_event,),
+            ) as cursor:
+                capture = await cursor.fetchone()
+            if capture is None:
+                return None
+            row_id, detection_time, hidden, decided = capture
+            now = utc_naive_now()
+            cutoff = now - timedelta(days=REVIEW_QUEUE_MAX_NEW_SPECIES_DAYS)
+            if hidden or decided or not cutoff <= utc_naive_datetime(_parse_datetime(detection_time)) < now:
+                return False
+            async with self.db.execute(
+                "SELECT last_deferred_at FROM review_deferral_clock WHERE singleton = 1"
+            ) as cursor:
+                previous = await cursor.fetchone()
+            # Reserve the next time in SQLite's write order. Undo can restore a cleared mark,
+            # so the last assigned time must survive even when no capture currently has it.
+            if previous:
+                now = max(now, utc_naive_datetime(_parse_datetime(previous[0])) + timedelta(microseconds=1))
+            deferred_at = serialize_storage_datetime(now)
+            await self.db.execute(
+                "INSERT INTO review_deferral_clock (singleton, last_deferred_at) VALUES (1, ?) "
+                "ON CONFLICT (singleton) DO UPDATE SET last_deferred_at = excluded.last_deferred_at",
+                (deferred_at,),
+            )
+            await self.db.execute("UPDATE detections SET review_deferred_at = ? WHERE id = ?", (deferred_at, row_id))
+            await self.db.commit()
             return True
-        async with self.db.execute("SELECT 1 FROM detections WHERE frigate_event = ?", (frigate_event,)) as cursor:
-            return False if await cursor.fetchone() else None
+        finally:
+            if self.db.in_transaction:
+                await self.db.rollback()
 
     async def delete_by_frigate_event(self, frigate_event: str, *, preserve_favorites: bool = False) -> bool:
         """Delete a detection by Frigate event ID. Returns True if deleted."""
