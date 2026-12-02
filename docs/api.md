@@ -500,12 +500,27 @@ current behaviour.
   Captures outside the selected Dashboard window can be opened in Explorer. Other captures
   keep their names. A stale decision returns `409` with the current identification, or `404` if
   the capture is gone. Removing the block in Settings allows future identifications of the
-  species and leaves the capture's current name as saved.
+  species and leaves the capture's current name as saved. The response also carries `undo_token`.
+- `POST /api/events/{event_id}/undo-decision` (owner) — put a capture back exactly as it was
+  before a Needs your call decision. Body: `{"undo_token": "…"}`, the `undo_token` that
+  `PATCH /api/events/{event_id}`, `POST /api/events/{event_id}/hide` or
+  `POST /api/events/{event_id}/block-species` answered with. Only what the decision changed is
+  written back: the names and identity, `manual_tagged`, the audio fields, `is_hidden`,
+  `video_result_blocked` and the owner's species choice. The correction feedback and the rejection
+  record the decision added are removed, and so is the blocked-species entry when that block added
+  it (a species that was already blocked stays blocked, and so does one a later block of another
+  capture relies on). A counted bird renamed with the pick (sent
+  with the same `undo_token`) gets its name back. Returns the capture. `409`
+  (`code: "decision_changed"`) when anything changed the capture after the decision, such as
+  another tab or a finished video result; `410` (`code: "undo_unavailable"`) when the token was
+  already used, belongs to another capture, or was lost when the app restarted. Neither writes
+  anything. Tokens live in memory and each works once.
 - `GET /api/events/{event_id}/classification-status` (owner)
-- `PATCH /api/events/{event_id}` (owner)
+- `PATCH /api/events/{event_id}` (owner). Returns `undo_token`, or `null` when an uploaded video's
+  photo followed the corrected species, which an undo could not put back.
 - `PATCH /api/events/bulk/manual-tag` (owner)
 - `DELETE /api/events/{event_id}` (owner)
-- `POST /api/events/{event_id}/hide` (owner)
+- `POST /api/events/{event_id}/hide` (owner). Hides or shows a detection again; returns `undo_token`.
 - `POST /api/events/{event_id}/move-to-garden` (owner) records a detection of a declared
   domestic bird (see `garden_domestic_birds`) as a confirmed Garden capture of that bird, with
   the detection's label, score and id as `domestic_route` evidence, and hides the detection in the
@@ -1059,6 +1074,7 @@ Guest responses and list projections omit all three.
   stays attached to the matched box when HQ candidates are regenerated.
   A species must be a complete known common or scientific name. Partial or ambiguous names return
   HTTP 400. Send the selected `id` from `/api/species/search` to preserve canonical identity.
+  With `undo_token` from the capture's species pick, undoing that pick restores this bird too.
 - `PATCH /api/frigate/{event_id}/snapshot/candidates/{candidate_id}` (owner). Body:
   `{"dismissed": true}` removes a photo choice; `false` restores it. Pass `candidate_id = "as-recorded"`
   to remove or restore the original Frigate snapshot option. Returns the updated candidate

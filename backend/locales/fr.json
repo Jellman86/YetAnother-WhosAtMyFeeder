@@ -49,7 +49,9 @@
       "reclassification_failed": "Échec de la reclassification",
       "video_analysis_paused": "L’analyse vidéo est temporairement suspendue après plusieurs échecs d’inférence. Réessayez plus tard.",
       "video_analysis_capacity": "L’analyse vidéo a atteint sa capacité maximale. Réessayez une fois les tâches en cours terminées.",
-      "identification_changed": "Cette visite a été modifiée ailleurs. Elle indique maintenant {species}."
+      "identification_changed": "Cette visite a été modifiée ailleurs. Elle indique maintenant {species}.",
+      "decision_changed": "Cette capture a changé après votre décision, elle n'a donc pas été annulée.",
+      "undo_unavailable": "Cette décision ne peut plus être annulée. Corrigez la capture en décidant à nouveau."
     },
     "species": {
       "unknown_bird": "Oiseau Inconnu",

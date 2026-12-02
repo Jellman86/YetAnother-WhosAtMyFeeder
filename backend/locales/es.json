@@ -49,7 +49,9 @@
       "reclassification_failed": "Error en la reclasificación",
       "video_analysis_paused": "El análisis de vídeo está temporalmente en pausa tras varios fallos de inferencia. Inténtelo de nuevo más tarde.",
       "video_analysis_capacity": "El análisis de vídeo está al límite de su capacidad. Inténtelo de nuevo cuando terminen los trabajos actuales.",
-      "identification_changed": "Esta visita se cambió en otro lugar. Ahora dice {species}."
+      "identification_changed": "Esta visita se cambió en otro lugar. Ahora dice {species}.",
+      "decision_changed": "Esta captura cambió después de tu decisión, así que no se deshizo.",
+      "undo_unavailable": "Esta decisión ya no se puede deshacer. Corrige la captura decidiendo de nuevo."
     },
     "species": {
       "unknown_bird": "Ave Desconocida",

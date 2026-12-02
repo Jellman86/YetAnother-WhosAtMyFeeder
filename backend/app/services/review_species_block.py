@@ -6,6 +6,7 @@ from app.config import settings
 from app.config_models import BlockedSpeciesEntry
 from app.database import get_db
 from app.repositories.detection_repository import OWNER_SPECIES_REJECTION, Detection, DetectionRepository
+from app.services.review_decision_undo import decision_undo_ledger, record_decision
 from app.services.settings_update import persist_alongside, run_settings_writer
 from app.utils.blocked_species import is_blocked_species
 from app.utils.canonical_species import should_hide_species_label, unknown_species_labels
@@ -39,6 +40,7 @@ async def _already_rejected(
 class SpeciesBlockResult:
     capture: Detection
     blocked_list_changed: bool
+    undo_token: str | None = None
 
 
 async def block_suggested_species(event_id: str, expected_category: str) -> SpeciesBlockResult | None:
@@ -59,7 +61,11 @@ async def block_suggested_species(event_id: str, expected_category: str) -> Spec
                     category, extra_unknown_labels=unknown_species_labels()
                 ):
                     if await _already_rejected(repo, detection, detection.id, expected_category):
-                        return SpeciesBlockResult(detection, blocked_list_changed=False)
+                        # A retry after a lost answer gets the first block's undo, while it still stands.
+                        standing = decision_undo_ledger.standing_token(
+                            event_id=event_id, kind="block", now=await repo.read_decision_state(event_id)
+                        )
+                        return SpeciesBlockResult(detection, blocked_list_changed=False, undo_token=standing)
                     return None
 
                 cached = await repo.get_taxonomy_names(detection.scientific_name or category)
@@ -73,7 +79,9 @@ async def block_suggested_species(event_id: str, expected_category: str) -> Spec
                     blocked_species=[entry],
                     label=detection.video_classification_label,
                 )
+                before = await repo.read_decision_state(event_id)
                 await repo.reject_species(detection.id, video_result_blocked=video_matches)
+                after = await repo.read_decision_state(event_id)
                 updated = await repo.get_by_frigate_event(event_id)
                 if _matches(entry, label=category, extra_labels=(detection.display_name,)):
                     await db.commit()
@@ -85,6 +93,13 @@ async def block_suggested_species(event_id: str, expected_category: str) -> Spec
             finally:
                 if db.in_transaction:
                     await db.rollback()
-            return SpeciesBlockResult(updated, blocked_list_changed=blocked_list_changed)
+            token = record_decision(
+                event_id=event_id,
+                kind="block",
+                before=before,
+                after=after,
+                added_blocked_entry=entry if blocked_list_changed else None,
+            )
+            return SpeciesBlockResult(updated, blocked_list_changed=blocked_list_changed, undo_token=token)
 
     return await run_settings_writer(write)

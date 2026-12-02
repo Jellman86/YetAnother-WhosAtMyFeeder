@@ -2795,6 +2795,19 @@
               }
             ],
             "title": "Species"
+          },
+          "undo_token": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The species pick this rename goes with, so undoing the pick puts the bird back too",
+            "title": "Undo Token"
           }
         },
         "title": "BirdObservationUpdateRequest",
@@ -3086,6 +3099,643 @@
           "expected_category_name"
         ],
         "title": "BlockSuggestedSpeciesRequest",
+        "type": "object"
+      },
+      "BlockedCaptureResponse": {
+        "description": "The capture after Block this species, with the token that undoes the block.",
+        "properties": {
+          "ai_analysis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Analysis"
+          },
+          "ai_analysis_timestamp": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Analysis Timestamp"
+          },
+          "archive_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archive State"
+          },
+          "audio_confirmed": {
+            "default": false,
+            "title": "Audio Confirmed",
+            "type": "boolean"
+          },
+          "audio_context_species": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Context Species"
+          },
+          "audio_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Score"
+          },
+          "audio_species": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Species"
+          },
+          "bird_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DetectionBirdSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "camera_name": {
+            "title": "Camera Name",
+            "type": "string"
+          },
+          "category_name": {
+            "title": "Category Name",
+            "type": "string"
+          },
+          "classification_input": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClassificationEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "common_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Common Name"
+          },
+          "detection_index": {
+            "title": "Detection Index",
+            "type": "integer"
+          },
+          "detection_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detection Time"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "frigate_event": {
+            "title": "Frigate Event",
+            "type": "string"
+          },
+          "frigate_event_check": {
+            "default": "not_checked",
+            "enum": [
+              "found",
+              "not_found",
+              "unreachable",
+              "timed_out",
+              "unauthorized",
+              "failed",
+              "not_checked"
+            ],
+            "title": "Frigate Event Check",
+            "type": "string"
+          },
+          "frigate_last_checked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frigate Last Checked At"
+          },
+          "frigate_last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frigate Last Error"
+          },
+          "frigate_missing_since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frigate Missing Since"
+          },
+          "frigate_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frigate Score"
+          },
+          "frigate_status": {
+            "default": "present",
+            "title": "Frigate Status",
+            "type": "string"
+          },
+          "has_clip": {
+            "default": false,
+            "title": "Has Clip",
+            "type": "boolean"
+          },
+          "has_frigate_event": {
+            "default": true,
+            "title": "Has Frigate Event",
+            "type": "boolean"
+          },
+          "has_snapshot": {
+            "default": true,
+            "title": "Has Snapshot",
+            "type": "boolean"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "illuminance_lux": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Illuminance Lux"
+          },
+          "initial_classification_input": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClassificationEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "is_favorite": {
+            "default": false,
+            "title": "Is Favorite",
+            "type": "boolean"
+          },
+          "is_hidden": {
+            "default": false,
+            "title": "Is Hidden",
+            "type": "boolean"
+          },
+          "manual_tagged": {
+            "default": false,
+            "title": "Manual Tagged",
+            "type": "boolean"
+          },
+          "observation_latitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observation Latitude"
+          },
+          "observation_location_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observation Location Source"
+          },
+          "observation_longitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observation Longitude"
+          },
+          "observation_notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observation Notes"
+          },
+          "observation_source": {
+            "default": "frigate",
+            "title": "Observation Source",
+            "type": "string"
+          },
+          "reading_agreement": {
+            "anyOf": [
+              {
+                "enum": [
+                  "agree",
+                  "disagree",
+                  "cannot_compare"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reading Agreement"
+          },
+          "scientific_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scientific Name"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "snapshot_reading": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClassificationReading"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "species_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Species Id"
+          },
+          "sub_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sub Label"
+          },
+          "taxa_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taxa Id"
+          },
+          "temperature": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temperature"
+          },
+          "undo_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Undoes this decision through POST /api/events/{event_id}/undo-decision; absent when it cannot be undone",
+            "title": "Undo Token"
+          },
+          "video_classification_backend": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Classification Backend"
+          },
+          "video_classification_diagnostics": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Classification Diagnostics"
+          },
+          "video_classification_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Classification Error"
+          },
+          "video_classification_input_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Classification Input Source"
+          },
+          "video_classification_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Classification Label"
+          },
+          "video_classification_model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Classification Model Id"
+          },
+          "video_classification_model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Classification Model Name"
+          },
+          "video_classification_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Classification Provider"
+          },
+          "video_classification_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Classification Score"
+          },
+          "video_classification_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Classification Status"
+          },
+          "video_classification_timestamp": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Classification Timestamp"
+          },
+          "video_reading": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClassificationReading"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "video_result_blocked": {
+            "default": false,
+            "title": "Video Result Blocked",
+            "type": "boolean"
+          },
+          "weather_cloud_cover": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weather Cloud Cover"
+          },
+          "weather_condition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weather Condition"
+          },
+          "weather_precipitation": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weather Precipitation"
+          },
+          "weather_rain": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weather Rain"
+          },
+          "weather_snowfall": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weather Snowfall"
+          },
+          "weather_wind_direction": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weather Wind Direction"
+          },
+          "weather_wind_speed": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weather Wind Speed"
+          }
+        },
+        "required": [
+          "detection_time",
+          "detection_index",
+          "score",
+          "display_name",
+          "category_name",
+          "frigate_event",
+          "camera_name"
+        ],
+        "title": "BlockedCaptureResponse",
         "type": "object"
       },
       "BlockedLabelLeftoverResponse": {
@@ -12436,6 +13086,18 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "undo_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Undoes this decision through POST /api/events/{event_id}/undo-decision; absent when it cannot be undone",
+            "title": "Undo Token"
           }
         },
         "required": [
@@ -14764,6 +15426,18 @@
               }
             ],
             "title": "Taxa Id"
+          },
+          "undo_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Undoes this decision through POST /api/events/{event_id}/undo-decision; absent when it cannot be undone",
+            "title": "Undo Token"
           }
         },
         "required": [
@@ -25967,6 +26641,57 @@
         "title": "TimezoneRepairSummary",
         "type": "object"
       },
+      "UndoDecisionRequest": {
+        "properties": {
+          "undo_token": {
+            "description": "The `undo_token` the decision answered with",
+            "maxLength": 128,
+            "title": "Undo Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "undo_token"
+        ],
+        "title": "UndoDecisionRequest",
+        "type": "object"
+      },
+      "UndoRefusedDetail": {
+        "description": "Why an undo wrote nothing.",
+        "properties": {
+          "code": {
+            "enum": [
+              "undo_unavailable",
+              "decision_changed"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "description": "Plain-language reason, in the request's language",
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "UndoRefusedDetail",
+        "type": "object"
+      },
+      "UndoRefusedResponse": {
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/UndoRefusedDetail"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "UndoRefusedResponse",
+        "type": "object"
+      },
       "UpdateDetectionRequest": {
         "description": "Request to manually update a detection's species.",
         "properties": {
@@ -33012,7 +33737,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DetectionResponse"
+                  "$ref": "#/components/schemas/BlockedCaptureResponse"
                 }
               }
             },
@@ -33544,6 +34269,87 @@
           }
         ],
         "summary": "Reclassify Event"
+      }
+    },
+    "/api/events/{event_id}/undo-decision": {
+      "post": {
+        "description": "Put a capture back exactly as it was before a Needs your call decision. Owner only.\n\nRefused, writing nothing, when the capture changed after the decision. A block only takes its\nspecies off the blocked list when that block put it there.",
+        "operationId": "undo_review_decision_api_events__event_id__undo_decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "event_id",
+            "required": true,
+            "schema": {
+              "title": "Event Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UndoDecisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetectionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UndoRefusedResponse"
+                }
+              }
+            },
+            "description": "The capture changed after the decision; nothing was written."
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UndoRefusedResponse"
+                }
+              }
+            },
+            "description": "The decision can no longer be undone; nothing was written."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "Undo Review Decision"
       }
     },
     "/api/explorer/search": {

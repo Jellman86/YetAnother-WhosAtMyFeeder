@@ -29,6 +29,7 @@ from app.services.photo_choice_actions import photo_choice_lock
 from app.services.photo_choice_membership import PhotoChoiceNotFound, PhotoChoiceRequestError, resolve_photo_choice
 from app.services.saved_photo_identity import SavedPhoto, resolve_saved_photo
 from app.services.i18n_service import i18n_service
+from app.services.review_decision_undo import record_counted_bird_sync
 from app.utils.language import get_user_language
 from app.utils.api_datetime import utc_naive_datetime
 from app.utils.canonical_species import should_hide_species_label
@@ -792,6 +793,11 @@ class BirdObservationResponse(BaseModel):
 class BirdObservationUpdateRequest(BaseModel):
     species: str | None = Field(default=None, min_length=1, max_length=120)
     is_hidden: bool | None = None
+    undo_token: str | None = Field(
+        default=None,
+        max_length=128,
+        description="The species pick this rename goes with, so undoing the pick puts the bird back too",
+    )
 
 
 class BirdScanRequest(BaseModel):
@@ -1911,7 +1917,12 @@ async def update_counted_bird(
             species = await SpeciesRepository(db).resolve_exact_species(species, get_classifier().labels)
             if not species or should_hide_species_label(species):
                 raise HTTPException(status_code=400, detail="Choose a complete species from the search results")
-            updated = await repo.set_species(event_id, bird_id, species)
+            if update.undo_token:
+                updated = await record_counted_bird_sync(
+                    db, token=update.undo_token, event_id=event_id, bird_id=bird_id, species=species
+                )
+            else:
+                updated = await repo.set_species(event_id, bird_id, species)
         else:
             updated = await repo.set_hidden(event_id, bird_id, bool(update.is_hidden))
         if not updated:

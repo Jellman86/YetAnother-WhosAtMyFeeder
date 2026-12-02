@@ -34,8 +34,8 @@
     import { feederSpeciesEmptyNote, speciesPickerHeading, speciesPickerNames, withoutCurrentSpecies } from '../utils/species-picker';
     import { getManualTagSearchOptions } from '../search/manual-tag-search';
     import { confirmAction } from '../stores/confirm_dialog.svelte';
-    import { advance, createReviewSession, refreshCurrent, type ReviewSession } from '../utils/review-session';
-    import { IdentificationChangedError } from '../api/classifier';
+    import { advance, createReviewSession, refreshCurrent, returnTo, type DecidedStep, type ReviewSession } from '../utils/review-session';
+    import { IdentificationChangedError, UndoRefusedError, type BlockedCapture } from '../api/classifier';
     import { formatDate, formatTime } from '../utils/datetime';
     import { trapFocus } from '../utils/focus-trap';
     import { lockDocumentScroll } from '../utils/document-scroll-lock';
@@ -54,10 +54,13 @@
         moreWaiting?: number;
         /** Why each detection is queued; absent means a low score. */
         reasons?: Map<string, ReviewReason>;
-        onidentify: (detection: Detection, species: string) => Promise<void> | void;
-        onhide: (detection: Detection) => Promise<void> | void;
+        /** Each decision answers with the token that undoes it, or null when it cannot be undone. */
+        onidentify: (detection: Detection, species: string) => Promise<string | null | void> | void;
+        onhide: (detection: Detection) => Promise<string | null | void> | void;
         /** Block the suggested species and return the capture with its name cleared. */
-        onblock?: (detection: Detection) => Promise<Detection>;
+        onblock?: (detection: Detection) => Promise<BlockedCapture>;
+        /** Put the capture back as it was before its decision, and return it as it reads now (#1179). */
+        onundo?: (detection: Detection, undoToken: string) => Promise<Detection>;
         windowKind?: DeskWindowKind;
         /** Delete outright, for when Frigate caught a rock rather than a bird (#375). */
         ondelete?: (detection: Detection) => Promise<void> | void;
@@ -66,7 +69,7 @@
         onbirdschanged?: () => void;
     }
 
-    let { queue, moreWaiting = 0, reasons, onidentify, onhide, onblock, windowKind = 'rolling', ondelete, onopen, onclose, onbirdschanged }: Props = $props();
+    let { queue, moreWaiting = 0, reasons, onidentify, onhide, onblock, onundo, windowKind = 'rolling', ondelete, onopen, onclose, onbirdschanged }: Props = $props();
 
     let session = $state<ReviewSession>(untrack(() => createReviewSession(queue)));
     const rejectedSpecies = $derived(speciesWasRejected(session.current));
@@ -514,21 +517,101 @@
         return trapFocus(dialogEl);
     });
 
-    async function identify(species: string): Promise<void> {
+    // The last decision stays undoable until the next one is made or the dialog closes (#1179).
+    // It is never timed out: someone may still be reading it.
+    interface LastDecision {
+        readonly eventId: string;
+        readonly kind: 'saved' | 'hidden' | 'blocked';
+        /** The species as the line names it, in the reader's naming. */
+        readonly species: string;
+        readonly undoToken: string | null;
+        readonly step: DecidedStep;
+    }
+    type UndoStatus = 'ready' | 'working' | 'undone' | 'changed' | 'unavailable' | 'failed';
+    let lastDecision = $state<LastDecision | null>(null);
+    let undoStatus = $state<UndoStatus>('ready');
+
+    function decided(decision: LastDecision): void {
+        lastDecision = decision;
+        undoStatus = 'ready';
+    }
+
+    const decisionText = $derived.by((): string => {
+        if (!lastDecision) return '';
+        switch (undoStatus) {
+            case 'undone':
+                return $_('dashboard.review_session.decision_undone', { default: 'Undone. This capture is back as it was.' });
+            case 'changed':
+                return $_('dashboard.review_session.undo_changed', {
+                    default: "This capture changed after your decision, so it was not undone. Open its record to see what it reads now."
+                });
+            case 'unavailable':
+                return $_('dashboard.review_session.undo_unavailable', {
+                    default: "This decision can no longer be undone. Correct it from the capture's record."
+                });
+            case 'failed':
+                return $_('dashboard.review_session.undo_failed', { default: "Couldn't undo. Check the connection and try again." });
+        }
+        const saved = lastDecision.kind === 'hidden'
+            ? $_('dashboard.review_session.decision_hidden', { default: 'Hidden as not a bird.' })
+            : lastDecision.kind === 'blocked'
+              ? $_('dashboard.review_session.decision_blocked', { values: { species: lastDecision.species }, default: 'Blocked {species}.' })
+              : $_('dashboard.review_session.decision_saved', { values: { species: lastDecision.species }, default: 'Saved as {species}.' });
+        return lastDecision.undoToken
+            ? saved
+            : `${saved} ${$_('dashboard.review_session.undo_not_offered', { default: 'Its photo changed with the species, so it cannot be undone here.' })}`;
+    });
+    const canUndo = $derived(
+        Boolean(lastDecision?.undoToken && onundo) && (undoStatus === 'ready' || undoStatus === 'working' || undoStatus === 'failed')
+    );
+
+    async function undoLastDecision(): Promise<void> {
+        const decision = lastDecision;
+        if (!decision?.undoToken || !onundo || busy) return;
+        const decidedCapture = session.items.find((item) => item.frigate_event === decision.eventId);
+        if (!decidedCapture) return;
+        busy = true;
+        undoStatus = 'working';
+        try {
+            const restored = await onundo(decidedCapture, decision.undoToken);
+            session = returnTo(session, decision.eventId, { ...decidedCapture, ...restored }, decision.step);
+            lastDecision = { ...decision, undoToken: null };
+            undoStatus = 'undone';
+            await tick();
+            // The Undo button has gone; the capture's own decision area takes the focus.
+            reasonElement?.focus({ preventScroll: true });
+        } catch (error) {
+            if (error instanceof UndoRefusedError) {
+                lastDecision = { ...decision, undoToken: null };
+                undoStatus = error.reason === 'decision_changed' ? 'changed' : 'unavailable';
+            } else {
+                undoStatus = 'failed';
+            }
+        } finally {
+            busy = false;
+        }
+    }
+
+    async function identify(species: string, savedAs: string): Promise<void> {
         const current = session.current;
         if (!current || busy) return;
         const syncTarget = singleUncertainBirdToSync(countedBirds, confidenceThreshold);
         busy = true;
         try {
-            await onidentify(current, species);
+            const undoToken = (await onidentify(current, species)) ?? null;
             if (syncTarget) {
                 try {
-                    await updateCountedBird(current.frigate_event, syncTarget.id, { species });
+                    await updateCountedBird(
+                        current.frigate_event,
+                        syncTarget.id,
+                        undoToken ? { species, undo_token: undoToken } : { species }
+                    );
                     onbirdschanged?.();
                 } catch {
                     // Best-effort: the visit itself is identified; the bird can still be edited in the full record.
                 }
             }
+            decided({ eventId: current.frigate_event, kind: 'saved', species: savedAs, undoToken, step: 'resolved' });
             session = advance(session, 'resolved');
         } catch (error) {
             // Someone else decided first: stay on the visit and show what it says now.
@@ -544,7 +627,8 @@
         if (!current || busy) return;
         busy = true;
         try {
-            await onhide(current);
+            const undoToken = (await onhide(current)) ?? null;
+            decided({ eventId: current.frigate_event, kind: 'hidden', species: '', undoToken, step: 'resolved' });
             session = advance(session, 'resolved');
         } finally {
             busy = false;
@@ -554,9 +638,13 @@
     async function block(): Promise<void> {
         const current = session.current;
         if (!current || busy || !onblock) return;
+        const blockedName = $birdNames(current, settingsStore.displayCommonNames, settingsStore.scientificNamePrimary).primary
+            || current.display_name;
         busy = true;
         try {
-            session = refreshCurrent(session, await onblock(current));
+            const { capture, undoToken } = await onblock(current);
+            session = refreshCurrent(session, capture);
+            decided({ eventId: current.frigate_event, kind: 'blocked', species: blockedName, undoToken, step: 'stayed' });
             await tick();
             reasonElement?.focus({ preventScroll: true });
         } catch (error) {
@@ -579,6 +667,8 @@
         busy = true;
         try {
             await ondelete(current);
+            // Deleting cannot be undone, and the dialog said so before it happened.
+            lastDecision = null;
             session = advance(session, 'resolved');
         } finally {
             busy = false;
@@ -635,7 +725,9 @@
         onkeydown={handleKeydown}
         class="flex h-dvh max-h-dvh w-full max-w-5xl flex-col overflow-hidden rounded-none border border-white/20 bg-surface shadow-2xl sm:h-auto sm:max-h-[92vh] sm:rounded-2xl"
     >
-        <div class="relative flex items-center gap-3 border-b border-slate-200 py-1.5 pl-5 pr-2 dark:border-slate-700">
+        <!-- The last decision's line rides the header, so the capture below never moves for it. On a phone
+             it takes a row of its own under the title. -->
+        <div class="relative flex flex-wrap items-center gap-x-3 border-b border-slate-200 py-1.5 pl-5 pr-2 dark:border-slate-700">
             <div class="flex min-w-0 items-baseline gap-x-2.5">
                 <h2 id="review-session-title" class="wrap-break-word font-display text-base font-bold text-slate-900 dark:text-white">
                     {$_('dashboard.review_queue.title', { default: 'Needs your call' })}
@@ -653,7 +745,33 @@
                 </p>
             </div>
 
-            <DialogCloseButton class="ml-auto" onclick={onclose} />
+            {#if decisionText}
+                <div class="order-last flex min-h-11 min-w-0 basis-full items-center gap-1 sm:order-none sm:ml-auto sm:basis-auto" data-review-decision>
+                    {#if undoStatus === 'ready' || undoStatus === 'working' || undoStatus === 'undone'}
+                        <svg class="h-4 w-4 shrink-0 text-status-ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="m5 12 4 4L19 6" />
+                        </svg>
+                    {/if}
+                    <!-- Read once, from the status below, rather than twice. -->
+                    <p class="min-w-0 py-1 text-xs text-ink sm:truncate" aria-hidden="true" title={decisionText}>{decisionText}</p>
+                    {#if canUndo}
+                        <button
+                            class="btn btn-ghost min-h-11 shrink-0 px-2 text-xs"
+                            disabled={busy}
+                            aria-describedby="review-decision-status"
+                            onclick={undoLastDecision}
+                            data-review-undo
+                        >
+                            {$_('common.undo', { default: 'Undo' })}
+                        </button>
+                    {/if}
+                </div>
+            {/if}
+
+            <DialogCloseButton class={decisionText ? 'ml-auto sm:ml-0' : 'ml-auto'} onclick={onclose} />
+
+            <!-- Always present, so a screen reader hears each decision and each undo as it happens. -->
+            <p id="review-decision-status" class="sr-only" aria-live="polite">{decisionText}</p>
 
             <!-- Progress rides the header's own rule, on every screen size; the words above say it too. -->
             <div class="absolute inset-x-0 -bottom-px h-0.5" aria-hidden="true">
@@ -999,7 +1117,7 @@
                             <button
                                 class="btn btn-primary min-h-11 flex-1 px-3 py-2 text-xs"
                                 disabled={busy}
-                                onclick={() => identify(suggestion)}
+                                onclick={() => identify(suggestion, naming.primary || suggestion)}
                             >
                                 {$_('dashboard.review_session.confirm_species', {
                                     values: { species: naming.primary || suggestion },
@@ -1044,7 +1162,7 @@
                                 <button
                                     class="group flex min-h-11 w-full items-center justify-between gap-3 rounded-lg px-2 py-2 text-left text-sm text-slate-800 transition-colors hover:bg-brand-50 focus-ring disabled:opacity-50 dark:text-slate-100 dark:hover:bg-brand-950/30"
                                     disabled={busy}
-                                    onclick={() => identify(choice.id)}
+                                    onclick={() => identify(choice.id, choice.primary)}
                                 >
                                     <span class="min-w-0">
                                         <span class="block wrap-break-word font-medium">{choice.primary}</span>

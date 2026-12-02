@@ -186,7 +186,15 @@
     "other_confident_hidden": "{count, plural, one {# confident crop} other {# confident crops}} of {species} tucked away.",
     "other_confident_showing": "Showing {count, plural, one {# confident crop} other {# confident crops}} of {species}.",
     "show_other_confident": "Show",
-    "hide_other_confident": "Hide"
+    "hide_other_confident": "Hide",
+    "decision_saved": "Saved as {species}.",
+    "decision_hidden": "Hidden as not a bird.",
+    "decision_blocked": "Blocked {species}.",
+    "decision_undone": "Undone. This capture is back as it was.",
+    "undo_changed": "This capture changed after your decision, so it was not undone. Open its record to see what it reads now.",
+    "undo_unavailable": "This decision can no longer be undone. Correct it from the capture's record.",
+    "undo_failed": "Couldn't undo. Check the connection and try again.",
+    "undo_not_offered": "Its photo changed with the species, so it cannot be undone here."
   },
   "provider_checking": "Checking your accelerator after a runtime change",
   "provider_fallback": "Your selected inference provider is not running",

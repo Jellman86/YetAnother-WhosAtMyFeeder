@@ -186,7 +186,15 @@
     "other_confident_hidden": "{count, plural, other {已折叠 # 个 {species} 的高置信度裁剪。}}",
     "other_confident_showing": "{count, plural, other {正在显示 # 个 {species} 的高置信度裁剪。}}",
     "show_other_confident": "显示",
-    "hide_other_confident": "隐藏"
+    "hide_other_confident": "隐藏",
+    "decision_saved": "已保存为{species}。",
+    "decision_hidden": "已作为非鸟类隐藏。",
+    "decision_blocked": "已屏蔽{species}。",
+    "decision_undone": "已撤销。这条记录已恢复原样。",
+    "undo_changed": "这条记录在你做出决定后已更改，因此未撤销。打开它的记录查看当前内容。",
+    "undo_unavailable": "此决定已无法撤销。请在这条记录的详情中更正。",
+    "undo_failed": "无法撤销。请检查连接后重试。",
+    "undo_not_offered": "照片已随物种一起更改，因此无法在此撤销。"
   },
   "provider_checking": "运行环境变更后正在检查加速器",
   "provider_fallback": "所选推理提供程序未运行",
