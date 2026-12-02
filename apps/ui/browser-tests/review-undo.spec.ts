@@ -30,18 +30,22 @@ interface Fixture {
 
 async function serve(page: Page, queue: Array<typeof starling | typeof unknown>, fixture: Fixture): Promise<void> {
     const reasons: Record<string, string> = { 'review-starling': 'new_species', 'review-unknown': 'unknown_species' };
+    // What the server holds as decided, so a full read lists only what still waits.
+    const decided = new Set<string>();
     await page.route(url => url.pathname.startsWith('/api/'), (route: Route) => {
         const request = route.request();
         const path = new URL(request.url()).pathname;
         const id = path.split('/')[3] ?? '';
         const original = queue.find(item => item.frigate_event === id);
         if (request.method() === 'PATCH' && original) {
+            decided.add(id);
             return route.fulfill({ json: {
                 status: 'updated', event_id: id, new_species: 'Eurasian Tree Sparrow', category_name: 'Passer montanus',
                 scientific_name: 'Passer montanus', common_name: 'Eurasian Tree Sparrow', manual_tagged: true, undo_token: `token-${id}`
             } });
         }
         if (path.endsWith('/defer-review') && original) return route.fulfill({ json: { event_id: id, deferred: true } });
+        if (path.endsWith('/hide') && original) decided.add(id);
         if (path.endsWith('/hide') && original) return route.fulfill({ json: { status: 'updated', event_id: id, is_hidden: true, undo_token: `token-${id}` } });
         if (path.endsWith('/block-species') && original) {
             return route.fulfill({ json: {
@@ -54,13 +58,15 @@ async function serve(page: Page, queue: Array<typeof starling | typeof unknown>,
             if (fixture.undoAnswer === 'changed') {
                 return route.fulfill({ status: 409, json: { detail: { code: 'decision_changed', message: 'This capture changed after your decision, so it was not undone.' } } });
             }
+            decided.delete(id);
             return route.fulfill({ json: original });
         }
         if (path === '/api/events') return route.fulfill({ json: queue });
         if (path === '/api/events/review-queue') {
+            const waiting = queue.filter(event => !decided.has(event.frigate_event));
             return route.fulfill({ json: {
-                items: queue.map(event => ({ event, reason: reasons[event.frigate_event] })), total: queue.length,
-                unresolved_count: queue.length, additional_new_species_count: 0, window_start: start, window_end: new Date().toISOString()
+                items: waiting.map(event => ({ event, reason: reasons[event.frigate_event] })), total: waiting.length,
+                unresolved_count: waiting.length, additional_new_species_count: 0, window_start: start, window_end: new Date().toISOString()
             } });
         }
         if (path === '/api/settings') return route.fulfill({ json: { classification_threshold: 0.6, birdnet_enabled: false } });

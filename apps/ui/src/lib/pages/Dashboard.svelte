@@ -23,7 +23,8 @@
     import type { AudioSummaryResponse, BlockedCapture, Detection, DailySummary } from '../api';
     import { blockSuggestedSpecies, deferReview, deleteDetection, hideDetection, IdentificationChangedError, undoReviewDecision, UndoRefusedError, updateDetectionSpecies, fetchAudioSummary, fetchDailySummary, fetchReviewQueue, fetchLeaderboardSpecies, fetchAudioSpeciesLeaderboard } from '../api';
     import { readRangeCheck, speciesChecksLink, type RangeCheckReading } from '../leaderboard/species-checks';
-    import { latestSkipStatuses, serializeSkipWrites, skipSettled, skipStarted, waitingFrom, withSkipsApplied, type SkipRecord, type WaitingReading } from '../utils/review-skips';
+    import { createCoalescedReader, newerReading, readingFrom, withoutKnownWrites, writeSettled, writeStarted, type LocalWrite, type QueueReading } from '../utils/review-reading';
+    import { latestSkipStatuses, serializeSkipWrites, skipSettled, skipStarted, withSkipsApplied, type SkipRecord } from '../utils/review-skips';
     import { needsYourCall, type ReadingStatus, type SpeciesChecksView } from '../utils/needs-your-call';
     import type { DomesticBirdKey } from '../utils/domestic-birds';
     import { DomesticBirdOffers } from '../utils/domestic-bird-offers.svelte';
@@ -268,7 +269,7 @@
         void writeSkip(detection.frigate_event).then((outcome) => {
             skipRecords = skipSettled(skipRecords, ticket, outcome, queueReadCount);
             // The server would not defer it then. Whether it still waits is the server's to say now.
-            if (outcome === 'refused') reconcileWalkthrough();
+            if (outcome === 'refused') fullReader.request();
             if (outcome === 'failed') {
                 logger.warn('Skip not saved', { event_id: detection.frigate_event });
                 toastStore.show(
@@ -282,43 +283,50 @@
         });
     }
 
-    // Which captures an open walkthrough may still offer is the server's to say, not this page's to
-    // work out from what it clicked and when (#1183). After a refused skip, after every decision or
-    // Undo settles, from this dialog or one closed meanwhile, and before the walkthrough calls the
-    // queue clear, the queue is read again. A read overlapping a decision cannot say what waits, so
-    // it is set aside and taken again once the decision settles.
-    let decisionsInFlight = 0;
-    let decisionChanges = 0;
-    let reconcileRequests = 0;
-    let waitingNow = $state.raw<WaitingReading | null>(null);
+    // What an open walkthrough may still offer is the server's to say (#1183). The page keeps the
+    // latest full reading and the decisions it has written since, on one clock with the skips, and
+    // nothing else (see utils/review-reading.ts). The queue is read in full after a refused skip,
+    // after every decision or Undo settles (from this dialog or one closed meanwhile) and when the
+    // walkthrough finishes, one read at a time.
+    let reviewWrites = $state.raw<readonly LocalWrite[]>([]);
+    let reviewWriteTickets = 0;
+    let latestReading = $state.raw<QueueReading | null>(null);
+    let fullReadFailed = $state(false);
+    const tick = (): number => ++queueReadCount;
 
-    async function whileDeciding<T>(decide: () => Promise<T>): Promise<T> {
-        decisionsInFlight += 1;
-        decisionChanges += 1;
-        waitingNow = null;
+    function acceptReading(reading: QueueReading): void {
+        latestReading = newerReading(latestReading, reading);
+        reviewWrites = withoutKnownWrites(reviewWrites, latestReading);
+    }
+
+    const fullReader = createCoalescedReader(
+        () => {
+            fullReadFailed = false;
+            return readReviewSession();
+        },
+        ({ reading, readingCount }) => acceptReading(readingFrom(reading, readingCount)),
+        (e: unknown) => {
+            fullReadFailed = true;
+            logger.warn('Review queue not read again', { message: getErrorMessage(e) });
+        }
+    );
+
+    async function whileWriting<T>(detection: Detection, write: () => Promise<T>): Promise<T> {
+        const ticket = ++reviewWriteTickets;
+        reviewWrites = writeStarted(reviewWrites, detection.frigate_event, ticket, tick());
         try {
-            return await decide();
+            return await write();
         } finally {
-            decisionsInFlight -= 1;
-            decisionChanges += 1;
-            waitingNow = null;
-            reconcileWalkthrough();
+            reviewWrites = writeSettled(reviewWrites, ticket, tick());
+            fullReader.request();
         }
     }
 
-    /** Starts a fresh read of what waits for the open walkthrough, and returns which read it is. */
-    function reconcileWalkthrough(): number {
-        const request = ++reconcileRequests;
-        if (!reviewSessionOpen || decisionsInFlight > 0) return request;
-        const changes = decisionChanges;
-        void readReviewSession().then(
-            ({ reading }) => {
-                if (request !== reconcileRequests || changes !== decisionChanges || decisionsInFlight > 0 || !reviewSessionOpen) return;
-                waitingNow = waitingFrom(reading, request);
-            },
-            (e: unknown) => logger.warn('Review queue not read again', { message: getErrorMessage(e) })
-        );
-        return request;
+    /** The walkthrough finished: read the queue once more, and answer when it finished. */
+    function walkthroughFinished(): number {
+        const finishedAt = tick();
+        fullReader.request();
+        return finishedAt;
     }
 
     // What is waiting comes from the server, so it covers the whole day and every new species (#917)
@@ -410,8 +418,9 @@
             if (request !== reviewSessionRequest) return;
             reviewSessionReading = reading;
             reviewSessionReadingCount = readingCount;
-            waitingNow = null;
-            // A decision or Undo from a dialog closed meanwhile reads the queue again when it settles.
+            // Its list is what the walkthrough holds. As a reading it counts only where no decision
+            // since makes it stale, and a decision settling meanwhile has read the queue again.
+            acceptReading(readingFrom(reading, readingCount));
             reviewSessionOpen = true;
         } catch (e) {
             if (request !== reviewSessionRequest) return;
@@ -429,7 +438,7 @@
             if (request !== reviewSessionRequest || !reviewSessionOpen) return;
             reviewSessionReading = reading;
             reviewSessionReadingCount = readingCount;
-            waitingNow = null;
+            acceptReading(readingFrom(reading, readingCount));
             reviewSessionKey += 1;
         } catch {
             if (request === reviewSessionRequest) reviewSessionOpen = false;
@@ -1053,16 +1062,19 @@
                 queue={fullQueue.items}
                 moreWaiting={fullQueue.remaining}
                 reasons={fullQueue.reasons}
-                onidentify={(detection, species) => whileDeciding(() => identifyFromQueue(detection, species))}
-                onhide={(detection) => whileDeciding(() => hideFromQueue(detection))}
-                onblock={(detection) => whileDeciding(() => blockFromQueue(detection))}
-                onundo={(detection, token) => whileDeciding(() => undoFromQueue(detection, token))}
+                onidentify={(detection, species) => whileWriting(detection, () => identifyFromQueue(detection, species))}
+                onhide={(detection) => whileWriting(detection, () => hideFromQueue(detection))}
+                onblock={(detection) => whileWriting(detection, () => blockFromQueue(detection))}
+                onundo={(detection, token) => whileWriting(detection, () => undoFromQueue(detection, token))}
                 onskip={skipFromQueue}
                 skipStatuses={latestSkipStatuses(skipRecords)}
-                waiting={waitingNow}
-                onreconcile={reconcileWalkthrough}
+                reading={latestReading}
+                writes={reviewWrites}
+                readFailed={fullReadFailed}
+                onfinish={walkthroughFinished}
+                onretry={() => fullReader.request()}
                 windowKind={deskKind}
-                ondelete={(detection) => whileDeciding(() => deleteFromQueue(detection))}
+                ondelete={(detection) => whileWriting(detection, () => deleteFromQueue(detection))}
                 onopen={(detection) => { reviewSessionOpen = false; openRecord(detection); }}
                 onclose={() => (reviewSessionOpen = false)}
             />

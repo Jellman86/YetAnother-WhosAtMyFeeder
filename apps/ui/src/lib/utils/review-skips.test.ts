@@ -3,12 +3,9 @@ import type { Detection } from '../api';
 import type { ReviewQueueReading } from './review-queue';
 import {
     latestSkipStatuses,
-    noLongerWaiting,
     serializeSkipWrites,
     skipSettled,
     skipStarted,
-    waitingBeyond,
-    waitingFrom,
     withSkipsApplied,
     type SkipRecord
 } from './review-skips';
@@ -138,28 +135,5 @@ describe('withSkipsApplied', () => {
     it('returns the reading itself when no skip changes it', () => {
         const value = reading('alpha');
         expect(withSkipsApplied(value, [], 1)).toBe(value);
-    });
-});
-
-describe('what the server says waits', () => {
-    it('names the captures a complete list no longer holds', () => {
-        const waiting = waitingFrom({ ...reading('bravo'), total: 1 }, 1);
-
-        expect([...noLongerWaiting(['alpha', 'bravo'], waiting)]).toEqual(['alpha']);
-    });
-
-    it('claims nothing from a list that could not hold everything waiting', () => {
-        const waiting = waitingFrom(reading('bravo'), 1);
-
-        expect(waiting.complete).toBe(false);
-        expect(noLongerWaiting(['alpha', 'bravo'], waiting).size).toBe(0);
-        expect(noLongerWaiting(['alpha'], null).size).toBe(0);
-    });
-
-    it('counts what waits beyond the walkthrough', () => {
-        const waiting = waitingFrom({ ...reading('alpha', 'charlie'), total: 5 }, 1);
-
-        expect(waitingBeyond(['alpha', 'bravo'], waiting)).toBe(4);
-        expect(waitingBeyond(['alpha', 'charlie'], waitingFrom({ ...reading('alpha', 'charlie'), total: 2 }, 2))).toBe(0);
     });
 });

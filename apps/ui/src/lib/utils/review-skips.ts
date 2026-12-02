@@ -84,33 +84,3 @@ export function withSkipsApplied(
     ];
     return entries.every((entry, at) => entry === reading.entries[at]) ? reading : { ...reading, entries };
 }
-
-/** What the server listed as waiting, read when no decision was on its way. */
-export interface WaitingReading {
-    readonly eventIds: ReadonlySet<string>;
-    readonly total: number;
-    /** Whether the list holds everything waiting, so a capture missing from it no longer waits. */
-    readonly complete: boolean;
-    /** Which read this is; a later one never loses to an earlier one. */
-    readonly request: number;
-}
-
-export function waitingFrom(reading: ReviewQueueReading, request: number): WaitingReading {
-    return {
-        eventIds: new Set(reading.entries.map((entry) => entry.detection.frigate_event)),
-        total: reading.total,
-        complete: reading.total <= reading.entries.length,
-        request
-    };
-}
-
-/** The captures of `eventIds` the server no longer lists, when its list is the whole queue. */
-export function noLongerWaiting(eventIds: readonly string[], waiting: WaitingReading | null): ReadonlySet<string> {
-    if (!waiting?.complete) return new Set();
-    return new Set(eventIds.filter((eventId) => !waiting.eventIds.has(eventId)));
-}
-
-/** How many captures the server lists that the walkthrough does not hold. */
-export function waitingBeyond(eventIds: readonly string[], waiting: WaitingReading): number {
-    return Math.max(waiting.total - eventIds.filter((eventId) => waiting.eventIds.has(eventId)).length, 0);
-}

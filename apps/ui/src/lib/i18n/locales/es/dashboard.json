@@ -152,6 +152,7 @@
     "done_with_skips": "Cola completada",
     "done_note": "Cada visita tiene especie. Tus correcciones mejoran el orden por cámara.",
     "checking_waiting": "Comprobando qué sigue esperando.",
+    "waiting_check_failed": "No se pudo comprobar qué sigue esperando, así que puede haber más por decidir.",
     "skipped_note": "{count, plural, one {# para más tarde. Sigue en la cola.} other {# para más tarde. Siguen en la cola.}}",
     "skipped_saved": "{count, plural, one {La próxima vez saldrá después de las demás.} other {La próxima vez saldrán después de las demás.}}",
     "skipped_saving": "{count, plural, one {Guardando el salto.} other {Guardando los saltos.}}",

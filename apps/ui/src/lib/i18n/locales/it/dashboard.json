@@ -152,6 +152,7 @@
     "done_with_skips": "Coda completata",
     "done_note": "Ogni visita ha una specie. Le tue correzioni migliorano l'ordinamento per telecamera.",
     "checking_waiting": "Verifica di ciò che è ancora in attesa.",
+    "waiting_check_failed": "Impossibile verificare ciò che è ancora in attesa, quindi potrebbero esserci altre decisioni da prendere.",
     "skipped_note": "{count, plural, one {# rimandata. Resta in coda.} other {# rimandate. Restano in coda.}}",
     "skipped_saved": "{count, plural, one {La prossima volta arriva dopo le altre.} other {La prossima volta arrivano dopo le altre.}}",
     "skipped_saving": "{count, plural, one {Salvataggio del rinvio.} other {Salvataggio dei rinvii.}}",

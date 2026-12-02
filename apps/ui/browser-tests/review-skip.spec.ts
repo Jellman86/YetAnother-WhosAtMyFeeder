@@ -18,6 +18,10 @@ const capture = (id: string, minutes: number) => ({
 const sparrow = { id: 'Passer montanus', common_name: 'Eurasian Tree Sparrow', scientific_name: 'Passer montanus', display_name: 'Eurasian Tree Sparrow' };
 
 interface Server {
+    hideBeforeSave?: Promise<void>;
+    beforeFullReadReply?: (ids: string[]) => Promise<number | void>;
+    externallyDecided?: Set<string>;
+    externallyRestored?: Set<string>;
     /** Every Skip the server saved, in the order it saved them. */
     deferred: string[];
     /** What a skip answers unless `answers` says otherwise: saved, or the connection failing. */
@@ -85,6 +89,7 @@ async function serve(page: Page, queue: Array<ReturnType<typeof capture>>, serve
         }
         if (path.endsWith('/hide') && original) {
             server.hides?.push({ id, body: request.postData() });
+            await server.hideBeforeSave;
             decided.add(id);
             return route.fulfill({ json: { status: 'updated', event_id: id, is_hidden: true, undo_token: `token-${id}` } });
         }
@@ -97,14 +102,20 @@ async function serve(page: Page, queue: Array<ReturnType<typeof capture>>, serve
         if (path === '/api/events') return route.fulfill({ json: queue });
         if (path === '/api/events/review-queue') {
             // As the server orders them: nobody's skips first, then the skipped ones in the order they were skipped.
-            const waiting = queue.filter(item => !decided.has(item.frigate_event));
+            const waiting = queue.filter(item => (!decided.has(item.frigate_event) || server.externallyRestored?.has(item.frigate_event)) && !server.externallyDecided?.has(item.frigate_event));
             const lastSkip = (item: ReturnType<typeof capture>): number => server.deferred.lastIndexOf(item.frigate_event);
             const ordered = [
                 ...waiting.filter(item => lastSkip(item) === -1),
                 ...waiting.filter(item => lastSkip(item) !== -1).sort((a, b) => lastSkip(a) - lastSkip(b))
             ];
+            const limit = Number(new URL(request.url()).searchParams.get('limit'));
+            const listed = ordered.slice(0, limit);
+            if (limit === 500) {
+                const status = await server.beforeFullReadReply?.(listed.map(item => item.frigate_event));
+                if (status) return route.fulfill({ status, json: { detail: 'Review queue unavailable' } });
+            }
             return route.fulfill({ json: {
-                items: ordered.map(event => ({ event, reason: 'unknown_species' })), total: ordered.length,
+                items: listed.map(event => ({ event, reason: 'unknown_species' })), total: ordered.length,
                 unresolved_count: ordered.length, additional_new_species_count: 0, window_start: start, window_end: new Date().toISOString()
             } });
         }
@@ -588,4 +599,203 @@ test('"Not a bird, hide it" asks the server to hide the capture outright, never 
 
     await expect.poll(() => server.hides).toEqual([{ id: 'cap-alpha', body: '{"hidden":true}' }]);
     await showing(modal, 'cap-bravo');
+});
+
+// Review round 4: one server reading, the writes in flight, and one full read at a time.
+const isQueueRead = (url: string, limit: number) => {
+    const u = new URL(url);
+    return u.pathname === '/api/events/review-queue' && Number(u.searchParams.get('limit')) === limit;
+};
+const workQueue = (page: Page) => page.locator('[data-dashboard-review-queue]').getByRole('button', { name: 'Work through the queue' });
+
+test('opening discards a queue snapshot if a decision finishes before that snapshot arrives', async ({ page }) => {
+    const decision = gate();
+    const openingRead = gate();
+    const server: Server = { deferred: [], deferAnswer: 'saved', undoes: [], decisionsStarted: [], decisionBeforeSave: decision.promise };
+    await serve(page, queueOfTwo(), server);
+    const modal = await openQueue(page);
+    await showing(modal, 'cap-alpha');
+    await pickSparrow(modal);
+    await expect.poll(() => server.decisionsStarted).toEqual(['cap-alpha']);
+    await modal.getByRole('button', { name: 'Close', exact: true }).click();
+    let snapshot: string[] = [];
+    server.beforeFullReadReply = async ids => {
+        if (snapshot.length) return;
+        snapshot = ids;
+        await openingRead.promise;
+    };
+    await workQueue(page).click();
+    await expect.poll(() => snapshot).toEqual(['cap-alpha', 'cap-bravo']);
+    const freshCard = page.waitForResponse(r => isQueueRead(r.url(), 8));
+    decision.release();
+    expect((await (await freshCard).json()).total).toBe(1);
+    openingRead.release();
+
+    await expect(modal).toBeVisible();
+    await expect(modal.getByRole('button', { name: 'Not a bird, hide it' })).toBeEnabled();
+    await showing(modal, 'cap-bravo');
+});
+
+test('opening discards a queue snapshot if a hide finishes before that snapshot arrives', async ({ page }) => {
+    const decision = gate();
+    const openingRead = gate();
+    const server: Server = { deferred: [], deferAnswer: 'saved', undoes: [], hides: [], hideBeforeSave: decision.promise };
+    await serve(page, queueOfTwo(), server);
+    const modal = await openQueue(page);
+    await showing(modal, 'cap-alpha');
+    await modal.getByRole('button', { name: 'Not a bird, hide it' }).click();
+    await expect.poll(() => server.hides?.map(hide => hide.id)).toEqual(['cap-alpha']);
+    await modal.getByRole('button', { name: 'Close', exact: true }).click();
+    let snapshot: string[] = [];
+    server.beforeFullReadReply = async ids => {
+        if (snapshot.length) return;
+        snapshot = ids;
+        await openingRead.promise;
+    };
+    await workQueue(page).click();
+    await expect.poll(() => snapshot).toEqual(['cap-alpha', 'cap-bravo']);
+    const freshCard = page.waitForResponse(r => isQueueRead(r.url(), 8));
+    decision.release();
+    expect((await (await freshCard).json()).total).toBe(1);
+    openingRead.release();
+
+    await expect(modal).toBeVisible();
+    await expect(modal.getByRole('button', { name: 'Not a bird, hide it' })).toBeEnabled();
+    await showing(modal, 'cap-bravo');
+});
+
+test('deciding the next capture keeps a known-absent capture retired and counts the save', async ({ page }) => {
+    const firstSkip = gate();
+    const decision = gate();
+    const server: Server = { deferred: [], deferAnswer: 'saved', undoes: [], started: [], decisionsStarted: [],
+        holds: new Map([['cap-alpha', firstSkip.promise]]), answers: { 'cap-alpha': 'decided' }, decisionBeforeSave: decision.promise };
+    await serve(page, queueOfTwo(), server);
+    const modal = await openQueue(page);
+    await skip(modal);
+    await showing(modal, 'cap-bravo');
+    await skip(modal);
+    await showing(modal, 'cap-alpha');
+    firstSkip.release();
+    await showing(modal, 'cap-bravo');
+    await pickSparrow(modal);
+    await expect.poll(() => server.decisionsStarted).toEqual(['cap-bravo']);
+    const pictureWhileSaving = await modal.locator('img[src*="cap-alpha"]').count();
+    decision.release();
+    await saved(modal);
+    await expect(modal.getByRole('heading', { name: 'Queue clear' })).toBeVisible();
+    expect.soft(pictureWhileSaving).toBe(0);
+    await expect(position(modal)).toHaveText('1 decided, 0 skipped, 1 no longer waiting');
+});
+
+test('the last decision needs a post-walkthrough read and coalesces simultaneous full reads', async ({ page }) => {
+    const read = gate();
+    const server: Server = { deferred: [], deferAnswer: 'saved', undoes: [], decisionsStarted: [] };
+    await serve(page, [capture('cap-alpha', 30)], server);
+    const modal = await openQueue(page);
+    await showing(modal, 'cap-alpha');
+    const fullReads: string[][] = [];
+    server.beforeFullReadReply = async ids => { fullReads.push(ids); await read.promise; };
+    await pickSparrow(modal);
+    await saved(modal);
+    await expect(modal.getByText('Checking what is still waiting.')).toBeVisible();
+    await expect(modal.getByRole('heading', { name: 'Queue clear' })).toHaveCount(0);
+    await expect.poll(() => fullReads.length).toBeGreaterThanOrEqual(1);
+    const overlapping = fullReads.length;
+    read.release();
+    await expect(modal.getByRole('heading', { name: 'Queue clear' })).toBeVisible();
+    expect(overlapping).toBe(1);
+});
+
+test('when the completion read fails it stops saying it is checking', async ({ page }) => {
+    const server: Server = { deferred: [], deferAnswer: 'saved', undoes: [] };
+    await serve(page, [capture('cap-alpha', 30)], server);
+    const modal = await openQueue(page);
+    await showing(modal, 'cap-alpha');
+    let fullReads = 0;
+    server.beforeFullReadReply = async () => { fullReads += 1; return 503; };
+    const unavailable = page.waitForResponse(r => isQueueRead(r.url(), 500) && r.status() === 503);
+    await pickSparrow(modal);
+    await saved(modal);
+    await unavailable;
+    await expect(modal.getByRole('heading', { name: 'Queue clear' })).toHaveCount(0);
+    await expect(modal.getByText('Checking what is still waiting.')).toHaveCount(0);
+    expect(fullReads).toBeLessThanOrEqual(2);
+});
+
+test('a capture shown again in Explorer is still waiting even if this walkthrough already hid it', async ({ page }) => {
+    const externallyRestored = new Set<string>();
+    const server: Server = { deferred: [], deferAnswer: 'saved', undoes: [], externallyRestored };
+    await serve(page, queueOfTwo(), server);
+    const modal = await openQueue(page);
+    await showing(modal, 'cap-alpha');
+    const afterHideRead = page.waitForResponse(r => isQueueRead(r.url(), 500));
+    await modal.getByRole('button', { name: 'Not a bird, hide it' }).click();
+    await showing(modal, 'cap-bravo');
+    const afterHide = await (await afterHideRead).json();
+    expect(afterHide.items[0].event.frigate_event).toBe('cap-bravo');
+
+    externallyRestored.add('cap-alpha');
+    const read = page.waitForResponse(r => isQueueRead(r.url(), 500));
+    await pickSparrow(modal);
+    await saved(modal);
+    const result = await (await read).json();
+    expect(result.total).toBe(1);
+    expect(result.items[0].event.frigate_event).toBe('cap-alpha');
+    await expect(modal.getByText('Checking what is still waiting.')).toHaveCount(0);
+    await expect(modal.getByRole('heading', { name: 'Queue clear' })).toHaveCount(0);
+    await expect(modal.locator('[data-review-more-waiting]')).toContainText('1 more is waiting');
+});
+
+test('a late reconciliation from before a decision cannot supersede a newer reading', async ({ page }) => {
+    const first = gate();
+    const mutation = gate();
+    const externallyDecided = new Set<string>();
+    const server: Server = {
+        deferred: [], deferAnswer: 'saved', undoes: [], decisionsStarted: [],
+        answers: { 'cap-alpha': 'decided' }, decisionBeforeSave: mutation.promise, externallyDecided
+    };
+    await serve(page, [...queueOfTwo(), capture('cap-charlie', 10)], server);
+    const modal = await openQueue(page);
+    await showing(modal, 'cap-alpha');
+    const started: string[][] = [];
+    server.beforeFullReadReply = async ids => {
+        started.push(ids);
+        if (started.length === 1) await first.promise;
+    };
+    await skip(modal);
+    await expect.poll(() => started[0]).toEqual(['cap-bravo', 'cap-charlie']);
+    await showing(modal, 'cap-bravo');
+    await pickSparrow(modal);
+    await expect.poll(() => server.decisionsStarted).toEqual(['cap-bravo']);
+    externallyDecided.add('cap-charlie');
+    mutation.release();
+    await saved(modal);
+    // One full read at a time: the read that would show Charlie decided waits behind the older one,
+    // so Charlie stays on screen until both have answered.
+    await showing(modal, 'cap-charlie');
+    const superseded = page.waitForResponse(async response => isQueueRead(response.url(), 500)
+        && (await response.json()).total === 2);
+    first.release();
+    await superseded;
+    await expect(modal.getByRole('heading', { name: 'Queue clear' })).toBeVisible();
+    await expect(position(modal)).toHaveText('1 decided, 0 skipped, 2 no longer waiting');
+});
+
+test('multiple straightforward saves keep no more than one full queue request in flight', async ({ page }) => {
+    const hold = gate();
+    const server: Server = { deferred: [], deferAnswer: 'saved', undoes: [] };
+    await serve(page, Array.from({ length: 4 }, (_, i) => capture('cap-' + i, 20 - i)), server);
+    const modal = await openQueue(page);
+    await showing(modal, 'cap-0');
+    const requests: string[][] = [];
+    server.beforeFullReadReply = async ids => { requests.push(ids); await hold.promise; };
+    for (let index = 0; index < 4; index++) {
+        await showing(modal, 'cap-' + index);
+        await pickSparrow(modal);
+    }
+    await expect(modal.getByText('Checking what is still waiting.')).toBeVisible();
+    const overlapping = requests.length;
+    hold.release();
+    await expect(modal.getByRole('heading', { name: 'Queue clear' })).toBeVisible();
+    expect(overlapping).toBe(1);
 });

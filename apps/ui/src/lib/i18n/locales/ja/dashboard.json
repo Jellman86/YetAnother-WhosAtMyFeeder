@@ -152,6 +152,7 @@
     "done_with_skips": "キューを処理しました",
     "done_note": "すべての訪問に種名が付きました。修正はカメラごとの並び順に反映されます。",
     "checking_waiting": "まだ待っているものを確認しています。",
+    "waiting_check_failed": "まだ待っているものを確認できませんでした。判断が必要なものがほかにもあるかもしれません。",
     "skipped_note": "{count, plural, other {# 件を後回しにしました。キューに残ります。}}",
     "skipped_saved": "{count, plural, other {次回はほかのものの後に表示されます。}}",
     "skipped_saving": "{count, plural, other {スキップを保存しています。}}",

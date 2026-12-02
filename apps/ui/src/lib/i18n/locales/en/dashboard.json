@@ -152,6 +152,7 @@
     "done_with_skips": "Queue worked through",
     "done_note": "Every visit has a species. Your corrections feed the per-camera ranking.",
     "checking_waiting": "Checking what is still waiting.",
+    "waiting_check_failed": "Couldn't check what is still waiting, so there may be more to decide.",
     "skipped_note": "{count, plural, one {# left for later. It stays in the queue.} other {# left for later. They stay in the queue.}}",
     "skipped_saved": "{count, plural, one {It comes after the others next time.} other {They come after the others next time.}}",
     "skipped_saving": "{count, plural, one {Saving the skip.} other {Saving the skips.}}",
