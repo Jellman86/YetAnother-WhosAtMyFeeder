@@ -2324,10 +2324,10 @@ length oracle.
    in addition to connection/heartbeat frames; none carries an ID or any other field. Fetch
    allowed data through the public HTTP API and refresh sharing preferences.
    `public_history_narrowed` means records left the shared history (a delete, including an
-   automatic false-positive removal, or an update whose record is now hidden). Discard answers
+   automatic false-positive removal, or a detection or audio call that was just hidden). Discard answers
    requested before the signal and use the next scheduled refresh to reread within the guest rate
-   limit. `public_history_changed` covers new captures, other detection updates and audio history
-   changes. Clients can keep earlier answers until that refresh.
+   limit. `public_history_changed` covers new captures, other detection updates and restored audio
+   calls. Clients can keep earlier answers until that refresh.
 
 ## See Also
 
