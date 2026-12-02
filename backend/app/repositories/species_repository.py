@@ -8,7 +8,6 @@ import aiosqlite
 from app.utils.species_aliases import looks_like_scientific_name, parse_species_alias_label
 
 
-
 # The species picker's opening ranking. It reads only idx_detections_hidden_species_time (the flag,
 # the name and the time), so it never visits a capture's row (#1188).
 MOST_DETECTED_LABELS_SQL = """
@@ -17,6 +16,7 @@ MOST_DETECTED_LABELS_SQL = """
     GROUP BY display_name
     ORDER BY COUNT(*) DESC, MAX(detection_time) DESC
 """
+
 
 class SpeciesRepository:
     """Own SQL used by the species HTTP surface."""
