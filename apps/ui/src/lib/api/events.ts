@@ -1,4 +1,4 @@
-import { API_BASE, apiFetch, fetchWithAbort, handleResponse } from './core';
+import { API_BASE, apiFetch, apiFetchJson, fetchWithAbort, handleResponse } from './core';
 import type { components, paths } from './generated/openapi';
 import type { Detection } from './types';
 
@@ -285,8 +285,13 @@ export type ReviewQueueResponse = paths['/api/events/review-queue']['get']['resp
 /** Everything waiting on a person, oldest first and skipped captures last, with the full count. Owner only. */
 type ReviewQueueWindow = NonNullable<paths['/api/events/review-queue']['get']['query']['window']>;
 
+/** How long one read of the queue may take, body included, before it fails and can be tried again. */
+const REVIEW_QUEUE_TIMEOUT_MS = 30_000;
+
 /** What waits on the owner in `window`: the Dashboard's Today or its last 24 hours. */
-export async function fetchReviewQueue(options: { limit: number; window?: ReviewQueueWindow; signal?: AbortSignal }): Promise<ReviewQueueResponse> {
-    const response = await apiFetch(`${API_BASE}/events/review-queue?limit=${options.limit}&window=${options.window ?? 'rolling'}`, { signal: options.signal });
-    return handleResponse<ReviewQueueResponse>(response);
+export function fetchReviewQueue(options: { limit: number; window?: ReviewQueueWindow; signal?: AbortSignal }): Promise<ReviewQueueResponse> {
+    return apiFetchJson<ReviewQueueResponse>(
+        `${API_BASE}/events/review-queue?limit=${options.limit}&window=${options.window ?? 'rolling'}`,
+        { signal: options.signal, timeoutMs: REVIEW_QUEUE_TIMEOUT_MS }
+    );
 }

@@ -1062,7 +1062,11 @@
                 queue={fullQueue.items}
                 moreWaiting={fullQueue.remaining}
                 reasons={fullQueue.reasons}
-                onidentify={(detection, species) => whileWriting(detection, () => identifyFromQueue(detection, species))}
+                onidentify={(detection, species, followUp) => whileWriting(detection, async () => {
+                    const undoToken = await identifyFromQueue(detection, species);
+                    await followUp?.(undoToken);
+                    return undoToken;
+                })}
                 onhide={(detection) => whileWriting(detection, () => hideFromQueue(detection))}
                 onblock={(detection) => whileWriting(detection, () => blockFromQueue(detection))}
                 onundo={(detection, token) => whileWriting(detection, () => undoFromQueue(detection, token))}

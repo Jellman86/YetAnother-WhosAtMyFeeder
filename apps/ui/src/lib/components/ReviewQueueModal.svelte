@@ -56,8 +56,16 @@
         moreWaiting?: number;
         /** Why each detection is queued; absent means a low score. */
         reasons?: Map<string, ReviewReason>;
-        /** Each decision answers with the token that undoes it, or null when it cannot be undone. */
-        onidentify: (detection: Detection, species: string) => Promise<string | null | void> | void;
+        /**
+         * Each decision answers with the token that undoes it, or null when it cannot be undone. A pick
+         * may carry `followUp`, the rest of the same decision (the counted bird it renames), for the
+         * page to run before it counts the decision as settled.
+         */
+        onidentify: (
+            detection: Detection,
+            species: string,
+            followUp?: (undoToken: string | null) => Promise<void>
+        ) => Promise<string | null | void> | void;
         onhide: (detection: Detection) => Promise<string | null | void> | void;
         /** Block the suggested species and return the capture with its name cleared. */
         onblock?: (detection: Detection) => Promise<BlockedCapture>;
@@ -681,19 +689,26 @@
         const before = session;
         busy = true;
         try {
-            const undoToken = (await onidentify(current, species)) ?? null;
-            if (syncTarget) {
-                try {
-                    await updateCountedBird(
-                        current.frigate_event,
-                        syncTarget.id,
-                        undoToken ? { species, undo_token: undoToken } : { species }
-                    );
-                    onbirdschanged?.();
-                } catch {
-                    // Best-effort: the visit itself is identified; the bird can still be edited in the full record.
-                }
-            }
+            // The counted bird the pick renames is part of the same decision: it settles inside it, so no
+            // reading of the queue can take the capture away before the decision is recorded here.
+            let followedUp = false;
+            const followUp = syncTarget
+                ? async (token: string | null): Promise<void> => {
+                      followedUp = true;
+                      try {
+                          await updateCountedBird(
+                              current.frigate_event,
+                              syncTarget.id,
+                              token ? { species, undo_token: token } : { species }
+                          );
+                          onbirdschanged?.();
+                      } catch {
+                          // Best-effort: the visit itself is identified; the bird can still be edited in the full record.
+                      }
+                  }
+                : undefined;
+            const undoToken = (await onidentify(current, species, followUp)) ?? null;
+            if (followUp && !followedUp) await followUp(undoToken);
             decided({ eventId: current.frigate_event, kind: 'saved', species: savedAs, undoToken, before });
             walkState = advancePast(session, current.frigate_event, 'resolved');
         } catch (error) {

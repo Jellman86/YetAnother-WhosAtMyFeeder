@@ -19,6 +19,7 @@ const sparrow = { id: 'Passer montanus', common_name: 'Eurasian Tree Sparrow', s
 
 interface Server {
     hideBeforeSave?: Promise<void>;
+    beforeBirdPatchReply?: (body: unknown) => Promise<void>;
     beforeFullReadReply?: (ids: string[]) => Promise<number | void>;
     externallyDecided?: Set<string>;
     externallyRestored?: Set<string>;
@@ -77,6 +78,10 @@ async function serve(page: Page, queue: Array<ReturnType<typeof capture>>, serve
             server.deferred.push(id);
             return route.fulfill({ json: { event_id: id, deferred: true } });
         }
+        if (path === '/api/frigate/cap-alpha/birds/1' && request.method() === 'PATCH' && server.beforeBirdPatchReply) {
+            await server.beforeBirdPatchReply(request.postDataJSON());
+            return route.fulfill({ json: { id: 1, species: sparrow.id, manual_species: true, is_hidden: false, is_unknown: false } });
+        }
         if (request.method() === 'PATCH' && original) {
             server.decisionsStarted?.push(id);
             await server.decisionBeforeSave;
@@ -120,7 +125,21 @@ async function serve(page: Page, queue: Array<ReturnType<typeof capture>>, serve
             } });
         }
         if (path === '/api/settings') return route.fulfill({ json: { classification_threshold: 0.6, birdnet_enabled: false } });
-        if (path.endsWith('/snapshot/candidates')) return route.fulfill({ json: { candidates: [], birds: [] } });
+        if (path.endsWith('/snapshot/candidates')) return route.fulfill({ json: {
+            candidates: [], birds: id === 'cap-alpha' && server.beforeBirdPatchReply ? [{
+                id: 1, bird_index: 0, candidate_id: 'cap-alpha__observed__0', clip_variant: 'recording', frame_index: 192,
+                crop_box: [900, 500, 990, 590], detector_confidence: 0.88, species: 'Unknown Bird',
+                classifier_label: sparrow.id, classifier_common_name: sparrow.common_name, classifier_score: 0.31,
+                identity_source: 'crop', identity_score: 0.31, tracked: false,
+                manual_species: false, is_hidden: false, is_unknown: true
+            }, {
+                id: 2, bird_index: 1, candidate_id: 'cap-alpha__observed__1', clip_variant: 'recording', frame_index: 192,
+                crop_box: [1500, 900, 1720, 1140], detector_confidence: 0.94, species: 'Corvus monedula',
+                common_name: 'Western Jackdaw', scientific_name: 'Coloeus monedula', classifier_label: 'Corvus monedula',
+                classifier_score: 0.81, identity_source: 'crop', identity_score: 0.81, tracked: false,
+                manual_species: false, is_hidden: false, is_unknown: false
+            }] : []
+        } });
         if (/\/(?:snapshot|thumbnail)(?:\.jpg)?$/.test(path)) return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"/>' });
         if (path === '/api/species/search') return route.fulfill({ json: [sparrow] });
         if (path === '/api/leaderboard/species') return route.fulfill({ json: noSpeciesChecks });
@@ -798,4 +817,100 @@ test('multiple straightforward saves keep no more than one full queue request in
     hold.release();
     await expect(modal.getByRole('heading', { name: 'Queue clear' })).toBeVisible();
     expect(overlapping).toBe(1);
+});
+
+// Review round 5: a decision is in flight until all of it has settled, and no full read waits for ever.
+test('a saved identification with a counted-bird update still goes into the decided tally', async ({ page }) => {
+    const birdReply = gate();
+    let birdWrite: unknown;
+    const server: Server = { deferred: [], deferAnswer: 'saved', undoes: [], beforeBirdPatchReply: async body => {
+        birdWrite = body;
+        await birdReply.promise;
+    } };
+    await serve(page, [capture('cap-alpha', 30)], server);
+    const modal = await openQueue(page);
+    await expect(modal.locator('[data-counted-bird-row="1"]')).toBeVisible();
+    await pickSparrow(modal);
+    await expect.poll(() => birdWrite).toEqual({ species: sparrow.id, undo_token: 'token-cap-alpha' });
+    // The capture's own save is done and the queue no longer lists it, but the decision is not:
+    // nothing may count it as gone, or finish the walkthrough, until the bird's reply too.
+    let finishedWhileUpdatingBird = false;
+    try {
+        await expect(modal.getByRole('heading', { name: 'Queue clear' })).toBeVisible({ timeout: 1500 });
+        finishedWhileUpdatingBird = true;
+    } catch {
+        // Remaining on the current capture until the action resolves is also valid.
+    }
+    birdReply.release();
+    await saved(modal);
+    await expect(modal.getByRole('heading', { name: 'Queue clear' })).toBeVisible();
+    expect(finishedWhileUpdatingBird).toBe(false);
+    await expect(position(modal)).toHaveText('1 decided, 0 skipped');
+    await expect(modal.locator('[data-review-left-elsewhere]')).toHaveCount(0);
+    await modal.getByRole('button', { name: 'Undo', exact: true }).click();
+    await showing(modal, 'cap-alpha');
+    expect(server.undoes).toEqual(['cap-alpha']);
+});
+
+test('Retry confirms the queue without replaying the saved decision', async ({ page }) => {
+    const server: Server = { deferred: [], deferAnswer: 'saved', undoes: [], decisionsStarted: [] };
+    await serve(page, [capture('cap-alpha', 30)], server);
+    const modal = await openQueue(page);
+    await showing(modal, 'cap-alpha');
+    server.beforeFullReadReply = async () => 503;
+    await pickSparrow(modal);
+    await saved(modal);
+    const retry = modal.getByRole('button', { name: 'Retry', exact: true });
+    await expect(retry).toBeVisible();
+    await expect(modal.locator('[data-review-check-failed]')).toContainText("Couldn't check what is still waiting");
+    await expect(modal.getByText('Checking what is still waiting.')).toHaveCount(0);
+    server.beforeFullReadReply = async () => undefined;
+    await retry.click();
+    await expect(modal.getByRole('heading', { name: 'Queue clear' })).toBeVisible();
+    await expect(retry).toHaveCount(0);
+    expect(server.decisionsStarted).toEqual(['cap-alpha']);
+});
+
+test('a full read that never answers gives way at its time limit to the read after the walkthrough', async ({ page }) => {
+    await page.clock.install();
+    const stalled = gate();
+    const reads: string[][] = [];
+    const server: Server = { deferred: [], deferAnswer: 'saved', undoes: [] };
+    await serve(page, [capture('cap-alpha', 30)], server);
+    const modal = await openQueue(page);
+    await showing(modal, 'cap-alpha');
+    server.beforeFullReadReply = async ids => {
+        reads.push(ids);
+        if (reads.length === 1) await stalled.promise;
+    };
+    await pickSparrow(modal);
+    await saved(modal);
+    await expect.poll(() => reads.length).toBe(1);
+    await expect(modal.locator('[data-review-checking]')).toBeVisible();
+
+    await page.clock.fastForward(31_000);
+
+    await expect(modal.getByRole('heading', { name: 'Queue clear' })).toBeVisible();
+    expect(reads.length).toBe(2);
+    stalled.release();
+});
+
+test('a final read that never answers ends in Retry, not in checking for ever', async ({ page }) => {
+    await page.clock.install();
+    const stalled = gate();
+    const server: Server = { deferred: [], deferAnswer: 'saved', undoes: [] };
+    await serve(page, [capture('cap-alpha', 30)], server);
+    const modal = await openQueue(page);
+    await showing(modal, 'cap-alpha');
+    server.beforeFullReadReply = async () => { await stalled.promise; };
+    await pickSparrow(modal);
+    await saved(modal);
+    await expect(modal.locator('[data-review-checking]')).toBeVisible();
+
+    await page.clock.fastForward(31_000);
+    await page.clock.fastForward(31_000);
+
+    await expect(modal.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+    await expect(modal.locator('[data-review-checking]')).toHaveCount(0);
+    stalled.release();
 });
