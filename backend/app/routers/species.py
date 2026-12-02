@@ -625,6 +625,10 @@ async def search_species(
 
     if hydrate_missing and results:
         await _hydrate_species_search_results(results, lang)
+        if not q:
+            # Hydration can be the first to name a recorded label's species, and that species may be
+            # blocked: offering it as seen here would only end in a refused pick.
+            results = [result for result in results if not _is_blocked_search_result(result["id"], result)]
         # Hydration can reveal that two labels name the same species after the
         # first pass already decided they were different.
         results = _dedupe_species_search_results(results)
