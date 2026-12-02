@@ -826,6 +826,7 @@ test('a refill read asked for before a tick of Include Unknown bird cannot bring
     let releaseRefillRead: () => void = () => undefined;
     const refillReadAnswer = new Promise<void>(resolve => { releaseRefillRead = resolve; });
     await page.route('**/api/leaderboard/species?*', route => route.fulfill({ json: { span: 'month', species: withUnknown, window_start: start, window_end: end } }));
+    await page.route('**/api/refills/cameras', route => route.fulfill({ json: { cameras: ['birdcam'], source: 'chosen' } }));
     await page.route('**/api/refills', async route => {
         const body = route.request().postDataJSON() as { refilled_at: string; camera_name: string | null; note: string | null };
         const refill = { id: 40 + saved.length, refilled_at: body.refilled_at, camera_name: body.camera_name, note: body.note };
