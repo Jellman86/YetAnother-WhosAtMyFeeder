@@ -1,4 +1,4 @@
-import { test, expect, type Locator } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 
 const start = '2026-09-01T00:00:00Z';
 const end = '2026-09-08T00:00:00Z';
@@ -292,6 +292,133 @@ test('a visit opens its pop-out on keyboard focus, arrows move between visits an
     await page.keyboard.press('Escape');
     await expect(page.locator('[data-capture-wall-popout]')).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+// The record is another page; standing it in keeps the fixture from booting the whole app.
+async function standInRecord(page: Page): Promise<void> {
+    await page.route(url => url.pathname === '/events', route => route.fulfill({ contentType: 'text/html', body: '<h1>Record</h1>' }));
+}
+
+test('a photograph opens the record of the capture it shows, not its species (#1185)', async ({ page }) => {
+    wallCaptures = captures(30);
+    await standInRecord(page);
+    await page.reload();
+    const tile = page.locator('[data-capture-wall-tile]').nth(5);
+    await expect(tile).toBeVisible();
+    const event = await tile.getAttribute('data-capture-wall-event');
+    expect(event).toMatch(/^wall-\d+$/);
+    await expect(tile).toHaveAttribute('href', `/events?event=${event}`);
+    await tile.click();
+    await expect(page).toHaveURL(new RegExp(`/events\\?event=${event}$`));
+});
+
+test('a visit the rankings do not name still opens its record', async ({ page }) => {
+    wallCaptures = captures(30).map((capture, index) => (index === 1 ? { ...capture, display_name: 'Blackbird', scientific_name: 'Turdus merula' } : capture));
+    await page.reload();
+    const unranked = page.locator('[data-capture-wall-event="wall-1"]');
+    await expect(unranked).toBeVisible();
+    await expect(unranked).toHaveAttribute('data-species', '');
+    await expect(unranked).not.toHaveAttribute('aria-disabled', /.*/);
+    await expect(unranked).toHaveAttribute('href', '/events?event=wall-1');
+});
+
+test('the pop-out offers the record and the species, and the keyboard reaches both (#1185)', async ({ page }) => {
+    wallCaptures = captures(30);
+    await page.route(url => url.pathname.startsWith('/api/species/') && !url.pathname.endsWith('/info'), route => route.fulfill({ status: 404, json: { detail: 'Not in this fixture' } }));
+    await page.reload();
+    const first = page.locator('[data-capture-wall-tile][tabindex="0"]');
+    await expect(first).toBeVisible();
+    await first.focus();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowLeft');
+    const popout = page.locator('[data-capture-wall-popout]');
+    await expect(popout).toBeVisible();
+    // A pop-out that holds controls is a group named for its subject, not a tooltip.
+    await expect(popout).toHaveAttribute('role', 'group');
+    const event = await first.getAttribute('data-capture-wall-event');
+    const record = popout.getByRole('link', { name: 'Open the record' });
+    await expect(record).toHaveAttribute('href', `/events?event=${event}`);
+    const speciesName = await first.getAttribute('data-species');
+    const speciesAction = popout.getByRole('button', { name: `Open ${speciesName}` });
+    await expect(speciesAction).toBeVisible();
+
+    // Tab carries focus into the pop-out as if it sat after its visit; Shift+Tab goes back.
+    await page.keyboard.press('Tab');
+    await expect(record).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(first).toBeFocused();
+    await expect(popout).toBeVisible();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await expect(speciesAction).toBeFocused();
+    // Escape from inside the pop-out closes it and hands focus back to its visit.
+    await page.keyboard.press('Escape');
+    await expect(popout).toHaveCount(0);
+    await expect(first).toBeFocused();
+
+    // Tab past the pop-out leaves the wall, never back to the visit in a loop.
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowLeft');
+    await expect(popout).toBeVisible();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await expect(popout).toHaveCount(0);
+    expect(await page.evaluate(() => Boolean(document.activeElement?.closest('[data-capture-wall-grid], [data-capture-wall-popout]')))).toBe(false);
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
+
+    // The species stays one click away from the pointer.
+    const tile = page.locator('[data-capture-wall-tile]').nth(2);
+    await tile.hover();
+    await expect(popout).toBeVisible();
+    const hoveredSpecies = await tile.getAttribute('data-species');
+    await popout.getByRole('button', { name: `Open ${hoveredSpecies}` }).click();
+    await expect(page.getByRole('dialog').first()).toBeVisible();
+    await expect(popout).toHaveCount(0);
+});
+
+for (const pointerMove of ['onto another tile', 'out of the preview'] as const) {
+    test(`keyboard focus stays in the preview when the pointer moves ${pointerMove}`, async ({ page }) => {
+        wallCaptures = captures(30);
+        await page.reload();
+        const tiles = page.locator('[data-capture-wall-tile]');
+        const first = tiles.first();
+        await first.focus();
+        await page.keyboard.press('ArrowRight');
+        await page.keyboard.press('ArrowLeft');
+        const preview = page.locator('[data-capture-wall-popout]');
+        const record = preview.locator('[data-capture-wall-popout-record]');
+        await page.keyboard.press('Tab');
+        await expect(record).toBeFocused();
+        const recordHref = await first.getAttribute('href');
+
+        await page.clock.install();
+        await record.hover();
+        if (pointerMove === 'onto another tile') await tiles.nth(3).hover();
+        else await page.mouse.move(0, 0);
+        await page.clock.runFor(250);
+
+        await expect(record).toHaveAttribute('href', recordHref ?? '');
+        await expect(record).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(preview).toHaveCount(0);
+        await expect(first).toBeFocused();
+    });
+}
+
+test.describe('on touch', () => {
+    test.use({ hasTouch: true });
+
+    test('a tap on a photograph opens its record (#1185)', async ({ page }) => {
+        wallCaptures = captures(30);
+        await standInRecord(page);
+        await page.reload();
+        const tile = page.locator('[data-capture-wall-tile]').nth(3);
+        await expect(tile).toBeVisible();
+        const event = await tile.getAttribute('data-capture-wall-event');
+        await tile.tap();
+        await expect(page).toHaveURL(new RegExp(`/events\\?event=${event}$`));
+    });
 });
 
 async function rainPixels(canvas: Locator): Promise<number[][] | null> {
