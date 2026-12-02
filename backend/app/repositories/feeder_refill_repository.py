@@ -12,6 +12,9 @@ from app.models.feeder_refill import NewRefill, RefillSource, StoredRefill
 from app.utils.api_datetime import parse_storage_datetime, serialize_storage_datetime, utc_naive_now
 
 _COLUMNS = "id, refilled_at, camera_name, source, note, source_event_id, created_at"
+# Deleted refills' event ids kept so a retained MQTT message cannot record one again. A topic retains
+# one message, so a few hundred covers any realistic history while bounding the table.
+DELETED_EVENT_IDS_KEPT = 500
 
 
 def _from_row(row: aiosqlite.Row | tuple) -> StoredRefill:
@@ -154,9 +157,35 @@ class FeederRefillRepository:
             row = await cursor.fetchone()
         return _from_row(row) if row else None
 
+    async def was_deleted(self, source_event_id: str) -> bool:
+        """Whether this automation event id belonged to a refill the owner deleted."""
+        async with self.db.execute(
+            "SELECT 1 FROM feeder_refill_deleted_events WHERE source_event_id = ?", (source_event_id,)
+        ) as cursor:
+            return await cursor.fetchone() is not None
+
     async def delete(self, refill_id: int) -> bool:
-        cursor = await self.db.execute("DELETE FROM feeder_refills WHERE id = ?", (refill_id,))
-        deleted = cursor.rowcount == 1
-        await cursor.close()
-        await self.db.commit()
+        """Delete a refill and remember its automation event ids, so a retained message cannot store it again."""
+        async with self.write_transaction():
+            async with self.db.execute(
+                "SELECT source_event_id FROM feeder_refills WHERE id = ? AND source_event_id IS NOT NULL"
+                " UNION SELECT source_event_id FROM feeder_refill_event_aliases WHERE refill_id = ?",
+                (refill_id, refill_id),
+            ) as cursor:
+                event_ids = [row[0] for row in await cursor.fetchall()]
+            cursor = await self.db.execute("DELETE FROM feeder_refills WHERE id = ?", (refill_id,))
+            deleted = cursor.rowcount == 1
+            await cursor.close()
+            if deleted and event_ids:
+                deleted_at = serialize_storage_datetime(utc_naive_now().replace(microsecond=0))
+                # A replaced row moves to the newest end, so the id deleted last is the last forgotten.
+                await self.db.executemany(
+                    "INSERT OR REPLACE INTO feeder_refill_deleted_events (source_event_id, deleted_at) VALUES (?, ?)",
+                    [(event_id, deleted_at) for event_id in event_ids],
+                )
+                await self.db.execute(
+                    "DELETE FROM feeder_refill_deleted_events WHERE id NOT IN"
+                    " (SELECT id FROM feeder_refill_deleted_events ORDER BY id DESC LIMIT ?)",
+                    (DELETED_EVENT_IDS_KEPT,),
+                )
         return deleted

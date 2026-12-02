@@ -4,7 +4,8 @@ Anyone who can publish to the broker can publish here, so every message is untru
 small JSON object with only the known fields; anything else is dropped and logged by its reason,
 never by its body. The same rules as the API then apply: no future times, only configured cameras,
 the event id and the 15-minute cooldown fold repeats into one refill, and a daily cap and a limit on
-the event ids each refill keeps stop a stuck sensor or a flood from filling the database.
+the event ids each refill keeps stop a stuck sensor or a flood from filling the database. A refill
+the owner deleted stays deleted: its event ids are remembered, so its retained message is refused.
 """
 
 from __future__ import annotations
@@ -167,6 +168,7 @@ async def record_refill_message(payload: bytes, *, retained: bool, now: datetime
                 cameras=cameras,
                 daily_cap=REFILL_MQTT_DAILY_CAP,
                 max_event_ids_per_refill=REFILL_MQTT_EVENT_IDS_PER_REFILL,
+                refuse_deleted_events=True,
             )
     except RefillRefused as refused:
         log.warning("Refill message refused", reason=refused.code, retained=retained)
