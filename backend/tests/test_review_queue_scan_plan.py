@@ -23,12 +23,21 @@ NOW = datetime(2034, 3, 10, 18, 0, 0)
 @pytest_asyncio.fixture(autouse=True)
 async def isolated_db():
     await init_db()
+    async with get_db() as db:
+        async with db.execute("SELECT tbl, idx, stat FROM sqlite_stat1") as cursor:
+            statistics = await cursor.fetchall()
     try:
         async with get_db() as db:
             await db.execute("DELETE FROM detections")
             await db.commit()
         yield
     finally:
+        # The database is shared with later tests: leave neither these rows nor new statistics behind.
+        async with get_db() as db:
+            await db.execute("DELETE FROM detections")
+            await db.execute("DELETE FROM sqlite_stat1")
+            await db.executemany("INSERT INTO sqlite_stat1 (tbl, idx, stat) VALUES (?, ?, ?)", statistics)
+            await db.commit()
         await close_db()
 
 

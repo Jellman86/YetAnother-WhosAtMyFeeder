@@ -27,6 +27,9 @@ INDEX = "idx_detections_hidden_species_time"
 @pytest_asyncio.fixture
 async def seeded_db():
     await init_db()
+    async with get_db() as db:
+        async with db.execute("SELECT tbl, idx, stat FROM sqlite_stat1") as cursor:
+            statistics = await cursor.fetchall()
     try:
         async with get_db() as db:
             await db.execute("DELETE FROM detections")
@@ -41,6 +44,12 @@ async def seeded_db():
             await db.commit()
         yield
     finally:
+        # The database is shared with later tests: leave neither these rows nor new statistics behind.
+        async with get_db() as db:
+            await db.execute("DELETE FROM detections")
+            await db.execute("DELETE FROM sqlite_stat1")
+            await db.executemany("INSERT INTO sqlite_stat1 (tbl, idx, stat) VALUES (?, ?, ?)", statistics)
+            await db.commit()
         await close_db()
 
 
