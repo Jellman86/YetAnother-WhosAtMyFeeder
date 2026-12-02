@@ -151,6 +151,7 @@
     "more_waiting": "{count, plural, one {Queda # más en espera. Abre la cola de nuevo para continuar.} other {Quedan # más en espera. Abre la cola de nuevo para continuar.}}",
     "done_with_skips": "Cola completada",
     "done_note": "Cada visita tiene especie. Tus correcciones mejoran el orden por cámara.",
+    "checking_waiting": "Comprobando qué sigue esperando.",
     "skipped_note": "{count, plural, one {# para más tarde. Sigue en la cola.} other {# para más tarde. Siguen en la cola.}}",
     "skipped_saved": "{count, plural, one {La próxima vez saldrá después de las demás.} other {La próxima vez saldrán después de las demás.}}",
     "skipped_saving": "{count, plural, one {Guardando el salto.} other {Guardando los saltos.}}",

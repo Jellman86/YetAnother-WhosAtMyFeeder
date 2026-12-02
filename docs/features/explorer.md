@@ -47,6 +47,13 @@ waiting and still counted. Deciding, hiding or deleting it clears the skip, and 
 back with the rest of the capture. A capture still leaves the queue when it falls out of the
 Dashboard window.
 
+While you work through the queue, the walkthrough checks with YA-WAMF after each decision and
+whenever a skip could not be saved where you asked. A capture decided or hidden in another tab
+or device leaves the walkthrough, and the summary counts it as no longer waiting. Before it says
+the queue is clear, the walkthrough checks once more, and it names any capture still waiting
+that it does not hold. **Not a bird, hide it** always hides: on a capture someone already hid, it
+changes nothing.
+
 ## Show what was seen and heard
 
 1. Open **Explorer** and choose a time range. Use **Cameras** and the other filters to narrow the

@@ -23,7 +23,7 @@
     import type { AudioSummaryResponse, BlockedCapture, Detection, DailySummary } from '../api';
     import { blockSuggestedSpecies, deferReview, deleteDetection, hideDetection, IdentificationChangedError, undoReviewDecision, UndoRefusedError, updateDetectionSpecies, fetchAudioSummary, fetchDailySummary, fetchReviewQueue, fetchLeaderboardSpecies, fetchAudioSpeciesLeaderboard } from '../api';
     import { readRangeCheck, speciesChecksLink, type RangeCheckReading } from '../leaderboard/species-checks';
-    import { latestSkipStatuses, retiredSince, serializeSkipWrites, skipSettled, skipStarted, skipsSuperseded, withSkipsApplied, type SkipRecord } from '../utils/review-skips';
+    import { latestSkipStatuses, serializeSkipWrites, skipSettled, skipStarted, waitingFrom, withSkipsApplied, type SkipRecord, type WaitingReading } from '../utils/review-skips';
     import { needsYourCall, type ReadingStatus, type SpeciesChecksView } from '../utils/needs-your-call';
     import type { DomesticBirdKey } from '../utils/domestic-birds';
     import { DomesticBirdOffers } from '../utils/domestic-bird-offers.svelte';
@@ -191,7 +191,8 @@
 
     async function hideFromQueue(detection: Detection): Promise<string | null> {
         try {
-            const result = await hideDetection(detection.frigate_event);
+            // Hidden outright: a stale click on a capture already hidden elsewhere must not show it again.
+            const result = await hideDetection(detection.frigate_event, true);
             detectionsStore.removeDetection(detection.frigate_event, detection.detection_time);
             reviewReading = withoutEvent(reviewReading, detection.frigate_event);
             loadReviewQueue();
@@ -239,9 +240,6 @@
     async function undoFromQueue(detection: Detection, undoToken: string): Promise<Detection> {
         try {
             const restored = await undoReviewDecision(detection.frigate_event, undoToken);
-            // Any skip of it sent so far was refused because of the decision just undone, not elsewhere.
-            undoneSkips.set(detection.frigate_event, skipTickets);
-            skipRecords = skipsSuperseded(skipRecords, detection.frigate_event, skipTickets);
             // Back as it was: undecided, visible again after Not a bird, and named again after a block.
             detectionsStore.updateDetection(restored);
             void settingsStore.load();
@@ -260,8 +258,6 @@
     // reading counts when it began, so the skips it could not know about are applied to it.
     let skipRecords = $state.raw<readonly SkipRecord[]>([]);
     let skipTickets = 0;
-    // Per capture, the last skip whose refusal an undone decision has since taken back.
-    const undoneSkips = new Map<string, number>();
     let queueReadCount = 0;
     let reviewReadingCount = $state(0);
     const writeSkip = serializeSkipWrites(async (eventId) => (await deferReview(eventId)).deferred);
@@ -269,11 +265,11 @@
     function skipFromQueue(detection: Detection): void {
         const ticket = ++skipTickets;
         skipRecords = skipStarted(skipRecords, detection.frigate_event, ticket);
-        void writeSkip(detection.frigate_event).then((answer) => {
-            // Refused because of a decision made here and undone since: the capture waits again, unsaved.
-            const outcome = answer === 'retired' && ticket <= (undoneSkips.get(detection.frigate_event) ?? 0) ? 'failed' : answer;
+        void writeSkip(detection.frigate_event).then((outcome) => {
             skipRecords = skipSettled(skipRecords, ticket, outcome, queueReadCount);
-            if (answer === 'failed') {
+            // The server would not defer it then. Whether it still waits is the server's to say now.
+            if (outcome === 'refused') reconcileWalkthrough();
+            if (outcome === 'failed') {
                 logger.warn('Skip not saved', { event_id: detection.frigate_event });
                 toastStore.show(
                     $_('dashboard.review_session.skip_not_saved', {
@@ -284,6 +280,45 @@
             }
             loadReviewQueue();
         });
+    }
+
+    // Which captures an open walkthrough may still offer is the server's to say, not this page's to
+    // work out from what it clicked and when (#1183). After a refused skip, after every decision or
+    // Undo settles, from this dialog or one closed meanwhile, and before the walkthrough calls the
+    // queue clear, the queue is read again. A read overlapping a decision cannot say what waits, so
+    // it is set aside and taken again once the decision settles.
+    let decisionsInFlight = 0;
+    let decisionChanges = 0;
+    let reconcileRequests = 0;
+    let waitingNow = $state.raw<WaitingReading | null>(null);
+
+    async function whileDeciding<T>(decide: () => Promise<T>): Promise<T> {
+        decisionsInFlight += 1;
+        decisionChanges += 1;
+        waitingNow = null;
+        try {
+            return await decide();
+        } finally {
+            decisionsInFlight -= 1;
+            decisionChanges += 1;
+            waitingNow = null;
+            reconcileWalkthrough();
+        }
+    }
+
+    /** Starts a fresh read of what waits for the open walkthrough, and returns which read it is. */
+    function reconcileWalkthrough(): number {
+        const request = ++reconcileRequests;
+        if (!reviewSessionOpen || decisionsInFlight > 0) return request;
+        const changes = decisionChanges;
+        void readReviewSession().then(
+            ({ reading }) => {
+                if (request !== reconcileRequests || changes !== decisionChanges || decisionsInFlight > 0 || !reviewSessionOpen) return;
+                waitingNow = waitingFrom(reading, request);
+            },
+            (e: unknown) => logger.warn('Review queue not read again', { message: getErrorMessage(e) })
+        );
+        return request;
     }
 
     // What is waiting comes from the server, so it covers the whole day and every new species (#917)
@@ -375,6 +410,8 @@
             if (request !== reviewSessionRequest) return;
             reviewSessionReading = reading;
             reviewSessionReadingCount = readingCount;
+            waitingNow = null;
+            // A decision or Undo from a dialog closed meanwhile reads the queue again when it settles.
             reviewSessionOpen = true;
         } catch (e) {
             if (request !== reviewSessionRequest) return;
@@ -392,6 +429,7 @@
             if (request !== reviewSessionRequest || !reviewSessionOpen) return;
             reviewSessionReading = reading;
             reviewSessionReadingCount = readingCount;
+            waitingNow = null;
             reviewSessionKey += 1;
         } catch {
             if (request === reviewSessionRequest) reviewSessionOpen = false;
@@ -1015,15 +1053,16 @@
                 queue={fullQueue.items}
                 moreWaiting={fullQueue.remaining}
                 reasons={fullQueue.reasons}
-                onidentify={identifyFromQueue}
-                onhide={hideFromQueue}
-                onblock={blockFromQueue}
-                onundo={undoFromQueue}
+                onidentify={(detection, species) => whileDeciding(() => identifyFromQueue(detection, species))}
+                onhide={(detection) => whileDeciding(() => hideFromQueue(detection))}
+                onblock={(detection) => whileDeciding(() => blockFromQueue(detection))}
+                onundo={(detection, token) => whileDeciding(() => undoFromQueue(detection, token))}
                 onskip={skipFromQueue}
                 skipStatuses={latestSkipStatuses(skipRecords)}
-                retired={retiredSince(skipRecords, reviewSessionReadingCount)}
+                waiting={waitingNow}
+                onreconcile={reconcileWalkthrough}
                 windowKind={deskKind}
-                ondelete={deleteFromQueue}
+                ondelete={(detection) => whileDeciding(() => deleteFromQueue(detection))}
                 onopen={(detection) => { reviewSessionOpen = false; openRecord(detection); }}
                 onclose={() => (reviewSessionOpen = false)}
             />

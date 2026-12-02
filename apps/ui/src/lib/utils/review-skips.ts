@@ -6,10 +6,13 @@ import type { ReviewQueueReading } from './review-queue';
  * click order however slow one request is. A reading taken before a skip was saved does not know
  * about it yet, so the page applies the skips still on their way to every reading taken before
  * they settled: a reopened walkthrough agrees with the one just closed.
+ *
+ * Whether a capture still waits is never worked out here. A refused skip only says the server
+ * would not defer it at that moment; the page then reads the queue again and acts on that.
  */
 
-/** saved: the server has it. failed: it never arrived. retired: already decided elsewhere, so it no longer waits. */
-export type SkipOutcome = 'saved' | 'failed' | 'retired';
+/** saved: the server has it. failed: it never arrived. refused: the server would not defer it then. */
+export type SkipOutcome = 'saved' | 'failed' | 'refused';
 export type SkipStatus = 'saving' | SkipOutcome;
 
 export interface SkipRecord {
@@ -27,7 +30,7 @@ export function serializeSkipWrites(write: (eventId: string) => Promise<boolean>
     return (eventId) => {
         const outcome = last.then(
             () => write(eventId).then(
-                (deferred): SkipOutcome => (deferred ? 'saved' : 'retired'),
+                (deferred): SkipOutcome => (deferred ? 'saved' : 'refused'),
                 (): SkipOutcome => 'failed'
             )
         );
@@ -51,18 +54,6 @@ export function skipSettled(
     return records.map((record) => (record.ticket === ticket ? { ...record, status: outcome, settledAt: readingCount } : record));
 }
 
-/**
- * After a decision is undone, a refusal of an earlier skip of that capture no longer stands: the
- * decision that caused it is gone and the capture waits again. Its skip was not saved, so it is
- * recorded as one that never arrived. Skips after `upToTicket` are left alone.
- */
-export function skipsSuperseded(records: readonly SkipRecord[], eventId: string, upToTicket: number): readonly SkipRecord[] {
-    const superseded = (record: SkipRecord): boolean =>
-        record.eventId === eventId && record.ticket <= upToTicket && record.status === 'retired';
-    if (!records.some(superseded)) return records;
-    return records.map((record) => (superseded(record) ? { ...record, status: 'failed' } : record));
-}
-
 export function latestSkipStatuses(records: readonly SkipRecord[]): ReadonlyMap<string, SkipStatus> {
     return new Map(records.map((record) => [record.eventId, record.status]));
 }
@@ -72,39 +63,54 @@ function unknownTo(record: SkipRecord, readingCount: number): boolean {
     return record.settledAt === null || record.settledAt >= readingCount;
 }
 
-/** Captures the server said were already decided, after the reading begun at `readingCount`. */
-export function retiredSince(records: readonly SkipRecord[], readingCount: number): ReadonlySet<string> {
-    return new Set(
-        records
-            .filter((record) => record.status === 'retired' && record.settledAt !== null && record.settledAt >= readingCount)
-            .map((record) => record.eventId)
-    );
-}
-
 /**
- * The reading as the server will list it once the skips it did not know about have arrived:
- * those still saving or saved since go to the back in click order, and a capture already decided
- * elsewhere leaves, and leaves the count. A failed skip changes nothing.
+ * The reading in the order the server will list it once the skips it did not know about have
+ * arrived: those still saving or saved since go to the back, in click order. A skip that was
+ * refused or failed changes nothing.
  */
 export function withSkipsApplied(
     reading: ReviewQueueReading,
     records: readonly SkipRecord[],
     readingCount: number
 ): ReviewQueueReading {
-    const unknown = records.filter((record) => record.status !== 'failed' && unknownTo(record, readingCount));
-    if (unknown.length === 0) return reading;
-    const retired = new Set(unknown.filter((record) => record.status === 'retired').map((record) => record.eventId));
-    const toBack = unknown.filter((record) => record.status !== 'retired').map((record) => record.eventId);
-    const kept = reading.entries.filter((entry) => !retired.has(entry.detection.frigate_event));
+    const toBack = records
+        .filter((record) => (record.status === 'saving' || record.status === 'saved') && unknownTo(record, readingCount))
+        .map((record) => record.eventId);
+    if (toBack.length === 0) return reading;
     const back = new Set(toBack);
     const entries = [
-        ...kept.filter((entry) => !back.has(entry.detection.frigate_event)),
-        ...toBack.flatMap((eventId) => kept.filter((entry) => entry.detection.frigate_event === eventId))
+        ...reading.entries.filter((entry) => !back.has(entry.detection.frigate_event)),
+        ...toBack.flatMap((eventId) => reading.entries.filter((entry) => entry.detection.frigate_event === eventId))
     ];
-    const removed = reading.entries.length - kept.length;
-    if (removed === 0) {
-        return entries.every((entry, at) => entry === reading.entries[at]) ? reading : { ...reading, entries };
-    }
-    // As when a decision is taken here: the split counts are the server's to give again.
-    return { entries, total: Math.max(reading.total - removed, 0) };
+    return entries.every((entry, at) => entry === reading.entries[at]) ? reading : { ...reading, entries };
+}
+
+/** What the server listed as waiting, read when no decision was on its way. */
+export interface WaitingReading {
+    readonly eventIds: ReadonlySet<string>;
+    readonly total: number;
+    /** Whether the list holds everything waiting, so a capture missing from it no longer waits. */
+    readonly complete: boolean;
+    /** Which read this is; a later one never loses to an earlier one. */
+    readonly request: number;
+}
+
+export function waitingFrom(reading: ReviewQueueReading, request: number): WaitingReading {
+    return {
+        eventIds: new Set(reading.entries.map((entry) => entry.detection.frigate_event)),
+        total: reading.total,
+        complete: reading.total <= reading.entries.length,
+        request
+    };
+}
+
+/** The captures of `eventIds` the server no longer lists, when its list is the whole queue. */
+export function noLongerWaiting(eventIds: readonly string[], waiting: WaitingReading | null): ReadonlySet<string> {
+    if (!waiting?.complete) return new Set();
+    return new Set(eventIds.filter((eventId) => !waiting.eventIds.has(eventId)));
+}
+
+/** How many captures the server lists that the walkthrough does not hold. */
+export function waitingBeyond(eventIds: readonly string[], waiting: WaitingReading): number {
+    return Math.max(waiting.total - eventIds.filter((eventId) => waiting.eventIds.has(eventId)).length, 0);
 }

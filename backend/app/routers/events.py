@@ -3,7 +3,7 @@ import time
 import unicodedata
 from collections.abc import Collection
 from dataclasses import dataclass
-from fastapi import APIRouter, HTTPException, Query, Request, Response, Depends
+from fastapi import APIRouter, Body, HTTPException, Query, Request, Response, Depends
 from typing import List, Optional, Literal
 from datetime import datetime, date, timedelta, timezone, tzinfo
 from pydantic import BaseModel, Field
@@ -1431,19 +1431,38 @@ class FavoriteResponse(BaseModel):
     archive_state: str | None = None
 
 
+class HideRequest(BaseModel):
+    hidden: bool = Field(
+        description="The state to set. Setting the state the detection already has changes nothing and offers no undo"
+    )
+
+
 @router.post("/events/{event_id}/hide", response_model=HideResponse)
-async def toggle_hide_event(event_id: str, request: Request, auth: AuthContext = Depends(require_owner)):
-    """Toggle the hidden/ignored status of a detection. Owner only."""
+async def toggle_hide_event(
+    event_id: str,
+    request: Request,
+    body: Optional[HideRequest] = Body(default=None),
+    auth: AuthContext = Depends(require_owner),
+):
+    """Hide or show a detection. Owner only.
+
+    With ``{"hidden": true}`` or ``{"hidden": false}`` the detection is set to that state, so a
+    repeated or stale request never flips it back; this is what Needs your call sends. Without a
+    body the hidden status toggles.
+    """
     lang = get_user_language(request)
     async with get_db() as db:
         repo = DetectionRepository(db)
         before = await read_before_decision(db, repo, event_id)
-        new_status = await repo.toggle_hidden(event_id, commit=False)
+        new_status = await repo.toggle_hidden(event_id, hidden=body.hidden if body else None, commit=False)
 
         if new_status is None:
             raise HTTPException(status_code=404, detail=i18n_service.translate("errors.detection_not_found", lang=lang))
         after = await repo.read_decision_state(event_id)
         await db.commit()
+        if before is not None and before == after:
+            # Already as asked: nothing changed, so there is nothing to undo or announce.
+            return HideResponse(status="unchanged", event_id=event_id, is_hidden=new_status, undo_token=None)
         undo_token = record_decision(event_id=event_id, kind="hide", before=before, after=after)
 
         detection = await repo.get_by_frigate_event(event_id)

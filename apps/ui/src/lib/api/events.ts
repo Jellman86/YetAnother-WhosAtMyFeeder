@@ -1,5 +1,5 @@
 import { API_BASE, apiFetch, fetchWithAbort, handleResponse } from './core';
-import type { paths } from './generated/openapi';
+import type { components, paths } from './generated/openapi';
 import type { Detection } from './types';
 
 export interface FetchEventsOptions {
@@ -212,9 +212,15 @@ export type HideDetectionResult = paths['/api/events/{event_id}/hide']['post']['
 
 export type FavoriteDetectionResult = paths['/api/events/{event_id}/favorite']['post']['response'];
 
-export async function hideDetection(frigateEventId: string): Promise<HideDetectionResult> {
+/**
+ * Hides or shows a detection. With `hidden` the server sets that state and changes nothing if the
+ * detection already reads that way, so a stale click can never flip it back; without it, it toggles.
+ */
+export async function hideDetection(frigateEventId: string, hidden?: boolean): Promise<HideDetectionResult> {
+    const body: components['schemas']['HideRequest'] | undefined = hidden === undefined ? undefined : { hidden };
     const response = await apiFetch(`${API_BASE}/events/${encodeURIComponent(frigateEventId)}/hide`, {
-        method: 'POST'
+        method: 'POST',
+        ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})
     });
     return handleResponse<HideDetectionResult>(response);
 }

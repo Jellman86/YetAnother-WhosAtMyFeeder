@@ -542,6 +542,10 @@ current behaviour.
 - `PATCH /api/events/bulk/manual-tag` (owner)
 - `DELETE /api/events/{event_id}` (owner)
 - `POST /api/events/{event_id}/hide` (owner). Hides or shows a detection again; returns `undo_token`.
+  Send `{"hidden": true}` or `{"hidden": false}` to set that state: when the detection already reads
+  that way nothing changes, `status` is `unchanged` and `undo_token` is `null`, so a repeated or stale
+  request never flips it back. Needs your call always sends `{"hidden": true}`. Without a body the
+  hidden status toggles.
 - `POST /api/events/{event_id}/move-to-garden` (owner) records a detection of a declared
   domestic bird (see `garden_domestic_birds`) as a confirmed Garden capture of that bird, with
   the detection's label, score and id as `domestic_route` evidence, and hides the detection in the

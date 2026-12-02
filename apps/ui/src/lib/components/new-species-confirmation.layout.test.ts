@@ -11,7 +11,7 @@ describe('a new species asks for one human call in the review queue (#310)', () 
     it('the dashboard reads unconfirmed newcomers with everything else that is waiting', () => {
         expect(dashboardSource).toContain('fetchReviewQueue');
         expect(dashboardSource).not.toContain('fetchNewSpeciesQueue');
-        expect(dashboardSource).toContain('onblock={blockFromQueue}');
+        expect(dashboardSource).toContain('onblock={(detection) => whileDeciding(() => blockFromQueue(detection))}');
     });
 
     it('the card names every reason in words, not just a score', () => {

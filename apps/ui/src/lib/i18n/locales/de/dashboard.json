@@ -151,6 +151,7 @@
     "more_waiting": "{count, plural, one {# weiterer Eintrag wartet. Öffnen Sie die Warteschlange erneut, um fortzufahren.} other {# weitere Einträge warten. Öffnen Sie die Warteschlange erneut, um fortzufahren.}}",
     "done_with_skips": "Warteschlange durchgearbeitet",
     "done_note": "Jeder Besuch hat eine Art. Ihre Korrekturen verbessern die Rangfolge je Kamera.",
+    "checking_waiting": "Es wird geprüft, was noch wartet.",
     "skipped_note": "{count, plural, one {# für später übrig. Sie bleibt in der Warteschlange.} other {# für später übrig. Sie bleiben in der Warteschlange.}}",
     "skipped_saved": "{count, plural, one {Sie kommt beim nächsten Mal nach den anderen.} other {Sie kommen beim nächsten Mal nach den anderen.}}",
     "skipped_saving": "{count, plural, one {Das Überspringen wird gespeichert.} other {Das Überspringen wird gespeichert.}}",

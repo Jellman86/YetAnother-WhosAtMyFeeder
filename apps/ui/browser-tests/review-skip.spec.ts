@@ -31,6 +31,14 @@ interface Server {
     holds?: Map<string, Promise<void>>;
     /** A decision the server has saved but whose reply is held until the test lets it through. */
     decisionHolds?: Map<string, Promise<void>>;
+    refusalHold?: Promise<void>;
+    decisionBeforeSave?: Promise<void>;
+    decisionsStarted?: string[];
+    undoHold?: Promise<void>;
+    refusals?: string[];
+    failOnAttempt?: number;
+    /** Every "Not a bird" request with the body it sent. */
+    hides?: Array<{ id: string; body: string | null }>;
 }
 
 function gate(): { promise: Promise<void>; release: () => void } {
@@ -50,9 +58,13 @@ async function serve(page: Page, queue: Array<ReturnType<typeof capture>>, serve
             server.started?.push(id);
             await server.holds?.get(id);
             const answer = server.answers?.[id] ?? server.deferAnswer;
-            if (answer === 'unavailable') return route.fulfill({ status: 503, json: { detail: 'Service unavailable' } });
+            if (answer === 'unavailable' || (server.failOnAttempt !== undefined && server.started?.length === server.failOnAttempt)) return route.fulfill({ status: 503, json: { detail: 'Service unavailable' } });
             // A capture already decided, here or elsewhere, is left alone.
-            if (decided.has(id)) return route.fulfill({ json: { event_id: id, deferred: false } });
+            if (decided.has(id)) {
+                server.refusals?.push(id);
+                await server.refusalHold;
+                return route.fulfill({ json: { event_id: id, deferred: false } });
+            }
             if (answer === 'decided') {
                 // Decided in another tab while the skip was on its way: the server leaves it alone.
                 decided.add(id);
@@ -62,6 +74,8 @@ async function serve(page: Page, queue: Array<ReturnType<typeof capture>>, serve
             return route.fulfill({ json: { event_id: id, deferred: true } });
         }
         if (request.method() === 'PATCH' && original) {
+            server.decisionsStarted?.push(id);
+            await server.decisionBeforeSave;
             decided.add(id);
             await server.decisionHolds?.get(id);
             return route.fulfill({ json: {
@@ -69,9 +83,15 @@ async function serve(page: Page, queue: Array<ReturnType<typeof capture>>, serve
                 scientific_name: 'Passer montanus', common_name: 'Eurasian Tree Sparrow', manual_tagged: true, undo_token: `token-${id}`
             } });
         }
+        if (path.endsWith('/hide') && original) {
+            server.hides?.push({ id, body: request.postData() });
+            decided.add(id);
+            return route.fulfill({ json: { status: 'updated', event_id: id, is_hidden: true, undo_token: `token-${id}` } });
+        }
         if (path.endsWith('/undo-decision') && original) {
-            decided.delete(id);
             server.undoes.push(id);
+            await server.undoHold;
+            decided.delete(id);
             return route.fulfill({ json: original });
         }
         if (path === '/api/events') return route.fulfill({ json: queue });
@@ -399,4 +419,173 @@ test('a walkthrough whose only capture was hidden elsewhere says so, and never t
     await expect(position(modal)).toHaveText('0 decided, 0 skipped, 1 no longer waiting');
     await expect(modal).toContainText('1 capture no longer needs your call. It was decided or hidden elsewhere, or fell outside the Dashboard window.');
     await expect(modal).not.toContainText('Every visit has a species');
+});
+
+// Review round 3: the server decides whether a capture still waits.
+const undo = (modal: Locator) => modal.locator('[data-review-decision]').getByRole('button', { name: 'Undo', exact: true }).click();
+const saved = (modal: Locator) => expect(modal.locator('[data-review-decision]')).toContainText('Saved as Eurasian Tree Sparrow.');
+const undone = (modal: Locator) => expect(modal.locator('[data-review-decision]')).toContainText('Undone. This capture is back as it was.');
+const queueOfTwo = () => [capture('cap-alpha', 30), capture('cap-bravo', 20)];
+
+test('a same-decision refusal delivered after Undo cannot overtake a new skip', async ({ page }) => {
+    const beforeEvaluation = gate();
+    const beforeReply = gate();
+    const server: Server = {
+        deferred: [], deferAnswer: 'saved', undoes: [], started: [], refusals: [],
+        holds: new Map([['cap-alpha', beforeEvaluation.promise]]), refusalHold: beforeReply.promise
+    };
+    await serve(page, [capture('cap-alpha', 30)], server);
+    const modal = await openQueue(page);
+    await skip(modal);
+    await pickSparrow(modal);
+    await saved(modal);
+    beforeEvaluation.release();
+    await expect.poll(() => server.refusals).toEqual(['cap-alpha']);
+    await undo(modal);
+    await undone(modal);
+    await showing(modal, 'cap-alpha');
+    await skip(modal);
+    beforeReply.release();
+    await expect.poll(() => server.deferred).toEqual(['cap-alpha']);
+    await expect(position(modal)).toHaveText('0 decided, 1 skipped');
+    await expect(modal.locator('[data-review-skipped-note]')).toContainText('It comes after the others next time.');
+});
+
+test('a pre-Undo skip processed after a new external decision still retires the capture', async ({ page }) => {
+    const skipEvaluation = gate();
+    const answers: NonNullable<Server['answers']> = {};
+    const server: Server = {
+        deferred: [], deferAnswer: 'saved', undoes: [], started: [], answers,
+        holds: new Map([['cap-alpha', skipEvaluation.promise]])
+    };
+    await serve(page, queueOfTwo(), server);
+    const modal = await openQueue(page);
+    await skip(modal);
+    await skip(modal);
+    await showing(modal, 'cap-alpha');
+    await pickSparrow(modal);
+    await saved(modal);
+    await undo(modal);
+    await undone(modal);
+    await showing(modal, 'cap-alpha');
+
+    // Another tab decides Alpha after Undo. The old skip is only now evaluated.
+    answers['cap-alpha'] = 'decided';
+    const refused = page.waitForResponse(response => new URL(response.url()).pathname === '/api/events/cap-alpha/defer-review');
+    skipEvaluation.release();
+    expect(await (await refused).json()).toEqual({ event_id: 'cap-alpha', deferred: false });
+    await expect.poll(() => server.deferred).toEqual(['cap-bravo']);
+    await showing(modal, 'cap-bravo');
+    await skip(modal);
+    await expect(position(modal)).toHaveText('0 decided, 1 skipped, 1 no longer waiting');
+});
+
+test('a first skip refusal still retires a capture when its queued second skip cannot be saved', async ({ page }) => {
+    const skipEvaluation = gate();
+    const server: Server = {
+        deferred: [], deferAnswer: 'saved', undoes: [], started: [], answers: { 'cap-alpha': 'decided' },
+        holds: new Map([['cap-alpha', skipEvaluation.promise]]), failOnAttempt: 2
+    };
+    await serve(page, [capture('cap-alpha', 30)], server);
+    const modal = await openQueue(page);
+    await skip(modal);
+    await skip(modal);
+    const firstRefusal = page.waitForResponse(response => new URL(response.url()).pathname === '/api/events/cap-alpha/defer-review' && response.ok());
+    skipEvaluation.release();
+    expect(await (await firstRefusal).json()).toEqual({ event_id: 'cap-alpha', deferred: false });
+    await expect.poll(() => server.started).toEqual(['cap-alpha', 'cap-alpha']);
+    await expect(position(modal)).toHaveText('0 decided, 0 skipped, 1 no longer waiting');
+});
+
+test('a walkthrough reopened during Undo includes the restored capture', async ({ page }) => {
+    const undoEvaluation = gate();
+    const server: Server = { deferred: [], deferAnswer: 'saved', undoes: [], undoHold: undoEvaluation.promise };
+    await serve(page, queueOfTwo(), server);
+    const modal = await openQueue(page);
+    await pickSparrow(modal);
+    await saved(modal);
+    await showing(modal, 'cap-bravo');
+    await undo(modal);
+    await expect.poll(() => server.undoes).toEqual(['cap-alpha']);
+    await close(modal);
+    await page.locator('[data-dashboard-review-queue]').getByRole('button', { name: 'Work through the queue' }).click();
+    await showing(modal, 'cap-bravo');
+
+    const restored = page.waitForResponse(response => new URL(response.url()).pathname === '/api/events/cap-alpha/undo-decision');
+    undoEvaluation.release();
+    expect((await restored).ok()).toBe(true);
+    await pickSparrow(modal);
+    await saved(modal);
+    await expect(modal).not.toContainText('Every visit has a species.');
+});
+
+test('actual species assignment on the only capture can finish with the species completion note', async ({ page }) => {
+    const server: Server = { deferred: [], deferAnswer: 'saved', undoes: [] };
+    await serve(page, [capture('cap-alpha', 30)], server);
+    const modal = await openQueue(page);
+    await pickSparrow(modal);
+    await saved(modal);
+    await expect(modal).toContainText('Every visit has a species.');
+});
+
+test('a same-decision refusal arriving after Undo leaves the capture visible before any new skip', async ({ page }) => {
+    const beforeEvaluation = gate();
+    const beforeReply = gate();
+    const server: Server = {
+        deferred: [], deferAnswer: 'saved', undoes: [], started: [], refusals: [],
+        holds: new Map([['cap-alpha', beforeEvaluation.promise]]), refusalHold: beforeReply.promise
+    };
+    await serve(page, queueOfTwo(), server);
+    const modal = await openQueue(page);
+    await skip(modal);
+    await skip(modal);
+    await pickSparrow(modal);
+    await saved(modal);
+    beforeEvaluation.release();
+    await expect.poll(() => server.refusals).toEqual(['cap-alpha']);
+    await undo(modal);
+    await undone(modal);
+
+    const nextSkip = page.waitForResponse(response => new URL(response.url()).pathname === '/api/events/cap-bravo/defer-review');
+    beforeReply.release();
+    expect((await nextSkip).ok()).toBe(true);
+    await showing(modal, 'cap-alpha');
+    await expect(modal.getByRole('button', { name: 'Skip for now' })).toBeEnabled();
+    await skip(modal);
+    await expect.poll(() => server.deferred).toEqual(['cap-bravo', 'cap-alpha']);
+});
+
+test('a walkthrough reopened during a decision removes the newly decided capture', async ({ page }) => {
+    const decision = gate();
+    const server: Server = {
+        deferred: [], deferAnswer: 'saved', undoes: [], decisionsStarted: [],
+        decisionBeforeSave: decision.promise
+    };
+    await serve(page, queueOfTwo(), server);
+    const modal = await openQueue(page);
+    await skip(modal);
+    await skip(modal);
+    await expect.poll(() => server.deferred).toEqual(['cap-alpha', 'cap-bravo']);
+    await showing(modal, 'cap-alpha');
+    await pickSparrow(modal);
+    await expect.poll(() => server.decisionsStarted).toEqual(['cap-alpha']);
+    await close(modal);
+    await page.locator('[data-dashboard-review-queue]').getByRole('button', { name: 'Work through the queue' }).click();
+    await showing(modal, 'cap-alpha');
+
+    const freshCard = page.waitForResponse(response => new URL(response.url()).pathname === '/api/events/review-queue');
+    decision.release();
+    expect((await (await freshCard).json()).total).toBe(1);
+    await showing(modal, 'cap-bravo');
+});
+
+test('"Not a bird, hide it" asks the server to hide the capture outright, never to flip it', async ({ page }) => {
+    const server: Server = { deferred: [], deferAnswer: 'saved', undoes: [], hides: [] };
+    await serve(page, queueOfTwo(), server);
+    const modal = await openQueue(page);
+
+    await modal.getByRole('button', { name: 'Not a bird, hide it' }).click();
+
+    await expect.poll(() => server.hides).toEqual([{ id: 'cap-alpha', body: '{"hidden":true}' }]);
+    await showing(modal, 'cap-bravo');
 });

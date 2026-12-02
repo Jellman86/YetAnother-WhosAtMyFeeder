@@ -3,11 +3,12 @@ import type { Detection } from '../api';
 import type { ReviewQueueReading } from './review-queue';
 import {
     latestSkipStatuses,
-    retiredSince,
+    noLongerWaiting,
     serializeSkipWrites,
     skipSettled,
     skipStarted,
-    skipsSuperseded,
+    waitingBeyond,
+    waitingFrom,
     withSkipsApplied,
     type SkipRecord
 } from './review-skips';
@@ -64,10 +65,10 @@ describe('serializeSkipWrites (#1183)', () => {
         expect(outcomes).toEqual(['failed', 'saved']);
     });
 
-    it('reports a capture the server would not defer, because it was already decided, as retired', async () => {
+    it('reports a skip the server would not defer as refused, leaving whether it waits to a fresh read', async () => {
         const write = serializeSkipWrites(async () => false);
 
-        await expect(write('alpha')).resolves.toBe('retired');
+        await expect(write('alpha')).resolves.toBe('refused');
     });
 });
 
@@ -128,13 +129,10 @@ describe('withSkipsApplied', () => {
         expect(order(withSkipsApplied(reading('alpha', 'bravo'), records, 2))).toEqual(['alpha', 'bravo']);
     });
 
-    it('takes a capture the server said was already decided out of a reading from before, and out of the count', () => {
-        const records = skipSettled(skipStarted([], 'alpha', 1), 1, 'retired', 3);
+    it('leaves a refused skip where the server put it: only a fresh read says whether it still waits', () => {
+        const records = skipSettled(skipStarted([], 'alpha', 1), 1, 'refused', 3);
 
-        const stale = withSkipsApplied(reading('alpha', 'bravo'), records, 2);
-        expect(order(stale)).toEqual(['bravo']);
-        expect(stale.total).toBe(11);
-        expect(order(withSkipsApplied(reading('alpha', 'bravo'), records, 4))).toEqual(['alpha', 'bravo']);
+        expect(order(withSkipsApplied(reading('alpha', 'bravo'), records, 2))).toEqual(['alpha', 'bravo']);
     });
 
     it('returns the reading itself when no skip changes it', () => {
@@ -143,31 +141,25 @@ describe('withSkipsApplied', () => {
     });
 });
 
-describe('retiredSince', () => {
-    it('names the captures retired after a reading began', () => {
-        let records = skipStarted(skipStarted([], 'alpha', 1), 'bravo', 2);
-        records = skipSettled(records, 1, 'retired', 2);
-        records = skipSettled(records, 2, 'retired', 5);
+describe('what the server says waits', () => {
+    it('names the captures a complete list no longer holds', () => {
+        const waiting = waitingFrom({ ...reading('bravo'), total: 1 }, 1);
 
-        expect([...retiredSince(records, 3)]).toEqual(['bravo']);
-    });
-});
-
-describe('skipsSuperseded', () => {
-    it('turns a refusal caused by a decision since undone into a skip that was not saved', () => {
-        let records = skipStarted(skipStarted([], 'alpha', 1), 'bravo', 2);
-        records = skipSettled(records, 1, 'retired', 3);
-        records = skipSettled(records, 2, 'retired', 3);
-
-        records = skipsSuperseded(records, 'alpha', 2);
-
-        expect([...latestSkipStatuses(records)]).toEqual([['alpha', 'failed'], ['bravo', 'retired']]);
-        expect([...retiredSince(records, 0)]).toEqual(['bravo']);
+        expect([...noLongerWaiting(['alpha', 'bravo'], waiting)]).toEqual(['alpha']);
     });
 
-    it('leaves a newer skip of the same capture alone', () => {
-        const records = skipSettled(skipStarted([], 'alpha', 5), 5, 'retired', 3);
+    it('claims nothing from a list that could not hold everything waiting', () => {
+        const waiting = waitingFrom(reading('bravo'), 1);
 
-        expect(skipsSuperseded(records, 'alpha', 4)).toBe(records);
+        expect(waiting.complete).toBe(false);
+        expect(noLongerWaiting(['alpha', 'bravo'], waiting).size).toBe(0);
+        expect(noLongerWaiting(['alpha'], null).size).toBe(0);
+    });
+
+    it('counts what waits beyond the walkthrough', () => {
+        const waiting = waitingFrom({ ...reading('alpha', 'charlie'), total: 5 }, 1);
+
+        expect(waitingBeyond(['alpha', 'bravo'], waiting)).toBe(4);
+        expect(waitingBeyond(['alpha', 'charlie'], waitingFrom({ ...reading('alpha', 'charlie'), total: 2 }, 2))).toBe(0);
     });
 });

@@ -1818,6 +1818,9 @@ export interface components {
     HiddenCountResponse: {
     hidden_count: number;
 };
+    HideRequest: {
+    hidden: boolean;
+};
     HideResponse: {
     event_id: string;
     is_hidden: boolean;
@@ -4792,7 +4795,7 @@ export interface paths {
     event_id: string;
 };
       query: never;
-      requestBody: unknown;
+      requestBody: components['schemas']['HideRequest'] | null;
       response: components['schemas']['HideResponse'];
     };
   };

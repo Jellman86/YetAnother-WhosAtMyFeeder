@@ -128,7 +128,7 @@ describe('review queue walk-through', () => {
         expect(modalSource).toContain('actions.confirm_delete');
         // Destructive work is not styled like the neutral way out beside it.
         expect(modalSource).toContain('text-red-700');
-        expect(dashboardSource).toContain('ondelete={deleteFromQueue}');
+        expect(dashboardSource).toContain('ondelete={(detection) => whileDeciding(() => deleteFromQueue(detection))}');
         expect(dashboardSource).toContain('async function deleteFromQueue');
     });
 
@@ -250,7 +250,7 @@ describe('review queue walk-through', () => {
         for (const key of ['decision_saved', 'decision_hidden', 'decision_blocked', 'decision_undone', 'undo_changed', 'undo_unavailable', 'undo_failed']) {
             expect(modalSource).toContain(`dashboard.review_session.${key}`);
         }
-        expect(dashboardSource).toContain('onundo={undoFromQueue}');
+        expect(dashboardSource).toContain('onundo={(detection, token) => whileDeciding(() => undoFromQueue(detection, token))}');
         expect(dashboardSource).toContain('await undoReviewDecision(detection.frigate_event, undoToken)');
     });
 });

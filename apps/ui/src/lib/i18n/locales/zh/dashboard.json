@@ -151,6 +151,7 @@
     "more_waiting": "{count, plural, other {还有 # 项在等待。请再次打开队列以继续。}}",
     "done_with_skips": "队列已处理完",
     "done_note": "每次到访都有物种。你的更正会改进每个摄像头的排序。",
+    "checking_waiting": "正在检查还有哪些在等待。",
     "skipped_note": "{count, plural, other {# 项留待稍后，它们仍在队列中。}}",
     "skipped_saved": "{count, plural, other {下次会排在其他项之后。}}",
     "skipped_saving": "{count, plural, other {正在保存跳过操作。}}",

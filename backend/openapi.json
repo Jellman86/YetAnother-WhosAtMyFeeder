@@ -13083,6 +13083,20 @@
         "title": "HiddenCountResponse",
         "type": "object"
       },
+      "HideRequest": {
+        "properties": {
+          "hidden": {
+            "description": "The state to set. Setting the state the detection already has changes nothing and offers no undo",
+            "title": "Hidden",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "hidden"
+        ],
+        "title": "HideRequest",
+        "type": "object"
+      },
       "HideResponse": {
         "description": "Response for hide/unhide action.",
         "properties": {
@@ -34185,7 +34199,7 @@
     },
     "/api/events/{event_id}/hide": {
       "post": {
-        "description": "Toggle the hidden/ignored status of a detection. Owner only.",
+        "description": "Hide or show a detection. Owner only.\n\nWith ``{\"hidden\": true}`` or ``{\"hidden\": false}`` the detection is set to that state, so a\nrepeated or stale request never flips it back; this is what Needs your call sends. Without a\nbody the hidden status toggles.",
         "operationId": "toggle_hide_event_api_events__event_id__hide_post",
         "parameters": [
           {
@@ -34198,6 +34212,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/HideRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {

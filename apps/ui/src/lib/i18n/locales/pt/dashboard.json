@@ -151,6 +151,7 @@
     "more_waiting": "{count, plural, one {Falta # em espera. Abra a fila novamente para continuar.} other {Faltam # em espera. Abra a fila novamente para continuar.}}",
     "done_with_skips": "Fila concluída",
     "done_note": "Todas as visitas têm espécie. Suas correções melhoram a ordenação por câmera.",
+    "checking_waiting": "A verificar o que ainda aguarda.",
     "skipped_note": "{count, plural, one {# para mais tarde. Continua na fila.} other {# para mais tarde. Continuam na fila.}}",
     "skipped_saved": "{count, plural, one {Da próxima vez vem depois das outras.} other {Da próxima vez vêm depois das outras.}}",
     "skipped_saving": "{count, plural, one {A guardar o adiamento.} other {A guardar os adiamentos.}}",

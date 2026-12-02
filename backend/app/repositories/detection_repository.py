@@ -1932,19 +1932,24 @@ class DetectionRepository:
         await self.db.commit()
         return changed > 0
 
-    async def toggle_hidden(self, frigate_event: str, *, commit: bool = True) -> Optional[bool]:
-        """Toggle the hidden status of a detection. Returns new hidden status or None if not found.
+    async def toggle_hidden(
+        self, frigate_event: str, *, hidden: Optional[bool] = None, commit: bool = True
+    ) -> Optional[bool]:
+        """Toggle the hidden status of a detection, or set it to ``hidden`` when given.
 
-        With ``commit=False`` the caller commits, so it can read the result inside the same write.
+        Returns the new hidden status, or None if not found. Setting a state the detection already
+        has writes nothing, so a repeated or stale request cannot flip it back. With
+        ``commit=False`` the caller commits, so it can read the result inside the same write.
         """
         detection = await self.get_by_frigate_event(frigate_event)
         if not detection:
             return None
 
-        new_status = not detection.is_hidden
-        await self.db.execute(
-            "UPDATE detections SET is_hidden = ? WHERE frigate_event = ?", (1 if new_status else 0, frigate_event)
-        )
+        new_status = (not detection.is_hidden) if hidden is None else hidden
+        if new_status != bool(detection.is_hidden):
+            await self.db.execute(
+                "UPDATE detections SET is_hidden = ? WHERE frigate_event = ?", (1 if new_status else 0, frigate_event)
+            )
         if commit:
             await self.db.commit()
         return new_status

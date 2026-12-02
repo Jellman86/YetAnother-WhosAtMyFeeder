@@ -35,7 +35,7 @@
     import { getManualTagSearchOptions } from '../search/manual-tag-search';
     import { confirmAction } from '../stores/confirm_dialog.svelte';
     import { advance, advancePast, createReviewSession, refreshCurrent, retire, returnTo, stillSkipped, type ReviewSession } from '../utils/review-session';
-    import type { SkipStatus } from '../utils/review-skips';
+    import { noLongerWaiting, waitingBeyond, type SkipStatus, type WaitingReading } from '../utils/review-skips';
     import { IdentificationChangedError, UndoRefusedError, type BlockedCapture } from '../api/classifier';
     import { formatDate, formatTime } from '../utils/datetime';
     import { trapFocus } from '../utils/focus-trap';
@@ -66,8 +66,10 @@
         onskip?: (detection: Detection) => void;
         /** How each capture's latest skip is getting on with the server. */
         skipStatuses?: ReadonlyMap<string, SkipStatus>;
-        /** Captures the server said were already decided elsewhere when their skip arrived. */
-        retired?: ReadonlySet<string>;
+        /** What the server listed as waiting in its latest read taken while no decision was on its way. */
+        waiting?: WaitingReading | null;
+        /** Read the queue again; answers which read it starts, so a later answer can be told apart. */
+        onreconcile?: () => number;
         windowKind?: DeskWindowKind;
         /** Delete outright, for when Frigate caught a rock rather than a bird (#375). */
         ondelete?: (detection: Detection) => Promise<void> | void;
@@ -76,15 +78,33 @@
         onbirdschanged?: () => void;
     }
 
-    let { queue, moreWaiting = 0, reasons, onidentify, onhide, onblock, onundo, onskip, skipStatuses, retired = new Set(), windowKind = 'rolling', ondelete, onopen, onclose, onbirdschanged }: Props = $props();
+    let { queue, moreWaiting = 0, reasons, onidentify, onhide, onblock, onundo, onskip, skipStatuses, waiting = null, onreconcile, windowKind = 'rolling', ondelete, onopen, onclose, onbirdschanged }: Props = $props();
 
     let walkState = $state<ReviewSession>(untrack(() => createReviewSession(queue)));
-    // A capture decided elsewhere leaves however late its skip's answer arrives, even mid-decision:
-    // every step reads this view, so nothing is ever offered on a capture that no longer waits.
-    // The capture whose decision is on its way stays put: a refusal of its earlier skip may be that
-    // very decision arriving first, and the decision's answer and its Undo need the capture here.
+    // A capture the server no longer lists leaves the walkthrough, so nothing is ever offered on one
+    // decided or hidden elsewhere. The capture whose decision is on its way stays put: its decision's
+    // answer and its Undo need it here, and the page reads the queue again once it settles.
     let deciding = $state<string | null>(null);
-    const session = $derived(retire(walkState, exceptDeciding(retired, deciding)));
+    // A capture blocked here stays open as Unknown bird for a name, even one older than the window
+    // that the queue no longer lists (it links to Explorer instead).
+    let blockedHere = $state.raw<ReadonlySet<string>>(new Set());
+    const absent = $derived(noLongerWaiting(walkState.items.map((item) => item.frigate_event), waiting));
+    const session = $derived(retire(walkState, exceptKept(absent, deciding, blockedHere)));
+    // Waiting beyond this walkthrough, by the server's latest read once there is one.
+    const beyond = $derived(
+        waiting ? waitingBeyond(session.items.map((item) => item.frigate_event), waiting) : moreWaiting
+    );
+    // The walkthrough says the queue is clear only from a read taken after it finished.
+    let doneRequest = $state<number | null>(null);
+    const confirmed = $derived(!onreconcile || (waiting !== null && (doneRequest === null || waiting.request >= doneRequest)));
+
+    function moveTo(next: ReviewSession): void {
+        walkState = next;
+        if (!next.done) doneRequest = null;
+        else if (doneRequest === null) doneRequest = onreconcile?.() ?? null;
+    }
+    // A walkthrough that opens with nothing in it asks at once.
+    if (untrack(() => walkState.done)) doneRequest = untrack(() => onreconcile?.() ?? null);
     const rejectedSpecies = $derived(speciesWasRejected(session.current));
     const rejectedOutsideWindow = $derived(rejectedSpecies && session.current !== null
         && Date.parse(session.current.detection_time) < deskWindowStart(windowKind, new Date()));
@@ -571,7 +591,8 @@
             : lastDecision.kind === 'blocked'
               ? $_('dashboard.review_session.decision_blocked', { values: { species: lastDecision.species }, default: 'Blocked {species}.' })
               : $_('dashboard.review_session.decision_saved', { values: { species: lastDecision.species }, default: 'Saved as {species}.' });
-        return lastDecision.undoToken
+        // Only a pick can lose its Undo to a changed photo; a hide with no Undo changed nothing.
+        return lastDecision.undoToken || lastDecision.kind !== 'saved'
             ? saved
             : `${saved} ${$_('dashboard.review_session.undo_not_offered', { default: 'Its photo changed with the species, so it cannot be undone here.' })}`;
     });
@@ -613,7 +634,7 @@
         undoStatus = 'working';
         try {
             const restored = await onundo(decidedCapture, decision.undoToken);
-            walkState = returnTo(decision.before, decision.eventId, { ...decidedCapture, ...restored });
+            moveTo(returnTo(decision.before, decision.eventId, { ...decidedCapture, ...restored }));
             lastDecision = { ...decision, undoToken: null };
             undoStatus = 'undone';
             await tick();
@@ -631,9 +652,9 @@
         }
     }
 
-    function exceptDeciding(eventIds: ReadonlySet<string>, eventId: string | null): ReadonlySet<string> {
-        if (eventId === null || !eventIds.has(eventId)) return eventIds;
-        return new Set([...eventIds].filter((id) => id !== eventId));
+    function exceptKept(eventIds: ReadonlySet<string>, deciding: string | null, blocked: ReadonlySet<string>): ReadonlySet<string> {
+        if (eventIds.size === 0 || (deciding === null && blocked.size === 0)) return eventIds;
+        return new Set([...eventIds].filter((id) => id !== deciding && !blocked.has(id)));
     }
 
     /** Shows what a capture reads now, while it is still the one on screen. */
@@ -663,7 +684,7 @@
                 }
             }
             decided({ eventId: current.frigate_event, kind: 'saved', species: savedAs, undoToken, before });
-            walkState = advancePast(session, current.frigate_event, 'resolved');
+            moveTo(advancePast(session, current.frigate_event, 'resolved'));
         } catch (error) {
             // Someone else decided first: stay on the visit and show what it says now.
             if (error instanceof IdentificationChangedError) refreshShown(current.frigate_event, error.current);
@@ -683,7 +704,7 @@
         try {
             const undoToken = (await onhide(current)) ?? null;
             decided({ eventId: current.frigate_event, kind: 'hidden', species: '', undoToken, before });
-            walkState = advancePast(session, current.frigate_event, 'resolved');
+            moveTo(advancePast(session, current.frigate_event, 'resolved'));
         } finally {
             busy = false;
             deciding = null;
@@ -700,6 +721,7 @@
         deciding = current.frigate_event;
         try {
             const { capture, undoToken } = await onblock(current);
+            blockedHere = new Set([...blockedHere, current.frigate_event]);
             refreshShown(current.frigate_event, capture);
             decided({ eventId: current.frigate_event, kind: 'blocked', species: blockedName, undoToken, before });
             await tick();
@@ -728,7 +750,7 @@
             await ondelete(current);
             // Deleting cannot be undone, and the dialog said so before it happened.
             lastDecision = null;
-            walkState = advancePast(session, current.frigate_event, 'resolved');
+            moveTo(advancePast(session, current.frigate_event, 'resolved'));
         } finally {
             busy = false;
             deciding = null;
@@ -738,7 +760,7 @@
     function skip(): void {
         const current = session.current;
         if (busy || !current) return;
-        walkState = advance(session, 'skipped');
+        moveTo(advance(session, 'skipped'));
         // Saved in the background: the walkthrough never waits on it, and the page says if it failed.
         onskip?.(current);
     }
@@ -858,7 +880,7 @@
                     </svg>
                 </div>
                 <h3 class="font-display text-xl font-bold text-slate-900 dark:text-white">
-                    {session.skipped > 0 || moreWaiting > 0
+                    {session.skipped > 0 || beyond > 0 || !confirmed
                         ? $_('dashboard.review_session.done_with_skips', { default: 'Queue worked through' })
                         : $_('dashboard.review_session.done', { default: 'Queue clear' })}
                 </h3>
@@ -882,16 +904,20 @@
                         })}
                     </p>
                 {/if}
-                {#if session.skipped === 0 && session.leftElsewhere === 0 && moreWaiting === 0}
+                {#if !confirmed}
+                    <p class="max-w-sm text-sm text-muted" role="status" data-review-checking>
+                        {$_('dashboard.review_session.checking_waiting', { default: 'Checking what is still waiting.' })}
+                    </p>
+                {:else if session.skipped === 0 && session.leftElsewhere === 0 && beyond === 0}
                     <p class="max-w-sm text-sm text-muted">
                         {$_('dashboard.review_session.done_note', {
                             default: 'Every visit has a species. Your corrections feed the per-camera ranking.'
                         })}
                     </p>
                 {/if}
-                {#if moreWaiting > 0}
+                {#if beyond > 0}
                     <p class="max-w-sm text-sm font-semibold text-attention-800 dark:text-attention-300" data-review-more-waiting>
-                        {$_('dashboard.review_session.more_waiting', { values: { count: moreWaiting }, default: '{count, plural, one {# more is waiting. Open the queue again to carry on.} other {# more are waiting. Open the queue again to carry on.}}' })}
+                        {$_('dashboard.review_session.more_waiting', { values: { count: beyond }, default: '{count, plural, one {# more is waiting. Open the queue again to carry on.} other {# more are waiting. Open the queue again to carry on.}}' })}
                     </p>
                 {/if}
                 <button class="btn btn-primary mt-2 min-h-11 px-5 py-2" onclick={onclose}>
