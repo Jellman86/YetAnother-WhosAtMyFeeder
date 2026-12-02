@@ -151,3 +151,30 @@ def test_a_blocked_entry_is_relied_on_by_any_later_rejection_it_names():
     assert entry_relied_on(entry, [same_by_taxon])
     assert not entry_relied_on(entry, [other])
     assert not entry_relied_on(entry, [])
+
+
+def test_a_deferral_the_decision_cleared_is_written_back():
+    skipped = state(CHAFFINCH | {"review_deferred_at": "2026-12-01 09:00:00.000000"})
+    decided = undo(skipped, state(SPARROW))
+
+    assert restored_columns(decided)["review_deferred_at"] == "2026-12-01 09:00:00.000000"
+
+
+def test_a_skip_after_the_decision_neither_refuses_the_undo_nor_is_overwritten():
+    blocked = CHAFFINCH | {"display_name": "Unknown Bird"}
+    decided = undo(state(), state(blocked, rejections={9}))
+    skipped_since = state(blocked | {"review_deferred_at": "2026-12-01 09:05:00.000000"}, rejections={9})
+
+    assert still_as_decided(decided, skipped_since)
+    assert "review_deferred_at" not in restored_columns(decided)
+
+
+def test_a_retried_block_still_finds_its_decision_after_a_skip():
+    ledger = DecisionUndoLedger()
+    entry = BlockedSpeciesEntry(scientific_name="Passer montanus", common_name="Eurasian Tree Sparrow")
+    blocked = CHAFFINCH | {"display_name": "Unknown Bird"}
+    after = state(blocked, rejections={9})
+    token = ledger.issue(event_id="ev", kind="block", before=state(), after=after, added_blocked_entry=entry)
+    skipped_since = state(blocked | {"review_deferred_at": "2026-12-01 09:05:00.000000"}, rejections={9})
+
+    assert ledger.standing_token(event_id="ev", kind="block", now=skipped_since) == token

@@ -60,17 +60,16 @@ describe('buildReviewQueue', () => {
         expect(queue.newSpeciesSightings.has('shaky')).toBe(false);
     });
 
-    it('puts the longest-waiting detection first so the backlog drains from the back', () => {
+    it('keeps the server order, so a capture skipped earlier stays behind newer ones nobody has looked at (#1183)', () => {
         const queue = buildReviewQueue(
             reading([
-                entry(detection({ frigate_event: 'recent', score: 0.1, detection_time: '2026-08-11T17:49:00Z' })),
-                entry(detection({ frigate_event: 'oldest', score: 0.1, detection_time: '2026-08-11T05:19:00Z' }))
+                entry(detection({ frigate_event: 'unseen', score: 0.1, detection_time: '2026-08-11T17:49:00Z' })),
+                entry(detection({ frigate_event: 'skipped', score: 0.1, detection_time: '2026-08-11T05:19:00Z' }))
             ]),
             { reviewThreshold: 0.6 }
         );
 
-        expect(queue.items[0].frigate_event).toBe('oldest');
-        expect(queue.oldest?.frigate_event).toBe('oldest');
+        expect(queue.items.map((item) => item.frigate_event)).toEqual(['unseen', 'skipped']);
     });
 
     it('previews the first few but keeps reporting everything else as remaining', () => {
@@ -89,7 +88,6 @@ describe('buildReviewQueue', () => {
 
         expect(queue.total).toBe(0);
         expect(queue.items).toEqual([]);
-        expect(queue.oldest).toBeNull();
         expect(queue.remaining).toBe(0);
     });
 

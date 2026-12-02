@@ -91,7 +91,7 @@
     let selected = $state('none');
     let played = $state('none');
     let retried = $state(0);
-    const emptyQueue: ReviewQueue = { items: [], total: 0, remaining: 0, oldest: null, reasons: new Map(), newSpeciesSightings: new Map() };
+    const emptyQueue: ReviewQueue = { items: [], total: 0, remaining: 0, reasons: new Map(), newSpeciesSightings: new Map() };
 </script>
 
 <main class="mx-auto max-w-3xl space-y-6 px-4 pb-8 pt-4" style:max-width={params.get('column') === 'narrow' ? '39rem' : null}>

@@ -1218,7 +1218,7 @@ REVIEW_QUEUE_NEW_SPECIES_LIMIT = 20_000
 @router.get("/events/review-queue", response_model=ReviewQueueResponse)
 async def get_review_queue(
     request: Request,
-    limit: int = Query(default=12, ge=1, le=500, description="How many to list, oldest first"),
+    limit: int = Query(default=12, ge=1, le=500, description="How many to list, oldest first and skipped ones last"),
     window: Literal["rolling", "today"] = Query(
         default="rolling",
         description=(
@@ -1449,6 +1449,28 @@ async def toggle_hide_event(event_id: str, request: Request, auth: AuthContext =
         log.info(f"Detection {action}", event_id=event_id, is_hidden=new_status)
 
         return HideResponse(status="updated", event_id=event_id, is_hidden=new_status, undo_token=undo_token)
+
+
+class ReviewDeferralResponse(BaseModel):
+    event_id: str
+    deferred: bool = Field(
+        description="Whether the capture now waits at the back of the queue; false for one already decided or hidden"
+    )
+
+
+@router.post("/events/{event_id}/defer-review", response_model=ReviewDeferralResponse)
+async def defer_review(event_id: str, request: Request, auth: AuthContext = Depends(require_owner)):
+    """Skip for now: send a waiting capture to the back of Needs your call, on every device. Owner only.
+
+    The capture stays waiting and counted. The queue lists it after every capture nobody has
+    skipped, in the order captures were skipped. Deciding, hiding or deleting the capture clears it.
+    """
+    async with get_db() as db:
+        deferred = await DetectionRepository(db).defer_review(event_id)
+    if deferred is None:
+        lang = get_user_language(request)
+        raise HTTPException(status_code=404, detail=i18n_service.translate("errors.detection_not_found", lang=lang))
+    return ReviewDeferralResponse(event_id=event_id, deferred=deferred)
 
 
 class MoveToGardenResponse(BaseModel):

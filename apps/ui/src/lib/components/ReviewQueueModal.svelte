@@ -34,7 +34,7 @@
     import { feederSpeciesEmptyNote, speciesPickerHeading, speciesPickerNames, withoutCurrentSpecies } from '../utils/species-picker';
     import { getManualTagSearchOptions } from '../search/manual-tag-search';
     import { confirmAction } from '../stores/confirm_dialog.svelte';
-    import { advance, createReviewSession, refreshCurrent, returnTo, type DecidedStep, type ReviewSession } from '../utils/review-session';
+    import { advance, createReviewSession, refreshCurrent, returnTo, type ReviewSession } from '../utils/review-session';
     import { IdentificationChangedError, UndoRefusedError, type BlockedCapture } from '../api/classifier';
     import { formatDate, formatTime } from '../utils/datetime';
     import { trapFocus } from '../utils/focus-trap';
@@ -61,6 +61,8 @@
         onblock?: (detection: Detection) => Promise<BlockedCapture>;
         /** Put the capture back as it was before its decision, and return it as it reads now (#1179). */
         onundo?: (detection: Detection, undoToken: string) => Promise<Detection>;
+        /** Skip for now: send the capture to the back of the queue for next time too (#1183). */
+        onskip?: (detection: Detection) => void;
         windowKind?: DeskWindowKind;
         /** Delete outright, for when Frigate caught a rock rather than a bird (#375). */
         ondelete?: (detection: Detection) => Promise<void> | void;
@@ -69,7 +71,7 @@
         onbirdschanged?: () => void;
     }
 
-    let { queue, moreWaiting = 0, reasons, onidentify, onhide, onblock, onundo, windowKind = 'rolling', ondelete, onopen, onclose, onbirdschanged }: Props = $props();
+    let { queue, moreWaiting = 0, reasons, onidentify, onhide, onblock, onundo, onskip, windowKind = 'rolling', ondelete, onopen, onclose, onbirdschanged }: Props = $props();
 
     let session = $state<ReviewSession>(untrack(() => createReviewSession(queue)));
     const rejectedSpecies = $derived(speciesWasRejected(session.current));
@@ -525,7 +527,8 @@
         /** The species as the line names it, in the reader's naming. */
         readonly species: string;
         readonly undoToken: string | null;
-        readonly step: DecidedStep;
+        /** The walkthrough as it stood just before the decision, which Undo goes back to. */
+        readonly before: ReviewSession;
     }
     type UndoStatus = 'ready' | 'working' | 'undone' | 'changed' | 'unavailable' | 'failed';
     let lastDecision = $state<LastDecision | null>(null);
@@ -574,7 +577,7 @@
         undoStatus = 'working';
         try {
             const restored = await onundo(decidedCapture, decision.undoToken);
-            session = returnTo(session, decision.eventId, { ...decidedCapture, ...restored }, decision.step);
+            session = returnTo(decision.before, decision.eventId, { ...decidedCapture, ...restored });
             lastDecision = { ...decision, undoToken: null };
             undoStatus = 'undone';
             await tick();
@@ -596,6 +599,7 @@
         const current = session.current;
         if (!current || busy) return;
         const syncTarget = singleUncertainBirdToSync(countedBirds, confidenceThreshold);
+        const before = session;
         busy = true;
         try {
             const undoToken = (await onidentify(current, species)) ?? null;
@@ -611,7 +615,7 @@
                     // Best-effort: the visit itself is identified; the bird can still be edited in the full record.
                 }
             }
-            decided({ eventId: current.frigate_event, kind: 'saved', species: savedAs, undoToken, step: 'resolved' });
+            decided({ eventId: current.frigate_event, kind: 'saved', species: savedAs, undoToken, before });
             session = advance(session, 'resolved');
         } catch (error) {
             // Someone else decided first: stay on the visit and show what it says now.
@@ -625,10 +629,11 @@
     async function hide(): Promise<void> {
         const current = session.current;
         if (!current || busy) return;
+        const before = session;
         busy = true;
         try {
             const undoToken = (await onhide(current)) ?? null;
-            decided({ eventId: current.frigate_event, kind: 'hidden', species: '', undoToken, step: 'resolved' });
+            decided({ eventId: current.frigate_event, kind: 'hidden', species: '', undoToken, before });
             session = advance(session, 'resolved');
         } finally {
             busy = false;
@@ -640,11 +645,12 @@
         if (!current || busy || !onblock) return;
         const blockedName = $birdNames(current, settingsStore.displayCommonNames, settingsStore.scientificNamePrimary).primary
             || current.display_name;
+        const before = session;
         busy = true;
         try {
             const { capture, undoToken } = await onblock(current);
             session = refreshCurrent(session, capture);
-            decided({ eventId: current.frigate_event, kind: 'blocked', species: blockedName, undoToken, step: 'stayed' });
+            decided({ eventId: current.frigate_event, kind: 'blocked', species: blockedName, undoToken, before });
             await tick();
             reasonElement?.focus({ preventScroll: true });
         } catch (error) {
@@ -676,8 +682,11 @@
     }
 
     function skip(): void {
-        if (busy) return;
+        const current = session.current;
+        if (busy || !current) return;
         session = advance(session, 'skipped');
+        // Saved in the background: the walkthrough never waits on it, and the page says if it failed.
+        onskip?.(current);
     }
 
     function handleKeydown(event: KeyboardEvent): void {
@@ -777,7 +786,7 @@
             <div class="absolute inset-x-0 -bottom-px h-0.5" aria-hidden="true">
                 <div
                     class="h-full bg-brand-500 transition-[width] duration-300 motion-reduce:transition-none"
-                    style="width: {session.total === 0 ? 100 : (session.index / session.total) * 100}%"
+                    style="width: {session.total === 0 ? 100 : (session.handled / session.total) * 100}%"
                 ></div>
             </div>
         </div>

@@ -2604,6 +2604,10 @@ export interface components {
     place_guess?: string | null;
     state?: string | null;
 };
+    ReviewDeferralResponse: {
+    deferred: boolean;
+    event_id: string;
+};
     ReviewQueueItem: {
     event: components['schemas']['DetectionResponse'];
     reason: "unknown_species" | "low_score" | "new_species";
@@ -4748,6 +4752,17 @@ export interface paths {
       query: never;
       requestBody: components['schemas']['ConversationRequest'];
       response: Array<components['schemas']['ConversationTurnResponse']>;
+    };
+  };
+  "/api/events/{event_id}/defer-review": {
+    post: {
+      operationId: "defer_review_api_events__event_id__defer_review_post";
+      path: {
+    event_id: string;
+};
+      query: never;
+      requestBody: unknown;
+      response: components['schemas']['ReviewDeferralResponse'];
     };
   };
   "/api/events/{event_id}/favorite": {

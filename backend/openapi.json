@@ -18765,6 +18765,25 @@
         "title": "ReverseGeocodeResponse",
         "type": "object"
       },
+      "ReviewDeferralResponse": {
+        "properties": {
+          "deferred": {
+            "description": "Whether the capture now waits at the back of the queue; false for one already decided or hidden",
+            "title": "Deferred",
+            "type": "boolean"
+          },
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_id",
+          "deferred"
+        ],
+        "title": "ReviewDeferralResponse",
+        "type": "object"
+      },
       "ReviewQueueItem": {
         "properties": {
           "event": {
@@ -33304,13 +33323,13 @@
         "operationId": "get_review_queue_api_events_review_queue_get",
         "parameters": [
           {
-            "description": "How many to list, oldest first",
+            "description": "How many to list, oldest first and skipped ones last",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
               "default": 12,
-              "description": "How many to list, oldest first",
+              "description": "How many to list, oldest first and skipped ones last",
               "maximum": 500,
               "minimum": 1,
               "title": "Limit",
@@ -34011,6 +34030,57 @@
         "tags": [
           "ai"
         ]
+      }
+    },
+    "/api/events/{event_id}/defer-review": {
+      "post": {
+        "description": "Skip for now: send a waiting capture to the back of Needs your call, on every device. Owner only.\n\nThe capture stays waiting and counted. The queue lists it after every capture nobody has\nskipped, in the order captures were skipped. Deciding, hiding or deleting the capture clears it.",
+        "operationId": "defer_review_api_events__event_id__defer_review_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "event_id",
+            "required": true,
+            "schema": {
+              "title": "Event Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewDeferralResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "Defer Review"
       }
     },
     "/api/events/{event_id}/favorite": {

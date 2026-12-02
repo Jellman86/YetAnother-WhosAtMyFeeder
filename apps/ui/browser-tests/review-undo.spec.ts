@@ -41,6 +41,7 @@ async function serve(page: Page, queue: Array<typeof starling | typeof unknown>,
                 scientific_name: 'Passer montanus', common_name: 'Eurasian Tree Sparrow', manual_tagged: true, undo_token: `token-${id}`
             } });
         }
+        if (path.endsWith('/defer-review') && original) return route.fulfill({ json: { event_id: id, deferred: true } });
         if (path.endsWith('/hide') && original) return route.fulfill({ json: { status: 'updated', event_id: id, is_hidden: true, undo_token: `token-${id}` } });
         if (path.endsWith('/block-species') && original) {
             return route.fulfill({ json: {

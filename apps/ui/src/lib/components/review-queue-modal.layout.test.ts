@@ -242,8 +242,8 @@ describe('review queue walk-through', () => {
         // Each decision kind the dialog makes records its undo; deleting cannot be undone.
         for (const kind of ["kind: 'saved'", "kind: 'hidden'", "kind: 'blocked'"]) expect(modalSource).toContain(kind);
         expect(modalSource).toContain('lastDecision = null;');
-        // Undo takes the owner back to the capture in the queue.
-        expect(modalSource).toContain('returnTo(session, decision.eventId');
+        // Undo takes the owner back to the capture, in the walkthrough as it stood before the decision.
+        expect(modalSource).toContain('returnTo(decision.before, decision.eventId');
         // Nothing times it out while someone is reading it.
         expect(modalSource).not.toContain('setTimeout(() => { lastDecision');
         expect(modalSource).not.toMatch(/setTimeout\([^)]*undo/i);

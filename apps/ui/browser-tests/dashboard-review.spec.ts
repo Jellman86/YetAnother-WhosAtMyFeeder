@@ -82,10 +82,12 @@ for (const { fails, ageHours } of [{ fails: false, ageHours: 0 }, { fails: true,
                 return route.fulfill({ json: { status: 'unchanged', event_id: id, new_species: record?.display_name, category_name: record?.category_name, manual_tagged: true } });
             }
             if (path === '/api/events') return route.fulfill({ json: records });
-            // Deliberately keep returning the pre-review projection, including after a save.
+            // Deliberately keep returning the pre-review projection, including after a save. The server
+            // lists the longest-waiting first, and the dialog keeps its order (#1183).
             if (path === '/api/events/review-queue') {
                 queueReads++;
-                return route.fulfill({ json: { items: records.map(event => ({ event, reason: 'new_species', species_sightings: 1 })), total: records.length } });
+                const oldestFirst = [...records].reverse();
+                return route.fulfill({ json: { items: oldestFirst.map(event => ({ event, reason: 'new_species', species_sightings: 1 })), total: records.length } });
             }
             if (path.endsWith('/snapshot/candidates')) return route.fulfill({ json: { candidates: [], birds: [] } });
             if (/\/snapshot(?:\/thumbnail)?$/.test(path)) return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"/>' });
@@ -179,6 +181,7 @@ test('finishing a walkthrough that could not hold everything says more are waiti
         if (path === '/api/events') return route.fulfill({ json: [] });
         if (path === '/api/events/review-queue') return route.fulfill({ json: { items: [{ event: listed, reason: 'unknown_species' }], total: 3 } });
         if (request.method() === 'POST' && path.endsWith('/hide')) return route.fulfill({ json: { status: 'ok', event_id: listed.frigate_event, is_hidden: true } });
+        if (request.method() === 'POST' && path.endsWith('/defer-review')) return route.fulfill({ json: { event_id: listed.frigate_event, deferred: true } });
         if (path.endsWith('/snapshot/candidates')) return route.fulfill({ json: { candidates: [], birds: [] } });
         if (/\/snapshot(?:\/thumbnail)?$/.test(path)) return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"/>' });
         if (path === '/api/species/feeder') return route.fulfill({ json: [] });
@@ -190,7 +193,10 @@ test('finishing a walkthrough that could not hold everything says more are waiti
     await expect(card.locator('[data-review-queue-count]')).toHaveText('3');
     await card.getByRole('button', { name: 'Work through the queue' }).click();
     const modal = page.locator('[data-review-queue-modal]');
-    await modal.getByRole('button', { name: /Skip|skip/ }).first().click();
+    // A skipped capture comes round once more at the end (#1183); a second skip leaves it for next time.
+    await modal.getByRole('button', { name: 'Skip for now' }).click();
+    await expect(modal.locator('[data-review-position]')).toHaveText('2 of 2');
+    await modal.getByRole('button', { name: 'Skip for now' }).click();
     await expect(modal.locator('[data-review-more-waiting]')).toContainText('2 more are waiting');
     await expect(modal.getByRole('heading', { name: 'Queue clear' })).toHaveCount(0);
 });

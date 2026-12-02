@@ -21,7 +21,7 @@
     import { detectionsStore } from '../stores/detections.svelte';
     import { toastStore } from '../stores/toast.svelte';
     import type { AudioSummaryResponse, BlockedCapture, Detection, DailySummary } from '../api';
-    import { blockSuggestedSpecies, deleteDetection, hideDetection, IdentificationChangedError, undoReviewDecision, UndoRefusedError, updateDetectionSpecies, fetchAudioSummary, fetchDailySummary, fetchReviewQueue, fetchLeaderboardSpecies, fetchAudioSpeciesLeaderboard } from '../api';
+    import { blockSuggestedSpecies, deferReview, deleteDetection, hideDetection, IdentificationChangedError, undoReviewDecision, UndoRefusedError, updateDetectionSpecies, fetchAudioSummary, fetchDailySummary, fetchReviewQueue, fetchLeaderboardSpecies, fetchAudioSpeciesLeaderboard } from '../api';
     import { readRangeCheck, speciesChecksLink, type RangeCheckReading } from '../leaderboard/species-checks';
     import { needsYourCall, type ReadingStatus, type SpeciesChecksView } from '../utils/needs-your-call';
     import type { DomesticBirdKey } from '../utils/domestic-birds';
@@ -199,6 +199,21 @@
         } catch (e) {
             toastStore.show(getErrorMessage(e), 'error');
             throw e;
+        }
+    }
+
+    async function deferFromQueue(detection: Detection): Promise<void> {
+        try {
+            await deferReview(detection.frigate_event);
+            loadReviewQueue();
+        } catch (e) {
+            logger.warn('Skip not saved', { event_id: detection.frigate_event, message: getErrorMessage(e) });
+            toastStore.show(
+                $_('dashboard.review_session.skip_not_saved', {
+                    default: "Couldn't save the skip, so this capture may come first again next time."
+                }),
+                'error'
+            );
         }
     }
 
@@ -976,6 +991,7 @@
                 onhide={hideFromQueue}
                 onblock={blockFromQueue}
                 onundo={undoFromQueue}
+                onskip={(detection) => void deferFromQueue(detection)}
                 windowKind={deskKind}
                 ondelete={deleteFromQueue}
                 onopen={(detection) => { reviewSessionOpen = false; openRecord(detection); }}

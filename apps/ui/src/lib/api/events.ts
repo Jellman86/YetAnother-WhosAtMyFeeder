@@ -219,6 +219,16 @@ export async function hideDetection(frigateEventId: string): Promise<HideDetecti
     return handleResponse<HideDetectionResult>(response);
 }
 
+export type ReviewDeferralResult = paths['/api/events/{event_id}/defer-review']['post']['response'];
+
+/** Skip for now: the capture waits at the back of Needs your call, on every device (#1183). Owner only. */
+export async function deferReview(frigateEventId: string): Promise<ReviewDeferralResult> {
+    const response = await apiFetch(`${API_BASE}/events/${encodeURIComponent(frigateEventId)}/defer-review`, {
+        method: 'POST'
+    });
+    return handleResponse<ReviewDeferralResult>(response);
+}
+
 export type MoveToGardenResult = paths['/api/events/{event_id}/move-to-garden']['post']['response'];
 
 /** Records a declared domestic bird's detection as a Garden animal; the bird record is hidden, not deleted. */
@@ -266,7 +276,7 @@ export async function fetchHiddenCount(): Promise<paths['/api/events/hidden-coun
 
 export type ReviewQueueResponse = paths['/api/events/review-queue']['get']['response'];
 
-/** Everything waiting on a person, oldest first, with the full count. Owner only. */
+/** Everything waiting on a person, oldest first and skipped captures last, with the full count. Owner only. */
 type ReviewQueueWindow = NonNullable<paths['/api/events/review-queue']['get']['query']['window']>;
 
 /** What waits on the owner in `window`: the Dashboard's Today or its last 24 hours. */
