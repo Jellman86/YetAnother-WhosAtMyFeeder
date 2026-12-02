@@ -192,6 +192,9 @@
     });
 
     let detections = $derived<AudioHistoryDetection[]>(history?.items ?? []);
+    // The reading still counts calls, but hiding or restoring took every row on this page away. Until
+    // a new reading lands, the page cannot say that none match.
+    const pageEmptiedHere = $derived(detections.length === 0 && (history?.total ?? 0) > 0);
     let pageIds = $derived(detections.map((item) => item.id));
     let allPageSelected = $derived(pageIds.length > 0 && pageIds.every((id) => selectedIds.includes(id)));
     let canPrevious = $derived(offset > 0);
@@ -1102,8 +1105,12 @@
                 </div>
             {/if}
         {#if detections.length === 0}
-            <div class="border-y border-dashed border-line px-4 py-12 text-center text-sm font-semibold text-muted">
-                {#if showHidden}
+            <div class="border-y border-dashed border-line px-4 py-12 text-center text-sm font-semibold text-muted" data-audio-history-empty>
+                {#if pageEmptiedHere && refreshing}
+                    {$_('audio.history.page_emptied_refreshing', { default: 'No calls left on this page. Reading the list again.' })}
+                {:else if pageEmptiedHere && reading === 'stale'}
+                    {$_('audio.history.page_emptied_stale', { default: 'No calls left on this page from that reading. Select Retry to read the list again.' })}
+                {:else if showHidden}
                     {$_('audio.history.empty_hidden', { default: 'No hidden calls match these filters.' })}
                 {:else if applied.window === 'today' && nothingNarrows && sharedFrom}
                     <span data-audio-history-empty-today>{$_('audio.history.empty_today_shared', { values: { time: formatTime(sharedFrom) }, default: 'No calls heard since {time}, when the shared history starts. Select Refresh to check for new calls.' })}</span>

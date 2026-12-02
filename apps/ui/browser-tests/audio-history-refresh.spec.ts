@@ -22,8 +22,8 @@ interface Server {
     holdWrites(): { received: Promise<void>; release(): void };
 }
 
-async function serve(page: Page, guest = false): Promise<Server> {
-    const state = calls.map((call) => ({ ...call }));
+async function serve(page: Page, guest = false, initial: Call[] = calls): Promise<Server> {
+    const state = initial.map((call) => ({ ...call }));
     let held: Promise<void> | null = null;
     let open: () => void = () => {};
     let failing = false;
@@ -245,4 +245,42 @@ test('guest history clears withdrawn audio immediately and does not revive it if
     await page.clock.runFor(10_000);
     await expect(page.locator('[data-audio-read-failed]')).toBeVisible();
     await expect(rows(page)).toHaveCount(0);
+});
+
+async function openPageWithOneCall(page: Page): Promise<Server> {
+    const server = await serve(page, false, calls.slice(0, 1));
+    page.on('pageerror', (error) => { throw error; });
+    await page.goto('/browser-tests/audio-charts.html');
+    await expect(rows(page)).toHaveCount(1);
+    await expect(callsHeardFigure(page)).toContainText('1');
+    return server;
+}
+
+const emptyLog = (page: Page) => log(page).locator('[data-audio-history-empty]');
+
+test('hiding the only call on the page says the list is read again, not that no calls match', async ({ page }) => {
+    const server = await openPageWithOneCall(page);
+    server.hold();
+    await page.locator('[data-audio-visibility-toggle]').first().click();
+
+    await expect(rows(page)).toHaveCount(0);
+    // The figures above still say one call: the body must not claim none while the list is read again.
+    await expect(emptyLog(page)).toHaveText('No calls left on this page. Reading the list again.');
+    await expect(log(page)).not.toContainText('No calls match');
+    await expect(log(page)).not.toContainText('No calls heard');
+
+    server.release();
+    await expect(callsHeardFigure(page)).toContainText('0');
+    await expect(emptyLog(page)).not.toContainText('No calls left on this page');
+});
+
+test('a failed refresh after hiding the only call on the page does not claim that none match', async ({ page }) => {
+    const server = await openPageWithOneCall(page);
+    server.failReads();
+    await page.locator('[data-audio-visibility-toggle]').first().click();
+
+    await expect(page.locator('[data-audio-stale]')).toBeVisible();
+    await expect(emptyLog(page)).toHaveText('No calls left on this page from that reading. Select Retry to read the list again.');
+    await expect(log(page)).not.toContainText('No calls match');
+    await expect(log(page)).not.toContainText('No calls heard');
 });

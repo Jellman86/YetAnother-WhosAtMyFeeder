@@ -64,6 +64,8 @@
     "viewing_hidden": "正在显示已隐藏的鸣叫。恢复任意鸣叫即可重新将其纳入 YA-WAMF 历史记录和音频匹配。",
     "back_to_visible": "显示可见鸣叫",
     "empty_hidden": "没有符合这些筛选条件的已隐藏鸣叫。",
+    "page_emptied_refreshing": "此页上已没有鸣叫。正在重新读取列表。",
+    "page_emptied_stale": "自那次读数以来，此页上已没有鸣叫。选择“重试”重新读取列表。",
     "search_label": "搜索鸣叫历史",
     "search_placeholder": "搜索物种或来源…",
     "search_species_placeholder": "搜索物种…",
