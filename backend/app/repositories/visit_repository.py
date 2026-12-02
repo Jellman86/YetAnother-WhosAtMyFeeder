@@ -1,5 +1,5 @@
 from collections.abc import Collection
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import NamedTuple
 
 from app.repositories.detection_repository import (
@@ -11,11 +11,11 @@ from app.repositories.detection_repository import (
     _row_to_detection,
 )
 from app.repositories.catalogue_identity import species_ids_condition
+from app.repositories.utc_window import utc_window_conditions
 from app.repositories.audio_history_repository import public_audio_evidence_sql
 from app.repositories.bird_observation_repository import BirdObservationRepository, events_condition
 from app.config import settings
 from app.services.visit_grouping import valid_event_bounds
-from app.utils.api_datetime import serialize_storage_datetime
 from app.utils.canonical_species import hidden_species_exact_labels
 from app.utils.owner_confirmation import owner_confirmed_sql
 
@@ -23,13 +23,6 @@ from app.utils.owner_confirmation import owner_confirmed_sql
 # A capture opens a visit when nothing of the same bird on the same camera finished within the gap
 # before it. One text, so numbering visits and counting them cannot disagree about where one starts.
 _OPENS_A_VISIT_SQL = "previous_finish IS NULL OR (at - previous_finish) * 86400 > ? + 0.001"
-
-
-def _visit_capture_utc(value: str) -> str | None:
-    try:
-        return serialize_storage_datetime(datetime.fromisoformat(value))
-    except (TypeError, ValueError, OverflowError):
-        return None
 
 
 class VisitPage(NamedTuple):
@@ -64,26 +57,11 @@ class VisitRepository(DetectionRepository):
         end: datetime | None = None,
         camera: str | None = None,
         hidden_only: bool = False,
-        exact_utc_window: bool = False,
     ) -> tuple[str, list]:
         """The visit rule up to ``visit_previous``: each capture beside the latest finish before it."""
         conditions = ["d.is_hidden = 1" if hidden_only else "COALESCE(d.is_hidden, 0) = 0"]
-        params: list = []
-        time_column = "d.detection_time"
-        if exact_utc_window:
-            await self.db.create_function("visit_capture_utc", 1, _visit_capture_utc, deterministic=True)
-            time_column = "visit_capture_utc(d.detection_time)"
-        for bound, operator in ((start, ">="), (end, "<=")):
-            if bound is None:
-                continue
-            if exact_utc_window:
-                # Seek the time index first. Leave a day on either side for offsets and both
-                # ISO separators, then compare UTC instants down to the stored microsecond.
-                margin = timedelta(days=-1 if operator == ">=" else 2)
-                conditions.append(f"d.detection_time {operator} ?")
-                params.append((bound.date() + margin).isoformat())
-            conditions.append(f"{time_column} {operator} ?")
-            params.append(bound.isoformat(sep=" "))
+        window_conditions, params = utc_window_conditions("d.detection_time", start, end, end_inclusive=True)
+        conditions += window_conditions
         camera_condition = "WHERE s.camera_name = ?" if camera else ""
         has_bounds = await self._table_exists("detection_event_bounds")
         bounds_join = "LEFT JOIN detection_event_bounds b ON b.frigate_event = d.frigate_event" if has_bounds else ""
@@ -151,16 +129,13 @@ class VisitRepository(DetectionRepository):
         camera: str | None = None,
         hidden_only: bool = False,
         gap_seconds: int | None = None,
-        exact_utc_window: bool = False,
     ) -> tuple[str, list]:
         """The shared visit rule as a CTE, grouping with ``gap_seconds`` or the owner's current gap.
 
         The gap is read here, at query time, so a saved setting applies without a restart.
         """
         gap = settings.visits.gap_seconds if gap_seconds is None else gap_seconds
-        previous, params = await self._previous_finish_cte(
-            start=start, end=end, camera=camera, hidden_only=hidden_only, exact_utc_window=exact_utc_window
-        )
+        previous, params = await self._previous_finish_cte(start=start, end=end, camera=camera, hidden_only=hidden_only)
         sql = f"""{previous},
         visit_numbered AS (
             SELECT *, SUM(CASE WHEN {_OPENS_A_VISIT_SQL} THEN 1 ELSE 0 END) OVER (

@@ -23,6 +23,7 @@ from app.utils.canonical_species import (
 )
 from app.repositories.audio_history_repository import public_audio_evidence_sql
 from app.repositories.catalogue_identity import species_ids_condition
+from app.repositories.utc_window import utc_window_conditions
 from app.utils.owner_confirmation import owner_confirmed_sql
 from app.utils.local_hour_buckets import utc_hour_bucket_sql
 from app.utils.api_datetime import (
@@ -242,15 +243,9 @@ def species_match_sql(
 
 
 def _history_bounds_sql(start_date: datetime | None, end_date: datetime | None, column: str) -> tuple[str, list]:
-    """Optional history bounds, applied before grouping or pagination."""
-    sql, params = "", []
-    if start_date is not None:
-        sql += f" AND {column} >= ?"
-        params.append(serialize_storage_datetime(start_date))
-    if end_date is not None:
-        sql += f" AND {column} < ?"
-        params.append(serialize_storage_datetime(end_date))
-    return sql, params
+    """Optional half-open history bounds by UTC instant, applied before grouping or pagination."""
+    conditions, params = utc_window_conditions(column, start_date, end_date, end_inclusive=False)
+    return "".join(f" AND {condition}" for condition in conditions), params
 
 
 def _outside_ranges_sql(ranges: Sequence[tuple[datetime, datetime]], column: str) -> tuple[str, list]:
@@ -3183,12 +3178,11 @@ class DetectionRepository:
         elif not include_hidden:
             conditions.append("(d.is_hidden = 0 OR d.is_hidden IS NULL)")
 
-        if start_date:
-            conditions.append("d.detection_time >= ?")
-            params.append(start_date.isoformat(sep=" "))
-        if end_date:
-            conditions.append("d.detection_time <= ?")
-            params.append(end_date.isoformat(sep=" "))
+        window_conditions, window_params = utc_window_conditions(
+            "d.detection_time", start_date, end_date, end_inclusive=True
+        )
+        conditions += window_conditions
+        params += window_params
         if species:
             species_condition, species_params = await self._build_canonical_species_condition(
                 detection_alias="d",
@@ -3357,12 +3351,11 @@ class DetectionRepository:
         elif not include_hidden:
             conditions.append("(d.is_hidden = 0 OR d.is_hidden IS NULL)")
 
-        if start_date:
-            conditions.append("d.detection_time >= ?")
-            params.append(start_date.isoformat(sep=" "))
-        if end_date:
-            conditions.append("d.detection_time <= ?")
-            params.append(end_date.isoformat(sep=" "))
+        window_conditions, window_params = utc_window_conditions(
+            "d.detection_time", start_date, end_date, end_inclusive=True
+        )
+        conditions += window_conditions
+        params += window_params
         if species:
             species_condition, species_params = await self._build_canonical_species_condition(
                 detection_alias="d",
@@ -6156,9 +6149,7 @@ class DetectionRepository:
         from app.repositories.visit_repository import VisitRepository
         from app.services.window_visits import VisitMember, WindowVisits, summarize_window_visits
 
-        visit_cte, visit_params = await VisitRepository(self.db).grouping_cte(
-            start=start_date, end=end_date, exact_utc_window=True
-        )
+        visit_cte, visit_params = await VisitRepository(self.db).grouping_cte(start=start_date, end=end_date)
         canonical_key = self._canonical_key_sql(taxonomy_alias=None)
         async with self.db.execute(
             f"""WITH {visit_cte}
