@@ -253,6 +253,41 @@ async def test_undo_of_a_block_whose_entry_was_already_removed_in_settings_leave
 
 
 @pytest.mark.asyncio
+async def test_undo_of_a_block_keeps_the_entry_a_later_block_of_another_capture_relies_on(broadcasts):
+    await seed("first-block")
+    await seed("second-block")
+    before = await everything("first-block")
+    first = await block("first-block")
+    second = await block("second-block")
+    assert first.status_code == 200 and second.status_code == 200, (first.text, second.text)
+    second_blocked = await everything("second-block")
+    broadcasts.reset_mock()
+
+    undone = await undo("first-block", first.json()["undo_token"])
+
+    assert undone.status_code == 200, undone.text
+    assert await everything("first-block") == before
+    assert await everything("second-block") == second_blocked
+    assert settings.classification.blocked_species == [SUGGESTED_ENTRY], "the second block still stands on it"
+    assert not [call for call in broadcasts.await_args_list if call.args[0]["type"] == "settings_updated"]
+
+
+@pytest.mark.asyncio
+async def test_a_rejection_older_than_the_block_does_not_keep_its_entry(broadcasts, monkeypatch):
+    await seed("older-block")
+    await seed("newer-block")
+    assert (await block("older-block")).status_code == 200
+    monkeypatch.setattr(settings.classification, "blocked_species", [])
+    before = await everything("newer-block")
+    decided = await block("newer-block")
+    assert settings.classification.blocked_species == [SUGGESTED_ENTRY]
+
+    assert (await undo("newer-block", decided.json()["undo_token"])).status_code == 200
+    assert await everything("newer-block") == before
+    assert settings.classification.blocked_species == []
+
+
+@pytest.mark.asyncio
 async def test_a_failed_settings_save_leaves_the_block_in_place_and_the_undo_can_be_retried(broadcasts, monkeypatch):
     await seed("retry")
     before = await everything("retry")

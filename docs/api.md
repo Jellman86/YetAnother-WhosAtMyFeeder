@@ -508,7 +508,8 @@ current behaviour.
   written back: the names and identity, `manual_tagged`, the audio fields, `is_hidden`,
   `video_result_blocked` and the owner's species choice. The correction feedback and the rejection
   record the decision added are removed, and so is the blocked-species entry when that block added
-  it (a species that was already blocked stays blocked). A counted bird renamed with the pick (sent
+  it (a species that was already blocked stays blocked, and so does one a later block of another
+  capture relies on). A counted bird renamed with the pick (sent
   with the same `undo_token`) gets its name back. Returns the capture. `409`
   (`code: "decision_changed"`) when anything changed the capture after the decision, such as
   another tab or a finished video result; `410` (`code: "undo_unavailable"`) when the token was

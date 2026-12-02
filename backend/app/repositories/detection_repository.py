@@ -3464,25 +3464,41 @@ class DetectionRepository:
             rows = await cursor.fetchall()
             return [row[0] for row in rows]
 
-    async def latest_rejected_species(self, detection_id: int) -> tuple[str, BlockedSpeciesEntry] | None:
-        async with self.db.execute(
-            """
-            SELECT json_extract(classification_json, '$.category_name'),
-                   json_extract(classification_json, '$.scientific_name'),
-                   json_extract(classification_json, '$.common_name'),
-                   json_extract(classification_json, '$.display_name'),
-                   json_extract(classification_json, '$.taxa_id')
-            FROM detection_species_rejections WHERE detection_id = ? ORDER BY id DESC LIMIT 1
-            """,
-            (detection_id,),
-        ) as cursor:
-            row = await cursor.fetchone()
-        if row is None:
-            return None
+    _REJECTED_SPECIES_COLUMNS = """
+        json_extract(classification_json, '$.category_name'),
+        json_extract(classification_json, '$.scientific_name'),
+        json_extract(classification_json, '$.common_name'),
+        json_extract(classification_json, '$.display_name'),
+        json_extract(classification_json, '$.taxa_id')
+    """
+
+    @staticmethod
+    def _rejected_species(row: tuple) -> tuple[str, BlockedSpeciesEntry]:
         category, scientific, common, display, taxa_id = row
         return category, BlockedSpeciesEntry(
             scientific_name=scientific or category, common_name=common or display, taxa_id=taxa_id
         )
+
+    async def latest_rejected_species(self, detection_id: int) -> tuple[str, BlockedSpeciesEntry] | None:
+        async with self.db.execute(
+            f"""SELECT {self._REJECTED_SPECIES_COLUMNS}
+                FROM detection_species_rejections WHERE detection_id = ? ORDER BY id DESC LIMIT 1""",
+            (detection_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return self._rejected_species(row) if row is not None else None
+
+    async def rejected_species_since(
+        self, rejection_id: int, *, other_than: int
+    ) -> list[tuple[str, BlockedSpeciesEntry]]:
+        """The species other captures had rejected after the given rejection, for undoing a block (#1179)."""
+        async with self.db.execute(
+            f"""SELECT {self._REJECTED_SPECIES_COLUMNS}
+                FROM detection_species_rejections WHERE id > ? AND detection_id != ? ORDER BY id""",
+            (rejection_id, other_than),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [self._rejected_species(row) for row in rows if row[0]]
 
     async def reject_species(self, detection_id: int, *, video_result_blocked: bool) -> None:
         """Archive the primary reading and clear it inside the caller's write transaction."""

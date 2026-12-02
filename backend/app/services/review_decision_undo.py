@@ -24,6 +24,7 @@ from app.utils.decision_undo import (
     DecisionUndo,
     DecisionUndoLedger,
     added_ids,
+    entry_relied_on,
     restored_columns,
     still_as_decided,
 )
@@ -103,6 +104,20 @@ def _without_entry(entries: list[BlockedSpeciesEntry], entry: BlockedSpeciesEntr
     return remaining
 
 
+async def _entry_to_take_off(repo: DetectionRepository, undo: DecisionUndo) -> BlockedSpeciesEntry | None:
+    """The blocked-list entry undoing this block takes off, if any.
+
+    Only an entry this block added and the list still holds, and only while no block of another
+    capture made since relies on it; otherwise the species stays blocked.
+    """
+    entry = undo.added_blocked_entry
+    if entry is None or entry not in settings.classification.blocked_species:
+        return None
+    added = added_ids(undo.before.rejection_ids, undo.after.rejection_ids)
+    since = await repo.rejected_species_since(max(added, default=0), other_than=undo.before.detection_id)
+    return None if entry_relied_on(entry, since) else entry
+
+
 async def _restore(undo: DecisionUndo) -> UndoResult:
     async with get_db() as db:
         await db.execute("BEGIN IMMEDIATE")
@@ -127,9 +142,9 @@ async def _restore(undo: DecisionUndo) -> UndoResult:
                 change = undo.counted_bird
                 await birds.restore_species(undo.event_id, change.bird_id, change.prior_species, change.prior_manual)
 
-            entry = undo.added_blocked_entry
-            blocked_list_changed = entry is not None and entry in settings.classification.blocked_species
-            if blocked_list_changed:
+            entry = await _entry_to_take_off(repo, undo)
+            blocked_list_changed = entry is not None
+            if entry is not None:
                 candidate = settings.model_copy(deep=True)
                 candidate.classification.blocked_species = _without_entry(
                     candidate.classification.blocked_species, entry

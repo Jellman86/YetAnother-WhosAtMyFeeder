@@ -8,6 +8,7 @@ from app.utils.decision_undo import (
     DecisionUndo,
     DecisionUndoLedger,
     added_ids,
+    entry_relied_on,
     restored_columns,
     still_as_decided,
 )
@@ -138,3 +139,15 @@ def test_a_retried_block_finds_the_decision_that_still_stands():
     assert ledger.standing_token(event_id="ev", kind="block", now=after) == token
     assert ledger.standing_token(event_id="ev", kind="block", now=state()) is None
     assert ledger.standing_token(event_id="ev", kind="identify", now=after) is None
+
+
+def test_a_blocked_entry_is_relied_on_by_any_later_rejection_it_names():
+    entry = BlockedSpeciesEntry(scientific_name="Passer montanus", common_name="Eurasian Tree Sparrow", taxa_id=13858)
+    same_by_name = ("Passer montanus", BlockedSpeciesEntry(scientific_name="Passer montanus", common_name=None))
+    same_by_taxon = ("Tree Sparrow", BlockedSpeciesEntry(scientific_name="Tree Sparrow", taxa_id=13858))
+    other = ("Fringilla coelebs", BlockedSpeciesEntry(scientific_name="Fringilla coelebs", common_name="Chaffinch"))
+
+    assert entry_relied_on(entry, [other, same_by_name])
+    assert entry_relied_on(entry, [same_by_taxon])
+    assert not entry_relied_on(entry, [other])
+    assert not entry_relied_on(entry, [])

@@ -7,12 +7,13 @@ change made anywhere else is never overwritten.
 """
 
 from collections import OrderedDict
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 import secrets
 from typing import Literal
 
 from app.config_models import BlockedSpeciesEntry
+from app.utils.blocked_species import is_blocked_species
 
 # Every column a Needs your call decision can write, and the ones a later writer (another tab,
 # a finished video result) changes. A difference in any of them means the capture moved on.
@@ -99,6 +100,25 @@ def still_as_decided(
     if undo.counted_bird is None:
         return True
     return counted_bird_now == (undo.counted_bird.synced_species, True)
+
+
+def entry_relied_on(entry: BlockedSpeciesEntry, later_rejections: Iterable[tuple[str, BlockedSpeciesEntry]]) -> bool:
+    """Whether a block of another capture, made after this one, names the same species.
+
+    That block found the species already blocked and added no entry of its own, so taking this
+    entry off the list would leave the later block standing on nothing.
+    """
+    return any(
+        is_blocked_species(
+            blocked_labels=[],
+            blocked_species=[entry],
+            label=category,
+            scientific_name=rejected.scientific_name,
+            common_name=rejected.common_name,
+            taxa_id=rejected.taxa_id,
+        )
+        for category, rejected in later_rejections
+    )
 
 
 class DecisionUndoLedger:
