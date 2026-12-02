@@ -21,6 +21,7 @@ from app.config_models import (
 from app.services.bird_model_region_resolver import normalize_bird_model_region
 from app.services.notification_links import public_base
 from app.services.refill_mqtt import normalize_refill_topic, reserved_mqtt_topics
+from app.utils.blocked_species import apply_blocked_list_edits
 
 if TYPE_CHECKING:
     from app.routers.settings import SettingsUpdate
@@ -311,10 +312,29 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
         candidate.maintenance.media_integrity_scan_batch_size = update.media_integrity_scan_batch_size
     if "auto_analyze_unknowns" in fields_set:
         candidate.maintenance.auto_analyze_unknowns = update.auto_analyze_unknowns
+    # With the list the editor loaded, only its own additions and removals are applied, so a block
+    # or an undo made elsewhere meanwhile is kept. Without one, the list sent replaces the saved one.
     if "blocked_labels" in fields_set:
-        candidate.classification.blocked_labels = update.blocked_labels
+        candidate.classification.blocked_labels = (
+            update.blocked_labels
+            if update.blocked_labels_base is None
+            else apply_blocked_list_edits(
+                current=candidate.classification.blocked_labels,
+                loaded=update.blocked_labels_base,
+                edited=update.blocked_labels,
+            )
+        )
     if "blocked_species" in fields_set:
-        candidate.classification.blocked_species = normalize_blocked_species_entries(update.blocked_species)
+        edited_species = normalize_blocked_species_entries(update.blocked_species)
+        candidate.classification.blocked_species = (
+            edited_species
+            if update.blocked_species_base is None
+            else apply_blocked_list_edits(
+                current=candidate.classification.blocked_species,
+                loaded=normalize_blocked_species_entries(update.blocked_species_base),
+                edited=edited_species,
+            )
+        )
     if "trust_frigate_sublabel" in fields_set:
         candidate.classification.trust_frigate_sublabel = update.trust_frigate_sublabel
     if "write_frigate_sublabel" in fields_set:

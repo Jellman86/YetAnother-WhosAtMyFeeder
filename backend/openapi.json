@@ -19306,12 +19306,40 @@
             "title": "Blocked Labels",
             "type": "array"
           },
+          "blocked_labels_base": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Labels Base"
+          },
           "blocked_species": {
             "items": {
               "$ref": "#/components/schemas/BlockedSpeciesEntry"
             },
             "title": "Blocked Species",
             "type": "array"
+          },
+          "blocked_species_base": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BlockedSpeciesEntry"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Species Base"
           },
           "camera_audio_mapping": {
             "additionalProperties": {
@@ -21661,6 +21689,21 @@
             "title": "Blocked Labels",
             "type": "array"
           },
+          "blocked_labels_base": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The blocked_labels this save was edited from. When sent, only the labels added or removed since are applied, so a change saved elsewhere meanwhile is kept; when left out, blocked_labels replaces the list",
+            "title": "Blocked Labels Base"
+          },
           "blocked_species": {
             "description": "Structured blocked species entries",
             "items": {
@@ -21668,6 +21711,21 @@
             },
             "title": "Blocked Species",
             "type": "array"
+          },
+          "blocked_species_base": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BlockedSpeciesEntry"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The blocked_species this save was edited from. When sent, only the species added or removed since are applied, so a block or undo made elsewhere meanwhile is kept; when left out, blocked_species replaces the list",
+            "title": "Blocked Species Base"
           },
           "camera_audio_mapping": {
             "additionalProperties": {

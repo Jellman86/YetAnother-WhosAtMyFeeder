@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Iterable, Sequence
+from typing import Iterable, Sequence, TypeVar
 
 from app.config_models import BlockedSpeciesEntry, normalize_blocked_species_entries
 from app.utils.classifier_labels import collapse_classifier_label
@@ -22,6 +22,21 @@ def _candidate_texts(values: Iterable[str | None]) -> set[str]:
         if collapsed:
             normalized.add(collapsed.casefold())
     return normalized
+
+
+_Item = TypeVar("_Item")
+
+
+def apply_blocked_list_edits(*, current: Sequence[_Item], loaded: Sequence[_Item], edited: Sequence[_Item]) -> list[_Item]:
+    """The saved list with only one editor's changes applied: what it removed since `loaded`, then what it added.
+
+    A list changed elsewhere after the editor read it keeps that change, so a save never silently
+    undoes a block, or re-blocks an undone one, that the editor did not touch.
+    """
+    removed = [item for item in loaded if item not in edited]
+    added = [item for item in edited if item not in loaded]
+    kept = [item for item in current if item not in removed]
+    return kept + [item for item in added if item not in kept]
 
 
 def normalize_blocked_species_list(entries: Sequence[BlockedSpeciesEntry | dict] | None) -> list[BlockedSpeciesEntry]:

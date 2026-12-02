@@ -2675,7 +2675,9 @@ export interface components {
     birdweather_enabled?: boolean | null;
     birdweather_station_token?: string | null;
     blocked_labels: Array<string>;
+    blocked_labels_base?: Array<string> | null;
     blocked_species: Array<components['schemas']['BlockedSpeciesEntry']>;
+    blocked_species_base?: Array<components['schemas']['BlockedSpeciesEntry']> | null;
     camera_audio_mapping: Record<string, string>;
     camera_roles: Record<string, "feeder" | "nest">;
     cameras: Array<string>;
@@ -2904,7 +2906,9 @@ export interface components {
     birdweather_enabled?: boolean | null;
     birdweather_station_token?: string | null;
     blocked_labels?: Array<string>;
+    blocked_labels_base?: Array<string> | null;
     blocked_species?: Array<components['schemas']['BlockedSpeciesEntry']>;
+    blocked_species_base?: Array<components['schemas']['BlockedSpeciesEntry']> | null;
     camera_audio_mapping?: Record<string, string>;
     camera_roles?: Record<string, "feeder" | "nest">;
     cameras?: Array<string>;
