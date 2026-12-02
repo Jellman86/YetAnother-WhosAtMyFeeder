@@ -920,8 +920,9 @@ test('a refused skip of a capture that still waits says it was not saved, never 
     const server: Server = { deferred: [], deferAnswer: 'saved', undoes: [], started: [], answers, externallyRestored: new Set() };
     await serve(page, [capture('cap-alpha', 30)], server);
     const modal = await openQueue(page);
+    const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/events/cap-alpha/defer-review');
     await skip(modal);
-    await expect.poll(() => server.deferred).toEqual(['cap-alpha']);
+    expect(await (await saved).json()).toEqual({ event_id: 'cap-alpha', deferred: true });
     await showing(modal, 'cap-alpha');
 
     // Hidden in another tab, so the server refuses the second skip, then shown again before the queue is read.
