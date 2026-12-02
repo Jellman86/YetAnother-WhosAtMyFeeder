@@ -19,6 +19,8 @@
   "no_recent_sightings": "Nessun avvistamento recente.",
   "count_label": "Conteggio",
   "valid_observation": "Osservazione valida",
+  "ebird_unconfirmed": "Non confermato",
+  "ebird_unconfirmed_note": "eBird non ha ancora esaminato gli avvistamenti non confermati e può ancora rifiutarli.",
   "inat_observations": "Osservazioni iNaturalist",
   "time_of_day": "Ora del giorno",
   "day_of_week": "Giorno della settimana",

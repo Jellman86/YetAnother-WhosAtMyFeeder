@@ -9,6 +9,7 @@
     import { summaryInAnotherLanguage } from '../../utils/summary-language';
     import { formatDistance, type WeatherUnitSystem } from '../../utils/weather-units';
     import Map from '../Map.svelte';
+    import StatusChip from '../ui/StatusChip.svelte';
     import { toAppPath } from '../../app/url-base';
     import { settingsPartPath } from '../../settings/settings-route';
 
@@ -44,6 +45,9 @@
     let sightings = $state.raw<EbirdNearbyResult | null>(null);
     let sightingsLoading = $state(false);
     let sightingsError = $state<string | null>(null);
+    const shownSightings = $derived(sightings?.results.slice(0, 5) ?? []);
+    // eBird lists reports its reviewers have not accepted yet with obs_valid false (#1173).
+    const showsUnconfirmed = $derived(shownSightings.some((sighting) => sighting.obs_valid === false));
     let loadedFor: string | null = null;
 
     async function loadInfo(name: string): Promise<void> {
@@ -195,7 +199,11 @@
                                     lat: sighting.lat ?? 0,
                                     lng: sighting.lng ?? 0,
                                     title: sighting.location_name || 'Unknown Location',
-                                    popupLines: [observedLabel(sighting.observed_at), `${$_('species_detail.count_label', { default: 'Count' })}: ${sighting.how_many ?? '?'}`]
+                                    popupLines: [
+                                        observedLabel(sighting.observed_at),
+                                        `${$_('species_detail.count_label', { default: 'Count' })}: ${sighting.how_many ?? '?'}`,
+                                        ...(sighting.obs_valid === false ? [$_('species_detail.ebird_unconfirmed', { default: 'Unconfirmed' })] : [])
+                                    ]
                                 }))}
                                 userLocation={authStore.canModify && settingsStore.settings?.location_latitude && settingsStore.settings?.location_longitude ? [settingsStore.settings.location_latitude, settingsStore.settings.location_longitude] : null}
                                 zoom={10}
@@ -204,13 +212,18 @@
                         </div>
                     {/if}
                     <ul class="divide-y divide-line-soft border-y border-line-soft">
-                        {#each sightings.results.slice(0, 5) as sighting, index (index)}
+                        {#each shownSightings as sighting, index (index)}
                             <li class="flex items-start justify-between gap-3 py-2">
                                 <div class="min-w-0">
                                     <p class="text-xs font-semibold text-ink wrap-break-word">{sighting.location_name || $_('common.unknown_location')}</p>
-                                    <p class="text-xs text-muted">
-                                        {observedLabel(sighting.observed_at)}{#if sighting.obs_valid}{` · ${$_('detection.ebird.valid_observation', { default: 'Valid observation' })}`}{/if}
-                                    </p>
+                                    <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                        <p class="text-xs text-muted">
+                                            {observedLabel(sighting.observed_at)}{#if sighting.obs_valid}{` · ${$_('detection.ebird.valid_observation', { default: 'Valid observation' })}`}{/if}
+                                        </p>
+                                        {#if sighting.obs_valid === false}
+                                            <StatusChip tone="neutral" label={$_('species_detail.ebird_unconfirmed', { default: 'Unconfirmed' })} />
+                                        {/if}
+                                    </div>
                                 </div>
                                 {#if sighting.how_many}
                                     <span class="shrink-0 text-xs font-semibold tabular-nums text-ink">×{sighting.how_many}</span>
@@ -218,6 +231,11 @@
                             </li>
                         {/each}
                     </ul>
+                    {#if showsUnconfirmed}
+                        <p class="text-xs text-muted" data-ebird-unconfirmed-note>
+                            {$_('species_detail.ebird_unconfirmed_note', { default: 'eBird has not reviewed the unconfirmed reports yet and may still reject them.' })}
+                        </p>
+                    {/if}
                 {/if}
             </div>
         {/if}

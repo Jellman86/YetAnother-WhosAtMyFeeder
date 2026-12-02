@@ -1,6 +1,7 @@
 <script lang="ts">
     import DialogHeader from './ui/DialogHeader.svelte';
     import ChartFigure from './ui/ChartFigure.svelte';
+    import StatusChip from './ui/StatusChip.svelte';
     import { onMount, untrack } from 'svelte';
     import Map from './Map.svelte';
     import TaxonomyLineage from './TaxonomyLineage.svelte';
@@ -161,6 +162,9 @@
         enrichmentSightingsProvider === 'ebird' || enrichmentSeasonalityProvider === 'ebird'
     );
     const showEbirdNearbyCard = $derived(showEbirdNearby && ebirdEnabled);
+    const ebirdShown = $derived(ebirdNearby?.results.slice(0, 6) ?? []);
+    // eBird lists reports its reviewers have not accepted yet with obs_valid false (#1173).
+    const ebirdShowsUnconfirmed = $derived(ebirdShown.some((obs) => obs.obs_valid === false));
     /** A bar chart's counts as a table: one row per bar, under the chart's own labels. */
     function countsTable(heading: string, labels: readonly string[], counts: readonly number[]): { columns: string[]; rows: string[][] } {
         return {
@@ -824,7 +828,10 @@
                                                             popupLines: (() => {
                                                                 const t = get(_);
                                                                 const countLabel = t('species_detail.count_label', { default: 'Count' });
-                                                                return [formatEbirdDate(r.observed_at), `${countLabel}: ${r.how_many ?? '?'}`];
+                                                                const lines = [formatEbirdDate(r.observed_at), `${countLabel}: ${r.how_many ?? '?'}`];
+                                                                return r.obs_valid === false
+                                                                    ? [...lines, t('species_detail.ebird_unconfirmed', { default: 'Unconfirmed' })]
+                                                                    : lines;
                                                             })()
                                                         }))}
                                                     userLocation={authStore.canModify && settingsStore.settings?.location_latitude && settingsStore.settings?.location_longitude ? [settingsStore.settings.location_latitude, settingsStore.settings.location_longitude] : null}
@@ -834,7 +841,7 @@
                                             </div>
                                         {/if}
                                         <div class="space-y-2">
-                                            {#each ebirdNearby.results.slice(0, 6) as obs}
+                                            {#each ebirdShown as obs}
                                                 <div class="flex items-start justify-between gap-3 p-2.5 rounded-xl bg-surface border border-line-soft transition-colors">
                                                     <div class="min-w-0">
                                                         <p class="text-xs font-bold text-ink truncate">{obs.location_name || $_('common.unknown_location')}</p>
@@ -842,6 +849,8 @@
                                                             <p class="text-xs font-medium text-muted">{formatEbirdDate(obs.observed_at)}</p>
                                                             {#if obs.obs_valid}
                                                                 <span class="h-1.5 w-1.5 rounded-full bg-status-ok-line" title="{$_('species_detail.valid_observation')}"></span>
+                                                            {:else if obs.obs_valid === false}
+                                                                <StatusChip tone="neutral" label={$_('species_detail.ebird_unconfirmed', { default: 'Unconfirmed' })} />
                                                             {/if}
                                                         </div>
                                                     </div>
@@ -853,6 +862,11 @@
                                                 </div>
                                             {/each}
                                         </div>
+                                        {#if ebirdShowsUnconfirmed}
+                                            <p class="mt-2 text-xs text-muted" data-ebird-unconfirmed-note>
+                                                {$_('species_detail.ebird_unconfirmed_note', { default: 'eBird has not reviewed the unconfirmed reports yet and may still reject them.' })}
+                                            </p>
+                                        {/if}
                                     {/if}
                                 {/if}
                             </div>

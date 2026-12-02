@@ -134,6 +134,22 @@ test('a visitor\'s long record keeps the two columns, with no owner actions', as
     await noSidewaysScroll(page);
 });
 
+test('a nearby report eBird has not reviewed says so in words, and the list says what that means (#1173)', async ({ page }) => {
+    await openRecordLayout(page, { width: 1440, height: 900 }, { guest: true, unconfirmedSightings: true });
+    const rows = page.locator('[data-detection-reference-sightings] li');
+    await expect(rows).toHaveCount(5);
+    const labelled = await rows.evaluateAll((items) => items.map((item) => item.querySelector('[data-status-chip]')?.textContent?.trim() ?? null));
+    expect(labelled).toEqual(['Unconfirmed', null, 'Unconfirmed', null, 'Unconfirmed']);
+    await expect(page.locator('[data-ebird-unconfirmed-note]')).toHaveText('eBird has not reviewed the unconfirmed reports yet and may still reject them.');
+    await noSidewaysScroll(page);
+});
+
+test('the note about unconfirmed reports is left out when every report is reviewed', async ({ page }) => {
+    await openRecordLayout(page, { width: 1440, height: 900 });
+    await expect(page.locator('[data-detection-reference-sightings] [data-status-chip]')).toHaveCount(0);
+    await expect(page.locator('[data-ebird-unconfirmed-note]')).toHaveCount(0);
+});
+
 test('on a phone the record is one column in reading order: photograph, decision, reference', async ({ page }) => {
     await openRecordLayout(page, { width: 390, height: 844 });
     const tops = await page.evaluate(() => ['[data-detection-photograph]', '[data-detection-identity]', '[data-detection-confirm]', '[data-detection-facts]', '[data-taxonomy-lineage]', '[data-detection-reference]', '[data-detection-technical-identity]']

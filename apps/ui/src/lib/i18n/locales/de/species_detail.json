@@ -19,6 +19,8 @@
   "no_recent_sightings": "Keine aktuellen Beobachtungen.",
   "count_label": "Anzahl",
   "valid_observation": "Gültige Beobachtung",
+  "ebird_unconfirmed": "Unbestätigt",
+  "ebird_unconfirmed_note": "eBird hat die unbestätigten Meldungen noch nicht geprüft und kann sie noch ablehnen.",
   "inat_observations": "iNaturalist-Beobachtungen",
   "time_of_day": "Tageszeit",
   "day_of_week": "Wochentag",

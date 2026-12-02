@@ -27,6 +27,8 @@ export interface RecordOptions {
      * species, `rerun` is `renamed` after an owner-requested model run that still disagrees.
      */
     readings?: 'renamed' | 'kept' | 'decided' | 'rerun';
+    /** Two of the nearby eBird reports are still waiting for eBird's reviewers (#1173). */
+    unconfirmedSightings?: boolean;
 }
 
 const picture = (width: number, height: number): string =>
@@ -54,6 +56,9 @@ const SIGHTINGS = ['Straws Bridge LNR', '42 Woodland Avenue, Breaston, England',
     location_name, observed_at: `2026-11-${19 - Math.floor(index / 2)}T1${4 - index}:43:00Z`, how_many: 4 - (index % 4), obs_valid: true,
     lat: 53.2 + index * 0.02, lng: -1.4 + index * 0.03
 }));
+
+/** Two of the same reports still waiting for eBird's reviewers, as a rarity's often are (#1173). */
+const UNCONFIRMED_SIGHTINGS = SIGHTINGS.map((sighting, index) => (index % 2 === 0 ? { ...sighting, obs_valid: false, obs_reviewed: false } : sighting));
 
 const SCENE = { width: 1280, height: 720 };
 const MOMENTS = [10, 30, 50, 70, 90, 110];
@@ -105,7 +110,7 @@ export async function openRecordLayout(page: Page, size: { width: number; height
             return route.fulfill({ json: { lineage: options.lineage === false ? [] : LINEAGE } });
         }
         if (path === '/api/taxonomy/facts') return route.fulfill({ json: { scope: 'all', shared_days: null, facts: [] } });
-        if (path === '/api/ebird/nearby') return route.fulfill({ json: { status: 'ok', results: SIGHTINGS } });
+        if (path === '/api/ebird/nearby') return route.fulfill({ json: { status: 'ok', results: options.unconfirmedSightings ? UNCONFIRMED_SIGHTINGS : SIGHTINGS } });
         if (/^\/api\/species\/[^/]+\/info$/.test(path)) return route.fulfill({ json: {
             title: 'Eurasian magpie', source: 'Wikipedia', summary_source: 'Wikipedia',
             extract: 'The Eurasian magpie or common magpie is a resident breeding bird throughout the northern part of the Eurasian continent. It is one of several birds in the crow family designated magpies, and belongs to the Holarctic radiation of monochrome magpies.',

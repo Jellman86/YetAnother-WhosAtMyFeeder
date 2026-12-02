@@ -19,6 +19,8 @@
   "no_recent_sightings": "没有最近的目击记录。",
   "count_label": "数量",
   "valid_observation": "有效观察",
+  "ebird_unconfirmed": "未确认",
+  "ebird_unconfirmed_note": "eBird 尚未审核未确认的记录，这些记录仍可能被驳回。",
   "inat_observations": "iNaturalist 观察记录",
   "time_of_day": "时间段",
   "day_of_week": "星期几",
