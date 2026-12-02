@@ -256,6 +256,13 @@ than the configured buffer window return to history only. Hiding excludes the en
 correlation. It does not delete anything in BirdNET-Go or rewrite existing visual identifications.
 BirdNET-Go deletions are not automatically synced; a missing clip alone is not evidence of deletion.
 
+A hidden or restored call leaves the list at once. The rest of the list and the figures stay on
+screen while the page reads the same window again, with the **Refresh** button showing that it is
+busy, and the counts change when that reading arrives. If it cannot be read, the page keeps the
+earlier reading and says it may be out of date. A change of language, and a guest's refresh, keep
+the reading on screen the same way. Only a different window, filter, search or page, or a guest's
+refresh after shared records were withdrawn, shows the loading rows.
+
 Hidden rows remain as local tombstones, including during retention cleanup, so an MQTT replay
 cannot restore them. During a database outage new audio is not used for correlation because its
 visibility cannot be checked. The owner API can restore a row later using its local history ID.

@@ -62,7 +62,7 @@
     import { doughnutInsightPlugin } from '../actions/chartjs-doughnut';
     import { audioSpeciesMix } from './audio-species-mix';
     import { SCORE_TEXT, scoreBand } from '../utils/score-tone';
-    import { audioReading } from './audio-history-state';
+    import { audioReading, withoutCalls } from './audio-history-state';
     import { dailySeries } from './audio-chart-series';
     import { namesListedMoreThanOnce, sourceNameKey } from './audio-source-names';
     import { whenNearViewport } from '../actions/near-viewport';
@@ -112,6 +112,8 @@
     // The grid's own failure, kept for Technical details: the list and summary beside it were read.
     let heatmapError = $state<string | null>(null);
     let loading = $state(true);
+    // The same question is being read again while its last reading stays on screen.
+    let refreshing = $state(false);
     // The read's own words, kept for Technical details; the page states the failure in its own sentence.
     let error = $state<string | null>(null);
     let stale = $state(false);
@@ -274,8 +276,18 @@
         fetchHistory: (request) => fetchAudioHistory(request.list),
         fetchSummary: (request) => fetchAudioSummary(request.aggregate),
         fetchHeatmap: (request) => fetchAudioActivityHeatmap(request.aggregate),
-        begin: () => { loading = true; error = null; stale = false; },
+        begin: ({ refreshing: sameRequest }) => {
+            loading = !sameRequest;
+            refreshing = sameRequest;
+            // A reading already said to be out of date keeps saying so until a new one lands.
+            if (!sameRequest) {
+                error = null;
+                stale = false;
+            }
+        },
         apply: (nextHistory, nextSummary, nextHeatmap, request) => {
+            error = null;
+            stale = false;
             history = nextHistory;
             summary = nextSummary;
             shownRequest = request;
@@ -317,7 +329,10 @@
                 logger.error('Failed to load BirdNET history', e);
             }
         },
-        finish: () => { loading = false; }
+        finish: () => {
+            loading = false;
+            refreshing = false;
+        }
     });
 
     async function refreshHiddenCount(): Promise<void> {
@@ -349,12 +364,19 @@
         hiddenCount = 0;
     });
 
+    // A visitor's history changed. When records left what they may see, the rows on screen may hold
+    // them and are withdrawn before the read; any other change (a new call) is read again in place.
     let handledPublicHistoryVersion = detectionsStore.publicHistoryVersion;
+    let handledNarrowingEpoch = detectionsStore.publicNarrowingEpoch;
     $effect(() => {
         const version = detectionsStore.publicHistoryVersion;
         if (version <= handledPublicHistoryVersion || !authStore.isGuest) return;
         handledPublicHistoryVersion = version;
-        untrack(() => { void audioHistoryLoader.load(true); });
+        untrack(() => {
+            const narrowed = detectionsStore.publicNarrowingEpoch !== handledNarrowingEpoch;
+            handledNarrowingEpoch = detectionsStore.publicNarrowingEpoch;
+            void audioHistoryLoader.load(narrowed);
+        });
     });
 
     // The same filters and page, named in the new language; the rows on screen stay until it answers.
@@ -369,6 +391,8 @@
             lastVisibilityChange = recordUndo ? { ids: [id], hidden } : null;
             selectedIds = selectedIds.filter((item) => item !== id);
             if (detections.length === 1 && offset > 0) offset = Math.max(0, offset - PAGE_SIZE);
+            // Hidden or restored, the call has left this list; the figures change with the next reading.
+            history = withoutCalls(history, [id]);
             await loadAudioHistory();
         } catch (e) {
             visibilityError = getErrorMessage(e);
@@ -389,6 +413,7 @@
             if (detections.length > 0 && detections.every((item) => updatedIds.includes(item.id)) && offset > 0) {
                 offset = Math.max(0, offset - PAGE_SIZE);
             }
+            history = withoutCalls(history, updatedIds);
             await loadAudioHistory();
         } catch (e) {
             visibilityError = getErrorMessage(e);
@@ -851,7 +876,7 @@
     <div class="grid grid-cols-1 gap-10 xl:grid-cols-12 xl:gap-x-10 xl:gap-y-8" data-audio-history-layout>
     <!-- The Leaderboard's standing band: the same ruled list, figures and spacing, in the same
          order (species, the count, the busiest hour), with this page's own unit, calls heard. -->
-    <section class="min-w-0 xl:col-span-4 xl:col-start-9 xl:row-start-1 2xl:col-span-3 2xl:col-start-10" aria-labelledby="audio-summary-title" aria-busy={reading === 'loading'} data-audio-history-summary>
+    <section class="min-w-0 xl:col-span-4 xl:col-start-9 xl:row-start-1 2xl:col-span-3 2xl:col-start-10" aria-labelledby="audio-summary-title" aria-busy={reading === 'loading' || refreshing} data-audio-history-summary>
         <h2 id="audio-summary-title" class="sr-only">{$_('audio.summary_title', { default: 'This window' })}</h2>
         <div class="@container">
         <dl class="grid grid-cols-1 gap-x-6 gap-y-5 border-y border-line py-5 @xs:grid-cols-2 @2xl:grid-cols-4" data-audio-standing>
@@ -882,7 +907,7 @@
     </section>
     <div class="min-w-0 space-y-6 xl:col-span-8 xl:col-start-1 xl:row-span-2 xl:row-start-1 2xl:col-span-9">
 
-    <section class="space-y-5" data-audio-history-log aria-labelledby="audio-history-title">
+    <section class="space-y-5" data-audio-history-log aria-labelledby="audio-history-title" aria-busy={reading === 'loading' || refreshing}>
         <div class="flex flex-wrap items-start justify-between gap-3">
             <div class="min-w-0 max-w-prose">
                 <h2 id="audio-history-title" class="text-xl font-bold text-strong">{$_('audio.history.title', { default: 'Call history' })}</h2>
@@ -921,8 +946,10 @@
                         <span>{$_('common.multi_select', { default: 'Multi-select' })}</span>
                     </button>
                 {/if}
-                <button type="button" class="btn btn-secondary min-h-11 flex-none px-4 text-sm focus-visible:ring-2 focus-visible:ring-focus" onclick={() => void loadAudioHistory()} disabled={loading}>
-                    <svg aria-hidden="true" class="mr-2 h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M20 12a8 8 0 10-2.34 5.66M20 12v-5m0 5h-5" /></svg>
+                <!-- The page's one busy sign while the reading on screen is read again: the rows and
+                     figures stay as they are until the new reading lands. -->
+                <button type="button" class="btn btn-secondary min-h-11 flex-none px-4 text-sm focus-visible:ring-2 focus-visible:ring-focus" onclick={() => void loadAudioHistory()} disabled={loading || refreshing} aria-busy={refreshing}>
+                    <svg aria-hidden="true" class="mr-2 h-4 w-4 {refreshing ? 'motion-safe:animate-spin' : ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" data-audio-refreshing={refreshing ? '' : undefined}><path stroke-linecap="round" stroke-linejoin="round" d="M20 12a8 8 0 10-2.34 5.66M20 12v-5m0 5h-5" /></svg>
                     {$_('common.refresh', { default: 'Refresh' })}
                 </button>
             </div>
@@ -1066,7 +1093,7 @@
                     <p class="font-semibold text-strong">
                         {$_('audio.history.stale', { values: { at: readAt ? formatDateTime(readAt) : '' }, default: 'The latest refresh failed, so this is the reading from {at}.' })}
                     </p>
-                    <button type="button" class="btn btn-secondary min-h-11 shrink-0 px-4 focus-visible:ring-2 focus-visible:ring-focus" onclick={() => void loadAudioHistory()}>{$_('common.retry')}</button>
+                    <button type="button" class="btn btn-secondary min-h-11 shrink-0 px-4 focus-visible:ring-2 focus-visible:ring-focus" onclick={() => void loadAudioHistory()} disabled={refreshing} aria-busy={refreshing}>{$_('common.retry')}</button>
                 </div>
             {/if}
         {#if detections.length === 0}
@@ -1220,7 +1247,7 @@
     </section>
     </div>
 
-    <aside class="min-w-0 space-y-8 xl:col-span-4 xl:col-start-9 xl:row-start-2 2xl:col-span-3 2xl:col-start-10" aria-label={$_('audio.side_label', { default: 'Most heard species and sources' })} data-audio-history-side>
+    <aside class="min-w-0 space-y-8 xl:col-span-4 xl:col-start-9 xl:row-start-2 2xl:col-span-3 2xl:col-start-10" aria-label={$_('audio.side_label', { default: 'Most heard species and sources' })} aria-busy={reading === 'loading' || refreshing} data-audio-history-side>
             <section use:whenNearViewport={() => (topSpeciesNear = true)}>
                 <h2 class="text-base font-bold text-strong">{$_('audio.top_species', { default: 'Top heard species' })}</h2>
                 {#if !measured}
@@ -1308,7 +1335,7 @@
     <!-- The Leaderboard's analytics, in its order and frames: the window said once for the section,
          each chart's count of calls heard in its caption, and each chart's data as a table. Charts take
          the page's full width; the grid and the species share a row from 1280 px. -->
-    <section class="min-w-0 space-y-8 border-t border-line pt-8" data-audio-history-analytics aria-labelledby="audio-analytics-title">
+    <section class="min-w-0 space-y-8 border-t border-line pt-8" data-audio-history-analytics aria-labelledby="audio-analytics-title" aria-busy={reading === 'loading' || refreshing}>
         <header class="flex flex-wrap items-end justify-between gap-3">
             <div>
                 <h2 id="audio-analytics-title" class="text-xl font-bold text-strong">{$_('leaderboard.analytics_section', { default: 'Analytics' })}</h2>

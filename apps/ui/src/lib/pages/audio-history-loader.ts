@@ -8,9 +8,10 @@ type AudioHeatmapRead = { heatmap: AudioActivityHeatmapResponse } | { error: unk
  * latest-request epoch, so every figure on the page counts the same calls and an older answer never
  * lands over a newer one.
  *
- * A failed refresh of the request already on screen keeps that reading and reports it stale; a
- * failed read of anything else (another window, filter or page) withdraws what was shown, because
- * it would otherwise stand in for the answer that was asked for. The grid is a view of the list,
+ * A refresh of the request already on screen keeps that reading in view while it is read, and a
+ * failed one keeps it and reports it stale; a failed read of anything else (another window, filter
+ * or page) withdraws what was shown, because it would otherwise stand in for the answer that was
+ * asked for. The grid is a view of the list,
  * not part of it: a grid that cannot be read is reported as its own failure beside a list and
  * summary that were read, never a reason to withdraw them.
  */
@@ -25,7 +26,12 @@ export function createAudioHistoryLoader<Request = undefined>(options: {
     fetchHistory: (request: Request) => Promise<AudioHistoryResponse>;
     fetchSummary: (request: Request) => Promise<AudioSummaryResponse>;
     fetchHeatmap: (request: Request) => Promise<AudioActivityHeatmapResponse>;
-    begin: () => void;
+    /**
+     * A load starts. `refreshing` is true when it asks again exactly what the reading on screen
+     * answered (a hidden call, a change of language, Refresh): that reading may stay in view while it
+     * is read. Anything else is a new question, which the rows on screen do not answer.
+     */
+    begin: (state: { refreshing: boolean }) => void;
     apply: (history: AudioHistoryResponse, summary: AudioSummaryResponse, heatmap: AudioHeatmapRead, request: Request) => void;
     clear: () => void;
     fail: (error: unknown, state: { stale: boolean }) => void;
@@ -43,7 +49,7 @@ export function createAudioHistoryLoader<Request = undefined>(options: {
                 options.clear();
                 shownKey = null;
             }
-            options.begin();
+            options.begin({ refreshing: shownKey !== null && shownKey === key });
             // Settled on its own, so its failure can neither reject the list's read nor go unhandled.
             const heatmapRead: Promise<AudioHeatmapRead> = options.fetchHeatmap(request).then(
                 (heatmap) => ({ heatmap }),
