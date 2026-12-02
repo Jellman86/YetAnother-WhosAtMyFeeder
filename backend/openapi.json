@@ -31672,38 +31672,42 @@
             }
           },
           {
-            "description": "Latitude override",
+            "description": "Latitude to search around instead of the feeder's location. The owner only; ignored for guests.",
             "in": "query",
             "name": "lat",
             "required": false,
             "schema": {
               "anyOf": [
                 {
+                  "maximum": 90,
+                  "minimum": -90,
                   "type": "number"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Latitude override",
+              "description": "Latitude to search around instead of the feeder's location. The owner only; ignored for guests.",
               "title": "Lat"
             }
           },
           {
-            "description": "Longitude override",
+            "description": "Longitude to search around instead of the feeder's location. The owner only; ignored for guests.",
             "in": "query",
             "name": "lng",
             "required": false,
             "schema": {
               "anyOf": [
                 {
+                  "maximum": 180,
+                  "minimum": -180,
                   "type": "number"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Longitude override",
+              "description": "Longitude to search around instead of the feeder's location. The owner only; ignored for guests.",
               "title": "Lng"
             }
           },
@@ -31813,38 +31817,42 @@
         "operationId": "get_notable_observations_api_ebird_notable_get",
         "parameters": [
           {
-            "description": "Latitude override",
+            "description": "Latitude to search around instead of the feeder's location. The owner only; ignored for guests.",
             "in": "query",
             "name": "lat",
             "required": false,
             "schema": {
               "anyOf": [
                 {
+                  "maximum": 90,
+                  "minimum": -90,
                   "type": "number"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Latitude override",
+              "description": "Latitude to search around instead of the feeder's location. The owner only; ignored for guests.",
               "title": "Lat"
             }
           },
           {
-            "description": "Longitude override",
+            "description": "Longitude to search around instead of the feeder's location. The owner only; ignored for guests.",
             "in": "query",
             "name": "lng",
             "required": false,
             "schema": {
               "anyOf": [
                 {
+                  "maximum": 180,
+                  "minimum": -180,
                   "type": "number"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Longitude override",
+              "description": "Longitude to search around instead of the feeder's location. The owner only; ignored for guests.",
               "title": "Lng"
             }
           },

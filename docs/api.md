@@ -2123,8 +2123,17 @@ snapshot, not a destructive queue-control API.
 history, hidden-event, and camera-privacy restrictions as the paginated event list.
 - eBird:
   - `GET /api/ebird/export` (owner only; guests receive `403`). Exports precise configured location, camera names and non-hidden history in the selected date range. Local CSV export does not require enabling eBird or configuring its API key. Supported legacy owner authentication and auth-disabled owner-equivalent access are preserved.
-  - `GET /api/ebird/nearby`
-  - `GET /api/ebird/notable`
+  - `GET /api/ebird/nearby`: recent eBird sightings around the feeder; with `species_name` (or
+    `scientific_name`), that species only. The species read includes reports eBird has not reviewed
+    yet, as `notable` does: each result says so with `obs_valid` (`false` while a report waits for
+    eBird's reviewers) and `obs_reviewed`.
+  - `GET /api/ebird/notable`: recent rare or unusual reports around the feeder.
+
+  Both are public reads when public access is on, held to the guest rate limit, because each one
+  spends the owner's eBird key. A guest's search always centres on the location at the precision the
+  owner shares (approximate unless **exact** is chosen), and a guest's `lat` and `lng` are ignored.
+  The owner may pass `lat` (`-90` to `90`) and `lng` (`-180` to `180`) to search another place;
+  anything outside those ranges is refused with `422`.
 - iNaturalist:
   - `GET /api/inaturalist/status`
   - `GET /api/inaturalist/oauth/authorize`

@@ -122,3 +122,25 @@ async def test_a_guest_cannot_open_a_record_from_before_the_shared_history_by_it
 
     assert before["record"] is None
     assert inside["record"]["id"] == INSIDE_BY_OFFSET[0]
+
+
+@pytest.mark.asyncio
+async def test_window_counts_admit_captures_by_utc_instant():
+    # The chart and summary counts take the same window a guest's lists do.
+    from app.repositories.detection_repository import DetectionRepository
+
+    await _seed(BEFORE_SHARING, INSIDE_BY_OFFSET, INSIDE_PLAIN, AFTER_TODAY)
+    async with get_db() as db:
+        await db.execute("UPDATE detections SET audio_confirmed = 1")
+        await db.commit()
+        repo = DetectionRepository(db)
+        start, end = datetime(2034, 3, 10), datetime(2034, 3, 11)
+        last = datetime(2034, 3, 10, 23, 59, 59, 999999)
+
+        daily = await repo.get_timebucket_counts_daily(start, end)
+        hourly = await repo.get_global_hourly_distribution(start, last)
+        confirmations = await repo.get_audio_confirmations_count(start, last)
+
+    assert sum(daily.values()) == 2
+    assert sum(hourly) == 2
+    assert confirmations == 2

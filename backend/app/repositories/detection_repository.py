@@ -248,6 +248,12 @@ def _history_bounds_sql(start_date: datetime | None, end_date: datetime | None, 
     return "".join(f" AND {condition}" for condition in conditions), params
 
 
+def _window_sql(column: str, start: datetime, end: datetime, *, end_inclusive: bool = False) -> tuple[str, list]:
+    """One window by UTC instant, half-open unless ``end_inclusive``, as SQL and its parameters."""
+    conditions, params = utc_window_conditions(column, start, end, end_inclusive=end_inclusive)
+    return " AND ".join(conditions), params
+
+
 def _outside_ranges_sql(ranges: Sequence[tuple[datetime, datetime]], column: str) -> tuple[str, list]:
     """True for a capture outside every ``[start, end)`` range: the sealed days, whose totals count it (#949)."""
     if not ranges:
@@ -4463,15 +4469,16 @@ class DetectionRepository:
         self, start: datetime, end: datetime, *, align_minutes: int = 0
     ) -> dict[str, int]:
         """Counts grouped by UTC hour bucket within [start, end), each starting ``align_minutes`` past the hour."""
+        window_sql, window_params = _window_sql("detection_time", start, end)
         query = f"""
             SELECT {utc_hour_bucket_sql("detection_time", align_minutes)} as bucket, COUNT(*) as c
             FROM detections
-            WHERE detection_time >= ? AND detection_time < ?
+            WHERE {window_sql}
               AND (is_hidden = 0 OR is_hidden IS NULL)
             GROUP BY bucket
             ORDER BY bucket ASC
         """
-        async with self.db.execute(query, (start, end)) as cursor:
+        async with self.db.execute(query, window_params) as cursor:
             rows = await cursor.fetchall()
         return {row[0]: int(row[1] or 0) for row in rows if row and row[0]}
 
@@ -4482,18 +4489,19 @@ class DetectionRepository:
         - YYYY-MM-DDT00:00:00Z for AM
         - YYYY-MM-DDT12:00:00Z for PM
         """
-        query = """
+        window_sql, window_params = _window_sql("detection_time", start, end)
+        query = f"""
             SELECT
                 date(detection_time) as d,
                 CASE WHEN CAST(strftime('%H', detection_time) AS integer) < 12 THEN 0 ELSE 12 END as hour_start,
                 COUNT(*) as c
             FROM detections
-            WHERE detection_time >= ? AND detection_time < ?
+            WHERE {window_sql}
               AND (is_hidden = 0 OR is_hidden IS NULL)
             GROUP BY d, hour_start
             ORDER BY d ASC, hour_start ASC
         """
-        async with self.db.execute(query, (start, end)) as cursor:
+        async with self.db.execute(query, window_params) as cursor:
             rows = await cursor.fetchall()
         out: dict[str, int] = {}
         for d, hour_start, c in rows:
@@ -4506,29 +4514,31 @@ class DetectionRepository:
 
     async def get_timebucket_counts_daily(self, start: datetime, end: datetime) -> dict[str, int]:
         """Counts grouped by day within [start, end). Key is YYYY-MM-DD."""
-        query = """
+        window_sql, window_params = _window_sql("detection_time", start, end)
+        query = f"""
             SELECT date(detection_time) as d, COUNT(*) as c
             FROM detections
-            WHERE detection_time >= ? AND detection_time < ?
+            WHERE {window_sql}
               AND (is_hidden = 0 OR is_hidden IS NULL)
             GROUP BY d
             ORDER BY d ASC
         """
-        async with self.db.execute(query, (start, end)) as cursor:
+        async with self.db.execute(query, window_params) as cursor:
             rows = await cursor.fetchall()
         return {row[0]: int(row[1] or 0) for row in rows if row and row[0]}
 
     async def get_timebucket_counts_monthly(self, start: datetime, end: datetime) -> dict[str, int]:
         """Counts grouped by month within [start, end). Key is YYYY-MM-01."""
-        query = """
+        window_sql, window_params = _window_sql("detection_time", start, end)
+        query = f"""
             SELECT strftime('%Y-%m-01', detection_time) as m, COUNT(*) as c
             FROM detections
-            WHERE detection_time >= ? AND detection_time < ?
+            WHERE {window_sql}
               AND (is_hidden = 0 OR is_hidden IS NULL)
             GROUP BY m
             ORDER BY m ASC
         """
-        async with self.db.execute(query, (start, end)) as cursor:
+        async with self.db.execute(query, window_params) as cursor:
             rows = await cursor.fetchall()
         return {row[0]: int(row[1] or 0) for row in rows if row and row[0]}
 
@@ -4542,6 +4552,7 @@ class DetectionRepository:
         - unique_species
         - avg_confidence
         """
+        window_sql, window_params = _window_sql("d.detection_time", start, end)
         if bucket == "hour":
             query = f"""
                 SELECT
@@ -4561,14 +4572,14 @@ class DetectionRepository:
                     )) as unique_species,
                     AVG(d.score) as avg_confidence
                 FROM detections d
-                WHERE d.detection_time >= ? AND d.detection_time < ?
+                WHERE {window_sql}
                   AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
                 GROUP BY bucket
                 ORDER BY bucket ASC
             """
-            params = (start, end)
+            params = window_params
         elif bucket == "halfday":
-            query = """
+            query = f"""
                 SELECT
                     date(d.detection_time) as d,
                     CASE WHEN CAST(strftime('%H', d.detection_time) AS integer) < 12 THEN 0 ELSE 12 END as hour_start,
@@ -4587,14 +4598,14 @@ class DetectionRepository:
                     )) as unique_species,
                     AVG(d.score) as avg_confidence
                 FROM detections d
-                WHERE d.detection_time >= ? AND d.detection_time < ?
+                WHERE {window_sql}
                   AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
                 GROUP BY d, hour_start
                 ORDER BY d ASC, hour_start ASC
             """
-            params = (start, end)
+            params = window_params
         elif bucket == "day":
-            query = """
+            query = f"""
                 SELECT
                     date(d.detection_time) as d,
                     COUNT(*) as c,
@@ -4612,14 +4623,14 @@ class DetectionRepository:
                     )) as unique_species,
                     AVG(d.score) as avg_confidence
                 FROM detections d
-                WHERE d.detection_time >= ? AND d.detection_time < ?
+                WHERE {window_sql}
                   AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
                 GROUP BY d
                 ORDER BY d ASC
             """
-            params = (start, end)
+            params = window_params
         else:
-            query = """
+            query = f"""
                 SELECT
                     strftime('%Y-%m-01', d.detection_time) as m,
                     COUNT(*) as c,
@@ -4637,12 +4648,12 @@ class DetectionRepository:
                     )) as unique_species,
                     AVG(d.score) as avg_confidence
                 FROM detections d
-                WHERE d.detection_time >= ? AND d.detection_time < ?
+                WHERE {window_sql}
                   AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
                 GROUP BY m
                 ORDER BY m ASC
             """
-            params = (start, end)
+            params = window_params
 
         async with self.db.execute(query, params) as cursor:
             rows = await cursor.fetchall()
@@ -4716,6 +4727,7 @@ class DetectionRepository:
         placeholders = ",".join(["?"] * len(selected_labels))
         labels_params = tuple(selected_labels)
 
+        window_sql, window_params = _window_sql("detection_time", start, end)
         if bucket == "hour":
             query = f"""
                 SELECT
@@ -4724,13 +4736,13 @@ class DetectionRepository:
                     scientific_name,
                     COUNT(*) as c
                 FROM detections
-                WHERE detection_time >= ? AND detection_time < ?
+                WHERE {window_sql}
                   AND (is_hidden = 0 OR is_hidden IS NULL)
                   AND (display_name IN ({placeholders}) OR scientific_name IN ({placeholders}))
                 GROUP BY bucket_key, display_name, scientific_name
                 ORDER BY bucket_key ASC
             """
-            params = (start, end, *labels_params, *labels_params)
+            params = (*window_params, *labels_params, *labels_params)
         elif bucket == "halfday":
             query = f"""
                 SELECT
@@ -4740,13 +4752,13 @@ class DetectionRepository:
                     scientific_name,
                     COUNT(*) as c
                 FROM detections
-                WHERE detection_time >= ? AND detection_time < ?
+                WHERE {window_sql}
                   AND (is_hidden = 0 OR is_hidden IS NULL)
                   AND (display_name IN ({placeholders}) OR scientific_name IN ({placeholders}))
                 GROUP BY d, hour_start, display_name, scientific_name
                 ORDER BY d ASC, hour_start ASC
             """
-            params = (start, end, *labels_params, *labels_params)
+            params = (*window_params, *labels_params, *labels_params)
         elif bucket == "day":
             query = f"""
                 SELECT
@@ -4755,13 +4767,13 @@ class DetectionRepository:
                     scientific_name,
                     COUNT(*) as c
                 FROM detections
-                WHERE detection_time >= ? AND detection_time < ?
+                WHERE {window_sql}
                   AND (is_hidden = 0 OR is_hidden IS NULL)
                   AND (display_name IN ({placeholders}) OR scientific_name IN ({placeholders}))
                 GROUP BY d, display_name, scientific_name
                 ORDER BY d ASC
             """
-            params = (start, end, *labels_params, *labels_params)
+            params = (*window_params, *labels_params, *labels_params)
         else:
             query = f"""
                 SELECT
@@ -4770,13 +4782,13 @@ class DetectionRepository:
                     scientific_name,
                     COUNT(*) as c
                 FROM detections
-                WHERE detection_time >= ? AND detection_time < ?
+                WHERE {window_sql}
                   AND (is_hidden = 0 OR is_hidden IS NULL)
                   AND (display_name IN ({placeholders}) OR scientific_name IN ({placeholders}))
                 GROUP BY m, display_name, scientific_name
                 ORDER BY m ASC
             """
-            params = (start, end, *labels_params, *labels_params)
+            params = (*window_params, *labels_params, *labels_params)
 
         async with self.db.execute(query, params) as cursor:
             rows = await cursor.fetchall()
@@ -4860,6 +4872,7 @@ class DetectionRepository:
                 species_name=name,
             )
 
+            window_sql, window_params = _window_sql("d.detection_time", start, end)
             if bucket == "hour":
                 query = f"""
                     SELECT
@@ -4867,7 +4880,7 @@ class DetectionRepository:
                         COUNT(*) as c
                     FROM detections d
                     {join_sql}
-                    WHERE d.detection_time >= ? AND d.detection_time < ?
+                    WHERE {window_sql}
                       AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
                       AND {species_condition}
                     GROUP BY bucket_key
@@ -4881,7 +4894,7 @@ class DetectionRepository:
                         COUNT(*) as c
                     FROM detections d
                     {join_sql}
-                    WHERE d.detection_time >= ? AND d.detection_time < ?
+                    WHERE {window_sql}
                       AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
                       AND {species_condition}
                     GROUP BY d, hour_start
@@ -4894,7 +4907,7 @@ class DetectionRepository:
                         COUNT(*) as c
                     FROM detections d
                     {join_sql}
-                    WHERE d.detection_time >= ? AND d.detection_time < ?
+                    WHERE {window_sql}
                       AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
                       AND {species_condition}
                     GROUP BY d
@@ -4907,14 +4920,14 @@ class DetectionRepository:
                         COUNT(*) as c
                     FROM detections d
                     {join_sql}
-                    WHERE d.detection_time >= ? AND d.detection_time < ?
+                    WHERE {window_sql}
                       AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
                       AND {species_condition}
                     GROUP BY m
                     ORDER BY m ASC
                 """
 
-            params = [start, end, *species_params]
+            params = [*window_params, *species_params]
             async with self.db.execute(query, params) as cursor:
                 rows = await cursor.fetchall()
 
@@ -4971,19 +4984,20 @@ class DetectionRepository:
                 detection_alias="d",
                 species_name=species_name,
             )
+        window_sql, window_params = _window_sql("d.detection_time", start, end)
         query = f"""
             SELECT
                 {utc_hour_bucket_sql("d.detection_time", align_minutes)} as bucket_start,
                 COUNT(*) as c
             FROM detections d
             {join_sql}
-            WHERE d.detection_time >= ? AND d.detection_time < ?
+            WHERE {window_sql}
               AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
               AND {species_condition}
             GROUP BY bucket_start
             ORDER BY bucket_start ASC
         """
-        async with self.db.execute(query, (start, end, *species_params)) as cursor:
+        async with self.db.execute(query, (*window_params, *species_params)) as cursor:
             rows = await cursor.fetchall()
 
         out: list[tuple[datetime, int]] = []
@@ -5208,6 +5222,7 @@ class DetectionRepository:
             await public_audio_evidence_sql(self.db) if public_audio_evidence else ("1 = 1", [])
         )
         live_sql, live_params = _outside_ranges_sql(sealed_ranges, "d.detection_time")
+        span_sql, span_params = _window_sql("d.detection_time", prev_start, window_end)
         query = f"""
             SELECT
                 {canonical_key} as unified_id,
@@ -5230,8 +5245,7 @@ class DetectionRepository:
             FROM detections d
             {taxonomy_join}
             WHERE (d.is_hidden = 0 OR d.is_hidden IS NULL)
-              AND d.detection_time >= ?
-              AND d.detection_time < ?
+              AND {span_sql}
             GROUP BY {canonical_key}
         """
         params = (
@@ -5256,8 +5270,7 @@ class DetectionRepository:
             *audio_evidence_params,
             window_start,
             window_end,
-            prev_start,
-            window_end,
+            *span_params,
         )
         async with self.db.execute(query, params) as cursor:
             rows = await cursor.fetchall()
@@ -5313,6 +5326,7 @@ class DetectionRepository:
         if not labels:
             return None
         placeholders = ",".join(["?"] * len(labels))
+        span_sql, span_params = _window_sql("detection_time", prev_start, window_end)
         query = f"""
             SELECT
                 SUM(CASE WHEN detection_time >= ? AND detection_time < ? THEN 1 ELSE 0 END) as window_count,
@@ -5324,8 +5338,7 @@ class DetectionRepository:
             FROM detections
             WHERE (is_hidden = 0 OR is_hidden IS NULL)
               AND display_name IN ({placeholders})
-              AND detection_time >= ?
-              AND detection_time < ?
+              AND {span_sql}
         """
         params = (
             window_start,
@@ -5341,8 +5354,7 @@ class DetectionRepository:
             window_start,
             window_end,
             *labels,
-            prev_start,
-            window_end,
+            *span_params,
         )
         async with self.db.execute(query, params) as cursor:
             row = await cursor.fetchone()
@@ -5912,6 +5924,7 @@ class DetectionRepository:
             await public_audio_evidence_sql(self.db) if public_audio_evidence else ("1 = 1", [])
         )
         live_sql, live_params = _outside_ranges_sql(sealed_ranges, "d.detection_time")
+        span_sql, span_params = _window_sql("d.detection_time", prev_start, window_end)
         async with self.db.execute(
             f"""
                 SELECT
@@ -5927,8 +5940,7 @@ class DetectionRepository:
                 FROM detections d
                 {join_sql}
                 WHERE (d.is_hidden = 0 OR d.is_hidden IS NULL)
-                  AND d.detection_time >= ?
-                  AND d.detection_time < ?
+                  AND {span_sql}
                   AND {species_condition}
             """,
             [
@@ -5954,8 +5966,7 @@ class DetectionRepository:
                 window_start,
                 window_end,
                 # The rows span both windows, or prev_count could never be anything but 0.
-                prev_start,
-                window_end,
+                *span_params,
                 *params,
             ],
         ) as cursor:
@@ -6078,13 +6089,14 @@ class DetectionRepository:
 
     async def get_global_hourly_distribution(self, start_date: datetime, end_date: datetime) -> list[int]:
         """Get 24-element list of detection counts per hour for ALL species in range."""
+        window_sql, window_params = _window_sql("detection_time", start_date, end_date, end_inclusive=True)
         async with self.db.execute(
-            """SELECT strftime('%H', detection_time) as hour, COUNT(*)
+            f"""SELECT strftime('%H', detection_time) as hour, COUNT(*)
                FROM detections 
-               WHERE detection_time >= ? AND detection_time <= ?
+               WHERE {window_sql}
                AND (is_hidden = 0 OR is_hidden IS NULL)
                GROUP BY hour""",
-            (start_date.isoformat(sep=" "), end_date.isoformat(sep=" ")),
+            window_params,
         ) as cursor:
             rows = await cursor.fetchall()
             distribution = [0] * 24
@@ -6126,12 +6138,13 @@ class DetectionRepository:
 
     async def get_camera_last_seen(self, start_date: datetime, end_date: datetime) -> dict[str, datetime]:
         """The latest visible detection per camera in a time range."""
+        window_sql, window_params = _window_sql("detection_time", start_date, end_date, end_inclusive=True)
         async with self.db.execute(
-            """SELECT camera_name, MAX(detection_time) FROM detections
-               WHERE detection_time >= ? AND detection_time <= ?
+            f"""SELECT camera_name, MAX(detection_time) FROM detections
+               WHERE {window_sql}
                  AND (is_hidden = 0 OR is_hidden IS NULL)
                GROUP BY camera_name""",
-            (start_date.isoformat(sep=" "), end_date.isoformat(sep=" ")),
+            window_params,
         ) as cursor:
             rows = await cursor.fetchall()
         return {str(row[0]): _parse_datetime(row[1]) for row in rows if row[0] and row[1]}
@@ -6237,13 +6250,14 @@ class DetectionRepository:
     ) -> int:
         """Count confirmations, with current public evidence for anonymous summaries."""
         evidence_sql, evidence_params = await public_audio_evidence_sql(self.db) if public_evidence else ("1 = 1", [])
+        window_sql, window_params = _window_sql("d.detection_time", start_date, end_date, end_inclusive=True)
         async with self.db.execute(
             f"""SELECT COUNT(*) FROM detections d
-               WHERE d.detection_time >= ? AND d.detection_time <= ?
+               WHERE {window_sql}
                AND d.audio_confirmed = 1
                AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
                AND {evidence_sql}""",
-            [serialize_storage_datetime(start_date), serialize_storage_datetime(end_date), *evidence_params],
+            [*window_params, *evidence_params],
         ) as cursor:
             row = await cursor.fetchone()
             return int(row[0] or 0)
