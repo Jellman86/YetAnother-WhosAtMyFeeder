@@ -27,7 +27,9 @@ def _candidate_texts(values: Iterable[str | None]) -> set[str]:
 _Item = TypeVar("_Item")
 
 
-def apply_blocked_list_edits(*, current: Sequence[_Item], loaded: Sequence[_Item], edited: Sequence[_Item]) -> list[_Item]:
+def apply_blocked_list_edits(
+    *, current: Sequence[_Item], loaded: Sequence[_Item], edited: Sequence[_Item]
+) -> list[_Item]:
     """The saved list with only one editor's changes applied: what it removed since `loaded`, then what it added.
 
     A list changed elsewhere after the editor read it keeps that change, so a save never silently

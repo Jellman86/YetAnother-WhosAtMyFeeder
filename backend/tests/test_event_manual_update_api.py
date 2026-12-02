@@ -344,7 +344,9 @@ async def test_manual_update_to_a_name_nothing_resolves_saves_no_scientific_name
         with (
             patch("app.routers.events.DetectionRepository.resolve_species_aliases", new=AsyncMock(return_value={})),
             patch("app.routers.events.taxonomy_service.get_names", new=AsyncMock(return_value=miss)),
-            patch("app.routers.events.audio_service.correlate_species", new=AsyncMock(return_value=(False, None, None))),
+            patch(
+                "app.routers.events.audio_service.correlate_species", new=AsyncMock(return_value=(False, None, None))
+            ),
             patch("app.routers.events.broadcaster.broadcast", new=AsyncMock()),
         ):
             response = await client.patch(f"/api/events/{event_id}", json={"display_name": "Garden mystery bird"})
