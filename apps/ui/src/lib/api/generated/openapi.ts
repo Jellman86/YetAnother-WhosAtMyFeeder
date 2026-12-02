@@ -958,6 +958,7 @@ export interface components {
     DailySpeciesSummary: {
     common_name?: string | null;
     count: number;
+    last_seen?: string | null;
     latest_event: string;
     scientific_name?: string | null;
     species: string;

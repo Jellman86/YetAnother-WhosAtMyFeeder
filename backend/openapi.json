@@ -6677,6 +6677,17 @@
             "title": "Count",
             "type": "integer"
           },
+          "last_seen": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen"
+          },
           "latest_event": {
             "title": "Latest Event",
             "type": "string"

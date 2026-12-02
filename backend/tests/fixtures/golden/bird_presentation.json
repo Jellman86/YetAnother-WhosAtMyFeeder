@@ -1102,6 +1102,7 @@
     {
      "common_name": "de name 12716",
      "count": 2,
+     "last_seen": "2033-06-10T08:30:00Z",
      "latest_event": "manual_gp-upload",
      "scientific_name": "Erithacus rubecula",
      "species": "Robin",
@@ -1111,6 +1112,7 @@
     {
      "common_name": "de name 145300",
      "count": 1,
+     "last_seen": "2033-06-10T08:03:00Z",
      "latest_event": "gp-wren",
      "scientific_name": "Troglodytes troglodytes",
      "species": "Wren",
@@ -1120,6 +1122,7 @@
     {
      "common_name": null,
      "count": 1,
+     "last_seen": "2033-06-10T08:09:00Z",
      "latest_event": "gp-unknown",
      "scientific_name": null,
      "species": "Unknown Bird",
@@ -3082,6 +3085,7 @@
     {
      "common_name": "Canonical Robin",
      "count": 2,
+     "last_seen": "2033-06-10T08:30:00Z",
      "latest_event": "manual_gp-upload",
      "scientific_name": "Erithacus rubecula",
      "species": "Robin",
@@ -3091,6 +3095,7 @@
     {
      "common_name": "Canonical Wren",
      "count": 1,
+     "last_seen": "2033-06-10T08:03:00Z",
      "latest_event": "gp-wren",
      "scientific_name": "Troglodytes troglodytes",
      "species": "Wren",
@@ -3100,6 +3105,7 @@
     {
      "common_name": null,
      "count": 1,
+     "last_seen": "2033-06-10T08:09:00Z",
      "latest_event": "gp-unknown",
      "scientific_name": null,
      "species": "Unknown Bird",
@@ -5050,6 +5056,7 @@
     {
      "common_name": "de name 12716",
      "count": 2,
+     "last_seen": "2033-06-10T08:30:00Z",
      "latest_event": "manual_gp-upload",
      "scientific_name": "Erithacus rubecula",
      "species": "Robin",
@@ -5059,6 +5066,7 @@
     {
      "common_name": "de name 145300",
      "count": 1,
+     "last_seen": "2033-06-10T08:03:00Z",
      "latest_event": "gp-wren",
      "scientific_name": "Troglodytes troglodytes",
      "species": "Wren",
@@ -5068,6 +5076,7 @@
     {
      "common_name": null,
      "count": 1,
+     "last_seen": "2033-06-10T08:09:00Z",
      "latest_event": "gp-unknown",
      "scientific_name": null,
      "species": "Unknown Bird",
@@ -7006,6 +7015,7 @@
     {
      "common_name": "Canonical Robin",
      "count": 2,
+     "last_seen": "2033-06-10T08:30:00Z",
      "latest_event": "manual_gp-upload",
      "scientific_name": "Erithacus rubecula",
      "species": "Robin",
@@ -7015,6 +7025,7 @@
     {
      "common_name": "Canonical Wren",
      "count": 1,
+     "last_seen": "2033-06-10T08:03:00Z",
      "latest_event": "gp-wren",
      "scientific_name": "Troglodytes troglodytes",
      "species": "Wren",
@@ -7024,6 +7035,7 @@
     {
      "common_name": null,
      "count": 1,
+     "last_seen": "2033-06-10T08:09:00Z",
      "latest_event": "gp-unknown",
      "scientific_name": null,
      "species": "Unknown Bird",
@@ -9081,6 +9093,7 @@
     {
      "common_name": "de name 12716",
      "count": 2,
+     "last_seen": "2033-06-10T08:30:00Z",
      "latest_event": "manual_gp-upload",
      "scientific_name": "Erithacus rubecula",
      "species": "Robin",
@@ -9090,6 +9103,7 @@
     {
      "common_name": "de name 145300",
      "count": 1,
+     "last_seen": "2033-06-10T08:03:00Z",
      "latest_event": "gp-wren",
      "scientific_name": "Troglodytes troglodytes",
      "species": "Wren",
@@ -9099,6 +9113,7 @@
     {
      "common_name": null,
      "count": 1,
+     "last_seen": "2033-06-10T08:09:00Z",
      "latest_event": "gp-unknown",
      "scientific_name": null,
      "species": "Unknown Bird",
@@ -11192,6 +11207,7 @@
     {
      "common_name": "Canonical Robin",
      "count": 2,
+     "last_seen": "2033-06-10T08:30:00Z",
      "latest_event": "manual_gp-upload",
      "scientific_name": "Erithacus rubecula",
      "species": "Robin",
@@ -11201,6 +11217,7 @@
     {
      "common_name": "Canonical Wren",
      "count": 1,
+     "last_seen": "2033-06-10T08:03:00Z",
      "latest_event": "gp-wren",
      "scientific_name": "Troglodytes troglodytes",
      "species": "Wren",
@@ -11210,6 +11227,7 @@
     {
      "common_name": null,
      "count": 1,
+     "last_seen": "2033-06-10T08:09:00Z",
      "latest_event": "gp-unknown",
      "scientific_name": null,
      "species": "Unknown Bird",
