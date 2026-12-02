@@ -914,3 +914,25 @@ test('a final read that never answers ends in Retry, not in checking for ever', 
     await expect(modal.locator('[data-review-checking]')).toHaveCount(0);
     stalled.release();
 });
+
+test('a refused skip of a capture that still waits says it was not saved, never that it is saving', async ({ page }) => {
+    const answers: NonNullable<Server['answers']> = {};
+    const server: Server = { deferred: [], deferAnswer: 'saved', undoes: [], started: [], answers, externallyRestored: new Set() };
+    await serve(page, [capture('cap-alpha', 30)], server);
+    const modal = await openQueue(page);
+    await skip(modal);
+    await expect.poll(() => server.deferred).toEqual(['cap-alpha']);
+    await showing(modal, 'cap-alpha');
+
+    // Hidden in another tab, so the server refuses the second skip, then shown again before the queue is read.
+    answers['cap-alpha'] = 'decided';
+    server.externallyRestored?.add('cap-alpha');
+    const refused = page.waitForResponse(response => new URL(response.url()).pathname === '/api/events/cap-alpha/defer-review');
+    await skip(modal);
+    expect(await (await refused).json()).toEqual({ event_id: 'cap-alpha', deferred: false });
+
+    await expect(position(modal)).toHaveText('0 decided, 1 skipped');
+    const note = modal.locator('[data-review-skipped-note]');
+    await expect(note).toContainText('1 skip was not saved, so that capture may come first again next time.');
+    await expect(note).not.toContainText('Saving the skip');
+});
