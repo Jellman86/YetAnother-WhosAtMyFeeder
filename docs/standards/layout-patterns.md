@@ -860,7 +860,7 @@ never an empty state and its count reads "Count unavailable", earlier results st
 alert, and a refetch dims what it replaces with `aria-busy` until the new page arrives.
 
 Pure logic lives in `apps/ui/src/lib/utils/`: `visit-grouping.ts` (summary adapters, fixture grouping, the desk window and
-threshold-aware review decisions), `review-queue.ts` (queue selection and ordering),
+threshold-aware review decisions), `review-queue.ts` (queue selection in the server's order), `review-session.ts` (the walkthrough, where a skip goes to the end once),
 `dashboard-cameras.ts` (configured-camera scope and visit counts), `camera-watch.ts` (each camera's
 Off, Birds, Garden animals or Both choice and how it saves to the server's separate camera lists), `pipeline-health.ts` (which
 dropped events are faults and which are expected filtering) and `health-timeline.ts` (merging kept

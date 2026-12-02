@@ -3,7 +3,7 @@ import time
 import unicodedata
 from collections.abc import Collection
 from dataclasses import dataclass
-from fastapi import APIRouter, HTTPException, Query, Request, Response, Depends
+from fastapi import APIRouter, Body, HTTPException, Query, Request, Response, Depends
 from typing import List, Optional, Literal
 from datetime import datetime, date, timedelta, timezone, tzinfo
 from pydantic import BaseModel, Field
@@ -14,6 +14,7 @@ from app.utils.diagnostic_redaction import safe_error_message
 from app.database import get_db
 from app.models import DetectionListItemResponse, DetectionResponse
 from app.repositories.detection_repository import DetectionRepository, Detection as StoredDetection
+from app.repositories.detection_repository import REVIEW_QUEUE_MAX_NEW_SPECIES_DAYS
 from app.repositories.explorer_facet_repository import ExplorerFacetRepository, FacetCount, OptionFilter
 from app.repositories.visit_repository import VisitRepository
 from app.config import settings
@@ -1152,7 +1153,9 @@ class NewSpeciesQueueResponse(BaseModel):
 @router.get("/events/new-species", response_model=NewSpeciesQueueResponse)
 async def get_new_species_queue(
     max_sightings: int = Query(default=3, ge=1, le=50, description="A species with more sightings is established"),
-    window_days: int = Query(default=14, ge=1, le=365, description="Only species first seen this recently"),
+    window_days: int = Query(
+        default=14, ge=1, le=REVIEW_QUEUE_MAX_NEW_SPECIES_DAYS, description="Only species first seen this recently"
+    ),
     auth: AuthContext = Depends(require_owner),
 ):
     """Species that appeared recently and no person has confirmed (#310).
@@ -1218,7 +1221,7 @@ REVIEW_QUEUE_NEW_SPECIES_LIMIT = 20_000
 @router.get("/events/review-queue", response_model=ReviewQueueResponse)
 async def get_review_queue(
     request: Request,
-    limit: int = Query(default=12, ge=1, le=500, description="How many to list, oldest first"),
+    limit: int = Query(default=12, ge=1, le=500, description="How many to list, oldest first and skipped ones last"),
     window: Literal["rolling", "today"] = Query(
         default="rolling",
         description=(
@@ -1230,7 +1233,9 @@ async def get_review_queue(
         default=24, ge=1, le=168, description="How far back a detection can still be waiting, for the rolling window"
     ),
     max_sightings: int = Query(default=3, ge=1, le=50, description="A species with more sightings is established"),
-    window_days: int = Query(default=14, ge=1, le=365, description="Only species first seen this recently"),
+    window_days: int = Query(
+        default=14, ge=1, le=REVIEW_QUEUE_MAX_NEW_SPECIES_DAYS, description="Only species first seen this recently"
+    ),
     auth: AuthContext = Depends(require_owner),
 ):
     """Everything waiting on a person: the source of Needs your call (#917).
@@ -1426,19 +1431,38 @@ class FavoriteResponse(BaseModel):
     archive_state: str | None = None
 
 
+class HideRequest(BaseModel):
+    hidden: bool = Field(
+        description="The state to set. Setting the state the detection already has changes nothing and offers no undo"
+    )
+
+
 @router.post("/events/{event_id}/hide", response_model=HideResponse)
-async def toggle_hide_event(event_id: str, request: Request, auth: AuthContext = Depends(require_owner)):
-    """Toggle the hidden/ignored status of a detection. Owner only."""
+async def toggle_hide_event(
+    event_id: str,
+    request: Request,
+    body: Optional[HideRequest] = Body(default=None),
+    auth: AuthContext = Depends(require_owner),
+):
+    """Hide or show a detection. Owner only.
+
+    With ``{"hidden": true}`` or ``{"hidden": false}`` the detection is set to that state, so a
+    repeated or stale request never flips it back; this is what Needs your call sends. Without a
+    body the hidden status toggles.
+    """
     lang = get_user_language(request)
     async with get_db() as db:
         repo = DetectionRepository(db)
         before = await read_before_decision(db, repo, event_id)
-        new_status = await repo.toggle_hidden(event_id, commit=False)
+        new_status = await repo.toggle_hidden(event_id, hidden=body.hidden if body else None, commit=False)
 
         if new_status is None:
             raise HTTPException(status_code=404, detail=i18n_service.translate("errors.detection_not_found", lang=lang))
         after = await repo.read_decision_state(event_id)
         await db.commit()
+        if before is not None and before == after:
+            # Already as asked: nothing changed, so there is nothing to undo or announce.
+            return HideResponse(status="unchanged", event_id=event_id, is_hidden=new_status, undo_token=None)
         undo_token = record_decision(event_id=event_id, kind="hide", before=before, after=after)
 
         detection = await repo.get_by_frigate_event(event_id)
@@ -1449,6 +1473,28 @@ async def toggle_hide_event(event_id: str, request: Request, auth: AuthContext =
         log.info(f"Detection {action}", event_id=event_id, is_hidden=new_status)
 
         return HideResponse(status="updated", event_id=event_id, is_hidden=new_status, undo_token=undo_token)
+
+
+class ReviewDeferralResponse(BaseModel):
+    event_id: str
+    deferred: bool = Field(
+        description="Whether the skip was saved. False for a decided, hidden or out-of-range capture."
+    )
+
+
+@router.post("/events/{event_id}/defer-review", response_model=ReviewDeferralResponse)
+async def defer_review(event_id: str, request: Request, auth: AuthContext = Depends(require_owner)):
+    """Skip for now: send a waiting capture to the back of Needs your call, on every device. Owner only.
+
+    The capture stays waiting and counted. The queue lists it after every capture nobody has
+    skipped, in the order captures were skipped. Deciding, hiding or deleting the capture clears it.
+    """
+    async with get_db() as db:
+        deferred = await DetectionRepository(db).defer_review(event_id)
+    if deferred is None:
+        lang = get_user_language(request)
+        raise HTTPException(status_code=404, detail=i18n_service.translate("errors.detection_not_found", lang=lang))
+    return ReviewDeferralResponse(event_id=event_id, deferred=deferred)
 
 
 class MoveToGardenResponse(BaseModel):

@@ -260,8 +260,8 @@
     "arbitrary": 1
   },
   "lib/components/ReviewQueueModal.svelte": {
-    "palette": 70,
-    "dark": 24,
+    "palette": 68,
+    "dark": 23,
     "arbitrary": 5
   },
   "lib/components/SnapshotAnalysisScanner.svelte": {

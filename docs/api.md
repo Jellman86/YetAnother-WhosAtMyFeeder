@@ -501,11 +501,19 @@ current behaviour.
   half-open interval, and `window_start` and `window_end` name the window used. A new species waits
   whenever it was first seen in the last `window_days` and before `window_end` (a sighting at or
   after it is the next read's), in either window, and counts once when it is also a capture waiting
-  in the window. Lists the oldest `limit` (default 12, up to 500), each with its `reason`, and
+  in the window. Lists the first `limit` (default 12, up to 500), each with its `reason`, and
   `total` counts everything however many were listed. `unresolved_count` counts captures waiting
   in the window and `additional_new_species_count` counts the remaining new-species entries. Both
   counts come from the same reading and ignore the list limit. `max_sightings`, `window_days`
   and blocked species work as they do for new species.
+  The list puts the entries nobody has skipped first, oldest first, then the skipped ones in the
+  order they were last skipped (see `defer-review` below). A skipped entry is still counted.
+- `POST /api/events/{event_id}/defer-review` (owner) — **Skip for now**: send a waiting capture to
+  the back of the review queue, on every device. Answers `{"event_id": "…", "deferred": true}`.
+  Skipping again moves it behind the captures skipped since. A decided or hidden capture, one dated
+  in the future, or one older than the longest supported queue lookback stays unchanged and answers
+  `"deferred": false`. A missing capture returns `404`. Deciding, hiding or deleting the capture
+  clears the skip, and `undo-decision` restores it with the rest of the capture.
 - `POST /api/events/{event_id}/block-species` (owner) — block the species shown for one capture.
   Send `expected_category_name` from that capture. On success, the response is the capture as
   **Unknown bird**, waiting for a name. Its media and rejected classification are preserved.
@@ -518,7 +526,8 @@ current behaviour.
   `PATCH /api/events/{event_id}`, `POST /api/events/{event_id}/hide` or
   `POST /api/events/{event_id}/block-species` answered with. Only what the decision changed is
   written back: the names and identity, `manual_tagged`, the audio fields, `is_hidden`,
-  `video_result_blocked` and the owner's species choice. The correction feedback and the rejection
+  `video_result_blocked`, the skip the decision cleared and the owner's species choice. A skip made
+  after the decision is kept and does not count as a change that refuses the undo. The correction feedback and the rejection
   record the decision added are removed, and so is the blocked-species entry when that block added
   it (a species that was already blocked stays blocked, and so does one a later block of another
   capture relies on). A counted bird renamed with the pick (sent
@@ -533,6 +542,10 @@ current behaviour.
 - `PATCH /api/events/bulk/manual-tag` (owner)
 - `DELETE /api/events/{event_id}` (owner)
 - `POST /api/events/{event_id}/hide` (owner). Hides or shows a detection again; returns `undo_token`.
+  Send `{"hidden": true}` or `{"hidden": false}` to set that state: when the detection already reads
+  that way nothing changes, `status` is `unchanged` and `undo_token` is `null`, so a repeated or stale
+  request never flips it back. Needs your call always sends `{"hidden": true}`. Without a body the
+  hidden status toggles.
 - `POST /api/events/{event_id}/move-to-garden` (owner) records a detection of a declared
   domestic bird (see `garden_domestic_birds`) as a confirmed Garden capture of that bird, with
   the detection's label, score and id as `domestic_route` evidence, and hides the detection in the

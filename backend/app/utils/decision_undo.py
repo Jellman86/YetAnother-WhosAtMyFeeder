@@ -40,7 +40,13 @@ DECISION_COLUMNS: tuple[str, ...] = (
     "video_classification_score",
     "video_classification_timestamp",
     "reading_agreement",
+    "review_deferred_at",
 )
+
+# Where the capture waits in the queue, not what was decided about it. A decision that clears it
+# gets it back on undo, but a skip made after the decision is not a change that refuses the undo,
+# and an undo never takes that newer skip back.
+QUEUE_ORDER_COLUMNS: frozenset[str] = frozenset({"review_deferred_at"})
 
 DecisionKind = Literal["identify", "confirm", "hide", "block"]
 
@@ -91,11 +97,22 @@ def added_ids(before: frozenset[int], after: frozenset[int]) -> frozenset[int]:
     return after - before
 
 
+def _as_decided(state: DecisionState) -> DecisionState:
+    return replace(
+        state, columns={column: value for column, value in state.columns.items() if column not in QUEUE_ORDER_COLUMNS}
+    )
+
+
+def _reads_as_decided(after: DecisionState, now: DecisionState | None) -> bool:
+    """Whether the capture still reads as the decision left it, wherever it now waits in the queue."""
+    return now is not None and _as_decided(now) == _as_decided(after)
+
+
 def still_as_decided(
     undo: DecisionUndo, now: DecisionState | None, *, counted_bird_now: tuple[str | None, bool] | None = None
 ) -> bool:
     """Whether the capture, and any counted bird the pick renamed, still read as the decision left them."""
-    if now is None or now != undo.after:
+    if not _reads_as_decided(undo.after, now):
         return False
     if undo.counted_bird is None:
         return True
@@ -170,7 +187,7 @@ class DecisionUndoLedger:
     def standing_token(self, *, event_id: str, kind: DecisionKind, now: DecisionState | None) -> str | None:
         """The newest decision of this kind the capture still reads as, for a retried request."""
         for undo in reversed(self._entries.values()):
-            if undo.event_id == event_id and undo.kind == kind and undo.after == now:
+            if undo.event_id == event_id and undo.kind == kind and _reads_as_decided(undo.after, now):
                 return undo.token
         return None
 

@@ -1818,6 +1818,9 @@ export interface components {
     HiddenCountResponse: {
     hidden_count: number;
 };
+    HideRequest: {
+    hidden: boolean;
+};
     HideResponse: {
     event_id: string;
     is_hidden: boolean;
@@ -2603,6 +2606,10 @@ export interface components {
     country?: string | null;
     place_guess?: string | null;
     state?: string | null;
+};
+    ReviewDeferralResponse: {
+    deferred: boolean;
+    event_id: string;
 };
     ReviewQueueItem: {
     event: components['schemas']['DetectionResponse'];
@@ -4750,6 +4757,17 @@ export interface paths {
       response: Array<components['schemas']['ConversationTurnResponse']>;
     };
   };
+  "/api/events/{event_id}/defer-review": {
+    post: {
+      operationId: "defer_review_api_events__event_id__defer_review_post";
+      path: {
+    event_id: string;
+};
+      query: never;
+      requestBody: unknown;
+      response: components['schemas']['ReviewDeferralResponse'];
+    };
+  };
   "/api/events/{event_id}/favorite": {
     post: {
       operationId: "favorite_event_api_events__event_id__favorite_post";
@@ -4777,7 +4795,7 @@ export interface paths {
     event_id: string;
 };
       query: never;
-      requestBody: unknown;
+      requestBody: components['schemas']['HideRequest'] | null;
       response: components['schemas']['HideResponse'];
     };
   };

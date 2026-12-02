@@ -48,6 +48,7 @@ CHOOSE_ANOTHER_PHOTOGRAPH_FIRST = "Choose another photograph before removing thi
 
 
 OWNER_SPECIES_REJECTION = "owner_species_rejection"
+REVIEW_QUEUE_MAX_NEW_SPECIES_DAYS = 365
 ReviewReason = Literal["unknown_species", "low_score", "new_species"]
 
 
@@ -65,6 +66,27 @@ class ReviewQueueEntry:
     detection: "Detection"
     reason: ReviewReason
     species_sightings: Optional[int] = None
+
+
+@dataclass(frozen=True)
+class _WaitingCapture:
+    at: datetime
+    row_id: int
+    reason: ReviewReason
+    sightings: Optional[int] = None
+    # When the owner last skipped it in Needs your call (#1183); None if nobody has.
+    deferred_at: Optional[datetime] = None
+
+
+def _stored_deferral(value: object) -> Optional[datetime]:
+    return utc_naive_datetime(_parse_datetime(value)) if value else None
+
+
+def _queue_position(waiting: _WaitingCapture) -> tuple:
+    """Captures nobody has put off come first, oldest first; skipped ones follow in the order they were skipped."""
+    if waiting.deferred_at is None:
+        return (0, waiting.at, waiting.at, waiting.row_id)
+    return (1, waiting.deferred_at, waiting.at, waiting.row_id)
 
 
 AI_PROMPT_CONTEXT_COLUMNS = ("id", "display_name", "detection_time", "temperature", "weather_condition")
@@ -1910,19 +1932,24 @@ class DetectionRepository:
         await self.db.commit()
         return changed > 0
 
-    async def toggle_hidden(self, frigate_event: str, *, commit: bool = True) -> Optional[bool]:
-        """Toggle the hidden status of a detection. Returns new hidden status or None if not found.
+    async def toggle_hidden(
+        self, frigate_event: str, *, hidden: Optional[bool] = None, commit: bool = True
+    ) -> Optional[bool]:
+        """Toggle the hidden status of a detection, or set it to ``hidden`` when given.
 
-        With ``commit=False`` the caller commits, so it can read the result inside the same write.
+        Returns the new hidden status, or None if not found. Setting a state the detection already
+        has writes nothing, so a repeated or stale request cannot flip it back. With
+        ``commit=False`` the caller commits, so it can read the result inside the same write.
         """
         detection = await self.get_by_frigate_event(frigate_event)
         if not detection:
             return None
 
-        new_status = not detection.is_hidden
-        await self.db.execute(
-            "UPDATE detections SET is_hidden = ? WHERE frigate_event = ?", (1 if new_status else 0, frigate_event)
-        )
+        new_status = (not detection.is_hidden) if hidden is None else hidden
+        if new_status != bool(detection.is_hidden):
+            await self.db.execute(
+                "UPDATE detections SET is_hidden = ? WHERE frigate_event = ?", (1 if new_status else 0, frigate_event)
+            )
         if commit:
             await self.db.commit()
         return new_status
@@ -2238,14 +2265,15 @@ class DetectionRepository:
         window_start: datetime,
         window_end: datetime,
         threshold: float,
-    ) -> dict[str, tuple[datetime, int, ReviewReason, Optional[int]]]:
+    ) -> dict[str, _WaitingCapture]:
         """Visible undecided detections inside [window_start, window_end) judged by presentation rules."""
         # Text bounds a day wider than the window keep the index in use for every stored format.
         wide_start = (window_start - timedelta(days=1)).date().isoformat()
         wide_end = (window_end + timedelta(days=2)).date().isoformat()
         async with self.db.execute(
             """
-            SELECT d.id, d.frigate_event, d.detection_time, d.display_name, d.category_name, d.score
+            SELECT d.id, d.frigate_event, d.detection_time, d.display_name, d.category_name, d.score,
+                   d.review_deferred_at
             FROM detections d
             WHERE (d.is_hidden = 0 OR d.is_hidden IS NULL)
               AND COALESCE(d.manual_tagged, 0) = 0
@@ -2256,14 +2284,16 @@ class DetectionRepository:
         ) as cursor:
             rows = await cursor.fetchall()
 
-        waiting: dict[str, tuple[datetime, int, ReviewReason, Optional[int]]] = {}
-        for row_id, frigate_event, detection_time, display_name, category_name, score in rows:
+        waiting: dict[str, _WaitingCapture] = {}
+        for row_id, frigate_event, detection_time, display_name, category_name, score, deferred_at in rows:
             at = utc_naive_datetime(_parse_datetime(detection_time))
             if not window_start <= at < window_end:
                 continue
             reason = _waiting_reason(display_name, category_name, score, threshold)
             if reason:
-                waiting[frigate_event] = (at, int(row_id), reason, None)
+                waiting[frigate_event] = _WaitingCapture(
+                    at, int(row_id), reason, deferred_at=_stored_deferral(deferred_at)
+                )
         return waiting
 
     async def count_unresolved_in_window(
@@ -2325,11 +2355,14 @@ class DetectionRepository:
         new_species: list[tuple[Detection, int]],
         limit: int,
     ) -> tuple[list[ReviewQueueEntry], int, int]:
-        """What is waiting on a person, oldest first, with the full count however long the list is.
+        """What is waiting on a person, with the full count however long the list is.
 
         A detection waits when it is visible, no person has decided it, it falls inside the
         window, and it has no species or scores below the threshold. Each new species' latest
         sighting waits too, wherever it falls, and counts once if it qualifies both ways.
+
+        The captures nobody has skipped come first, oldest first, and the skipped ones after them
+        in the order they were skipped (#1183). A skipped capture is still waiting and still counted.
 
         The window's rows are judged here rather than in SQL, by the same functions that present
         them: SQLite's text handling differs from Python's on whitespace and non-ASCII labels, and
@@ -2343,13 +2376,17 @@ class DetectionRepository:
         )
         unresolved_count = len(waiting)
         newcomers = {detection.frigate_event: detection for detection, _sightings in new_species}
+        newcomer_deferrals = await self._review_deferrals([int(d.id or 0) for d in newcomers.values()])
         # "First of its kind here" is the sharper question than "shaky score".
         for detection, sightings in new_species:
             at = utc_naive_datetime(detection.detection_time)
-            waiting[detection.frigate_event] = (at, int(detection.id or 0), "new_species", sightings)
+            row_id = int(detection.id or 0)
+            waiting[detection.frigate_event] = _WaitingCapture(
+                at, row_id, "new_species", sightings, deferred_at=newcomer_deferrals.get(row_id)
+            )
 
-        ordered = sorted(waiting.items(), key=lambda item: item[1][:2])[: max(1, int(limit))]
-        to_read = [item[1][1] for item in ordered if item[0] not in newcomers]
+        ordered = sorted(waiting.items(), key=lambda item: _queue_position(item[1]))[: max(1, int(limit))]
+        to_read = [item[1].row_id for item in ordered if item[0] not in newcomers]
         detections: dict[str, Detection] = dict(newcomers)
         if to_read:
             placeholders = ",".join("?" for _ in to_read)
@@ -2367,11 +2404,64 @@ class DetectionRepository:
                     detections[detection.frigate_event] = detection
 
         entries = [
-            ReviewQueueEntry(detections[event], reason, sightings)
-            for event, (_at, _id, reason, sightings) in ordered
+            ReviewQueueEntry(detections[event], item.reason, item.sightings)
+            for event, item in ordered
             if event in detections
         ]
         return entries, len(waiting), unresolved_count
+
+    async def _review_deferrals(self, row_ids: Sequence[int]) -> dict[int, datetime]:
+        """When each of these captures was last skipped, for those that were."""
+        if not row_ids:
+            return {}
+        placeholders = ",".join("?" for _ in row_ids)
+        async with self.db.execute(
+            f"SELECT id, review_deferred_at FROM detections WHERE id IN ({placeholders}) "
+            "AND review_deferred_at IS NOT NULL",
+            list(row_ids),
+        ) as cursor:
+            return {int(row_id): _stored_deferral(value) for row_id, value in await cursor.fetchall()}
+
+    async def defer_review(self, frigate_event: str) -> Optional[bool]:
+        """Send a capture to the back of Needs your call (#1183). None when there is no such capture.
+
+        A decided or hidden capture, or one outside the longest supported queue lookback, is left
+        unchanged. Skipping again moves it behind the captures skipped since.
+        """
+        await self.db.execute("BEGIN IMMEDIATE")
+        try:
+            async with self.db.execute(
+                "SELECT id, detection_time, is_hidden, manual_tagged FROM detections WHERE frigate_event = ?",
+                (frigate_event,),
+            ) as cursor:
+                capture = await cursor.fetchone()
+            if capture is None:
+                return None
+            row_id, detection_time, hidden, decided = capture
+            now = utc_naive_now()
+            cutoff = now - timedelta(days=REVIEW_QUEUE_MAX_NEW_SPECIES_DAYS)
+            if hidden or decided or not cutoff <= utc_naive_datetime(_parse_datetime(detection_time)) < now:
+                return False
+            async with self.db.execute(
+                "SELECT last_deferred_at FROM review_deferral_clock WHERE singleton = 1"
+            ) as cursor:
+                previous = await cursor.fetchone()
+            # Reserve the next time in SQLite's write order. Undo can restore a cleared mark,
+            # so the last assigned time must survive even when no capture currently has it.
+            if previous:
+                now = max(now, utc_naive_datetime(_parse_datetime(previous[0])) + timedelta(microseconds=1))
+            deferred_at = serialize_storage_datetime(now)
+            await self.db.execute(
+                "INSERT INTO review_deferral_clock (singleton, last_deferred_at) VALUES (1, ?) "
+                "ON CONFLICT (singleton) DO UPDATE SET last_deferred_at = excluded.last_deferred_at",
+                (deferred_at,),
+            )
+            await self.db.execute("UPDATE detections SET review_deferred_at = ? WHERE id = ?", (deferred_at, row_id))
+            await self.db.commit()
+            return True
+        finally:
+            if self.db.in_transaction:
+                await self.db.rollback()
 
     async def delete_by_frigate_event(self, frigate_event: str, *, preserve_favorites: bool = False) -> bool:
         """Delete a detection by Frigate event ID. Returns True if deleted."""
