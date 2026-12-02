@@ -212,7 +212,13 @@ class EbirdService:
         max_results: int,
         species_code: Optional[str] = None,
         notable: bool = False,
+        include_provisional: bool = False,
     ) -> List[Dict[str, Any]]:
+        """Recent eBird reports around a point, named in the owner's eBird language.
+
+        ``include_provisional`` adds reports eBird has not reviewed yet; each still carries
+        ``obsReviewed`` and ``obsValid`` so a caller can say which ones those are.
+        """
         if not self.is_configured():
             return []
 
@@ -229,8 +235,16 @@ class EbirdService:
             "dist": dist_km,
             "back": back_days,
             "maxResults": max_results,
-            "locale": settings.ebird.locale,
         }
+        if species_code and not notable:
+            # Observation reads take the name language as `sppLocale`, mapped like the taxonomy's.
+            params["sppLocale"] = await self.resolve_locale()
+        else:
+            # The Dashboard opens a species card by the name a notable or area report carries,
+            # and those cards look species up by the names this request has always returned.
+            params["locale"] = settings.ebird.locale
+        if include_provisional:
+            params["includeProvisional"] = "true"
         return await self._fetch_json(path, params)
 
     async def get_taxonomy(self, locale: Optional[str] = None) -> List[Dict[str, Any]]:

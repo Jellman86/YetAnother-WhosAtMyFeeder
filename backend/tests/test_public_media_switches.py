@@ -124,7 +124,9 @@ async def test_guest_ebird_search_centres_on_the_approximate_location(monkeypatc
 
     seen: dict = {}
 
-    async def fake_observations(*, lat, lng, dist_km, back_days, max_results, species_code=None):
+    async def fake_observations(
+        *, lat, lng, dist_km, back_days, max_results, species_code=None, include_provisional=False
+    ):
         seen["lat"], seen["lng"] = lat, lng
         return []
 
