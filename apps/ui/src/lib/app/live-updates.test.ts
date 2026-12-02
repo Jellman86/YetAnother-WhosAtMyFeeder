@@ -833,6 +833,15 @@ describe('private Garden live updates', () => {
         const { coordinator } = buildCoordinator({ shouldNotify: false, onSettingsChanged });
         coordinator.handlePayload({ type: 'settings_updated', data: { changed_fields: ['inference_provider'] } });
         expect(onSettingsChanged).toHaveBeenCalledTimes(1);
+        expect(onSettingsChanged).toHaveBeenCalledWith(['inference_provider']);
+    });
+
+    it('says a settings change named no fields when the notice holds none it can read', () => {
+        const onSettingsChanged = vi.fn();
+        const { coordinator } = buildCoordinator({ shouldNotify: false, onSettingsChanged });
+        coordinator.handlePayload({ type: 'settings_updated', data: { changed_fields: [3] } });
+        coordinator.handlePayload({ type: 'settings_updated' });
+        expect(onSettingsChanged.mock.calls).toEqual([[null], [null]]);
     });
 
     it('leaves a connection change to the status push that follows it', () => {
