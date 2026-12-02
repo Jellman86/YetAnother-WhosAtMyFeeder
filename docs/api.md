@@ -1572,7 +1572,7 @@ A detection set aside is dropped with reason `filter_out_of_range`, and `POST
 Refill times show when someone was in the garden. When authentication is enabled, every request
 requires an owner bearer token. Guests receive `403`, and unauthenticated requests to a private
 instance receive `401`. A refill is a marker beside the detection history (#946).
-Each refill has `id`, `refilled_at` (UTC), `camera_name` (a configured camera, or null),
+Each refill has `id`, `refilled_at` (UTC), `camera_name` (a camera YA-WAMF watches, or null),
 `source` (`manual` when recorded in YA-WAMF, `api` when sent by an automation, `mqtt` when it
 arrived on the opt-in refill topic; see [Feeder refills over MQTT](integrations/feeder-refills-mqtt.md)), `note` (one line of plain text; show it as text, never as markup),
 `source_event_id` and `created_at`.
@@ -1584,6 +1584,12 @@ arrived on the opt-in refill topic; see [Feeder refills over MQTT](integrations/
   `limit` is 1–500 (default 100), and `offset` is 0–100,000 (default 0).
   `latest` is the newest refill at or before `end`, inside the window or not, or `null`.
   The response uses `Cache-Control: no-store`.
+- `GET /api/refills/cameras` — the cameras a refill may name, as the record dialog offers them:
+  `{"cameras": ["birdcam"], "source": "frigate"}`. `source` is `chosen` when cameras are chosen
+  under **Settings → Cameras & connection → Cameras to watch**, `frigate` when none are chosen, so
+  every Frigate camera is watched and the list is Frigate's own, or `frigate_unreadable` when none
+  are chosen and Frigate's camera list could not be read; then `cameras` is empty and only a refill
+  without a camera can be recorded. The response uses `Cache-Control: no-store`.
 - `POST /api/refills` — record a refill. Every field is optional:
   `{"refilled_at": "2026-11-28T09:15:00+01:00", "camera_name": "birdcam", "source": "api",
   "note": "Sunflower hearts", "source_event_id": "ha-feeder-door-1732785300"}`. Without
@@ -1591,7 +1597,9 @@ arrived on the opt-in refill topic; see [Feeder refills over MQTT](integrations/
   returns `200` with the existing refill. The outcome is `same_event` when the same event ID was
   sent before, or `within_cooldown` when the same camera (or no camera) already has a refill
   within 15 minutes of this one. Event IDs from cooldown repeats are remembered until the
-  associated refill is deleted. Future times, unknown cameras, notes over 280 characters, and
+  associated refill is deleted. Future times, cameras not in `GET /api/refills/cameras` (with
+  every Frigate camera watched, YA-WAMF reads Frigate's list when a camera is named, keeps a list
+  it read for a minute, and refuses the camera when that list cannot be read), notes over 280 characters, and
   event IDs that are empty, over 128 characters, have surrounding whitespace, or contain
   non-printable characters return `422`. A blank camera name means no camera. Line breaks and
   tabs in a note become spaces. `source` accepts `manual` or `api` (the default).

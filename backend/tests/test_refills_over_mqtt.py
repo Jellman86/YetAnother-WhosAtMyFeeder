@@ -9,9 +9,16 @@ from structlog.testing import capture_logs
 
 from app.config import settings
 from app.database import close_db, get_db, init_db
+from app.services import refill_cameras
 from app.services.refill_mqtt import REFILL_MQTT_DAILY_CAP, REFILL_MQTT_EVENT_IDS_PER_REFILL, record_refill_message
 
 NOW = datetime(2026, 11, 28, 9, 30, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def fresh_frigate_camera_list(monkeypatch):
+    # Each test reads Frigate's camera list afresh, not one an earlier test kept.
+    monkeypatch.setattr(refill_cameras, "_frigate_cameras_read", None)
 
 
 @pytest_asyncio.fixture
@@ -194,3 +201,37 @@ def test_the_refill_topic_can_be_set_from_the_environment(monkeypatch, tmp_path)
     assert Settings.load().frigate.refill_topic == ""
     monkeypatch.setenv("FRIGATE__REFILL_TOPIC", "home/feeder/refill")
     assert Settings.load().frigate.refill_topic == "home/feeder/refill"
+
+
+@pytest.mark.asyncio
+async def test_with_every_frigate_camera_watched_a_message_may_name_a_frigate_camera(refills, monkeypatch):
+    monkeypatch.setattr(settings.frigate, "camera", [])
+
+    async def read_frigate_config():
+        return {"cameras": {"birdcam": {}}}
+
+    monkeypatch.setattr(refill_cameras, "read_frigate_config", read_frigate_config)
+    named = await record_refill_message(message(camera="birdcam"), retained=False, now=NOW)
+    unknown = await record_refill_message(message(camera="frontdoor"), retained=False, now=NOW)
+    assert (named, unknown) == ("recorded", "refused:unknown_camera")
+    assert [row[0] for row in await stored()] == ["birdcam"]
+
+
+@pytest.mark.asyncio
+async def test_a_burst_of_messages_naming_a_camera_reads_frigate_once(refills, monkeypatch):
+    # A sensor or automation that floods the topic must not become a flood of Frigate config reads.
+    monkeypatch.setattr(settings.frigate, "camera", [])
+    reads: list[int] = []
+
+    async def read_frigate_config():
+        reads.append(1)
+        return {"cameras": {"birdcam": {}}}
+
+    monkeypatch.setattr(refill_cameras, "read_frigate_config", read_frigate_config)
+    outcomes = [
+        await record_refill_message(message(camera="birdcam", id=f"door-{n}"), retained=False, now=NOW)
+        for n in range(20)
+    ]
+    assert outcomes[0] == "recorded"
+    assert set(outcomes[1:]) == {"within_cooldown"}
+    assert len(reads) == 1

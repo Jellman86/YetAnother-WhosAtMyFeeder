@@ -1651,7 +1651,8 @@
                     y: {
                         stacked: isStacked,
                         beginAtZero: true,
-                        ticks: { color: textColor, callback: (value) => formatMetricValue(Number(value)) },
+                        // Captures are whole: steps of a half on a quiet or empty day read "0 0 1 1".
+                        ticks: { color: textColor, precision: 0, callback: (value) => formatMetricValue(Number(value)) },
                         grid: { color: gridColor },
                         afterFit: alignValueAxis
                     }
@@ -2067,6 +2068,225 @@
     let leaderboardAiBlocks = $derived(() => (leaderboardAnalysis ? parseAiAnalysis(leaderboardAnalysis) : []));
 </script>
 
+<!-- The owner's refill line, actions and list (#946), under the timeline. Directly under the empty
+     state it takes that state's rule instead of drawing a second one. -->
+{#snippet refillPanel(ruleAbove: boolean)}
+                    <div class="mt-4 pt-4 {ruleAbove ? 'border-t border-line' : ''}" data-leaderboard-refills>
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <p class="min-w-0 flex-1 basis-64 text-sm text-ink" data-leaderboard-last-refill>{lastRefillLine}</p>
+                            {#if refillsUnread}
+                                <button type="button" class="btn btn-secondary min-h-11 px-3 text-xs" disabled={refillBusy} onclick={() => void readRefillsOnRequest()} data-leaderboard-read-refills>
+                                    {$_('leaderboard.refill.read_again', { default: 'Read refills again' })}
+                                </button>
+                            {/if}
+                            <button type="button" class="btn btn-secondary min-h-11 px-3 text-xs" disabled={refillBusy} aria-busy={refillBusy} onclick={() => (recordingRefill = true)} data-leaderboard-record-refill>
+                                {$_('leaderboard.refill.record', { default: 'Record a refill' })}
+                            </button>
+                        </div>
+                        <p class="mt-2 text-sm text-muted" role="status" data-leaderboard-refill-status>{refillStatus ?? ''}</p>
+                        {#if shownRefills.length > 0}
+                            <details class="group/refills mt-2" data-leaderboard-refill-list>
+                                <summary class="inline-flex min-h-11 cursor-pointer list-none items-center gap-1.5 rounded-lg text-xs font-semibold text-accent-ink focus-ring">
+                                    <svg class="h-3.5 w-3.5 transition-transform group-open/refills:rotate-90 motion-reduce:transition-none" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                        <path d="M6 4l4 4-4 4" />
+                                    </svg>
+                                    {$_('leaderboard.refill.in_window', { values: { count: shownRefills.length }, default: '{count, plural, one {# refill in this window} other {# refills in this window}}' })}
+                                </summary>
+                                <ul class="mt-1 divide-y divide-line">
+                                    {#each [...shownRefills].reverse() as refill (refill.id)}
+                                        {@const when = formatDateTime(refill.refilled_at)}
+                                        <li class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2" data-leaderboard-refill-row>
+                                            <div class="min-w-0 flex-1 basis-48">
+                                                <p class="text-sm text-ink">{when}{#if refill.camera_name}<span class="text-muted">{` · ${refill.camera_name}`}</span>{/if}</p>
+                                                {#if refill.note}<p class="text-xs text-muted wrap-break-word">{refill.note}</p>{/if}
+                                            </div>
+                                            <button
+                                                type="button"
+                                                class="btn btn-ghost min-h-11 px-3 text-xs"
+                                                disabled={refillBusy}
+                                                aria-label={refill.camera_name
+                                                    ? $_('leaderboard.refill.delete_label', { values: { when, camera: refill.camera_name }, default: 'Delete the refill at {when} ({camera})' })
+                                                    : $_('leaderboard.refill.delete_label_no_camera', { values: { when }, default: 'Delete the refill at {when} (no camera)' })}
+                                                onclick={() => void removeRefill(refill)}
+                                                data-leaderboard-delete-refill
+                                            >
+                                                {$_('leaderboard.refill.delete', { default: 'Delete' })}
+                                            </button>
+                                        </li>
+                                    {/each}
+                                </ul>
+                            </details>
+                        {/if}
+                    </div>
+{/snippet}
+
+<!-- Captures over time, with its refills. An owner also sees it under an empty window, so a refill
+     can be recorded before the first visit of the day and its marker shown (#1174). -->
+{#snippet timelineFigure(ruleAbove: boolean)}
+            <ChartFigure
+                title={$_('leaderboard.detections_over_time')}
+                description={timelineCaption()}
+                table={timelineTable}
+                class="{ruleAbove ? 'border-y' : 'border-b'} border-line py-6"
+            >
+                <div class="mt-6 w-full shrink-0 {isStackedChart() ? 'chart-h-tall' : 'chart-h'}">
+                    {#if timeline?.points?.length}
+                        {#key `${span}-${timeline.total_count}-${timeline.bucket}-${showPrecip}-${isDark()}-${themeStore.colorTheme}-${accessibilityApplied.reducedMotion}`}
+                            <div class="flex h-full min-w-0 flex-col">
+                                <div class="relative min-h-0 flex-1"><canvas use:chartjsWhenNear={chartOptions()} bind:this={chartEl} aria-label="{$_('leaderboard.detections_over_time')}: {metricLabel()}" class="w-full"></canvas></div>
+                            </div>
+                        {/key}
+                    {:else}
+                        <div class="h-full w-full rounded-2xl bg-surface-raised animate-pulse"></div>
+                    {/if}
+                </div>
+                <DailyTotalsNote coverage={timeline?.daily_totals} />
+                {#each weatherPanels() as panel (panel.key)}
+                    <div class="mt-3" data-leaderboard-weather-panel={panel.key}>
+                        <p class="mb-1 text-xs font-semibold text-muted">{panel.title}</p>
+                        <div class="h-24 w-full">
+                            {#key `${span}-${timeline?.total_count}-${timeline?.bucket}-${isDark()}-${panel.key}`}
+                                <canvas use:chartjsWhenNear={panel.config} aria-label={panel.title}></canvas>
+                            {/key}
+                        </div>
+                    </div>
+                {/each}
+                {#if timeline?.points?.length && timelineLegend().length > 1}
+                    <div class="mt-3 flex flex-wrap gap-1" role="group" aria-label={$_('leaderboard.chart_legend', { default: 'Series in this chart' })} data-leaderboard-timeline-legend>
+                        {#each timelineLegend() as entry (entry.label)}
+                            {@const hidden = hiddenTimelineSeries.includes(entry.label)}
+                            <button type="button" class="btn btn-ghost min-h-11 gap-1.5 px-2 text-xs focus-visible:ring-2 focus-visible:ring-focus {hidden ? 'opacity-45 line-through' : ''}"
+                                aria-pressed={!hidden} aria-label="{hidden ? $_('common.show') : $_('common.hide')} {entry.label}" onclick={() => toggleTimelineSeries(entry.label)}>
+                                {#if entry.line}
+                                    <span class="inline-block h-0.5 w-4 rounded-full {entry.dashed ? 'border-t-2 border-dashed bg-transparent' : ''}" style={entry.dashed ? `border-color: ${entry.color}` : `background-color: ${entry.color}`}></span>
+                                {:else}
+                                    <span class="h-2.5 w-2.5 rounded-xs" style="background-color: {entry.color}"></span>
+                                {/if}
+                                {entry.label}
+                            </button>
+                        {/each}
+                    </div>
+                {/if}
+
+                {#if showRefills && refillMarkers.length > 0}
+                    <p class="mt-2 inline-flex items-center gap-1.5 text-xs text-ink" data-leaderboard-refill-key>
+                        <svg class="h-4 w-3 shrink-0 text-strong" viewBox="0 0 12 16" aria-hidden="true">
+                            <path d="M1 0h10L6 6z" fill="currentColor"></path>
+                            <path d="M6 6v10" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2"></path>
+                        </svg>
+                        {$_('leaderboard.refill.key', { default: 'Refill (dashed line). Exact times are in the table.' })}
+                    </p>
+                {/if}
+
+                {#if showRefills}
+                    {@render refillPanel(true)}
+                {/if}
+
+                {#if canUseLeaderboardAnalysis && (leaderboardAnalysisLoading || leaderboardAnalysisError || leaderboardAnalysis)}
+                    <div class="mt-4 rounded-xl bg-surface-raised px-4 py-3 text-sm text-muted">
+                        <div class="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-muted">
+                            <span>{$_('leaderboard.ai_summary', { default: 'AI insight' })}</span>
+                            {#if leaderboardAnalysisTimestamp}
+                                <span class="font-semibold normal-case tracking-normal">{formatDateTime(leaderboardAnalysisTimestamp)}</span>
+                            {/if}
+                        </div>
+                        {#if leaderboardAnalysisLoading}
+                            <p class="mt-2 text-xs text-muted">{$_('leaderboard.ai_analyzing', { default: 'Analyzing…' })}</p>
+                        {:else if leaderboardAnalysisError}
+                            <p class="mt-2 text-xs text-status-fail" role="alert">{leaderboardAnalysisError}</p>
+                        {:else if leaderboardAnalysis}
+                            <div class="mt-2 space-y-2">
+                                {#each leaderboardAiBlocks() as block}
+                                    {#if block.type === 'heading'}
+                                        <p class="text-xs font-semibold text-strong">{block.text}</p>
+                                    {:else}
+                                        <p class="text-sm text-ink leading-relaxed whitespace-pre-wrap">{block.text}</p>
+                                    {/if}
+                                {/each}
+                            </div>
+                        {/if}
+                    </div>
+                {/if}
+                <!-- Weather overlays -->
+                <details class="mt-3 group/weather">
+                    <summary class="flex min-h-11 w-fit max-w-full cursor-pointer list-none select-none flex-wrap items-center gap-x-2 gap-y-1 rounded-xl px-2 py-2 text-xs font-semibold text-muted transition-colors hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus [&::-webkit-details-marker]:hidden">
+                        <svg class="h-3 w-3" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+                            <path d="M6 9a4 4 0 1 1 7.5-1.8A2.8 2.8 0 1 1 14 13H6.5"></path>
+                            <path d="M7 14.5v2M10 14.5v2M13 14.5v2"></path>
+                        </svg>
+                        {$_('leaderboard.weather_overlays', { default: 'Weather overlays' })}
+                        <svg class="h-3 w-3 transition-transform group-open/weather:rotate-180" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                            <path d="M6 8l4 4 4-4"></path>
+                        </svg>
+                        {#if timeline?.sunrise_range}
+                            <span class="font-semibold normal-case tracking-normal text-ink">{$_('leaderboard.sunrise')} {timeline.sunrise_range}</span>
+                        {/if}
+                        {#if timeline?.sunset_range}
+                            <span class="font-semibold normal-case tracking-normal text-ink">{$_('leaderboard.sunset')} {timeline.sunset_range}</span>
+                        {/if}
+                    </summary>
+                    <div class="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                        <button
+                            type="button"
+                            aria-pressed={showTemperature}
+                            onclick={() => showTemperature = !showTemperature}
+                            disabled={!hasWeather()}
+                            class="inline-flex min-h-11 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-45
+                                {showTemperature ? 'border-accent-line bg-accent-soft text-accent-ink' : 'border-line text-muted'}"
+                        >
+                            <svg class="h-3 w-3" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+                                <path d="M10 4a2 2 0 0 0-4 0v6.4a3.5 3.5 0 1 0 4 0V4z"></path>
+                                <path d="M8 9.5V4"></path>
+                            </svg>
+                            {$_('leaderboard.temperature')}
+                        </button>
+                        <button
+                            type="button"
+                            aria-pressed={showWind}
+                            onclick={() => showWind = !showWind}
+                            disabled={!hasWeather()}
+                            class="inline-flex min-h-11 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-45
+                                {showWind ? 'border-accent-line bg-accent-soft text-accent-ink' : 'border-line text-muted'}"
+                        >
+                            <svg class="h-3 w-3" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+                                <path d="M3 8h9a2 2 0 1 0-2-2"></path>
+                                <path d="M3 12h12a2 2 0 1 1-2 2"></path>
+                            </svg>
+                            {$_('leaderboard.wind_avg')}
+                        </button>
+                        <button
+                            type="button"
+                            aria-pressed={showPrecip}
+                            onclick={() => showPrecip = !showPrecip}
+                            disabled={!hasWeather()}
+                            class="inline-flex min-h-11 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-45
+                                {showPrecip ? 'border-accent-line bg-accent-soft text-accent-ink' : 'border-line text-muted'}"
+                        >
+                            <svg class="h-3 w-3" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+                                <path d="M6 9a4 4 0 1 1 7.5-1.8A2.8 2.8 0 1 1 14 13H6.5"></path>
+                                <path d="M7 14.5v2M10 14.5v2M13 14.5v2"></path>
+                            </svg>
+                            {$_('leaderboard.show_precip', { default: 'Precipitation' })}
+                        </button>
+                        {#if showPrecip && hasWeather()}
+                            <span class="inline-flex items-center gap-2 text-xs font-semibold text-muted">
+                                {#each [$_('leaderboard.band_low', { default: 'Low' }), $_('leaderboard.band_medium', { default: 'Med' }), $_('leaderboard.band_high', { default: 'High' })] as band, index (band)}
+                                    <span class="h-2.5 w-2.5 rounded-xs {RAIN_KEY[index]}" aria-hidden="true"></span>{band}
+                                {/each}
+                            </span>
+                        {/if}
+                        {#if !hasWeather()}
+                            <span class="text-xs text-muted">
+                                {weatherOverlayEligible()
+                                    ? $_('leaderboard.weather_overlay_no_data', { default: 'No weather data in this range yet.' })
+                                    : $_('leaderboard.weather_overlay_range_limited', { default: 'Weather overlays are available for the day, week and month spans.' })}
+                            </span>
+                        {/if}
+                    </div>
+                </details>
+            </ChartFigure>
+{/snippet}
+
 {#snippet unlikelyReason(radiusKm: number)}
     <span class="mt-1 flex items-center gap-1.5 text-xs font-semibold text-status-attention" data-leaderboard-unlikely-reason>
         <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-status-attention-line" aria-hidden="true"></span>
@@ -2170,21 +2390,35 @@
     {:else if error && leaderboardRows.length === 0}
         <!-- The alert above says the rankings did not load; an empty board would claim they were measured. -->
     {:else if leaderboardRows.length === 0}
-        <div class="border-y border-line py-14 text-center">
-            {#if todayMeasuredEmpty}
-                <h2 class="text-lg font-semibold text-strong mb-2">{$_('leaderboard.today_empty_title', { default: 'No visits yet today' })}</h2>
-            {:else}
-                <h2 class="text-lg font-semibold text-strong mb-2">{$_('leaderboard.no_species')}</h2>
+        <!-- One block, so what follows the empty state sits under its rule, not a page gap and a second rule. -->
+        <div data-leaderboard-empty-window>
+            <div class="border-y border-line py-14 text-center">
+                {#if todayMeasuredEmpty}
+                    <h2 class="text-lg font-semibold text-strong mb-2">{$_('leaderboard.today_empty_title', { default: 'No visits yet today' })}</h2>
+                {:else}
+                    <h2 class="text-lg font-semibold text-strong mb-2">{$_('leaderboard.no_species')}</h2>
+                {/if}
+                <p class="text-muted">
+                    {sourceMode === 'heard'
+                        ? $_('leaderboard.no_audio_species', { default: 'No calls were heard in this window.' })
+                        : species.length > 0 && !includeUnknownBird
+                        ? $_('leaderboard.only_unknown_desc')
+                        : todayMeasuredEmpty
+                        ? $_('leaderboard.today_empty_desc', { default: 'Today counts from midnight, so it starts empty each morning. Visits appear here as they arrive. Choose Last 24 hours to include yesterday evening.' })
+                        : $_('leaderboard.no_species_desc')}
+                </p>
+            </div>
+            {#if showRefills}
+                <!-- An empty window still takes a refill: a feeder is often filled before the first
+                     visit of the day (#1174). The chart shows where the refill falls once it is saved. -->
+                <div data-leaderboard-empty-refills>
+                    {#if timeline?.points?.length}
+                        {@render timelineFigure(false)}
+                    {:else}
+                        {@render refillPanel(false)}
+                    {/if}
+                </div>
             {/if}
-            <p class="text-muted">
-                {sourceMode === 'heard'
-                    ? $_('leaderboard.no_audio_species', { default: 'No calls were heard in this window.' })
-                    : species.length > 0 && !includeUnknownBird
-                    ? $_('leaderboard.only_unknown_desc')
-                    : todayMeasuredEmpty
-                    ? $_('leaderboard.today_empty_desc', { default: 'Today counts from midnight, so it starts empty each morning. Visits appear here as they arrive. Choose Last 24 hours to include yesterday evening.' })
-                    : $_('leaderboard.no_species_desc')}
-            </p>
         </div>
     {:else}
         <!-- The page uses the width it has: at 1280 px and wider the standing figures, which summarise
@@ -2448,214 +2682,7 @@
                 </div>
             </header>
 
-            <ChartFigure
-                title={$_('leaderboard.detections_over_time')}
-                description={timelineCaption()}
-                table={timelineTable}
-                class="border-y border-line py-6"
-            >
-                <div class="mt-6 w-full shrink-0 {isStackedChart() ? 'chart-h-tall' : 'chart-h'}">
-                    {#if timeline?.points?.length}
-                        {#key `${span}-${timeline.total_count}-${timeline.bucket}-${showPrecip}-${isDark()}-${themeStore.colorTheme}-${accessibilityApplied.reducedMotion}`}
-                            <div class="flex h-full min-w-0 flex-col">
-                                <div class="relative min-h-0 flex-1"><canvas use:chartjsWhenNear={chartOptions()} bind:this={chartEl} aria-label="{$_('leaderboard.detections_over_time')}: {metricLabel()}" class="w-full"></canvas></div>
-                            </div>
-                        {/key}
-                    {:else}
-                        <div class="h-full w-full rounded-2xl bg-surface-raised animate-pulse"></div>
-                    {/if}
-                </div>
-                <DailyTotalsNote coverage={timeline?.daily_totals} />
-                {#each weatherPanels() as panel (panel.key)}
-                    <div class="mt-3" data-leaderboard-weather-panel={panel.key}>
-                        <p class="mb-1 text-xs font-semibold text-muted">{panel.title}</p>
-                        <div class="h-24 w-full">
-                            {#key `${span}-${timeline?.total_count}-${timeline?.bucket}-${isDark()}-${panel.key}`}
-                                <canvas use:chartjsWhenNear={panel.config} aria-label={panel.title}></canvas>
-                            {/key}
-                        </div>
-                    </div>
-                {/each}
-                {#if timeline?.points?.length && timelineLegend().length > 1}
-                    <div class="mt-3 flex flex-wrap gap-1" role="group" aria-label={$_('leaderboard.chart_legend', { default: 'Series in this chart' })} data-leaderboard-timeline-legend>
-                        {#each timelineLegend() as entry (entry.label)}
-                            {@const hidden = hiddenTimelineSeries.includes(entry.label)}
-                            <button type="button" class="btn btn-ghost min-h-11 gap-1.5 px-2 text-xs focus-visible:ring-2 focus-visible:ring-focus {hidden ? 'opacity-45 line-through' : ''}"
-                                aria-pressed={!hidden} aria-label="{hidden ? $_('common.show') : $_('common.hide')} {entry.label}" onclick={() => toggleTimelineSeries(entry.label)}>
-                                {#if entry.line}
-                                    <span class="inline-block h-0.5 w-4 rounded-full {entry.dashed ? 'border-t-2 border-dashed bg-transparent' : ''}" style={entry.dashed ? `border-color: ${entry.color}` : `background-color: ${entry.color}`}></span>
-                                {:else}
-                                    <span class="h-2.5 w-2.5 rounded-xs" style="background-color: {entry.color}"></span>
-                                {/if}
-                                {entry.label}
-                            </button>
-                        {/each}
-                    </div>
-                {/if}
-
-                {#if showRefills && refillMarkers.length > 0}
-                    <p class="mt-2 inline-flex items-center gap-1.5 text-xs text-ink" data-leaderboard-refill-key>
-                        <svg class="h-4 w-3 shrink-0 text-strong" viewBox="0 0 12 16" aria-hidden="true">
-                            <path d="M1 0h10L6 6z" fill="currentColor"></path>
-                            <path d="M6 6v10" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2"></path>
-                        </svg>
-                        {$_('leaderboard.refill.key', { default: 'Refill (dashed line). Exact times are in the table.' })}
-                    </p>
-                {/if}
-
-                {#if showRefills}
-                    <div class="mt-4 border-t border-line pt-4" data-leaderboard-refills>
-                        <div class="flex flex-wrap items-center justify-between gap-3">
-                            <p class="min-w-0 flex-1 basis-64 text-sm text-ink" data-leaderboard-last-refill>{lastRefillLine}</p>
-                            {#if refillsUnread}
-                                <button type="button" class="btn btn-secondary min-h-11 px-3 text-xs" disabled={refillBusy} onclick={() => void readRefillsOnRequest()} data-leaderboard-read-refills>
-                                    {$_('leaderboard.refill.read_again', { default: 'Read refills again' })}
-                                </button>
-                            {/if}
-                            <button type="button" class="btn btn-secondary min-h-11 px-3 text-xs" disabled={refillBusy} aria-busy={refillBusy} onclick={() => (recordingRefill = true)} data-leaderboard-record-refill>
-                                {$_('leaderboard.refill.record', { default: 'Record a refill' })}
-                            </button>
-                        </div>
-                        <p class="mt-2 text-sm text-muted" role="status" data-leaderboard-refill-status>{refillStatus ?? ''}</p>
-                        {#if shownRefills.length > 0}
-                            <details class="group/refills mt-2" data-leaderboard-refill-list>
-                                <summary class="inline-flex min-h-11 cursor-pointer list-none items-center gap-1.5 rounded-lg text-xs font-semibold text-accent-ink focus-ring">
-                                    <svg class="h-3.5 w-3.5 transition-transform group-open/refills:rotate-90 motion-reduce:transition-none" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                        <path d="M6 4l4 4-4 4" />
-                                    </svg>
-                                    {$_('leaderboard.refill.in_window', { values: { count: shownRefills.length }, default: '{count, plural, one {# refill in this window} other {# refills in this window}}' })}
-                                </summary>
-                                <ul class="mt-1 divide-y divide-line">
-                                    {#each [...shownRefills].reverse() as refill (refill.id)}
-                                        {@const when = formatDateTime(refill.refilled_at)}
-                                        <li class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2" data-leaderboard-refill-row>
-                                            <div class="min-w-0 flex-1 basis-48">
-                                                <p class="text-sm text-ink">{when}{#if refill.camera_name}<span class="text-muted">{` · ${refill.camera_name}`}</span>{/if}</p>
-                                                {#if refill.note}<p class="text-xs text-muted wrap-break-word">{refill.note}</p>{/if}
-                                            </div>
-                                            <button
-                                                type="button"
-                                                class="btn btn-ghost min-h-11 px-3 text-xs"
-                                                disabled={refillBusy}
-                                                aria-label={refill.camera_name
-                                                    ? $_('leaderboard.refill.delete_label', { values: { when, camera: refill.camera_name }, default: 'Delete the refill at {when} ({camera})' })
-                                                    : $_('leaderboard.refill.delete_label_no_camera', { values: { when }, default: 'Delete the refill at {when} (no camera)' })}
-                                                onclick={() => void removeRefill(refill)}
-                                                data-leaderboard-delete-refill
-                                            >
-                                                {$_('leaderboard.refill.delete', { default: 'Delete' })}
-                                            </button>
-                                        </li>
-                                    {/each}
-                                </ul>
-                            </details>
-                        {/if}
-                    </div>
-                {/if}
-
-                {#if canUseLeaderboardAnalysis && (leaderboardAnalysisLoading || leaderboardAnalysisError || leaderboardAnalysis)}
-                    <div class="mt-4 rounded-xl bg-surface-raised px-4 py-3 text-sm text-muted">
-                        <div class="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-muted">
-                            <span>{$_('leaderboard.ai_summary', { default: 'AI insight' })}</span>
-                            {#if leaderboardAnalysisTimestamp}
-                                <span class="font-semibold normal-case tracking-normal">{formatDateTime(leaderboardAnalysisTimestamp)}</span>
-                            {/if}
-                        </div>
-                        {#if leaderboardAnalysisLoading}
-                            <p class="mt-2 text-xs text-muted">{$_('leaderboard.ai_analyzing', { default: 'Analyzing…' })}</p>
-                        {:else if leaderboardAnalysisError}
-                            <p class="mt-2 text-xs text-status-fail" role="alert">{leaderboardAnalysisError}</p>
-                        {:else if leaderboardAnalysis}
-                            <div class="mt-2 space-y-2">
-                                {#each leaderboardAiBlocks() as block}
-                                    {#if block.type === 'heading'}
-                                        <p class="text-xs font-semibold text-strong">{block.text}</p>
-                                    {:else}
-                                        <p class="text-sm text-ink leading-relaxed whitespace-pre-wrap">{block.text}</p>
-                                    {/if}
-                                {/each}
-                            </div>
-                        {/if}
-                    </div>
-                {/if}
-                <!-- Weather overlays -->
-                <details class="mt-3 group/weather">
-                    <summary class="flex min-h-11 w-fit max-w-full cursor-pointer list-none select-none flex-wrap items-center gap-x-2 gap-y-1 rounded-xl px-2 py-2 text-xs font-semibold text-muted transition-colors hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus [&::-webkit-details-marker]:hidden">
-                        <svg class="h-3 w-3" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
-                            <path d="M6 9a4 4 0 1 1 7.5-1.8A2.8 2.8 0 1 1 14 13H6.5"></path>
-                            <path d="M7 14.5v2M10 14.5v2M13 14.5v2"></path>
-                        </svg>
-                        {$_('leaderboard.weather_overlays', { default: 'Weather overlays' })}
-                        <svg class="h-3 w-3 transition-transform group-open/weather:rotate-180" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                            <path d="M6 8l4 4 4-4"></path>
-                        </svg>
-                        {#if timeline?.sunrise_range}
-                            <span class="font-semibold normal-case tracking-normal text-ink">{$_('leaderboard.sunrise')} {timeline.sunrise_range}</span>
-                        {/if}
-                        {#if timeline?.sunset_range}
-                            <span class="font-semibold normal-case tracking-normal text-ink">{$_('leaderboard.sunset')} {timeline.sunset_range}</span>
-                        {/if}
-                    </summary>
-                    <div class="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                        <button
-                            type="button"
-                            aria-pressed={showTemperature}
-                            onclick={() => showTemperature = !showTemperature}
-                            disabled={!hasWeather()}
-                            class="inline-flex min-h-11 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-45
-                                {showTemperature ? 'border-accent-line bg-accent-soft text-accent-ink' : 'border-line text-muted'}"
-                        >
-                            <svg class="h-3 w-3" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
-                                <path d="M10 4a2 2 0 0 0-4 0v6.4a3.5 3.5 0 1 0 4 0V4z"></path>
-                                <path d="M8 9.5V4"></path>
-                            </svg>
-                            {$_('leaderboard.temperature')}
-                        </button>
-                        <button
-                            type="button"
-                            aria-pressed={showWind}
-                            onclick={() => showWind = !showWind}
-                            disabled={!hasWeather()}
-                            class="inline-flex min-h-11 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-45
-                                {showWind ? 'border-accent-line bg-accent-soft text-accent-ink' : 'border-line text-muted'}"
-                        >
-                            <svg class="h-3 w-3" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
-                                <path d="M3 8h9a2 2 0 1 0-2-2"></path>
-                                <path d="M3 12h12a2 2 0 1 1-2 2"></path>
-                            </svg>
-                            {$_('leaderboard.wind_avg')}
-                        </button>
-                        <button
-                            type="button"
-                            aria-pressed={showPrecip}
-                            onclick={() => showPrecip = !showPrecip}
-                            disabled={!hasWeather()}
-                            class="inline-flex min-h-11 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-45
-                                {showPrecip ? 'border-accent-line bg-accent-soft text-accent-ink' : 'border-line text-muted'}"
-                        >
-                            <svg class="h-3 w-3" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
-                                <path d="M6 9a4 4 0 1 1 7.5-1.8A2.8 2.8 0 1 1 14 13H6.5"></path>
-                                <path d="M7 14.5v2M10 14.5v2M13 14.5v2"></path>
-                            </svg>
-                            {$_('leaderboard.show_precip', { default: 'Precipitation' })}
-                        </button>
-                        {#if showPrecip && hasWeather()}
-                            <span class="inline-flex items-center gap-2 text-xs font-semibold text-muted">
-                                {#each [$_('leaderboard.band_low', { default: 'Low' }), $_('leaderboard.band_medium', { default: 'Med' }), $_('leaderboard.band_high', { default: 'High' })] as band, index (band)}
-                                    <span class="h-2.5 w-2.5 rounded-xs {RAIN_KEY[index]}" aria-hidden="true"></span>{band}
-                                {/each}
-                            </span>
-                        {/if}
-                        {#if !hasWeather()}
-                            <span class="text-xs text-muted">
-                                {weatherOverlayEligible()
-                                    ? $_('leaderboard.weather_overlay_no_data', { default: 'No weather data in this range yet.' })
-                                    : $_('leaderboard.weather_overlay_range_limited', { default: 'Weather overlays are available for the day, week and month spans.' })}
-                            </span>
-                        {/if}
-                    </div>
-                </details>
-            </ChartFigure>
+            {@render timelineFigure(true)}
 
             <div class="grid grid-cols-1 gap-8 xl:grid-cols-5">
                 <ChartFigure
@@ -2749,7 +2776,6 @@
 
 {#if recordingRefill && showRefills}
     <RecordRefillDialog
-        cameras={settingsStore.settings?.cameras ?? []}
         onclose={() => (recordingRefill = false)}
         onrecorded={(result) => void refillRecorded(result)}
         onunconfirmed={() => void refillUnconfirmed()}

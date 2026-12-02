@@ -15,6 +15,7 @@ from app.main import app
 from app.models.feeder_refill import NewRefill
 from app.repositories.feeder_refill_repository import FeederRefillRepository
 from app.routers import refills
+from app.services import refill_cameras
 
 
 @pytest_asyncio.fixture
@@ -296,3 +297,113 @@ async def test_a_guest_token_can_neither_read_nor_write_refills(owner_api):
         removed = await guest.delete(f"/api/refills/{created['id']}", headers=headers)
     assert listed.status_code == posted.status_code == removed.status_code == 403
     assert await stored_count() == 1
+
+
+@pytest.fixture(autouse=True)
+def fresh_frigate_camera_list(monkeypatch):
+    # Each test reads Frigate's camera list afresh, not one an earlier test kept.
+    monkeypatch.setattr(refill_cameras, "_frigate_cameras_read", None)
+
+
+def frigate_answers(monkeypatch, config: dict | None) -> list[int]:
+    """Stand in for Frigate's config read; the list counts the reads."""
+    reads: list[int] = []
+
+    async def read_frigate_config():
+        reads.append(1)
+        return config
+
+    monkeypatch.setattr(refill_cameras, "read_frigate_config", read_frigate_config)
+    return reads
+
+
+@pytest.mark.asyncio
+async def test_the_cameras_chosen_in_settings_are_offered_without_asking_frigate(owner_api, monkeypatch):
+    reads = frigate_answers(monkeypatch, {"cameras": {"frontdoor": {}}})
+    listed = await owner_api.get("/api/refills/cameras")
+    assert listed.status_code == 200, listed.text
+    assert listed.json() == {"cameras": ["birdcam", "greenhousecam"], "source": "chosen"}
+    assert listed.headers["cache-control"] == "no-store"
+    assert reads == []
+
+
+@pytest.mark.asyncio
+async def test_with_every_frigate_camera_watched_the_owner_can_record_a_refill_for_one(owner_api, monkeypatch):
+    # The #1174 setup: no camera picked in Settings, so every Frigate camera is watched.
+    monkeypatch.setattr(settings.frigate, "camera", [])
+    frigate_answers(monkeypatch, {"cameras": {"birdcam": {"enabled": True}}})
+    listed = await owner_api.get("/api/refills/cameras")
+    assert listed.json() == {"cameras": ["birdcam"], "source": "frigate"}
+
+    created = await owner_api.post("/api/refills", json={"camera_name": "birdcam", "source": "manual"})
+    assert created.status_code == 201, created.text
+    assert created.json()["refill"]["camera_name"] == "birdcam"
+    refused = await owner_api.post("/api/refills", json={"camera_name": "frontdoor", "source": "manual"})
+    assert refused.status_code == 422
+    assert await stored_count() == 1
+
+
+@pytest.mark.asyncio
+async def test_with_frigate_unread_only_a_refill_without_a_camera_is_recorded(owner_api, monkeypatch):
+    monkeypatch.setattr(settings.frigate, "camera", [])
+    reads = frigate_answers(monkeypatch, None)
+    listed = await owner_api.get("/api/refills/cameras")
+    assert listed.json() == {"cameras": [], "source": "frigate_unreadable"}
+
+    refused = await owner_api.post("/api/refills", json={"camera_name": "birdcam", "source": "manual"})
+    assert refused.status_code == 422
+    assert "could not read" in refused.json()["detail"]
+    reads.clear()
+    created = await owner_api.post("/api/refills", json={"source": "manual"})
+    assert created.status_code == 201, created.text
+    # A refill for no camera is checked against nothing, so Frigate is not asked.
+    assert reads == []
+
+
+@pytest.mark.asyncio
+async def test_a_guest_cannot_read_the_cameras_a_refill_may_name(owner_api):
+    async with guest_client() as guest:
+        listed = await guest.get("/api/refills/cameras")
+    assert listed.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_a_frigate_that_cannot_be_reached_leaves_the_list_unreadable_within_a_short_wait(owner_api, monkeypatch):
+    monkeypatch.setattr(settings.frigate, "camera", [])
+    waits: list[float] = []
+
+    async def get(path, params=None, timeout=30.0):
+        waits.append(timeout)
+        raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr(refill_cameras.frigate_client, "get", get)
+    listed = await owner_api.get("/api/refills/cameras")
+    assert listed.json() == {"cameras": [], "source": "frigate_unreadable"}
+    # Inside the dialog's 15 second wait, so the dialog can say why rather than time out.
+    assert waits == [refill_cameras.FRIGATE_CONFIG_TIMEOUT_SECONDS]
+    assert refill_cameras.FRIGATE_CONFIG_TIMEOUT_SECONDS < 15
+
+
+@pytest.mark.asyncio
+async def test_frigate_camera_list_is_reused_for_a_minute_and_an_unread_one_is_not_kept(owner_api, monkeypatch):
+    monkeypatch.setattr(settings.frigate, "camera", [])
+    clock = [1000.0]
+    monkeypatch.setattr(refill_cameras, "monotonic", lambda: clock[0])
+    answers: list[dict | None] = [None, {"cameras": {"birdcam": {}}}, {"cameras": {"birdcam": {}, "patiocam": {}}}]
+    reads: list[int] = []
+
+    async def read_frigate_config():
+        reads.append(1)
+        return answers[len(reads) - 1]
+
+    monkeypatch.setattr(refill_cameras, "read_frigate_config", read_frigate_config)
+    # Frigate was down: the next dialog asks again rather than repeating the failure.
+    assert (await owner_api.get("/api/refills/cameras")).json()["source"] == "frigate_unreadable"
+    assert (await owner_api.get("/api/refills/cameras")).json() == {"cameras": ["birdcam"], "source": "frigate"}
+    clock[0] += refill_cameras.FRIGATE_CAMERAS_REUSE_SECONDS - 1
+    assert (await owner_api.get("/api/refills/cameras")).json()["cameras"] == ["birdcam"]
+    assert len(reads) == 2
+    # A camera added in Frigate is offered once the kept list is a minute old.
+    clock[0] += 1
+    assert (await owner_api.get("/api/refills/cameras")).json()["cameras"] == ["birdcam", "patiocam"]
+    assert len(reads) == 3

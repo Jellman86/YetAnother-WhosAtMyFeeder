@@ -29,6 +29,12 @@ class Server {
     points: Array<{ bucket_start: string; label: string; count: number; unique_species: number }> = points;
     /** The timeline carries refills (an owner) or null (a guest). */
     owner = true;
+    /** The ranked species; none is an empty window, as on an early Today. */
+    species: unknown[] = species;
+    total = 54;
+    /** What the server says a refill may name: Settings' chosen cameras, or Frigate's when none are chosen. */
+    cameraList: { cameras: string[]; source: 'chosen' | 'frigate' | 'frigate_unreadable' } = { cameras: ['birdcam'], source: 'chosen' };
+    cameraReads = 0;
     /** What the timeline carried at first, when that differs from what is saved. */
     firstTimeline: Refill[] | null = null;
     postOutcome: 'recorded' | 'within_cooldown' | 'same_event' | 'lost' = 'recorded';
@@ -48,7 +54,7 @@ class Server {
             .sort((a, b) => a.refilled_at.localeCompare(b.refilled_at));
         const latest = [...visible].sort((a, b) => b.refilled_at.localeCompare(a.refilled_at))[0] ?? null;
         return {
-            span: url.searchParams.get('span') ?? 'month', bucket: this.bucket, points: this.points, total_count: 54,
+            span: url.searchParams.get('span') ?? 'month', bucket: this.bucket, points: this.points, total_count: this.total,
             window_start: this.windowStart, window_end: this.windowEnd,
             refills: this.owner ? inWindow : null, latest_refill: this.owner ? latest : null
         };
@@ -58,7 +64,10 @@ class Server {
         const request = route.request();
         const url = new URL(request.url());
         const path = url.pathname;
-        if (path.startsWith('/api/refills')) {
+        if (path === '/api/refills/cameras' && request.method() === 'GET') {
+            this.cameraReads += 1;
+            await route.fulfill({ json: this.cameraList });
+        } else if (path.startsWith('/api/refills')) {
             this.sent.push({ method: request.method(), path, body: request.postDataJSON() });
             if (request.method() === 'POST') {
                 const body = request.postDataJSON() as Refill;
@@ -85,11 +94,11 @@ class Server {
             }
             await route.fulfill({ json: this.timeline(url) });
         } else if (path === '/api/leaderboard/species') {
-            await route.fulfill({ json: { span: 'month', species, window_start: start, window_end: this.windowEnd } });
+            await route.fulfill({ json: { span: url.searchParams.get('span') ?? 'month', species: this.species, window_start: this.windowStart, window_end: this.windowEnd } });
         } else if (path === '/api/leaderboard/portraits') {
             await route.fulfill({ json: { span: 'month', portraits: [] } });
         } else if (path === '/api/stats/detections/activity-heatmap') {
-            await route.fulfill({ json: { span: 'month', window_start: start, window_end: this.windowEnd, total_count: 54, max_cell_count: 12, cells: [] } });
+            await route.fulfill({ json: { span: url.searchParams.get('span') ?? 'month', window_start: this.windowStart, window_end: this.windowEnd, total_count: this.total, max_cell_count: 12, cells: [] } });
         } else if (path === '/api/leaderboard/analysis') {
             await route.fulfill({ status: 204 });
         } else if (path === '/api/events') {
@@ -102,7 +111,7 @@ class Server {
     }
 }
 
-async function openLeaderboard(page: Page, server: Server, query = '?cameras=birdcam'): Promise<void> {
+async function openLeaderboard(page: Page, server: Server, query = ''): Promise<void> {
     await page.route(url => url.pathname.startsWith('/api/'), route => server.handle(route));
     await page.goto(`/browser-tests/species-charts.html${query}`);
     await expect(page.locator('canvas[aria-label^="Captures over time"]')).toBeVisible();
@@ -258,7 +267,8 @@ test('a lost answer to a record says it was not confirmed and shows what the ser
 
 test('with several cameras the dialog starts on no camera, and a future time is refused before anything is sent', async ({ page }) => {
     const server = new Server([]);
-    await openLeaderboard(page, server, '?cameras=birdcam,patiocam');
+    server.cameraList = { cameras: ['birdcam', 'patiocam'], source: 'chosen' };
+    await openLeaderboard(page, server);
     await page.getByRole('button', { name: 'Record a refill' }).click();
     const dialog = page.getByRole('dialog', { name: 'Record a refill' });
     await expect(dialog.getByLabel('Camera')).toHaveValue('');
@@ -433,4 +443,88 @@ test('a guest sees no refill, no button and makes no refill request', async ({ p
     await expect(refillBlock(page)).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Record a refill' })).toHaveCount(0);
     expect(server.sent).toEqual([]);
+});
+
+/** An early Today in London (BST): midnight is 23:00Z, and no visit has come by 07:30. */
+function emptyToday(server: Server): void {
+    server.species = [];
+    server.total = 0;
+    server.bucket = 'hour';
+    server.windowStart = '2026-09-06T23:00:00Z';
+    server.windowEnd = '2026-09-07T06:31:00Z';
+    server.points = Array.from({ length: 8 }, (_, index) => ({
+        bucket_start: new Date(Date.parse('2026-09-06T23:00:00Z') + index * 3_600_000).toISOString().replace('.000Z', 'Z'),
+        label: `${String(index).padStart(2, '0')}:00`,
+        count: 0,
+        unique_species: 0
+    }));
+}
+
+test('an empty Today still says no visits have come, offers the refill, and marks it once saved (#1174)', async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-09-07T06:30:00Z'));
+    const server = new Server([]);
+    emptyToday(server);
+    await openLeaderboard(page, server, '?span=today');
+    await expect(page.getByRole('heading', { name: 'No visits yet today' })).toBeVisible();
+    await expect(lastLine(page)).toHaveText(/No refill recorded yet/);
+    // The empty chart counts in whole captures, not "0 0 1 1".
+    const valueTicks = () => trend(page).evaluate(node => (node as HTMLCanvasElement & { __chartjs?: { scales: { y: { ticks: Array<{ value: number }> } } } }).__chartjs?.scales.y.ticks.map(tick => tick.value) ?? []);
+    await expect.poll(valueTicks).toEqual([0, 1]);
+
+    await page.getByRole('button', { name: 'Record a refill' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Record a refill' });
+    await expect(dialog.getByLabel('Camera')).toHaveValue('birdcam');
+    await dialog.getByRole('button', { name: 'Record refill' }).click();
+    await expect(dialog).toHaveCount(0);
+
+    expect(server.sent.filter(entry => entry.method === 'POST').map(entry => entry.body)).toEqual([
+        { refilled_at: '2026-09-07T06:30:00.000Z', camera_name: 'birdcam', note: null, source: 'manual' }
+    ]);
+    await expect(status(page)).toHaveText(/^Refill recorded for/);
+    await expect.poll(() => chartPlugins(page)).toContain('leaderboardRefills');
+    await expect(page.locator('[data-leaderboard-refill-key]')).toBeVisible();
+    await expect(page.getByText('1 refill marked', { exact: false })).toBeVisible();
+    // The day is still honest about its visits.
+    await expect(page.getByRole('heading', { name: 'No visits yet today' })).toBeVisible();
+});
+
+test('a guest on an empty Today sees the empty day and no refill', async ({ page }) => {
+    const server = new Server([robinRefill]);
+    emptyToday(server);
+    server.owner = false;
+    await page.route(url => url.pathname.startsWith('/api/'), route => server.handle(route));
+    await page.goto('/browser-tests/species-charts.html?guest&span=today');
+    await expect(page.getByRole('heading', { name: 'No visits yet today' })).toBeVisible();
+    // A guest's empty day draws no chart either: there is no refill to mark.
+    await expect(trend(page)).toHaveCount(0);
+    await expect(refillBlock(page)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Record a refill' })).toHaveCount(0);
+    expect(server.sent).toEqual([]);
+});
+
+test('with every Frigate camera watched and none chosen, the dialog offers Frigate\'s camera and records it (#1174)', async ({ page }) => {
+    const server = new Server([]);
+    server.cameraList = { cameras: ['birdcam'], source: 'frigate' };
+    await openLeaderboard(page, server);
+    await page.getByRole('button', { name: 'Record a refill' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Record a refill' });
+    await expect(dialog.getByLabel('Camera')).toHaveValue('birdcam');
+    await expect(dialog.getByLabel('Camera').locator('option')).toHaveText(['No camera', 'birdcam']);
+    await expect(dialog.getByLabel('Camera')).toHaveAccessibleDescription(/^The camera that watches this feeder/);
+    await dialog.getByRole('button', { name: 'Record refill' }).click();
+    expect(server.sent.find(entry => entry.method === 'POST')?.body).toMatchObject({ camera_name: 'birdcam' });
+    expect(server.cameraReads).toBe(1);
+});
+
+test('when Frigate\'s camera list cannot be read, the dialog says why only No camera is offered', async ({ page }) => {
+    const server = new Server([]);
+    server.cameraList = { cameras: [], source: 'frigate_unreadable' };
+    await openLeaderboard(page, server);
+    await page.getByRole('button', { name: 'Record a refill' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Record a refill' });
+    const camera = dialog.getByLabel('Camera');
+    await expect(camera).toHaveAccessibleDescription(/could not read the camera list from Frigate, so only No camera can be chosen/);
+    await expect(camera.locator('option')).toHaveText(['No camera']);
+    await dialog.getByRole('button', { name: 'Record refill' }).click();
+    expect(server.sent.find(entry => entry.method === 'POST')?.body).toMatchObject({ camera_name: null });
 });
