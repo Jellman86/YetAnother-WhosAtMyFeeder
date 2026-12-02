@@ -1,6 +1,7 @@
 <script lang="ts">
     import { _ } from 'svelte-i18n';
     import { getReelImageUrl } from '../api';
+    import { toAppPath } from '../app/url-base';
     import { shareSegments, spotlightGroups, type ShowcaseRow } from '../leaderboard/showcase';
     import { packTiles, readableInk, WALL_MINIMUM, type WallTile } from '../leaderboard/wall';
     import { formatDateTime } from '../utils/datetime';
@@ -18,9 +19,11 @@
      * Hovering or focusing a visit rings it, draws its photograph in a little closer, and opens a
      * pop-out beside it: the larger photograph, names, the classifier's confidence, when and where it
      * was seen, and a few silent seconds of the visit where a film is made. Nothing resizes or moves
-     * under the pointer, and the pop-out glides between visits instead of blinking. On touch a tap
-     * opens the species. Every visit is a button, with a single Tab stop and arrow-key movement.
-     * A photograph that fails to load leaves the wall rather than leaving a hole in it.
+     * under the pointer, and the pop-out glides between visits instead of blinking. Every visit is a
+     * link to the record of the capture it shows, on mouse, keyboard and touch alike, with a single
+     * Tab stop and arrow-key movement; its species is an action in the pop-out, and Tab reaches the
+     * pop-out's actions as if they sat just after the visit. A photograph that fails to load keeps
+     * its cell and names the bird.
      */
     interface Props {
         tiles: WallTile[];
@@ -38,6 +41,7 @@
         retryGeneration?: number;
         /** Visits to draw at most; a guest's photographs share a request budget, so the page caps them. */
         maxTiles?: number;
+        /** Opens a species' dialog: from the pinned share-bar segment or from a visit's pop-out. */
         onopen: (key: string) => void;
         /** The share bar's "needs a check" segment points at the list of flagged species. */
         onchecks: () => void;
@@ -162,6 +166,7 @@
     const POPOUT_GAP = 12;
     let activeTile = $state<string | null>(null);
     let activeElement: HTMLElement | null = null;
+    let popoutElement = $state<HTMLElement | null>(null);
     let intentTimer: ReturnType<typeof setTimeout> | undefined;
     let closeTimer: ReturnType<typeof setTimeout> | undefined;
     let popoutHeight = $state(0);
@@ -224,6 +229,10 @@
         clearTimeout(closeTimer);
     }
     function closeAll(): void {
+        // Focus inside the pop-out goes back to its visit before the pop-out goes, so it is never
+        // dropped on the page. Focusing the visit that is already open changes nothing, and the
+        // state below is cleared after it.
+        if (popoutElement?.contains(document.activeElement)) activeElement?.focus({ preventScroll: true });
         clearTimeout(intentTimer);
         clearTimeout(closeTimer);
         activeTile = null;
@@ -235,7 +244,7 @@
         clearTimeout(closeTimer);
     });
 
-    // A mouse or pen hovers; touch has no hover, so it falls through to the tap that opens the species.
+    // A mouse or pen hovers; touch has no hover, so it falls through to the tap that opens the record.
     function hoverTile(event: PointerEvent, tile: WallTile): void {
         if (event.pointerType === 'touch') return;
         const trigger = event.currentTarget as HTMLElement;
@@ -257,9 +266,65 @@
         }
         openTile(tile, target);
     }
-    function pickTile(tile: WallTile): void {
+    // The same destination the species dialog's own captures link to, so the record opens on the
+    // exact capture the photograph shows, however old the visit is.
+    const recordHref = (tile: WallTile): string => toAppPath(`/events?event=${encodeURIComponent(tile.frigateEvent)}`);
+    function openSpecies(key: string | null): void {
         closeAll();
-        if (tile.speciesKey) onopen(tile.speciesKey);
+        if (key) onopen(key);
+    }
+
+    // The pop-out is portalled to the end of the page, so Tab would never reach its actions. Tab from
+    // the open visit carries focus into the pop-out, Shift+Tab from its first action returns to the
+    // visit, and Tab from its last action carries on to whatever follows the wall, as if the pop-out
+    // sat just after its visit.
+    const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    function popoutActions(): HTMLElement[] {
+        return popoutElement ? [...popoutElement.querySelectorAll<HTMLElement>(FOCUSABLE)] : [];
+    }
+    function tileKeydown(event: KeyboardEvent, tile: WallTile): void {
+        if (event.key === 'Tab' && !event.shiftKey && activeTile === tile.key) {
+            const [first] = popoutActions();
+            if (first) {
+                event.preventDefault();
+                first.focus();
+            }
+            return;
+        }
+        moveFocus(event);
+    }
+    function popoutKeydown(event: KeyboardEvent): void {
+        if (event.key !== 'Tab') return;
+        const actions = popoutActions();
+        const index = actions.indexOf(event.target as HTMLElement);
+        if (event.shiftKey && index === 0) {
+            event.preventDefault();
+            activeElement?.focus();
+        } else if (!event.shiftKey && index === actions.length - 1) {
+            const next = focusableAfterWall();
+            if (!next) return;
+            event.preventDefault();
+            next.focus();
+            closeAll();
+        }
+    }
+    function focusableAfterWall(): HTMLElement | null {
+        const wall = gridElement?.closest<HTMLElement>('[data-capture-wall-grid]');
+        if (!wall) return null;
+        const candidates = document.querySelectorAll<HTMLElement>(FOCUSABLE);
+        for (const candidate of candidates) {
+            if (wall.contains(candidate) || popoutElement?.contains(candidate)) continue;
+            if (!(wall.compareDocumentPosition(candidate) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+            if (candidate.tabIndex < 0 || candidate.getClientRects().length === 0) continue;
+            return candidate;
+        }
+        return null;
+    }
+    // Focus leaving the pop-out for anywhere but its visit lets it go, as leaving with the pointer does.
+    function popoutFocusOut(event: FocusEvent): void {
+        const to = event.relatedTarget as Node | null;
+        if (to && (popoutElement?.contains(to) || to === activeElement)) return;
+        scheduleClose();
     }
 
     // One Tab stop for the whole wall, then the arrow keys move between visits by where they are on
@@ -489,7 +554,7 @@
                 </div>
                 <p class="sr-only" role="status">{$_('leaderboard.wall_loading', { default: 'Loading photographs' })}</p>
             {:else}
-                <p id={hintId} class="sr-only">{$_('leaderboard.wall_keys', { default: 'Use the arrow keys to move between visits.' })}</p>
+                <p id={hintId} class="sr-only">{$_('leaderboard.wall_keys', { default: 'Use the arrow keys to move between visits. Tab reaches the open preview\'s actions.' })}</p>
                 <div
                     class="wall-grid"
                     role="group"
@@ -501,23 +566,23 @@
                     style:--gap="{GAP}px"
                 >
                     {#each shown as tile, index (tile.key)}
-                        <button
-                            type="button"
+                        <a
+                            href={recordHref(tile)}
                             class="tile {large(tile) ? 'featured' : ''} {rising ? 'rising' : ''} {isLit(tile) ? 'lit' : ''} {activeTile === tile.key ? 'hovered' : ''}"
                             style:--tint={tile.speciesKey ? colourFor(tile.speciesKey) : undefined}
                             style:animation-delay={rising ? `${Math.min(index * 9, 520)}ms` : undefined}
                             tabindex={tabStop === tile.key ? 0 : -1}
                             aria-label={tileName(tile)}
                             aria-describedby={activeTile === tile.key ? popoutId : undefined}
-                            aria-disabled={tile.speciesKey === null}
+                            draggable="false"
                             data-capture-wall-tile={tile.key}
+                            data-capture-wall-event={tile.frigateEvent}
                             data-species={tile.speciesKey ?? ''}
                             onpointerenter={(event) => hoverTile(event, tile)}
                             onpointerleave={scheduleClose}
                             onfocus={(event) => focusTile(event, tile)}
                             onblur={scheduleClose}
-                            onkeydown={moveFocus}
-                            onclick={() => pickTile(tile)}
+                            onkeydown={(event) => tileKeydown(event, tile)}
                         >
                             {#if failed.has(tile.frigateEvent)}
                                 <!-- The picture is gone; the visit is not. A neutral cell that names the bird. -->
@@ -542,7 +607,7 @@
                                     <svg viewBox="0 0 16 16" class="h-2.5 w-2.5" fill="currentColor"><path d="M4 2.5v11l9-5.5z" /></svg>
                                 </span>
                             {/if}
-                        </button>
+                        </a>
                     {/each}
                 </div>
             {/if}
@@ -551,7 +616,7 @@
         {#if shown.length > 0}
             <div class="flex flex-wrap items-center justify-between gap-2">
                 <p class="text-xs text-muted">
-                    {$_('leaderboard.wall_footer', { values: { count: shown.length }, default: '{count, plural, one {# recent visit. It opens its species.} other {# recent visits. Each opens its species.}}' })}
+                    {$_('leaderboard.wall_footer', { values: { count: shown.length }, default: '{count, plural, one {# recent visit. It opens the record of the capture it shows.} other {# recent visits. Each opens the record of the capture it shows.}}' })}
                 </p>
                 {#if hasMore || opened}
                     <button
@@ -574,11 +639,16 @@
 </section>
 
 {#if open && place}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <!-- A group, not a tooltip: it holds the visit's actions (layout patterns §4). Its pointer and
+         focus listeners keep it open while it is in use, and its Tab handling joins its actions to
+         the wall's order; the actions inside are the interactive elements. -->
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div
         id={popoutId}
         use:portal
-        role="tooltip"
+        bind:this={popoutElement}
+        role="group"
+        aria-label={tileName(open)}
         class="wall-popout fixed z-70 rounded-2xl border border-line bg-surface p-2.5 shadow-2xl {place.side}"
         style:left="{place.left}px"
         style:top="{place.top}px"
@@ -586,6 +656,9 @@
         bind:clientHeight={popoutHeight}
         onpointerenter={holdOpen}
         onpointerleave={scheduleClose}
+        onfocusin={holdOpen}
+        onfocusout={popoutFocusOut}
+        onkeydown={popoutKeydown}
         data-capture-wall-popout
     >
         {#key open.key}
@@ -635,11 +708,16 @@
                             {$_('leaderboard.wall_frames', { values: { count: open.captures }, default: '{count, plural, one {# capture} other {# captures}}' })}
                         </dd>
                     </dl>
-                    {#if open.speciesKey}
-                        <p class="mt-2.5 border-t border-line pt-2 text-2xs font-semibold text-accent-ink">
-                            {$_('leaderboard.wall_open', { values: { name: open.name }, default: 'Open {name}' })}
-                        </p>
-                    {/if}
+                    <div class="mt-2.5 flex flex-wrap gap-2 border-t border-line pt-2.5">
+                        <a class="btn btn-secondary min-h-9 px-3 text-xs" href={recordHref(open)} data-capture-wall-popout-record>
+                            {$_('leaderboard.wall_open_record', { default: 'Open the record' })}
+                        </a>
+                        {#if open.speciesKey}
+                            <button type="button" class="btn btn-ghost min-h-9 px-3 text-xs" onclick={() => openSpecies(open.speciesKey)} data-capture-wall-popout-species>
+                                {$_('leaderboard.wall_open', { values: { name: open.name }, default: 'Open {name}' })}
+                            </button>
+                        {/if}
+                    </div>
                 </div>
             </div>
         {/key}
@@ -718,10 +796,6 @@
         cursor: pointer;
         background-color: color-mix(in srgb, var(--tint, #64748b) 30%, #0f172a);
         transition: opacity 0.28s ease-out;
-    }
-
-    .tile[aria-disabled='true'] {
-        cursor: default;
     }
 
     .tile.featured {
