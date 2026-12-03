@@ -1428,6 +1428,8 @@ async def test_visits_today_asks_for_today_in_home_assistants_time_zone():
     assert today_calls[0]["headers"]["X-Timezone"] == "America/New_York"
     assert today_calls[0]["headers"]["X-API-Key"] == "legacy"
     assert today_calls[0]["timeout"] is coordinator_module.REQUEST_TIMEOUT
+    rolling_call = next(call for call in session.calls if call["url"].endswith(DAILY_SUMMARY_PATH))
+    assert "X-Timezone" not in rolling_call["headers"]
 
 
 @pytest.mark.asyncio
@@ -1517,9 +1519,10 @@ def test_visits_today_species_from_an_older_yawamf_have_no_last_seen():
     }
 
 
-def test_visits_today_species_list_stays_within_the_recorder_attribute_limit():
+@pytest.mark.parametrize("name_character", ["x", "\U00020000", "\x01"])
+def test_visits_today_species_list_stays_within_the_recorder_attribute_limit(name_character):
     sensor_module = _load_sensor_module()
-    long_name = "x" * 5000
+    long_name = name_character * 5000
     today = _today_payload(
         species_count=400,
         top_species=[
@@ -1538,12 +1541,51 @@ def test_visits_today_species_list_stays_within_the_recorder_attribute_limit():
 
     attributes = sensor_module.YAWAMFVisitsTodaySensor(_today_coordinator(today)).extra_state_attributes
 
-    assert len(attributes["species"]) == sensor_module.VISITS_TODAY_SPECIES_LIMIT
+    assert 0 < len(attributes["species"]) <= sensor_module.VISITS_TODAY_SPECIES_LIMIT
+    if name_character == "x":
+        assert len(attributes["species"]) == sensor_module.VISITS_TODAY_SPECIES_LIMIT
     assert attributes["species"][0]["visits"] == 400, "the busiest species are kept"
     assert attributes["species_truncated"] is True
     assert attributes["species_count"] == 400
     # Home Assistant's recorder drops state attributes larger than 16 KiB.
-    assert len(json.dumps(attributes).encode("utf-8")) < 16 * 1024
+    state_attributes = attributes | {"unit_of_measurement": "visits", "friendly_name": "YA-WAMF Visits Today"}
+    assert len(json.dumps(state_attributes, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) < 16 * 1024
+
+
+def test_visits_today_attributes_stay_the_same_when_only_the_poll_time_changes():
+    sensor_module = _load_sensor_module()
+    today = _today_payload()
+    sensor = sensor_module.YAWAMFVisitsTodaySensor(_today_coordinator(today))
+    old_attributes = sensor.extra_state_attributes
+
+    today["window_end"] = "2026-12-03T14:05:30Z"
+
+    assert sensor.extra_state_attributes == old_attributes
+
+
+@pytest.mark.parametrize("visit_count", [None, True, "9", -1])
+def test_visits_today_with_an_invalid_total_is_unavailable(visit_count):
+    sensor_module = _load_sensor_module()
+    sensor = sensor_module.YAWAMFVisitsTodaySensor(_today_coordinator(_today_payload(visit_count=visit_count)))
+
+    assert sensor.available is False
+    assert sensor.native_value is None
+
+
+@pytest.mark.asyncio
+async def test_failed_today_request_does_not_log_upstream_error_details(caplog, monkeypatch):
+    coordinator_module, _ = _load_coordinator_and_sensor_modules()
+    coordinator = _summary_coordinator(coordinator_module, "http://yawamf.local")
+
+    async def fail_summary(*args, **kwargs):
+        raise RuntimeError("fake-secret-in-upstream-reason")
+
+    monkeypatch.setattr(coordinator, "_async_get_summary", fail_summary)
+    with caplog.at_level(logging.DEBUG, logger="yawamf-test"):
+        assert await coordinator._async_get_today() is None
+
+    assert "did not answer" in caplog.text
+    assert "fake-secret-in-upstream-reason" not in caplog.text
 
 
 def test_visits_today_sensor_has_its_own_name_and_unique_id():

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import json
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -28,9 +29,8 @@ from .const import (
 )
 from .coordinator import YAWAMFDataUpdateCoordinator
 
-# Home Assistant's recorder drops a state's attributes when they pass 16 KiB. Thirty species
-# with names cut to 80 characters stay near half of that, and a day at a garden feeder rarely
-# brings more species than that.
+# Leave room for Home Assistant to add metadata before the recorder applies its 16 KiB limit.
+VISITS_TODAY_ATTRIBUTE_BUDGET = 15 * 1024
 VISITS_TODAY_SPECIES_LIMIT = 30
 VISITS_TODAY_NAME_LIMIT = 80
 
@@ -265,13 +265,16 @@ def _today_summary(coordinator: YAWAMFDataUpdateCoordinator) -> dict[str, Any] |
 
 
 def _count_or_none(value: Any) -> int | None:
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
+    if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 2**63 - 1:
+        return value
+    return None
 
 
 def _short_text_or_none(value: Any) -> str | None:
     if not isinstance(value, str) or not value.strip():
         return None
-    return value.strip()[:VISITS_TODAY_NAME_LIMIT]
+    text = value.strip()[:VISITS_TODAY_NAME_LIMIT]
+    return text.encode("utf-8", errors="replace").decode("utf-8")
 
 
 def _today_species_row(row: dict[str, Any]) -> dict[str, Any]:
@@ -304,7 +307,7 @@ class YAWAMFVisitsTodaySensor(CoordinatorEntity[YAWAMFDataUpdateCoordinator], Se
 
     @property
     def available(self) -> bool:
-        return super().available and _today_summary(self.coordinator) is not None
+        return super().available and self.native_value is not None
 
     @property
     def native_value(self) -> int | None:
@@ -320,15 +323,23 @@ class YAWAMFVisitsTodaySensor(CoordinatorEntity[YAWAMFDataUpdateCoordinator], Se
             return {}
         rows = today.get("top_species")
         rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
-        return {
+        species = [_today_species_row(row) for row in rows[:VISITS_TODAY_SPECIES_LIMIT]]
+        # The end of the window changes on every poll, even when there is nothing new to record.
+        attributes = {
             "window_start": _short_text_or_none(today.get("window_start")),
-            "window_end": _short_text_or_none(today.get("window_end")),
             "captures": _count_or_none(today.get("capture_count")),
             "species_count": _count_or_none(today.get("species_count")),
             "unknown_bird_visits": _count_or_none(today.get("unknown_visit_count")),
-            "species": [_today_species_row(row) for row in rows[:VISITS_TODAY_SPECIES_LIMIT]],
+            "species": species,
             "species_truncated": len(rows) > VISITS_TODAY_SPECIES_LIMIT,
         }
+        while (
+            len(json.dumps(attributes, ensure_ascii=False, separators=(",", ":")).encode())
+            > VISITS_TODAY_ATTRIBUTE_BUDGET
+        ):
+            species.pop()
+            attributes["species_truncated"] = True
+        return attributes
 
     @property
     def device_info(self) -> DeviceInfo:

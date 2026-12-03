@@ -113,14 +113,16 @@ class YAWAMFDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         time_zone = getattr(config, "time_zone", None)
         return time_zone if isinstance(time_zone, str) and time_zone else None
 
-    async def _async_get_summary(self, query: str = "") -> dict[str, Any]:
+    async def _async_get_summary(self, *, today: bool = False) -> dict[str, Any]:
         headers = self._headers()
-        time_zone = self._time_zone()
-        if time_zone:
-            headers["X-Timezone"] = time_zone
+        url = f"{self.url}/api/stats/daily-summary"
+        if today:
+            url += "?window=today"
+            if time_zone := self._time_zone():
+                headers["X-Timezone"] = time_zone
 
         async with self.session.get(
-            f"{self.url}/api/stats/daily-summary{query}",
+            url,
             headers=headers,
             timeout=REQUEST_TIMEOUT,
         ) as resp:
@@ -146,11 +148,11 @@ class YAWAMFDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         leaves the rolling sensors working; only a rejected login stops the update.
         """
         try:
-            today = await self._async_get_summary("?window=today")
+            today = await self._async_get_summary(today=True)
         except ConfigEntryAuthFailed:
             raise
         except Exception as err:
-            self.logger.debug("YA-WAMF did not answer today's summary: %s", err)
+            self.logger.debug("YA-WAMF did not answer today's summary: %s", type(err).__name__)
             return None
         return today if today.get("window") == "today" else None
 
