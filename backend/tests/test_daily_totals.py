@@ -331,3 +331,18 @@ async def test_the_frigate_missing_delete_policy_records_the_lost_capture(repo, 
     assert result["deleted_count"] == 1
     assert await repo.sealed_days() == {}
     assert [item.frigate_event for item in await repo.lost_captures()] == ["bb-3"]
+
+
+@pytest.mark.asyncio
+async def test_cleanup_seals_offset_captures_on_their_utc_day_before_deleting_them(repo):
+    await capture(repo, "previous-utc-day", "2036-02-10 01:00:00+03:00")
+    await capture(repo, "current-utc-day", "2036-02-09 23:00:00-03:00", species="Parus major")
+
+    assert await repo.seal_and_delete_older_than(CUTOFF, zone=UTC, now=NOW) == 2
+
+    assert [
+        (total.day, total.scientific_name, total.capture_count, total.visit_count) for total in await repo.totals()
+    ] == [
+        (date(2036, 2, 9), "Turdus merula", 1, 1),
+        (date(2036, 2, 10), "Parus major", 1, 1),
+    ]

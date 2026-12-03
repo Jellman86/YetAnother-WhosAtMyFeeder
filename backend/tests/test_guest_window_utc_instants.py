@@ -7,7 +7,7 @@ daily summary's species rows already compared instants (#1196); the visit list, 
 the capture count, the daily summary's latest capture and a record looked up by id must agree.
 """
 
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 
 import pytest
 import pytest_asyncio
@@ -75,14 +75,21 @@ def _ids(*rows: tuple[str, str]) -> set[str]:
 
 
 @pytest.mark.asyncio
-async def test_guest_capture_list_and_count_admit_captures_by_utc_instant():
+async def test_guest_capture_list_admits_captures_by_utc_instant():
     await _seed(BEFORE_SHARING, INSIDE_BY_OFFSET, INSIDE_PLAIN, AFTER_TODAY)
 
     events = await _guest_get("/api/events", limit=50)
-    count = await _guest_get("/api/events/count")
 
     assert {event["frigate_event"] for event in events} == _ids(INSIDE_BY_OFFSET, INSIDE_PLAIN)
-    assert count["count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_guest_capture_count_admits_captures_by_utc_instant():
+    await _seed(BEFORE_SHARING, INSIDE_PLAIN, AFTER_TODAY)
+
+    count = await _guest_get("/api/events/count")
+
+    assert count["count"] == 1
 
 
 @pytest.mark.asyncio
@@ -144,3 +151,87 @@ async def test_window_counts_admit_captures_by_utc_instant():
     assert sum(daily.values()) == 2
     assert sum(hourly) == 2
     assert confirmations == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/api/stats/detections/timeline", "/api/stats/detections/activity-heatmap"])
+async def test_guest_all_history_charts_start_on_the_first_visible_instant(path, monkeypatch):
+    class FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW.replace(tzinfo=tz)
+
+    monkeypatch.setattr(stats_router, "datetime", FixedDateTime)
+    await _seed(("1710118800.500000-before", "2034-03-09 12:00:00-05:00"), INSIDE_BY_OFFSET, INSIDE_PLAIN, AFTER_TODAY)
+
+    body = await _guest_get(path, span="all")
+
+    assert datetime.fromisoformat(body["window_start"]).replace(tzinfo=None) == datetime(2034, 3, 10, 0, 30)
+    assert body["total_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_daily_summary_latest_orders_visible_captures_by_utc_instant():
+    await _seed(INSIDE_BY_OFFSET, INSIDE_PLAIN)
+
+    body = await _guest_get("/api/stats/daily-summary", window="today")
+
+    assert body["latest_detection"]["frigate_event"] == INSIDE_BY_OFFSET[0]
+
+
+@pytest.mark.asyncio
+async def test_leaderboard_splits_current_and_previous_capture_windows_by_utc_instant():
+    from app.repositories.detection_repository import DetectionRepository
+
+    previous = ("1710041400.600000-previous", "2034-03-10T00:30:00+01:00")
+    await _seed(previous, INSIDE_BY_OFFSET, INSIDE_PLAIN, AFTER_TODAY)
+    start, end, prior = datetime(2034, 3, 10), datetime(2034, 3, 11), datetime(2034, 3, 9)
+
+    async with get_db() as db:
+        repo = DetectionRepository(db)
+        (all_species,) = await repo.get_species_leaderboard_window(start, end, prior, start)
+        species = await repo.get_species_leaderboard_window_for_name("European Robin", start, end, prior, start)
+        labels = await repo.get_species_leaderboard_window_for_labels(["European Robin"], start, end, prior, start)
+
+    for row in (all_species, species, labels):
+        assert (row["window_count"], row["prev_count"]) == (2, 1)
+        assert row["window_first_seen"] == datetime(2034, 3, 10, 0, 30)
+        assert row["window_last_seen"] == datetime(2034, 3, 10, 3)
+
+
+@pytest.mark.asyncio
+async def test_guest_timeline_excludes_lost_captures_outside_the_shared_window(monkeypatch):
+    from app.repositories.daily_totals_repository import DailyTotalsRepository
+
+    class FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW.replace(tzinfo=tz)
+
+    monkeypatch.setattr(stats_router, "datetime", FixedDateTime)
+    await _seed(BEFORE_SHARING, INSIDE_BY_OFFSET, INSIDE_PLAIN, AFTER_TODAY)
+    async with get_db() as db:
+        repo = DailyTotalsRepository(db)
+        for event in _ids(BEFORE_SHARING, INSIDE_BY_OFFSET, AFTER_TODAY):
+            assert await repo.delete_lost_capture(event, zone=timezone.utc, now=NOW)
+
+    body = await _guest_get("/api/stats/detections/timeline", span="all")
+
+    assert datetime.fromisoformat(body["window_start"]).replace(tzinfo=None) == datetime(2034, 3, 10, 0, 30)
+    assert body["total_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_chart_buckets_keep_the_last_microsecond_in_its_utc_hour():
+    from app.repositories.detection_repository import DetectionRepository
+
+    await _seed(("1710039600.200000-edge", "2034-03-11 00:59:59.999999+01:00"))
+    start, end = datetime(2034, 3, 10), datetime(2034, 3, 11)
+
+    async with get_db() as db:
+        repo = DetectionRepository(db)
+        assert await repo.get_timebucket_counts_hourly(start, end) == {"2034-03-10T23:00:00Z": 1}
+        assert await repo.get_timebucket_counts_daily(start, end) == {"2034-03-10": 1}
+        assert await repo.get_activity_heatmap_utc_hourly_counts(start, end, align_minutes=15) == [
+            (datetime(2034, 3, 10, 23, 15), 1)
+        ]

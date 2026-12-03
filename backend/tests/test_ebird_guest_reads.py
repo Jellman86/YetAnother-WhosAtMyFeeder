@@ -120,6 +120,10 @@ def _recording_service(requests: list[httpx.Request]) -> EbirdService:
         requests.append(request)
         if request.url.path.endswith("/ref/taxa-locales/ebird"):
             return httpx.Response(200, json=[{"code": "en"}, {"code": "pt_BR"}, {"code": "pt_PT"}])
+        if request.url.path.endswith("/ref/taxonomy/ebird"):
+            return httpx.Response(
+                200, json=[{"speciesCode": "cacgoo1", "comName": "Cackling Goose", "sciName": "Branta hutchinsii"}]
+            )
         return httpx.Response(200, json=[])
 
     return EbirdService(transport=httpx.MockTransport(handler))
@@ -177,3 +181,53 @@ async def test_the_species_endpoint_includes_unreviewed_reports(client, monkeypa
     assert seen[0]["include_provisional"] is True
     (row,) = response.json()["results"]
     assert (row["obs_valid"], row["obs_reviewed"]) == (False, False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("path", "query", "suffix", "provisional"),
+    [
+        ("/api/ebird/nearby", {"species_name": "Cackling Goose"}, "/recent/cacgoo1", "true"),
+        ("/api/ebird/nearby", {"scientific_name": "Branta hutchinsii"}, "/recent/cacgoo1", "true"),
+        ("/api/ebird/nearby", {"species_name": "Unknown species"}, "/recent", "true"),
+        ("/api/ebird/nearby", {}, "/recent", None),
+        ("/api/ebird/notable", {}, "/recent/notable", None),
+    ],
+)
+async def test_guest_observation_search_stays_local_after_owner_warms_taxonomy_cache(
+    client, monkeypatch, path, query, suffix, provisional
+):
+    monkeypatch.setattr(settings.ebird, "locale", "pt")
+    requests: list[httpx.Request] = []
+    monkeypatch.setattr(ebird_router, "ebird_service", _recording_service(requests))
+
+    params = {**query, "lat": -33.8688, "lng": 151.2093}
+    for headers in (_owner_headers(), {}, {}):
+        response = await client.get(path, params=params, headers=headers)
+        assert response.status_code == 200, response.text
+
+    searches = [r for r in requests if r.url.path.startswith("/v2/data/obs/geo")]
+    assert [r.url.path for r in searches] == [f"/v2/data/obs/geo{suffix}"] * 3
+    assert [(r.url.params["lat"], r.url.params["lng"]) for r in searches] == [
+        ("-33.8688", "151.2093"),
+        ("51.5", "-0.1"),
+        ("51.5", "-0.1"),
+    ]
+    for search in searches:
+        assert search.url.host == "api.ebird.org"
+        assert search.headers["X-eBirdApiToken"] == "test-key"
+        assert search.url.params.get("includeProvisional") == provisional
+        assert search.url.params.get("sppLocale") == ("pt_BR" if suffix.endswith("cacgoo1") else None)
+
+
+@pytest.mark.asyncio
+async def test_invalid_owner_coordinates_do_not_call_even_the_species_lookup(client, monkeypatch):
+    requests: list[httpx.Request] = []
+    monkeypatch.setattr(ebird_router, "ebird_service", _recording_service(requests))
+
+    response = await client.get(
+        "/api/ebird/nearby", params={"species_name": "Cackling Goose", "lat": 91, "lng": 0}, headers=_owner_headers()
+    )
+
+    assert response.status_code == 422
+    assert requests == []

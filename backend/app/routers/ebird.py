@@ -610,7 +610,7 @@ async def get_nearby_observations(
     if not species_code and scientific_name:
         species_code = await ebird_service.resolve_species_code(scientific_name)
 
-    if species_name and not species_code:
+    if (species_name or scientific_name) and not species_code:
         warning = "Species code not found for provided name(s); returning general nearby sightings"
 
     try:
@@ -623,7 +623,7 @@ async def get_nearby_observations(
             species_code=species_code,
             # Notable nearby lists reports eBird has not reviewed yet, so the same bird opened
             # from it must not come back empty (#1173). Each result says whether it was reviewed.
-            include_provisional=True,
+            include_provisional=bool(species_name or scientific_name),
         )
     except Exception as e:
         log.error("eBird nearby search failed", error=safe_connection_error(e))

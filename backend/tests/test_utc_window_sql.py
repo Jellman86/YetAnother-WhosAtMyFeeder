@@ -29,6 +29,10 @@ def db():
         ("2034-03-10 15:30:15.123456+06:00", "2034-03-10 09:30:15.123456"),
         ("2034-03-09T22:00:00.000001-05:00", "2034-03-10 03:00:00.000001"),
         ("2034-03-10 01:00:00.123", "2034-03-10 01:00:00.123000"),
+        ("2034-03-10 01:00:00.12345Z", "2034-03-10 01:00:00.123450"),
+        ("2034-03-10T01:00:00.999999+01:00", "2034-03-10 00:00:00.999999"),
+        ("2034-03-10 01:00:00.000000", "2034-03-10 01:00:00"),
+        ("2034-03-10T01:00:00.000000+01:00", "2034-03-10 00:00:00"),
         ("not a time", None),
     ],
 )
@@ -73,3 +77,20 @@ def test_the_window_still_seeks_the_time_index(db):
     assert any(
         "USING COVERING INDEX idx_detections_time (detection_time>? AND detection_time<?)" in row[3] for row in plan
     )
+
+
+@pytest.mark.parametrize("instant", [datetime.min, datetime.max])
+def test_raw_index_bounds_stay_inside_the_calendar(db, instant):
+    stored = instant.isoformat(sep=" ")
+    db.execute("INSERT INTO detections (detection_time) VALUES (?)", (stored,))
+
+    assert _inside(db, *utc_window_conditions("detection_time", instant, instant, end_inclusive=True)) == [stored]
+
+
+def test_zero_fractions_obey_the_same_inclusive_and_exclusive_edges(db):
+    stored = ["2034-03-10 00:00:00", "2034-03-10 00:00:00.000000", "2034-03-10T01:00:00.000000+01:00"]
+    db.executemany("INSERT INTO detections (detection_time) VALUES (?)", [(value,) for value in stored])
+    instant = datetime(2034, 3, 10)
+
+    assert _inside(db, *utc_window_conditions("detection_time", instant, instant, end_inclusive=True)) == stored
+    assert _inside(db, *utc_window_conditions("detection_time", None, instant, end_inclusive=False)) == []

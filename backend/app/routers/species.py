@@ -1283,7 +1283,7 @@ async def get_leaderboard_species(
                 for instant in (
                     oldest_stored.replace(tzinfo=None) if oldest_stored else None,
                     local_midnight_utc(first_sealed, zone) if first_sealed is not None else None,
-                    await totals_repo.oldest_lost_capture(guest_start),
+                    await totals_repo.oldest_lost_capture(guest_start, bounds.get("end_date")),
                 )
                 if instant is not None
             ),
