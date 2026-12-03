@@ -11,13 +11,13 @@ planner with its size without replacing the rest of the database's statistics.
 No columns, constraints or rows change.
 
 Revision ID: f0aea0fcf63e
-Revises: b3e6d1f08a47
+Revises: f7a3c2e9d184
 """
 
 from alembic import op
 
 revision = "f0aea0fcf63e"
-down_revision = "b3e6d1f08a47"
+down_revision = "f7a3c2e9d184"
 branch_labels = None
 depends_on = None
 

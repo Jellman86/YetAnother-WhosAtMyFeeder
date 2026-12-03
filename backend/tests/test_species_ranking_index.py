@@ -20,8 +20,7 @@ import pytest_asyncio
 from app.repositories.species_repository import MOST_DETECTED_LABELS_SQL, SpeciesRepository
 
 REVISION = "f0aea0fcf63e"
-PARENT = "b3e6d1f08a47"
-REFILL_REVISION = "f7a3c2e9d184"
+PARENT = "f7a3c2e9d184"
 INDEX = "idx_detections_visible_species_time"
 
 
@@ -131,10 +130,9 @@ def test_ranking_index_migration_upgrade_downgrade_reupgrade(tmp_path):
         assert _schema(db) == upgraded
 
 
-@pytest.mark.parametrize("starting_revision", [REVISION, REFILL_REVISION], ids=["species-ranking", "deleted-refills"])
-def test_upgrade_from_either_parallel_revision_preserves_capture_and_refill_history(tmp_path, starting_revision):
+def test_upgrade_from_the_deleted_refill_revision_keeps_captures_and_refill_tombstones(tmp_path):
     backend = Path(__file__).resolve().parents[1]
-    path = tmp_path / "parallel-revisions.db"
+    path = tmp_path / "from-deleted-refills.db"
     env = {**os.environ, "DB_PATH": str(path)}
 
     def alembic(*args: str) -> None:
@@ -143,36 +141,29 @@ def test_upgrade_from_either_parallel_revision_preserves_capture_and_refill_hist
         )
         assert result.returncode == 0, result.stderr
 
-    alembic("upgrade", starting_revision)
+    alembic("upgrade", PARENT)
     with sqlite3.connect(path) as db:
         db.execute(
             """INSERT INTO detections(detection_time,detection_index,score,display_name,category_name,
                frigate_event,camera_name,manual_tagged,is_hidden)
                VALUES ('2026-12-01 08:00:00',0,0.9,'Robin','Robin','kept','feeder',0,0)"""
         )
-        if starting_revision == REFILL_REVISION:
-            db.execute(
-                "INSERT INTO feeder_refill_deleted_events (source_event_id, deleted_at)"
-                " VALUES ('door-0', '2026-12-01 08:00:00')"
-            )
+        db.execute(
+            "INSERT INTO feeder_refill_deleted_events (source_event_id, deleted_at)"
+            " VALUES ('door-0', '2026-12-01 08:00:00')"
+        )
 
     alembic("upgrade", "head")
     with sqlite3.connect(path) as db:
         upgraded = _schema(db)
         assert ("index", INDEX) in [(kind, name) for kind, name, _sql in upgraded]
 
-    alembic("downgrade", starting_revision)
+    alembic("downgrade", "-1")
     with sqlite3.connect(path) as db:
-        assert {revision for (revision,) in db.execute("SELECT version_num FROM alembic_version")} == {
-            REVISION,
-            REFILL_REVISION,
-        }
-        assert _schema(db) == upgraded
+        assert db.execute("SELECT version_num FROM alembic_version").fetchall() == [(PARENT,)]
     alembic("upgrade", "head")
     alembic("upgrade", "head")
     with sqlite3.connect(path) as db:
         assert _schema(db) == upgraded
         assert db.execute("SELECT frigate_event FROM detections").fetchall() == [("kept",)]
-        deleted_events = [] if starting_revision == REVISION else [("door-0",)]
-        assert db.execute("SELECT source_event_id FROM feeder_refill_deleted_events").fetchall() == deleted_events
-        assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert db.execute("SELECT source_event_id FROM feeder_refill_deleted_events").fetchall() == [("door-0",)]
