@@ -1692,7 +1692,8 @@ into daily totals keep the visit counts they were sealed with. Omitted fields st
 entries added or removed since are applied to the list saved now, so a block made by **Block this
 species**, its **Undo**, or another tab after the client read the list is kept. Case changes and
 different names for the same taxon ID do not add another block. A removal takes off the entry
-the client originally read. Empty or redacted secrets retain
+the client originally read. Settings sends a blocked list only when the owner edited it, each with
+its base, so a save of other settings leaves both lists alone. Empty or redacted secrets retain
 the saved value; they do not clear it. A provider or execution-mode change reloads
 the classifier, as does a saved-coordinate change. Invalid requests are rejected
 before changing any settings, including public-access controls. Every refusal a form save can

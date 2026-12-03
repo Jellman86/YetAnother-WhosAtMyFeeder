@@ -146,7 +146,7 @@
         mergeBlockedSpeciesEntries,
         migrateLegacyBlockedLabels,
     } from '../settings/blocked-species';
-    import { blockedListBases, blockedListsEdited, blockedListsMayHaveChanged, type BlockedLists } from '../settings/blocked-lists-sync';
+    import { blockedListsEdited, blockedListsMayHaveChanged, blockedListsRead, withBlockedListsSave, type BlockedListsRead } from '../settings/blocked-lists-sync';
     import { getRecommendedLlmModel } from '../settings/llm-models';
     import { savedNotifyMode, savedTrustedProxyHosts, type NotifyMode } from '../settings/notification-mode';
 
@@ -254,9 +254,9 @@
     let blockedSpecies = $state<BlockedSpeciesEntry[]>([]);
     let blockedLabelsBaseline = $state<string[]>([]);
     let blockedSpeciesBaseline = $state<BlockedSpeciesEntry[]>([]);
-    // The lists as the server last gave them. A save sends them, so the server applies only this
-    // form's own edits and keeps a block or an undo made elsewhere meanwhile.
-    let blockedListsLoaded: BlockedLists = { labels: [], species: [] };
+    // The lists as the server last gave them and as the form shows them. A save sends only the
+    // owner's own edits against them, so a block or an undo made elsewhere meanwhile is kept.
+    let blockedListsLastRead: BlockedListsRead = blockedListsRead({ labels: [], species: [] }, { legacyBlockedLabels: [], shownAs: [] });
 
     // Taxonomy Sync State
     let taxonomyStatus = $state<TaxonomySyncStatus | null>(null);
@@ -2882,23 +2882,19 @@
         blockedSpecies = [...blockedSpeciesBaseline];
     }
 
-    // What the blocked-list editor shows for saved settings: older free-text labels that name a species
-    // are offered as that species, and saving the form saves the change.
-    async function blockedListsFrom(settings: SettingsPayload): Promise<{ form: BlockedLists; loaded: BlockedLists }> {
+    // What the blocked-list editor shows for saved settings: an older free-text label that names one
+    // species is offered as that species.
+    async function readBlockedLists(settings: SettingsPayload): Promise<BlockedListsRead> {
         const loaded = { labels: [...(settings.blocked_labels || [])], species: [...((settings.blocked_species || []) as BlockedSpeciesEntry[])] };
-        const migrated = await migrateLegacyBlockedLabels(loaded.labels, (query) => searchSpecies(query, 50, true));
-        return {
-            form: { labels: migrated.legacyBlockedLabels, species: mergeBlockedSpeciesEntries([...loaded.species, ...migrated.blockedSpecies]) },
-            loaded
-        };
+        return blockedListsRead(loaded, await migrateLegacyBlockedLabels(loaded.labels, (query) => searchSpecies(query, 50, true)));
     }
 
-    function showBlockedLists({ form, loaded }: { form: BlockedLists; loaded: BlockedLists }): void {
-        blockedLabels = [...form.labels];
-        blockedSpecies = [...form.species];
-        blockedLabelsBaseline = [...form.labels];
-        blockedSpeciesBaseline = [...form.species];
-        blockedListsLoaded = loaded;
+    function showBlockedLists(read: BlockedListsRead): void {
+        blockedLabels = [...read.form.labels];
+        blockedSpecies = [...read.form.species];
+        blockedLabelsBaseline = [...read.form.labels];
+        blockedSpeciesBaseline = [...read.form.species];
+        blockedListsLastRead = read;
     }
 
     const blockedListsEditedHere = (): boolean => blockedListsEdited(
@@ -2906,33 +2902,57 @@
         { labels: blockedLabelsBaseline, species: blockedSpeciesBaseline }
     );
 
+    // Every read of the blocked lists, filling the form or following a notice, takes the next number;
+    // only the newest one started may show its lists, so a slow older read never replaces a newer one.
+    let blockedListsReads = 0;
+    // Form reads in flight. A notice that arrives during one, or during a save, waits for both to end.
+    let formReadsInFlight = 0;
+    let blockedListsNoticeWaiting = false;
+
+    const blockedListsBusy = (): boolean => saving || formReadsInFlight > 0 || settingsFormLoads === 0;
+
     // Block this species, its Undo, or a save in another tab can change the blocked lists while this
     // form is open. Unedited lists follow the saved ones; edited lists are kept, and saving them
     // applies only this form's additions and removals.
-    let blockedListsReads = 0;
+    function noticeBlockedListsChanged(): void {
+        if (blockedListsBusy()) {
+            blockedListsNoticeWaiting = true;
+            return;
+        }
+        void followBlockedListsSavedElsewhere();
+    }
+
+    function followWaitingBlockedListsNotice(): void {
+        if (!blockedListsNoticeWaiting || blockedListsBusy()) return;
+        blockedListsNoticeWaiting = false;
+        void followBlockedListsSavedElsewhere();
+    }
+
     async function followBlockedListsSavedElsewhere(): Promise<void> {
         const read = ++blockedListsReads;
-        if (settingsFormLoads === 0 || saving || blockedListsEditedHere()) return;
-        let next: { form: BlockedLists; loaded: BlockedLists };
+        if (blockedListsEditedHere()) return;
+        let next: BlockedListsRead;
         let saved: SettingsPayload;
         try {
             saved = await fetchSettings();
-            next = await blockedListsFrom(saved);
+            next = await readBlockedLists(saved);
         } catch {
-            // A save still applies only this form's edits; the next notice or reload reads them again.
+            // A save still sends only this form's edits; the next notice or reload reads them again.
             return;
         }
-        if (read !== blockedListsReads || saving || blockedListsEditedHere()) return;
+        if (read !== blockedListsReads || blockedListsEditedHere()) return;
         settingsStore.patch({ blocked_labels: saved.blocked_labels, blocked_species: saved.blocked_species });
         showBlockedLists(next);
     }
 
     onMount(() => subscribeSettingsChanged((changedFields) => {
-        if (blockedListsMayHaveChanged(changedFields)) void followBlockedListsSavedElsewhere();
+        if (blockedListsMayHaveChanged(changedFields)) noticeBlockedListsChanged();
     }));
 
     async function loadSettings(silent = false, shareShellRead = false) {
         if (!silent) loading = true;
+        const blockedListsTurn = ++blockedListsReads;
+        formReadsInFlight += 1;
         try {
             const settings = shareShellRead ? await settingsStore.read(SHARED_SETTINGS_READ_MS) : await fetchSettings();
             loadedSetupSettings = settings;
@@ -2943,7 +2963,8 @@
             loadedInferenceProvider = settings.inference_provider;
             settingsFormLoads += 1;
             accessibilityFormFilled = true;
-            showBlockedLists(await blockedListsFrom(settings));
+            const read = await readBlockedLists(settings);
+            if (blockedListsTurn === blockedListsReads) showBlockedLists(read);
             settingsLoadFailed = false;
         } catch (e) {
             // A page-opening read that failed leaves nothing trustworthy to edit; the page says so
@@ -2952,6 +2973,8 @@
             else settingsLoadFailed = true;
         } finally {
             if (!silent) loading = false;
+            formReadsInFlight -= 1;
+            followWaitingBlockedListsNotice();
         }
     }
 
@@ -3218,14 +3241,16 @@
         if (refusedHere.length > 0) {
             refuse(refusedHere, payload);
             saving = false;
+            followWaitingBlockedListsNotice();
             return;
         }
         if (!(await confirmRetentionChange())) {
             saving = false;
+            followWaitingBlockedListsNotice();
             return;
         }
         try {
-            await updateSettings({ ...payload, ...blockedListBases(blockedListsLoaded) });
+            await updateSettings(withBlockedListsSave(payload, blockedListsLastRead, { labels: blockedLabels, species: blockedSpecies }));
             fieldErrors = [];
             forgetKeptDraft();
             // Public access flags are also used outside Settings (guest gating, etc.)
@@ -3245,6 +3270,7 @@
             }
         } finally {
             saving = false;
+            followWaitingBlockedListsNotice();
         }
     }
 
