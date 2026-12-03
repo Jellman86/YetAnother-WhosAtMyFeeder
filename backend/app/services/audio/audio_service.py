@@ -208,7 +208,8 @@ class AudioService:
                     from app.services.taxonomy.taxonomy_service import taxonomy_service
 
                     taxonomy = await taxonomy_service.get_names(species)
-                    scientific_name = taxonomy.get("scientific_name")
+                    # A miss hands back the call's own name; it is not a scientific name (#1166).
+                    scientific_name = None if taxonomy.get("is_not_found") else taxonomy.get("scientific_name")
                 except Exception as e:
                     # Keep ingesting audio events even if taxonomy lookup is unavailable.
                     scientific_name = None

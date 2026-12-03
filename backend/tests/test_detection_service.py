@@ -530,6 +530,55 @@ async def test_save_detection_falls_back_when_taxonomy_lookup_times_out(mock_dep
 
 
 @pytest.mark.asyncio
+async def test_save_detection_keeps_an_unresolved_common_name_as_the_capture_label(mock_deps):
+    service = DetectionService(MagicMock())
+    label = "Uncatalogued bird name"
+    mock_deps["taxonomy"].get_names.return_value = {"scientific_name": label, "is_not_found": True}
+    mock_deps["repo"].upsert_if_higher_score = AsyncMock(return_value=(True, False))
+    mock_deps["repo"].get_by_frigate_event = AsyncMock(return_value=None)
+
+    with patch(
+        "app.services.detection_service.create_background_task", side_effect=lambda coro, name=None: coro.close()
+    ):
+        await service.save_detection(
+            frigate_event="unresolved-snapshot",
+            camera="cam1",
+            start_time=1700000000,
+            classification={"label": label, "score": 0.93, "index": 1},
+            frigate_score=0.88,
+            sub_label=None,
+        )
+
+    stored = mock_deps["repo"].upsert_if_higher_score.await_args.args[0]
+    assert stored.display_name == stored.category_name == label
+    assert stored.scientific_name is None
+
+
+@pytest.mark.asyncio
+async def test_video_promotion_keeps_an_unresolved_common_name_as_the_capture_label(mock_deps):
+    service = DetectionService(MagicMock())
+    label = "Uncatalogued bird name"
+    existing = Detection(
+        detection_time=datetime.now(),
+        detection_index=0,
+        score=0.2,
+        display_name="Unknown Bird",
+        category_name="Unknown Bird",
+        frigate_event="unresolved-video",
+        camera_name="cam1",
+    )
+    mock_deps["repo"].get_by_frigate_event = AsyncMock(return_value=existing)
+    mock_deps["taxonomy"].get_names.return_value = {"scientific_name": label, "is_not_found": True}
+
+    assert await service.apply_video_result(existing.frigate_event, label, 0.95, 1)
+
+    stored = mock_deps["repo"].update_primary_classification.await_args.kwargs
+    assert stored["display_name"] == stored["category_name"] == label
+    assert stored["scientific_name"] is None
+    assert mock_deps["audio"].correlate_species.await_args.kwargs["species_name"] == label
+
+
+@pytest.mark.asyncio
 async def test_apply_video_result_blocks_variant_via_cached_taxonomy(mock_deps, monkeypatch):
     """Video promotion of a blocked species is caught even when the promoted label is a
     name variant, because the block check resolves taxonomy from the cache (issue #77)."""

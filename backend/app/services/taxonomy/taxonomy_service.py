@@ -146,9 +146,9 @@ class TaxonomyService:
         Checks local cache first, then pings iNaturalist.
         If configured, tries to use eBird for the common name preference.
 
-        A miss returns the queried text as `scientific_name`, which callers that label a capture
-        rely on, and sets `is_not_found`. Anything that saves or offers an identity checks that
-        flag first: the text is what was asked, not a scientific name anything resolved (#1166).
+        A miss returns the queried text as `scientific_name` and sets `is_not_found`. Anything that
+        saves or offers an identity checks that flag first and keeps no scientific name: the text is
+        what was asked, not a scientific name anything resolved (#1166).
         """
         # 1. Check Cache (skip if forcing refresh)
         if not force_refresh:

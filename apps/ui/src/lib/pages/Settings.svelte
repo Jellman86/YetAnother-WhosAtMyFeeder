@@ -6,6 +6,7 @@
         fetchSettings,
         updateSettings,
         subscribeSettingsUpdates,
+        subscribeSettingsChanged,
         fetchFrigateConfig,
         fetchClassifierStatus,
         downloadDefaultModel,
@@ -145,6 +146,7 @@
         mergeBlockedSpeciesEntries,
         migrateLegacyBlockedLabels,
     } from '../settings/blocked-species';
+    import { blockedListsEdited, blockedListsMayHaveChanged, blockedListsRead, withBlockedListsSave, type BlockedListsRead } from '../settings/blocked-lists-sync';
     import { getRecommendedLlmModel } from '../settings/llm-models';
     import { savedNotifyMode, savedTrustedProxyHosts, type NotifyMode } from '../settings/notification-mode';
 
@@ -252,6 +254,9 @@
     let blockedSpecies = $state<BlockedSpeciesEntry[]>([]);
     let blockedLabelsBaseline = $state<string[]>([]);
     let blockedSpeciesBaseline = $state<BlockedSpeciesEntry[]>([]);
+    // The lists as the server last gave them and as the form shows them. A save sends only the
+    // owner's own edits against them, so a block or an undo made elsewhere meanwhile is kept.
+    let blockedListsLastRead: BlockedListsRead = blockedListsRead({ labels: [], species: [] }, { legacyBlockedLabels: [], shownAs: [] });
 
     // Taxonomy Sync State
     let taxonomyStatus = $state<TaxonomySyncStatus | null>(null);
@@ -2877,8 +2882,92 @@
         blockedSpecies = [...blockedSpeciesBaseline];
     }
 
+    // What the blocked-list editor shows for saved settings: an older free-text label that names one
+    // species is offered as that species.
+    async function readBlockedLists(settings: SettingsPayload): Promise<BlockedListsRead> {
+        const loaded = { labels: [...(settings.blocked_labels || [])], species: [...((settings.blocked_species || []) as BlockedSpeciesEntry[])] };
+        return blockedListsRead(loaded, await migrateLegacyBlockedLabels(loaded.labels, (query) => searchSpecies(query, 50, true)));
+    }
+
+    function showBlockedLists(read: BlockedListsRead): void {
+        blockedLabels = [...read.form.labels];
+        blockedSpecies = [...read.form.species];
+        blockedLabelsBaseline = [...read.form.labels];
+        blockedSpeciesBaseline = [...read.form.species];
+        blockedListsLastRead = read;
+    }
+
+    const blockedListsEditedHere = (): boolean => blockedListsEdited(
+        { labels: blockedLabels, species: blockedSpecies },
+        { labels: blockedLabelsBaseline, species: blockedSpeciesBaseline }
+    );
+
+    // Every read of the blocked lists, filling the form or following a notice, takes the next number;
+    // only the newest one started may show its lists, so a slow older read never replaces a newer one.
+    let blockedListsReads = 0;
+    // Form reads in flight. A notice that arrives during one, during a save, or while the lists hold
+    // unsaved edits waits until all of those have ended.
+    let formReadsInFlight = 0;
+    let blockedListsNoticeWaiting = false;
+
+    const blockedListsBusy = (): boolean => saving || formReadsInFlight > 0 || settingsFormLoads === 0;
+
+    // Block this species, its Undo, or a save in another tab can change the blocked lists while this
+    // form is open. Unedited lists follow the saved ones; edited lists are kept, and saving them
+    // applies only this form's additions and removals.
+    function noticeBlockedListsChanged(): void {
+        if (blockedListsBusy()) {
+            blockedListsNoticeWaiting = true;
+            return;
+        }
+        void followBlockedListsSavedElsewhere();
+    }
+
+    function followWaitingBlockedListsNotice(): void {
+        if (!blockedListsNoticeWaiting || blockedListsBusy()) return;
+        blockedListsNoticeWaiting = false;
+        void followBlockedListsSavedElsewhere();
+    }
+
+    async function followBlockedListsSavedElsewhere(): Promise<void> {
+        const read = ++blockedListsReads;
+        if (blockedListsEditedHere()) {
+            blockedListsNoticeWaiting = true;
+            return;
+        }
+        let next: BlockedListsRead;
+        let saved: SettingsPayload;
+        try {
+            saved = await fetchSettings();
+            next = await readBlockedLists(saved);
+        } catch {
+            // A save still sends only this form's edits; the next notice or reload reads them again.
+            return;
+        }
+        if (read !== blockedListsReads) return;
+        if (blockedListsEditedHere()) {
+            blockedListsNoticeWaiting = true;
+            return;
+        }
+        settingsStore.patch({ blocked_labels: saved.blocked_labels, blocked_species: saved.blocked_species });
+        showBlockedLists(next);
+    }
+
+    onMount(() => subscribeSettingsChanged((changedFields) => {
+        if (blockedListsMayHaveChanged(changedFields)) noticeBlockedListsChanged();
+    }));
+
+    // A notice kept while the lists held edits is followed once they no longer do: after Discard
+    // changes, or once the owner puts the lists back as they were. Following it reads the server.
+    $effect(() => {
+        if (blockedListsEditedHere()) return;
+        untrack(followWaitingBlockedListsNotice);
+    });
+
     async function loadSettings(silent = false, shareShellRead = false) {
         if (!silent) loading = true;
+        const blockedListsTurn = ++blockedListsReads;
+        formReadsInFlight += 1;
         try {
             const settings = shareShellRead ? await settingsStore.read(SHARED_SETTINGS_READ_MS) : await fetchSettings();
             loadedSetupSettings = settings;
@@ -2889,17 +2978,8 @@
             loadedInferenceProvider = settings.inference_provider;
             settingsFormLoads += 1;
             accessibilityFormFilled = true;
-            const migratedBlockedLabels = await migrateLegacyBlockedLabels(
-                settings.blocked_labels || [],
-                (query) => searchSpecies(query, 50, true)
-            );
-            blockedLabels = migratedBlockedLabels.legacyBlockedLabels;
-            blockedSpecies = mergeBlockedSpeciesEntries([
-                ...((settings.blocked_species || []) as BlockedSpeciesEntry[]),
-                ...migratedBlockedLabels.blockedSpecies,
-            ]);
-            blockedLabelsBaseline = [...blockedLabels];
-            blockedSpeciesBaseline = [...blockedSpecies];
+            const read = await readBlockedLists(settings);
+            if (blockedListsTurn === blockedListsReads) showBlockedLists(read);
             settingsLoadFailed = false;
         } catch (e) {
             // A page-opening read that failed leaves nothing trustworthy to edit; the page says so
@@ -2908,6 +2988,8 @@
             else settingsLoadFailed = true;
         } finally {
             if (!silent) loading = false;
+            formReadsInFlight -= 1;
+            followWaitingBlockedListsNotice();
         }
     }
 
@@ -3174,14 +3256,16 @@
         if (refusedHere.length > 0) {
             refuse(refusedHere, payload);
             saving = false;
+            followWaitingBlockedListsNotice();
             return;
         }
         if (!(await confirmRetentionChange())) {
             saving = false;
+            followWaitingBlockedListsNotice();
             return;
         }
         try {
-            await updateSettings(payload);
+            await updateSettings(withBlockedListsSave(payload, blockedListsLastRead, { labels: blockedLabels, species: blockedSpecies }));
             fieldErrors = [];
             forgetKeptDraft();
             // Public access flags are also used outside Settings (guest gating, etc.)
@@ -3201,6 +3285,7 @@
             }
         } finally {
             saving = false;
+            followWaitingBlockedListsNotice();
         }
     }
 

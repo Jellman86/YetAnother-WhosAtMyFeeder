@@ -99,5 +99,8 @@ describe('blocked species helpers', () => {
             }
         ]);
         expect(migrated.legacyBlockedLabels).toEqual(['background']);
+        expect(migrated.shownAs).toEqual([
+            { label: 'Rock Pigeon', entry: { scientific_name: 'Columba livia', common_name: 'Rock Pigeon', taxa_id: 3017 } }
+        ]);
     });
 });

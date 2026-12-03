@@ -502,3 +502,14 @@ feeder_refill_event_aliases = Table(
 )
 
 Index("idx_feeder_refill_event_aliases_refill_id", feeder_refill_event_aliases.c.refill_id)
+
+# The event ids of deleted refills, newest kept, so a retained MQTT message cannot record one again.
+feeder_refill_deleted_events = Table(
+    "feeder_refill_deleted_events",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("source_event_id", String, nullable=False),
+    Column("deleted_at", TIMESTAMP, nullable=False),
+    UniqueConstraint("source_event_id", name="uq_feeder_refill_deleted_events_source_event_id"),
+    sqlite_autoincrement=True,
+)

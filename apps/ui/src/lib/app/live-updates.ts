@@ -217,9 +217,17 @@ interface LiveUpdateDeps {
     onGardenHistoryChanged?: () => void;
     /** A call was heard, hidden or restored; the server sends these to owners only. */
     onAudioChanged?: () => void;
-    /** Settings were saved here or elsewhere; readings that depend on them may be out of date. */
-    onSettingsChanged?: () => void;
+    /**
+     * Settings were saved here or elsewhere; readings that depend on them may be out of date. The
+     * fields the server named, or null when it named none.
+     */
+    onSettingsChanged?: (changedFields: string[] | null) => void;
     onPublicAccessChanged?: () => void;
+}
+
+function changedSettingsFields(data: unknown): string[] | null {
+    const fields = data && typeof data === 'object' ? (data as { changed_fields?: unknown }).changed_fields : undefined;
+    return Array.isArray(fields) && fields.every((field) => typeof field === 'string') ? fields : null;
 }
 
 const ARCHIVE_STATES = new Set(['pending', 'durable', 'unavailable', 'failed']);
@@ -666,7 +674,7 @@ export class LiveUpdateCoordinator {
             }
 
             if (payload.type === 'settings_updated') {
-                this.deps.onSettingsChanged?.();
+                this.deps.onSettingsChanged?.(changedSettingsFields(payload.data));
                 const signature = `${payload.type}|${JSON.stringify(payload.data ?? {})}`;
                 if (this.deps.shouldNotify() && this.deps.applyNotificationPolicy('settings:updated', signature, 3000)) {
                     this.deps.notificationCenter.upsert({

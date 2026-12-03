@@ -21,7 +21,13 @@ if TYPE_CHECKING:
 
 RefillOutcome = Literal["recorded", "same_event", "within_cooldown"]
 RefusalCode = Literal[
-    "future_time", "unknown_camera", "cameras_unreadable", "note_too_long", "invalid_source_event_id", "daily_cap"
+    "future_time",
+    "unknown_camera",
+    "cameras_unreadable",
+    "note_too_long",
+    "invalid_source_event_id",
+    "daily_cap",
+    "deleted_refill",
 ]
 # Where the cameras a refill may name came from: those chosen in Settings; with none chosen, every
 # Frigate camera is watched, so Frigate's own list; or that list could not be read.
@@ -45,6 +51,7 @@ _REFUSALS: dict[RefusalCode, str] = {
         f"An automation event id must be 1 to {SOURCE_EVENT_ID_MAX_LENGTH} printable characters with no line breaks."
     ),
     "daily_cap": "This source has recorded as many refills as it may in the last 24 hours, so this one was not stored.",
+    "deleted_refill": "The refill for this automation event was deleted, so it is not recorded again.",
 }
 # The window a source's daily cap counts its stored refills over.
 DAILY_CAP_WINDOW = timedelta(hours=24)
@@ -169,6 +176,7 @@ async def record_refill(
     cameras: RefillCameras,
     daily_cap: int | None = None,
     max_event_ids_per_refill: int | None = None,
+    refuse_deleted_events: bool = False,
 ) -> RefillDecision:
     """Store a refill unless it repeats one already stored; return what happened and the refill.
 
@@ -176,12 +184,16 @@ async def record_refill(
     hours, so a stuck sensor cannot fill the table. A repeat of a stored refill is still answered.
     With `max_event_ids_per_refill`, a refill stops keeping the ids of events folded into it once it
     holds that many, so a flood of new ids inside the cooldown cannot grow the database.
+    With `refuse_deleted_events`, an event id whose refill the owner deleted is refused, because a
+    broker delivers a retained message again on every reconnect.
     """
     refill = prepare_refill(request, now=now, cameras=cameras)
     # Checking and storing share one write transaction, so two requests for one trip cannot both
     # find the cooldown window empty and both be stored.
     async with repository.write_transaction():
         event_id = refill.source_event_id
+        if refuse_deleted_events and event_id is not None and await repository.was_deleted(event_id):
+            raise RefillRefused("deleted_refill")
         same_event = await repository.by_source_event_id(event_id) if event_id is not None else None
         nearby = []
         if same_event is None:

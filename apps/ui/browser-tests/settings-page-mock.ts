@@ -10,6 +10,8 @@ export interface SettingsHarness {
     writes: FixtureSettings[];
     /** How many times the browser fetched a module whose path ends with `fileName`. */
     moduleRequests: (fileName: string) => number;
+    /** Changes the saved settings as a write from elsewhere would, without this page asking. */
+    changeSaved: (patch: FixtureSettings) => void;
 }
 
 type HarnessAnswer = { status?: number; json: unknown };
@@ -64,7 +66,8 @@ export async function openSettings(page: Page, saved: FixtureSettings = {}, opti
     else await expect(page.locator('#mqtt-server')).toHaveValue('mqtt', { timeout: 15_000 });
     return {
         writes,
-        moduleRequests: fileName => requestedPaths.filter(path => path.endsWith(`/${fileName}`)).length
+        moduleRequests: fileName => requestedPaths.filter(path => path.endsWith(`/${fileName}`)).length,
+        changeSaved: patch => { settings = { ...settings, ...patch }; }
     };
 }
 
