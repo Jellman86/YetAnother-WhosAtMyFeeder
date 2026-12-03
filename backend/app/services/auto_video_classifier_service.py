@@ -894,18 +894,18 @@ class AutoVideoClassifierService:
             _, event_id = failure_events.popleft()
             failure_event_ids.discard(event_id)
 
-    def _note_finished_run(self, event_id: str, error: Optional[str], source: JobSource) -> None:
-        """Measure an automatic run against Frigate keeping its event and clip.
+    def _note_finished_run(self, event_id: str, media_miss: Optional[str], source: JobSource) -> None:
+        """Measure one finished automatic run against Frigate keeping its event and clip.
 
-        A manual run, or one a manual request joined, often reaches an old visit whose clip has
-        expired, which says nothing about Frigate now. A cancelled run did not finish.
+        Called once per run that reached an end, whatever its result. A manual run, or one a
+        manual request joined, often reaches an old visit whose clip has expired, which says
+        nothing about Frigate now.
         """
-        if source == "manual" or event_id in self._manual_requested_ids or error == "video_cancelled":
+        if source == "manual" or event_id in self._manual_requested_ids:
             return
-        self._media_misses.record(missed=error in VIDEO_MEDIA_MISS_REASONS)
+        self._media_misses.record(missed=media_miss is not None, source=source)
 
     def _record_failure(self, event_id: str, error: Optional[str] = None, *, source: JobSource = "live"):
-        self._note_finished_run(event_id, error, source)
         # Frigate-connectivity and task-lifecycle errors do not count toward the
         # circuit-breaker threshold. Neither do healthy classifier abstentions.
         # Only genuine ML inference failures count.
@@ -951,7 +951,6 @@ class AutoVideoClassifierService:
             )
 
     def _record_success(self, event_id: str, *, source: JobSource = "live"):
-        self._note_finished_run(event_id, None, source)
         self._worker_failure_requeues.pop(event_id, None)
         self._prune_failures(source)
         failure_events = cast(deque[tuple[float, str]], self._breaker_bucket(source)["failure_events"])
@@ -1054,7 +1053,7 @@ class AutoVideoClassifierService:
             "last_live_timeout": live_timeout["last"],
             "last_manual_timeout": manual_timeout["last"],
             "last_maintenance_timeout": maintenance_timeout["last"],
-            **self._media_misses.status(),
+            **self._media_misses.status(include_live=bool(settings.classification.auto_video_classification)),
             "pending_capacity": MAX_PENDING_QUEUE,
             "pending_available": max(0, MAX_PENDING_QUEUE - pending),
             "max_concurrent_configured": configured_max,
@@ -1620,6 +1619,10 @@ class AutoVideoClassifierService:
             source=source,
         )
         tmp_path: str | None = None  # pre-declared so CancelledError handler is always safe
+        # Frigate's answer when it had no event or clip for this run, and whether the run ends here
+        # (not handed to a retry, not cancelled), so Health measures each finished run once.
+        media_miss: str | None = None
+        finishes_here = True
         try:
 
             def snapshot_fallback_requested() -> bool:
@@ -1717,6 +1720,8 @@ class AutoVideoClassifierService:
                     if not isinstance(event_data, dict):
                         event_data = None
                 else:
+                    if event_error in VIDEO_MEDIA_MISS_REASONS:
+                        media_miss = event_error
                     # If the user has full-visit recording clips enabled, the
                     # auto-fetch of the recording clip is asynchronous and may
                     # not have completed by the time we got here (the precheck
@@ -1768,6 +1773,7 @@ class AutoVideoClassifierService:
                             manual_requested=manual_reclassification_requested(),
                             next_attempt=precheck_retry_attempt + 1,
                         )
+                        finishes_here = False
                         return
 
                     if snapshot_fallback_requested():
@@ -1790,6 +1796,8 @@ class AutoVideoClassifierService:
                                 "retry_attempt": precheck_retry_attempt,
                             },
                         )
+                        if media_miss is not None and not manual_reclassification_requested():
+                            self._record_media_miss_with_snapshot_fallback(frigate_event, media_miss)
                         await self._broadcast_snapshot_fallback(
                             frigate_event,
                             reason=event_error or "event_unavailable",
@@ -1847,12 +1855,16 @@ class AutoVideoClassifierService:
             )
             if isinstance(acquired, ClipUnavailable):
                 clip_error = acquired.error
+                if (clip_error or "clip_unavailable") in VIDEO_MEDIA_MISS_REASONS:
+                    media_miss = clip_error or "clip_unavailable"
                 if snapshot_fallback_requested():
                     log.info(
                         "Falling back to snapshot classification because video is unavailable",
                         event_id=frigate_event,
                         error=clip_error,
                     )
+                    if media_miss is not None and not manual_reclassification_requested():
+                        self._record_media_miss_with_snapshot_fallback(frigate_event, media_miss)
                     await self._broadcast_snapshot_fallback(
                         frigate_event,
                         reason=clip_error or "clip_unavailable",
@@ -2087,6 +2099,7 @@ class AutoVideoClassifierService:
                         fallback_to_snapshot=fallback_to_snapshot,
                         source=source,
                     ):
+                        finishes_here = False
                         return
                     worker_context = {"error": reason_code}
                     if snapshot_fallback_requested():
@@ -2359,6 +2372,7 @@ class AutoVideoClassifierService:
                     await asyncio.to_thread(os.remove, tmp_path)
 
         except asyncio.CancelledError:
+            finishes_here = False
             log.info("Video classification task cancelled", event_id=frigate_event)
             # The acquisition stage removes its own file until it hands the clip over.
             if tmp_path is not None:
@@ -2404,6 +2418,23 @@ class AutoVideoClassifierService:
                 outcome="failed",
                 reason="video_exception",
             )
+        finally:
+            if finishes_here:
+                self._note_finished_run(frigate_event, media_miss, source)
+
+    def _record_media_miss_with_snapshot_fallback(self, frigate_event: str, media_miss: str) -> None:
+        """Keep an automatic run's media miss on Health when it switches to snapshot fallback.
+
+        The window counts the miss either way; this is the evidence Health lists beside it, so a
+        background run that often falls back is not left with a count and nothing to show.
+        """
+        self._record_diagnostic(
+            frigate_event,
+            reason_code=media_miss,
+            message="Frigate had no event or clip for video analysis. The run switched to snapshot fallback.",
+            severity="warning",
+            context={"error": media_miss, "snapshot_fallback": True},
+        )
 
     def _record_diagnostic(
         self,
@@ -2788,6 +2819,9 @@ class AutoVideoClassifierService:
     ) -> None:
         if frigate_event in self._worker_failure_retry_tasks:
             return
+        # The queue task that owned the visit clears its manual marker when it returns, so the
+        # retry carries the owner's request itself, as the precheck retry does.
+        manual_requested = source == "manual" or frigate_event in self._manual_requested_ids
 
         async def _delayed_requeue() -> None:
             try:
@@ -2802,6 +2836,8 @@ class AutoVideoClassifierService:
                     event_id=frigate_event,
                 )
                 return
+            if manual_requested:
+                self._manual_requested_ids.add(frigate_event)
             outcome = await self.queue_classification(
                 frigate_event,
                 camera,
@@ -2822,11 +2858,19 @@ class AutoVideoClassifierService:
             self._worker_failure_requeues.pop(frigate_event, None)
             await self._update_status(frigate_event, "failed", error=reason_code, broadcast=True)
             self._record_failure(frigate_event, reason_code, source=source)
+            # The run handed to this retry ends here; its clip had loaded, so Frigate kept it.
+            self._note_finished_run(frigate_event, None, source)
+            self._manual_requested_ids.discard(frigate_event)
             await self._broadcast_reclassification_completed(frigate_event, [], outcome="failed", reason=reason_code)
 
         task = create_background_task(_delayed_requeue(), name=f"video_classifier_requeue:{frigate_event}")
         self._track_retry_task(
-            frigate_event, task, self._worker_failure_retry_tasks, source=source, phase="waiting_for_worker"
+            frigate_event,
+            task,
+            self._worker_failure_retry_tasks,
+            source=source,
+            phase="waiting_for_worker",
+            manual_requested=manual_requested,
         )
 
     def _cancel_worker_failure_requeues(self) -> None:

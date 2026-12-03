@@ -171,6 +171,11 @@ function inferAffectedArea(event: BackendDiagnosticEvent, job?: IncidentJobState
 }
 
 function buildIncidentKey(event: BackendDiagnosticEvent): string {
+    // A rate-based miss is judged by its own live reading, so it never shares an incident with
+    // another fault on the same visit: grouped together, one would overwrite the other's state.
+    const component = normalizeString(event.component, 'unknown').toLowerCase();
+    const reasonCode = normalizeString(event.reason_code, 'unknown_reason').toLowerCase();
+    if (findNotice(component, reasonCode)) return `notice:${component}:${reasonCode}`;
     const jobId = normalizeString(event.job_id);
     if (jobId) return `job:${jobId}`;
     const correlationKey = normalizeString(event.correlation_key);

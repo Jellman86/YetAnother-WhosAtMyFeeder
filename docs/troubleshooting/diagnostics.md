@@ -82,8 +82,9 @@ rare again.** and returns to a notice, still dismissed, once misses are rare aga
 ## Frigate had no event or clip for video analysis
 
 Automatic video analysis asks Frigate for each visit's event and clip. A bird that flies past too
-briefly often leaves neither, and the capture is already saved from its snapshot, so a run that
-ends with `event_not_found`, `clip_not_found`, `clip_not_retained` or `clip_unavailable` is listed
+briefly often leaves neither. YA-WAMF can still show the visit if it kept a local photograph. For
+visits without one, the missing-media setting determines whether the record stays in history.
+A run that encounters `event_not_found`, `clip_not_found`, `clip_not_retained` or `clip_unavailable` is listed
 as **Frigate had no event or clip for a visit's video analysis.** under **Noted, not an open
 issue**, not counted in the sidebar. It becomes an open issue once misses are common among the
 last 50 automatic video runs: at least 15 runs measured, at least 5 misses, and at least a quarter
@@ -91,10 +92,28 @@ of the runs. While open, Health shows how many of those recent runs had no event
 what to check in Frigate, and explains that it cannot be dismissed while misses are common. Because
 only recent runs count, the issue closes by itself once Frigate keeps clips again, without a
 restart. The backend reports this as `video_classifier.media_misses_common` in `/health`, beside
-`media_miss_count` and `media_attempts`. Video analysis you start yourself reports its own result
-and is not counted. A clip that would not decode, a run that took too long, and a worker fault are
-open issues from the first time. [Frigate "Event Not Found"](frigate-event-not-found.md) explains
-what to check when misses are common.
+`media_miss_count` and `media_attempts`.
+
+- **What is measured:** every automatic run that finishes counts once, whatever its result, so a run
+  that found its clip but could not name the bird still counts as Frigate keeping the clip. A
+  background run that falls back to the snapshot after Frigate had no event or clip still counts
+  as a miss, and is listed under the same notice.
+- **What is not:** video analysis you start yourself on one visit reports its own result and is not
+  counted, nor is a run you joined while it was queued. **Analyse all unknowns** in Settings runs
+  as background work and is counted. A run that is cancelled, or is waiting to retry, counts only
+  once it finishes.
+- **Turning automatic video analysis off:** new visits are no longer analysed, so the runs measured
+  for them are left out and only background runs are judged. The issue does not stay open with
+  nothing left to close it.
+- **A quiet feeder:** recovery depends on new runs. With few visits, the issue can stay open until
+  enough new runs find their clips.
+- **Clear error history:** removes the listed entry along with everything else. While misses stay
+  common, the issue comes back with the next miss; until then Health has nothing to list for it.
+
+A clip that would not decode, a run that took too long, and a worker fault that reach the error
+history are open issues from the first time, and are listed separately from a miss on the same
+visit. [Frigate "Event Not Found"](frigate-event-not-found.md) explains what to check when misses
+are common.
 
 ## A slow save
 

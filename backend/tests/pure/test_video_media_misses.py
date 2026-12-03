@@ -50,18 +50,41 @@ def test_the_media_miss_reasons_are_frigate_saying_it_has_no_event_or_clip():
 def test_the_window_keeps_only_the_most_recent_runs_so_it_heals_once_frigate_keeps_clips_again():
     window = VideoMediaMissWindow()
     for _ in range(VIDEO_MEDIA_MISSES_WINDOW):
-        window.record(missed=True)
-    assert window.status() == {
+        window.record(missed=True, source="live")
+    assert window.status(include_live=True) == {
         "media_misses_common": True,
         "media_miss_count": VIDEO_MEDIA_MISSES_WINDOW,
         "media_attempts": VIDEO_MEDIA_MISSES_WINDOW,
     }
 
     for _ in range(VIDEO_MEDIA_MISSES_WINDOW - 12):
-        window.record(missed=False)
+        window.record(missed=False, source="live")
 
-    assert window.status() == {"media_misses_common": False, "media_miss_count": 12, "media_attempts": 50}
+    assert window.status(include_live=True) == {
+        "media_misses_common": False,
+        "media_miss_count": 12,
+        "media_attempts": 50,
+    }
 
 
 def test_an_empty_window_reports_nothing_common():
-    assert VideoMediaMissWindow().status() == {"media_misses_common": False, "media_miss_count": 0, "media_attempts": 0}
+    assert VideoMediaMissWindow().status(include_live=True) == {
+        "media_misses_common": False,
+        "media_miss_count": 0,
+        "media_attempts": 0,
+    }
+
+
+def test_with_live_analysis_turned_off_only_the_background_runs_still_happening_are_judged():
+    window = VideoMediaMissWindow()
+    for _ in range(20):
+        window.record(missed=True, source="live")
+    for _ in range(3):
+        window.record(missed=True, source="maintenance")
+
+    assert window.status(include_live=False) == {
+        "media_misses_common": False,
+        "media_miss_count": 3,
+        "media_attempts": 3,
+    }
+    assert window.status(include_live=True)["media_misses_common"] is True

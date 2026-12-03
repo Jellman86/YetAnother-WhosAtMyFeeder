@@ -268,6 +268,23 @@ function videoMediaMisses(misses: number, attempts: number, common: boolean) {
     return payload;
 }
 
+test('a video timeout on the same visit as a rare Frigate miss stays an open issue beside the notice (#1191)', async ({ page }) => {
+    const payload = videoMediaMisses(2, 50, false);
+    // The backend lists the newest first; both entries carry the visit's video key.
+    payload.backend_diagnostics.events = [{
+        id: 'diag:test:video-timeout', timestamp: '2026-11-13T08:20:00Z', source: 'video_classifier', component: 'auto_video_classifier',
+        stage: null, reason_code: 'video_timeout', message: 'Video classification timed out', severity: 'error', event_id: 'evt-flyby',
+        context: null, correlation_key: 'video:evt-flyby', count: 1, first_seen: '2026-11-13T08:20:00Z', last_seen: '2026-11-13T08:20:00Z'
+    }, ...payload.backend_diagnostics.events] as never[];
+    await openHealth(page, payload);
+
+    await expect(page.locator('[data-health-status-pill]')).not.toHaveText('Healthy');
+    await expect(page.locator('#app-sidebar')).toContainText('needs attention');
+    await expect(page.locator('[data-health-open-incident]')).toHaveCount(1);
+    await expect(page.locator('[data-health-open-incident]')).toContainText("Analysing a visit's video clip took too long and was stopped.");
+    await expect(page.locator('[data-health-notices]')).toContainText("Frigate had no event or clip for a visit's video analysis.");
+});
+
 test('Frigate missing a few clips for video analysis leaves Health healthy and is listed as a notice (#1191)', async ({ page }) => {
     await openHealth(page, videoMediaMisses(2, 50, false));
 

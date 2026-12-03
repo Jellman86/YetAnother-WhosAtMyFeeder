@@ -175,7 +175,11 @@ curl -N "http://localhost:9852/api/sse?ticket=$TICKET"
   are measured and Frigate had no event or clip (`event_not_found`, `clip_not_found`,
   `clip_not_retained` or `clip_unavailable`) for at least 5 of them and a quarter or more.
   `video_classifier.media_miss_count` and `video_classifier.media_attempts` give the figures.
-  The window forgets older runs, so the flag turns `false` again once Frigate keeps clips.
+  Every automatic run that finishes counts once, whatever its result. The window forgets older
+  runs, so the flag turns `false` again once Frigate keeps clips. While automatic video analysis
+  is turned off, only background runs are judged. `GET /health` is not typed in the OpenAPI
+  document; the same three fields are typed on `AnalysisStatusResponse`, which
+  `GET /api/maintenance/analysis/status` returns.
 - `GET /ready`: startup readiness (returns `503` until ready, and while a startup warning stands).
   The `503` body is the same report, so `startup_started_at` is still readable from it. This exact
   public path is proxied through both monolithic and split frontend deployments and is not cacheable.

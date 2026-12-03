@@ -134,15 +134,18 @@ permanently deleted.
 ### When Health calls it an open issue
 
 A missing event or clip during automatic video analysis is listed on Health under **Noted, not
-an open issue** while it is rare, because the capture is already saved from its snapshot. It
+an open issue** while it is rare, because the visit was already named from its snapshot. It
 becomes an open issue only when Frigate had no event or clip for at least 5 of the last 15 to 50
 automatic video runs, and a quarter or more of them. That usually means recordings are off for
 the camera, or Frigate keeps them for less time than the video queue takes to reach a visit:
 check `record.enabled` and the camera's recording retention against the [recommended Frigate
 recording setup](../setup/frigate-config.md). The issue closes by itself as new runs find their
 clips.
-Video analysis you start yourself on an old visit is not counted, since its clip may simply have
-expired.
+Video analysis you start yourself on one visit is not counted, since its clip may simply have
+expired. **Analyse all unknowns** runs as background work and is counted. If you turn automatic
+video analysis off, only background runs are judged. Whether YA-WAMF keeps the visit's record when
+Frigate no longer has its media is set by the missing-media policy (see When Frigate loses a visit
+above).
 
 Missing events, clips and snapshots do not count as inference circuit failures. Worker crashes
 and inference timeouts still count, including when a snapshot fallback cannot recover the job.

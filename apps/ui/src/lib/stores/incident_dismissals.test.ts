@@ -143,6 +143,38 @@ describe('dismissed Health items', () => {
         expect(store.dismissedIncidents.map((incident) => [incident.status, incident.liveReason, incident.dismissed])).toEqual([['notice', null, true]]);
     });
 
+    describe('a Frigate media miss and a real fault on the same visit share its video key', () => {
+        const video = (overrides: Partial<BackendDiagnosticEvent> = {}) => entry({
+            source: 'video_classifier', component: 'auto_video_classifier', correlation_key: 'video:evt-one', ...overrides
+        });
+        const rare = { video_classifier: { circuit_open: false, media_misses_common: false } };
+        const common = { video_classifier: { circuit_open: false, media_misses_common: true } };
+
+        it.each(['clip_decode_failed', 'video_timeout', 'video_worker_unavailable', 'video_exception'])(
+            'keeps %s an open issue beside a rare miss, in either order', (reason) => {
+                const miss = video({ reason_code: 'event_not_found', severity: 'warning' });
+                const fault = video({ id: 'diag:1:2', reason_code: reason, severity: 'error', timestamp: '2026-11-18T07:01:00Z', last_seen: '2026-11-18T07:01:00Z' });
+                for (const events of [[fault, miss], [miss, fault]]) {
+                    const store = createIncidentWorkspaceStore();
+                    store.ingestWorkspacePayload(workspace(events, rare));
+                    expect(store.currentIssues.map((incident) => [incident.primaryReasonCode, incident.status])).toEqual([[reason, 'open']]);
+                    expect(store.notices.map((incident) => incident.primaryReasonCode)).toEqual(['event_not_found']);
+                }
+            }
+        );
+
+        it('reopens a miss dismissed while rare once common, beside a dismissed fault, in either order', () => {
+            const miss = video({ reason_code: 'event_not_found', severity: 'warning', dismissed: true, timestamp: '2026-11-18T07:01:00Z', last_seen: '2026-11-18T07:01:00Z' });
+            const fault = video({ id: 'diag:1:2', reason_code: 'video_timeout', severity: 'error', dismissed: true });
+            for (const events of [[miss, fault], [fault, miss]]) {
+                const store = createIncidentWorkspaceStore();
+                store.ingestWorkspacePayload(workspace(events, common));
+                expect(store.currentIssues.map((incident) => [incident.primaryReasonCode, incident.liveReason, incident.dismissed])).toEqual([['event_not_found', 'common', false]]);
+                expect(store.dismissedIncidents.map((incident) => incident.primaryReasonCode)).toEqual(['video_timeout']);
+            }
+        });
+    });
+
     it('lets a stateful incident be dismissed once its live check has measured it closed', () => {
         const store = createIncidentWorkspaceStore();
         const finder = entry({ component: 'bird_finder', reason_code: 'rfdetr_cpu_fallback', severity: 'warning', dismissed: true });

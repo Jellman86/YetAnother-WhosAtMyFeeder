@@ -42,17 +42,24 @@ def video_media_misses_common(outcomes: Iterable[bool]) -> bool:
 
 
 class VideoMediaMissWindow:
-    """The outcomes of the most recent automatic video runs: whether Frigate had no event or clip."""
+    """The most recent automatic video runs: which queue ran each, and whether Frigate had no event or clip."""
 
     def __init__(self) -> None:
-        self._outcomes: deque[bool] = deque(maxlen=VIDEO_MEDIA_MISSES_WINDOW)
+        self._outcomes: deque[tuple[str, bool]] = deque(maxlen=VIDEO_MEDIA_MISSES_WINDOW)
 
-    def record(self, *, missed: bool) -> None:
-        self._outcomes.append(missed)
+    def record(self, *, missed: bool, source: str) -> None:
+        self._outcomes.append((source, missed))
 
-    def status(self) -> dict[str, bool | int]:
+    def status(self, *, include_live: bool) -> dict[str, bool | int]:
+        """The judgement over the runs that still happen.
+
+        With automatic analysis of new visits turned off no live run will follow, so live runs
+        already measured are left out rather than holding an issue open that nothing can close.
+        Background runs, such as analysing older unknown visits, are still measured.
+        """
+        judged = [missed for source, missed in self._outcomes if include_live or source != "live"]
         return {
-            "media_misses_common": video_media_misses_common(self._outcomes),
-            "media_miss_count": sum(self._outcomes),
-            "media_attempts": len(self._outcomes),
+            "media_misses_common": video_media_misses_common(judged),
+            "media_miss_count": sum(judged),
+            "media_attempts": len(judged),
         }
