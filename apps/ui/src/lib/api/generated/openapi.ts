@@ -4436,6 +4436,7 @@ export interface paths {
     lng?: number | null;
     max_results?: number | null;
     scientific_name?: string | null;
+    species_code?: string | null;
     species_name?: string | null;
 };
       requestBody: unknown;

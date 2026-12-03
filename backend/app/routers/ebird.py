@@ -588,6 +588,14 @@ async def get_nearby_observations(
     request: Request,
     species_name: Optional[str] = Query(None, description="Species common/scientific name"),
     scientific_name: Optional[str] = Query(None, description="Scientific name fallback"),
+    species_code: Optional[str] = Query(
+        None,
+        pattern=r"^[a-z0-9]{3,12}$",
+        description=(
+            "eBird code of the taxon to search, as a Notable nearby report carries it; used before the names. "
+            "A subspecies group's code searches its species."
+        ),
+    ),
     lat: Optional[float] = Query(None, ge=-90, le=90, description=_LAT_OVERRIDE),
     lng: Optional[float] = Query(None, ge=-180, le=180, description=_LNG_OVERRIDE),
     dist_km: Optional[int] = Query(None, ge=1, le=50, description="Search radius in km"),
@@ -602,9 +610,8 @@ async def get_nearby_observations(
     back = days_back or settings.ebird.default_days_back
     max_results = max_results or settings.ebird.max_results
 
-    species_code = None
     warning = None
-    if species_name:
+    if not species_code and species_name:
         species_code = await ebird_service.resolve_species_code(species_name)
 
     if not species_code and scientific_name:
@@ -612,6 +619,10 @@ async def get_nearby_observations(
 
     if (species_name or scientific_name) and not species_code:
         warning = "Species code not found for provided name(s); returning general nearby sightings"
+    if species_code:
+        # eBird answers this read for a species, so a subspecies group such as
+        # "Fox Sparrow (Red)" asks for its species, whose reports include the group's (#1173).
+        species_code = await ebird_service.species_level_code(species_code)
 
     try:
         items = await ebird_service.get_recent_observations(
@@ -623,7 +634,7 @@ async def get_nearby_observations(
             species_code=species_code,
             # Notable nearby lists reports eBird has not reviewed yet, so the same bird opened
             # from it must not come back empty (#1173). Each result says whether it was reviewed.
-            include_provisional=bool(species_name or scientific_name),
+            include_provisional=bool(species_code or species_name or scientific_name),
         )
     except Exception as e:
         log.error("eBird nearby search failed", error=safe_connection_error(e))

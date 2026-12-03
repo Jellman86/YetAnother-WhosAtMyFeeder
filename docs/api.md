@@ -2124,9 +2124,14 @@ history, hidden-event, and camera-privacy restrictions as the paginated event li
 - eBird:
   - `GET /api/ebird/export` (owner only; guests receive `403`). Exports precise configured location, camera names and non-hidden history in the selected date range. Local CSV export does not require enabling eBird or configuring its API key. Supported legacy owner authentication and auth-disabled owner-equivalent access are preserved.
   - `GET /api/ebird/nearby`: recent eBird sightings around the feeder. A request with
-    `species_name` or `scientific_name` includes provisional sightings. If neither name can be
-    resolved to an eBird species code, the response contains general sightings and a warning.
-    Each sighting includes eBird's validity and review flags, `obs_valid` and `obs_reviewed`.
+    `species_code`, `species_name` or `scientific_name` includes provisional sightings.
+    `species_code` is an eBird code (3 to 12 lowercase letters and digits, as a Notable nearby
+    report carries it) and is used before the names; anything else is refused with `422`. A
+    subspecies group, such as Fox Sparrow (Red), is searched as its species, named by `reportAs`
+    in eBird's taxonomy, because eBird answers this read per species; `species_code` in the
+    response is the code searched. If no code is given and neither name can be resolved, the
+    response contains general sightings and a warning. Each sighting includes eBird's validity and
+    review flags, `obs_valid` and `obs_reviewed`.
   - `GET /api/ebird/notable`: recent rare or unusual reports around the feeder.
 
   Both are public reads when public access is on, held to the guest rate limit, because each one

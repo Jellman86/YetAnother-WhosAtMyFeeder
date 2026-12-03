@@ -120,6 +120,18 @@
     let summaryLoading = $state(true);
     let selectedEvent = $state<Detection | null>(null);
     let selectedSpecies = $state<string | null>(null);
+    // The eBird code of the Notable nearby report the card was opened from, so it is not looked up again by name.
+    let selectedEbirdCode = $state<string | null>(null);
+
+    function openSpecies(species: string, ebirdSpeciesCode?: string): void {
+        selectedSpecies = species;
+        selectedEbirdCode = ebirdSpeciesCode ?? null;
+    }
+
+    function closeSpecies(): void {
+        selectedSpecies = null;
+        selectedEbirdCode = null;
+    }
     let notableRefreshKey = $state(0);
 
     const birdnetEnabled = $derived(
@@ -1028,7 +1040,7 @@
                     canConfigure={canReview}
                     refreshKey={notableRefreshKey}
                     onconfigure={() => onnavigate?.(settingsPartPath('networks'))}
-                    onselectspecies={(species) => (selectedSpecies = species)}
+                    onselectspecies={(species, code) => openSpecies(species, code)}
                 />
 
                 <div data-dashboard-top-visitors>
@@ -1091,7 +1103,7 @@
     bind:record={selectedEvent}
     bind:video
     bind:visit={openedVisit}
-    onViewSpecies={(species: string) => (selectedSpecies = species)}
+    onViewSpecies={(species: string) => openSpecies(species)}
     onbirdschanged={handleBirdsChanged}
 />
 
@@ -1119,9 +1131,9 @@
 {/if}
 
 {#if selectedSpecies}
-    <LazyModal loader={loadSpeciesDetailModal} onclose={() => (selectedSpecies = null)}>
+    <LazyModal loader={loadSpeciesDetailModal} onclose={closeSpecies}>
         {#snippet children(SpeciesDetailModal)}
-            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies} onclose={() => selectedSpecies = null} />{/if}
+            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies} ebirdSpeciesCode={selectedEbirdCode} onclose={closeSpecies} />{/if}
         {/snippet}
     </LazyModal>
 {/if}
