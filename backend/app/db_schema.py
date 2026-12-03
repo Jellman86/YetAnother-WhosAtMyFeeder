@@ -15,6 +15,7 @@ from sqlalchemy import (
     PrimaryKeyConstraint,
     CheckConstraint,
     DateTime,
+    text,
 )
 from sqlalchemy.sql import func
 
@@ -91,7 +92,11 @@ Index("idx_detections_time", detections.c.detection_time)
 Index("idx_detections_species", detections.c.display_name)
 Index("idx_detections_hidden", detections.c.is_hidden)
 Index(
-    "idx_detections_hidden_species_time", detections.c.is_hidden, detections.c.display_name, detections.c.detection_time
+    "idx_detections_visible_species_time",
+    detections.c.is_hidden,
+    detections.c.display_name,
+    detections.c.detection_time,
+    sqlite_where=text("is_hidden = 0 AND TRIM(COALESCE(display_name, '')) != ''"),
 )
 Index("idx_detections_camera", detections.c.camera_name)
 Index("idx_detections_camera_time", detections.c.camera_name, detections.c.detection_time)

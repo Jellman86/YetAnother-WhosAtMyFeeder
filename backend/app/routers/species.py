@@ -410,11 +410,16 @@ async def _hydrate_species_search_results(
             if not taxonomy or taxonomy.get("is_not_found"):
                 return
 
-            if not item.get("scientific_name") and taxonomy.get("scientific_name"):
-                item["scientific_name"] = taxonomy.get("scientific_name")
+            scientific_name = taxonomy.get("scientific_name")
+            if not item.get("scientific_name") and scientific_name:
+                item["scientific_name"] = scientific_name
 
             common_name = taxonomy.get("common_name")
             taxa_id = taxonomy.get("taxa_id")
+            if item.get("scientific_name") == scientific_name:
+                if item.get("taxa_id") is None:
+                    item["taxa_id"] = taxa_id
+                item.setdefault("canonical_common_name", common_name)
             if lang != "en" and taxa_id:
                 try:
                     localized = await asyncio.wait_for(
@@ -434,7 +439,6 @@ async def _hydrate_species_search_results(
 
             if not item.get("common_name") and common_name:
                 item["common_name"] = common_name
-                item["canonical_common_name"] = taxonomy.get("common_name")
 
     await asyncio.gather(*(_hydrate_one(item) for item in candidates), return_exceptions=True)
 
@@ -542,6 +546,7 @@ def _is_blocked_search_result(label: str, result: dict) -> bool:
         scientific_name=result["scientific_name"],
         common_name=result["common_name"],
         taxa_id=result["taxa_id"],
+        extra_labels=[result.get("canonical_common_name")],
     )
 
 

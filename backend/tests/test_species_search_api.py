@@ -482,8 +482,18 @@ async def test_species_search_opening_list_leaves_out_the_owners_own_unknown_bir
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "blocked_entry",
+    [
+        BlockedSpeciesEntry(scientific_name="Parus major", taxa_id=145252),
+        BlockedSpeciesEntry(taxa_id=145252),
+        BlockedSpeciesEntry(common_name="Great Tit"),
+    ],
+    ids=["scientific-name", "taxon-id", "canonical-common-name"],
+)
 async def test_species_search_opening_list_leaves_out_a_species_only_hydration_shows_is_blocked(
     client: httpx.AsyncClient,
+    blocked_entry: BlockedSpeciesEntry,
 ):
     """A recorded local name that hydration resolves to a blocked species is not offered (#1188).
 
@@ -502,15 +512,21 @@ async def test_species_search_opening_list_leaves_out_a_species_only_hydration_s
         return {"scientific_name": label, "common_name": None, "taxa_id": None, "is_not_found": True}
 
     original_blocked = settings.classification.blocked_species
-    settings.classification.blocked_species = [BlockedSpeciesEntry(scientific_name="Parus major", taxa_id=145252)]
+    settings.classification.blocked_species = [blocked_entry]
     try:
         with (
             patch("app.routers.species.get_classifier", return_value=_MockClassifier([])),
             _feeder_history(["Kohlmeise", "Feeder species one"]),
             patch("app.routers.species._lookup_species_search_taxonomy", AsyncMock(side_effect=fake_lookup)),
             patch("app.routers.species.taxonomy_service.get_names", new=AsyncMock(side_effect=fake_get_names)),
+            patch(
+                "app.routers.species.taxonomy_service.get_localized_common_name",
+                new=AsyncMock(return_value="Kohlmeise"),
+            ),
         ):
-            response = await client.get("/api/species/search?q=&limit=20&hydrate_missing=true")
+            response = await client.get(
+                "/api/species/search?q=&limit=20&hydrate_missing=true", headers={"Accept-Language": "de"}
+            )
     finally:
         settings.classification.blocked_species = original_blocked
 

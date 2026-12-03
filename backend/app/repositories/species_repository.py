@@ -8,10 +8,10 @@ import aiosqlite
 from app.utils.species_aliases import looks_like_scientific_name, parse_species_alias_label
 
 
-# The species picker's opening ranking. It reads only idx_detections_hidden_species_time (the flag,
-# the name and the time), so it never visits a capture's row (#1188).
+# The picker can rank from the covering index alone. Require the index because older
+# statistics can otherwise send the ranking back to the hidden-flag index (#1188).
 MOST_DETECTED_LABELS_SQL = """
-    SELECT display_name FROM detections
+    SELECT display_name FROM detections INDEXED BY idx_detections_visible_species_time
     WHERE is_hidden = 0 AND TRIM(COALESCE(display_name, '')) != ''
     GROUP BY display_name
     ORDER BY COUNT(*) DESC, MAX(detection_time) DESC
