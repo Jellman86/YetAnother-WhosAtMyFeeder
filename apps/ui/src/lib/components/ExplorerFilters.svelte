@@ -12,6 +12,7 @@
     import type { ExplorerDatePreset as DatePreset } from '../utils/explorer-query';
     import { savedVisitGapMs } from '../stores/public_settings.svelte';
     import type { ExplorerFacetCounts } from '../utils/explorer-facets';
+    import { periodOutlastsHistory } from '../utils/explorer-history';
 
     /** A species option, named as the owner names birds: a primary name and, when shown, the other. */
     type ExplorerSpeciesOption = EventFilterSpecies & { display_secondary?: string | null };
@@ -52,6 +53,8 @@
         canSeeHidden: boolean;
         customStartDate: string;
         customEndDate: string;
+        /** Owner-only: the days of history kept, 0 for everything; null where it is not the reader's to know. */
+        historyDays?: number | null;
         refreshing?: boolean;
         /** Whether the counts beside each choice describe the results on screen. */
         counts?: ExplorerFacetCounts;
@@ -108,6 +111,7 @@
         canSeeHidden,
         customStartDate,
         customEndDate,
+        historyDays = null,
         refreshing = false,
         counts = 'current',
         countsVisits = true,
@@ -184,6 +188,28 @@
         const { key, fallback } = DATE_PRESET_LABELS[preset];
         return $_(`events.filters.${key}`, { default: fallback });
     }
+
+    // The duration is named as Settings offers it, so the owner recognises their own choice.
+    const HISTORY_DURATION_LABELS: Readonly<Record<number, { key: string; fallback: string }>> = {
+        7: { key: 'retention_week', fallback: '1 week' },
+        14: { key: 'retention_weeks', fallback: '2 weeks' },
+        30: { key: 'retention_month', fallback: '1 month' },
+        90: { key: 'retention_months', fallback: '3 months' },
+        365: { key: 'retention_year', fallback: '1 year' }
+    };
+    // Clean-up deletes older captures (favourites and each species' newest stay), so a period
+    // reaching past them shows fewer results and counts than its name suggests (#1133).
+    const historyHint = $derived.by(() => {
+        if (historyDays === null || !periodOutlastsHistory(datePreset, { start: customStartDate, end: customEndDate }, historyDays, new Date())) return '';
+        const named = HISTORY_DURATION_LABELS[historyDays];
+        const duration = named
+            ? $_(`settings.data.${named.key}`, { default: named.fallback })
+            : $_('events.filters.history_days', { values: { days: historyDays }, default: '{days, plural, one {# day} other {# days}}' });
+        return $_('events.filters.history_hint', {
+            values: { duration },
+            default: 'Most captures older than your history duration ({duration}) are deleted, so counts for older days are incomplete.'
+        });
+    });
 
     const speciesLabel = $derived(
         species.find((item) => item.value === speciesFilter)?.display_name ?? speciesFilter
@@ -472,6 +498,7 @@
                     options={datePresets.map((preset) => ({ value: preset, label: datePresetLabel(preset) }))}
                     onchange={(next) => onchange({ datePreset: next })}
                     labelledBy="explorer-when-heading"
+                    describedBy={historyHint ? 'explorer-history-hint' : undefined}
                     layout="wrap"
                     size="sm"
                     class="mt-2"
@@ -502,6 +529,9 @@
                             />
                         </label>
                     </div>
+                {/if}
+                {#if historyHint}
+                    <p id="explorer-history-hint" class="mt-1.5 px-1 text-2xs leading-4 text-muted" data-explorer-history-hint>{historyHint}</p>
                 {/if}
             </div>
 

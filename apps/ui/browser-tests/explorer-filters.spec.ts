@@ -6,7 +6,7 @@ const species = [
     ...Array.from({ length: 24 }, (_, index) => ({ value: `species-${index}`, display_name: `Species ${index + 1}`, count: 1 }))
 ];
 
-async function openFilters(page: Page) {
+async function openFilters(page: Page, fixture = '') {
     const requests: URL[] = [];
     await page.route('https://fonts.googleapis.com/**', route => route.fulfill({ contentType: 'text/css', body: '' }));
     await page.route('https://fonts.gstatic.com/**', route => route.abort());
@@ -21,7 +21,7 @@ async function openFilters(page: Page) {
         if (url.pathname === '/api/events' || url.pathname.endsWith('/labels')) return route.fulfill({ json: [] });
         return route.fulfill({ json: {} });
     });
-    await page.goto('/browser-tests/owner-history.html?surface=explorer');
+    await page.goto(`/browser-tests/owner-history.html?surface=explorer${fixture}`);
     const toggle = page.locator('[data-explorer-filter-toggle]');
     await expect(page.locator('[data-events-filter-bar]')).toBeVisible();
     if ((page.viewportSize()?.width ?? 1280) < 1024) {
@@ -137,4 +137,38 @@ test('how results are shown is chosen in the filters, explained in words, and ke
     await page.getByRole('button', { name: 'Clear all', exact: true }).click();
     await expect(captures).toHaveAttribute('aria-pressed', 'true');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test('under When, the owner is told where a period reaches past the history duration they keep (#1133)', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openFilters(page, '&retention=7');
+    const when = page.getByRole('group', { name: 'When' });
+    const hint = when.locator('[data-explorer-history-hint]');
+    const words = 'Most captures older than your history duration (1 week) are deleted, so counts for older days are incomplete.';
+    // All time is the Explorer's first period, and it reaches past one week.
+    await expect(when.getByRole('button', { name: 'All time', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(hint).toHaveText(words);
+    await expect(when.getByRole('button', { name: 'All time', exact: true })).toHaveAccessibleDescription(words);
+    await when.getByRole('button', { name: 'Last 30 days', exact: true }).click();
+    await expect(hint).toHaveText(words);
+    // A week is kept whole, so the last 7 days and anything shorter say nothing.
+    for (const period of ['Last 7 days', 'Today', 'Last 24 hours']) {
+        await when.getByRole('button', { name: period, exact: true }).click();
+        await expect(hint, period).toHaveCount(0);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test('an owner who keeps everything, and a guest, see no history duration under When (#1133)', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openFilters(page, '&retention=0');
+    const when = page.getByRole('group', { name: 'When' });
+    await expect(when.getByRole('button', { name: 'All time', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(when.locator('[data-explorer-history-hint]')).toHaveCount(0);
+
+    // A guest's history is bounded by what the owner shares, which the owner's duration does not describe.
+    await page.goto('/browser-tests/owner-history.html?surface=explorer&guest=1&retention=7');
+    await expect(page.locator('[data-events-filter-bar]')).toBeVisible();
+    await expect(page.getByRole('group', { name: 'When' }).getByRole('button', { name: 'All time', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('[data-explorer-history-hint]')).toHaveCount(0);
 });

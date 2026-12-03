@@ -44,6 +44,8 @@
     "custom_range": "Del {start} al {end}",
     "custom_from": "Desde el {start}",
     "custom_until": "Hasta el {end}",
+    "history_hint": "La mayoría de las capturas anteriores a tu duración del historial ({duration}) se eliminan, así que los recuentos de días anteriores están incompletos.",
+    "history_days": "{days, plural, one {# día} other {# días}}",
     "no_species": "Aún no hay especies registradas."
   },
   "sort": {

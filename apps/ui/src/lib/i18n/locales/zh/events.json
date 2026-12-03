@@ -44,6 +44,8 @@
     "custom_range": "{start} 至 {end}",
     "custom_from": "{start} 起",
     "custom_until": "截至 {end}",
+    "history_hint": "早于你的历史时长（{duration}）的拍摄大多会被删除，因此更早日期的计数不完整。",
+    "history_days": "{days, plural, other {# 天}}",
     "no_species": "尚未记录任何物种。"
   },
   "sort": {

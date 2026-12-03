@@ -44,6 +44,8 @@
     "custom_range": "Dal {start} al {end}",
     "custom_from": "Dal {start}",
     "custom_until": "Fino al {end}",
+    "history_hint": "La maggior parte delle acquisizioni più vecchie della tua durata cronologia ({duration}) viene eliminata, quindi i conteggi dei giorni precedenti sono incompleti.",
+    "history_days": "{days, plural, one {# giorno} other {# giorni}}",
     "no_species": "Nessuna specie registrata finora."
   },
   "sort": {

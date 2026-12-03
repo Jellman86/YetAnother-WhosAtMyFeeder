@@ -44,6 +44,8 @@
     "custom_range": "{start} to {end}",
     "custom_from": "From {start}",
     "custom_until": "Until {end}",
+    "history_hint": "Most captures older than your history duration ({duration}) are deleted, so counts for older days are incomplete.",
+    "history_days": "{days, plural, one {# day} other {# days}}",
     "no_species": "No species recorded yet."
   },
   "sort": {

@@ -2336,6 +2336,7 @@
             {hiddenCount}
             {customStartDate}
             {customEndDate}
+            historyDays={authStore.hasOwnerAccess ? (settingsStore.settings?.retention_days ?? null) : null}
             canSeeHidden={authStore.hasOwnerAccess}
             refreshing={refreshingFilterOptions}
             counts={facetCounts}
