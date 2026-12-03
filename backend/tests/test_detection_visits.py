@@ -78,6 +78,22 @@ async def test_unique_catalogue_identity_bridges_legacy_rows(repo):
 
 
 @pytest.mark.asyncio
+async def test_captures_saved_without_a_scientific_name_still_fold_by_their_label(repo):
+    # A capture whose label nothing resolved keeps no scientific name (#1166).
+    robins = [await capture(repo, number, seconds, species="European Robin") for number, seconds in [(0, 0), (1, 20)]]
+    wren = await capture(repo, 2, 30, species="Eurasian Wren")
+    await repo.db.execute(
+        "UPDATE detections SET scientific_name = NULL WHERE frigate_event IN (?, ?, ?)", (*robins, wren)
+    )
+    await repo.db.commit()
+
+    visits, total, _ = await repo.list_visits(start=START, end=START + timedelta(minutes=1))
+
+    assert total == 2
+    assert sorted(visit["capture_count"] for visit in visits) == [1, 2]
+
+
+@pytest.mark.asyncio
 async def test_running_end_time_keeps_overlapping_short_events_together(repo):
     first = await capture(repo, 0, 0)
     await repo.save_event_bounds(

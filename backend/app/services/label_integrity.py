@@ -17,7 +17,7 @@ import hashlib
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Sequence
 
 import structlog
 
@@ -120,6 +120,55 @@ def published_label_format(model_id: str, region: Optional[str] = None) -> Optio
                 variant = (spec.get("region_variants") or {}).get(region_key)
                 return declared(variant, spec)
             return declared(spec)
+        for variant in spec.get("variants", []) or []:
+            if isinstance(variant, dict) and str(variant.get("id") or "") == wanted:
+                return declared(variant, spec)
+    return None
+
+
+def declared_label_format(
+    model_id: Optional[str],
+    *,
+    model_sha256: Optional[str] = None,
+    registry: Optional[Sequence[object]] = None,
+) -> Optional[str]:
+    """The label grammar declared for the model that produced a classification result.
+
+    A result names its model by id, and a regional model's id covers several
+    label files. The weights checksum the result carries says which region
+    produced it; without one, only a grammar every region shares is an answer.
+    A model outside the registry declares nothing.
+    """
+    if registry is None:
+        from app.services.model_manager import REMOTE_REGISTRY
+
+        registry = REMOTE_REGISTRY
+    wanted = str(model_id or "").strip()
+    if not wanted:
+        return None
+    weights = str(model_sha256 or "").strip().lower() or None
+
+    def declared(entry: object, parent: Optional[dict] = None) -> Optional[str]:
+        if not isinstance(entry, dict):
+            return None
+        value = str(entry.get("label_format") or "").strip()
+        if not value and parent is not None:
+            value = str(parent.get("label_format") or "").strip()
+        return value or None
+
+    for spec in registry:
+        if not isinstance(spec, dict):
+            continue
+        if str(spec.get("id") or "") == wanted:
+            regions = [entry for entry in (spec.get("region_variants") or {}).values() if isinstance(entry, dict)]
+            if weights:
+                for region in regions:
+                    if str(region.get("sha256") or "").strip().lower() == weights:
+                        return declared(region, spec)
+            if not regions:
+                return declared(spec)
+            shared = {declared(region, spec) for region in regions}
+            return shared.pop() if len(shared) == 1 else None
         for variant in spec.get("variants", []) or []:
             if isinstance(variant, dict) and str(variant.get("id") or "") == wanted:
                 return declared(variant, spec)

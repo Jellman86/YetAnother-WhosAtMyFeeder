@@ -488,7 +488,7 @@ async def test_apply_video_result_does_not_treat_object_score_as_sublabel_confid
 
 
 @pytest.mark.asyncio
-async def test_save_detection_falls_back_when_taxonomy_lookup_times_out(mock_deps):
+async def test_save_detection_reads_a_binomial_models_label_when_taxonomy_lookup_times_out(mock_deps):
     classifier = MagicMock()
     service = DetectionService(classifier)
 
@@ -511,7 +511,7 @@ async def test_save_detection_falls_back_when_taxonomy_lookup_times_out(mock_dep
             frigate_event="evt-tax-timeout",
             camera="cam1",
             start_time=1700000000,
-            classification={"label": "Parus major", "score": 0.93, "index": 1},
+            classification={"label": "Parus major", "score": 0.93, "index": 1, "model_id": "eva02_large_inat21"},
             frigate_score=0.88,
             sub_label=None,
         )
@@ -576,6 +576,161 @@ async def test_video_promotion_keeps_an_unresolved_common_name_as_the_capture_la
     assert stored["display_name"] == stored["category_name"] == label
     assert stored["scientific_name"] is None
     assert mock_deps["audio"].correlate_species.await_args.kwargs["species_name"] == label
+
+
+def _unresolved_video_capture(frigate_event: str) -> Detection:
+    return Detection(
+        detection_time=datetime.now(),
+        detection_index=0,
+        score=0.2,
+        display_name="Unknown Bird",
+        category_name="Unknown Bird",
+        frigate_event=frigate_event,
+        camera_name="cam1",
+    )
+
+
+async def _save_with_taxonomy(service: DetectionService, mock_deps, frigate_event: str, classification: dict):
+    mock_deps["repo"].upsert_if_higher_score = AsyncMock(return_value=(True, False))
+    mock_deps["repo"].get_by_frigate_event = AsyncMock(return_value=None)
+    with (
+        patch("app.services.detection_service.TAXONOMY_LOOKUP_TIMEOUT_SECONDS", 0.01),
+        patch(
+            "app.services.detection_service.create_background_task", side_effect=lambda coro, name=None: coro.close()
+        ),
+    ):
+        await service.save_detection(
+            frigate_event=frigate_event,
+            camera="cam1",
+            start_time=1700000000,
+            classification=classification,
+            frigate_score=0.88,
+            sub_label=None,
+        )
+    return mock_deps["repo"].upsert_if_higher_score.await_args.args[0]
+
+
+async def _never_answers(_label):
+    await asyncio.sleep(0.05)
+    return {"scientific_name": "ShouldNotReach"}
+
+
+@pytest.mark.asyncio
+async def test_a_timed_out_lookup_never_stores_a_common_name_label_as_the_scientific_name(mock_deps):
+    mock_deps["taxonomy"].get_names = AsyncMock(side_effect=_never_answers)
+
+    stored = await _save_with_taxonomy(
+        DetectionService(MagicMock()),
+        mock_deps,
+        "timeout-common-name",
+        {"label": "European Robin", "score": 0.93, "index": 1, "model_id": "eu_medium_focalnet_b"},
+    )
+
+    assert stored.display_name == stored.category_name == "European Robin"
+    assert stored.scientific_name is None
+
+
+@pytest.mark.asyncio
+async def test_a_failed_lookup_never_stores_a_plumage_label_as_the_scientific_name(mock_deps):
+    mock_deps["taxonomy"].get_names = AsyncMock(side_effect=RuntimeError("taxonomy service down"))
+    label = "Lesser Goldfinch (Female/juvenile)"
+
+    stored = await _save_with_taxonomy(
+        DetectionService(MagicMock()),
+        mock_deps,
+        "failed-plumage-label",
+        {"label": label, "score": 0.93, "index": 1, "model_id": "small_birds"},
+    )
+
+    assert stored.display_name == stored.category_name == label
+    assert stored.scientific_name is None
+
+
+@pytest.mark.asyncio
+async def test_a_timed_out_lookup_does_not_trust_a_binomial_shape_from_an_undeclared_model(mock_deps):
+    mock_deps["taxonomy"].get_names = AsyncMock(side_effect=_never_answers)
+
+    stored = await _save_with_taxonomy(
+        DetectionService(MagicMock()),
+        mock_deps,
+        "timeout-sideloaded",
+        {"label": "African crake", "score": 0.93, "index": 1, "model_id": "sideloaded_model"},
+    )
+
+    assert stored.display_name == "African crake"
+    assert stored.scientific_name is None
+
+
+@pytest.mark.asyncio
+async def test_a_lookup_miss_keeps_the_binomial_a_scientific_model_declares(mock_deps):
+    mock_deps["taxonomy"].get_names.return_value = {"scientific_name": "Parus major", "is_not_found": True}
+
+    stored = await _save_with_taxonomy(
+        DetectionService(MagicMock()),
+        mock_deps,
+        "miss-binomial-model",
+        {"label": "Parus major", "score": 0.93, "index": 1, "model_id": "eva02_large_inat21"},
+    )
+
+    assert stored.scientific_name == "Parus major"
+
+
+@pytest.mark.asyncio
+async def test_a_lookup_miss_keeps_the_binomial_a_hierarchy_model_reports(mock_deps):
+    # The classifier hands out a hierarchy line already shortened to `Genus species`.
+    mock_deps["taxonomy"].get_names.return_value = {"scientific_name": "Cyanistes caeruleus", "is_not_found": True}
+
+    stored = await _save_with_taxonomy(
+        DetectionService(MagicMock()),
+        mock_deps,
+        "miss-hierarchy-model",
+        {"label": "Cyanistes caeruleus", "score": 0.93, "index": 1, "model_id": "rope_vit_b14_inat21"},
+    )
+
+    assert stored.scientific_name == "Cyanistes caeruleus"
+
+
+@pytest.mark.asyncio
+async def test_a_frigate_sublabel_fallback_stores_no_scientific_name_when_the_lookup_times_out(mock_deps):
+    mock_deps["taxonomy"].get_names = AsyncMock(side_effect=_never_answers)
+
+    stored = await _save_with_taxonomy(
+        DetectionService(MagicMock()),
+        mock_deps,
+        "timeout-frigate-fallback",
+        {"label": "Parus major", "score": 0.93, "index": -1, "source": "frigate_fallback"},
+    )
+
+    assert stored.scientific_name is None
+
+
+@pytest.mark.asyncio
+async def test_video_promotion_never_stores_an_unresolved_common_name_as_the_scientific_name(mock_deps):
+    existing = _unresolved_video_capture("video-unresolved-common")
+    mock_deps["repo"].get_by_frigate_event = AsyncMock(return_value=existing)
+    mock_deps["taxonomy"].get_names.return_value = {}
+
+    assert await DetectionService(MagicMock()).apply_video_result(
+        existing.frigate_event, "European Robin", 0.95, 1, video_model_id="eu_medium_focalnet_b"
+    )
+
+    stored = mock_deps["repo"].update_primary_classification.await_args.kwargs
+    assert stored["display_name"] == stored["category_name"] == "European Robin"
+    assert stored["scientific_name"] is None
+    assert mock_deps["audio"].correlate_species.await_args.kwargs["species_name"] == "European Robin"
+
+
+@pytest.mark.asyncio
+async def test_video_promotion_keeps_the_binomial_a_scientific_model_declares_on_a_miss(mock_deps):
+    existing = _unresolved_video_capture("video-miss-binomial")
+    mock_deps["repo"].get_by_frigate_event = AsyncMock(return_value=existing)
+    mock_deps["taxonomy"].get_names.return_value = {"scientific_name": "Parus major", "is_not_found": True}
+
+    assert await DetectionService(MagicMock()).apply_video_result(
+        existing.frigate_event, "Parus major", 0.95, 1, video_model_id="eva02_large_inat21"
+    )
+
+    assert mock_deps["repo"].update_primary_classification.await_args.kwargs["scientific_name"] == "Parus major"
 
 
 @pytest.mark.asyncio

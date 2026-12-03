@@ -10,7 +10,8 @@ from app.config import settings
 from app.models.classification_evidence import ClassificationEvidence
 from app.repositories.detection_repository import INITIAL_LABEL_SOURCE_FRIGATE_SUBLABEL, Detection, DetectionRepository
 from app.services.classifier_service import ClassifierService
-from app.services.model_taxon_map import scientific_name_from_label
+from app.services.label_integrity import declared_label_format
+from app.services.model_taxon_map import capture_scientific_name
 from app.services.species_catalog_resolver import ShadowResolution, species_catalog_resolver
 from app.services.broadcaster import broadcaster
 from app.services.range_filter import RangeCandidate, RangeDecision, decide_range_admission
@@ -731,14 +732,14 @@ class DetectionService:
             scientific_name = None
             common_name = None
             taxa_id = None
-        elif taxonomy.get("is_not_found"):
-            # Only a scientific name encoded in the classifier's label is evidence here.
-            scientific_name = scientific_name_from_label(
-                classification["label"] if classification.get("source") != "frigate_fallback" else None,
-                label_format="scientific_hierarchy",
-            )
         else:
-            scientific_name = scientific_name or label
+            scientific_name = capture_scientific_name(
+                taxonomy,
+                classification["label"] if classification.get("source") != "frigate_fallback" else None,
+                label_format=declared_label_format(
+                    classification.get("model_id"), model_sha256=classification.get("model_sha256")
+                ),
+            )
 
         # Re-check blocked list against taxonomy-resolved canonical names so that
         # blocking by scientific name catches models that output common names and vice versa.
@@ -1233,10 +1234,12 @@ class DetectionService:
                     scientific_name = None
                     common_name = None
                     taxa_id = None
-                elif taxonomy.get("is_not_found"):
-                    scientific_name = scientific_name_from_label(video_label, label_format="scientific_hierarchy")
                 else:
-                    scientific_name = scientific_name or new_species
+                    scientific_name = capture_scientific_name(
+                        taxonomy,
+                        video_label,
+                        label_format=declared_label_format(video_model_id, model_sha256=video_model_sha256),
+                    )
 
                 # Determine display name with localized lookup
                 localized_name = None
