@@ -363,8 +363,11 @@ equal segments with whole words in every language and text size. **When** follow
 When the owner keeps a finite history duration and the chosen period reaches past it (All time,
 Last 30 days or Last 7 days when they hold more days than are kept, or a custom range starting
 earlier), a short note beneath it names the history duration and says that older days may be
-incomplete (#1133). A guest's history is bounded by what the owner shares, which that
-duration does not describe, so a guest sees no such line. The species list shows the eight most
+incomplete (#1133). A custom range is judged against the viewer's current day, so a rail left open
+over midnight shows the note once the range holds more days than are kept. A guest's history is
+bounded by what the owner shares, which that duration does not describe, so a guest sees no such
+line. When the owner's settings cannot be read, birds are still listed, without the note; only a
+Garden view waits for the settings and says why. The species list shows the eight most
 recorded species, plus any chosen one, then **Show all N species**. One search box
 (`ExplorerSearch`, a combobox) finds species, groups, cameras, days and record IDs. It is a page
 control, not a filter: on a desktop it starts the Explorer's header row, before the view switch,

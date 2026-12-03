@@ -13,6 +13,7 @@
     import { savedVisitGapMs } from '../stores/public_settings.svelte';
     import type { ExplorerFacetCounts } from '../utils/explorer-facets';
     import { periodOutlastsHistory } from '../utils/explorer-history';
+    import { msUntilNextLocalMidnight } from '../pages/audio-history-window';
 
     /** A species option, named as the owner names birds: a primary name and, when shown, the other. */
     type ExplorerSpeciesOption = EventFilterSpecies & { display_secondary?: string | null };
@@ -197,10 +198,18 @@
         90: { key: 'retention_months', fallback: '3 months' },
         365: { key: 'retention_year', fallback: '1 year' }
     };
-    // Clean-up deletes older captures (favourites and each species' newest stay), so a period
-    // reaching past them shows fewer results and counts than its name suggests (#1133).
+    // A custom range holds one more day after each midnight, so the rail keeps the viewer's day
+    // current while it stays open rather than judging the range against the day it was chosen on.
+    let viewerToday = $state(new Date());
+    $effect(() => {
+        void viewerToday;
+        const timer = setTimeout(() => { viewerToday = new Date(); }, msUntilNextLocalMidnight(new Date()) + 1000);
+        return () => clearTimeout(timer);
+    });
+    // Clean-up can delete older captures (favourites and each species' newest stay), so a period
+    // reaching past the history duration may show fewer results and counts than its name suggests (#1133).
     const historyHint = $derived.by(() => {
-        if (historyDays === null || !periodOutlastsHistory(datePreset, { start: customStartDate, end: customEndDate }, historyDays, new Date())) return '';
+        if (historyDays === null || !periodOutlastsHistory(datePreset, { start: customStartDate, end: customEndDate }, historyDays, viewerToday)) return '';
         const named = HISTORY_DURATION_LABELS[historyDays];
         const duration = named
             ? $_(`settings.data.${named.key}`, { default: named.fallback })

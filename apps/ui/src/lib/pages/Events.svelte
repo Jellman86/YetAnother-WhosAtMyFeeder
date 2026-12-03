@@ -265,14 +265,16 @@
         error = null;
         // Whether Garden can be read is an owner setting. Reading before it is known sent a Garden
         // link to bird visits, then labelled them an empty Garden queue, so an owner's read waits
-        // for a successful settings read and stops, saying why, when there is none. Visitors read
-        // the public projection and never load owner settings.
+        // for a successful settings read. Only Garden depends on it: when there is none, a Garden
+        // view (from a link or this device's choice) stops and says why, while birds are read as
+        // usual, without Garden or the history duration. Visitors read the public projection and
+        // never load owner settings.
         // The settings store alone decides whether settings are known: its read joins one in
         // flight, answers from the copy it holds, and rejects when there is none to be had.
         if (authStore.hasOwnerAccess) {
             const settingsKnown = await settingsStore.read().then(() => true, () => false);
             if (!load.isCurrent()) return;
-            if (!settingsKnown) {
+            if (!settingsKnown && explorerSubjectsStore.value === 'garden') {
                 error = $_('events.settings_unavailable', { default: 'Your settings could not be loaded, so the Explorer cannot tell which visitors to show. Nothing was changed. Try again in a moment.' });
                 loading = false;
                 return;

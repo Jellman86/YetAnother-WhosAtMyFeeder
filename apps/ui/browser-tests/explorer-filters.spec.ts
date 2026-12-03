@@ -6,7 +6,7 @@ const species = [
     ...Array.from({ length: 24 }, (_, index) => ({ value: `species-${index}`, display_name: `Species ${index + 1}`, count: 1 }))
 ];
 
-async function openFilters(page: Page, fixture = '') {
+async function openFilters(page: Page, fixture = '', { settingsFail = false }: { settingsFail?: boolean } = {}) {
     const requests: URL[] = [];
     await page.route('https://fonts.googleapis.com/**', route => route.fulfill({ contentType: 'text/css', body: '' }));
     await page.route('https://fonts.gstatic.com/**', route => route.abort());
@@ -19,6 +19,7 @@ async function openFilters(page: Page, fixture = '') {
         if (url.pathname === '/api/visits') return route.fulfill({ json: { total: 0, gap_seconds: 60, visits: [] } });
         if (url.pathname === '/api/events/count') return route.fulfill({ json: { count: 1 } });
         if (url.pathname === '/api/events' || url.pathname.endsWith('/labels')) return route.fulfill({ json: [] });
+        if (url.pathname === '/api/settings' && settingsFail) return route.fulfill({ status: 500, json: { detail: 'Internal Server Error' } });
         return route.fulfill({ json: {} });
     });
     await page.goto(`/browser-tests/owner-history.html?surface=explorer${fixture}`);
@@ -178,4 +179,33 @@ test('an owner who keeps everything, and a guest, see no history duration under 
     await expect(page.locator('[data-events-filter-bar]')).toBeVisible();
     await expect(page.getByRole('group', { name: 'When' }).getByRole('button', { name: 'All time', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('[data-explorer-history-hint]')).toHaveCount(0);
+});
+
+test('an owner whose settings could not be read still gets their bird visits, without the history duration (#1133)', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    // settings=late: the page reads /api/settings itself, and here that read fails.
+    const requests = await openFilters(page, '&settings=late', { settingsFail: true });
+    expect(requests.some(url => url.pathname === '/api/settings')).toBe(true);
+    // Birds need no owner setting, so their visits and counts are read as usual.
+    await expect.poll(() => requests.some(url => url.pathname === '/api/visits')).toBe(true);
+    await expect(page.locator('[data-explorer-error]')).toHaveCount(0);
+    // The history duration is an owner setting that was not read, so nothing is said about it.
+    await expect(page.getByRole('group', { name: 'When' }).getByRole('button', { name: 'All time', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('[data-explorer-history-hint]')).toHaveCount(0);
+});
+
+test('a custom range left open over midnight is judged against the new day (#1133)', async ({ page }) => {
+    // The fixture's browser runs in London, which is on UTC in December.
+    await page.clock.install({ time: new Date('2026-12-03T23:58:00Z') });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openFilters(page, '&retention=7');
+    const when = page.getByRole('group', { name: 'When' });
+    const hint = when.locator('[data-explorer-history-hint]');
+    await when.getByRole('button', { name: 'Custom', exact: true }).click();
+    // On 3 December, a range from 27 November is today and the six days before it: all kept.
+    await when.getByLabel('From').fill('2026-11-27');
+    await expect(hint).toHaveCount(0);
+    // After midnight the same range holds eight days, one more than a week.
+    await page.clock.fastForward('05:00');
+    await expect(hint).toHaveText('History duration is 1 week, so older days may be incomplete.');
 });
