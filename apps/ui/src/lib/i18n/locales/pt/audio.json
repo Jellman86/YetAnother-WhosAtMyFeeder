@@ -64,6 +64,8 @@
     "viewing_hidden": "Mostrando cantos ocultos. Restaure qualquer canto para incluí-lo novamente no histórico e na correspondência de áudio do YA-WAMF.",
     "back_to_visible": "Mostrar cantos visíveis",
     "empty_hidden": "Nenhum canto oculto corresponde a estes filtros.",
+    "page_emptied_refreshing": "Não restam cantos nesta página. Lendo a lista novamente.",
+    "page_emptied_stale": "Não restam cantos nesta página desde essa leitura. Selecione Tentar novamente para ler a lista outra vez.",
     "search_label": "Pesquisar histórico de cantos",
     "search_placeholder": "Pesquisar espécie ou fonte…",
     "search_species_placeholder": "Pesquisar espécie…",

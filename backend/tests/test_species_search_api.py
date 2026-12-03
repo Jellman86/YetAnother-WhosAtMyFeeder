@@ -460,6 +460,81 @@ async def test_species_search_opening_list_fills_the_limit_past_species_it_leave
 
 
 @pytest.mark.asyncio
+async def test_species_search_opening_list_leaves_out_the_owners_own_unknown_bird_labels(client: httpx.AsyncClient):
+    """A label the owner set to mean Unknown bird is no species "seen at this feeder" (#1188)."""
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+    ranked = ["Mystery feeder bird", "Feeder species one"]
+
+    original_unknown = settings.classification.unknown_bird_labels
+    settings.classification.unknown_bird_labels = ["Mystery feeder bird"]
+    try:
+        with (
+            patch("app.routers.species.get_classifier", return_value=_MockClassifier([])),
+            _feeder_history(ranked),
+        ):
+            response = await client.get("/api/species/search", params={"q": "", "limit": 20})
+    finally:
+        settings.classification.unknown_bird_labels = original_unknown
+
+    assert response.status_code == 200, response.text
+    assert [row["display_name"] for row in response.json()] == ["Feeder species one"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "blocked_entry",
+    [
+        BlockedSpeciesEntry(scientific_name="Parus major", taxa_id=145252),
+        BlockedSpeciesEntry(taxa_id=145252),
+        BlockedSpeciesEntry(common_name="Great Tit"),
+    ],
+    ids=["scientific-name", "taxon-id", "canonical-common-name"],
+)
+async def test_species_search_opening_list_leaves_out_a_species_only_hydration_shows_is_blocked(
+    client: httpx.AsyncClient,
+    blocked_entry: BlockedSpeciesEntry,
+):
+    """A recorded local name that hydration resolves to a blocked species is not offered (#1188).
+
+    Picking it would only be refused: the owner blocked that species, and the picker
+    says what this feeder has seen that can still be named.
+    """
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+
+    async def fake_lookup(_db, *, label: str, lang: str):
+        return (None, None, None)
+
+    async def fake_get_names(label: str):
+        if label == "Kohlmeise":
+            return {"scientific_name": "Parus major", "common_name": "Great Tit", "taxa_id": 145252}
+        return {"scientific_name": label, "common_name": None, "taxa_id": None, "is_not_found": True}
+
+    original_blocked = settings.classification.blocked_species
+    settings.classification.blocked_species = [blocked_entry]
+    try:
+        with (
+            patch("app.routers.species.get_classifier", return_value=_MockClassifier([])),
+            _feeder_history(["Kohlmeise", "Feeder species one"]),
+            patch("app.routers.species._lookup_species_search_taxonomy", AsyncMock(side_effect=fake_lookup)),
+            patch("app.routers.species.taxonomy_service.get_names", new=AsyncMock(side_effect=fake_get_names)),
+            patch(
+                "app.routers.species.taxonomy_service.get_localized_common_name",
+                new=AsyncMock(return_value="Kohlmeise"),
+            ),
+        ):
+            response = await client.get(
+                "/api/species/search?q=&limit=20&hydrate_missing=true", headers={"Accept-Language": "de"}
+            )
+    finally:
+        settings.classification.blocked_species = original_blocked
+
+    assert response.status_code == 200, response.text
+    assert [row["display_name"] for row in response.json()] == ["Feeder species one"]
+
+
+@pytest.mark.asyncio
 async def test_species_search_with_no_feeder_history_opens_empty(client: httpx.AsyncClient):
     """A fresh install has nothing "seen at this feeder": the picker shows its empty state and the search."""
     settings.auth.enabled = False

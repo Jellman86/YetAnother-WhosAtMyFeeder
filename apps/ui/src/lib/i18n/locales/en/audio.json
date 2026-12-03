@@ -64,6 +64,8 @@
     "viewing_hidden": "Showing hidden calls. Restore any call to include it in YA-WAMF history and audio matching again.",
     "back_to_visible": "Show visible calls",
     "empty_hidden": "No hidden calls match these filters.",
+    "page_emptied_refreshing": "No calls left on this page. Reading the list again.",
+    "page_emptied_stale": "No calls left on this page from that reading. Select Retry to read the list again.",
     "search_label": "Search call history",
     "search_placeholder": "Search species or source…",
     "search_species_placeholder": "Search species…",

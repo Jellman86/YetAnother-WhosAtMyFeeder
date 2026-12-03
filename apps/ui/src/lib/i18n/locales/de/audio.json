@@ -64,6 +64,8 @@
     "viewing_hidden": "Ausgeblendete Rufe werden angezeigt. Stellen Sie einen Ruf wieder her, damit er wieder im Verlauf und im Audio-Abgleich erscheint.",
     "back_to_visible": "Sichtbare Rufe anzeigen",
     "empty_hidden": "Keine ausgeblendeten Rufe passen zu diesen Filtern.",
+    "page_emptied_refreshing": "Auf dieser Seite sind keine Rufe mehr. Die Liste wird neu gelesen.",
+    "page_emptied_stale": "Auf dieser Seite sind seit diesem Stand keine Rufe mehr. Wählen Sie Wiederholen, um die Liste neu zu lesen.",
     "search_label": "Rufverlauf durchsuchen",
     "search_placeholder": "Art oder Quelle suchen…",
     "search_species_placeholder": "Art suchen…",

@@ -64,6 +64,8 @@
     "viewing_hidden": "Visualizzazione dei richiami nascosti. Ripristina un richiamo per includerlo di nuovo nella cronologia e nella corrispondenza audio di YA-WAMF.",
     "back_to_visible": "Mostra richiami visibili",
     "empty_hidden": "Nessun richiamo nascosto corrisponde a questi filtri.",
+    "page_emptied_refreshing": "Non restano canti in questa pagina. Rilettura dell’elenco in corso.",
+    "page_emptied_stale": "Da quella lettura non restano canti in questa pagina. Seleziona Riprova per rileggere l’elenco.",
     "search_label": "Cerca nella cronologia dei richiami",
     "search_placeholder": "Cerca specie o sorgente…",
     "search_species_placeholder": "Cerca specie…",

@@ -64,6 +64,8 @@
     "viewing_hidden": "非表示の鳴き声を表示しています。復元すると YA-WAMF の履歴と音声照合に再び含まれます。",
     "back_to_visible": "表示中の鳴き声に戻る",
     "empty_hidden": "これらの条件に一致する非表示の鳴き声はありません。",
+    "page_emptied_refreshing": "このページに残っている鳴き声はありません。一覧を読み直しています。",
+    "page_emptied_stale": "その読み取り以降、このページに残っている鳴き声はありません。一覧を読み直すには「再試行」を選んでください。",
     "search_label": "鳴き声履歴を検索",
     "search_placeholder": "種名またはソースを検索…",
     "search_species_placeholder": "種名を検索…",

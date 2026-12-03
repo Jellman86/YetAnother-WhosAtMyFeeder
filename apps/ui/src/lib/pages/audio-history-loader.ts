@@ -33,6 +33,12 @@ export function createAudioHistoryLoader<Request = undefined>(options: {
      */
     begin: (state: { refreshing: boolean }) => void;
     apply: (history: AudioHistoryResponse, summary: AudioSummaryResponse, heatmap: AudioHeatmapRead, request: Request) => void;
+    /**
+     * Calls hidden elsewhere can leave the page asked for past the end of the list: no rows, though
+     * calls remain. Returns true once the page has moved its request to a page that has them; that
+     * request is then read instead, and the empty page is never shown.
+     */
+    movedPastEnd?: (history: AudioHistoryResponse, request: Request) => boolean;
     clear: () => void;
     fail: (error: unknown, state: { stale: boolean }) => void;
     finish: () => void;
@@ -43,7 +49,7 @@ export function createAudioHistoryLoader<Request = undefined>(options: {
         shownKey = null;
         options.clear();
     }
-    return {
+    const loader = {
         async load(invalidated = false): Promise<void> {
             const requestGeneration = ++generation;
             // Without a resolver there is nothing to settle, and every callback ignores its argument.
@@ -60,6 +66,11 @@ export function createAudioHistoryLoader<Request = undefined>(options: {
                 const [history, summary] = await Promise.all([options.fetchHistory(request), options.fetchSummary(request)]);
                 const heatmap = await heatmapRead;
                 if (requestGeneration === generation) {
+                    if (options.movedPastEnd?.(history, request)) {
+                        // A newer load now owns the page; this one neither applies nor finishes.
+                        void loader.load();
+                        return;
+                    }
                     options.apply(history, summary, heatmap, request);
                     shownKey = key;
                 }
@@ -79,4 +90,5 @@ export function createAudioHistoryLoader<Request = undefined>(options: {
         },
         dispose() { generation += 1; }
     };
+    return loader;
 }

@@ -8,6 +8,16 @@ import aiosqlite
 from app.utils.species_aliases import looks_like_scientific_name, parse_species_alias_label
 
 
+# The picker can rank from the covering index alone. Require the index because older
+# statistics can otherwise send the ranking back to the hidden-flag index (#1188).
+MOST_DETECTED_LABELS_SQL = """
+    SELECT display_name FROM detections INDEXED BY idx_detections_visible_species_time
+    WHERE is_hidden = 0 AND TRIM(COALESCE(display_name, '')) != ''
+    GROUP BY display_name
+    ORDER BY COUNT(*) DESC, MAX(detection_time) DESC
+"""
+
+
 class SpeciesRepository:
     """Own SQL used by the species HTTP surface."""
 
@@ -302,12 +312,7 @@ class SpeciesRepository:
         Not limited: the caller drops names it will not offer (Unknown bird, blocked species) and
         then takes its page, and an installation records tens of species, not thousands.
         """
-        async with self.db.execute(
-            """SELECT display_name FROM detections
-               WHERE is_hidden = 0 AND TRIM(COALESCE(display_name, '')) != ''
-               GROUP BY display_name
-               ORDER BY COUNT(*) DESC, MAX(detection_time) DESC"""
-        ) as cursor:
+        async with self.db.execute(MOST_DETECTED_LABELS_SQL) as cursor:
             return [row[0] for row in await cursor.fetchall()]
 
     async def clear_cached_info(self, species_name: str, taxa_id: int | None) -> None:

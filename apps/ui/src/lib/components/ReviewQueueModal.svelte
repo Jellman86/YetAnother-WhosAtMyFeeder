@@ -126,6 +126,10 @@
         !confirmed ? 0 : onfinish && reading ? waitingBeyond(stillSkipped(session), reading) : moreWaiting
     );
 
+    function withoutEvent(eventIds: ReadonlySet<string>, eventId: string): ReadonlySet<string> {
+        return eventIds.has(eventId) ? new Set([...eventIds].filter((id) => id !== eventId)) : eventIds;
+    }
+
     function withoutBlocked(eventIds: ReadonlySet<string>, blocked: ReadonlySet<string>): ReadonlySet<string> {
         if (eventIds.size === 0 || blocked.size === 0) return eventIds;
         return new Set([...eventIds].filter((id) => !blocked.has(id)));
@@ -622,12 +626,12 @@
             : `${saved} ${$_('dashboard.review_session.undo_not_offered', { default: 'Its photo changed with the species, so it cannot be undone here.' })}`;
     });
     // Where the skipped captures go next time is said only once the server has every skip; a skip
-    // that never arrived is named instead, as the page's error already said when it failed.
+    // that never arrived, or that the server refused while the capture still waits, is named instead.
     const skippedPlacement = $derived.by((): string => {
         const waiting = stillSkipped(session);
         if (waiting.length === 0 || !onskip) return '';
         const statuses = waiting.map((eventId) => skipStatuses?.get(eventId));
-        const failed = statuses.filter((status) => status === 'failed').length;
+        const failed = statuses.filter((status) => status === 'failed' || status === 'refused').length;
         if (failed > 0) {
             return $_('dashboard.review_session.skipped_not_saved', {
                 values: { count: failed },
@@ -660,6 +664,8 @@
         try {
             const restored = await onundo(decidedCapture, decision.undoToken);
             walkState = returnTo(decision.before, decision.eventId, { ...decidedCapture, ...restored });
+            // Undone, the block no longer keeps the capture open: the reading decides again whether it waits.
+            if (decision.kind === 'blocked') blockedHere = withoutEvent(blockedHere, decision.eventId);
             lastDecision = { ...decision, undoToken: null };
             undoStatus = 'undone';
             await tick();

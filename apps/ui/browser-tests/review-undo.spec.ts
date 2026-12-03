@@ -26,6 +26,8 @@ interface Fixture {
     undoes: Array<{ id: string; token: string }>;
     /** What the undo answers: the capture restored, or a refusal. */
     undoAnswer: 'restore' | 'changed';
+    /** Captures another tab decided or hid, which a full read no longer lists. */
+    decidedElsewhere?: Set<string>;
 }
 
 async function serve(page: Page, queue: Array<typeof starling | typeof unknown>, fixture: Fixture): Promise<void> {
@@ -63,7 +65,7 @@ async function serve(page: Page, queue: Array<typeof starling | typeof unknown>,
         }
         if (path === '/api/events') return route.fulfill({ json: queue });
         if (path === '/api/events/review-queue') {
-            const waiting = queue.filter(event => !decided.has(event.frigate_event));
+            const waiting = queue.filter(event => !decided.has(event.frigate_event) && !fixture.decidedElsewhere?.has(event.frigate_event));
             return route.fulfill({ json: {
                 items: waiting.map(event => ({ event, reason: reasons[event.frigate_event] })), total: waiting.length,
                 unresolved_count: waiting.length, additional_new_species_count: 0, window_start: start, window_end: new Date().toISOString()
@@ -169,6 +171,25 @@ test('a block is undone on the capture it was made on', async ({ page }) => {
     await expect.poll(() => fixture.undoes.map(undone => undone.id)).toEqual(['review-starling']);
     await expect(modal.locator('[data-review-position]')).toHaveText('1 of 2');
     await expect(modal.getByRole('button', { name: 'Block this species' })).toBeVisible();
+});
+
+test('a capture whose block was undone leaves once another tab decides it', async ({ page }) => {
+    const fixture: Fixture = { undoes: [], undoAnswer: 'restore', decidedElsewhere: new Set() };
+    await serve(page, [starling, unknown], fixture);
+    const modal = await openQueue(page);
+    await modal.getByRole('button', { name: 'Block this species' }).click();
+    await expect(modal.locator('[data-review-decision]')).toContainText("Blocked Tristram's Starling.");
+
+    // Another tab decides the starling, so the reading taken after the Undo no longer lists it.
+    fixture.decidedElsewhere?.add('review-starling');
+    await modal.locator('[data-review-decision]').getByRole('button', { name: 'Undo' }).click();
+
+    await expect.poll(() => fixture.undoes.map(undone => undone.id)).toEqual(['review-starling']);
+    await expect(modal.locator('img[src*="review-unknown"]').first()).toBeVisible();
+    await expect(modal.getByRole('button', { name: "Confirm Tristram's Starling", exact: true })).toHaveCount(0);
+    await modal.getByRole('button', { name: 'Skip for now' }).click();
+    await modal.getByRole('button', { name: 'Skip for now' }).click();
+    await expect(modal.locator('[data-review-position]')).toHaveText('0 decided, 1 skipped, 1 no longer waiting');
 });
 
 test('an undo refused because the capture changed says so and offers no second try', async ({ page }) => {

@@ -68,6 +68,20 @@ class ReviewQueueEntry:
     species_sightings: Optional[int] = None
 
 
+# Needs your call's scan, read after every decision. Written as `is_hidden = 0 OR is_hidden IS
+# NULL`, SQLite without planner statistics searched the hidden-flag index twice and visited every
+# visible capture in the history; one COALESCE term keeps the search on the time index.
+WAITING_IN_WINDOW_SQL = """
+    SELECT d.id, d.frigate_event, d.detection_time, d.display_name, d.category_name, d.score,
+           d.review_deferred_at
+    FROM detections d
+    WHERE COALESCE(d.is_hidden, 0) = 0
+      AND COALESCE(d.manual_tagged, 0) = 0
+      AND d.detection_time >= ?
+      AND d.detection_time <= ?
+"""
+
+
 @dataclass(frozen=True)
 class _WaitingCapture:
     at: datetime
@@ -2270,18 +2284,7 @@ class DetectionRepository:
         # Text bounds a day wider than the window keep the index in use for every stored format.
         wide_start = (window_start - timedelta(days=1)).date().isoformat()
         wide_end = (window_end + timedelta(days=2)).date().isoformat()
-        async with self.db.execute(
-            """
-            SELECT d.id, d.frigate_event, d.detection_time, d.display_name, d.category_name, d.score,
-                   d.review_deferred_at
-            FROM detections d
-            WHERE (d.is_hidden = 0 OR d.is_hidden IS NULL)
-              AND COALESCE(d.manual_tagged, 0) = 0
-              AND d.detection_time >= ?
-              AND d.detection_time <= ?
-            """,
-            (wide_start, wide_end),
-        ) as cursor:
+        async with self.db.execute(WAITING_IN_WINDOW_SQL, (wide_start, wide_end)) as cursor:
             rows = await cursor.fetchall()
 
         waiting: dict[str, _WaitingCapture] = {}
