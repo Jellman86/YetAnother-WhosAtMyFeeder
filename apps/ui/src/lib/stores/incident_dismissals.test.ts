@@ -122,6 +122,27 @@ describe('dismissed Health items', () => {
         expect(store.dismissedIncidents.map((incident) => [incident.status, incident.live, incident.dismissed])).toEqual([['resolved', false, true]]);
     });
 
+    it.each([
+        ['video analysis', 'auto_video_classifier', 'event_not_found', (common: boolean) => ({ video_classifier: { circuit_open: false, media_misses_common: common } })],
+        ['snapshots', 'event_processor', 'drop_classify_snapshot_unavailable', (common: boolean) => ({ event_pipeline: { snapshot_misses_common: common } })]
+    ])('shows a Frigate miss in %s dismissed as a notice again once misses become common (#1139)', (_area, component, reason, health) => {
+        const store = createIncidentWorkspaceStore();
+        const miss = entry({ component, reason_code: reason, severity: 'warning', dismissed: true });
+
+        store.ingestWorkspacePayload(workspace([miss], health(false)));
+        expect(store.notices).toHaveLength(0);
+        expect(store.dismissedIncidents.map((incident) => [incident.status, incident.dismissed])).toEqual([['notice', true]]);
+
+        // Misses became common without a new occurrence of this entry, so the backend still marks it dismissed.
+        store.ingestWorkspacePayload(workspace([miss], health(true)));
+        expect(store.currentIssues.map((incident) => [incident.status, incident.live, incident.dismissed])).toEqual([['open', true, false]]);
+        expect(store.dismissedIncidents).toHaveLength(0);
+
+        // Rare again: the owner's dismissal hides the notice once more.
+        store.ingestWorkspacePayload(workspace([miss], health(false)));
+        expect(store.dismissedIncidents.map((incident) => [incident.status, incident.dismissed])).toEqual([['notice', true]]);
+    });
+
     it('lets a stateful incident be dismissed once its live check has measured it closed', () => {
         const store = createIncidentWorkspaceStore();
         const finder = entry({ component: 'bird_finder', reason_code: 'rfdetr_cpu_fallback', severity: 'warning', dismissed: true });

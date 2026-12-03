@@ -116,9 +116,9 @@ recorded as `drop_classify_snapshot_unavailable`.
 | Reason code | Component | What it means | Detection kept? |
 |---|---|---|---|
 | `precheck_cache_bypass` | event processor | The event was gone from Frigate, but YA-WAMF had cached the clip and classified from it. | ✅ kept |
-| `event_not_found` | event processor / video | Frigate had no event and no cached copy existed. | ⚠️ classify failed |
+| `event_not_found` | event processor / video | Frigate had no event and no cached copy existed. A notice on Health unless common in video analysis (below). | ⚠️ classify failed |
 | `drop_classify_snapshot_unavailable` | event processor | No snapshot could be fetched from Frigate and none was cached in time, so the detection was **dropped** before classification. | ❌ **dropped** |
-| `clip_not_found` / `clip_not_retained` | video analysis | The event clip is not (or no longer) available in Frigate. Manual analysis visibly falls back to the best snapshot; automatic work records the unavailable video according to its fallback policy. | ✅ kept |
+| `clip_not_found` / `clip_not_retained` / `clip_unavailable` | video analysis | The event clip is not (or no longer) available in Frigate. Manual analysis visibly falls back to the best snapshot; automatic work records the unavailable video according to its fallback policy. A notice on Health unless common (below). | ✅ kept |
 | `snapshot_fetch_failed` | video analysis | Neither a retained nor an upstream snapshot could be loaded for fallback classification. The job fails visibly without pausing other jobs through the inference circuit. | ✅ kept |
 | `video_precheck_snapshot_fallback` | video analysis | Frigate could not supply the event/video, so an owner-requested job continued from the best snapshot. | ✅ kept |
 | `frigate_missing_marked` | frigate-missing policy | A stored detection was flagged because Frigate no longer has its event/media (see When Frigate loses a visit above). | ✅ kept |
@@ -130,6 +130,19 @@ worth acting on. For snapshot failures, verify camera snapshots and reachability
 available. For deletion by policy, select **Mark missing and keep local data** or **Keep local
 data unchanged** before the next integrity pass. Changing a policy does not restore rows already
 permanently deleted.
+
+### When Health calls it an open issue
+
+A missing event or clip during automatic video analysis is listed on Health under **Noted, not
+an open issue** while it is rare, because the capture is already saved from its snapshot. It
+becomes an open issue only when Frigate had no event or clip for at least 5 of the last 15 to 50
+automatic video runs, and a quarter or more of them. That usually means recordings are off for
+the camera, or Frigate keeps them for less time than the video queue takes to reach a visit:
+check `record.enabled` and the camera's recording retention against the [recommended Frigate
+recording setup](../setup/frigate-config.md). The issue closes by itself as new runs find their
+clips.
+Video analysis you start yourself on an old visit is not counted, since its clip may simply have
+expired.
 
 Missing events, clips and snapshots do not count as inference circuit failures. Worker crashes
 and inference timeouts still count, including when a snapshot fallback cannot recover the job.

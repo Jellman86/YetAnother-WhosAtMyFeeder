@@ -378,8 +378,8 @@
       "next": "Revisa el uso de recursos arriba. Si sigue reiniciándose, elige un modelo más ligero o cambia la aceleración por hardware."
     },
     "clip_unavailable": {
-      "title": "Frigate ya no conservaba la grabación o el clip necesario para el análisis de vídeo.",
-      "next": "Aumenta la retención de clips o grabaciones en Frigate si quieres analizar visitas más antiguas."
+      "title": "Frigate no tenía el evento ni el clip para el análisis de vídeo de una visita.",
+      "next": "Las aves que pasan muy rápido suelen no dejar clip en Frigate, y la captura se conserva igualmente. Si ocurre a menudo, comprueba que las grabaciones estén activadas para la cámara en Frigate y se conserven el tiempo suficiente para que el análisis de vídeo llegue a ellas."
     },
     "maintenance_held_back": {
       "title": "El análisis en segundo plano se pausó para dar prioridad a las visitas en directo.",

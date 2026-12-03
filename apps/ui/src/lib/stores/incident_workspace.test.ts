@@ -646,3 +646,40 @@ describe('Frigate snapshot misses', () => {
         expect(store.notices).toHaveLength(0);
     });
 });
+
+describe('Frigate media misses in video analysis', () => {
+    const miss = (reason: string) => ({ id: `video-${reason}`, component: 'auto_video_classifier', source: 'video_classifier',
+        reason_code: reason, severity: 'warning' as const, message: 'Frigate event precheck failed during video classification',
+        timestamp: '2026-12-01T22:36:53Z', correlation_key: `video:${reason}` });
+    const workspaceWith = (videoClassifier: Record<string, unknown>, reasons: string[] = ['event_not_found']) => ({
+        health: { video_classifier: videoClassifier },
+        workspace_schema_version: 'test', classifier: {}, taxonomy_repair: {}, maintenance_coordinator: {}, focused_diagnostics: {}, startup_warnings: [],
+        backend_diagnostics: { captured_at: '2026-12-01T22:40:00Z', capacity: 500, total_events: reasons.length, filtered_events: reasons.length,
+            returned_events: reasons.length, severity_counts: { warning: reasons.length }, component_counts: { auto_video_classifier: reasons.length },
+            events: reasons.map(miss) } });
+    const mediaReasons = ['event_not_found', 'clip_not_found', 'clip_not_retained', 'clip_unavailable'];
+
+    it('lists rare misses as notices, not open issues', () => {
+        const store = createIncidentWorkspaceStore();
+        store.ingestWorkspacePayload(workspaceWith({ circuit_open: false, media_misses_common: false }, mediaReasons));
+        expect(store.currentIssues).toHaveLength(0);
+        expect(store.notices.map((incident) => incident.primaryReasonCode).sort()).toEqual([...mediaReasons].sort());
+        expect(store.notices.every((incident) => !incident.live)).toBe(true);
+    });
+
+    it('opens an issue once misses are common, or when the reading does not say', () => {
+        const store = createIncidentWorkspaceStore();
+        store.ingestWorkspacePayload(workspaceWith({ circuit_open: false, media_misses_common: true }));
+        expect(store.currentIssues.map((incident) => incident.status)).toEqual(['open']);
+        expect(store.notices).toHaveLength(0);
+        store.ingestWorkspacePayload(workspaceWith({ circuit_open: false }));
+        expect(store.currentIssues.map((incident) => incident.status)).toEqual(['open']);
+    });
+
+    it('keeps a clip that would not decode, or a run that took too long, an open issue however rare', () => {
+        const store = createIncidentWorkspaceStore();
+        store.ingestWorkspacePayload(workspaceWith({ circuit_open: false, media_misses_common: false }, ['clip_decode_failed', 'video_timeout']));
+        expect(store.currentIssues.map((incident) => incident.primaryReasonCode).sort()).toEqual(['clip_decode_failed', 'video_timeout']);
+        expect(store.notices).toHaveLength(0);
+    });
+});

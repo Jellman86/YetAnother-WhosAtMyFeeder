@@ -24,6 +24,16 @@ describe('incident signals', () => {
         expect(incident.isCommon(reading(undefined))).toBeNull();
     });
 
+    it('calls Frigate media misses in video analysis common only when the backend says so', () => {
+        const incident = NOTICE_INCIDENTS.find((candidate) => candidate.component === 'auto_video_classifier');
+        const reading = (common: unknown) => (path: IncidentSignalPath) =>
+            path === 'video_classifier.media_misses_common' ? common : undefined;
+        expect(incident?.reasons).toEqual(['event_not_found', 'clip_not_found', 'clip_not_retained', 'clip_unavailable']);
+        expect(incident?.isCommon(reading(true))).toBe(true);
+        expect(incident?.isCommon(reading(false))).toBe(false);
+        expect(incident?.isCommon(reading(undefined))).toBeNull();
+    });
+
     it('keeps the set-aside media incident open until the last file has gone back', () => {
         const incident = STATEFUL_INCIDENTS.find(
             (candidate) => candidate.component === 'media_cache' && candidate.reasons.includes('media_set_aside_unreturned')

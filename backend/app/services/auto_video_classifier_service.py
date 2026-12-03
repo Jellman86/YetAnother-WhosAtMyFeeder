@@ -46,6 +46,7 @@ from app.utils.api_datetime import serialize_api_datetime, utc_naive_now  # noqa
 from app.utils.video_analysis import rank_video_top_frames
 from app.utils.frigate_track import compact_frigate_path_data
 from app.services.video_acquisition import ClipUnavailable, acquire_video_clip
+from app.services.video_media_misses import VIDEO_MEDIA_MISS_REASONS, VideoMediaMissWindow
 
 if TYPE_CHECKING:
     from app.services.detection_service import NonBirdSaveRejection
@@ -280,6 +281,8 @@ class AutoVideoClassifierService:
         self._classifier_ref = get_classifier()
         self._breaker_state = _empty_breaker_state()
         self._timeout_state = _empty_timeout_state()
+        # Whether Frigate had the event and clip for each recent automatic run (#1191).
+        self._media_misses = VideoMediaMissWindow()
         self._pending_queue: asyncio.Queue[tuple[str, str, bool, bool, JobSource]] = asyncio.Queue(
             maxsize=MAX_PENDING_QUEUE
         )
@@ -891,7 +894,18 @@ class AutoVideoClassifierService:
             _, event_id = failure_events.popleft()
             failure_event_ids.discard(event_id)
 
+    def _note_finished_run(self, event_id: str, error: Optional[str], source: JobSource) -> None:
+        """Measure an automatic run against Frigate keeping its event and clip.
+
+        A manual run, or one a manual request joined, often reaches an old visit whose clip has
+        expired, which says nothing about Frigate now. A cancelled run did not finish.
+        """
+        if source == "manual" or event_id in self._manual_requested_ids or error == "video_cancelled":
+            return
+        self._media_misses.record(missed=error in VIDEO_MEDIA_MISS_REASONS)
+
     def _record_failure(self, event_id: str, error: Optional[str] = None, *, source: JobSource = "live"):
+        self._note_finished_run(event_id, error, source)
         # Frigate-connectivity and task-lifecycle errors do not count toward the
         # circuit-breaker threshold. Neither do healthy classifier abstentions.
         # Only genuine ML inference failures count.
@@ -937,6 +951,7 @@ class AutoVideoClassifierService:
             )
 
     def _record_success(self, event_id: str, *, source: JobSource = "live"):
+        self._note_finished_run(event_id, None, source)
         self._worker_failure_requeues.pop(event_id, None)
         self._prune_failures(source)
         failure_events = cast(deque[tuple[float, str]], self._breaker_bucket(source)["failure_events"])
@@ -1039,6 +1054,7 @@ class AutoVideoClassifierService:
             "last_live_timeout": live_timeout["last"],
             "last_manual_timeout": manual_timeout["last"],
             "last_maintenance_timeout": maintenance_timeout["last"],
+            **self._media_misses.status(),
             "pending_capacity": MAX_PENDING_QUEUE,
             "pending_available": max(0, MAX_PENDING_QUEUE - pending),
             "max_concurrent_configured": configured_max,

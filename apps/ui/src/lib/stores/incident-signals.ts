@@ -15,7 +15,8 @@ export const INCIDENT_SIGNAL_PATHS = [
     'mqtt.frigate_availability.status',
     'media_storage.set_aside_pending',
     'media_storage.kept_copies',
-    'event_pipeline.snapshot_misses_common'
+    'event_pipeline.snapshot_misses_common',
+    'video_classifier.media_misses_common'
 ] as const;
 
 export type IncidentSignalPath = (typeof INCIDENT_SIGNAL_PATHS)[number];
@@ -105,8 +106,10 @@ interface NoticeIncident {
 }
 
 /**
- * Recorded events Health can list without opening an issue. For Frigate snapshot misses,
- * the backend decides whether they are common enough to open an issue.
+ * Recorded events Health can list without opening an issue. For Frigate snapshot misses and for
+ * Frigate missing an event or clip during automatic video analysis, the backend decides whether
+ * they are common enough to open an issue. While they are, the issue is live: a dismissal the owner
+ * made while it was a notice does not hide it.
  */
 export const NOTICE_INCIDENTS: readonly NoticeIncident[] = [
     {
@@ -114,6 +117,16 @@ export const NOTICE_INCIDENTS: readonly NoticeIncident[] = [
         reasons: ['drop_classify_snapshot_unavailable'],
         isCommon: (read) => {
             const common = read('event_pipeline.snapshot_misses_common');
+            return typeof common === 'boolean' ? common : null;
+        }
+    },
+    {
+        // A bird that only flies past often leaves Frigate no event or clip, and the capture is
+        // already saved from its snapshot. Decoding, timeouts and worker faults stay open issues.
+        component: 'auto_video_classifier',
+        reasons: ['event_not_found', 'clip_not_found', 'clip_not_retained', 'clip_unavailable'],
+        isCommon: (read) => {
+            const common = read('video_classifier.media_misses_common');
             return typeof common === 'boolean' ? common : null;
         }
     },

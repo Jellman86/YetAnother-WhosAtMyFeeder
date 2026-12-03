@@ -170,6 +170,12 @@ curl -N "http://localhost:9852/api/sse?ticket=$TICKET"
   once at least 20 events have started and missing or timed-out snapshots account for at least 5
   drops and 15% of started events since process startup. Health uses this flag to decide when an
   unavailable snapshot becomes an open issue. Timeouts count as faults from the first occurrence.
+  `video_classifier.media_misses_common` says the same for automatic video analysis: it is `true`
+  once at least 15 of the last 50 automatic runs (live and background, not ones the owner started)
+  are measured and Frigate had no event or clip (`event_not_found`, `clip_not_found`,
+  `clip_not_retained` or `clip_unavailable`) for at least 5 of them and a quarter or more.
+  `video_classifier.media_miss_count` and `video_classifier.media_attempts` give the figures.
+  The window forgets older runs, so the flag turns `false` again once Frigate keeps clips.
 - `GET /ready`: startup readiness (returns `503` until ready, and while a startup warning stands).
   The `503` body is the same report, so `startup_started_at` is still readable from it. This exact
   public path is proxied through both monolithic and split frontend deployments and is not cacheable.

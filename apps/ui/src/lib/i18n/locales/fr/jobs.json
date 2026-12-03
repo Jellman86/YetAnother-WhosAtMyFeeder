@@ -378,8 +378,8 @@
       "next": "Vérifiez l'utilisation des ressources ci-dessus. Si cela se répète, choisissez un modèle plus léger ou ajustez l'accélération matérielle."
     },
     "clip_unavailable": {
-      "title": "Frigate ne disposait plus de l'enregistrement ou du clip nécessaire à l'analyse vidéo.",
-      "next": "Augmentez la rétention des clips ou enregistrements dans Frigate si vous souhaitez analyser des visites plus anciennes."
+      "title": "Frigate n'avait ni l'événement ni le clip pour l'analyse vidéo d'une visite.",
+      "next": "Les oiseaux de passage bref ne laissent souvent aucun clip dans Frigate, et la capture est tout de même conservée. Si cela arrive souvent, vérifiez que les enregistrements sont activés pour la caméra dans Frigate et conservés assez longtemps pour que l'analyse vidéo les atteigne."
     },
     "maintenance_held_back": {
       "title": "L'analyse en arrière-plan s'est mise en pause pour prioriser les visites en direct.",

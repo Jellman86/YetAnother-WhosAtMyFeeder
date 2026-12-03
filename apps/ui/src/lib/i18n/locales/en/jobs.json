@@ -378,8 +378,8 @@
       "next": "Check Resource use above. If workers keep restarting, choose a lighter model or switch hardware acceleration."
     },
     "clip_unavailable": {
-      "title": "Frigate no longer had the recording or clip needed for video analysis.",
-      "next": "Increase clip or recording retention in Frigate if you want video analysis to reach older visits."
+      "title": "Frigate had no event or clip for a visit's video analysis.",
+      "next": "Birds that fly past briefly often leave no clip in Frigate, and the capture is still kept. If this happens often, check that recordings are enabled for the camera in Frigate and kept long enough for video analysis to reach them."
     },
     "maintenance_held_back": {
       "title": "Background analysis paused so live visits could be named first.",

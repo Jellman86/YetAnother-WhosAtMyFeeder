@@ -386,6 +386,42 @@
             ],
             "title": "Max Concurrent Effective"
           },
+          "media_attempts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Automatic video runs measured, the most recent 50 at most.",
+            "title": "Media Attempts"
+          },
+          "media_miss_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Recent automatic video runs, of `media_attempts`, for which Frigate had no event or clip.",
+            "title": "Media Miss Count"
+          },
+          "media_misses_common": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether Frigate had no event or clip in enough recent automatic video runs to need the owner: at least 5 of the last 15 to 50, and a quarter or more of them.",
+            "title": "Media Misses Common"
+          },
           "mqtt_in_flight": {
             "anyOf": [
               {

@@ -378,8 +378,8 @@
       "next": "Prüfen Sie oben die Ressourcennutzung. Bei wiederholten Neustarts wählen Sie ein leichteres Modell oder passen Sie die Hardwarebeschleunigung an."
     },
     "clip_unavailable": {
-      "title": "Frigate hatte die Aufnahme oder den Clip für die Videoanalyse nicht mehr.",
-      "next": "Erhöhen Sie die Clip- oder Aufnahme-Aufbewahrung in Frigate, damit die Videoanalyse auch ältere Besuche erreicht."
+      "title": "Frigate hatte für die Videoanalyse eines Besuchs weder Ereignis noch Clip.",
+      "next": "Kurz vorbeifliegende Vögel hinterlassen in Frigate oft keinen Clip, die Aufnahme bleibt trotzdem erhalten. Tritt dies häufig auf, prüfen Sie in Frigate, ob Aufzeichnungen für diese Kamera aktiviert sind und lange genug aufbewahrt werden, damit die Videoanalyse sie erreicht."
     },
     "maintenance_held_back": {
       "title": "Die Hintergrundanalyse wurde zurückgestellt, damit Live-Besuche zuerst benannt werden.",

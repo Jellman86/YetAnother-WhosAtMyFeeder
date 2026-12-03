@@ -66,6 +66,9 @@ export interface components {
     maintenance_status_message?: string | null;
     max_concurrent_configured?: number | null;
     max_concurrent_effective?: number | null;
+    media_attempts?: number | null;
+    media_miss_count?: number | null;
+    media_misses_common?: boolean | null;
     mqtt_in_flight?: number | null;
     mqtt_in_flight_capacity?: number | null;
     mqtt_pressure_level?: string | null;

@@ -28,8 +28,8 @@ interface IncidentRecord {
     evidenceRefs: string[];
     primaryReasonCode: string;
     /**
-     * Decided by a live check that has not measured it closed (open now, or no reading yet), so it
-     * can be neither dismissed nor hidden.
+     * Decided by a live check that has not measured it closed (open now, or no reading yet), or a
+     * notice the backend measures as common now, so it can be neither dismissed nor hidden.
      */
     live: boolean;
     /** Every backend entry it is built from is dismissed, up to the occurrence the owner saw. */
@@ -194,14 +194,27 @@ function isStatefulIncidentOpen(
     return incident ? incident.isOpen((path) => readSignal(health, path)) : null;
 }
 
-/** A stateful incident is live unless its check measured it closed; anything else is a recorded one. */
+function findNotice(component: string, reasonCode: string) {
+    const normalizedComponent = normalizeString(component).toLowerCase();
+    const normalizedReason = normalizeString(reasonCode).toLowerCase();
+    return NOTICE_INCIDENTS.find(
+        (candidate) => candidate.component === normalizedComponent && candidate.reasons.includes(normalizedReason)
+    );
+}
+
+/**
+ * A stateful incident is live unless its check measured it closed. A notice is live while the
+ * backend measures it as common, so a dismissal made while it was rare cannot hide the open issue
+ * it became (#1139). Anything else is a recorded one.
+ */
 function isLiveIncident(component: string, reasonCode: string, health: Record<string, unknown> | null): boolean {
     const normalizedComponent = normalizeString(component).toLowerCase();
     const normalizedReason = normalizeString(reasonCode).toLowerCase();
     const stateful = STATEFUL_INCIDENTS.some(
         (candidate) => candidate.component === normalizedComponent && candidate.reasons.includes(normalizedReason)
     );
-    return stateful && isStatefulIncidentOpen(component, reasonCode, health) !== false;
+    if (stateful) return isStatefulIncidentOpen(component, reasonCode, health) !== false;
+    return findNotice(component, reasonCode)?.isCommon((path) => readSignal(health, path)) === true;
 }
 
 export type DismissOutcome = 'dismissed' | 'happened_again' | 'already_cleared';
@@ -216,12 +229,7 @@ export function dismissOutcome(result: DismissDiagnosticsResponse, stillListed: 
 }
 
 function isNotice(component: string, reasonCode: string, health: Record<string, unknown> | null): boolean {
-    const normalizedComponent = normalizeString(component).toLowerCase();
-    const normalizedReason = normalizeString(reasonCode).toLowerCase();
-    const notice = NOTICE_INCIDENTS.find(
-        (candidate) => candidate.component === normalizedComponent && candidate.reasons.includes(normalizedReason)
-    );
-    return notice?.isCommon((path) => readSignal(health, path)) === false;
+    return findNotice(component, reasonCode)?.isCommon((path) => readSignal(health, path)) === false;
 }
 
 function deriveEventStatus(

@@ -41,6 +41,7 @@ describe('diagnosticWordsKey', () => {
             'auto_classify_retry_after_worker_failure',
             'clip_unavailable',
             'clip_not_found',
+            'clip_not_retained',
             'event_not_found',
             'snapshot_unavailable',
             'maintenance_deprioritized',

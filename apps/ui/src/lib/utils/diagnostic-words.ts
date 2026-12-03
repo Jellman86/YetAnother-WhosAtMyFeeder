@@ -60,6 +60,7 @@ const ALIASES: Record<string, string> = {
     video_circuit_opened: 'video_circuit_open',
     auto_classify_retry_after_worker_failure: 'video_retry_after_worker_failure',
     clip_not_found: 'clip_unavailable',
+    clip_not_retained: 'clip_unavailable',
     event_not_found: 'clip_unavailable',
     snapshot_unavailable: 'clip_unavailable',
     maintenance_deprioritized: 'maintenance_held_back',

@@ -378,8 +378,8 @@
       "next": "Controlla l'uso delle risorse sopra. Se si riavvia spesso, scegli un modello più leggero o modifica l'accelerazione hardware."
     },
     "clip_unavailable": {
-      "title": "Frigate non aveva più la registrazione o il clip necessario per l'analisi video.",
-      "next": "Aumenta la conservazione di clip o registrazioni in Frigate per analizzare anche visite più vecchie."
+      "title": "Frigate non aveva l'evento né il clip per l'analisi video di una visita.",
+      "next": "Gli uccelli di passaggio molto rapido spesso non lasciano un clip in Frigate, e la cattura viene comunque conservata. Se accade spesso, controlla che le registrazioni siano attive per la fotocamera in Frigate e conservate abbastanza a lungo perché l'analisi video le raggiunga."
     },
     "maintenance_held_back": {
       "title": "L'analisi in background è stata messa in pausa per dare priorità alle visite in diretta.",
