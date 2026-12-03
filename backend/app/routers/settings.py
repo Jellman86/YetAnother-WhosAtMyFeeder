@@ -1416,13 +1416,16 @@ class SettingsUpdate(BaseModel):
         return normalized
 
 
+# Fields that say what a save was edited from; they change nothing themselves.
+EDIT_BASE_FIELDS = frozenset({"blocked_labels_base", "blocked_species_base"})
+
 _settings_response_fields = {
     name: (
         field.annotation,
         field.default if not field.is_required() else ...,
     )
     for name, field in SettingsUpdate.model_fields.items()
-    if name != "auth_password"
+    if name != "auth_password" and name not in EDIT_BASE_FIELDS
 }
 _settings_response_fields.update(
     {
@@ -1876,10 +1879,6 @@ async def get_settings(auth: AuthContext = Depends(require_owner)):
         "date_format": settings.date_format,
         "time_format": settings.time_format,
     }
-
-
-# Fields that say what a save was edited from; they change nothing themselves.
-EDIT_BASE_FIELDS = frozenset({"blocked_labels_base", "blocked_species_base"})
 
 
 @router.post("/settings", response_model=SettingsUpdateResponse)

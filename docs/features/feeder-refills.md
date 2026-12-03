@@ -53,7 +53,7 @@ recorded yet." Open **Refills in this window** to see each one with its note.
 
 Open **Refills in this window** and choose **Delete** beside the refill. YA-WAMF asks first: a
 deleted refill is removed for good and leaves the chart. Record it again if you need it back.
-A refill an automation sent over MQTT stays deleted even if the broker delivers its message again.
+YA-WAMF remembers recent deleted refill IDs and refuses repeat MQTT deliveries carrying them.
 
 ## What is not measured
 

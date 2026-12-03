@@ -135,6 +135,30 @@ async def test_the_deleted_event_ids_kept_are_bounded_and_the_newest_are_kept(re
     assert "old-0" not in kept
 
 
+@pytest.mark.asyncio
+async def test_api_aliases_cannot_push_a_deleted_refills_mqtt_events_out_of_the_tombstones(refills):
+    primary = message(id="door-1", at="2026-11-28T09:30:00Z")
+    alias = message(id="door-2", at="2026-11-28T09:35:00Z")
+    assert await record_refill_message(primary, retained=True, now=NOW) == "recorded"
+    assert await record_refill_message(alias, retained=True, now=NOW + timedelta(minutes=5)) == "within_cooldown"
+    async with get_db() as db:
+        refill = await FeederRefillRepository(db).by_source_event_id("door-1")
+        assert refill is not None
+        await db.executemany(
+            "INSERT INTO feeder_refill_event_aliases (source_event_id, refill_id) VALUES (?, ?)",
+            [(f"later-api-{index}", refill.id) for index in range(DELETED_EVENT_IDS_KEPT)],
+        )
+        await db.commit()
+    await delete_refill_with_event("door-1")
+
+    for payload in (alias, primary):
+        assert (
+            await record_refill_message(payload, retained=True, now=NOW + timedelta(hours=1))
+            == "refused:deleted_refill"
+        )
+    assert await stored() == []
+
+
 async def event_ids_kept() -> int:
     async with get_db() as db:
         async with db.execute("SELECT COUNT(*) FROM feeder_refill_event_aliases") as cursor:

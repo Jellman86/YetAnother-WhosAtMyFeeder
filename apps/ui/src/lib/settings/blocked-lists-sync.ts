@@ -6,11 +6,12 @@ export interface BlockedLists {
     species: BlockedSpeciesEntry[];
 }
 
-const BLOCKED_LIST_FIELDS = new Set(['blocked_labels', 'blocked_species']);
+const BLOCKED_LIST_FIELDS = new Set(['blocked_labels', 'blocked_species', 'classification']);
 
 /**
  * Whether a `settings_updated` notice may have changed the blocked lists. Block this species and
- * its Undo name `blocked_species`; a notice that names nothing may have changed anything.
+ * its Undo name `blocked_species`. Config imports name the whole classification section.
+ * A notice that names nothing may have changed anything.
  */
 export function blockedListsMayHaveChanged(changedFields: readonly string[] | null): boolean {
     return changedFields === null || changedFields.some((field) => BLOCKED_LIST_FIELDS.has(field));

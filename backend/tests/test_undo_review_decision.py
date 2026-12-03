@@ -224,6 +224,34 @@ async def test_undo_of_a_block_restores_the_capture_and_removes_the_entry_it_add
 
 
 @pytest.mark.asyncio
+async def test_stale_settings_tabs_keep_a_needs_your_call_block_and_its_undo(broadcasts):
+    event = "blocked-between-settings-reads"
+    await seed(event)
+    async with api() as client:
+        before_block = (await client.get("/api/settings")).json()
+        decided = await block(event)
+        assert decided.status_code == 200, decided.text
+        while_blocked = (await client.get("/api/settings")).json()
+
+        async def save_from(loaded: dict) -> dict:
+            response = await client.post(
+                "/api/settings",
+                json={
+                    "classification_threshold": loaded["classification_threshold"],
+                    "blocked_species": loaded["blocked_species"],
+                    "blocked_species_base": loaded["blocked_species"],
+                },
+            )
+            assert response.status_code == 200, response.text
+            return (await client.get("/api/settings")).json()
+
+        assert (await save_from(before_block))["blocked_species"] == [SUGGESTED_ENTRY.model_dump()]
+        undone = await undo(event, decided.json()["undo_token"])
+        assert undone.status_code == 200, undone.text
+        assert (await save_from(while_blocked))["blocked_species"] == []
+
+
+@pytest.mark.asyncio
 async def test_undo_of_a_block_leaves_a_list_that_already_named_the_species_alone(broadcasts, monkeypatch):
     monkeypatch.setattr(settings.classification, "blocked_species", [SUGGESTED_ENTRY])
     await seed("already")

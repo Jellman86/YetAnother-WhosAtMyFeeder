@@ -2365,3 +2365,75 @@ async def test_an_older_settings_tab_still_applies_its_own_block_list_edit(clien
         assert pigeon in saved and robin in saved
     finally:
         await client.post("/api/settings", json={"blocked_species": loaded["blocked_species"]})
+
+
+@pytest.mark.asyncio
+async def test_concurrent_block_list_additions_of_the_same_identity_do_not_leave_two_blocks(client: httpx.AsyncClient):
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+    loaded = (await client.get("/api/settings")).json()
+    pigeon = {"scientific_name": "Columba livia", "common_name": "Rock Pigeon", "taxa_id": 3017}
+    try:
+        saved = await client.post("/api/settings", json={"blocked_species": [pigeon], "blocked_labels": ["Crow"]})
+        assert saved.status_code == 200, saved.text
+        response = await client.post(
+            "/api/settings",
+            json={
+                "blocked_species": [{**pigeon, "common_name": "Rock Dove"}],
+                "blocked_species_base": [],
+                "blocked_labels": ["crow"],
+                "blocked_labels_base": [],
+            },
+        )
+        assert response.status_code == 200, response.text
+        saved = (await client.get("/api/settings")).json()
+        assert saved["blocked_species"] == [pigeon]
+        assert saved["blocked_labels"] == ["Crow"]
+    finally:
+        await client.post(
+            "/api/settings",
+            json={"blocked_species": loaded["blocked_species"], "blocked_labels": loaded["blocked_labels"]},
+        )
+
+
+@pytest.mark.asyncio
+async def test_case_only_legacy_label_edit_does_not_restore_a_block_removed_elsewhere(client: httpx.AsyncClient):
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+    loaded = (await client.get("/api/settings")).json()
+    try:
+        response = await client.post(
+            "/api/settings", json={"blocked_labels_base": ["Crow"], "blocked_labels": ["crow"]}
+        )
+        assert response.status_code == 200, response.text
+        assert (await client.get("/api/settings")).json()["blocked_labels"] == loaded["blocked_labels"]
+    finally:
+        await client.post("/api/settings", json={"blocked_labels": loaded["blocked_labels"]})
+
+
+@pytest.mark.asyncio
+async def test_two_settings_tabs_save_independent_list_edits_to_the_same_config_file(client, monkeypatch, tmp_path):
+    from app.services import settings_update
+
+    monkeypatch.setattr(settings_update, "settings_update_lock", asyncio.Lock())
+    monkeypatch.setattr(config_module, "CONFIG_PATH", tmp_path / "config.json")
+    monkeypatch.setattr(settings.classification, "blocked_labels", ["Crow"])
+    monkeypatch.setattr(settings.classification, "blocked_species", [])
+    monkeypatch.setattr(settings.auth, "enabled", False)
+    monkeypatch.setattr(settings.public_access, "enabled", False)
+    pigeon = {"scientific_name": "Columba livia", "common_name": "Rock Pigeon", "taxa_id": 3017}
+    robin = {"scientific_name": "Erithacus rubecula", "common_name": "European Robin", "taxa_id": 13094}
+    base = {"blocked_labels_base": ["Crow"], "blocked_species_base": []}
+    first, second = await asyncio.gather(
+        client.post("/api/settings", json={**base, "blocked_labels": ["Crow", "Magpie"], "blocked_species": [pigeon]}),
+        client.post("/api/settings", json={**base, "blocked_labels": [], "blocked_species": [robin]}),
+    )
+
+    assert first.status_code == second.status_code == 200, (first.text, second.text)
+    saved = (await client.get("/api/settings")).json()
+    assert not base.keys() & saved.keys()
+    assert set(saved["blocked_labels"]) == {"Magpie"}
+    assert sorted(item["taxa_id"] for item in saved["blocked_species"]) == [3017, 13094]
+    config = json.loads(config_module.CONFIG_PATH.read_text())
+    assert config["classification"]["blocked_labels"] == saved["blocked_labels"]
+    assert config["classification"]["blocked_species"] == saved["blocked_species"]

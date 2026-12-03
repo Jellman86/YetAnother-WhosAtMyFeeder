@@ -167,10 +167,14 @@ class FeederRefillRepository:
     async def delete(self, refill_id: int) -> bool:
         """Delete a refill and remember its automation event ids, so a retained message cannot store it again."""
         async with self.write_transaction():
+            # The HTTP API can attach more aliases than the MQTT cap. Keep the original id and the
+            # first aliases with priority, because MQTT can only attach one before that cap.
             async with self.db.execute(
-                "SELECT source_event_id FROM feeder_refills WHERE id = ? AND source_event_id IS NOT NULL"
-                " UNION SELECT source_event_id FROM feeder_refill_event_aliases WHERE refill_id = ?",
-                (refill_id, refill_id),
+                "SELECT source_event_id, 0 AS alias_order FROM feeder_refills"
+                " WHERE id = ? AND source_event_id IS NOT NULL"
+                " UNION ALL SELECT source_event_id, rowid FROM feeder_refill_event_aliases WHERE refill_id = ?"
+                " ORDER BY alias_order LIMIT ?",
+                (refill_id, refill_id, DELETED_EVENT_IDS_KEPT),
             ) as cursor:
                 event_ids = [row[0] for row in await cursor.fetchall()]
             cursor = await self.db.execute("DELETE FROM feeder_refills WHERE id = ?", (refill_id,))
@@ -178,10 +182,10 @@ class FeederRefillRepository:
             await cursor.close()
             if deleted and event_ids:
                 deleted_at = serialize_storage_datetime(utc_naive_now().replace(microsecond=0))
-                # A replaced row moves to the newest end, so the id deleted last is the last forgotten.
+                # Replacing moves an id to the newest end. Insert the highest-priority ones last.
                 await self.db.executemany(
                     "INSERT OR REPLACE INTO feeder_refill_deleted_events (source_event_id, deleted_at) VALUES (?, ?)",
-                    [(event_id, deleted_at) for event_id in event_ids],
+                    [(event_id, deleted_at) for event_id in reversed(event_ids)],
                 )
                 await self.db.execute(
                     "DELETE FROM feeder_refill_deleted_events WHERE id NOT IN"

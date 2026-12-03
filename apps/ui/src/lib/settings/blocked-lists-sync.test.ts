@@ -14,6 +14,10 @@ describe('blocked lists changed elsewhere', () => {
         expect(blockedListsMayHaveChanged(['classification_threshold'])).toBe(false);
     });
 
+    it('reads them again when a config import changes the classification section', () => {
+        expect(blockedListsMayHaveChanged(['classification'])).toBe(true);
+    });
+
     it('reads them again when a notice does not say what changed', () => {
         expect(blockedListsMayHaveChanged(null)).toBe(true);
     });

@@ -1649,10 +1649,9 @@ arrived on the opt-in refill topic; see [Feeder refills over MQTT](integrations/
   tabs in a note become spaces. `source` accepts `manual` or `api` (the default).
 - `DELETE /api/refills/{refill_id}` — delete a refill permanently; it cannot be restored. Returns
   `{"id": 3, "deleted": true}`, `404` when no refill has that ID, or `422` when the ID is outside
-  the positive SQLite integer range. The event IDs the refill held (its own and any from cooldown
-  repeats) are remembered, the newest 500 kept, and an MQTT message carrying one is refused, so a
-  retained message does not record the refill again. `POST /api/refills` is not affected: an
-  automation retrying through the API after a delete records the refill again.
+  the positive SQLite integer range. YA-WAMF remembers up to 500 event IDs from deleted refills,
+  including IDs from cooldown repeats. It refuses an MQTT message while its ID is remembered.
+  An automation retrying through `POST /api/refills` after a delete records the refill again.
 
 ### Settings and Maintenance
 
@@ -1691,8 +1690,9 @@ into daily totals keep the visit counts they were sealed with. Omitted fields st
 `blocked_species` and `blocked_labels` replace the saved list unless the save also sends
 `blocked_species_base` or `blocked_labels_base`, the list as the client last read it. Then only the
 entries added or removed since are applied to the list saved now, so a block made by **Block this
-species**, its **Undo**, or another tab after the client read the list is kept. Settings sends
-both. Empty or redacted secrets retain
+species**, its **Undo**, or another tab after the client read the list is kept. Case changes and
+different names for the same taxon ID do not add another block. A removal takes off the entry
+the client originally read. Empty or redacted secrets retain
 the saved value; they do not clear it. A provider or execution-mode change reloads
 the classifier, as does a saved-coordinate change. Invalid requests are rejected
 before changing any settings, including public-access controls. Every refusal a form save can

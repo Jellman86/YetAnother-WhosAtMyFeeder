@@ -21,7 +21,7 @@ from app.config_models import (
 from app.services.bird_model_region_resolver import normalize_bird_model_region
 from app.services.notification_links import public_base
 from app.services.refill_mqtt import normalize_refill_topic, reserved_mqtt_topics
-from app.utils.blocked_species import apply_blocked_list_edits
+from app.utils.blocked_species import apply_blocked_list_edits, blocked_label_identity, blocked_species_identity
 
 if TYPE_CHECKING:
     from app.routers.settings import SettingsUpdate
@@ -322,6 +322,7 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
                 current=candidate.classification.blocked_labels,
                 loaded=update.blocked_labels_base,
                 edited=update.blocked_labels,
+                identity=blocked_label_identity,
             )
         )
     if "blocked_species" in fields_set:
@@ -333,6 +334,7 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
                 current=candidate.classification.blocked_species,
                 loaded=normalize_blocked_species_entries(update.blocked_species_base),
                 edited=edited_species,
+                identity=blocked_species_identity,
             )
         )
     if "trust_frigate_sublabel" in fields_set:

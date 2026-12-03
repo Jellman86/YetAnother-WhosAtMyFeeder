@@ -4006,6 +4006,7 @@ class DetectionRepository:
                    JOIN taxonomy_cache tc ON tc.taxa_id = tt.taxa_id
                    WHERE tt.language_code = ?
                      AND LOWER(tt.common_name) = LOWER(?)
+                     AND COALESCE(tc.is_not_found, 0) = 0
                    LIMIT 1""",
                 (language, name),
             ) as cursor:
@@ -4032,7 +4033,8 @@ class DetectionRepository:
                           tc.taxa_id, tt.common_name, tc.manual_common_name
                    FROM taxonomy_translations tt
                    JOIN taxonomy_cache tc ON tc.taxa_id = tt.taxa_id
-                   WHERE tt.language_code = ?""",
+                   WHERE tt.language_code = ?
+                     AND COALESCE(tc.is_not_found, 0) = 0""",
                 (language,),
             ) as cursor:
                 rows = await cursor.fetchall()
@@ -4052,7 +4054,8 @@ class DetectionRepository:
                 """SELECT tc.scientific_name, COALESCE(tc.manual_common_name, tc.common_name),
                           tc.taxa_id, tt.common_name, tc.manual_common_name
                    FROM taxonomy_translations tt
-                   JOIN taxonomy_cache tc ON tc.taxa_id = tt.taxa_id"""
+                   JOIN taxonomy_cache tc ON tc.taxa_id = tt.taxa_id
+                   WHERE COALESCE(tc.is_not_found, 0) = 0"""
             ) as cursor:
                 rows = await cursor.fetchall()
             for row in rows:
@@ -4149,7 +4152,9 @@ class DetectionRepository:
         # so display-label queries can match historical rows when label style changes.
         if taxa_id is not None:
             async with self.db.execute(
-                "SELECT scientific_name, common_name FROM taxonomy_cache WHERE taxa_id = ? LIMIT 1", (taxa_id,)
+                "SELECT scientific_name, common_name FROM taxonomy_cache"
+                " WHERE taxa_id = ? AND COALESCE(is_not_found, 0) = 0 LIMIT 1",
+                (taxa_id,),
             ) as cursor:
                 row = await cursor.fetchone()
                 if row:

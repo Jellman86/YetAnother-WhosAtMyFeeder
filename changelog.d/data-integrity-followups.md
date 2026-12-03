@@ -6,10 +6,10 @@
   See `blocked_species_base` in [the API reference](docs/api.md).
 - **A deleted refill stays deleted.** A refill sent over MQTT as a retained message came back after
   the next reconnect or restart, because the broker delivered the message again. YA-WAMF now
-  remembers the event IDs of the last 500 deleted refills and refuses a message that carries one.
+  remembers up to 500 event IDs from deleted refills and refuses a message that carries one.
   See [Feeder refills over MQTT](docs/integrations/feeder-refills-mqtt.md#retained-messages).
 - **A name YA-WAMF cannot look up is no longer saved as a scientific name.** When the species lookup
-  found nothing, the taxonomy repair, a manual species correction, a saved upload and a BirdNET-Go
-  call without its own scientific name stored the searched text as the scientific name, so a
-  common or made-up name looked like a resolved species. They now leave the scientific name empty
-  and keep the text as the capture's name. Captures saved this way earlier are not changed.
+  found nothing, automatic identifications, the taxonomy repair, manual corrections, uploads and
+  BirdNET-Go calls could store a common or made-up name in the scientific-name field. They now
+  keep that text as the capture or call's name and leave the scientific name empty. Captures
+  saved this way earlier are not changed.

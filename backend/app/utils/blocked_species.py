@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Iterable, Sequence, TypeVar
+from typing import Callable, Iterable, Sequence, TypeVar
 
 from app.config_models import BlockedSpeciesEntry, normalize_blocked_species_entries
 from app.utils.classifier_labels import collapse_classifier_label
@@ -27,18 +27,41 @@ def _candidate_texts(values: Iterable[str | None]) -> set[str]:
 _Item = TypeVar("_Item")
 
 
+def blocked_label_identity(label: str) -> str | None:
+    return _normalized_text(collapse_classifier_label(label, strategy="strip_trailing_parenthetical"))
+
+
+def blocked_species_identity(entry: BlockedSpeciesEntry) -> tuple[str, int | str | None]:
+    if entry.taxa_id is not None:
+        return "taxa", entry.taxa_id
+    if entry.scientific_name:
+        return "scientific", _normalized_text(entry.scientific_name)
+    return "common", _normalized_text(entry.common_name)
+
+
 def apply_blocked_list_edits(
-    *, current: Sequence[_Item], loaded: Sequence[_Item], edited: Sequence[_Item]
+    *,
+    current: Sequence[_Item],
+    loaded: Sequence[_Item],
+    edited: Sequence[_Item],
+    identity: Callable[[_Item], object] = lambda item: item,
 ) -> list[_Item]:
     """The saved list with only one editor's changes applied: what it removed since `loaded`, then what it added.
 
     A list changed elsewhere after the editor read it keeps that change, so a save never silently
     undoes a block, or re-blocks an undone one, that the editor did not touch.
     """
-    removed = [item for item in loaded if item not in edited]
-    added = [item for item in edited if item not in loaded]
+    loaded_identities = [identity(item) for item in loaded]
+    edited_identities = [identity(item) for item in edited]
+    removed = [item for item, key in zip(loaded, loaded_identities) if key not in edited_identities]
+    # Remove only the entry the tab actually saw. Another writer may have replaced it with an alias.
     kept = [item for item in current if item not in removed]
-    return kept + [item for item in added if item not in kept]
+    kept_identities = [identity(item) for item in kept]
+    for item, key in zip(edited, edited_identities):
+        if key not in loaded_identities and key not in kept_identities:
+            kept.append(item)
+            kept_identities.append(key)
+    return kept
 
 
 def normalize_blocked_species_list(entries: Sequence[BlockedSpeciesEntry | dict] | None) -> list[BlockedSpeciesEntry]:
