@@ -251,10 +251,11 @@ function videoMediaMisses(misses: number, attempts: number, common: boolean) {
         frigate: { state: 'reachable', url: 'http://frigate:5000', checked_at: '2026-11-13T18:19:00Z', availability: 'online' },
         generated_at: '2026-11-13T18:20:00Z'
     });
-    payload.health.video_classifier = {
+    const health: Record<string, unknown> = payload.health;
+    health.video_classifier = {
         status: 'idle', pending: 0, active: 0, circuit_open: false, failure_count: 0,
         media_misses_common: common, media_miss_count: misses, media_attempts: attempts
-    } as never;
+    };
     payload.backend_diagnostics.events = [{
         id: 'diag:test:video-miss', timestamp: '2026-11-13T08:19:00Z', source: 'video_classifier', component: 'auto_video_classifier',
         stage: null, reason_code: 'event_not_found', message: 'Frigate event precheck failed during video classification and no cached clip was found.',
