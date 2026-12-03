@@ -108,9 +108,15 @@ export function formatBlockedSpeciesLabel(entry: BlockedSpeciesEntry, shownName:
 export async function migrateLegacyBlockedLabels(
     legacyLabels: string[],
     searchFn: SearchFn
-): Promise<{ blockedSpecies: BlockedSpeciesEntry[]; legacyBlockedLabels: string[] }> {
+): Promise<{
+    blockedSpecies: BlockedSpeciesEntry[];
+    legacyBlockedLabels: string[];
+    /** Each older label offered as a species, as saved, and the species it is offered as. */
+    shownAs: { label: string; entry: BlockedSpeciesEntry }[];
+}> {
     const blockedSpecies: BlockedSpeciesEntry[] = [];
     const unresolved: string[] = [];
+    const shownAs: { label: string; entry: BlockedSpeciesEntry }[] = [];
 
     for (const rawLabel of legacyLabels) {
         const label = normalizeText(rawLabel);
@@ -129,6 +135,7 @@ export async function migrateLegacyBlockedLabels(
 
             if (exactMatches.length === 1) {
                 blockedSpecies.push(exactMatches[0]);
+                shownAs.push({ label: rawLabel, entry: exactMatches[0] });
                 continue;
             }
         } catch {
@@ -141,5 +148,6 @@ export async function migrateLegacyBlockedLabels(
     return {
         blockedSpecies: mergeBlockedSpeciesEntries(blockedSpecies),
         legacyBlockedLabels: unresolved,
+        shownAs,
     };
 }

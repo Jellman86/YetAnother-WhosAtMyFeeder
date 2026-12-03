@@ -21,7 +21,7 @@
   import LazyModal from './lib/components/LazyModal.svelte';
   import Login from './lib/components/Login.svelte';
   import { setupWizardStore } from './lib/stores/setup_wizard.svelte';
-  import { checkHealth, fetchEventClassificationStatus, invalidateClassifierStatus, setAuthErrorCallback } from './lib/api';
+  import { announceSettingsChanged, checkHealth, fetchEventClassificationStatus, invalidateClassifierStatus, setAuthErrorCallback } from './lib/api';
   import { isSystemStatus } from './lib/api/status';
   import { mapGuarded } from './lib/api/core';
   import { systemStatusStore } from './lib/stores/system_status.svelte';
@@ -407,7 +407,10 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
       },
       onGardenHistoryChanged: () => gardenHistory.invalidate(),
       onAudioChanged: () => audioActivity.announce(),
-      onSettingsChanged: () => invalidateClassifierStatus(),
+      onSettingsChanged: (changedFields) => {
+          invalidateClassifierStatus();
+          announceSettingsChanged(changedFields);
+      },
       onPublicHistoryChanged: () => publicHistoryRefresh.notify(),
       // Answers already asked for may hold the removed records: mark them out of date now, and
       // read again at the usual scheduled refresh rather than spending the visitor's budget.

@@ -1009,6 +1009,21 @@ class SettingsUpdate(BaseModel):
     blocked_species: List[BlockedSpeciesEntry] = Field(
         default_factory=list, description="Structured blocked species entries"
     )
+    blocked_labels_base: Optional[List[str]] = Field(
+        None,
+        description=(
+            "The blocked_labels this save was edited from. When sent, only the labels added or removed since "
+            "are applied, so a change saved elsewhere meanwhile is kept; when left out, blocked_labels replaces the list"
+        ),
+    )
+    blocked_species_base: Optional[List[BlockedSpeciesEntry]] = Field(
+        None,
+        description=(
+            "The blocked_species this save was edited from. When sent, only the species added or removed since "
+            "are applied, so a block or undo made elsewhere meanwhile is kept; when left out, blocked_species "
+            "replaces the list"
+        ),
+    )
     trust_frigate_sublabel: bool = Field(True, description="Trust Frigate sublabels when available")
     write_frigate_sublabel: bool = Field(True, description="Write YA-WAMF labels back to Frigate sublabels")
     display_common_names: bool = Field(True, description="Display common names instead of scientific")
@@ -1401,13 +1416,16 @@ class SettingsUpdate(BaseModel):
         return normalized
 
 
+# Fields that say what a save was edited from; they change nothing themselves.
+EDIT_BASE_FIELDS = frozenset({"blocked_labels_base", "blocked_species_base"})
+
 _settings_response_fields = {
     name: (
         field.annotation,
         field.default if not field.is_required() else ...,
     )
     for name, field in SettingsUpdate.model_fields.items()
-    if name != "auth_password"
+    if name != "auth_password" and name not in EDIT_BASE_FIELDS
 }
 _settings_response_fields.update(
     {
@@ -1937,7 +1955,7 @@ async def _update_settings(
             {
                 "type": "settings_updated",
                 "data": {
-                    "changed_fields": sorted(list(fields_set)),
+                    "changed_fields": sorted(fields_set - EDIT_BASE_FIELDS),
                     "updated_by": auth.username,
                 },
             }

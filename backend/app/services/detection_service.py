@@ -10,6 +10,7 @@ from app.config import settings
 from app.models.classification_evidence import ClassificationEvidence
 from app.repositories.detection_repository import INITIAL_LABEL_SOURCE_FRIGATE_SUBLABEL, Detection, DetectionRepository
 from app.services.classifier_service import ClassifierService
+from app.services.model_taxon_map import scientific_name_from_label
 from app.services.species_catalog_resolver import ShadowResolution, species_catalog_resolver
 from app.services.broadcaster import broadcaster
 from app.services.range_filter import RangeCandidate, RangeDecision, decide_range_admission
@@ -730,6 +731,12 @@ class DetectionService:
             scientific_name = None
             common_name = None
             taxa_id = None
+        elif taxonomy.get("is_not_found"):
+            # Only a scientific name encoded in the classifier's label is evidence here.
+            scientific_name = scientific_name_from_label(
+                classification["label"] if classification.get("source") != "frigate_fallback" else None,
+                label_format="scientific_hierarchy",
+            )
         else:
             scientific_name = scientific_name or label
 
@@ -1226,6 +1233,8 @@ class DetectionService:
                     scientific_name = None
                     common_name = None
                     taxa_id = None
+                elif taxonomy.get("is_not_found"):
+                    scientific_name = scientific_name_from_label(video_label, label_format="scientific_hierarchy")
                 else:
                     scientific_name = scientific_name or new_species
 
@@ -1255,10 +1264,10 @@ class DetectionService:
                 # Re-evaluate audio confirmation against new species (robustly)
                 from app.services.audio.audio_service import audio_service
 
-                if scientific_name:
+                if new_species != UNKNOWN_BIRD_DISPLAY_LABEL:
                     audio_confirmed, audio_species, audio_score = await audio_service.correlate_species(
                         target_time=existing.detection_time,
-                        species_name=scientific_name,
+                        species_name=scientific_name or new_species,
                         camera_name=existing.camera_name,
                         taxonomy={"scientific_name": scientific_name, "common_name": common_name},
                     )

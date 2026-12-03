@@ -9,6 +9,7 @@ from structlog.testing import capture_logs
 
 from app.config import settings
 from app.database import close_db, get_db, init_db
+from app.repositories.feeder_refill_repository import DELETED_EVENT_IDS_KEPT, FeederRefillRepository
 from app.services import refill_cameras
 from app.services.refill_mqtt import REFILL_MQTT_DAILY_CAP, REFILL_MQTT_EVENT_IDS_PER_REFILL, record_refill_message
 
@@ -25,16 +26,18 @@ def fresh_frigate_camera_list(monkeypatch):
 async def refills(monkeypatch):
     monkeypatch.setattr(settings.frigate, "camera", ["birdcam", "patiocam"])
     await init_db()
-    async with get_db() as db:
-        await db.execute("DELETE FROM feeder_refill_event_aliases")
-        await db.execute("DELETE FROM feeder_refills")
-        await db.commit()
+    await forget_every_refill()
     yield
+    await forget_every_refill()
+    await close_db()
+
+
+async def forget_every_refill() -> None:
     async with get_db() as db:
         await db.execute("DELETE FROM feeder_refill_event_aliases")
         await db.execute("DELETE FROM feeder_refills")
+        await db.execute("DELETE FROM feeder_refill_deleted_events")
         await db.commit()
-    await close_db()
 
 
 async def stored() -> list[tuple]:
@@ -64,6 +67,96 @@ async def test_a_retained_message_replayed_on_every_reconnect_records_one_refill
     ]
     assert outcomes == ["recorded", "same_event", "same_event"]
     assert len(await stored()) == 1
+
+
+async def delete_refill_with_event(event_id: str) -> None:
+    async with get_db() as db:
+        repository = FeederRefillRepository(db)
+        refill = await repository.by_source_event_id(event_id)
+        assert refill is not None
+        assert await repository.delete(refill.id)
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_refill_stays_deleted_when_its_retained_message_comes_again(refills):
+    payload = message(camera="birdcam", id="door-1", at="2026-11-28T08:00:00Z")
+    assert await record_refill_message(payload, retained=True, now=NOW) == "recorded"
+    await delete_refill_with_event("door-1")
+
+    after_reconnect = await record_refill_message(payload, retained=True, now=NOW + timedelta(hours=1))
+    after_restart = await record_refill_message(payload, retained=True, now=NOW + timedelta(days=2))
+
+    assert (after_reconnect, after_restart) == ("refused:deleted_refill", "refused:deleted_refill")
+    assert await stored() == []
+
+
+@pytest.mark.asyncio
+async def test_an_event_id_folded_into_a_deleted_refill_does_not_bring_it_back(refills):
+    await record_refill_message(message(id="lid-1"), retained=False, now=NOW)
+    await record_refill_message(message(id="lid-2"), retained=False, now=NOW + timedelta(minutes=5))
+    await delete_refill_with_event("lid-1")
+
+    again = await record_refill_message(
+        message(id="lid-2", at="2026-11-28T09:35:00Z"), retained=True, now=NOW + timedelta(hours=2)
+    )
+
+    assert again == "refused:deleted_refill"
+    assert await stored() == []
+
+
+@pytest.mark.asyncio
+async def test_a_new_event_after_a_deleted_refill_is_still_recorded(refills):
+    await record_refill_message(message(id="door-1"), retained=False, now=NOW)
+    await delete_refill_with_event("door-1")
+
+    outcome = await record_refill_message(message(id="door-2"), retained=False, now=NOW + timedelta(minutes=1))
+
+    assert outcome == "recorded"
+    assert [row[2] for row in await stored()] == ["door-2"]
+
+
+@pytest.mark.asyncio
+async def test_the_deleted_event_ids_kept_are_bounded_and_the_newest_are_kept(refills):
+    async with get_db() as db:
+        await db.executemany(
+            "INSERT INTO feeder_refill_deleted_events (source_event_id, deleted_at) VALUES (?, '2026-11-01 00:00:00')",
+            [(f"old-{index}",) for index in range(DELETED_EVENT_IDS_KEPT + 5)],
+        )
+        await db.commit()
+    await record_refill_message(message(id="newest"), retained=False, now=NOW)
+    await delete_refill_with_event("newest")
+
+    async with get_db() as db:
+        async with db.execute("SELECT source_event_id FROM feeder_refill_deleted_events") as cursor:
+            kept = {row[0] for row in await cursor.fetchall()}
+
+    assert len(kept) == DELETED_EVENT_IDS_KEPT
+    assert "newest" in kept
+    assert "old-0" not in kept
+
+
+@pytest.mark.asyncio
+async def test_api_aliases_cannot_push_a_deleted_refills_mqtt_events_out_of_the_tombstones(refills):
+    primary = message(id="door-1", at="2026-11-28T09:30:00Z")
+    alias = message(id="door-2", at="2026-11-28T09:35:00Z")
+    assert await record_refill_message(primary, retained=True, now=NOW) == "recorded"
+    assert await record_refill_message(alias, retained=True, now=NOW + timedelta(minutes=5)) == "within_cooldown"
+    async with get_db() as db:
+        refill = await FeederRefillRepository(db).by_source_event_id("door-1")
+        assert refill is not None
+        await db.executemany(
+            "INSERT INTO feeder_refill_event_aliases (source_event_id, refill_id) VALUES (?, ?)",
+            [(f"later-api-{index}", refill.id) for index in range(DELETED_EVENT_IDS_KEPT)],
+        )
+        await db.commit()
+    await delete_refill_with_event("door-1")
+
+    for payload in (alias, primary):
+        assert (
+            await record_refill_message(payload, retained=True, now=NOW + timedelta(hours=1))
+            == "refused:deleted_refill"
+        )
+    assert await stored() == []
 
 
 async def event_ids_kept() -> int:

@@ -1649,7 +1649,9 @@ arrived on the opt-in refill topic; see [Feeder refills over MQTT](integrations/
   tabs in a note become spaces. `source` accepts `manual` or `api` (the default).
 - `DELETE /api/refills/{refill_id}` — delete a refill permanently; it cannot be restored. Returns
   `{"id": 3, "deleted": true}`, `404` when no refill has that ID, or `422` when the ID is outside
-  the positive SQLite integer range.
+  the positive SQLite integer range. YA-WAMF remembers up to 500 event IDs from deleted refills,
+  including IDs from cooldown repeats. It refuses an MQTT message while its ID is remembered.
+  An automation retrying through `POST /api/refills` after a delete records the refill again.
 
 ### Settings and Maintenance
 
@@ -1684,7 +1686,14 @@ Settings writes are partial and use the flat API field names, rather than the ne
 `config.json` layout. `visit_gap_seconds` (stored as `visits.gap_seconds`, 5 to 300, default 60,
 environment override `VISITS__GAP_SECONDS`) sets the visit gap: captures of one species on one camera no further apart than this are one visit,
 for birds and Garden animals. It applies to the next query, with no restart. Days already sealed
-into daily totals keep the visit counts they were sealed with. Omitted fields stay unchanged. Empty or redacted secrets retain
+into daily totals keep the visit counts they were sealed with. Omitted fields stay unchanged.
+`blocked_species` and `blocked_labels` replace the saved list unless the save also sends
+`blocked_species_base` or `blocked_labels_base`, the list as the client last read it. Then only the
+entries added or removed since are applied to the list saved now, so a block made by **Block this
+species**, its **Undo**, or another tab after the client read the list is kept. Case changes and
+different names for the same taxon ID do not add another block. A removal takes off the entry
+the client originally read. Settings sends a blocked list only when the owner edited it, each with
+its base, so a save of other settings leaves both lists alone. Empty or redacted secrets retain
 the saved value; they do not clear it. A provider or execution-mode change reloads
 the classifier, as does a saved-coordinate change. Invalid requests are rejected
 before changing any settings, including public-access controls. Every refusal a form save can

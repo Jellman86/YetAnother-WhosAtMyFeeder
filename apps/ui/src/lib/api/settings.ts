@@ -284,6 +284,26 @@ export function subscribeSettingsUpdates(listener: SettingsUpdateListener): () =
     return () => { settingsUpdateListeners.delete(listener); };
 }
 
+type SettingsChangeListener = (changedFields: readonly string[] | null) => void;
+const settingsChangeListeners = new Set<SettingsChangeListener>();
+
+/**
+ * Settings saved anywhere: this tab, another one, or Block this species and its Undo. The server
+ * says which fields changed; `null` when it did not.
+ */
+export function subscribeSettingsChanged(listener: SettingsChangeListener): () => void {
+    settingsChangeListeners.add(listener);
+    return () => { settingsChangeListeners.delete(listener); };
+}
+
+/** Passes on the server's `settings_updated` notice to every view that holds a copy of the settings. */
+export function announceSettingsChanged(changedFields: readonly string[] | null): void {
+    for (const listener of settingsChangeListeners) {
+        try { listener(changedFields); }
+        catch { console.error('Failed to follow a settings change'); }
+    }
+}
+
 /** A save the server refused because of the values sent; nothing was written. */
 export class SettingsSaveRejected extends Error {
     readonly status = 422;

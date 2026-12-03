@@ -270,6 +270,21 @@ async def test_retrying_a_delete_does_not_delete_the_replacement_refill(owner_ap
 
 
 @pytest.mark.asyncio
+async def test_api_can_record_the_same_automation_event_again_after_deletion(owner_api):
+    payload = {"source_event_id": "api-repeat-after-delete"}
+    first = await owner_api.post("/api/refills", json=payload)
+    assert first.status_code == 201, first.text
+    original = first.json()["refill"]
+    deleted = await owner_api.delete(f"/api/refills/{original['id']}")
+    assert deleted.status_code == 200, deleted.text
+
+    second = await owner_api.post("/api/refills", json=payload)
+    assert second.status_code == 201, second.text
+    assert second.json()["outcome"] == "recorded"
+    assert second.json()["refill"]["id"] != original["id"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("refill_id", [0, -1, 2**63])
 async def test_delete_refuses_an_id_outside_the_sqlite_rowid_range(owner_api, refill_id):
     refused = await owner_api.delete(f"/api/refills/{refill_id}")

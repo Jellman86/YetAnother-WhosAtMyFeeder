@@ -98,7 +98,8 @@ class CanonicalIdentityRepairService:
 
     @staticmethod
     def _candidate_improves(row: dict, taxonomy: dict) -> bool:
-        if not taxonomy:
+        # A miss hands back the searched text as its scientific name; it names nothing (#1166).
+        if not taxonomy or taxonomy.get("is_not_found"):
             return False
 
         candidate_taxa = taxonomy.get("taxa_id")
