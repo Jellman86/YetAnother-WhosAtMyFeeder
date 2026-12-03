@@ -207,7 +207,7 @@
             : $_('events.filters.history_days', { values: { days: historyDays }, default: '{days, plural, one {# day} other {# days}}' });
         return $_('events.filters.history_hint', {
             values: { duration },
-            default: 'History duration is {duration}, so older days are incomplete.'
+            default: 'History duration is {duration}, so older days may be incomplete.'
         });
     });
 

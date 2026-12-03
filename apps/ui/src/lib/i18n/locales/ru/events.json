@@ -44,7 +44,7 @@
     "custom_range": "С {start} по {end}",
     "custom_from": "С {start}",
     "custom_until": "По {end}",
-    "history_hint": "Глубина истории: {duration}, поэтому более ранние дни неполные.",
+    "history_hint": "Глубина истории: {duration}, поэтому более ранние дни могут быть неполными.",
     "history_days": "{days, plural, one {# день} few {# дня} many {# дней} other {# дня}}",
     "no_species": "Виды пока не записаны."
   },

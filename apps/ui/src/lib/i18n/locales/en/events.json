@@ -44,7 +44,7 @@
     "custom_range": "{start} to {end}",
     "custom_from": "From {start}",
     "custom_until": "Until {end}",
-    "history_hint": "History duration is {duration}, so older days are incomplete.",
+    "history_hint": "History duration is {duration}, so older days may be incomplete.",
     "history_days": "{days, plural, one {# day} other {# days}}",
     "no_species": "No species recorded yet."
   },

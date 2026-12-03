@@ -44,7 +44,7 @@
     "custom_range": "Du {start} au {end}",
     "custom_from": "À partir du {start}",
     "custom_until": "Jusqu’au {end}",
-    "history_hint": "La durée de l’historique est de {duration}, donc les jours plus anciens sont incomplets.",
+    "history_hint": "La durée de l’historique est de {duration}, donc les jours plus anciens peuvent être incomplets.",
     "history_days": "{days, plural, one {# jour} other {# jours}}",
     "no_species": "Aucune espèce enregistrée pour l’instant."
   },

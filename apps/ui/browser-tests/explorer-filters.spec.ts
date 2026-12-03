@@ -144,7 +144,7 @@ test('under When, the owner is told where a period reaches past the history dura
     await openFilters(page, '&retention=7');
     const when = page.getByRole('group', { name: 'When' });
     const hint = when.locator('[data-explorer-history-hint]');
-    const words = 'History duration is 1 week, so older days are incomplete.';
+    const words = 'History duration is 1 week, so older days may be incomplete.';
     // All time is the Explorer's first period, and it reaches past one week.
     await expect(when.getByRole('button', { name: 'All time', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(hint).toHaveText(words);

@@ -44,7 +44,7 @@
     "custom_range": "{start} 至 {end}",
     "custom_from": "{start} 起",
     "custom_until": "截至 {end}",
-    "history_hint": "历史时长为 {duration}，因此更早的日期不完整。",
+    "history_hint": "历史时长为 {duration}，因此更早的日期可能不完整。",
     "history_days": "{days, plural, other {# 天}}",
     "no_species": "尚未记录任何物种。"
   },
