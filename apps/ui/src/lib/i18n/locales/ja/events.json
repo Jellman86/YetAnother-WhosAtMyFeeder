@@ -44,7 +44,7 @@
     "custom_range": "{start}～{end}",
     "custom_from": "{start} 以降",
     "custom_until": "{end} まで",
-    "history_hint": "履歴期間（{duration}）より古い撮影の多くは削除されるため、それより前の日の件数は不完全です。",
+    "history_hint": "履歴期間は{duration}のため、それより前の日は不完全です。",
     "history_days": "{days, plural, other {# 日}}",
     "no_species": "記録された種はまだありません。"
   },

@@ -207,7 +207,7 @@
             : $_('events.filters.history_days', { values: { days: historyDays }, default: '{days, plural, one {# day} other {# days}}' });
         return $_('events.filters.history_hint', {
             values: { duration },
-            default: 'Most captures older than your history duration ({duration}) are deleted, so counts for older days are incomplete.'
+            default: 'History duration is {duration}, so older days are incomplete.'
         });
     });
 

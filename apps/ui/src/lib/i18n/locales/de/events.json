@@ -44,7 +44,7 @@
     "custom_range": "{start} bis {end}",
     "custom_from": "Ab {start}",
     "custom_until": "Bis {end}",
-    "history_hint": "Die meisten Aufnahmen, die älter als Ihre Verlaufsdauer ({duration}) sind, werden gelöscht, daher sind die Zahlen für ältere Tage unvollständig.",
+    "history_hint": "Die Verlaufsdauer beträgt {duration}, daher sind ältere Tage unvollständig.",
     "history_days": "{days, plural, one {# Tag} other {# Tage}}",
     "no_species": "Noch keine Art erfasst."
   },
