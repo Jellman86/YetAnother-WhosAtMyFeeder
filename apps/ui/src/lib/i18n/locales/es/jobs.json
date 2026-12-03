@@ -105,6 +105,7 @@
   "errors_pipeline_dropped": "{count, plural, one {# evento se descartó por un fallo.} other {# eventos se descartaron por un fallo.}}",
   "errors_pipeline_snapshot_misses": "{count, plural, one {Se descartó # evento de Frigate porque Frigate no tenía una instantánea para él. Suele ser normal con aves que pasan muy rápido.} other {Se descartaron # eventos de Frigate porque Frigate no tenía una instantánea para ellos. Suele ser normal con aves que pasan muy rápido.}}",
   "errors_notices_title": "Registrado, no es un problema abierto",
+  "errors_open_issues_title": "{count, plural, one {Problema abierto} other {Problemas abiertos}}",
   "errors_filtered_title": "Detecciones filtradas",
   "errors_filtered_none": "Todavía no se ha filtrado nada.",
   "errors_filtered_summary": "{count, plural, one {# detección no cumplió tus ajustes de detección.} other {# detecciones no cumplieron tus ajustes de detección.}} Es el filtro funcionando, no un fallo.",
@@ -379,7 +380,8 @@
     },
     "clip_unavailable": {
       "title": "Frigate no tenía el evento ni el clip para el análisis de vídeo de una visita.",
-      "next": "Las aves que pasan muy rápido suelen no dejar clip en Frigate, y la captura se conserva igualmente. Si ocurre a menudo, comprueba que las grabaciones estén activadas para la cámara en Frigate y se conserven el tiempo suficiente para que el análisis de vídeo llegue a ellas."
+      "next": "Las aves que pasan muy rápido suelen no dejar clip en Frigate, y la captura se conserva igualmente. Si ocurre a menudo, comprueba que las grabaciones estén activadas para la cámara en Frigate y se conserven el tiempo suficiente para que el análisis de vídeo llegue a ellas.",
+      "next_common": "{misses} de los últimos {attempts} análisis automáticos de vídeo ({percent}%) no tenían evento ni clip en Frigate. Las capturas se conservan igualmente desde sus instantáneas. Comprueba que las grabaciones estén activadas para la cámara en Frigate y se conserven el tiempo suficiente para que el análisis de vídeo llegue a ellas."
     },
     "maintenance_held_back": {
       "title": "El análisis en segundo plano se pausó para dar prioridad a las visitas en directo.",
@@ -466,7 +468,8 @@
     "dismiss": "Descartar",
     "dismissing": "Descartando…",
     "effect": "Lo oculta para todos en esta instalación. Las comprobaciones en vivo continúan y vuelve a aparecer si ocurre de nuevo.",
-    "live_note": "Desaparece solo cuando la comprobación vuelve a pasar.",
+    "live_note": "No se puede descartar mientras esté activo. Desaparece solo cuando la comprobación vuelve a pasar.",
+    "live_common_note": "No se puede descartar mientras las ausencias sean frecuentes. Desaparece solo cuando vuelvan a ser poco frecuentes.",
     "show_dismissed": "{count, plural, one {Mostrar # descartado} other {Mostrar # descartados}}",
     "hide_dismissed": "Ocultar descartados",
     "dismissed_note": "Ocultos para todos en esta instalación. Las comprobaciones en vivo continúan y un elemento vuelve a aparecer si ocurre de nuevo. Borrar historial de errores también los elimina.",

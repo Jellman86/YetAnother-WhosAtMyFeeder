@@ -14,6 +14,8 @@ interface IncidentJobState {
     message?: string;
 }
 
+type IncidentLiveReason = 'check' | 'common';
+
 interface IncidentRecord {
     id: string;
     status: IncidentStatus;
@@ -32,6 +34,8 @@ interface IncidentRecord {
      * notice the backend measures as common now, so it can be neither dismissed nor hidden.
      */
     live: boolean;
+    /** Why this incident is live: an active stateful check, or a rate-based notice measured common. */
+    liveReason: IncidentLiveReason | null;
     /** Every backend entry it is built from is dismissed, up to the occurrence the owner saw. */
     dismissed: boolean;
 }
@@ -203,18 +207,22 @@ function findNotice(component: string, reasonCode: string) {
 }
 
 /**
- * A stateful incident is live unless its check measured it closed. A notice is live while the
- * backend measures it as common, so a dismissal made while it was rare cannot hide the open issue
- * it became (#1139). Anything else is a recorded one.
+ * A stateful incident is live ('check') unless its check measured it closed. A notice is live
+ * ('common') while the backend measures it as common, so a dismissal made while it was rare cannot
+ * hide the open issue it became (#1139). Anything else is a recorded one (null).
  */
-function isLiveIncident(component: string, reasonCode: string, health: Record<string, unknown> | null): boolean {
+function incidentLiveReason(
+    component: string,
+    reasonCode: string,
+    health: Record<string, unknown> | null
+): IncidentLiveReason | null {
     const normalizedComponent = normalizeString(component).toLowerCase();
     const normalizedReason = normalizeString(reasonCode).toLowerCase();
     const stateful = STATEFUL_INCIDENTS.some(
         (candidate) => candidate.component === normalizedComponent && candidate.reasons.includes(normalizedReason)
     );
-    if (stateful) return isStatefulIncidentOpen(component, reasonCode, health) !== false;
-    return findNotice(component, reasonCode)?.isCommon((path) => readSignal(health, path)) === true;
+    if (stateful) return isStatefulIncidentOpen(component, reasonCode, health) !== false ? 'check' : null;
+    return findNotice(component, reasonCode)?.isCommon((path) => readSignal(health, path)) === true ? 'common' : null;
 }
 
 export type DismissOutcome = 'dismissed' | 'happened_again' | 'already_cleared';
@@ -507,12 +515,14 @@ class IncidentWorkspaceStore {
             const evidenceRefs = [normalizeString(event.id)].filter(Boolean);
             if (jobId) evidenceRefs.push(`job:${jobId}`);
             everyEntryDismissed.set(key, (everyEntryDismissed.get(key) ?? true) && event.dismissed === true);
-            const live = isLiveIncident(event.component, event.reason_code, currentHealth);
+            const liveReason = incidentLiveReason(event.component, event.reason_code, currentHealth);
+            const live = liveReason !== null;
             const existing = grouped.get(key);
             if (!existing) {
                 grouped.set(key, {
                     id: key,
                     live,
+                    liveReason,
                     dismissed: false,
                     status: deriveEventStatus(event.component, event.reason_code, currentHealth, job),
                     severity,
@@ -531,6 +541,7 @@ class IncidentWorkspaceStore {
 
             existing.status = deriveEventStatus(event.component, event.reason_code, currentHealth, job);
             existing.live = live;
+            existing.liveReason = liveReason;
             if (severityRank(severity) > severityRank(existing.severity)) {
                 existing.severity = severity;
             }

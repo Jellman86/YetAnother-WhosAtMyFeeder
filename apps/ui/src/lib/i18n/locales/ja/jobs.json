@@ -105,6 +105,7 @@
   "errors_pipeline_dropped": "{count, plural, other {#件のイベントが障害により破棄されました。}}",
   "errors_pipeline_snapshot_misses": "{count, plural, other {Frigate にスナップショットがなかったため、#件のイベントが破棄されました。鳥が一瞬だけ通り過ぎた場合はよくあることです。}}",
   "errors_notices_title": "記録済み、未解決の問題ではありません",
+  "errors_open_issues_title": "{count, plural, other {未解決の問題}}",
   "errors_filtered_title": "フィルターされた検出",
   "errors_filtered_none": "まだ何もフィルターされていません。",
   "errors_filtered_summary": "{count, plural, other {#件の検出が検出設定を満たしませんでした。これは障害ではなくフィルターの動作です。}}",
@@ -379,7 +380,8 @@
     },
     "clip_unavailable": {
       "title": "訪問の動画解析に必要なイベントまたはクリップが Frigate にありませんでした。",
-      "next": "鳥が一瞬だけ通り過ぎた場合、Frigate にクリップが残らないことがありますが、撮影はそのまま保存されます。頻繁に起きる場合は、Frigate でこのカメラの録画が有効で、動画解析が届くまで十分な期間保持されているか確認してください。"
+      "next": "鳥が一瞬だけ通り過ぎた場合、Frigate にクリップが残らないことがありますが、撮影はそのまま保存されます。頻繁に起きる場合は、Frigate でこのカメラの録画が有効で、動画解析が届くまで十分な期間保持されているか確認してください。",
+      "next_common": "直近 {attempts} 件の自動動画解析のうち {misses} 件（{percent}%）で、Frigate にイベントまたはクリップがありませんでした。撮影はスナップショットからそのまま保存されています。Frigate でこのカメラの録画が有効で、動画解析が届くまで十分な期間保持されているか確認してください。"
     },
     "maintenance_held_back": {
       "title": "ライブ訪問の識別を優先するため、バックグラウンド解析を一時待機しました。",
@@ -466,7 +468,8 @@
     "dismiss": "非表示にする",
     "dismissing": "非表示にしています…",
     "effect": "このインストールのすべての人に対して非表示にします。ライブのチェックは続き、再び起きると表示されます。",
-    "live_note": "チェックが通ると自動的に消えます。",
+    "live_note": "発生中は非表示にできません。チェックが通ると自動的に消えます。",
+    "live_common_note": "欠落が頻繁な間は非表示にできません。再びまれになると自動的に消えます。",
     "show_dismissed": "{count, plural, other {非表示の項目を表示 (#件)}}",
     "hide_dismissed": "非表示の項目を隠す",
     "dismissed_note": "このインストールのすべての人に対して非表示です。ライブのチェックは続き、再び起きた項目は表示されます。エラー履歴を消去すると、これらも削除されます。",

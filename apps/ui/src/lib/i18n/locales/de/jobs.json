@@ -105,6 +105,7 @@
   "errors_pipeline_dropped": "{count, plural, one {# Frigate-Ereignis wurde durch einen Fehler verworfen.} other {# Frigate-Ereignisse wurden durch einen Fehler verworfen.}}",
   "errors_pipeline_snapshot_misses": "{count, plural, one {# Frigate-Ereignis wurde verworfen, weil Frigate keinen Snapshot dafür hatte. Bei Vögeln, die nur kurz vorbeifliegen, ist das oft normal.} other {# Frigate-Ereignisse wurden verworfen, weil Frigate keinen Snapshot dafür hatte. Bei Vögeln, die nur kurz vorbeifliegen, ist das oft normal.}}",
   "errors_notices_title": "Vermerkt, kein offenes Problem",
+  "errors_open_issues_title": "{count, plural, one {Offenes Problem} other {Offene Probleme}}",
   "errors_filtered_title": "Herausgefiltert",
   "errors_filtered_none": "Bisher wurde nichts herausgefiltert.",
   "errors_filtered_summary": "{count, plural, one {# Frigate-Ereignis hat Ihre Bestimmungseinstellungen nicht bestanden.} other {# Frigate-Ereignisse haben Ihre Bestimmungseinstellungen nicht bestanden.}} Das ist der Filter bei der Arbeit, kein Fehler.",
@@ -379,7 +380,8 @@
     },
     "clip_unavailable": {
       "title": "Frigate hatte für die Videoanalyse eines Besuchs weder Ereignis noch Clip.",
-      "next": "Kurz vorbeifliegende Vögel hinterlassen in Frigate oft keinen Clip, die Aufnahme bleibt trotzdem erhalten. Tritt dies häufig auf, prüfen Sie in Frigate, ob Aufzeichnungen für diese Kamera aktiviert sind und lange genug aufbewahrt werden, damit die Videoanalyse sie erreicht."
+      "next": "Kurz vorbeifliegende Vögel hinterlassen in Frigate oft keinen Clip, die Aufnahme bleibt trotzdem erhalten. Tritt dies häufig auf, prüfen Sie in Frigate, ob Aufzeichnungen für diese Kamera aktiviert sind und lange genug aufbewahrt werden, damit die Videoanalyse sie erreicht.",
+      "next_common": "Bei {misses} der letzten {attempts} automatischen Videoanalysen ({percent} %) hatte Frigate weder Ereignis noch Clip. Die Aufnahmen bleiben über ihre Snapshots trotzdem erhalten. Prüfen Sie in Frigate, ob Aufzeichnungen für diese Kamera aktiviert sind und lange genug aufbewahrt werden, damit die Videoanalyse sie erreicht."
     },
     "maintenance_held_back": {
       "title": "Die Hintergrundanalyse wurde zurückgestellt, damit Live-Besuche zuerst benannt werden.",
@@ -466,7 +468,8 @@
     "dismiss": "Ausblenden",
     "dismissing": "Wird ausgeblendet…",
     "effect": "Blendet dies für alle auf dieser Installation aus. Laufende Prüfungen gehen weiter, und es erscheint wieder, wenn es erneut auftritt.",
-    "live_note": "Verschwindet von selbst, sobald die Prüfung wieder besteht.",
+    "live_note": "Kann nicht ausgeblendet werden, solange das Problem besteht. Verschwindet von selbst, sobald die Prüfung wieder besteht.",
+    "live_common_note": "Kann nicht ausgeblendet werden, solange fehlende Medien häufig vorkommen. Verschwindet von selbst, sobald sie wieder selten sind.",
     "show_dismissed": "{count, plural, one {# ausgeblendete Meldung anzeigen} other {# ausgeblendete Meldungen anzeigen}}",
     "hide_dismissed": "Ausgeblendete Meldungen verbergen",
     "dismissed_note": "Für alle auf dieser Installation ausgeblendet. Laufende Prüfungen gehen weiter, und eine Meldung erscheint wieder, wenn sie erneut auftritt. „Fehlerverlauf löschen“ entfernt auch diese.",

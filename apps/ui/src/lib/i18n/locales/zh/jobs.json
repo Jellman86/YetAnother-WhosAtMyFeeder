@@ -105,6 +105,7 @@
   "errors_pipeline_dropped": "{count, plural, other {有#个事件因故障被丢弃。}}",
   "errors_pipeline_snapshot_misses": "{count, plural, other {由于 Frigate 没有快照，已丢弃 # 个事件。鸟类短暂停留时，这通常是正常的。}}",
   "errors_notices_title": "已记录，不是待处理的问题",
+  "errors_open_issues_title": "{count, plural, other {待处理的问题}}",
   "errors_filtered_title": "已过滤的检测",
   "errors_filtered_none": "目前没有任何内容被过滤。",
   "errors_filtered_summary": "{count, plural, other {有#项检测未达到您的检测设置。这是过滤器在工作，并非故障。}}",
@@ -379,7 +380,8 @@
     },
     "clip_unavailable": {
       "title": "Frigate 中没有某次到访视频分析所需的事件或片段。",
-      "next": "鸟类短暂飞过时，Frigate 往往不会保存片段，但拍摄仍会保留。如果频繁出现，请检查 Frigate 中该摄像头的录像是否已开启，并且保留时间足够让视频分析读取。"
+      "next": "鸟类短暂飞过时，Frigate 往往不会保存片段，但拍摄仍会保留。如果频繁出现，请检查 Frigate 中该摄像头的录像是否已开启，并且保留时间足够让视频分析读取。",
+      "next_common": "最近 {attempts} 次自动视频分析中有 {misses} 次（{percent}%）在 Frigate 中没有事件或片段。拍摄仍会根据快照保留。请检查 Frigate 中该摄像头的录像是否已开启，并且保留时间足够让视频分析读取。"
     },
     "maintenance_held_back": {
       "title": "后台分析已暂停，以优先识别实时访问。",
@@ -466,7 +468,8 @@
     "dismiss": "忽略",
     "dismissing": "正在忽略…",
     "effect": "对此安装上的所有人隐藏。实时检查会继续，如果再次发生会重新显示。",
-    "live_note": "检查通过后会自动消失。",
+    "live_note": "问题持续期间无法忽略。检查通过后会自动消失。",
+    "live_common_note": "缺失频繁期间无法忽略。重新变为偶发后会自动消失。",
     "show_dismissed": "{count, plural, other {显示 # 个已忽略的项目}}",
     "hide_dismissed": "收起已忽略的项目",
     "dismissed_note": "已对此安装上的所有人隐藏。实时检查会继续，再次发生的项目会重新显示。清除错误记录也会删除这些项目。",

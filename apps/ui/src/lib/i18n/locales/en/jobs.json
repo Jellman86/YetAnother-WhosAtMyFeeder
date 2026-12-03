@@ -102,6 +102,7 @@
   "errors_pipeline_dropped": "{count, plural, one {# Frigate event was dropped by a fault.} other {# Frigate events were dropped by a fault.}}",
   "errors_pipeline_snapshot_misses": "{count, plural, one {# Frigate event was dropped because Frigate had no snapshot for it. This is often normal for birds that fly past briefly.} other {# Frigate events were dropped because Frigate had no snapshot for them. This is often normal for birds that fly past briefly.}}",
   "errors_notices_title": "Noted, not an open issue",
+  "errors_open_issues_title": "{count, plural, one {Open issue} other {Open issues}}",
   "errors_filtered_title": "Filtered out",
   "errors_filtered_none": "Nothing has been filtered out yet.",
   "errors_filtered_summary": "{count, plural, one {# Frigate event did not pass your identification settings.} other {# Frigate events did not pass your identification settings.}} This is the filter working, not a fault.",
@@ -379,7 +380,8 @@
     },
     "clip_unavailable": {
       "title": "Frigate had no event or clip for a visit's video analysis.",
-      "next": "Birds that fly past briefly often leave no clip in Frigate, and the capture is still kept. If this happens often, check that recordings are enabled for the camera in Frigate and kept long enough for video analysis to reach them."
+      "next": "Birds that fly past briefly often leave no clip in Frigate, and the capture is still kept. If this happens often, check that recordings are enabled for the camera in Frigate and kept long enough for video analysis to reach them.",
+      "next_common": "{misses} of the last {attempts} automatic video runs ({percent}%) had no event or clip in Frigate. The captures are still kept from their snapshots. Check that recordings are enabled for the camera in Frigate and kept long enough for video analysis to reach them."
     },
     "maintenance_held_back": {
       "title": "Background analysis paused so live visits could be named first.",
@@ -466,7 +468,8 @@
     "dismiss": "Dismiss",
     "dismissing": "Dismissing…",
     "effect": "Hides this for everyone on this install. Live checks carry on, and it shows again if it happens again.",
-    "live_note": "Clears by itself when the check passes.",
+    "live_note": "Cannot be dismissed while active. Clears by itself when the check passes.",
+    "live_common_note": "Cannot be dismissed while misses are common. Clears by itself once misses are rare again.",
     "show_dismissed": "{count, plural, one {Show # dismissed} other {Show # dismissed}}",
     "hide_dismissed": "Hide dismissed",
     "dismissed_note": "Hidden for everyone on this install. Live checks carry on, and an item shows again if it happens again. Clear error history removes these too.",

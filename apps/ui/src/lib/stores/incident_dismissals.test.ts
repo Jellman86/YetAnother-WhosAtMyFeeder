@@ -114,12 +114,12 @@ describe('dismissed Health items', () => {
 
         // Measured offline: still live and listed.
         store.ingestWorkspacePayload(workspace([offline], { mqtt: { frigate_availability: { status: 'offline' } } }));
-        expect(store.currentIssues.map((incident) => [incident.live, incident.dismissed])).toEqual([[true, false]]);
+        expect(store.currentIssues.map((incident) => [incident.live, incident.liveReason, incident.dismissed])).toEqual([[true, 'check', false]]);
 
         // Measured online: a resolved blip, which the owner's dismissal may now hide.
         store.ingestWorkspacePayload(workspace([offline], { mqtt: { frigate_availability: { status: 'online' } } }));
         expect(store.currentIssues).toHaveLength(0);
-        expect(store.dismissedIncidents.map((incident) => [incident.status, incident.live, incident.dismissed])).toEqual([['resolved', false, true]]);
+        expect(store.dismissedIncidents.map((incident) => [incident.status, incident.live, incident.liveReason, incident.dismissed])).toEqual([['resolved', false, null, true]]);
     });
 
     it.each([
@@ -131,16 +131,16 @@ describe('dismissed Health items', () => {
 
         store.ingestWorkspacePayload(workspace([miss], health(false)));
         expect(store.notices).toHaveLength(0);
-        expect(store.dismissedIncidents.map((incident) => [incident.status, incident.dismissed])).toEqual([['notice', true]]);
+        expect(store.dismissedIncidents.map((incident) => [incident.status, incident.liveReason, incident.dismissed])).toEqual([['notice', null, true]]);
 
         // Misses became common without a new occurrence of this entry, so the backend still marks it dismissed.
         store.ingestWorkspacePayload(workspace([miss], health(true)));
-        expect(store.currentIssues.map((incident) => [incident.status, incident.live, incident.dismissed])).toEqual([['open', true, false]]);
+        expect(store.currentIssues.map((incident) => [incident.status, incident.live, incident.liveReason, incident.dismissed])).toEqual([['open', true, 'common', false]]);
         expect(store.dismissedIncidents).toHaveLength(0);
 
         // Rare again: the owner's dismissal hides the notice once more.
         store.ingestWorkspacePayload(workspace([miss], health(false)));
-        expect(store.dismissedIncidents.map((incident) => [incident.status, incident.dismissed])).toEqual([['notice', true]]);
+        expect(store.dismissedIncidents.map((incident) => [incident.status, incident.liveReason, incident.dismissed])).toEqual([['notice', null, true]]);
     });
 
     it('lets a stateful incident be dismissed once its live check has measured it closed', () => {

@@ -238,7 +238,10 @@ test('Frigate snapshot misses in 6 of 30 events mark Health Degraded with the ex
     await openHealth(page, snapshotMisses(30, 6, true));
 
     await expect(page.locator('[data-health-status-pill]')).toHaveText('Degraded');
-    await expect(page.locator('[data-health-open-incident]')).toHaveCount(1);
+    await expect(page.locator('[data-health-open-heading]')).toHaveText('Open issue');
+    const incident = page.locator('[data-health-open-incident]');
+    await expect(incident).toHaveCount(1);
+    await expect(incident.locator('[data-health-live-incident]')).toHaveText('Cannot be dismissed while misses are common. Clears by itself once misses are rare again.');
     await expect(page.locator('[data-health-notices]')).toHaveCount(0);
     await expect(page.getByText('Frigate often has no snapshot for an event')).toBeVisible();
     await page.locator('[data-subsystem-detail] > summary').click();
@@ -278,16 +281,45 @@ test('Frigate missing a few clips for video analysis leaves Health healthy and i
     await expect(notice.getByRole('button', { name: 'Dismiss' })).toBeVisible();
 });
 
-test('Frigate missing clips for a quarter of recent video runs is an open issue that clears by itself (#1191)', async ({ page }) => {
+test('Frigate missing clips for a quarter of recent video runs is an open issue that explains why it cannot be dismissed (#1191)', async ({ page }) => {
     await openHealth(page, videoMediaMisses(13, 50, true));
 
+    await expect(page.locator('[data-health-open-heading]')).toHaveText('Open issue');
     const incident = page.locator('[data-health-open-incident]');
     await expect(incident).toHaveCount(1);
     await expect(incident).toContainText("Frigate had no event or clip for a visit's video analysis.");
+    await expect(incident).toContainText('13 of the last 50 automatic video runs (26%) had no event or clip in Frigate.');
+    await expect(incident).toContainText('The captures are still kept from their snapshots.');
+    await expect(incident).not.toContainText('If this happens often');
+    await expect(incident.getByRole('link', { name: /How to reduce this/ })).toHaveAttribute(
+        'href',
+        /frigate-event-not-found\.md#when-health-calls-it-an-open-issue$/
+    );
     await expect(page.locator('[data-health-notices]')).toHaveCount(0);
-    // While misses are common the issue is measured live, so a dismissal cannot hide it.
-    await expect(incident.locator('[data-health-live-incident]')).toHaveText('Clears by itself when the check passes.');
+    // While misses are common the issue is measured live, so it explains why Dismiss is absent.
+    await expect(incident.locator('[data-health-live-incident]')).toHaveText('Cannot be dismissed while misses are common. Clears by itself once misses are rare again.');
     await expect(incident.getByRole('button', { name: 'Dismiss' })).toHaveCount(0);
+});
+
+test('open issues and rare video-miss notices carry separate non-colour headings when shown together (#1191)', async ({ page }) => {
+    const payload = videoMediaMisses(2, 50, false);
+    payload.backend_diagnostics.events = [
+        {
+            id: 'diag:test:video-timeout', timestamp: '2026-11-13T08:19:30Z', source: 'video_classifier', component: 'auto_video_classifier',
+            stage: null, reason_code: 'video_timeout', message: 'Video analysis timed out.',
+            severity: 'error', event_id: 'evt-slow', context: { camera: 'feeder' }, correlation_key: 'video:evt-slow', count: 1,
+            first_seen: '2026-11-13T08:19:30Z', last_seen: '2026-11-13T08:19:30Z'
+        },
+        ...payload.backend_diagnostics.events
+    ] as never[];
+    await openHealth(page, payload);
+
+    await expect(page.locator('[data-health-status-pill]')).toHaveText('Degraded');
+    await expect(page.locator('[data-health-open-heading]')).toHaveText('Open issue');
+    await expect(page.locator('[data-health-open-incident]')).toHaveCount(1);
+    const notices = page.locator('[data-health-notices]');
+    await expect(notices).toContainText('Noted, not an open issue');
+    await expect(notices.locator('[data-health-notice]')).toHaveCount(1);
 });
 
 test('a rare snapshot miss beside a failed save counts only the save as a fault in the Pipeline summary', async ({ page }) => {

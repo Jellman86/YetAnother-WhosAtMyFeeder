@@ -76,8 +76,8 @@ could not be saved, is a fault from the first time.
 
 When dismissed while it was a notice, the miss comes back as an open issue once misses become
 common, even if no new miss of that kind was recorded. While misses are common it cannot be
-dismissed: it shows **Clears by itself when the check passes.** and returns to a notice, still
-dismissed, once misses are rare again.
+dismissed: it shows **Cannot be dismissed while misses are common. Clears by itself once misses are
+rare again.** and returns to a notice, still dismissed, once misses are rare again.
 
 ## Frigate had no event or clip for video analysis
 
@@ -87,12 +87,14 @@ ends with `event_not_found`, `clip_not_found`, `clip_not_retained` or `clip_unav
 as **Frigate had no event or clip for a visit's video analysis.** under **Noted, not an open
 issue**, not counted in the sidebar. It becomes an open issue once misses are common among the
 last 50 automatic video runs: at least 15 runs measured, at least 5 misses, and at least a quarter
-of the runs. Because only recent runs count, the issue closes by itself once Frigate keeps clips
-again, without a restart. The backend reports this as `video_classifier.media_misses_common` in
-`/health`, beside `media_miss_count` and `media_attempts`. Video analysis you start yourself
-reports its own result and is not counted. A clip that would not decode, a run that took too long,
-and a worker fault are open issues from the first time. [Frigate "Event Not
-Found"](frigate-event-not-found.md) explains what to check when misses are common.
+of the runs. While open, Health shows how many of those recent runs had no event or clip, links to
+what to check in Frigate, and explains that it cannot be dismissed while misses are common. Because
+only recent runs count, the issue closes by itself once Frigate keeps clips again, without a
+restart. The backend reports this as `video_classifier.media_misses_common` in `/health`, beside
+`media_miss_count` and `media_attempts`. Video analysis you start yourself reports its own result
+and is not counted. A clip that would not decode, a run that took too long, and a worker fault are
+open issues from the first time. [Frigate "Event Not Found"](frigate-event-not-found.md) explains
+what to check when misses are common.
 
 ## A slow save
 
