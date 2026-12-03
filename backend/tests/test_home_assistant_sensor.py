@@ -1609,3 +1609,130 @@ async def test_setup_registers_the_visits_today_sensor():
     await sensor_module.async_setup_entry(hass, types.SimpleNamespace(entry_id="entry-1"), added.extend)
 
     assert any(isinstance(entity, sensor_module.YAWAMFVisitsTodaySensor) for entity in added)
+
+
+# ---------------------------------------------------------------------------
+# The example dashboard's Today card, rendered as Home Assistant renders it
+# ---------------------------------------------------------------------------
+
+_NO_DEFAULT = object()
+
+
+def _today_card_template():
+    import yaml
+
+    dashboard = yaml.safe_load((PACKAGE_DIR / "dashboard_example.yaml").read_text(encoding="utf-8"))
+    cards = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            cards.append(node)
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(dashboard)
+    (card,) = [card for card in cards if card.get("type") == "markdown" and card.get("title") == "Today"]
+    return card["content"]
+
+
+def _render_today_card(state, attributes):
+    """Render the card with the Home Assistant helpers it uses, raising where Home Assistant raises.
+
+    `as_timestamp` and `timestamp_custom` fail the whole card on input they cannot read unless they
+    are given a default, which is the behaviour the card has to survive.
+    """
+    import jinja2
+
+    def as_timestamp(value, default=_NO_DEFAULT):
+        try:
+            return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            if default is _NO_DEFAULT:
+                raise
+            return default
+
+    def timestamp_custom(value, format_string="%Y-%m-%d %H:%M:%S", local=True, default=_NO_DEFAULT):
+        try:
+            return datetime.fromtimestamp(float(value), tz=timezone.utc).strftime(format_string)
+        except (TypeError, ValueError):
+            if default is _NO_DEFAULT:
+                raise
+            return default
+
+    environment = jinja2.Environment(undefined=jinja2.StrictUndefined)
+    environment.filters["timestamp_custom"] = timestamp_custom
+    template = environment.from_string(_today_card_template())
+    return template.render(
+        states=lambda entity_id: state,
+        state_attr=lambda entity_id, name: attributes.get(name),
+        as_timestamp=as_timestamp,
+    )
+
+
+def _today_card_attributes(**overrides):
+    attributes = {
+        "captures": 31,
+        "species_count": 2,
+        "unknown_bird_visits": 1,
+        "species": [
+            {
+                "name": "European Robin",
+                "scientific_name": "Erithacus rubecula",
+                "visits": 5,
+                "captures": 18,
+                "last_seen": "2026-12-03T13:58:12Z",
+            }
+        ],
+        "species_truncated": False,
+    }
+    attributes.update(overrides)
+    return attributes
+
+
+def test_example_today_card_shows_the_day_and_each_species_last_seen():
+    text = _render_today_card("9", _today_card_attributes())
+
+    assert "9 visits" in text
+    assert "31 captures" in text
+    assert "2 species" in text
+    assert "European Robin: 5 visits" in text
+    assert "13:58" in text
+
+
+def test_example_today_card_leaves_out_totals_an_older_yawamf_does_not_send():
+    text = _render_today_card("9", _today_card_attributes(captures=None, species_count=None))
+
+    assert "None" not in text
+    assert "9 visits" in text
+    assert "captures," not in text
+    assert "species\n" not in text.split("European Robin")[0]
+
+
+def test_example_today_card_keeps_a_real_zero():
+    text = _render_today_card("0", _today_card_attributes(captures=0, species_count=0, species=[]))
+
+    assert "0 visits" in text
+    assert "0 captures" in text
+    assert "0 species" in text
+
+
+def test_example_today_card_says_when_the_species_list_is_shortened():
+    assert "busiest" not in _render_today_card("9", _today_card_attributes())
+    assert "busiest" in _render_today_card("9", _today_card_attributes(species_truncated=True))
+
+
+@pytest.mark.parametrize("last_seen", ["not-a-time", "", None, 12345])
+def test_example_today_card_survives_a_last_seen_it_cannot_read(last_seen):
+    species = [{"name": "European Robin", "visits": 5, "captures": 18, "last_seen": last_seen}]
+
+    text = _render_today_card("9", _today_card_attributes(species=species))
+
+    assert "European Robin: 5 visits" in text
+    assert "last seen" not in text
+
+
+def test_example_today_card_says_when_today_is_unavailable():
+    assert "not available" in _render_today_card("unavailable", {})

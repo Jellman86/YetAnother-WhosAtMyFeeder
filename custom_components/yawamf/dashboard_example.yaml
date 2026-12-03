@@ -68,20 +68,26 @@ views:
                 _No detections yet._
               {% endif %}
 
-          # Today's species, busiest first
+          # Today's species, busiest first. Older YA-WAMF versions leave some totals out,
+          # so each one is shown only when it is there.
           - type: markdown
             title: Today
-            content: >
+            content: |
               {% set s = 'sensor.ya_wamf_visits_today' %}
               {% if states(s) not in ['unknown', 'unavailable'] %}
-                **{{ states(s) }} visits**, {{ state_attr(s, 'captures') }} captures,
-                {{ state_attr(s, 'species_count') }} species
+              {% set captures = state_attr(s, 'captures') %}
+              {% set species_count = state_attr(s, 'species_count') %}
+              **{{ states(s) }} visits**{% if captures is not none %}, {{ captures }} captures{% endif %}{% if species_count is not none %}, {{ species_count }} species{% endif %}
 
-                {% for bird in state_attr(s, 'species') or [] %}
-                - {{ bird.name }}: {{ bird.visits }} visits{% if bird.last_seen %}, last seen {{ as_timestamp(bird.last_seen) | timestamp_custom('%H:%M') }}{% endif %}
-                {% endfor %}
+              {% for bird in state_attr(s, 'species') or [] -%}
+              {% set seen = as_timestamp(bird.last_seen, none) if bird.last_seen is string else none -%}
+              - {{ bird.name }}: {{ bird.visits }} visits{% if seen is not none %}, last seen {{ seen | timestamp_custom('%H:%M') }}{% endif %}
+              {% endfor %}
+              {% if state_attr(s, 'species_truncated') %}
+              _Showing the busiest species only._
+              {% endif %}
               {% else %}
-                _Today's visits are not available._
+              _Today's visits are not available._
               {% endif %}
 
           # History Graph
