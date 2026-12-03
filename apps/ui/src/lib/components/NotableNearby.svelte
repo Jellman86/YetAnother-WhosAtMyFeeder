@@ -15,7 +15,7 @@
         canConfigure?: boolean;
         refreshKey?: number;
         onconfigure?: () => void;
-        onselectspecies?: (species: string) => void;
+        onselectspecies?: (species: string, ebirdSpeciesCode?: string) => void;
     }
 
     let { canConfigure = false, refreshKey = 0, onconfigure, onselectspecies }: Props = $props();
@@ -169,7 +169,7 @@
                     <button
                         type="button"
                         disabled={!onselectspecies || !observationName}
-                        onclick={() => observationName && onselectspecies?.(observationName)}
+                        onclick={() => observationName && onselectspecies?.(observationName, observation.species_code ?? undefined)}
                         aria-label={$_('dashboard.notable_nearby.open_species', { values: { species: observationName || $_('common.unknown_species') } })}
                         class="flex min-h-11 w-full min-w-0 cursor-pointer items-center gap-3 rounded-xl p-2 text-left transition-colors hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-default disabled:hover:bg-transparent"
                     >

@@ -43,10 +43,12 @@
         speciesName: string;
         /** The figure the Leaderboard row this was opened from showed, so the dialog leads with the same unit. */
         openedFrom?: RowFigure | null;
+        /** The eBird code of the report this was opened from, which eBird is asked with before the names. */
+        ebirdSpeciesCode?: string | null;
         onclose: () => void;
     }
 
-    let { speciesName, openedFrom = null, onclose }: Props = $props();
+    let { speciesName, openedFrom = null, ebirdSpeciesCode = null, onclose }: Props = $props();
 
     const statLead = $derived(speciesStatLead(openedFrom));
     const rowVisitsLabel = $derived.by(() => {
@@ -254,7 +256,7 @@
         ebirdNearbyLoading = true;
         ebirdNearbyError = null;
         try {
-            const res = await fetchEbirdNearby(name, sciName);
+            const res = await fetchEbirdNearby(name, sciName, ebirdSpeciesCode ?? undefined);
             if (res.status === 'error') {
                 ebirdNearbyError = res.message || 'Failed to load eBird sightings';
                 ebirdNearby = null;

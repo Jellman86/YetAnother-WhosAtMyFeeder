@@ -31672,6 +31672,25 @@
             }
           },
           {
+            "description": "eBird code of the taxon to search, as a Notable nearby report carries it; used before the names. A subspecies group's code searches its species.",
+            "in": "query",
+            "name": "species_code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-z0-9]{3,12}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "eBird code of the taxon to search, as a Notable nearby report carries it; used before the names. A subspecies group's code searches its species.",
+              "title": "Species Code"
+            }
+          },
+          {
             "description": "Latitude to search around instead of the feeder's location. The owner only; ignored for guests.",
             "in": "query",
             "name": "lat",
