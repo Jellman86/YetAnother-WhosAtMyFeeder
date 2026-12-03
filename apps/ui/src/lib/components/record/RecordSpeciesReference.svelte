@@ -9,6 +9,8 @@
     import { summaryInAnotherLanguage } from '../../utils/summary-language';
     import { formatDistance, type WeatherUnitSystem } from '../../utils/weather-units';
     import Map from '../Map.svelte';
+    import StatusChip from '../ui/StatusChip.svelte';
+    import { ebirdSightingStatus, ebirdStatusLabel } from '../../utils/ebird-sighting-status';
     import { toAppPath } from '../../app/url-base';
     import { settingsPartPath } from '../../settings/settings-route';
 
@@ -44,6 +46,9 @@
     let sightings = $state.raw<EbirdNearbyResult | null>(null);
     let sightingsLoading = $state(false);
     let sightingsError = $state<string | null>(null);
+    const shownSightings = $derived(sightings?.results.slice(0, 5) ?? []);
+    // The note about pending reports belongs only where a shown report is still waiting (#1173).
+    const showsPending = $derived(shownSightings.some((sighting) => ebirdSightingStatus(sighting) === 'pending'));
     let loadedFor: string | null = null;
 
     async function loadInfo(name: string): Promise<void> {
@@ -195,7 +200,11 @@
                                     lat: sighting.lat ?? 0,
                                     lng: sighting.lng ?? 0,
                                     title: sighting.location_name || 'Unknown Location',
-                                    popupLines: [observedLabel(sighting.observed_at), `${$_('species_detail.count_label', { default: 'Count' })}: ${sighting.how_many ?? '?'}`]
+                                    popupLines: [
+                                        observedLabel(sighting.observed_at),
+                                        `${$_('species_detail.count_label', { default: 'Count' })}: ${sighting.how_many ?? '?'}`,
+                                        ...[ebirdStatusLabel(ebirdSightingStatus(sighting), $_)].filter((line): line is string => line !== null)
+                                    ]
                                 }))}
                                 userLocation={authStore.canModify && settingsStore.settings?.location_latitude && settingsStore.settings?.location_longitude ? [settingsStore.settings.location_latitude, settingsStore.settings.location_longitude] : null}
                                 zoom={10}
@@ -204,13 +213,20 @@
                         </div>
                     {/if}
                     <ul class="divide-y divide-line-soft border-y border-line-soft">
-                        {#each sightings.results.slice(0, 5) as sighting, index (index)}
+                        {#each shownSightings as sighting, index (index)}
+                            {@const status = ebirdSightingStatus(sighting)}
+                            {@const statusLabel = ebirdStatusLabel(status, $_)}
                             <li class="flex items-start justify-between gap-3 py-2">
                                 <div class="min-w-0">
                                     <p class="text-xs font-semibold text-ink wrap-break-word">{sighting.location_name || $_('common.unknown_location')}</p>
-                                    <p class="text-xs text-muted">
-                                        {observedLabel(sighting.observed_at)}{#if sighting.obs_valid}{` · ${$_('detection.ebird.valid_observation', { default: 'Valid observation' })}`}{/if}
-                                    </p>
+                                    <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                        <p class="text-xs text-muted">
+                                            {observedLabel(sighting.observed_at)}{#if status === 'valid' && statusLabel}{` · ${statusLabel}`}{/if}
+                                        </p>
+                                        {#if status !== 'valid' && statusLabel}
+                                            <StatusChip tone="neutral" label={statusLabel} />
+                                        {/if}
+                                    </div>
                                 </div>
                                 {#if sighting.how_many}
                                     <span class="shrink-0 text-xs font-semibold tabular-nums text-ink">×{sighting.how_many}</span>
@@ -218,6 +234,11 @@
                             </li>
                         {/each}
                     </ul>
+                    {#if showsPending}
+                        <p class="text-xs text-muted" data-ebird-pending-note>
+                            {$_('species_detail.ebird_pending_note', { default: "Reports not reviewed yet may still be rejected by eBird's reviewers." })}
+                        </p>
+                    {/if}
                 {/if}
             </div>
         {/if}

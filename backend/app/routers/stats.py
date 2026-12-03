@@ -698,7 +698,7 @@ async def get_daily_summary(
         summary_species.sort(key=lambda x: (x.visit_count, x.count), reverse=True)
 
         # 3. Latest detection
-        latest_raw = await repo.get_all(limit=1, start_date=start_dt, end_date=last_instant)
+        latest_raw = await repo.get_all(limit=1, start_date=start_dt, end_date=last_instant, sort="newest_utc")
         latest_detection = None
         if latest_raw:
             d = latest_raw[0]
@@ -989,9 +989,7 @@ async def get_detection_timeline_span(
                 for instant in (
                     oldest.replace(tzinfo=None) if oldest else None,
                     local_midnight_utc(first_sealed, zone) if first_sealed is not None else None,
-                    await totals_repo.oldest_lost_capture(
-                        bounds["start_date"].replace(tzinfo=None) if bounds else None
-                    ),
+                    await totals_repo.oldest_lost_capture(bounds.get("start_date"), bounds.get("end_date")),
                 )
                 if instant is not None
             ]

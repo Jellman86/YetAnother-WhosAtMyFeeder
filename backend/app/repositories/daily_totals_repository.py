@@ -28,6 +28,7 @@ from datetime import date, datetime, timedelta, tzinfo
 import structlog
 
 from app.repositories.detection_repository import DetectionRepository
+from app.repositories.utc_window import stored_second_sql, stored_utc_sql, utc_outside_ranges_sql, utc_window_conditions
 from app.services.daily_history import local_midnight_utc
 from app.utils.api_datetime import utc_naive_datetime
 from app.utils.calendar_day import local_date
@@ -255,7 +256,7 @@ class DailyTotalsRepository(DetectionRepository):
             return []
         async with self.db.execute(
             f"""SELECT frigate_event, detection_time, species_key, scientific_name, display_name
-                FROM lost_captures WHERE {where} ORDER BY detection_time, frigate_event""",
+                FROM lost_captures WHERE {where} ORDER BY {stored_utc_sql("detection_time")}, frigate_event""",
             params,
         ) as cursor:
             rows = await cursor.fetchall()
@@ -264,9 +265,10 @@ class DailyTotalsRepository(DetectionRepository):
             for event, at, key, scientific, display in rows
         ]
 
-    async def oldest_lost_capture(self, start: datetime | None = None) -> datetime | None:
-        where, params = self._lost_filter(start, None, None)
-        async with self.db.execute(f"SELECT MIN(detection_time) FROM lost_captures WHERE {where}", params) as cursor:
+    async def oldest_lost_capture(self, start: datetime | None = None, end: datetime | None = None) -> datetime | None:
+        where, params = self._lost_filter(start, end, None)
+        instant = stored_utc_sql("detection_time")
+        async with self.db.execute(f"SELECT MIN({instant}) FROM lost_captures WHERE {where}", params) as cursor:
             row = await cursor.fetchone()
         return datetime.fromisoformat(str(row[0])) if row and row[0] else None
 
@@ -282,7 +284,7 @@ class DailyTotalsRepository(DetectionRepository):
         where, params = self._lost_filter(start, end, species_keys)
         if where is None:
             return {}
-        bucket = utc_hour_bucket_sql("detection_time", align_minutes)
+        bucket = utc_hour_bucket_sql(stored_second_sql("detection_time"), align_minutes)
         async with self.db.execute(
             f"SELECT {bucket} AS bucket, COUNT(*) FROM lost_captures WHERE {where} GROUP BY bucket", params
         ) as cursor:
@@ -294,13 +296,8 @@ class DailyTotalsRepository(DetectionRepository):
     ) -> tuple[str | None, list]:
         # A record whose event is stored again is counted from its row (belt and braces for the
         # trigger that deletes it on insert).
-        conditions, params = [_NOT_STORED_AGAIN], []
-        if start is not None:
-            conditions.append("detection_time >= ?")
-            params.append(_stamp(start))
-        if end is not None:
-            conditions.append("detection_time < ?")
-            params.append(_stamp(end))
+        conditions, params = utc_window_conditions("detection_time", start, end, end_inclusive=False)
+        conditions.append(_NOT_STORED_AGAIN)
         if species_keys is not None:
             if not species_keys:
                 return None, []
@@ -332,12 +329,14 @@ class DailyTotalsRepository(DetectionRepository):
 
     async def seal_before(self, cutoff: datetime, *, zone: tzinfo, now: datetime) -> int:
         """Seal every live day with a stored or lost capture before ``cutoff``. Returns days sealed."""
-        cutoff_stamp = _stamp(cutoff)
-        # By the minute, so a day in a zone a half or three quarters of an hour off UTC is exact.
+        # Match the stored rows the age-delete may select. Convert those candidates to
+        # UTC before choosing their day, so the total still includes every removed capture.
+        instant = stored_utc_sql("detection_time")
+        lost_bounds, lost_params = utc_window_conditions("detection_time", None, cutoff, end_inclusive=False)
         async with self.db.execute(
-            """SELECT DISTINCT substr(detection_time, 1, 16) FROM detections WHERE detection_time < ?
-                UNION SELECT DISTINCT substr(detection_time, 1, 16) FROM lost_captures WHERE detection_time < ?""",
-            (cutoff_stamp, cutoff_stamp),
+            f"""SELECT DISTINCT substr({instant}, 1, 16) FROM detections WHERE detection_time < ?
+                UNION SELECT DISTINCT substr({instant}, 1, 16) FROM lost_captures WHERE {" AND ".join(lost_bounds)}""",
+            [_stamp(cutoff), *lost_params],
         ) as cursor:
             minutes = [str(row[0]) for row in await cursor.fetchall() if row[0]]
         days = {local_date(datetime.fromisoformat(minute), zone=zone) for minute in minutes}
@@ -422,7 +421,8 @@ class DailyTotalsRepository(DetectionRepository):
 
     async def _write_day_totals(self, day: date, zone: tzinfo) -> None:
         start, end = _day_bounds(day, zone)
-        bounds = (_stamp(start), _stamp(end))
+        capture_bounds, capture_params = utc_window_conditions("d.detection_time", start, end, end_inclusive=False)
+        lost_bounds, lost_params = utc_window_conditions("detection_time", start, end, end_inclusive=False)
         key_sql = self._canonical_key_sql()
         join_sql = self._taxonomy_join_sql()
         async with self.db.execute(
@@ -434,18 +434,18 @@ class DailyTotalsRepository(DetectionRepository):
                     MAX(d.display_name),
                     COUNT(DISTINCT d.id)
                 FROM detections d {join_sql}
-                WHERE d.detection_time >= ? AND d.detection_time < ?
+                WHERE {" AND ".join(capture_bounds)}
                     AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
                 GROUP BY species_key""",
-            bounds,
+            capture_params,
         ) as cursor:
             rows = await cursor.fetchall()
         async with self.db.execute(
             f"""SELECT species_key, MAX(species_id), MAX(taxa_id), MAX(scientific_name), MAX(common_name),
                     MAX(display_name), COUNT(*)
-                FROM lost_captures WHERE detection_time >= ? AND detection_time < ? AND {_NOT_STORED_AGAIN}
+                FROM lost_captures WHERE {" AND ".join(lost_bounds)} AND {_NOT_STORED_AGAIN}
                 GROUP BY species_key""",
-            bounds,
+            lost_params,
         ) as cursor:
             lost = await cursor.fetchall()
         counted: dict[str, list] = {str(row[0]): list(row[1:]) for row in rows}
@@ -478,7 +478,7 @@ class DailyTotalsRepository(DetectionRepository):
                 ),
             )
         # Folded into the day's total, the lost captures' own records have done their job.
-        await self.db.execute("DELETE FROM lost_captures WHERE detection_time >= ? AND detection_time < ?", bounds)
+        await self.db.execute(f"DELETE FROM lost_captures WHERE {' AND '.join(lost_bounds)}", lost_params)
 
     async def _visits_opened_by_key(
         self, key_sql: str, join_sql: str, start: datetime, end: datetime
@@ -488,10 +488,11 @@ class DailyTotalsRepository(DetectionRepository):
         cte, params = await VisitRepository(self.db).grouping_cte(
             start=start - _VISIT_LOOKBACK, end=end - timedelta(microseconds=1)
         )
+        instant = stored_utc_sql("d.detection_time")
         async with self.db.execute(
             f"""WITH {cte} SELECT {key_sql} AS key, COUNT(DISTINCT d.visit_id)
                 FROM visit_members d {join_sql}
-                WHERE d.visit_position = 1 AND d.detection_time >= ?
+                WHERE d.visit_position = 1 AND {instant} >= ?
                 GROUP BY key""",
             [*params, _stamp(start)],
         ) as cursor:
@@ -501,11 +502,10 @@ class DailyTotalsRepository(DetectionRepository):
         self, start: datetime, end: datetime, *, exclude: list[tuple[datetime, datetime]]
     ) -> set[str]:
         """Canonical keys of visible stored captures in ``[start, end)`` outside the sealed ranges."""
-        conditions = ["d.detection_time >= ?", "d.detection_time < ?", "(d.is_hidden = 0 OR d.is_hidden IS NULL)"]
-        params: list = [_stamp(start), _stamp(end)]
-        for range_start, range_end in exclude:
-            conditions.append("NOT (d.detection_time >= ? AND d.detection_time < ?)")
-            params.extend([_stamp(range_start), _stamp(range_end)])
+        conditions, params = utc_window_conditions("d.detection_time", start, end, end_inclusive=False)
+        live_sql, live_params = utc_outside_ranges_sql("d.detection_time", exclude)
+        conditions.extend(["(d.is_hidden = 0 OR d.is_hidden IS NULL)", live_sql])
+        params.extend(live_params)
         async with self.db.execute(
             f"""SELECT DISTINCT {self._canonical_key_sql()} FROM detections d {self._taxonomy_join_sql()}
                 WHERE {" AND ".join(conditions)}""",

@@ -6,7 +6,7 @@ import math
 from datetime import date, datetime, time, timedelta
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
@@ -15,6 +15,7 @@ from app.auth import AuthContext, get_auth_context_with_legacy, require_owner
 from app.database import get_db
 from app.config import settings
 from app.utils.public_access import guest_location
+from app.ratelimit import guest_rate_limit
 from app.services.bird_export_eligibility import is_bird_exportable
 from app.services.ebird_service import ebird_service
 from app.services.ha_weather import valid_illuminance_lux
@@ -62,6 +63,26 @@ class EbirdNotableResponse(BaseModel):
 def _require_ebird_api():
     if not settings.ebird.enabled or not settings.ebird.api_key:
         raise HTTPException(status_code=400, detail="eBird integration is disabled")
+
+
+_LAT_OVERRIDE = "Latitude to search around instead of the feeder's location. The owner only; ignored for guests."
+_LNG_OVERRIDE = "Longitude to search around instead of the feeder's location. The owner only; ignored for guests."
+
+
+def _search_centre(auth: AuthContext, lat: float | None, lng: float | None) -> tuple[float, float]:
+    """Where an eBird search centres: the owner may name a place, a visitor gets the shared location.
+
+    Every search spends the owner's eBird key, so a visitor's coordinates are never used. The
+    shared location is approximate unless the owner chose to share it exactly (#291).
+    """
+    if auth.is_owner and lat is not None and lng is not None:
+        return lat, lng
+    if settings.location.latitude is None or settings.location.longitude is None:
+        raise HTTPException(status_code=400, detail="Location is not configured")
+    if auth.is_owner:
+        return settings.location.latitude, settings.location.longitude
+    guest_lat, guest_lng = guest_location()
+    return float(guest_lat), float(guest_lng)
 
 
 def _format_ebird_row(
@@ -562,27 +583,20 @@ async def export_ebird_csv(
 
 
 @router.get("/nearby", response_model=EbirdNearbyResponse)
+@guest_rate_limit()
 async def get_nearby_observations(
+    request: Request,
     species_name: Optional[str] = Query(None, description="Species common/scientific name"),
     scientific_name: Optional[str] = Query(None, description="Scientific name fallback"),
-    lat: Optional[float] = Query(None, description="Latitude override"),
-    lng: Optional[float] = Query(None, description="Longitude override"),
+    lat: Optional[float] = Query(None, ge=-90, le=90, description=_LAT_OVERRIDE),
+    lng: Optional[float] = Query(None, ge=-180, le=180, description=_LNG_OVERRIDE),
     dist_km: Optional[int] = Query(None, ge=1, le=50, description="Search radius in km"),
     days_back: Optional[int] = Query(None, ge=1, le=30, description="Days back to search"),
     max_results: Optional[int] = Query(None, ge=1, le=200, description="Max results"),
-    auth=Depends(get_auth_context_with_legacy),
+    auth: AuthContext = Depends(get_auth_context_with_legacy),
 ):
     _require_ebird_api()
-    if lat is None or lng is None:
-        if settings.location.latitude is None or settings.location.longitude is None:
-            raise HTTPException(status_code=400, detail="Location is not configured")
-        if getattr(auth, "is_owner", False):
-            lat = settings.location.latitude
-            lng = settings.location.longitude
-        else:
-            # A visitor's search centres on the location at the precision the
-            # owner shares publicly - approximate by default (#291).
-            lat, lng = guest_location()
+    lat, lng = _search_centre(auth, lat, lng)
 
     dist = dist_km or settings.ebird.default_radius_km
     back = days_back or settings.ebird.default_days_back
@@ -596,12 +610,20 @@ async def get_nearby_observations(
     if not species_code and scientific_name:
         species_code = await ebird_service.resolve_species_code(scientific_name)
 
-    if species_name and not species_code:
+    if (species_name or scientific_name) and not species_code:
         warning = "Species code not found for provided name(s); returning general nearby sightings"
 
     try:
         items = await ebird_service.get_recent_observations(
-            lat=lat, lng=lng, dist_km=dist, back_days=back, max_results=max_results, species_code=species_code
+            lat=lat,
+            lng=lng,
+            dist_km=dist,
+            back_days=back,
+            max_results=max_results,
+            species_code=species_code,
+            # Notable nearby lists reports eBird has not reviewed yet, so the same bird opened
+            # from it must not come back empty (#1173). Each result says whether it was reviewed.
+            include_provisional=bool(species_name or scientific_name),
         )
     except Exception as e:
         log.error("eBird nearby search failed", error=safe_connection_error(e))
@@ -617,25 +639,18 @@ async def get_nearby_observations(
 
 
 @router.get("/notable", response_model=EbirdNotableResponse)
+@guest_rate_limit()
 async def get_notable_observations(
-    lat: Optional[float] = Query(None, description="Latitude override"),
-    lng: Optional[float] = Query(None, description="Longitude override"),
+    request: Request,
+    lat: Optional[float] = Query(None, ge=-90, le=90, description=_LAT_OVERRIDE),
+    lng: Optional[float] = Query(None, ge=-180, le=180, description=_LNG_OVERRIDE),
     dist_km: Optional[int] = Query(None, ge=1, le=50, description="Search radius in km"),
     days_back: Optional[int] = Query(None, ge=1, le=30, description="Days back to search"),
     max_results: Optional[int] = Query(None, ge=1, le=200, description="Max results"),
-    auth=Depends(get_auth_context_with_legacy),
+    auth: AuthContext = Depends(get_auth_context_with_legacy),
 ):
     _require_ebird_api()
-    if lat is None or lng is None:
-        if settings.location.latitude is None or settings.location.longitude is None:
-            raise HTTPException(status_code=400, detail="Location is not configured")
-        if getattr(auth, "is_owner", False):
-            lat = settings.location.latitude
-            lng = settings.location.longitude
-        else:
-            # A visitor's search centres on the location at the precision the
-            # owner shares publicly - approximate by default (#291).
-            lat, lng = guest_location()
+    lat, lng = _search_centre(auth, lat, lng)
 
     dist = dist_km or settings.ebird.default_radius_km
     back = days_back or settings.ebird.default_days_back

@@ -23,6 +23,7 @@ from app.utils.canonical_species import (
 )
 from app.repositories.audio_history_repository import public_audio_evidence_sql
 from app.repositories.catalogue_identity import species_ids_condition
+from app.repositories.utc_window import stored_second_sql, stored_utc_sql, utc_outside_ranges_sql, utc_window_conditions
 from app.utils.owner_confirmation import owner_confirmed_sql
 from app.utils.local_hour_buckets import utc_hour_bucket_sql
 from app.utils.api_datetime import (
@@ -242,24 +243,15 @@ def species_match_sql(
 
 
 def _history_bounds_sql(start_date: datetime | None, end_date: datetime | None, column: str) -> tuple[str, list]:
-    """Optional history bounds, applied before grouping or pagination."""
-    sql, params = "", []
-    if start_date is not None:
-        sql += f" AND {column} >= ?"
-        params.append(serialize_storage_datetime(start_date))
-    if end_date is not None:
-        sql += f" AND {column} < ?"
-        params.append(serialize_storage_datetime(end_date))
-    return sql, params
+    """Optional half-open history bounds by UTC instant, applied before grouping or pagination."""
+    conditions, params = utc_window_conditions(column, start_date, end_date, end_inclusive=False)
+    return "".join(f" AND {condition}" for condition in conditions), params
 
 
-def _outside_ranges_sql(ranges: Sequence[tuple[datetime, datetime]], column: str) -> tuple[str, list]:
-    """True for a capture outside every ``[start, end)`` range: the sealed days, whose totals count it (#949)."""
-    if not ranges:
-        return "1 = 1", []
-    clauses = " OR ".join(f"({column} >= ? AND {column} < ?)" for _ in ranges)
-    params = [serialize_storage_datetime(moment) for range_ in ranges for moment in range_]
-    return f"NOT ({clauses})", params
+def _window_sql(column: str, start: datetime, end: datetime, *, end_inclusive: bool = False) -> tuple[str, list]:
+    """One window by UTC instant, half-open unless ``end_inclusive``, as SQL and its parameters."""
+    conditions, params = utc_window_conditions(column, start, end, end_inclusive=end_inclusive)
+    return " AND ".join(conditions), params
 
 
 def _fold_same_bird(rows: list[dict], combine: Callable[[dict, dict], None]) -> list[dict]:
@@ -3183,12 +3175,11 @@ class DetectionRepository:
         elif not include_hidden:
             conditions.append("(d.is_hidden = 0 OR d.is_hidden IS NULL)")
 
-        if start_date:
-            conditions.append("d.detection_time >= ?")
-            params.append(start_date.isoformat(sep=" "))
-        if end_date:
-            conditions.append("d.detection_time <= ?")
-            params.append(end_date.isoformat(sep=" "))
+        window_conditions, window_params = utc_window_conditions(
+            "d.detection_time", start_date, end_date, end_inclusive=True
+        )
+        conditions += window_conditions
+        params += window_params
         if species:
             species_condition, species_params = await self._build_canonical_species_condition(
                 detection_alias="d",
@@ -3255,6 +3246,8 @@ class DetectionRepository:
             query += " ORDER BY d.detection_time ASC, d.id ASC"
         elif sort == "confidence":
             query += " ORDER BY d.score DESC, d.detection_time DESC, d.id DESC"
+        elif sort == "newest_utc":
+            query += f" ORDER BY {stored_utc_sql('d.detection_time')} DESC, d.id DESC"
         else:  # newest (default)
             query += " ORDER BY d.detection_time DESC, d.id DESC"
 
@@ -3357,12 +3350,11 @@ class DetectionRepository:
         elif not include_hidden:
             conditions.append("(d.is_hidden = 0 OR d.is_hidden IS NULL)")
 
-        if start_date:
-            conditions.append("d.detection_time >= ?")
-            params.append(start_date.isoformat(sep=" "))
-        if end_date:
-            conditions.append("d.detection_time <= ?")
-            params.append(end_date.isoformat(sep=" "))
+        window_conditions, window_params = utc_window_conditions(
+            "d.detection_time", start_date, end_date, end_inclusive=True
+        )
+        conditions += window_conditions
+        params += window_params
         if species:
             species_condition, species_params = await self._build_canonical_species_condition(
                 detection_alias="d",
@@ -4389,10 +4381,11 @@ class DetectionRepository:
     async def get_detection_time_bounds(
         self, *, start_date: datetime | None = None, end_date: datetime | None = None
     ) -> tuple[datetime | None, datetime | None]:
-        """Return (min_detection_time, max_detection_time) across all detections."""
+        """Return the first and last visible capture instants as naive UTC."""
         bounds_sql, bounds_params = _history_bounds_sql(start_date, end_date, "detection_time")
+        instant = stored_utc_sql("detection_time")
         async with self.db.execute(
-            f"SELECT MIN(detection_time), MAX(detection_time) FROM detections WHERE (is_hidden = 0 OR is_hidden IS NULL){bounds_sql}",
+            f"SELECT MIN({instant}), MAX({instant}) FROM detections WHERE (is_hidden = 0 OR is_hidden IS NULL){bounds_sql}",
             bounds_params,
         ) as cursor:
             row = await cursor.fetchone()
@@ -4470,15 +4463,17 @@ class DetectionRepository:
         self, start: datetime, end: datetime, *, align_minutes: int = 0
     ) -> dict[str, int]:
         """Counts grouped by UTC hour bucket within [start, end), each starting ``align_minutes`` past the hour."""
+        window_sql, window_params = _window_sql("detection_time", start, end)
+        stamp = stored_second_sql("detection_time")
         query = f"""
-            SELECT {utc_hour_bucket_sql("detection_time", align_minutes)} as bucket, COUNT(*) as c
+            SELECT {utc_hour_bucket_sql(stamp, align_minutes)} as bucket, COUNT(*) as c
             FROM detections
-            WHERE detection_time >= ? AND detection_time < ?
+            WHERE {window_sql}
               AND (is_hidden = 0 OR is_hidden IS NULL)
             GROUP BY bucket
             ORDER BY bucket ASC
         """
-        async with self.db.execute(query, (start, end)) as cursor:
+        async with self.db.execute(query, window_params) as cursor:
             rows = await cursor.fetchall()
         return {row[0]: int(row[1] or 0) for row in rows if row and row[0]}
 
@@ -4489,18 +4484,20 @@ class DetectionRepository:
         - YYYY-MM-DDT00:00:00Z for AM
         - YYYY-MM-DDT12:00:00Z for PM
         """
-        query = """
+        window_sql, window_params = _window_sql("detection_time", start, end)
+        stamp = stored_second_sql("detection_time")
+        query = f"""
             SELECT
-                date(detection_time) as d,
-                CASE WHEN CAST(strftime('%H', detection_time) AS integer) < 12 THEN 0 ELSE 12 END as hour_start,
+                date({stamp}) as d,
+                CASE WHEN CAST(strftime('%H', {stamp}) AS integer) < 12 THEN 0 ELSE 12 END as hour_start,
                 COUNT(*) as c
             FROM detections
-            WHERE detection_time >= ? AND detection_time < ?
+            WHERE {window_sql}
               AND (is_hidden = 0 OR is_hidden IS NULL)
             GROUP BY d, hour_start
             ORDER BY d ASC, hour_start ASC
         """
-        async with self.db.execute(query, (start, end)) as cursor:
+        async with self.db.execute(query, window_params) as cursor:
             rows = await cursor.fetchall()
         out: dict[str, int] = {}
         for d, hour_start, c in rows:
@@ -4513,29 +4510,33 @@ class DetectionRepository:
 
     async def get_timebucket_counts_daily(self, start: datetime, end: datetime) -> dict[str, int]:
         """Counts grouped by day within [start, end). Key is YYYY-MM-DD."""
-        query = """
-            SELECT date(detection_time) as d, COUNT(*) as c
+        window_sql, window_params = _window_sql("detection_time", start, end)
+        stamp = stored_second_sql("detection_time")
+        query = f"""
+            SELECT date({stamp}) as d, COUNT(*) as c
             FROM detections
-            WHERE detection_time >= ? AND detection_time < ?
+            WHERE {window_sql}
               AND (is_hidden = 0 OR is_hidden IS NULL)
             GROUP BY d
             ORDER BY d ASC
         """
-        async with self.db.execute(query, (start, end)) as cursor:
+        async with self.db.execute(query, window_params) as cursor:
             rows = await cursor.fetchall()
         return {row[0]: int(row[1] or 0) for row in rows if row and row[0]}
 
     async def get_timebucket_counts_monthly(self, start: datetime, end: datetime) -> dict[str, int]:
         """Counts grouped by month within [start, end). Key is YYYY-MM-01."""
-        query = """
-            SELECT strftime('%Y-%m-01', detection_time) as m, COUNT(*) as c
+        window_sql, window_params = _window_sql("detection_time", start, end)
+        stamp = stored_second_sql("detection_time")
+        query = f"""
+            SELECT strftime('%Y-%m-01', {stamp}) as m, COUNT(*) as c
             FROM detections
-            WHERE detection_time >= ? AND detection_time < ?
+            WHERE {window_sql}
               AND (is_hidden = 0 OR is_hidden IS NULL)
             GROUP BY m
             ORDER BY m ASC
         """
-        async with self.db.execute(query, (start, end)) as cursor:
+        async with self.db.execute(query, window_params) as cursor:
             rows = await cursor.fetchall()
         return {row[0]: int(row[1] or 0) for row in rows if row and row[0]}
 
@@ -4549,10 +4550,12 @@ class DetectionRepository:
         - unique_species
         - avg_confidence
         """
+        window_sql, window_params = _window_sql("d.detection_time", start, end)
+        stamp = stored_second_sql("d.detection_time")
         if bucket == "hour":
             query = f"""
                 SELECT
-                    {utc_hour_bucket_sql("d.detection_time", align_minutes)} as bucket,
+                    {utc_hour_bucket_sql(stamp, align_minutes)} as bucket,
                     COUNT(*) as c,
                     COUNT(DISTINCT COALESCE(
                         CAST(d.taxa_id AS TEXT),
@@ -4568,17 +4571,17 @@ class DetectionRepository:
                     )) as unique_species,
                     AVG(d.score) as avg_confidence
                 FROM detections d
-                WHERE d.detection_time >= ? AND d.detection_time < ?
+                WHERE {window_sql}
                   AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
                 GROUP BY bucket
                 ORDER BY bucket ASC
             """
-            params = (start, end)
+            params = window_params
         elif bucket == "halfday":
-            query = """
+            query = f"""
                 SELECT
-                    date(d.detection_time) as d,
-                    CASE WHEN CAST(strftime('%H', d.detection_time) AS integer) < 12 THEN 0 ELSE 12 END as hour_start,
+                    date({stamp}) as d,
+                    CASE WHEN CAST(strftime('%H', {stamp}) AS integer) < 12 THEN 0 ELSE 12 END as hour_start,
                     COUNT(*) as c,
                     COUNT(DISTINCT COALESCE(
                         CAST(d.taxa_id AS TEXT),
@@ -4594,16 +4597,16 @@ class DetectionRepository:
                     )) as unique_species,
                     AVG(d.score) as avg_confidence
                 FROM detections d
-                WHERE d.detection_time >= ? AND d.detection_time < ?
+                WHERE {window_sql}
                   AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
                 GROUP BY d, hour_start
                 ORDER BY d ASC, hour_start ASC
             """
-            params = (start, end)
+            params = window_params
         elif bucket == "day":
-            query = """
+            query = f"""
                 SELECT
-                    date(d.detection_time) as d,
+                    date({stamp}) as d,
                     COUNT(*) as c,
                     COUNT(DISTINCT COALESCE(
                         CAST(d.taxa_id AS TEXT),
@@ -4619,16 +4622,16 @@ class DetectionRepository:
                     )) as unique_species,
                     AVG(d.score) as avg_confidence
                 FROM detections d
-                WHERE d.detection_time >= ? AND d.detection_time < ?
+                WHERE {window_sql}
                   AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
                 GROUP BY d
                 ORDER BY d ASC
             """
-            params = (start, end)
+            params = window_params
         else:
-            query = """
+            query = f"""
                 SELECT
-                    strftime('%Y-%m-01', d.detection_time) as m,
+                    strftime('%Y-%m-01', {stamp}) as m,
                     COUNT(*) as c,
                     COUNT(DISTINCT COALESCE(
                         CAST(d.taxa_id AS TEXT),
@@ -4644,12 +4647,12 @@ class DetectionRepository:
                     )) as unique_species,
                     AVG(d.score) as avg_confidence
                 FROM detections d
-                WHERE d.detection_time >= ? AND d.detection_time < ?
+                WHERE {window_sql}
                   AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
                 GROUP BY m
                 ORDER BY m ASC
             """
-            params = (start, end)
+            params = window_params
 
         async with self.db.execute(query, params) as cursor:
             rows = await cursor.fetchall()
@@ -4723,67 +4726,69 @@ class DetectionRepository:
         placeholders = ",".join(["?"] * len(selected_labels))
         labels_params = tuple(selected_labels)
 
+        window_sql, window_params = _window_sql("detection_time", start, end)
+        stamp = stored_second_sql("detection_time")
         if bucket == "hour":
             query = f"""
                 SELECT
-                    strftime('%Y-%m-%dT%H:00:00Z', detection_time) as bucket_key,
+                    strftime('%Y-%m-%dT%H:00:00Z', {stamp}) as bucket_key,
                     display_name,
                     scientific_name,
                     COUNT(*) as c
                 FROM detections
-                WHERE detection_time >= ? AND detection_time < ?
+                WHERE {window_sql}
                   AND (is_hidden = 0 OR is_hidden IS NULL)
                   AND (display_name IN ({placeholders}) OR scientific_name IN ({placeholders}))
                 GROUP BY bucket_key, display_name, scientific_name
                 ORDER BY bucket_key ASC
             """
-            params = (start, end, *labels_params, *labels_params)
+            params = (*window_params, *labels_params, *labels_params)
         elif bucket == "halfday":
             query = f"""
                 SELECT
-                    date(detection_time) as d,
-                    CASE WHEN CAST(strftime('%H', detection_time) AS integer) < 12 THEN 0 ELSE 12 END as hour_start,
+                    date({stamp}) as d,
+                    CASE WHEN CAST(strftime('%H', {stamp}) AS integer) < 12 THEN 0 ELSE 12 END as hour_start,
                     display_name,
                     scientific_name,
                     COUNT(*) as c
                 FROM detections
-                WHERE detection_time >= ? AND detection_time < ?
+                WHERE {window_sql}
                   AND (is_hidden = 0 OR is_hidden IS NULL)
                   AND (display_name IN ({placeholders}) OR scientific_name IN ({placeholders}))
                 GROUP BY d, hour_start, display_name, scientific_name
                 ORDER BY d ASC, hour_start ASC
             """
-            params = (start, end, *labels_params, *labels_params)
+            params = (*window_params, *labels_params, *labels_params)
         elif bucket == "day":
             query = f"""
                 SELECT
-                    date(detection_time) as d,
+                    date({stamp}) as d,
                     display_name,
                     scientific_name,
                     COUNT(*) as c
                 FROM detections
-                WHERE detection_time >= ? AND detection_time < ?
+                WHERE {window_sql}
                   AND (is_hidden = 0 OR is_hidden IS NULL)
                   AND (display_name IN ({placeholders}) OR scientific_name IN ({placeholders}))
                 GROUP BY d, display_name, scientific_name
                 ORDER BY d ASC
             """
-            params = (start, end, *labels_params, *labels_params)
+            params = (*window_params, *labels_params, *labels_params)
         else:
             query = f"""
                 SELECT
-                    strftime('%Y-%m-01', detection_time) as m,
+                    strftime('%Y-%m-01', {stamp}) as m,
                     display_name,
                     scientific_name,
                     COUNT(*) as c
                 FROM detections
-                WHERE detection_time >= ? AND detection_time < ?
+                WHERE {window_sql}
                   AND (is_hidden = 0 OR is_hidden IS NULL)
                   AND (display_name IN ({placeholders}) OR scientific_name IN ({placeholders}))
                 GROUP BY m, display_name, scientific_name
                 ORDER BY m ASC
             """
-            params = (start, end, *labels_params, *labels_params)
+            params = (*window_params, *labels_params, *labels_params)
 
         async with self.db.execute(query, params) as cursor:
             rows = await cursor.fetchall()
@@ -4867,14 +4872,16 @@ class DetectionRepository:
                 species_name=name,
             )
 
+            window_sql, window_params = _window_sql("d.detection_time", start, end)
+            stamp = stored_second_sql("d.detection_time")
             if bucket == "hour":
                 query = f"""
                     SELECT
-                        {utc_hour_bucket_sql("d.detection_time", align_minutes)} as bucket_key,
+                        {utc_hour_bucket_sql(stamp, align_minutes)} as bucket_key,
                         COUNT(*) as c
                     FROM detections d
                     {join_sql}
-                    WHERE d.detection_time >= ? AND d.detection_time < ?
+                    WHERE {window_sql}
                       AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
                       AND {species_condition}
                     GROUP BY bucket_key
@@ -4883,12 +4890,12 @@ class DetectionRepository:
             elif bucket == "halfday":
                 query = f"""
                     SELECT
-                        date(d.detection_time) as d,
-                        CASE WHEN CAST(strftime('%H', d.detection_time) AS integer) < 12 THEN 0 ELSE 12 END as hour_start,
+                        date({stamp}) as d,
+                        CASE WHEN CAST(strftime('%H', {stamp}) AS integer) < 12 THEN 0 ELSE 12 END as hour_start,
                         COUNT(*) as c
                     FROM detections d
                     {join_sql}
-                    WHERE d.detection_time >= ? AND d.detection_time < ?
+                    WHERE {window_sql}
                       AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
                       AND {species_condition}
                     GROUP BY d, hour_start
@@ -4897,11 +4904,11 @@ class DetectionRepository:
             elif bucket == "day":
                 query = f"""
                     SELECT
-                        date(d.detection_time) as d,
+                        date({stamp}) as d,
                         COUNT(*) as c
                     FROM detections d
                     {join_sql}
-                    WHERE d.detection_time >= ? AND d.detection_time < ?
+                    WHERE {window_sql}
                       AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
                       AND {species_condition}
                     GROUP BY d
@@ -4910,18 +4917,18 @@ class DetectionRepository:
             else:
                 query = f"""
                     SELECT
-                        strftime('%Y-%m-01', d.detection_time) as m,
+                        strftime('%Y-%m-01', {stamp}) as m,
                         COUNT(*) as c
                     FROM detections d
                     {join_sql}
-                    WHERE d.detection_time >= ? AND d.detection_time < ?
+                    WHERE {window_sql}
                       AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
                       AND {species_condition}
                     GROUP BY m
                     ORDER BY m ASC
                 """
 
-            params = [start, end, *species_params]
+            params = [*window_params, *species_params]
             async with self.db.execute(query, params) as cursor:
                 rows = await cursor.fetchall()
 
@@ -4978,19 +4985,21 @@ class DetectionRepository:
                 detection_alias="d",
                 species_name=species_name,
             )
+        window_sql, window_params = _window_sql("d.detection_time", start, end)
+        stamp = stored_second_sql("d.detection_time")
         query = f"""
             SELECT
-                {utc_hour_bucket_sql("d.detection_time", align_minutes)} as bucket_start,
+                {utc_hour_bucket_sql(stamp, align_minutes)} as bucket_start,
                 COUNT(*) as c
             FROM detections d
             {join_sql}
-            WHERE d.detection_time >= ? AND d.detection_time < ?
+            WHERE {window_sql}
               AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
               AND {species_condition}
             GROUP BY bucket_start
             ORDER BY bucket_start ASC
         """
-        async with self.db.execute(query, (start, end, *species_params)) as cursor:
+        async with self.db.execute(query, (*window_params, *species_params)) as cursor:
             rows = await cursor.fetchall()
 
         out: list[tuple[datetime, int]] = []
@@ -5085,7 +5094,7 @@ class DetectionRepository:
         canonical_key = self._canonical_key_sql()
         taxonomy_join = self._taxonomy_join_sql()
         bounds_sql, bounds_params = _history_bounds_sql(start_date, end_date, "d.detection_time")
-        live_sql, live_params = _outside_ranges_sql(sealed_ranges, "d.detection_time")
+        live_sql, live_params = utc_outside_ranges_sql("d.detection_time", sealed_ranges)
         query = f"""
             SELECT
                 {canonical_key} as unified_id,
@@ -5156,7 +5165,7 @@ class DetectionRepository:
         from app.repositories.visit_repository import VisitRepository
 
         key_sql, join_sql = self._canonical_key_sql(), self._taxonomy_join_sql()
-        live_sql, live_params = _outside_ranges_sql(sealed_ranges, "d.detection_time")
+        live_sql, live_params = utc_outside_ranges_sql("d.detection_time", sealed_ranges)
         selected_sql, selected_params = "0", []
         if selected_species is not None:
             _, selected_sql, selected_params = await self._canonical_species_query_parts(
@@ -5214,8 +5223,16 @@ class DetectionRepository:
         audio_evidence_sql, audio_evidence_params = (
             await public_audio_evidence_sql(self.db) if public_audio_evidence else ("1 = 1", [])
         )
-        live_sql, live_params = _outside_ranges_sql(sealed_ranges, "d.detection_time")
+        live_sql, live_params = utc_outside_ranges_sql("d.detection_time", sealed_ranges)
+        span_sql, span_params = _window_sql("d.detection_time", prev_start, window_end)
+        instant = stored_utc_sql("d.detection_time")
+        current_window = f"{instant} >= bounds.current_start AND {instant} < bounds.current_end"
+        prior_window = f"{instant} >= bounds.previous_start AND {instant} < bounds.previous_end"
+        window_params = [
+            serialize_storage_datetime(bound) for bound in (window_start, window_end, prev_start, prev_end)
+        ]
         query = f"""
+            WITH bounds(current_start, current_end, previous_start, previous_end) AS (VALUES (?, ?, ?, ?))
             SELECT
                 {canonical_key} as unified_id,
                 COALESCE(MAX(tc.scientific_name), MAX(d.scientific_name)) as scientific_name,
@@ -5223,48 +5240,29 @@ class DetectionRepository:
                 MAX(d.display_name) as display_name,
                 COALESCE(MAX(d.taxa_id), MAX(tc.taxa_id)) as taxa_id,
 
-                SUM(CASE WHEN d.detection_time >= ? AND d.detection_time < ? AND {live_sql} THEN 1 ELSE 0 END) as window_count,
-                SUM(CASE WHEN d.detection_time >= ? AND d.detection_time < ? AND {live_sql} THEN 1 ELSE 0 END) as prev_count,
+                SUM(CASE WHEN {current_window} AND {live_sql} THEN 1 ELSE 0 END) as window_count,
+                SUM(CASE WHEN {prior_window} AND {live_sql} THEN 1 ELSE 0 END) as prev_count,
 
-                MIN(CASE WHEN d.detection_time >= ? AND d.detection_time < ? THEN d.detection_time ELSE NULL END) as window_first_seen,
-                MAX(CASE WHEN d.detection_time >= ? AND d.detection_time < ? THEN d.detection_time ELSE NULL END) as window_last_seen,
+                MIN(CASE WHEN {current_window} THEN {instant} ELSE NULL END) as window_first_seen,
+                MAX(CASE WHEN {current_window} THEN {instant} ELSE NULL END) as window_last_seen,
 
-                AVG(CASE WHEN d.detection_time >= ? AND d.detection_time < ? THEN d.score ELSE NULL END) as window_avg_confidence,
-                COUNT(DISTINCT CASE WHEN d.detection_time >= ? AND d.detection_time < ? THEN d.camera_name ELSE NULL END) as window_camera_count,
-                SUM(CASE WHEN d.detection_time >= ? AND d.detection_time < ? AND d.manual_tagged = 1 THEN 1 ELSE 0 END) as window_confirmed_count,
-                SUM(CASE WHEN d.detection_time >= ? AND d.detection_time < ? AND d.audio_confirmed = 1 AND {audio_evidence_sql} THEN 1 ELSE 0 END) as window_audio_confirmed_count,
-                SUM(CASE WHEN d.detection_time >= ? AND d.detection_time < ? THEN 1 ELSE 0 END) as window_scored_count
-            FROM detections d
+                AVG(CASE WHEN {current_window} THEN d.score ELSE NULL END) as window_avg_confidence,
+                COUNT(DISTINCT CASE WHEN {current_window} THEN d.camera_name ELSE NULL END) as window_camera_count,
+                SUM(CASE WHEN {current_window} AND d.manual_tagged = 1 THEN 1 ELSE 0 END) as window_confirmed_count,
+                SUM(CASE WHEN {current_window} AND d.audio_confirmed = 1 AND {audio_evidence_sql} THEN 1 ELSE 0 END) as window_audio_confirmed_count,
+                SUM(CASE WHEN {current_window} THEN 1 ELSE 0 END) as window_scored_count
+            FROM detections d CROSS JOIN bounds
             {taxonomy_join}
             WHERE (d.is_hidden = 0 OR d.is_hidden IS NULL)
-              AND d.detection_time >= ?
-              AND d.detection_time < ?
+              AND {span_sql}
             GROUP BY {canonical_key}
         """
         params = (
-            window_start,
-            window_end,
+            *window_params,
             *live_params,
-            prev_start,
-            prev_end,
             *live_params,
-            window_start,
-            window_end,
-            window_start,
-            window_end,
-            window_start,
-            window_end,
-            window_start,
-            window_end,
-            window_start,
-            window_end,
-            window_start,
-            window_end,
             *audio_evidence_params,
-            window_start,
-            window_end,
-            prev_start,
-            window_end,
+            *span_params,
         )
         async with self.db.execute(query, params) as cursor:
             rows = await cursor.fetchall()
@@ -5320,36 +5318,31 @@ class DetectionRepository:
         if not labels:
             return None
         placeholders = ",".join(["?"] * len(labels))
+        span_sql, span_params = _window_sql("detection_time", prev_start, window_end)
+        instant = stored_utc_sql("detection_time")
+        current_window = f"{instant} >= bounds.current_start AND {instant} < bounds.current_end"
+        prior_window = f"{instant} >= bounds.previous_start AND {instant} < bounds.previous_end"
+        window_params = [
+            serialize_storage_datetime(bound) for bound in (window_start, window_end, prev_start, prev_end)
+        ]
         query = f"""
+            WITH bounds(current_start, current_end, previous_start, previous_end) AS (VALUES (?, ?, ?, ?))
             SELECT
-                SUM(CASE WHEN detection_time >= ? AND detection_time < ? THEN 1 ELSE 0 END) as window_count,
-                SUM(CASE WHEN detection_time >= ? AND detection_time < ? THEN 1 ELSE 0 END) as prev_count,
-                MIN(CASE WHEN detection_time >= ? AND detection_time < ? THEN detection_time ELSE NULL END) as window_first_seen,
-                MAX(CASE WHEN detection_time >= ? AND detection_time < ? THEN detection_time ELSE NULL END) as window_last_seen,
-                AVG(CASE WHEN detection_time >= ? AND detection_time < ? THEN score ELSE NULL END) as window_avg_confidence,
-                COUNT(DISTINCT CASE WHEN detection_time >= ? AND detection_time < ? THEN camera_name ELSE NULL END) as window_camera_count
-            FROM detections
+                SUM(CASE WHEN {current_window} THEN 1 ELSE 0 END) as window_count,
+                SUM(CASE WHEN {prior_window} THEN 1 ELSE 0 END) as prev_count,
+                MIN(CASE WHEN {current_window} THEN {instant} ELSE NULL END) as window_first_seen,
+                MAX(CASE WHEN {current_window} THEN {instant} ELSE NULL END) as window_last_seen,
+                AVG(CASE WHEN {current_window} THEN score ELSE NULL END) as window_avg_confidence,
+                COUNT(DISTINCT CASE WHEN {current_window} THEN camera_name ELSE NULL END) as window_camera_count
+            FROM detections CROSS JOIN bounds
             WHERE (is_hidden = 0 OR is_hidden IS NULL)
               AND display_name IN ({placeholders})
-              AND detection_time >= ?
-              AND detection_time < ?
+              AND {span_sql}
         """
         params = (
-            window_start,
-            window_end,
-            prev_start,
-            prev_end,
-            window_start,
-            window_end,
-            window_start,
-            window_end,
-            window_start,
-            window_end,
-            window_start,
-            window_end,
+            *window_params,
             *labels,
-            prev_start,
-            window_end,
+            *span_params,
         )
         async with self.db.execute(query, params) as cursor:
             row = await cursor.fetchone()
@@ -5831,7 +5824,7 @@ class DetectionRepository:
             species_name=species_name,
         )
         bounds_sql, bounds_params = _history_bounds_sql(start_date, end_date, "d.detection_time")
-        live_sql, live_params = _outside_ranges_sql(sealed_ranges, "d.detection_time")
+        live_sql, live_params = utc_outside_ranges_sql("d.detection_time", sealed_ranges)
         async with self.db.execute(
             f"""
                 SELECT SUM(CASE WHEN {live_sql} THEN 1 ELSE 0 END), MIN(d.detection_time), MAX(d.detection_time),
@@ -5918,51 +5911,40 @@ class DetectionRepository:
         audio_evidence_sql, audio_evidence_params = (
             await public_audio_evidence_sql(self.db) if public_audio_evidence else ("1 = 1", [])
         )
-        live_sql, live_params = _outside_ranges_sql(sealed_ranges, "d.detection_time")
+        live_sql, live_params = utc_outside_ranges_sql("d.detection_time", sealed_ranges)
+        span_sql, span_params = _window_sql("d.detection_time", prev_start, window_end)
+        instant = stored_utc_sql("d.detection_time")
+        current_window = f"{instant} >= bounds.current_start AND {instant} < bounds.current_end"
+        prior_window = f"{instant} >= bounds.previous_start AND {instant} < bounds.previous_end"
+        window_params = [
+            serialize_storage_datetime(bound) for bound in (window_start, window_end, prev_start, prev_end)
+        ]
         async with self.db.execute(
             f"""
+                WITH bounds(current_start, current_end, previous_start, previous_end) AS (VALUES (?, ?, ?, ?))
                 SELECT
-                    SUM(CASE WHEN d.detection_time >= ? AND d.detection_time < ? AND {live_sql} THEN 1 ELSE 0 END) as window_count,
-                    SUM(CASE WHEN d.detection_time >= ? AND d.detection_time < ? AND {live_sql} THEN 1 ELSE 0 END) as prev_count,
-                    MIN(CASE WHEN d.detection_time >= ? AND d.detection_time < ? THEN d.detection_time ELSE NULL END) as window_first_seen,
-                    MAX(CASE WHEN d.detection_time >= ? AND d.detection_time < ? THEN d.detection_time ELSE NULL END) as window_last_seen,
-                    AVG(CASE WHEN d.detection_time >= ? AND d.detection_time < ? THEN d.score ELSE NULL END) as window_avg_confidence,
-                    COUNT(DISTINCT CASE WHEN d.detection_time >= ? AND d.detection_time < ? THEN d.camera_name ELSE NULL END) as window_camera_count,
-                    SUM(CASE WHEN d.detection_time >= ? AND d.detection_time < ? AND d.manual_tagged = 1 THEN 1 ELSE 0 END) as window_confirmed_count,
-                    SUM(CASE WHEN d.detection_time >= ? AND d.detection_time < ? AND d.audio_confirmed = 1 AND {audio_evidence_sql} THEN 1 ELSE 0 END) as window_audio_confirmed_count,
-                    SUM(CASE WHEN d.detection_time >= ? AND d.detection_time < ? THEN 1 ELSE 0 END) as window_scored_count
-                FROM detections d
+                    SUM(CASE WHEN {current_window} AND {live_sql} THEN 1 ELSE 0 END) as window_count,
+                    SUM(CASE WHEN {prior_window} AND {live_sql} THEN 1 ELSE 0 END) as prev_count,
+                    MIN(CASE WHEN {current_window} THEN {instant} ELSE NULL END) as window_first_seen,
+                    MAX(CASE WHEN {current_window} THEN {instant} ELSE NULL END) as window_last_seen,
+                    AVG(CASE WHEN {current_window} THEN d.score ELSE NULL END) as window_avg_confidence,
+                    COUNT(DISTINCT CASE WHEN {current_window} THEN d.camera_name ELSE NULL END) as window_camera_count,
+                    SUM(CASE WHEN {current_window} AND d.manual_tagged = 1 THEN 1 ELSE 0 END) as window_confirmed_count,
+                    SUM(CASE WHEN {current_window} AND d.audio_confirmed = 1 AND {audio_evidence_sql} THEN 1 ELSE 0 END) as window_audio_confirmed_count,
+                    SUM(CASE WHEN {current_window} THEN 1 ELSE 0 END) as window_scored_count
+                FROM detections d CROSS JOIN bounds
                 {join_sql}
                 WHERE (d.is_hidden = 0 OR d.is_hidden IS NULL)
-                  AND d.detection_time >= ?
-                  AND d.detection_time < ?
+                  AND {span_sql}
                   AND {species_condition}
             """,
             [
-                window_start,
-                window_end,
+                *window_params,
                 *live_params,
-                prev_start,
-                prev_end,
                 *live_params,
-                window_start,
-                window_end,
-                window_start,
-                window_end,
-                window_start,
-                window_end,
-                window_start,
-                window_end,
-                window_start,
-                window_end,
-                window_start,
-                window_end,
                 *audio_evidence_params,
-                window_start,
-                window_end,
                 # The rows span both windows, or prev_count could never be anything but 0.
-                prev_start,
-                window_end,
+                *span_params,
                 *params,
             ],
         ) as cursor:
@@ -6085,13 +6067,15 @@ class DetectionRepository:
 
     async def get_global_hourly_distribution(self, start_date: datetime, end_date: datetime) -> list[int]:
         """Get 24-element list of detection counts per hour for ALL species in range."""
+        window_sql, window_params = _window_sql("detection_time", start_date, end_date, end_inclusive=True)
+        stamp = stored_second_sql("detection_time")
         async with self.db.execute(
-            """SELECT strftime('%H', detection_time) as hour, COUNT(*)
+            f"""SELECT strftime('%H', {stamp}) as hour, COUNT(*)
                FROM detections 
-               WHERE detection_time >= ? AND detection_time <= ?
+               WHERE {window_sql}
                AND (is_hidden = 0 OR is_hidden IS NULL)
                GROUP BY hour""",
-            (start_date.isoformat(sep=" "), end_date.isoformat(sep=" ")),
+            window_params,
         ) as cursor:
             rows = await cursor.fetchall()
             distribution = [0] * 24
@@ -6109,9 +6093,10 @@ class DetectionRepository:
             species_name=species_name,
         )
         bounds_sql, bounds_params = _history_bounds_sql(start_date, end_date, "d.detection_time")
+        stamp = stored_second_sql("d.detection_time")
         async with self.db.execute(
             f"""
-                SELECT strftime('%Y-%m-%d %H:00:00', d.detection_time) as bucket_start, COUNT(*)
+                SELECT strftime('%Y-%m-%d %H:00:00', {stamp}) as bucket_start, COUNT(*)
                 FROM detections d
                 {join_sql}
                 WHERE ({species_condition}) AND (d.is_hidden = 0 OR d.is_hidden IS NULL){bounds_sql}
@@ -6133,12 +6118,13 @@ class DetectionRepository:
 
     async def get_camera_last_seen(self, start_date: datetime, end_date: datetime) -> dict[str, datetime]:
         """The latest visible detection per camera in a time range."""
+        window_sql, window_params = _window_sql("detection_time", start_date, end_date, end_inclusive=True)
         async with self.db.execute(
-            """SELECT camera_name, MAX(detection_time) FROM detections
-               WHERE detection_time >= ? AND detection_time <= ?
+            f"""SELECT camera_name, MAX(detection_time) FROM detections
+               WHERE {window_sql}
                  AND (is_hidden = 0 OR is_hidden IS NULL)
                GROUP BY camera_name""",
-            (start_date.isoformat(sep=" "), end_date.isoformat(sep=" ")),
+            window_params,
         ) as cursor:
             rows = await cursor.fetchall()
         return {str(row[0]): _parse_datetime(row[1]) for row in rows if row[0] and row[1]}
@@ -6156,9 +6142,7 @@ class DetectionRepository:
         from app.repositories.visit_repository import VisitRepository
         from app.services.window_visits import VisitMember, WindowVisits, summarize_window_visits
 
-        visit_cte, visit_params = await VisitRepository(self.db).grouping_cte(
-            start=start_date, end=end_date, exact_utc_window=True
-        )
+        visit_cte, visit_params = await VisitRepository(self.db).grouping_cte(start=start_date, end=end_date)
         canonical_key = self._canonical_key_sql(taxonomy_alias=None)
         async with self.db.execute(
             f"""WITH {visit_cte}
@@ -6246,13 +6230,14 @@ class DetectionRepository:
     ) -> int:
         """Count confirmations, with current public evidence for anonymous summaries."""
         evidence_sql, evidence_params = await public_audio_evidence_sql(self.db) if public_evidence else ("1 = 1", [])
+        window_sql, window_params = _window_sql("d.detection_time", start_date, end_date, end_inclusive=True)
         async with self.db.execute(
             f"""SELECT COUNT(*) FROM detections d
-               WHERE d.detection_time >= ? AND d.detection_time <= ?
+               WHERE {window_sql}
                AND d.audio_confirmed = 1
                AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
                AND {evidence_sql}""",
-            [serialize_storage_datetime(start_date), serialize_storage_datetime(end_date), *evidence_params],
+            [*window_params, *evidence_params],
         ) as cursor:
             row = await cursor.fetchone()
             return int(row[0] or 0)

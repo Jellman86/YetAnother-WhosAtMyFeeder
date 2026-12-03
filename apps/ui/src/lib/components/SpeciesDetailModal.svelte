@@ -1,6 +1,8 @@
 <script lang="ts">
     import DialogHeader from './ui/DialogHeader.svelte';
     import ChartFigure from './ui/ChartFigure.svelte';
+    import StatusChip from './ui/StatusChip.svelte';
+    import { ebirdSightingStatus, ebirdStatusLabel } from '../utils/ebird-sighting-status';
     import { onMount, untrack } from 'svelte';
     import Map from './Map.svelte';
     import TaxonomyLineage from './TaxonomyLineage.svelte';
@@ -161,6 +163,9 @@
         enrichmentSightingsProvider === 'ebird' || enrichmentSeasonalityProvider === 'ebird'
     );
     const showEbirdNearbyCard = $derived(showEbirdNearby && ebirdEnabled);
+    const ebirdShown = $derived(ebirdNearby?.results.slice(0, 6) ?? []);
+    // The note about pending reports belongs only where a shown report is still waiting (#1173).
+    const ebirdShowsPending = $derived(ebirdShown.some((obs) => ebirdSightingStatus(obs) === 'pending'));
     /** A bar chart's counts as a table: one row per bar, under the chart's own labels. */
     function countsTable(heading: string, labels: readonly string[], counts: readonly number[]): { columns: string[]; rows: string[][] } {
         return {
@@ -824,7 +829,9 @@
                                                             popupLines: (() => {
                                                                 const t = get(_);
                                                                 const countLabel = t('species_detail.count_label', { default: 'Count' });
-                                                                return [formatEbirdDate(r.observed_at), `${countLabel}: ${r.how_many ?? '?'}`];
+                                                                const status = ebirdStatusLabel(ebirdSightingStatus(r), t);
+                                                                const lines = [formatEbirdDate(r.observed_at), `${countLabel}: ${r.how_many ?? '?'}`];
+                                                                return status ? [...lines, status] : lines;
                                                             })()
                                                         }))}
                                                     userLocation={authStore.canModify && settingsStore.settings?.location_latitude && settingsStore.settings?.location_longitude ? [settingsStore.settings.location_latitude, settingsStore.settings.location_longitude] : null}
@@ -834,14 +841,18 @@
                                             </div>
                                         {/if}
                                         <div class="space-y-2">
-                                            {#each ebirdNearby.results.slice(0, 6) as obs}
+                                            {#each ebirdShown as obs}
+                                                {@const status = ebirdSightingStatus(obs)}
+                                                {@const statusLabel = ebirdStatusLabel(status, $_)}
                                                 <div class="flex items-start justify-between gap-3 p-2.5 rounded-xl bg-surface border border-line-soft transition-colors">
                                                     <div class="min-w-0">
                                                         <p class="text-xs font-bold text-ink truncate">{obs.location_name || $_('common.unknown_location')}</p>
-                                                        <div class="flex items-center gap-2 mt-0.5">
-                                                            <p class="text-xs font-medium text-muted">{formatEbirdDate(obs.observed_at)}</p>
-                                                            {#if obs.obs_valid}
-                                                                <span class="h-1.5 w-1.5 rounded-full bg-status-ok-line" title="{$_('species_detail.valid_observation')}"></span>
+                                                        <div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                                                            <p class="text-xs font-medium text-muted">
+                                                                {formatEbirdDate(obs.observed_at)}{#if status === 'valid' && statusLabel}{` · ${statusLabel}`}{/if}
+                                                            </p>
+                                                            {#if status !== 'valid' && statusLabel}
+                                                                <StatusChip tone="neutral" label={statusLabel} />
                                                             {/if}
                                                         </div>
                                                     </div>
@@ -853,6 +864,11 @@
                                                 </div>
                                             {/each}
                                         </div>
+                                        {#if ebirdShowsPending}
+                                            <p class="mt-2 text-xs text-muted" data-ebird-pending-note>
+                                                {$_('species_detail.ebird_pending_note', { default: "Reports not reviewed yet may still be rejected by eBird's reviewers." })}
+                                            </p>
+                                        {/if}
                                     {/if}
                                 {/if}
                             </div>
