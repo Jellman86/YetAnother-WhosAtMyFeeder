@@ -610,7 +610,7 @@ async def _save_with_taxonomy(service: DetectionService, mock_deps, frigate_even
     return mock_deps["repo"].upsert_if_higher_score.await_args.args[0]
 
 
-async def _never_answers(_label):
+async def _never_answers(_label, **_kwargs):
     await asyncio.sleep(0.05)
     return {"scientific_name": "ShouldNotReach"}
 
@@ -628,6 +628,7 @@ async def test_a_timed_out_lookup_never_stores_a_common_name_label_as_the_scient
 
     assert stored.display_name == stored.category_name == "European Robin"
     assert stored.scientific_name is None
+    mock_deps["birdweather"].report_detection.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -690,6 +691,35 @@ async def test_a_lookup_miss_keeps_the_binomial_a_hierarchy_model_reports(mock_d
     assert stored.scientific_name == "Cyanistes caeruleus"
 
 
+@pytest.mark.parametrize(
+    ("model_id", "label", "expected"),
+    [
+        ("eva02_large_inat21", "Parus major", "Parus major"),
+        (
+            "rope_vit_b14_inat21",
+            "04815_Animalia_Chordata_Aves_Passeriformes_Paridae_Cyanistes_caeruleus",
+            "Cyanistes caeruleus",
+        ),
+        ("mobilenet_v2_birds", "Ardea herodias occidentalis (Great White Heron)", "Ardea herodias occidentalis"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_snapshot_ingest_reads_the_format_of_the_weights_that_ran(mock_deps, model_id, label, expected):
+    from app.services.catalogue_labels import published_model_sha256
+
+    service = DetectionService(MagicMock())
+    mock_deps["taxonomy"].get_names = AsyncMock(side_effect=_never_answers)
+    prediction, _ = service.filter_and_label(
+        {"label": label, "score": 0.99, "index": 1, "model_sha256": published_model_sha256(model_id)},
+        "offline-snapshot",
+    )
+
+    stored = await _save_with_taxonomy(service, mock_deps, "offline-snapshot", prediction)
+
+    assert stored.scientific_name == expected
+    assert mock_deps["birdweather"].report_detection.call_args.kwargs["scientific_name"] == expected
+
+
 @pytest.mark.asyncio
 async def test_a_frigate_sublabel_fallback_stores_no_scientific_name_when_the_lookup_times_out(mock_deps):
     mock_deps["taxonomy"].get_names = AsyncMock(side_effect=_never_answers)
@@ -731,6 +761,93 @@ async def test_video_promotion_keeps_the_binomial_a_scientific_model_declares_on
     )
 
     assert mock_deps["repo"].update_primary_classification.await_args.kwargs["scientific_name"] == "Parus major"
+
+
+@pytest.mark.parametrize(
+    ("lookup_failure", "label", "model_id", "manual_override", "expected"),
+    [
+        (_never_answers, "European Robin", "eu_medium_focalnet_b", False, None),
+        (RuntimeError("lookup failed"), "Parus major", "eva02_large_inat21", True, "Parus major"),
+    ],
+    ids=["promotion-after-timeout", "override-after-error"],
+)
+@pytest.mark.asyncio
+async def test_video_identification_survives_taxonomy_failure(
+    mock_deps, lookup_failure, label, model_id, manual_override, expected
+):
+    existing = _unresolved_video_capture("video-lookup-failure")
+    if manual_override:
+        existing.display_name = existing.category_name = "Wood Pigeon"
+        existing.scientific_name = "Columba palumbus"
+        existing.score = 0.99
+    mock_deps["repo"].get_by_frigate_event = AsyncMock(return_value=existing)
+    mock_deps["taxonomy"].get_names = AsyncMock(side_effect=lookup_failure)
+
+    with patch("app.services.detection_service.TAXONOMY_LOOKUP_TIMEOUT_SECONDS", 0.01):
+        assert await DetectionService(MagicMock()).apply_video_result(
+            existing.frigate_event, label, 0.95, 1, video_model_id=model_id, manual_tagged=manual_override
+        )
+
+    stored = mock_deps["repo"].update_primary_classification.await_args.kwargs
+    assert stored["category_name"] == label
+    assert stored["scientific_name"] == expected
+
+
+@pytest.mark.parametrize("reading", ["snapshot", "video"])
+@pytest.mark.asyncio
+async def test_higher_score_for_same_label_keeps_and_broadcasts_known_taxonomy(monkeypatch, reading):
+    from app.database import get_db
+    from app.repositories.detection_repository import DetectionRepository
+
+    taxonomy = AsyncMock(side_effect=_never_answers)
+    monkeypatch.setattr("app.services.detection_service.taxonomy_service.get_names", taxonomy)
+    monkeypatch.setattr("app.services.detection_service.TAXONOMY_LOOKUP_TIMEOUT_SECONDS", 0.01)
+    monkeypatch.setattr(
+        "app.services.audio.audio_service.audio_service.correlate_species",
+        AsyncMock(return_value=(False, None, None)),
+    )
+    service = DetectionService(MagicMock())
+    service.broadcaster = AsyncMock()
+    event_id = f"same-label-{reading}"
+    existing = Detection(
+        detection_time=datetime.fromtimestamp(1700000000),
+        detection_index=1,
+        score=0.80,
+        display_name="European Robin",
+        category_name="European Robin",
+        scientific_name="Erithacus rubecula",
+        common_name="European Robin",
+        taxa_id=13094,
+        frigate_event=event_id,
+        camera_name="cam1",
+    )
+    async with get_db() as db:
+        assert await DetectionRepository(db).upsert_if_higher_score(existing) == (True, False)
+
+    if reading == "snapshot":
+        assert await service.save_detection(
+            frigate_event=event_id,
+            camera="cam1",
+            start_time=1700000000,
+            classification={"label": "European Robin", "score": 0.98, "index": 1},
+            report_to_birdweather=False,
+        ) == (True, False)
+    else:
+        assert await service.apply_video_result(event_id, "European Robin", 0.98, 1)
+
+    saved = await service.get_detection_by_frigate_event(event_id)
+    assert saved.score == pytest.approx(0.98)
+    assert (saved.scientific_name, saved.common_name, saved.taxa_id) == (
+        "Erithacus rubecula",
+        "European Robin",
+        13094,
+    )
+    public = service.broadcaster.broadcast.await_args.args[0]["data"]
+    assert (public["scientific_name"], public["common_name"], public["taxa_id"]) == (
+        "Erithacus rubecula",
+        "European Robin",
+        13094,
+    )
 
 
 @pytest.mark.asyncio

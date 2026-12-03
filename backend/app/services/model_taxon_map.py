@@ -38,7 +38,8 @@ _PAIRED = re.compile(r"^\s*(?P<scientific>[^()]+?)\s*\((?P<common>.+)\)\s*$")
 #: statistical discriminator separated the files by only a factor of two.
 #: Neither is worth shipping when the alternative is to say so and resolve by
 #: lookup instead.
-_BINOMIAL = re.compile(r"^(?P<genus>[A-Z][a-z]+)\s+(?P<epithet>[a-z][a-z-]+)$")
+#: The multiplication sign marks a hybrid epithet, such as Malus ×domestica.
+_BINOMIAL = re.compile(r"^(?P<genus>[A-Z][a-z]+)\s+(?P<epithet>×?[a-z][a-z-]+)$")
 
 #: Every label grammar an artifact may declare. The registry declares one per
 #: artifact; the shape of a line is never trusted to reveal it. The NABirds

@@ -1662,52 +1662,65 @@ class DetectionRepository:
         expected_input = (
             _classification_input_json(whole_frame_correction_of) if whole_frame_correction_of is not None else None
         )
+        # A better reading of the same label can arrive while taxonomy is unavailable.
+        # Preserve the identity already recorded for that label at the time of the write.
+        unresolved = (
+            scientific_name is None
+            and common_name is None
+            and taxa_id is None
+            and not should_hide_species_label(category_name)
+        )
         await self.db.execute(
             """
             UPDATE detections
-            SET display_name = ?,
-                category_name = ?,
-                score = ?,
-                detection_index = ?,
-                scientific_name = ?,
-                common_name = ?,
-                taxa_id = ?,
-                species_id = ?,
-                model_artifact_id = ?,
-                model_output_index = ?,
-                classification_input_json = ?,
-                audio_confirmed = ?,
-                audio_species = ?,
-                audio_score = ?,
-                manual_tagged = CASE WHEN ? = 1 THEN 1 ELSE manual_tagged END
-            WHERE frigate_event = ?
-              AND (? = 1 OR COALESCE(manual_tagged, 0) = 0)
-              AND (? IS NULL OR (COALESCE(is_hidden, 0) = 0 AND classification_input_json IS ?))
-              AND (? IS NULL OR category_name IS ?)
+            SET display_name = CASE
+                    WHEN :unresolved AND category_name = :category_name AND scientific_name IS NOT NULL
+                    THEN display_name ELSE :display_name
+                END,
+                category_name = :category_name,
+                score = :score,
+                detection_index = :detection_index,
+                scientific_name = CASE WHEN :unresolved AND category_name = :category_name
+                    THEN scientific_name ELSE :scientific_name END,
+                common_name = CASE WHEN :unresolved AND category_name = :category_name
+                    THEN common_name ELSE :common_name END,
+                taxa_id = CASE WHEN :unresolved AND category_name = :category_name
+                    THEN taxa_id ELSE :taxa_id END,
+                species_id = CASE WHEN :unresolved AND category_name = :category_name
+                    THEN COALESCE(:species_id, species_id) ELSE :species_id END,
+                model_artifact_id = :model_artifact_id,
+                model_output_index = :model_output_index,
+                classification_input_json = :classification_input,
+                audio_confirmed = :audio_confirmed,
+                audio_species = :audio_species,
+                audio_score = :audio_score,
+                manual_tagged = CASE WHEN :manual_override THEN 1 ELSE manual_tagged END
+            WHERE frigate_event = :frigate_event
+              AND (:manual_override OR COALESCE(manual_tagged, 0) = 0)
+              AND (:expected_input IS NULL OR (COALESCE(is_hidden, 0) = 0 AND classification_input_json IS :expected_input))
+              AND (:expected_category IS NULL OR category_name IS :expected_category)
             """,
-            (
-                display_name,
-                category_name,
-                score,
-                detection_index,
-                scientific_name,
-                common_name,
-                taxa_id,
-                species_id,
-                model_artifact_id,
-                model_output_index,
-                _classification_input_json(classification_input),
-                1 if audio_confirmed else 0,
-                audio_species,
-                audio_score,
-                1 if manual_override else 0,
-                frigate_event,
-                1 if manual_override else 0,
-                expected_input,
-                expected_input,
-                expected_category_name,
-                expected_category_name,
-            ),
+            {
+                "display_name": display_name,
+                "category_name": category_name,
+                "score": score,
+                "detection_index": detection_index,
+                "scientific_name": scientific_name,
+                "common_name": common_name,
+                "taxa_id": taxa_id,
+                "species_id": species_id,
+                "model_artifact_id": model_artifact_id,
+                "model_output_index": model_output_index,
+                "classification_input": _classification_input_json(classification_input),
+                "audio_confirmed": 1 if audio_confirmed else 0,
+                "audio_species": audio_species,
+                "audio_score": audio_score,
+                "manual_override": 1 if manual_override else 0,
+                "frigate_event": frigate_event,
+                "expected_input": expected_input,
+                "expected_category": expected_category_name,
+                "unresolved": unresolved,
+            },
         )
         changed = await self._last_statement_changes() > 0
         await self.db.commit()

@@ -90,6 +90,13 @@ def published_labels_sha256(model_id: str, region: Optional[str] = None) -> Opti
     return None
 
 
+def _label_format(entry: object, parent: Optional[dict] = None) -> Optional[str]:
+    if not isinstance(entry, dict):
+        return None
+    value = str(entry.get("label_format") or "").strip()
+    return value or str((parent or {}).get("label_format") or "").strip() or None
+
+
 def published_label_format(model_id: str, region: Optional[str] = None) -> Optional[str]:
     """The label grammar the registry declares for a model's label file.
 
@@ -104,25 +111,17 @@ def published_label_format(model_id: str, region: Optional[str] = None) -> Optio
         return None
     region_key = str(region or "").strip().lower() or None
 
-    def declared(entry: object, parent: Optional[dict] = None) -> Optional[str]:
-        if not isinstance(entry, dict):
-            return None
-        value = str(entry.get("label_format") or "").strip()
-        if not value and parent is not None:
-            value = str(parent.get("label_format") or "").strip()
-        return value or None
-
     for spec in REMOTE_REGISTRY:
         if not isinstance(spec, dict):
             continue
         if str(spec.get("id") or "") == wanted:
             if region_key:
                 variant = (spec.get("region_variants") or {}).get(region_key)
-                return declared(variant, spec)
-            return declared(spec)
+                return _label_format(variant, spec)
+            return _label_format(spec)
         for variant in spec.get("variants", []) or []:
             if isinstance(variant, dict) and str(variant.get("id") or "") == wanted:
-                return declared(variant, spec)
+                return _label_format(variant, spec)
     return None
 
 
@@ -132,47 +131,38 @@ def declared_label_format(
     model_sha256: Optional[str] = None,
     registry: Optional[Sequence[object]] = None,
 ) -> Optional[str]:
-    """The label grammar declared for the model that produced a classification result.
+    """Read the format of the producing weights, or use the model id without a checksum.
 
-    A result names its model by id, and a regional model's id covers several
-    label files. The weights checksum the result carries says which region
-    produced it; without one, only a grammar every region shares is an answer.
-    A model outside the registry declares nothing.
+    Snapshot results may only carry a checksum. The checksum also distinguishes
+    regional weights under the same id and stays valid across model switches.
+    Without one, a family id only supplies the grammar its regions all share.
     """
+    wanted = str(model_id or "").strip()
+    weights = str(model_sha256 or "").strip().lower()
+    if not wanted and not weights:
+        return None
     if registry is None:
         from app.services.model_manager import REMOTE_REGISTRY
 
         registry = REMOTE_REGISTRY
-    wanted = str(model_id or "").strip()
-    if not wanted:
-        return None
-    weights = str(model_sha256 or "").strip().lower() or None
 
-    def declared(entry: object, parent: Optional[dict] = None) -> Optional[str]:
-        if not isinstance(entry, dict):
-            return None
-        value = str(entry.get("label_format") or "").strip()
-        if not value and parent is not None:
-            value = str(parent.get("label_format") or "").strip()
-        return value or None
-
+    formats: set[Optional[str]] = set()
     for spec in registry:
         if not isinstance(spec, dict):
             continue
-        if str(spec.get("id") or "") == wanted:
-            regions = [entry for entry in (spec.get("region_variants") or {}).values() if isinstance(entry, dict)]
+        regions = [entry for entry in (spec.get("region_variants") or {}).values() if isinstance(entry, dict)]
+        artifacts = [(spec.get("id"), entry) for entry in regions or [spec]]
+        artifacts.extend(
+            (entry.get("id"), entry) for entry in spec.get("variants", []) or [] if isinstance(entry, dict)
+        )
+        for artifact_id, entry in artifacts:
             if weights:
-                for region in regions:
-                    if str(region.get("sha256") or "").strip().lower() == weights:
-                        return declared(region, spec)
-            if not regions:
-                return declared(spec)
-            shared = {declared(region, spec) for region in regions}
-            return shared.pop() if len(shared) == 1 else None
-        for variant in spec.get("variants", []) or []:
-            if isinstance(variant, dict) and str(variant.get("id") or "") == wanted:
-                return declared(variant, spec)
-    return None
+                matches = str(entry.get("sha256") or "").strip().lower() == weights
+            else:
+                matches = artifact_id == wanted
+            if matches:
+                formats.add(_label_format(entry, spec))
+    return formats.pop() if len(formats) == 1 else None
 
 
 def _digest_file(path: Path) -> Optional[str]:

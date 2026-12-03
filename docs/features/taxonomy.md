@@ -111,6 +111,10 @@ Names are resolved in order, and the first source that answers wins:
    or air-gapped install still names birds, in your language, with no API key.
 4. **eBird**, for species the bundled list does not carry, when you have configured a key.
 
+When a lookup cannot name a new capture, YA-WAMF keeps the capture's label. It shows a scientific
+name if the model's label supplies one. Otherwise, the scientific name stays blank until a lookup
+can fill it in.
+
 The bundled reference is generated from the IOC World Bird List and redistributed under
 [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/); see
 `backend/app/assets/species_reference.NOTICE.md` for the attribution.

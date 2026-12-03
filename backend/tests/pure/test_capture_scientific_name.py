@@ -37,6 +37,13 @@ def test_a_declared_binomial_label_is_its_own_scientific_name(taxonomy):
     assert capture_scientific_name(taxonomy, "Parus major", label_format="scientific_binomial") == "Parus major"
 
 
+def test_a_declared_binomial_model_keeps_the_hybrid_name_in_its_published_label_file():
+    assert (
+        capture_scientific_name(TIMED_OUT, "Malus ×domestica", label_format="scientific_binomial") == "Malus ×domestica"
+    )
+    assert capture_scientific_name(TIMED_OUT, "Malus ×domestica", label_format=None) is None
+
+
 @pytest.mark.parametrize("taxonomy", [MISS, TIMED_OUT], ids=["miss", "timeout"])
 def test_a_declared_paired_label_gives_its_scientific_half(taxonomy):
     label = "Haemorhous cassinii (Cassin's Finch)"
@@ -110,6 +117,22 @@ def test_the_declared_format_is_read_for_a_model_and_its_variants():
 def test_a_regional_model_reads_the_format_of_the_weights_that_produced_the_result():
     assert declared_label_format("mixed_regions", model_sha256="E" * 64, registry=REGISTRY) == "scientific_binomial"
     assert declared_label_format("mixed_regions", model_sha256="d" * 64, registry=REGISTRY) == "common_name"
+
+
+def test_a_weights_checksum_can_identify_the_model_without_its_id():
+    assert declared_label_format(None, model_sha256="a" * 64, registry=REGISTRY) == "scientific_binomial"
+    assert declared_label_format(None, model_sha256="b" * 64, registry=REGISTRY) == "common_name"
+    assert declared_label_format(None, model_sha256="e" * 64, registry=REGISTRY) == "scientific_binomial"
+
+
+def test_a_result_uses_the_grammar_of_its_weights_even_if_the_supplied_id_disagrees():
+    assert declared_label_format("binomial_model", model_sha256="b" * 64, registry=REGISTRY) == "common_name"
+
+
+def test_an_unmatched_weights_checksum_cannot_borrow_a_format_from_a_model_id():
+    assert declared_label_format("binomial_model", model_sha256="f" * 64, registry=REGISTRY) is None
+    assert declared_label_format("regional", model_sha256="f" * 64, registry=REGISTRY) is None
+    assert declared_label_format(None, model_sha256="f" * 64, registry=REGISTRY) is None
 
 
 def test_a_regional_model_without_its_weights_checksum_uses_a_format_every_region_shares():
