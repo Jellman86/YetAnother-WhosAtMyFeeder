@@ -308,11 +308,32 @@ class EbirdService:
         """The species a taxon is reported as: a subspecies group's species, or the code itself.
 
         eBird's taxonomy names the species in `reportAs` for a subspecies group (ISSF) and other
-        forms below the species. Codes are the same in every locale, so any loaded taxonomy answers.
+        forms below the species. Codes are the same in every locale, so any fresh taxonomy answers.
         """
-        if not any(cache.get("report_as") is not None for cache in self._taxonomy_cache.values()):
+        now = datetime.utcnow()
+        fresh_caches = [
+            cache
+            for cache in self._taxonomy_cache.values()
+            if cache.get("report_as") is not None
+            and cache.get("fetched_at")
+            and now - cache["fetched_at"] < TAXONOMY_CACHE_TTL
+        ]
+        if not fresh_caches:
             await self.get_taxonomy()
-        for cache in self._taxonomy_cache.values():
+            refreshed_at = datetime.utcnow()
+            fresh_caches = [
+                cache
+                for cache in self._taxonomy_cache.values()
+                if cache.get("report_as") is not None
+                and cache.get("fetched_at")
+                and refreshed_at - cache["fetched_at"] < TAXONOMY_CACHE_TTL
+            ]
+        candidates = fresh_caches or sorted(
+            (cache for cache in self._taxonomy_cache.values() if cache.get("report_as") is not None),
+            key=lambda cache: cache.get("fetched_at") or datetime.min,
+            reverse=True,
+        )
+        for cache in candidates:
             species = (cache.get("report_as") or {}).get(code)
             if species:
                 return species

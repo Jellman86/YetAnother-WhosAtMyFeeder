@@ -3,6 +3,7 @@
     import ChartFigure from './ui/ChartFigure.svelte';
     import StatusChip from './ui/StatusChip.svelte';
     import { ebirdSightingStatus, ebirdStatusLabel } from '../utils/ebird-sighting-status';
+    import { ebirdReportTaxonName, shouldShowEbirdReportTaxa } from '../utils/ebird-sighting-taxon';
     import { onMount, untrack } from 'svelte';
     import Map from './Map.svelte';
     import TaxonomyLineage from './TaxonomyLineage.svelte';
@@ -168,6 +169,16 @@
     const ebirdShown = $derived(ebirdNearby?.results.slice(0, 6) ?? []);
     // The note about pending reports belongs only where a shown report is still waiting (#1173).
     const ebirdShowsPending = $derived(ebirdShown.some((obs) => ebirdSightingStatus(obs) === 'pending'));
+    // A subspecies group card searches eBird at species level, so its list can include plain
+    // species or other group reports. Name each report's taxon whenever the list can differ from the card (#1173).
+    const ebirdShowReportTaxa = $derived(
+        shouldShowEbirdReportTaxa(ebirdNearby?.results ?? [], {
+            requestedCode: ebirdSpeciesCode,
+            searchedCode: ebirdNearby?.species_code,
+            cardScientificName: lineageName,
+            generalFallback: Boolean(ebirdNearby?.warning)
+        })
+    );
     /** A bar chart's counts as a table: one row per bar, under the chart's own labels. */
     function countsTable(heading: string, labels: readonly string[], counts: readonly number[]): { columns: string[]; rows: string[][] } {
         return {
@@ -832,7 +843,12 @@
                                                                 const t = get(_);
                                                                 const countLabel = t('species_detail.count_label', { default: 'Count' });
                                                                 const status = ebirdStatusLabel(ebirdSightingStatus(r), t);
-                                                                const lines = [formatEbirdDate(r.observed_at), `${countLabel}: ${r.how_many ?? '?'}`];
+                                                                const taxon = ebirdShowReportTaxa ? ebirdReportTaxonName(r, showCommon, preferSci) : null;
+                                                                const lines = [
+                                                                    ...(taxon ? [taxon] : []),
+                                                                    formatEbirdDate(r.observed_at),
+                                                                    `${countLabel}: ${r.how_many ?? '?'}`
+                                                                ];
                                                                 return status ? [...lines, status] : lines;
                                                             })()
                                                         }))}
@@ -842,13 +858,17 @@
                                                 />
                                             </div>
                                         {/if}
-                                        <div class="space-y-2">
+                                        <div class="space-y-2" data-ebird-nearby-list>
                                             {#each ebirdShown as obs}
                                                 {@const status = ebirdSightingStatus(obs)}
                                                 {@const statusLabel = ebirdStatusLabel(status, $_)}
-                                                <div class="flex items-start justify-between gap-3 p-2.5 rounded-xl bg-surface border border-line-soft transition-colors">
+                                                {@const reportTaxon = ebirdShowReportTaxa ? ebirdReportTaxonName(obs, showCommon, preferSci) : null}
+                                                <div class="flex items-start justify-between gap-3 p-2.5 rounded-xl bg-surface border border-line-soft transition-colors" data-ebird-nearby-row>
                                                     <div class="min-w-0">
                                                         <p class="text-xs font-bold text-ink truncate">{obs.location_name || $_('common.unknown_location')}</p>
+                                                        {#if reportTaxon}
+                                                            <p class="mt-0.5 text-xs font-medium text-ink wrap-break-word" data-ebird-report-taxon>{reportTaxon}</p>
+                                                        {/if}
                                                         <div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
                                                             <p class="text-xs font-medium text-muted">
                                                                 {formatEbirdDate(obs.observed_at)}{#if status === 'valid' && statusLabel}{` · ${statusLabel}`}{/if}

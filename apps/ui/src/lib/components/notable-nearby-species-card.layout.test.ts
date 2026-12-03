@@ -18,12 +18,15 @@ describe('Notable nearby opens the species card', () => {
     it('the dashboard routes it into its existing species modal', () => {
         expect(dashboardSource).toContain('onselectspecies={(species, code) => openSpecies(species, code)}');
         expect(dashboardSource).toContain('<SpeciesDetailModal speciesName={selectedSpecies} ebirdSpeciesCode={selectedEbirdCode}');
-        // Any other way into the card carries no code, so it never borrows the last report's.
+        // Any other way into the card carries no code, and closing clears the last report's code.
         expect(dashboardSource).toContain('onViewSpecies={(species: string) => openSpecies(species)}');
+        expect(dashboardSource).toContain('selectedEbirdCode = null;');
     });
 
-    it('the species card asks eBird with that code', () => {
+    it('the species card asks eBird with that code and names each report taxon when results differ from the card', () => {
         expect(speciesCardSource).toContain('ebirdSpeciesCode?: string | null;');
         expect(speciesCardSource).toContain('fetchEbirdNearby(name, sciName, ebirdSpeciesCode ?? undefined)');
+        expect(speciesCardSource).toContain('shouldShowEbirdReportTaxa');
+        expect(speciesCardSource).toContain('data-ebird-report-taxon');
     });
 });

@@ -1,0 +1,590 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// Exercises the real Dashboard Notable nearby -> species card -> eBird recent sightings flow (#1173):
+// 1. A subspecies group report (Fox Sparrow (Red), official eBird code foxsp1) passes its code to
+//    /api/ebird/nearby, shows species-level reports returned under foxspa, and names each report's
+//    own taxon so plain Fox Sparrow reports do not pose as Fox Sparrow (Red).
+// 2. Successive opens (another notable code, a code-less notable row, and a name-only card opened
+//    from a visit record) never inherit a stale species_code.
+// 3. Guests follow the same path without /api/settings or coordinate overrides.
+
+const SHARED_EBIRD_STATUS = {
+    birdnet_enabled: false,
+    ebird_enabled: true,
+    ebird_default_radius_km: 50,
+    enrichment_mode: 'per_enrichment',
+    enrichment_summary_source: 'wikipedia',
+    enrichment_sightings_source: 'ebird',
+    enrichment_seasonality_source: 'disabled',
+    enrichment_rarity_source: 'ebird',
+    enrichment_links_sources: ['wikipedia', 'inaturalist'],
+    display_common_names: true,
+    scientific_name_primary: false
+};
+
+const OWNER_STATUS = {
+    auth_required: false,
+    is_authenticated: true,
+    needs_initial_setup: false,
+    ...SHARED_EBIRD_STATUS
+};
+
+const GUEST_STATUS = {
+    auth_required: true,
+    is_authenticated: false,
+    public_access_enabled: true,
+    needs_initial_setup: false,
+    public_access_rate_limit_per_minute: 30,
+    ...SHARED_EBIRD_STATUS
+};
+
+const SNAPSHOT_SVG =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240"><rect width="320" height="240" fill="#3f6212"/></svg>';
+
+const NOTABLE_RESULTS = [
+    {
+        species_code: 'foxsp1',
+        common_name: 'Fox Sparrow (Red)',
+        scientific_name: 'Passerella iliaca',
+        location_name: 'Cascade Hills Country Club',
+        observed_at: '2026-12-02 15:45',
+        how_many: 8,
+        lat: 42.948,
+        lng: -85.578,
+        obs_valid: false,
+        obs_reviewed: false,
+        thumbnail_url: null
+    },
+    {
+        species_code: 'foxspa',
+        common_name: 'Fox Sparrow',
+        scientific_name: 'Passerella iliaca',
+        location_name: 'Millennium Park',
+        observed_at: '2026-12-01 12:27',
+        how_many: 1,
+        lat: 42.94,
+        lng: -85.74,
+        obs_valid: false,
+        obs_reviewed: false,
+        thumbnail_url: null
+    },
+    {
+        species_code: 'rehwoo',
+        common_name: 'Red-headed Woodpecker',
+        scientific_name: 'Melanerpes erythrocephalus',
+        location_name: 'Lowell North Riverfront Park',
+        observed_at: '2026-12-02 14:51',
+        how_many: 2,
+        lat: 42.93,
+        lng: -85.34,
+        obs_valid: false,
+        obs_reviewed: false,
+        thumbnail_url: null
+    },
+    {
+        species_code: null,
+        common_name: 'Snow Goose',
+        scientific_name: 'Anser caerulescens',
+        location_name: 'Myers Lake Park',
+        observed_at: '2026-12-01 13:43',
+        how_many: 1,
+        lat: 43.13,
+        lng: -85.51,
+        obs_valid: true,
+        obs_reviewed: true,
+        thumbnail_url: null
+    }
+];
+
+const FOX_SPARROW_NEARBY = [
+    {
+        species_code: 'foxsp1',
+        common_name: 'Fox Sparrow (Red)',
+        scientific_name: 'Passerella iliaca iliaca/zaboria',
+        location_name: 'Cascade Hills Country Club',
+        observed_at: '2026-12-02 15:45',
+        how_many: 8,
+        lat: 42.948,
+        lng: -85.578,
+        obs_valid: false,
+        obs_reviewed: false
+    },
+    {
+        species_code: 'foxspa',
+        common_name: 'Fox Sparrow',
+        scientific_name: 'Passerella iliaca',
+        location_name: 'Millennium Park',
+        observed_at: '2026-12-01 12:27',
+        how_many: 1,
+        lat: 42.94,
+        lng: -85.74,
+        obs_valid: false,
+        obs_reviewed: false
+    }
+];
+
+const WOODPECKER_NEARBY = [
+    {
+        species_code: 'rehwoo',
+        common_name: 'Red-headed Woodpecker',
+        scientific_name: 'Melanerpes erythrocephalus',
+        location_name: 'Lowell North Riverfront Park',
+        observed_at: '2026-12-02 14:51',
+        how_many: 2,
+        lat: 42.93,
+        lng: -85.34,
+        obs_valid: false,
+        obs_reviewed: false
+    }
+];
+
+const SNOW_GOOSE_NEARBY = [
+    {
+        species_code: 'snogoo',
+        common_name: 'Snow Goose',
+        scientific_name: 'Anser caerulescens',
+        location_name: 'Myers Lake Park',
+        observed_at: '2026-12-01 13:43',
+        how_many: 1,
+        lat: 43.13,
+        lng: -85.51,
+        obs_valid: true,
+        obs_reviewed: true
+    }
+];
+
+const BLACKBIRD_NEARBY = [
+    {
+        species_code: 'eurbla',
+        common_name: 'Eurasian Blackbird',
+        scientific_name: 'Turdus merula',
+        location_name: 'Mill Meadow Reserve',
+        observed_at: '2026-12-02 09:15',
+        how_many: 3,
+        lat: 42.91,
+        lng: -85.78,
+        obs_valid: true,
+        obs_reviewed: true
+    }
+];
+
+const SPECIES_INFO: Record<string, { title: string; scientific_name: string; extract: string }> = {
+    'Fox Sparrow (Red)': {
+        title: 'Fox Sparrow (Red)',
+        scientific_name: 'Passerella iliaca iliaca/zaboria',
+        extract: 'The fox sparrow (Passerella iliaca) is a large American sparrow.'
+    },
+    'Red-headed Woodpecker': {
+        title: 'Red-headed Woodpecker',
+        scientific_name: 'Melanerpes erythrocephalus',
+        extract: 'A medium-sized woodpecker with an entirely crimson head.'
+    },
+    'Snow Goose': {
+        title: 'Snow Goose',
+        scientific_name: 'Anser caerulescens',
+        extract: 'A North American goose breeding in the Arctic tundra.'
+    },
+    'Eurasian Blackbird': {
+        title: 'Eurasian Blackbird',
+        scientific_name: 'Turdus merula',
+        extract: 'A widespread garden thrush.'
+    }
+};
+
+function buildVisitData() {
+    const at = new Date(Date.now() - 25 * 60_000).toISOString();
+    const start = new Date(Date.now() - 27 * 60_000).toISOString();
+    const rep = {
+        frigate_event: 'visit-blackbird-1',
+        display_name: 'Eurasian Blackbird',
+        category_name: 'Eurasian Blackbird',
+        common_name: 'Eurasian Blackbird',
+        scientific_name: 'Turdus merula',
+        camera_name: 'birdcam',
+        detection_time: at,
+        score: 0.94,
+        has_clip: false,
+        manual_tagged: false,
+        is_hidden: false
+    };
+    const hourly = Array.from({ length: 24 }, (_, hour) => (hour === 9 ? 1 : 0));
+    return {
+        rep,
+        visits: {
+            total: 1,
+            gap_seconds: 60,
+            visits: [
+                {
+                    visit_id: rep.frigate_event,
+                    start_time: start,
+                    end_time: at,
+                    capture_count: 1,
+                    best_score: rep.score,
+                    needs_review: false,
+                    audio_confirmed: false,
+                    representative: rep,
+                    latest: rep,
+                    peak_capture: null
+                }
+            ]
+        },
+        summary: {
+            audio_confirmations: 0,
+            counted_birds: 1,
+            counted_captures: 1,
+            hourly_distribution: hourly,
+            hourly_visits: hourly,
+            latest_detection: rep,
+            total_count: 1,
+            visit_count: 1,
+            capture_count: 1,
+            species_count: 1,
+            unknown_visit_count: 0,
+            unresolved_count: 0,
+            camera_visits: [{ camera: 'birdcam', visits: 1, last_seen: at }],
+            top_species: [
+                {
+                    species: 'Eurasian Blackbird',
+                    common_name: 'Eurasian Blackbird',
+                    scientific_name: 'Turdus merula',
+                    count: 1,
+                    visit_count: 1,
+                    latest_event: rep.frigate_event
+                }
+            ]
+        }
+    };
+}
+
+async function openDashboardWithNotable(page: Page, mode: 'owner' | 'guest'): Promise<URL[]> {
+    const nearbyRequests: URL[] = [];
+    const data = buildVisitData();
+    const isGuest = mode === 'guest';
+
+    // Keep every external tile, font and third-party asset offline.
+    await page.route(/^https?:\/\/(?!127\.0\.0\.1)/, (route) => {
+        const type = route.request().resourceType();
+        if (type === 'stylesheet') return route.fulfill({ contentType: 'text/css', body: '' });
+        if (type === 'image') return route.fulfill({ contentType: 'image/svg+xml', body: SNAPSHOT_SVG });
+        return route.abort();
+    });
+    await page.route('**/health', (route) => route.fulfill({ json: { status: 'healthy' } }));
+    await page.route((url) => url.pathname.startsWith('/api/'), async (route) => {
+        const url = new URL(route.request().url());
+        const path = url.pathname;
+
+        if (path === '/api/sse') return route.abort();
+        if (path.endsWith('.jpg') || path.endsWith('/snapshot') || path.endsWith('/thumbnail')) {
+            return route.fulfill({ contentType: 'image/svg+xml', body: SNAPSHOT_SVG });
+        }
+        if (path === '/api/auth/status') {
+            return route.fulfill({ json: isGuest ? GUEST_STATUS : OWNER_STATUS });
+        }
+        if (path === '/api/settings') {
+            if (isGuest) return route.fulfill({ status: 401, json: { detail: 'Authentication required' } });
+            return route.fulfill({
+                json: {
+                    ...SHARED_EBIRD_STATUS,
+                    ebird_default_days_back: 14,
+                    classification_threshold: 0.6,
+                    cameras: ['birdcam'],
+                    media_cache_high_quality_event_snapshots: false,
+                    clips_enabled: false,
+                    beta_garden_animals: false
+                }
+            });
+        }
+        if (path === '/api/settings/public') {
+            return route.fulfill({
+                json: {
+                    classification_threshold: 0.6,
+                    ebird_default_days_back: 14,
+                    clips_enabled: false,
+                    recording_clip_enabled: false,
+                    bird_counting_enabled: false
+                }
+            });
+        }
+        if (path === '/api/ebird/notable') {
+            return route.fulfill({ json: { status: 'ok', results: NOTABLE_RESULTS } });
+        }
+        if (path === '/api/ebird/nearby') {
+            nearbyRequests.push(url);
+            const code = url.searchParams.get('species_code');
+            const name = url.searchParams.get('species_name');
+            if (code === 'foxsp1' || (!code && name === 'Fox Sparrow (Red)')) {
+                return route.fulfill({
+                    json: {
+                        status: 'ok',
+                        species_name: name,
+                        species_code: 'foxspa',
+                        warning: null,
+                        results: FOX_SPARROW_NEARBY
+                    }
+                });
+            }
+            if (code === 'rehwoo') {
+                return route.fulfill({
+                    json: {
+                        status: 'ok',
+                        species_name: name,
+                        species_code: 'rehwoo',
+                        warning: null,
+                        results: WOODPECKER_NEARBY
+                    }
+                });
+            }
+            if (!code && name === 'Snow Goose') {
+                return route.fulfill({
+                    json: {
+                        status: 'ok',
+                        species_name: name,
+                        species_code: 'snogoo',
+                        warning: null,
+                        results: SNOW_GOOSE_NEARBY
+                    }
+                });
+            }
+            if (!code && name === 'Eurasian Blackbird') {
+                return route.fulfill({
+                    json: {
+                        status: 'ok',
+                        species_name: name,
+                        species_code: 'eurbla',
+                        warning: null,
+                        results: BLACKBIRD_NEARBY
+                    }
+                });
+            }
+            return route.fulfill({
+                json: { status: 'ok', species_name: name, species_code: code, warning: null, results: [] }
+            });
+        }
+
+        const statsMatch = /^\/api\/species\/([^/]+)\/stats$/.exec(path);
+        if (statsMatch) {
+            const species = decodeURIComponent(statsMatch[1]);
+            if (species === 'Eurasian Blackbird') {
+                return route.fulfill({
+                    json: {
+                        species_name: 'Eurasian Blackbird',
+                        scientific_name: 'Turdus merula',
+                        common_name: 'Eurasian Blackbird',
+                        total_sightings: 1,
+                        first_seen: data.rep.detection_time,
+                        last_seen: data.rep.detection_time,
+                        cameras: [{ camera_name: 'birdcam', count: 1, percentage: 100 }],
+                        hourly_distribution: Array(24).fill(0),
+                        daily_distribution: Array(7).fill(0),
+                        monthly_distribution: Array(12).fill(0),
+                        avg_confidence: 0.94,
+                        max_confidence: 0.94,
+                        min_confidence: 0.94,
+                        recent_sightings: [data.rep]
+                    }
+                });
+            }
+            return route.fulfill({ status: 404, json: { detail: 'Species not seen at feeder' } });
+        }
+
+        const infoMatch = /^\/api\/species\/([^/]+)\/info$/.exec(path);
+        if (infoMatch) {
+            const species = decodeURIComponent(infoMatch[1]);
+            const entry = SPECIES_INFO[species] ?? {
+                title: species,
+                scientific_name: null,
+                extract: null
+            };
+            return route.fulfill({
+                json: {
+                    title: entry.title,
+                    scientific_name: entry.scientific_name,
+                    source: 'Wikipedia',
+                    summary_source: 'Wikipedia',
+                    extract: entry.extract
+                }
+            });
+        }
+
+        if (/^\/api\/species\/[^/]+\/range$/.test(path)) {
+            return route.fulfill({ json: { status: 'unavailable', message: 'Range map unavailable' } });
+        }
+        if (path === '/api/taxonomy/lineage') return route.fulfill({ json: { lineage: [] } });
+        if (path === '/api/taxonomy/facts') return route.fulfill({ json: { scope: 'all', shared_days: null, facts: [] } });
+        if (path.endsWith('/snapshot/candidates')) {
+            return route.fulfill({ json: { candidates: [], birds: [], current_source: 'frigate_snapshot' } });
+        }
+        if (path.endsWith('/snapshot/status')) {
+            return route.fulfill({ json: { available: true, high_quality_bird_crop_enabled: false, source: 'frigate_snapshot' } });
+        }
+        if (path.startsWith('/api/audio/context/') || path === '/api/audio/recent' || path.includes('/conversation')) {
+            return route.fulfill({ json: [] });
+        }
+
+        const nowIso = new Date().toISOString();
+        const responses: Record<string, unknown> = {
+            '/api/status': {
+                revision: 1,
+                generated_at: nowIso,
+                startup_instance_id: 'fixture',
+                version: 'unknown',
+                overall: { state: 'ok', cause: 'ready', subsystem: null },
+                subsystems: [],
+                jobs_summary: { running: 0, queued: 0, progress: null },
+                jobs: { captured_at: nowIso, items: [], lanes: [] },
+                analysis: { pending: 0, active: 0, circuit_open: false },
+                model: { state: 'ok', cause: 'ready', revision: 'fixture' },
+                connections: {
+                    mqtt: { state: 'connected' },
+                    frigate: { state: 'connected' }
+                },
+                cameras: null,
+                telemetry: null,
+                diagnostics_revision: 0,
+                incident_revision: 'fixture',
+                health_revision: 'fixture'
+            },
+            '/api/stats/daily-summary': data.summary,
+            '/api/visits': data.visits,
+            '/api/events': [data.rep],
+            '/api/events/count': { count: 1 },
+            '/api/events/review-queue': { items: [], total: 0, window_start: '', window_end: '' },
+            '/api/leaderboard/species': { span: '24h', window_start: '', window_end: '', species: [], nearby_check: 'off' },
+            '/api/audio/species': { span: '24h', window_start: '', window_end: '', species: [] },
+            '/api/garden/visits': { visits: [], total: 0, capture_total: 0, limit: 24, offset: 0 },
+            '/api/update-status': { update_available: false },
+            '/api/classifier/status': { ready: true }
+        };
+        if (path in responses) return route.fulfill({ json: responses[path] });
+        return route.fulfill({ json: {} });
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/');
+    await expect(page.locator('[data-dashboard-notable-nearby]')).toContainText('Fox Sparrow (Red)', {
+        timeout: 15_000
+    });
+    return nearbyRequests;
+}
+
+test('Dashboard Notable nearby passes foxsp1, names report taxa under a group heading, and never leaks a stale code to later cards (#1173)', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+
+    const nearbyRequests = await openDashboardWithNotable(page, 'owner');
+    const notable = page.locator('[data-dashboard-notable-nearby]');
+
+    // 1. Open subspecies group report "Fox Sparrow (Red)" carrying official code foxsp1.
+    await notable.getByRole('button', { name: /Fox Sparrow \(Red\)/ }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible({ timeout: 15_000 });
+    await expect(dialog.locator('#modal-title')).toHaveText('Fox Sparrow (Red)');
+
+    const rows = dialog.locator('[data-ebird-nearby-row]');
+    await expect(rows).toHaveCount(2, { timeout: 15_000 });
+    await expect(rows.nth(0)).toContainText('Cascade Hills Country Club');
+    await expect(rows.nth(0).locator('[data-ebird-report-taxon]')).toHaveText('Fox Sparrow (Red)');
+    await expect(rows.nth(1)).toContainText('Millennium Park');
+    // The species-level report is explicitly named as Fox Sparrow rather than posing as Fox Sparrow (Red).
+    await expect(rows.nth(1).locator('[data-ebird-report-taxon]')).toHaveText('Fox Sparrow');
+    await expect(dialog.locator('[data-ebird-pending-note]')).toBeVisible();
+
+    expect(nearbyRequests).toHaveLength(1);
+    expect(nearbyRequests[0].searchParams.get('species_code')).toBe('foxsp1');
+    expect(nearbyRequests[0].searchParams.get('species_name')).toBe('Fox Sparrow (Red)');
+
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+
+    // 2. Successive open of another Notable nearby bird sends its own code (rehwoo), not stale foxsp1,
+    //    and keeps single-species rows free of redundant taxon labels.
+    await notable.getByRole('button', { name: /Red-headed Woodpecker/ }).click();
+    await expect(dialog).toBeVisible({ timeout: 15_000 });
+    await expect(dialog.locator('#modal-title')).toHaveText('Red-headed Woodpecker');
+    await expect(dialog.locator('[data-ebird-nearby-row]')).toHaveCount(1, { timeout: 15_000 });
+    await expect(dialog.locator('[data-ebird-nearby-row]').first()).toContainText('Lowell North Riverfront Park');
+    await expect(dialog.locator('[data-ebird-report-taxon]')).toHaveCount(0);
+
+    expect(nearbyRequests).toHaveLength(2);
+    expect(nearbyRequests[1].searchParams.get('species_code')).toBe('rehwoo');
+    expect(nearbyRequests[1].searchParams.get('species_name')).toBe('Red-headed Woodpecker');
+
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+
+    // 3. A Notable nearby row with no species_code opens name-only and sends no stale code.
+    await notable.getByRole('button', { name: /Snow Goose/ }).click();
+    await expect(dialog).toBeVisible({ timeout: 15_000 });
+    await expect(dialog.locator('#modal-title')).toHaveText('Snow Goose');
+    await expect(dialog.locator('[data-ebird-nearby-row]')).toHaveCount(1, { timeout: 15_000 });
+    await expect(dialog.locator('[data-ebird-nearby-row]').first()).toContainText('Myers Lake Park');
+    await expect(dialog.locator('[data-ebird-report-taxon]')).toHaveCount(0);
+
+    expect(nearbyRequests).toHaveLength(3);
+    expect(nearbyRequests[2].searchParams.has('species_code')).toBe(false);
+    expect(nearbyRequests[2].searchParams.get('species_name')).toBe('Snow Goose');
+
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+
+    // 4. Opening a name-only species card from a Field Log visit record (via onViewSpecies) carries no stale code.
+    await page.locator('[data-field-log-row] [data-field-log-action]').first().click();
+    const recordDialog = page.locator('[data-detection-detail-modal]');
+    await expect(recordDialog).toBeVisible({ timeout: 15_000 });
+    await recordDialog.locator('[data-detection-species-details]').click();
+
+    await expect(dialog).toBeVisible({ timeout: 15_000 });
+    await expect(dialog.locator('#modal-title')).toHaveText('Eurasian Blackbird');
+    await expect(dialog.locator('[data-ebird-nearby-row]')).toHaveCount(1, { timeout: 15_000 });
+    await expect(dialog.locator('[data-ebird-nearby-row]').first()).toContainText('Mill Meadow Reserve');
+
+    // DetectionModal's reference section + SpeciesDetailModal both read /api/ebird/nearby without species_code.
+    const blackbirdReads = nearbyRequests.slice(3);
+    expect(blackbirdReads.length).toBeGreaterThanOrEqual(1);
+    for (const read of blackbirdReads) {
+        expect(read.searchParams.has('species_code')).toBe(false);
+        expect(read.searchParams.get('species_name')).toBe('Eurasian Blackbird');
+    }
+
+    expect(pageErrors).toEqual([]);
+});
+
+test('Guest Dashboard Notable nearby opens Fox Sparrow (Red) with foxsp1 and no coordinate overrides, then opens a name-only card cleanly (#1173)', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+
+    const nearbyRequests = await openDashboardWithNotable(page, 'guest');
+    const notable = page.locator('[data-dashboard-notable-nearby]');
+
+    await notable.getByRole('button', { name: /Fox Sparrow \(Red\)/ }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible({ timeout: 15_000 });
+    await expect(dialog.locator('#modal-title')).toHaveText('Fox Sparrow (Red)');
+
+    const rows = dialog.locator('[data-ebird-nearby-row]');
+    await expect(rows).toHaveCount(2, { timeout: 15_000 });
+    await expect(rows.nth(0).locator('[data-ebird-report-taxon]')).toHaveText('Fox Sparrow (Red)');
+    await expect(rows.nth(1).locator('[data-ebird-report-taxon]')).toHaveText('Fox Sparrow');
+    await expect(dialog.locator('[data-ebird-pending-note]')).toBeVisible();
+
+    expect(nearbyRequests).toHaveLength(1);
+    expect(nearbyRequests[0].searchParams.get('species_code')).toBe('foxsp1');
+    expect(nearbyRequests[0].searchParams.has('lat')).toBe(false);
+    expect(nearbyRequests[0].searchParams.has('lng')).toBe(false);
+
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+
+    // Follow up with the code-less Notable nearby card to prove no stale foxsp1 survives for guests either.
+    await notable.getByRole('button', { name: /Snow Goose/ }).click();
+    await expect(dialog).toBeVisible({ timeout: 15_000 });
+    await expect(dialog.locator('#modal-title')).toHaveText('Snow Goose');
+    await expect(dialog.locator('[data-ebird-nearby-row]')).toHaveCount(1, { timeout: 15_000 });
+    await expect(dialog.locator('[data-ebird-nearby-row]').first()).toContainText('Myers Lake Park');
+
+    expect(nearbyRequests).toHaveLength(2);
+    expect(nearbyRequests[1].searchParams.has('species_code')).toBe(false);
+    expect(nearbyRequests[1].searchParams.get('species_name')).toBe('Snow Goose');
+
+    expect(pageErrors).toEqual([]);
+});

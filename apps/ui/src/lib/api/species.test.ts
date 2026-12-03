@@ -27,8 +27,8 @@ describe('fetchEbirdNearby', () => {
     });
 
     it('sends the eBird code a Notable nearby report carried, beside the names (#1173)', async () => {
-        await fetchEbirdNearby('Fox Sparrow (Red)', undefined, 'foxspa1');
-        expect(apiFetchMock).toHaveBeenCalledWith('/api/ebird/nearby?species_name=Fox+Sparrow+%28Red%29&species_code=foxspa1');
+        await fetchEbirdNearby('Fox Sparrow (Red)', undefined, 'foxsp1');
+        expect(apiFetchMock).toHaveBeenCalledWith('/api/ebird/nearby?species_name=Fox+Sparrow+%28Red%29&species_code=foxsp1');
     });
 
     it('sends only the names when no code is known', async () => {

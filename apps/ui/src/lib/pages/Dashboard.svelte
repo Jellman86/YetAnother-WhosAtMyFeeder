@@ -127,6 +127,11 @@
         selectedSpecies = species;
         selectedEbirdCode = ebirdSpeciesCode ?? null;
     }
+
+    function closeSpecies(): void {
+        selectedSpecies = null;
+        selectedEbirdCode = null;
+    }
     let notableRefreshKey = $state(0);
 
     const birdnetEnabled = $derived(
@@ -1126,9 +1131,9 @@
 {/if}
 
 {#if selectedSpecies}
-    <LazyModal loader={loadSpeciesDetailModal} onclose={() => (selectedSpecies = null)}>
+    <LazyModal loader={loadSpeciesDetailModal} onclose={closeSpecies}>
         {#snippet children(SpeciesDetailModal)}
-            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies} ebirdSpeciesCode={selectedEbirdCode} onclose={() => selectedSpecies = null} />{/if}
+            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies} ebirdSpeciesCode={selectedEbirdCode} onclose={closeSpecies} />{/if}
         {/snippet}
     </LazyModal>
 {/if}

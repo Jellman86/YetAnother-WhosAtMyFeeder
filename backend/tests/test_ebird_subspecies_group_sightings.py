@@ -6,9 +6,11 @@ species answers at the species level: asked for the group's code it returns noth
 species' code returns every Fox Sparrow, groups included. eBird's taxonomy names that species in
 the group's `reportAs`, so the read asks for it.
 
-The fixtures follow the shape of eBird's `/ref/taxonomy/ebird` rows and `/data/obs` observations.
-The group's code is illustrative; only the shape matters.
+The taxonomy uses the codes from eBird's `/ref/taxonomy/ebird`. The sighting fixtures use
+the shape of its `/data/obs` observations.
 """
+
+from datetime import timedelta
 
 import httpx
 import pytest
@@ -17,6 +19,7 @@ import pytest_asyncio
 from app.config import settings
 from app.main import app
 from app.routers import ebird as ebird_router
+from app.services import ebird_service
 from app.services.ebird_service import EbirdService
 
 TAXONOMY = [
@@ -37,7 +40,7 @@ TAXONOMY = [
     {
         "sciName": "Passerella iliaca iliaca/zaboria",
         "comName": "Fox Sparrow (Red)",
-        "speciesCode": "foxspa1",
+        "speciesCode": "foxsp1",
         "category": "issf",
         "taxonOrder": 33291.0,
         "bandingCodes": [],
@@ -68,7 +71,7 @@ TAXONOMY = [
 #: What eBird returns for the species: the group's report and a plain species-level one.
 FOX_SPARROW_REPORTS = [
     {
-        "speciesCode": "foxspa1",
+        "speciesCode": "foxsp1",
         "comName": "Fox Sparrow (Red)",
         "sciName": "Passerella iliaca iliaca/zaboria",
         "locId": "L1000001",
@@ -148,7 +151,7 @@ def _sighting_reads(requests: list[httpx.Request]) -> list[httpx.Request]:
         {"species_name": "Fox Sparrow (Red)", "scientific_name": "Passerella iliaca iliaca/zaboria"},
         {"scientific_name": "Passerella iliaca iliaca/zaboria"},
         # The card opened from Notable nearby passes the code that report carried.
-        {"species_name": "Fox Sparrow (Red)", "species_code": "foxspa1"},
+        {"species_name": "Fox Sparrow (Red)", "species_code": "foxsp1"},
     ],
 )
 async def test_a_subspecies_group_lists_its_species_recent_sightings(client, ebird_against_a_recorded_ebird, params):
@@ -176,6 +179,19 @@ async def test_a_given_code_is_used_without_resolving_the_name_again(client, ebi
 
 
 @pytest.mark.asyncio
+async def test_direct_codes_refresh_the_species_mapping_when_taxonomy_expires(
+    client, ebird_against_a_recorded_ebird, monkeypatch
+):
+    for request_number in range(2):
+        if request_number:
+            monkeypatch.setattr(ebird_service, "TAXONOMY_CACHE_TTL", timedelta(0))
+        response = await client.get("/api/ebird/nearby", params={"species_code": "foxsp1"})
+        assert response.status_code == 200, response.text
+        assert response.json()["species_code"] == "foxspa"
+    assert sum(request.url.path.endswith("/ref/taxonomy/ebird") for request in ebird_against_a_recorded_ebird) == 2
+
+
+@pytest.mark.asyncio
 async def test_a_species_code_is_searched_as_it_is(client, ebird_against_a_recorded_ebird):
     response = await client.get("/api/ebird/nearby", params={"species_name": "Red-headed Woodpecker"})
 
@@ -186,7 +202,7 @@ async def test_a_species_code_is_searched_as_it_is(client, ebird_against_a_recor
 
 @pytest.mark.asyncio
 async def test_a_guest_passing_a_code_still_searches_the_shared_location(client, ebird_against_a_recorded_ebird):
-    response = await client.get("/api/ebird/nearby", params={"species_code": "foxspa1", "lat": -33.86, "lng": 151.2})
+    response = await client.get("/api/ebird/nearby", params={"species_code": "foxsp1", "lat": -33.86, "lng": 151.2})
 
     assert response.status_code == 200, response.text
     (read,) = _sighting_reads(ebird_against_a_recorded_ebird)
