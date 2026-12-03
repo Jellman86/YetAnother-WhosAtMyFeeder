@@ -440,7 +440,7 @@
                         class="mt-2"
                         data-explorer-subjects
                     />
-                    <p id="explorer-visitors-hint" class="mt-1.5 px-1 text-2xs leading-4 text-muted">
+                    <p id="explorer-visitors-hint" class="mt-1.5 px-1 text-2xs leading-snug text-muted">
                         {subjectOptions.find((option) => option.value === subjects)?.hint ?? ''}
                     </p>
                 </div>
@@ -482,7 +482,7 @@
                     optionAttribute="data-explorer-show"
                     class="mt-2"
                 />
-                <p id="explorer-show-hint" class="mt-1.5 px-1 text-2xs leading-4 text-muted">
+                <p id="explorer-show-hint" class="mt-1.5 px-1 text-2xs leading-snug text-muted">
                     {groupingLocked
                         ? $_('events.filters.show_locked', { default: 'Selecting works on individual captures.' })
                         : (showOptions.find((option) => option.grouped === groupVisits)?.hint ?? '')}
@@ -509,10 +509,11 @@
                         <label class="block min-w-0">
                             <span class="mb-1 block px-1 text-2xs font-semibold text-muted">{$_('events.filters.start_date', { default: 'From' })}</span>
                             <input
-                                class="input-base text-xs"
+                                class="input-base input-focus-inset text-xs"
                                 type="date"
                                 value={customStartDate}
                                 max={customEndDate || undefined}
+                                aria-describedby={historyHint ? 'explorer-history-hint' : undefined}
                                 onchange={(event) =>
                                     onchange({ customStartDate: (event.currentTarget as HTMLInputElement).value })}
                             />
@@ -520,7 +521,7 @@
                         <label class="block min-w-0">
                             <span class="mb-1 block px-1 text-2xs font-semibold text-muted">{$_('events.filters.end_date', { default: 'To' })}</span>
                             <input
-                                class="input-base text-xs"
+                                class="input-base input-focus-inset text-xs"
                                 type="date"
                                 value={customEndDate}
                                 min={customStartDate || undefined}
@@ -531,7 +532,7 @@
                     </div>
                 {/if}
                 {#if historyHint}
-                    <p id="explorer-history-hint" class="mt-1.5 px-1 text-2xs leading-4 text-muted" data-explorer-history-hint>{historyHint}</p>
+                    <p id="explorer-history-hint" class="mt-1.5 px-1 text-2xs leading-snug text-muted" data-explorer-history-hint>{historyHint}</p>
                 {/if}
             </div>
 

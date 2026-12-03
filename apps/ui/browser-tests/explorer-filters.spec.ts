@@ -156,6 +156,13 @@ test('under When, the owner is told where a period reaches past the history dura
         await when.getByRole('button', { name: period, exact: true }).click();
         await expect(hint, period).toHaveCount(0);
     }
+    // Custom with no start or an earlier start shows the hint and ties it to the From field.
+    await when.getByRole('button', { name: 'Custom', exact: true }).click();
+    const fromInput = when.getByLabel('From');
+    await expect(hint).toHaveText(words);
+    await expect(fromInput).toHaveAccessibleDescription(words);
+    await fromInput.fill(new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/London' }));
+    await expect(hint).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
