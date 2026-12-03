@@ -134,20 +134,66 @@ test('a visitor\'s long record keeps the two columns, with no owner actions', as
     await noSidewaysScroll(page);
 });
 
-test('a nearby report eBird has not reviewed says so in words, and the list says what that means (#1173)', async ({ page }) => {
-    await openRecordLayout(page, { width: 1440, height: 900 }, { guest: true, unconfirmedSightings: true });
-    const rows = page.locator('[data-detection-reference-sightings] li');
-    await expect(rows).toHaveCount(5);
-    const labelled = await rows.evaluateAll((items) => items.map((item) => item.querySelector('[data-status-chip]')?.textContent?.trim() ?? null));
-    expect(labelled).toEqual(['Unconfirmed', null, 'Unconfirmed', null, 'Unconfirmed']);
-    await expect(page.locator('[data-ebird-unconfirmed-note]')).toHaveText('eBird has not reviewed the unconfirmed reports yet and may still reject them.');
+const PENDING = 'Unconfirmed, not reviewed yet';
+const NOT_CONFIRMED = 'Not confirmed by eBird reviewers';
+const UNCONFIRMED = 'Unconfirmed';
+const VALID = 'Valid observation';
+const PENDING_NOTE = "Reports not reviewed yet may still be rejected by eBird's reviewers.";
+
+/** What each report says about itself: its chip, and the plain words on its date line. */
+async function sightingStatuses(page: Page): Promise<{ chip: string | null; valid: boolean }[]> {
+    return page.locator('[data-detection-reference-sightings] li').evaluateAll((items) => items.map((item) => ({
+        chip: item.querySelector('[data-status-chip]')?.textContent?.trim() ?? null,
+        valid: (item.textContent ?? '').includes('Valid observation')
+    })));
+}
+
+/** The words a report's map pin shows when it is opened. */
+async function popupFor(page: Page, place: string): Promise<string> {
+    await page.locator(`[data-detection-reference-sightings] .leaflet-marker-icon[title="${place}"]`).dispatchEvent('click');
+    // Opening a pin closes the last one, which fades out, so the open popup is found by its place.
+    const popup = page.locator('[data-detection-reference-sightings] .leaflet-popup-content', { hasText: place });
+    await expect(popup).toHaveCount(1);
+    return (await popup.innerText()).replace(/\s+/g, ' ').trim();
+}
+
+test('each nearby eBird report says what eBird decided, in the list and on its pin (#1173)', async ({ page }) => {
+    await openRecordLayout(page, { width: 1440, height: 900 }, { guest: true, sightingFlags: 'withPending' });
+    // Not reviewed yet; reviewed and not confirmed; not confirmed, review unknown; valid; no claim.
+    expect(await sightingStatuses(page)).toEqual([
+        { chip: PENDING, valid: false },
+        { chip: NOT_CONFIRMED, valid: false },
+        { chip: UNCONFIRMED, valid: false },
+        { chip: null, valid: true },
+        { chip: null, valid: false }
+    ]);
+    await expect(page.locator('[data-ebird-pending-note]')).toHaveText(PENDING_NOTE);
+    expect(await popupFor(page, 'Straws Bridge LNR')).toContain(PENDING);
+    expect(await popupFor(page, '42 Woodland Avenue, Breaston, England')).toContain(NOT_CONFIRMED);
+    const unknown = await popupFor(page, 'House, Padley Wood Lane, Pilsley');
+    for (const claim of [PENDING, NOT_CONFIRMED, UNCONFIRMED, VALID]) expect(unknown).not.toContain(claim);
     await noSidewaysScroll(page);
 });
 
-test('the note about unconfirmed reports is left out when every report is reviewed', async ({ page }) => {
+test('a report eBird reviewed is never described as waiting for review (#1173)', async ({ page }) => {
+    await openRecordLayout(page, { width: 1440, height: 900 }, { guest: true, sightingFlags: 'withoutPending' });
+    // Reviewed and not confirmed; not confirmed, review unknown; valid three ways, the last with no claim.
+    expect(await sightingStatuses(page)).toEqual([
+        { chip: NOT_CONFIRMED, valid: false },
+        { chip: UNCONFIRMED, valid: false },
+        { chip: null, valid: true },
+        { chip: null, valid: true },
+        { chip: null, valid: false }
+    ]);
+    await expect(page.locator('[data-ebird-pending-note]')).toHaveCount(0);
+    await expect(page.locator('[data-detection-reference-sightings]')).not.toContainText('not reviewed yet');
+    expect(await popupFor(page, 'Carr Vale DWT NR')).toContain(VALID);
+});
+
+test('the note about reports not reviewed yet is left out when every report is valid', async ({ page }) => {
     await openRecordLayout(page, { width: 1440, height: 900 });
     await expect(page.locator('[data-detection-reference-sightings] [data-status-chip]')).toHaveCount(0);
-    await expect(page.locator('[data-ebird-unconfirmed-note]')).toHaveCount(0);
+    await expect(page.locator('[data-ebird-pending-note]')).toHaveCount(0);
 });
 
 test('on a phone the record is one column in reading order: photograph, decision, reference', async ({ page }) => {
