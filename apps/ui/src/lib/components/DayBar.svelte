@@ -31,11 +31,11 @@
         loading?: boolean;
         /** The same for the microphone's reading, which arrives on its own. */
         audioLoading?: boolean;
-        /** The window the figures on screen describe, which names the bar. */
+        /** The window the figures on screen describe; the bar names it only when it offers no choice. */
         windowKind?: DeskWindowKind;
         /** The window this device chose; it differs from `windowKind` only while the choice is read. */
         choice?: DeskWindowKind;
-        /** Without it the bar names its window and offers no choice. */
+        /** Without it the bar offers no choice and names its window in a quiet line instead. */
         onwindowchange?: (next: DeskWindowKind) => void;
         /** A guest's Today when the owner's shared history begins after the viewer's midnight. */
         sharedFrom?: string | null;
@@ -134,17 +134,17 @@
     {/if}
 {/snippet}
 
-<!-- The window, then every figure for it in one ruled band. Labels sit above their figures so a
-     row of six reads across like a ledger; each figure names its scope beneath when it has one.
-     Columns follow the bar's own width in rem, so a larger text size narrows them as a smaller
-     screen does. -->
+<!-- The page's name and its window, then every figure for it in one ruled band. Labels sit above
+     their figures so a row of six reads across like a ledger; each figure names its scope beneath
+     when it has one. Columns follow the bar's own width in rem, so a larger text size narrows them
+     as a smaller screen does. -->
 <div class="day-bar space-y-4" data-dashboard-day-bar>
     <div class="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
         <div class="min-w-0 space-y-1">
-            <p class="eyebrow">{$_('nav.dashboard')}</p>
+            <!-- The page is named as every page is; the switch beside it names the period, once (#1184). -->
             <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-                <h1 class="day-bar-window font-display text-3xl font-bold leading-tight text-strong sm:text-4xl sm:leading-10">
-                    {windowName}
+                <h1 class="day-bar-title font-display text-3xl font-bold leading-tight text-strong sm:text-4xl sm:leading-10">
+                    {$_('nav.dashboard', { default: 'Dashboard' })}
                 </h1>
                 {#if onwindowchange}
                     <Segmented
@@ -156,6 +156,8 @@
                         size="sm"
                         optionAttribute="data-day-bar-window"
                     />
+                {:else}
+                    <p class="text-sm text-muted" data-day-bar-window-name>{windowName}</p>
                 {/if}
             </div>
             {#if sharedFrom}
@@ -311,7 +313,7 @@
 
     /* Never smaller to fit: in a column too narrow for a word, the word breaks instead. */
     @container (width < 16rem) {
-        .day-bar-window {
+        .day-bar-title {
             hyphens: auto;
             overflow-wrap: anywhere;
         }

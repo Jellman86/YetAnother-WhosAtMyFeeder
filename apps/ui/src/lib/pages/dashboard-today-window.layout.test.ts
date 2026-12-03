@@ -25,9 +25,21 @@ describe('the Dashboard\'s Today (#1097)', () => {
         expect(dayBarSource).toContain("{ value: 'rolling', label: $_('dashboard.day_bar.window', { default: 'Last 24 hours' }) }");
         expect(dayBarSource).toContain('<Segmented');
         expect(dayBarSource).toContain("label={$_('dashboard.day_bar.window_choice', { default: 'Period shown' })}");
-        const heading = between(dayBarSource, '<h1', '</h1>');
-        expect(heading).toContain('{windowName}');
         expect(dayBarSource).toContain("windowKind === 'today'\n            ? $_('dashboard.day_bar.window_today'");
+    });
+
+    it('names the page once, as every page is named, and lets the choice alone name the period (#1184)', () => {
+        expect(dayBarSource.match(/<h1\b/g)).toHaveLength(1);
+        const heading = between(dayBarSource, '<h1', '</h1>');
+        expect(heading).toContain("{$_('nav.dashboard', { default: 'Dashboard' })}");
+        expect(heading).toContain('font-display text-3xl font-bold leading-tight text-strong sm:text-4xl sm:leading-10');
+        expect(heading).not.toContain('{windowName}');
+        // The page's name is no longer a small label above a heading that repeats the switch.
+        expect(dayBarSource).not.toContain("<p class=\"eyebrow\">{$_('nav.dashboard')}</p>");
+        // A bar offered no choice still says which window its figures describe, quietly.
+        const unchosen = between(dayBarSource, '{#if onwindowchange}', '{/if}');
+        expect(unchosen).toContain('{:else}');
+        expect(unchosen.slice(unchosen.indexOf('{:else}'))).toContain('class="text-sm text-muted" data-day-bar-window-name>{windowName}</p>');
     });
 
     it('remembers the choice on this device and starts on the last 24 hours', () => {
