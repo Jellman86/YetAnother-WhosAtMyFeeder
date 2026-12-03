@@ -54,6 +54,7 @@
     "confidence": "Confiance"
   },
   "empty_title": "Aucun événement pour le moment",
+  "empty_birds_title": "Aucune visite d’oiseau pour le moment",
   "empty_desc": "Les visites apparaissent ici quand vos caméras identifient des oiseaux. Pour récupérer d’anciens événements Frigate, lancez un rattrapage depuis Paramètres → Stockage et entretien.",
   "load_failed": "Les visites n’ont pas pu être chargées. Votre historique est inchangé.",
   "bulk_tag_partial": "{count, plural, one {# événement sélectionné n’a pas été mis à jour.} other {# événements sélectionnés n’ont pas été mis à jour.}}",
@@ -68,6 +69,7 @@
   "row_select": "Sélectionner {species}",
   "row_below_threshold": "Sous le seuil de nommage",
   "empty_filtered_title": "Aucune visite ne correspond à ces filtres",
+  "empty_filtered_birds_title": "Aucune visite d’oiseau ne correspond à ces filtres",
   "empty_filtered_desc": "Votre historique est toujours là. Élargissez la période ou retirez un filtre pour le voir.",
   "empty_filtered_clear": "Effacer tous les filtres",
   "also_in_one_capture": "Aussi dans une capture : {species}",

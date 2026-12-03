@@ -14,7 +14,8 @@
     import GardenExplorerCard from '../components/GardenExplorerCard.svelte';
     import { fetchGardenVisits, fetchGardenVisitCaptures, fetchGardenCaptureAtTime, fetchGardenCapture, type GardenServerVisit, type GardenCapture } from '../api/garden';
     import { explorerSubjectsStore } from '../stores/explorer_subjects.svelte';
-    import { findRefreshedGardenVisit, gardenVisitIdentity, gardenBelongs, gardenBlocker, gardenWindow, placeGardenCaptures, type GardenVisit, type ExplorerSubjects, type GardenBlocker, type GardenReview } from '../utils/garden-explorer';
+    import { findRefreshedGardenVisit, gardenVisitIdentity, gardenBelongs, gardenBlocker, gardenWindow, placeGardenCaptures, type GardenVisit, type ExplorerSubjects, type GardenBlocker, type GardenFilterState, type GardenReview } from '../utils/garden-explorer';
+    import { gardenOmittedWithoutSettings, isBirdOnlyEmptyState, shouldReconcileRecoveredSettings, type SettingsGardenFallback } from '../utils/explorer-garden-fallback';
     import { reviewGardenBatch } from '../api/garden';
     import type { DetectionVisit } from '../api/visits';
     import { lostSpecies, ownerConfirmationScope } from '../utils/visit-grouping';
@@ -181,6 +182,10 @@
     let gardenTotal = $state(0);
     let gardenFailed = $state(false);
     let gardenLoadGeneration = 0;
+    /** Whether the last owner read ran without settings, so background recovery can reconcile it. */
+    let loadedWithoutSettings = $state(false);
+    /** Whether the current view omitted or blocked Garden because owner settings could not be read. */
+    let settingsGardenFallback = $state<SettingsGardenFallback>('none');
     let selectedGarden = $state.raw<GardenCapture | null>(null);
     /** Which Garden captures the Garden view lists; the default is the animals. */
     let gardenReview = $state<GardenReview>('reviewable');
@@ -271,13 +276,33 @@
         // never load owner settings.
         // The settings store alone decides whether settings are known: its read joins one in
         // flight, answers from the copy it holds, and rejects when there is none to be had.
+        let settingsKnownForRead = true;
         if (authStore.hasOwnerAccess) {
             const settingsKnown = await settingsStore.read().then(() => true, () => false);
             if (!load.isCurrent()) return;
+            settingsKnownForRead = settingsKnown;
             if (!settingsKnown && explorerSubjectsStore.value === 'garden') {
+                loadedWithoutSettings = true;
+                settingsGardenFallback = 'blocked';
                 error = $_('events.settings_unavailable', { default: 'Your settings could not be loaded, so the Explorer cannot tell which visitors to show. Nothing was changed. Try again in a moment.' });
                 loading = false;
                 return;
+            }
+        }
+        const recoveringGarden = settingsKnownForRead && settingsGardenFallback === 'omitted';
+        const omittedGarden = gardenOmittedWithoutSettings({
+            hasOwnerAccess: authStore.hasOwnerAccess,
+            gardenAnimalsEnabled: authStore.gardenAnimalsEnabled,
+            settingsKnown: settingsKnownForRead,
+            chosenSubjects: explorerSubjectsStore.value,
+            filters: currentGardenFilters()
+        });
+        if (authStore.hasOwnerAccess) {
+            if (settingsKnownForRead) {
+                loadedWithoutSettings = false;
+                settingsGardenFallback = 'none';
+            } else {
+                loadedWithoutSettings = true;
             }
         }
         writeAddress();
@@ -396,11 +421,13 @@
             if (!load.isCurrent()) return;
             // The first page is drawn once, with its Garden captures already in their places. Drawn
             // in two steps, the captures land between visits a moment later and every card after
-            // them jumps. A page that replaces one on screen keeps its visits unblocked.
+            // them jumps. A page that replaces one on screen keeps its visits unblocked, except when
+            // reconciling a read that had to omit Garden while owner settings were unavailable.
             // The wait is bounded: a slow or unreachable Garden read must not hold back visits
             // that are already here.
-            const firstPage = events.length === 0;
-            if (firstPage) {
+            const waitForGarden = events.length === 0 || recoveringGarden;
+            if (waitForGarden) {
+                lateGarden = null;
                 const gardenRead = readGarden({ visits: nextVisits, previous: nextPrevious, total: nextTotal, window: range });
                 const inTime = await Promise.race([
                     gardenRead,
@@ -424,6 +451,7 @@
             totalCount = nextTotal;
             otherCount = nextOther;
             countUnit = nextUnit;
+            if (!settingsKnownForRead) settingsGardenFallback = omittedGarden ? 'omitted' : 'none';
             measured = true;
             void pairRead?.then((pair) => {
                 if (!pair || !load.isCurrent()) return;
@@ -433,7 +461,7 @@
             // Asked again only when the visits read moved the window the calls were asked for.
             const heardSpan = pageHeardWindow(nextVisits, nextPrevious, nextTotal, range, readAt);
             if (!heardAsked || !sameHeardWindow(heardAsked, heardSpan)) void loadHeard(heardSpan);
-            if (!firstPage) void loadGarden();
+            if (!waitForGarden) void loadGarden();
             if (pendingEventId) {
                 const target = newEvents.find((event) => event.frigate_event === pendingEventId);
                 if (target) {
@@ -1631,10 +1659,58 @@
         gardenCameras,
         chosen: cameraFilter
     }));
+    function currentGardenFilters(): GardenFilterState {
+        return { speciesFilter, favoritesOnly, showHidden, multipleSpeciesOnly, ownerConfirmedOnly, audioConfirmedOnly, sortOrder, groupVisits, selectionMode };
+    }
+
     const gardenNotice = $derived<GardenBlocker | null>(
         gardenBlocker(subjects, { speciesFilter, favoritesOnly, showHidden, multipleSpeciesOnly, ownerConfirmedOnly, audioConfirmedOnly, sortOrder, groupVisits, selectionMode })
     );
     const gardenInTimeline = $derived(subjects === 'all' && gardenNotice === null);
+
+    async function retryGardenWithSettings(): Promise<void> {
+        if (events.length === 0) measured = false;
+        await loadEvents();
+    }
+
+    // Reconcile as soon as owner settings recover after a degraded read (for example on tab return),
+    // so Both never appears selected over bird-only or empty results that never read Garden.
+    $effect(() => {
+        const hasOwnerAccess = authStore.hasOwnerAccess;
+        const settings = hasOwnerAccess ? settingsStore.settings : null;
+        const withoutSettings = loadedWithoutSettings;
+        const fallback = settingsGardenFallback;
+        if (!hasOwnerAccess) {
+            if (withoutSettings || fallback !== 'none') {
+                untrack(() => {
+                    loadedWithoutSettings = false;
+                    settingsGardenFallback = 'none';
+                });
+            }
+            return;
+        }
+        if (!settings || loading) return;
+        const action = shouldReconcileRecoveredSettings({
+            hasOwnerAccess,
+            loadedWithoutSettings: withoutSettings,
+            settingsGardenFallback: fallback,
+            betaGardenAnimals: settings.beta_garden_animals === true,
+            chosenSubjects: explorerSubjectsStore.value,
+            filters: currentGardenFilters()
+        });
+        if (action === 'none') return;
+        untrack(() => {
+            if (action === 'clear') {
+                loadedWithoutSettings = false;
+                settingsGardenFallback = 'none';
+                return;
+            }
+            if (fallback === 'omitted' && events.length === 0) {
+                measured = false;
+            }
+            void loadEvents();
+        });
+    });
     const GARDEN_WINDOW_LIMIT = 200;
 
     /** The bird page the Garden captures are read around, and its window; the page on screen unless one is given. */
@@ -2089,6 +2165,18 @@
     const showHeardOnPage = $derived(pane.count === 'measured' && heardActive && heardGroups !== null);
     /** A note beside the count can be shown to this reader, so a phone holds its line from the first paint. */
     const countNotesHeld = $derived(heardActive || gardenInTimeline || (gardenOnly && authStore.hasOwnerAccess));
+    const gardenSettingsUnavailable = $derived(authStore.hasOwnerAccess && settingsGardenFallback === 'omitted');
+    const showGardenLoadFailed = $derived(
+        pane.state !== 'error' && pane.state !== 'first-load' && pane.state !== 'idle'
+            && ((gardenInTimeline && gardenFailed) || gardenSettingsUnavailable)
+    );
+    const birdOnlyEmpty = $derived(isBirdOnlyEmptyState({
+        hasOwnerAccess: authStore.hasOwnerAccess,
+        settingsGardenFallback,
+        gardenInTimeline,
+        gardenFailed,
+        lateGardenState: lateGarden?.state ?? null
+    }));
 
 </script>
 
@@ -2541,10 +2629,18 @@
                 {/if}
             </div>
         {/if}
-        {#if gardenInTimeline && gardenFailed}
-            <p class="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-line-soft bg-surface px-3 py-2 text-sm text-muted" role="alert" data-explorer-garden-notice>
+        {#if showGardenLoadFailed}
+            <p
+                class="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-line-soft bg-surface px-3 py-2 text-sm text-muted"
+                role="alert"
+                data-explorer-garden-notice={gardenSettingsUnavailable ? 'settings-unavailable' : 'load-failed'}
+            >
                 {$_('garden.explorer.load_failed', { default: 'Could not load the Garden captures. The visits are unaffected.' })}
-                <button type="button" class="btn btn-secondary min-h-11 px-3 text-xs" onclick={() => void loadGarden()}>{$_('common.retry', { default: 'Retry' })}</button>
+                <button
+                    type="button"
+                    class="btn btn-secondary min-h-11 px-3 text-xs"
+                    onclick={() => void (gardenSettingsUnavailable ? retryGardenWithSettings() : loadGarden())}
+                >{$_('common.retry', { default: 'Retry' })}</button>
             </p>
         {:else if gardenInTimeline && gardenItems !== null && gardenTotal > gardenItems.length}
             <p class="mb-4 rounded-xl border border-line-soft bg-surface px-3 py-2.5 text-sm text-muted" role="status" data-explorer-garden-notice>
@@ -2597,7 +2693,9 @@
                          filters, never about the feeder (#301): saying "no events
                          yet" here told an owner their history was gone. A failed read
                          is neither; explorerPane() keeps it out of both empty states. -->
-                    <h2 class="text-lg font-semibold text-strong">{$_('events.empty_filtered_title', { default: 'No visits match these filters' })}</h2>
+                    <h2 class="text-lg font-semibold text-strong">{birdOnlyEmpty
+                        ? $_('events.empty_filtered_birds_title', { default: 'No bird visits match these filters' })
+                        : $_('events.empty_filtered_title', { default: 'No visits match these filters' })}</h2>
                     <p class="text-sm text-muted mt-2">{$_('events.empty_filtered_desc', { default: 'Your history is still here. Widen the date range or remove a filter to see it.' })}</p>
                     <button
                         type="button"
@@ -2622,7 +2720,9 @@
                         {$_('events.empty_filtered_clear', { default: 'Clear all filters' })}
                     </button>
                 {:else}
-                    <h2 class="text-lg font-semibold text-strong">{$_('events.empty_title')}</h2>
+                    <h2 class="text-lg font-semibold text-strong">{birdOnlyEmpty
+                        ? $_('events.empty_birds_title', { default: 'No bird visits yet' })
+                        : $_('events.empty_title')}</h2>
                     <p class="text-sm text-muted mt-2">{$_('events.empty_desc')}</p>
                 {/if}
             </div>

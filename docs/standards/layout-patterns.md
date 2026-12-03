@@ -366,8 +366,10 @@ earlier), a short note beneath it names the history duration and says that older
 incomplete (#1133). A custom range is judged against the viewer's current day, so a rail left open
 over midnight shows the note once the range holds more days than are kept. A guest's history is
 bounded by what the owner shares, which that duration does not describe, so a guest sees no such
-line. When the owner's settings cannot be read, birds are still listed, without the note; only a
-Garden view waits for the settings and says why. The species list shows the eight most
+line. When the owner's settings cannot be read, birds are still listed, without the note; a Garden-only
+view waits for the settings and says why, while an owner with Garden animals enabled in **Both**
+is told that Garden captures could not be loaded (with Retry, and a bird-only empty state when no
+bird visits were found) and reconciles once settings recover. The species list shows the eight most
 recorded species, plus any chosen one, then **Show all N species**. One search box
 (`ExplorerSearch`, a combobox) finds species, groups, cameras, days and record IDs. It is a page
 control, not a filter: on a desktop it starts the Explorer's header row, before the view switch,

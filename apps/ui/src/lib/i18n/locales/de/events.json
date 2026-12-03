@@ -54,6 +54,7 @@
     "confidence": "Konfidenz"
   },
   "empty_title": "Noch keine Ereignisse",
+  "empty_birds_title": "Noch keine Vogelbesuche",
   "empty_desc": "Besuche erscheinen hier, sobald Ihre Kameras Vögel erkennen. Um ältere Frigate-Ereignisse zu übernehmen, starten Sie einen Abgleich unter Einstellungen → Speicher & Wartung.",
   "load_failed": "Die Besuche konnten nicht geladen werden. Ihr Verlauf ist unverändert.",
   "bulk_tag_partial": "{count, plural, one {# ausgewählter Eintrag wurde nicht aktualisiert.} other {# ausgewählte Einträge wurden nicht aktualisiert.}}",
@@ -68,6 +69,7 @@
   "row_select": "{species} auswählen",
   "row_below_threshold": "Unter der Benennungsschwelle",
   "empty_filtered_title": "Keine Besuche passen zu diesen Filtern",
+  "empty_filtered_birds_title": "Keine Vogelbesuche passen zu diesen Filtern",
   "empty_filtered_desc": "Ihr Verlauf ist noch da. Erweitern Sie den Zeitraum oder entfernen Sie einen Filter, um ihn zu sehen.",
   "empty_filtered_clear": "Alle Filter entfernen",
   "also_in_one_capture": "Auch in einer Aufnahme: {species}",

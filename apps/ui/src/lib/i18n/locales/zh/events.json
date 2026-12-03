@@ -54,6 +54,7 @@
     "confidence": "置信度"
   },
   "empty_title": "暂无事件",
+  "empty_birds_title": "暂无鸟类到访",
   "empty_desc": "当摄像头识别出鸟类时，到访会显示在这里。要导入较早的 Frigate 事件，请在“设置 → 存储与维护”中运行回填。",
   "load_failed": "无法加载到访记录。您的历史记录没有变化。",
   "bulk_tag_partial": "{count, plural, other {# 个已选事件未能更新。}}",
@@ -68,6 +69,7 @@
   "row_select": "选择 {species}",
   "row_below_threshold": "低于命名阈值",
   "empty_filtered_title": "没有符合这些筛选条件的到访",
+  "empty_filtered_birds_title": "没有符合这些筛选条件的鸟类到访",
   "empty_filtered_desc": "您的历史记录仍在。放宽日期范围或移除一个筛选即可看到。",
   "empty_filtered_clear": "清除所有筛选",
   "also_in_one_capture": "另一次拍摄中还有：{species}",

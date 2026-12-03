@@ -54,6 +54,7 @@
     "confidence": "Confidence"
   },
   "empty_title": "No events yet",
+  "empty_birds_title": "No bird visits yet",
   "empty_desc": "Visits appear here as your cameras identify birds. To bring in older Frigate events, run a backfill from Settings → Storage & upkeep.",
   "load_failed": "The visits could not be loaded. Your history is unchanged.",
   "bulk_tag_partial": "{count, plural, one {# selected record was not updated.} other {# selected records were not updated.}}",
@@ -68,6 +69,7 @@
   "row_select": "Select {species}",
   "row_below_threshold": "Below the naming threshold",
   "empty_filtered_title": "No visits match these filters",
+  "empty_filtered_birds_title": "No bird visits match these filters",
   "empty_filtered_desc": "Your history is still here. Widen the date range or remove a filter to see it.",
   "empty_filtered_clear": "Clear all filters",
   "also_in_one_capture": "Also in one capture: {species}",

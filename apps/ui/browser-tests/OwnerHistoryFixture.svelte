@@ -18,7 +18,7 @@
     const guest = params.get('guest') === '1';
     authStore.isAuthenticated = !guest;
     authStore.publicAccessEnabled = guest;
-    authStore.gardenAnimalsEnabled = guest;
+    authStore.gardenAnimalsEnabled = guest || params.get('garden') === '1';
     // garden=1: the owner has the Garden beta on for one camera, or for those gardencams lists.
     // garden=0: switched off, as a saved setting says it.
     const gardenCameras = params.get('gardencams')?.split(',').filter(Boolean) ?? ['patio'];
