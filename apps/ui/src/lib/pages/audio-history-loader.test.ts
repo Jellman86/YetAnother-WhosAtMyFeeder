@@ -177,3 +177,31 @@ it('keeps refreshing the reading on screen when a refresh fails, so a retry is a
     await loader.load();
     expect(begin).toHaveBeenLastCalledWith({ refreshing: true });
 });
+
+it('reads the page it is moved to, rather than showing a page past the end', async () => {
+    let offset = 25;
+    const pastEnd = { items: [], total: 25, limit: 25, offset: 25 } as unknown as AudioHistoryResponse;
+    const lastPage = { items: [{ species: 'Robin' }], total: 25, limit: 25, offset: 0 } as unknown as AudioHistoryResponse;
+    const fetchHistory = vi.fn(async (request: number) => (request === 25 ? pastEnd : lastPage));
+    const apply = vi.fn(); const finish = vi.fn(); const begin = vi.fn();
+    const loader = createAudioHistoryLoader({
+        resolveRequest: () => offset,
+        requestKey: (request) => String(request),
+        fetchHistory, fetchSummary: async () => summary('Robin'), fetchHeatmap: async () => grid(25),
+        begin, apply, clear: vi.fn(), fail: vi.fn(), finish,
+        movedPastEnd: (history) => {
+            if (history.items.length > 0 || history.total === 0 || offset === 0) return false;
+            offset = 0;
+            return true;
+        }
+    });
+
+    await loader.load();
+    await vi.waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+
+    expect(fetchHistory.mock.calls.map(([request]) => request)).toEqual([25, 0]);
+    expect(apply).toHaveBeenCalledWith(lastPage, expect.anything(), expect.anything(), 0);
+    expect(finish).toHaveBeenCalledTimes(1);
+    // The moved request is a new question: its rows replace the empty page's.
+    expect(begin).toHaveBeenLastCalledWith({ refreshing: false });
+});

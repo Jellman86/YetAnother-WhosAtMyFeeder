@@ -312,6 +312,12 @@
             readAt = Date.now();
             hiddenChartState = { theme: '', indices: [] };
         },
+        movedPastEnd: (nextHistory) => {
+            if (nextHistory.items.length > 0 || nextHistory.total === 0 || offset === 0) return false;
+            offset = Math.floor((nextHistory.total - 1) / PAGE_SIZE) * PAGE_SIZE;
+            selectedIds = [];
+            return true;
+        },
         clear: () => {
             history = null;
             summary = null;

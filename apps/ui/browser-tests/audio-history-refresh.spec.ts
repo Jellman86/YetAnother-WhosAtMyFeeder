@@ -59,7 +59,9 @@ async function serve(page: Page, guest = false, initial: Call[] = calls): Promis
             if (failing) return route.fulfill({ status: 503, json: { detail: 'BirdNET history is unavailable' } });
             const matching = shown();
             if (url.pathname === '/api/audio/history') {
-                return route.fulfill({ json: { items: matching, total: matching.length, limit: 25, offset: 0 } });
+                // Paged as the server pages: a page past the end answers with no rows and the full total.
+                const offset = Number(url.searchParams.get('offset') ?? 0);
+                return route.fulfill({ json: { items: matching.slice(offset, offset + 25), total: matching.length, limit: 25, offset } });
             }
             if (url.pathname === '/api/audio/summary') {
                 return route.fulfill({
@@ -283,4 +285,34 @@ test('a failed refresh after hiding the only call on the page does not claim tha
     await expect(emptyLog(page)).toHaveText('No calls left on this page from that reading. Select Retry to read the list again.');
     await expect(log(page)).not.toContainText('No calls match');
     await expect(log(page)).not.toContainText('No calls heard');
+});
+
+test('a refresh that finds its page emptied elsewhere opens the last page that still has calls', async ({ page }) => {
+    const many = Array.from({ length: 26 }, (_, index) => ({ ...calls[0], id: 1000 + index, birdnet_id: 1000 + index }));
+    const server = await serve(page, false, many);
+    page.on('pageerror', (error) => { throw error; });
+    await page.goto('/browser-tests/audio-charts.html');
+    await expect(rows(page)).toHaveCount(25);
+    await log(page).getByRole('button', { name: 'Next' }).click();
+    await expect(rows(page)).toHaveCount(1);
+
+    // Another tab hides the second page's only call; this page's Refresh asks for a page past the end.
+    server.hideCall(1025);
+    await log(page).getByRole('button', { name: 'Refresh', exact: true }).click();
+
+    await expect(callsHeardFigure(page)).toContainText('25');
+    await expect(rows(page)).toHaveCount(25);
+    await expect(log(page)).toContainText('Showing 1-25 of 25');
+    await expect(log(page)).not.toContainText('No calls match');
+    await expect(log(page)).not.toContainText('No calls left on this page');
+});
+
+test('a filter that matches nothing still says that no calls match', async ({ page }) => {
+    const server = await openPageWithOneCall(page);
+    server.hideCall(101);
+    await log(page).getByRole('button', { name: 'Refresh', exact: true }).click();
+
+    await expect(callsHeardFigure(page)).toContainText('0');
+    await expect(emptyLog(page)).toBeVisible();
+    await expect(emptyLog(page)).not.toContainText('No calls left on this page');
 });
