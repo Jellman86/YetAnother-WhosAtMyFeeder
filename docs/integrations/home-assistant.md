@@ -65,7 +65,49 @@ on the integration asking for new ones.
 | **Last Detection Event** | The raw YA-WAMF/Frigate event ID for the most recent detection. Use this as the safest trigger when you want an automation to fire for every new detection, regardless of species. |
 | **Last Detection Time** | A proper Home Assistant timestamp entity for the most recent detection time. |
 | **Bird Count (24h)** | How many detections there were in the last 24 hours. It is a rolling window, not a count since midnight, so it can go down as old visits age out. |
+| **Visits Today** | How many visits YA-WAMF has counted since midnight in Home Assistant's time zone, the same number as the dashboard's Visits for today. Its attributes list the day's captures and species. See [Visits Today](#visits-today). |
 | **Latest Bird Snapshot** | A camera entity showing the last detected bird. |
+
+### Visits Today
+
+`sensor.ya_wamf_visits_today` counts the day's visits: several captures of one bird make one
+visit, as on the YA-WAMF dashboard. The day starts at midnight in the time zone set under
+Home Assistant's **Settings → System → General**, which the integration sends to YA-WAMF with
+each request. The count can fall during the day: when an Unknown bird is named, it can join a
+visit of the same species and stop counting on its own.
+
+| Attribute | What it holds |
+|-----------|---------------|
+| `captures` | The stored photographs the day's visits were made from. |
+| `species_count` | The species named today. Unknown birds are not a species. |
+| `unknown_bird_visits` | The visits the model could not name. |
+| `species` | One entry per species, busiest first, each with `name`, `scientific_name`, `visits`, `captures` and `last_seen` (the time of its newest capture, in UTC). Unknown birds have their own entry with no scientific name. |
+| `species_truncated` | `true` when the day had more than 30 entries and only the 30 busiest are listed, so the attributes stay under Home Assistant's 16 KB recorder limit. |
+| `window_start`, `window_end` | The part of the day the counts cover, in UTC. |
+
+The sensor reads the same `GET /api/stats/daily-summary?window=today` the dashboard reads, signed in
+with the integration's credentials, so it works with **Public access** switched off. It adds one
+request to each poll.
+
+- **Older YA-WAMF versions** leave the attributes they do not send empty (`null`) rather than
+  guessing them: `last_seen` needs 2.26.3, `captures` and `species_count` need 2.26.1, and
+  `unknown_bird_visits` needs 2.25.0.
+- **Before 2.24.0**, YA-WAMF cannot count a calendar day, and the sensor shows as unavailable rather
+  than showing the last 24 hours as today.
+- **If YA-WAMF cannot be reached**, the sensor is unavailable, like the others. If only today's
+  request fails, the other sensors keep working.
+
+A markdown card that lists the day:
+
+```yaml
+type: markdown
+content: >
+  {% set s = 'sensor.ya_wamf_visits_today' %}
+  {{ states(s) }} visits, {{ state_attr(s, 'species_count') }} species today
+  {% for bird in state_attr(s, 'species') or [] %}
+  - {{ bird.name }}: {{ bird.visits }} visits, {{ bird.captures }} captures
+  {% endfor %}
+```
 
 ## Weather and light from your own sensors
 
