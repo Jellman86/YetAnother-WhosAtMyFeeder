@@ -2905,7 +2905,8 @@
     // Every read of the blocked lists, filling the form or following a notice, takes the next number;
     // only the newest one started may show its lists, so a slow older read never replaces a newer one.
     let blockedListsReads = 0;
-    // Form reads in flight. A notice that arrives during one, or during a save, waits for both to end.
+    // Form reads in flight. A notice that arrives during one, during a save, or while the lists hold
+    // unsaved edits waits until all of those have ended.
     let formReadsInFlight = 0;
     let blockedListsNoticeWaiting = false;
 
@@ -2930,7 +2931,10 @@
 
     async function followBlockedListsSavedElsewhere(): Promise<void> {
         const read = ++blockedListsReads;
-        if (blockedListsEditedHere()) return;
+        if (blockedListsEditedHere()) {
+            blockedListsNoticeWaiting = true;
+            return;
+        }
         let next: BlockedListsRead;
         let saved: SettingsPayload;
         try {
@@ -2940,7 +2944,11 @@
             // A save still sends only this form's edits; the next notice or reload reads them again.
             return;
         }
-        if (read !== blockedListsReads || blockedListsEditedHere()) return;
+        if (read !== blockedListsReads) return;
+        if (blockedListsEditedHere()) {
+            blockedListsNoticeWaiting = true;
+            return;
+        }
         settingsStore.patch({ blocked_labels: saved.blocked_labels, blocked_species: saved.blocked_species });
         showBlockedLists(next);
     }
@@ -2948,6 +2956,13 @@
     onMount(() => subscribeSettingsChanged((changedFields) => {
         if (blockedListsMayHaveChanged(changedFields)) noticeBlockedListsChanged();
     }));
+
+    // A notice kept while the lists held edits is followed once they no longer do: after Discard
+    // changes, or once the owner puts the lists back as they were. Following it reads the server.
+    $effect(() => {
+        if (blockedListsEditedHere()) return;
+        untrack(followWaitingBlockedListsNotice);
+    });
 
     async function loadSettings(silent = false, shareShellRead = false) {
         if (!silent) loading = true;

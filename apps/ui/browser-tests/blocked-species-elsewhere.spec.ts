@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { openMoreOptions, openSettings, saveButton, type SettingsHarness } from './settings-page-mock';
+import { discardButton, openMoreOptions, openSettings, saveButton, type SettingsHarness } from './settings-page-mock';
 
 // Block this species in Needs your call, its Undo, or another tab can change the blocked list while
 // Settings is open. An unedited list follows the change; an edited one keeps the edit, and a save
@@ -158,4 +158,22 @@ test('a block made elsewhere while a save is finishing still reaches the list', 
 
     await expect(chips(page)).toHaveCount(1);
     await expect(chips(page).first()).toContainText('European Robin');
+});
+
+test('a change made elsewhere while the list is edited waits, and shows once the edit is discarded', async ({ page }) => {
+    const harness = await openBlockedList(page);
+    await page.locator('#settings-group-detection-blocked-labels input').first().fill('Passer');
+    await page.getByRole('button', { name: /Italian Sparrow/ }).click();
+    await expect(chips(page)).toHaveCount(2);
+
+    // Another tab unblocks the robin while this one has the sparrow staged.
+    await blockElsewhere(page, harness, []);
+    // The staged edit is left as it is.
+    await page.waitForTimeout(300);
+    await expect(chips(page)).toHaveCount(2);
+
+    await discardButton(page).click();
+
+    await expect(chips(page)).toHaveCount(0);
+    expect(harness.writes).toEqual([]);
 });
