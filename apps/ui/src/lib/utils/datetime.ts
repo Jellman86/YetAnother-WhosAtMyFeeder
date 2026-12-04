@@ -1,5 +1,6 @@
 import { settingsStore } from '../stores/settings.svelte';
 import { authStore } from '../stores/auth.svelte';
+import { parseTimestampString } from './timestamp';
 
 type DateFormat = 'locale' | 'mdy' | 'dmy' | 'ymd';
 type TimeFormat = 'locale' | '12h' | '24h';
@@ -85,7 +86,13 @@ const CLOCK_FIELDS = ['hour', 'minute', 'second', 'dayPeriod', 'fractionalSecond
 
 function toDate(value: DateInput): Date | null {
     if (!value) return null;
-    const date = value instanceof Date ? value : new Date(value);
+    if (value instanceof Date) {
+        return Number.isNaN(value.getTime()) ? null : value;
+    }
+    if (typeof value === 'string') {
+        return parseTimestampString(value).date;
+    }
+    const date = new Date(value);
     if (Number.isNaN(date.getTime())) return null;
     return date;
 }

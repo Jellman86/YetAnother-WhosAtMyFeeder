@@ -203,9 +203,9 @@
                             <p class="truncate text-xs italic text-muted">{observation.scientific_name}</p>
                         {/if}
                         <p class="truncate text-xs text-muted">
-                            {group.locations.length > 1
-                                ? $_('dashboard.notable_nearby.places', { values: { count: group.locations.length }, default: '{count, plural, one {# place} other {# places}}' })
-                                : observation.location_name || '—'} · {observation.observed_at ? formatDateTime(observation.observed_at) : '—'}
+                            {group.placeCount > 1
+                                ? $_('dashboard.notable_nearby.places', { values: { count: group.placeCount }, default: '{count, plural, one {# place} other {# places}}' })
+                                : observation.location_name || group.locations[0] || '—'} · {observation.observed_at ? formatDateTime(observation.observed_at) : '—'}
                         </p>
                     </div>
                     </button>

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import notableNearbySource from './NotableNearby.svelte?raw';
 import dashboardSource from '../pages/Dashboard.svelte?raw';
 import speciesCardSource from './SpeciesDetailModal.svelte?raw';
+import recordReferenceSource from './record/RecordSpeciesReference.svelte?raw';
 
 describe('Notable nearby opens the species card', () => {
     it('each sighting is a real button that hands the species and its notable checklists up', () => {
@@ -35,5 +36,31 @@ describe('Notable nearby opens the species card', () => {
         expect(speciesCardSource).toContain('data-ebird-report-taxon');
         expect(speciesCardSource).toContain('data-ebird-checklist-link');
         expect(speciesCardSource).toContain('data-ebird-show-all-locations');
+        expect(speciesCardSource).toContain('countKnownEbirdPlaces');
+        expect(speciesCardSource).toContain('formatEbirdGroupCountLabel');
+        expect(notableNearbySource).toContain('group.placeCount');
+    });
+
+    it('guards seasonality and range map loaders against late responses after switching species', () => {
+        expect(speciesCardSource).toContain('seasonalityRequestVersion');
+        expect(speciesCardSource).toContain('rangeMapRequestVersion');
+        expect(speciesCardSource).toMatch(/async function loadSeasonality[\s\S]*?version !== seasonalityRequestVersion/);
+        expect(speciesCardSource).toMatch(/async function loadRangeMap[\s\S]*?version !== rangeMapRequestVersion/);
+    });
+
+    it('surfaces eBird fallback warnings honestly in both the record and the species modal', () => {
+        // Record renders sightings.warning even when the fallback returned zero rows.
+        const warningPos = recordReferenceSource.indexOf('data-ebird-warning');
+        const emptyPos = recordReferenceSource.indexOf('detection.ebird_none_nearby');
+        expect(warningPos).toBeGreaterThan(-1);
+        expect(emptyPos).toBeGreaterThan(warningPos);
+
+        // Modal uses a dedicated Notable-only notice instead of claiming general sightings are listed.
+        expect(speciesCardSource).toContain('species_detail.ebird_fallback_notable_only');
+    });
+
+    it('tags taxon lines in map popups with data-ebird-report-taxon in both the record and modal', () => {
+        expect(recordReferenceSource).toContain("dataAttribute: 'data-ebird-report-taxon'");
+        expect(speciesCardSource).toContain("dataAttribute: 'data-ebird-report-taxon'");
     });
 });

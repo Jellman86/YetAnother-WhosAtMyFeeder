@@ -183,14 +183,15 @@ describe('notification timeline', () => {
     });
 
     it('groups by age, newest first, and drops empty groups', () => {
+        const now = new Date(2026, 7, 13, 14, 0, 0).getTime();
         const groups = groupNotifications(
             [
-                item({ id: 'old', timestamp: NOW - 5 * 24 * 3600_000 }),
-                item({ id: 'recent', timestamp: NOW - 60_000 }),
+                item({ id: 'old', timestamp: now - 5 * 24 * 3600_000 }),
+                item({ id: 'recent', timestamp: now - 60_000 }),
                 item({ id: 'morning', timestamp: new Date('2026-08-13T08:00:00').getTime() }),
-                item({ id: 'newest', timestamp: NOW - 1000 })
+                item({ id: 'newest', timestamp: now - 1000 })
             ],
-            NOW
+            now
         );
         expect(groups.map((g) => g.key)).toEqual(['now', 'earlier', 'older']);
         expect(groups[0].items.map((i) => i.id)).toEqual(['newest', 'recent']);
