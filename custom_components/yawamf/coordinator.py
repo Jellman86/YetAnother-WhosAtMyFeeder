@@ -45,6 +45,7 @@ class YAWAMFDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         self._access_token: str | None = None
         self._access_token_expires_at: datetime | None = None
+        self._today_backoff_until: datetime | None = None
         self._login_lock = asyncio.Lock()
 
     def _headers(self) -> dict[str, str]:
@@ -113,6 +114,23 @@ class YAWAMFDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         time_zone = getattr(config, "time_zone", None)
         return time_zone if isinstance(time_zone, str) and time_zone else None
 
+    def _note_rate_limit(self, resp: Any) -> None:
+        """Pause optional today polls after HTTP 429 so rolling sensors keep their guest quota."""
+        default_seconds = 120
+        interval = getattr(self, "update_interval", None)
+        if isinstance(interval, timedelta):
+            default_seconds = max(60, int(interval.total_seconds()) * 4)
+        retry_seconds = default_seconds
+        headers = getattr(resp, "headers", None)
+        if headers:
+            raw_retry = headers.get("Retry-After")
+            if raw_retry is not None:
+                try:
+                    retry_seconds = max(60, min(3600, int(float(str(raw_retry).strip()))))
+                except ValueError:
+                    retry_seconds = default_seconds
+        self._today_backoff_until = datetime.now(timezone.utc) + timedelta(seconds=retry_seconds)
+
     async def _async_get_summary(self, *, today: bool = False) -> dict[str, Any]:
         headers = self._headers()
         url = f"{self.url}/api/stats/daily-summary"
@@ -133,6 +151,8 @@ class YAWAMFDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 raise ConfigEntryAuthFailed(
                     "YA-WAMF requires authentication: provide credentials or enable public access"
                 )
+            if resp.status == 429:
+                self._note_rate_limit(resp)
             resp.raise_for_status()
             summary_data = await resp.json()
 
@@ -147,6 +167,8 @@ class YAWAMFDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         that does not say it covers today is discarded rather than shown as today. A failure here
         leaves the rolling sensors working; only a rejected login stops the update.
         """
+        if self._today_backoff_until is not None and datetime.now(timezone.utc) < self._today_backoff_until:
+            return None
         try:
             today = await self._async_get_summary(today=True)
         except ConfigEntryAuthFailed:
@@ -154,6 +176,7 @@ class YAWAMFDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except Exception as err:
             self.logger.debug("YA-WAMF did not answer today's summary: %s", type(err).__name__)
             return None
+        self._today_backoff_until = None
         return today if today.get("window") == "today" else None
 
     async def _async_update_data(self) -> dict[str, Any]:

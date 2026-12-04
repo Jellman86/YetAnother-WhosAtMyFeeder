@@ -82,12 +82,14 @@ visit of the same species and stop counting on its own.
 | `species_count` | The number of named species in the counted window. |
 | `unknown_bird_visits` | The visits grouped under Unknown Bird. |
 | `species` | One entry per species, busiest first, each with `name`, `scientific_name`, `visits`, `captures` and `last_seen` (the time of its newest capture, in UTC). Unknown birds have their own entry with no scientific name. Excluded from Home Assistant's recorder history (`_unrecorded_attributes`) so dashboards and templates read it live without storing a copy on every visit; the numeric state and summary counts stay recorded. |
-| `species_truncated` | `true` when the 30-entry limit or Home Assistant's 16 KB recorder limit shortens the list. |
+| `species_truncated` | `true` when the 30-entry or 15 KiB live-list budget shortens the list. |
 | `window_start` | The beginning of the counted window, in UTC. |
 
 The sensor reads the dashboard's `GET /api/stats/daily-summary?window=today` endpoint. It uses the
 integration's credentials, so it works with **Public access** switched off. If the integration
-connects as a guest, YA-WAMF's public time limits apply. The sensor adds one request to each poll.
+connects as a guest, YA-WAMF's public time limits apply. The sensor adds one request to each poll;
+`window=today` uses its own guest rate-limit bucket so it does not consume the rolling 24-hour
+sensor's quota, and the integration backs off `today` requests after HTTP 429 against older servers.
 
 - **Older YA-WAMF versions** leave the attributes they do not send empty (`null`) rather than
   guessing them: `last_seen` needs 2.26.3, `captures` and `species_count` need 2.26.1, and

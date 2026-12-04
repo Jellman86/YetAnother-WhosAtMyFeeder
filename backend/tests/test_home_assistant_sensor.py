@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import importlib.util
 from pathlib import Path
 import sys
@@ -1615,11 +1615,98 @@ def test_visits_today_excludes_species_list_from_recorder_while_keeping_it_live(
     sensor_module = _load_sensor_module()
     sensor = sensor_module.YAWAMFVisitsTodaySensor(_today_coordinator(_today_payload()))
 
-    assert sensor._unrecorded_attributes == frozenset({"species"})
+    # Home Assistant reads `_unrecorded_attributes` from the entity class, not an instance dict.
+    assert sensor_module.YAWAMFVisitsTodaySensor._unrecorded_attributes == frozenset({"species"})
+    assert "_unrecorded_attributes" not in sensor.__dict__
     attrs = sensor.extra_state_attributes
     assert isinstance(attrs["species"], list) and len(attrs["species"]) > 0
     for recorded_key in ("window_start", "captures", "species_count", "unknown_bird_visits", "species_truncated"):
-        assert recorded_key not in sensor._unrecorded_attributes
+        assert recorded_key not in sensor_module.YAWAMFVisitsTodaySensor._unrecorded_attributes
+
+
+@pytest.mark.asyncio
+async def test_coordinator_backs_off_today_requests_after_rate_limit():
+    """Against an older server with a tight shared guest limit, a 429 pauses today polls so rolling stays healthy."""
+    coordinator_module, _ = _load_coordinator_and_sensor_modules()
+    calls: list[str] = []
+
+    class _RateLimitedResponse:
+        def __init__(self, status: int, payload: dict, headers: dict | None = None):
+            self.status = status
+            self._payload = payload
+            self.headers = headers or {}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+        def raise_for_status(self):
+            if self.status >= 400:
+                raise RuntimeError(f"HTTP {self.status}")
+
+        async def json(self):
+            return self._payload
+
+    class _Session:
+        def get(self, url, **_kwargs):
+            calls.append(url)
+            if "window=today" in url:
+                return _RateLimitedResponse(429, {"detail": "rate limited"}, {"Retry-After": "120"})
+            return _RateLimitedResponse(200, {"total_count": 3, "top_species": []})
+
+    coordinator = coordinator_module.YAWAMFDataUpdateCoordinator(
+        hass=types.SimpleNamespace(config=types.SimpleNamespace(time_zone="UTC")),
+        logger=logging.getLogger("yawamf-test"),
+        config_entry=types.SimpleNamespace(entry_id="entry-1"),
+        session=_Session(),
+        url="http://yawamf.local",
+        username=None,
+        password=None,
+        api_key=None,
+        update_interval=timedelta(seconds=30),
+    )
+
+    first = await coordinator._async_update_data()
+    assert first["count_24h"] == 3
+    assert first["today"] is None
+
+    # Second poll skips the today request during backoff so rolling keeps its full quota.
+    second = await coordinator._async_update_data()
+    assert second["count_24h"] == 3
+    assert second["today"] is None
+    assert calls == [
+        "http://yawamf.local/api/stats/daily-summary",
+        "http://yawamf.local/api/stats/daily-summary?window=today",
+        "http://yawamf.local/api/stats/daily-summary",
+    ]
+
+    # A 429 on rolling itself also arms the today backoff so the next recovery poll does not compete.
+    calls.clear()
+    coordinator._today_backoff_until = None
+    rolling_attempts = {"count": 0}
+
+    class _RollingLimitedSession:
+        def get(self, url, **_kwargs):
+            calls.append(url)
+            if "window=today" not in url:
+                rolling_attempts["count"] += 1
+                if rolling_attempts["count"] == 1:
+                    return _RateLimitedResponse(429, {"detail": "rate limited"})
+            return _RateLimitedResponse(200, {"total_count": 4, "top_species": [], "window": "today"})
+
+    coordinator.session = _RollingLimitedSession()
+    with pytest.raises(coordinator_module.UpdateFailed):
+        await coordinator._async_update_data()
+
+    recovered = await coordinator._async_update_data()
+    assert recovered["count_24h"] == 4
+    assert recovered["today"] is None
+    assert calls == [
+        "http://yawamf.local/api/stats/daily-summary",
+        "http://yawamf.local/api/stats/daily-summary",
+    ]
 
 
 # ---------------------------------------------------------------------------

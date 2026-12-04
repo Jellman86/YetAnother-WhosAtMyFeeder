@@ -25,7 +25,7 @@ from app.services.taxonomy.taxonomy_service import taxonomy_service
 from app.services.weather_service import weather_service
 from app.auth import AuthContext, require_owner
 from app.auth import get_auth_context_with_legacy
-from app.ratelimit import guest_rate_limit
+from app.ratelimit import daily_summary_rate_limit, guest_rate_limit
 from app.utils.language import get_user_language
 from app.utils.public_access import (
     hide_public_audio_fields,
@@ -602,7 +602,7 @@ async def _by_local_hour(
 
 
 @router.get("/stats/daily-summary", response_model=DailySummaryResponse)
-@guest_rate_limit()
+@daily_summary_rate_limit()
 async def get_daily_summary(
     request: Request,
     window: Literal["rolling", "today"] = Query(

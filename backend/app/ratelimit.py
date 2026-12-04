@@ -68,6 +68,22 @@ def guest_rate_limit() -> Callable:
     return limiter.limit(_limit_for_key, key_func=_rate_limit_key)
 
 
+def _daily_summary_rate_limit_key(request: Request) -> str:
+    """Keep `window=today` from consuming the rolling 24h sensor's guest budget (#1201)."""
+    window = "today" if request.query_params.get("window") == "today" else "rolling"
+    return f"summary:{window}:{_rate_limit_key(request)}"
+
+
+def _daily_summary_limit_for_key(key: str) -> str:
+    if key.startswith(("summary:rolling:owner:", "summary:today:owner:")):
+        return "1000/minute"
+    return _guest_limit_value()
+
+
+def daily_summary_rate_limit() -> Callable:
+    return limiter.limit(_daily_summary_limit_for_key, key_func=_daily_summary_rate_limit_key)
+
+
 def _hls_rate_limit_key(request: Request) -> str:
     """Keep HLS asset traffic separate from ordinary API and media requests."""
     return f"hls:{_rate_limit_key(request)}"
