@@ -140,6 +140,7 @@ export class ServerJobsStore {
             lane.kind,
             {
                 queued: Math.max(0, Math.floor(lane.queued ?? 0)),
+                durableBacklog: lane.durable_backlog,
                 running: Math.max(0, Math.floor(lane.running ?? 0)),
                 queueDepthKnown: true,
                 updatedAt: capturedAt,

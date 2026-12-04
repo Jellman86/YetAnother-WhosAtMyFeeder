@@ -496,10 +496,13 @@
         <SettingsRow
             labelId="setting-auto-analyze"
             label={$_('settings.data.auto_analyze_unknowns', { default: 'Run automatically (daily)' })}
+            description={$_('settings.data.auto_analyze_unknowns_help', { default: 'Daily runs pause while Auto video analysis is off. You can still start an analysis here.' })}
+            descriptionId="maintenance-auto-analyze-desc"
         >
             <SettingsToggle
                 checked={autoAnalyzeUnknowns}
                 labelledBy="setting-auto-analyze"
+                describedBy="maintenance-auto-analyze-desc"
                 srLabel={$_('settings.data.auto_analyze_unknowns', { default: 'Run automatically (daily)' })}
                 onchange={(v) => (autoAnalyzeUnknowns = v)}
             />

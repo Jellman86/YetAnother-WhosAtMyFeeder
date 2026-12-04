@@ -43,6 +43,15 @@ function queuedJob(id: string, kind: string): JobProgressItem {
 }
 
 describe('buildJobsPipelineModel', () => {
+    it('keeps a lane with work waiting behind an empty queue', () => {
+        const model = buildJobsPipelineModel([], [], {
+            auto_video: { queued: 0, durableBacklog: 12, queueDepthKnown: true, updatedAt: 3_000 }
+        });
+
+        expect(model.kinds).toHaveLength(1);
+        expect(model.kinds[0]).toMatchObject({ kind: 'auto_video', queued: 0, durableBacklog: 12 });
+    });
+
     it('aggregates queued/running/completed/failed across kinds and marks unknown queue depth', () => {
         const activeJobs: JobProgressItem[] = [
             runningJob('reclassify:evt-1', 'reclassify', 'running'),

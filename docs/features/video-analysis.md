@@ -183,6 +183,11 @@ recovery loops.
 
 ### Waiting work and the backlog
 
+The Jobs banner shows queued work and work waiting to enter the queue as separate counts.
+The waiting count updates about once a minute. Under **Settings → Storage & upkeep → More
+options**, the daily analysis pauses while **Auto video analysis** is off. You can still start
+**Analyse all unknowns** yourself.
+
 Waiting video jobs are saved with the capture and record who started them: automatic analysis,
 your own **Score again** request, or **Analyse all unknowns**. On the first start after updating,
 waiting jobs created by an older version are treated as automatic. If you have a batch in

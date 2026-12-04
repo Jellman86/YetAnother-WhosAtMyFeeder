@@ -2,6 +2,7 @@ import type { JobProgressItem } from '../stores/job_progress.svelte';
 
 interface QueueTelemetrySnapshot {
     queued: number;
+    durableBacklog?: number;
     running?: number;
     queueDepthKnown: boolean;
     updatedAt: number;
@@ -21,6 +22,7 @@ export type QueueTelemetryByKind = Record<string, QueueTelemetrySnapshot>;
 export interface JobPipelineKindRow {
     kind: string;
     queued: number | null;
+    durableBacklog: number;
     queueDepthKnown: boolean;
     running: number;
     stale: number;
@@ -153,10 +155,11 @@ export function buildJobsPipelineModel(
         const queued = queueDepthKnown
             ? (nonQueuedKind ? 0 : normalizeCount(queue?.queued))
             : null;
+        const durableBacklog = normalizeCount(queue?.durableBacklog);
         const runningFromQueue = normalizeCount(queue?.running);
         const runningCount = Math.max(counters.running, runningFromQueue);
         const hasJobActivity = runningCount > 0 || counters.completed > 0 || counters.failed > 0;
-        const hasQueuePressure = (queued ?? 0) > 0 || runningFromQueue > 0;
+        const hasQueuePressure = (queued ?? 0) > 0 || runningFromQueue > 0 || durableBacklog > 0;
 
         // Hide idle queue-only rows (for example, reclassify queue reported at 0/0 after clear-all).
         if (!hasJobActivity && !hasQueuePressure) {
@@ -166,6 +169,7 @@ export function buildJobsPipelineModel(
         const row: JobPipelineKindRow = {
             kind,
             queued,
+            durableBacklog,
             queueDepthKnown,
             running: runningCount,
             stale: counters.stale,

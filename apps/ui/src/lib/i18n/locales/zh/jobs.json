@@ -236,6 +236,7 @@
   "phase_waiting_for_frigate": "正在等待 Frigate 响应",
   "lane_running_count": "{count} 个运行中",
   "lane_queued_count": "{count} 个排队中",
+  "lane_waiting_count": "{count, number} 个等待进入队列",
   "errors_reading": "正在读取最新运行状况…",
   "errors_read_failed": "无法加载运行状况读数，因此本页不声明任何状态。",
   "errors_read_failed_next": "刷新以重试。如果仍然失败，请检查 YA-WAMF 后端是否正在运行。",
@@ -460,6 +461,7 @@
   "backfill_server_note": "服务器补充：“{message}”",
   "state_idle": "空闲",
   "state_queued": "排队中",
+  "state_waiting": "等待入队",
   "state_running": "运行中",
   "work_lane_analyze_unknowns": "为“未知鸟类”访问命名",
   "health_dismiss": {
