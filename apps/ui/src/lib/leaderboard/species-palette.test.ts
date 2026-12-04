@@ -13,6 +13,7 @@ import {
     speciesSeriesColor,
     SPECIES_SERIES_SLOTS,
     UNKNOWN_BIRD_SPECIES,
+    unknownHatchGradient,
     unknownSeriesColor,
     type CompositionRow,
     type NamedSeriesRow
@@ -70,17 +71,24 @@ const HEAVY_UNKNOWN: CompositionRow = {
 };
 
 describe('Unknown bird neutral colour token and contrast', () => {
-    it('matches the --status-neutral design token in light, dark and high contrast', () => {
-        expect(unknownSeriesColor(false, false)).toBe(cssTokenHex(':root', '--status-neutral'));
-        expect(unknownSeriesColor(true, false)).toBe(cssTokenHex("html.dark, html[data-theme='dark']", '--status-neutral'));
-        expect(unknownSeriesColor(true, true)).toBe(cssTokenHex('html.high-contrast.high-contrast.high-contrast', '--status-neutral'));
+    it('matches the --series-unknown design token in light, dark and high contrast', () => {
+        expect(unknownSeriesColor(false, false)).toBe(cssTokenHex(':root', '--series-unknown'));
+        expect(unknownSeriesColor(true, false)).toBe(cssTokenHex("html.dark, html[data-theme='dark']", '--series-unknown'));
+        expect(unknownSeriesColor(true, true)).toBe(cssTokenHex('html.high-contrast.high-contrast.high-contrast', '--series-unknown'));
     });
 
-    it('meets WCAG AA contrast on every chart surface and stays distinct from Other and every species hue', () => {
-        const modes: Array<{ label: string; dark: boolean; highContrast: boolean; surfaces: Rgb[]; minSurfaceContrast: number }> = [
-            { label: 'light', dark: false, highContrast: false, surfaces: [[255, 255, 255]], minSurfaceContrast: 4.5 },
-            { label: 'dark', dark: true, highContrast: false, surfaces: [[15, 23, 42], [10, 18, 37]], minSurfaceContrast: 4.5 },
-            { label: 'high contrast', dark: true, highContrast: true, surfaces: [[0, 0, 0]], minSurfaceContrast: 7 }
+    it('stays a quiet mid-tone neutral meeting WCAG 1.4.11 (3:1) on every chart surface and distinct from Other and every species hue', () => {
+        const modes: Array<{
+            label: string;
+            dark: boolean;
+            highContrast: boolean;
+            surfaces: Rgb[];
+            minSurfaceContrast: number;
+            maxSurfaceContrast: number;
+        }> = [
+            { label: 'light', dark: false, highContrast: false, surfaces: [[255, 255, 255]], minSurfaceContrast: 3, maxSurfaceContrast: 6 },
+            { label: 'dark', dark: true, highContrast: false, surfaces: [[15, 23, 42], [10, 18, 37]], minSurfaceContrast: 3, maxSurfaceContrast: 6 },
+            { label: 'high contrast', dark: true, highContrast: true, surfaces: [[0, 0, 0]], minSurfaceContrast: 7, maxSurfaceContrast: 15 }
         ];
 
         for (const mode of modes) {
@@ -89,10 +97,13 @@ describe('Unknown bird neutral colour token and contrast', () => {
             const otherHex = otherSeriesColor(mode.dark);
 
             for (const surface of mode.surfaces) {
-                expect(contrastRatio(unknownRgb, surface), `${mode.label} vs surface`).toBeGreaterThanOrEqual(mode.minSurfaceContrast);
+                const ratio = contrastRatio(unknownRgb, surface);
+                expect(ratio, `${mode.label} vs surface`).toBeGreaterThanOrEqual(mode.minSurfaceContrast);
+                expect(ratio, `${mode.label} stays quiet`).toBeLessThanOrEqual(mode.maxSurfaceContrast);
             }
-            expect(contrastRatio(unknownRgb, hexToRgb(otherHex)), `${mode.label} vs Other`).toBeGreaterThanOrEqual(3);
             expect(unknownHex).not.toBe(otherHex);
+            expect(unknownHatchGradient(mode.dark, mode.highContrast)).toContain('repeating-linear-gradient(-45deg');
+            expect(unknownHatchGradient(mode.dark, mode.highContrast, true)).toContain('repeating-linear-gradient(-45deg');
 
             const inkRgb = hexToRgb(readableInk(unknownHex));
             expect(contrastRatio(inkRgb, unknownRgb), `${mode.label} readableInk`).toBeGreaterThanOrEqual(4.5);

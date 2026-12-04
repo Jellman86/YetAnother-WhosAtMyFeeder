@@ -1006,21 +1006,23 @@ test('a high-count Unknown bird uses its own neutral colour across all charts an
     expect(tickedTrend['Other']).toBeUndefined();
     expect(tickedComposition['Other']).toBeUndefined();
 
-    // Unknown bird wears the same neutral colour in Captures over time, Species composition and the capture wall.
+    // Unknown bird wears the same quiet mid-tone neutral colour (with its subtle hatch) in Captures over time, Species composition and the capture wall.
     const unknownTrendHex = rgbStringToHex(tickedTrend['Unknown bird']);
     const unknownCompositionHex = rgbStringToHex(tickedComposition['Unknown bird']);
     const unknownWallHex = rgbStringToHex(tickedWall['Unknown bird']);
-    expect(unknownTrendHex).toBe('#e2e8f0');
+    expect(unknownTrendHex).toBe('#7b8ca2');
     expect(unknownCompositionHex).toBe(unknownTrendHex);
     expect(unknownWallHex).toBe(unknownTrendHex);
+    const unknownSegmentBg = await page.locator('[data-capture-wall-segment="species"]').last().evaluate(node => getComputedStyle(node).backgroundImage);
+    expect(unknownSegmentBg).toContain('repeating-linear-gradient');
 
     // Switching to light mode keeps all three charts agreed on the light neutral token.
     await page.getByRole('button', { name: 'Toggle theme' }).click();
     await trend.scrollIntoViewIfNeeded();
-    await expect.poll(async () => rgbStringToHex((await trendSeriesColours(page))['Unknown bird'] ?? '')).toBe('#334155');
+    await expect.poll(async () => rgbStringToHex((await trendSeriesColours(page))['Unknown bird'] ?? '')).toBe('#64748b');
     await donut.scrollIntoViewIfNeeded();
-    await expect.poll(async () => rgbStringToHex((await compositionSeriesColours(page))['Unknown bird'] ?? '')).toBe('#334155');
-    await expect.poll(async () => rgbStringToHex((await wallShareColours(page))['Unknown bird'] ?? '')).toBe('#334155');
+    await expect.poll(async () => rgbStringToHex((await compositionSeriesColours(page))['Unknown bird'] ?? '')).toBe('#64748b');
+    await expect.poll(async () => rgbStringToHex((await wallShareColours(page))['Unknown bird'] ?? '')).toBe('#64748b');
 });
 
 test('with more than seven named species plus Unknown bird, Other holds only the extra named species in its own muted slate (#1176)', async ({ page }) => {
@@ -1077,6 +1079,119 @@ test('with more than seven named species plus Unknown bird, Other holds only the
     expect(trendColours['Unknown bird']).not.toBe(trendColours['Other']);
     expect(compositionColours['Unknown bird']).toBe(trendColours['Unknown bird']);
     expect(compositionColours['Other']).toBe(trendColours['Other']);
+});
+
+test('high contrast keeps capture-wall share-bar fills, hatch and readable ink alongside cyan outlines (#1176)', async ({ page }) => {
+    const sevenNamed = [
+        { species: 'Great Tit', count: 420 },
+        { species: 'Blue Tit', count: 210 },
+        { species: 'Robin', count: 150 },
+        { species: 'Dunnock', count: 110 },
+        { species: 'House Sparrow', count: 90 },
+        { species: 'Wren', count: 65 },
+        { species: 'Goldfinch', count: 40 },
+    ];
+    const rankingRows = [
+        sevenNamed[0],
+        { species: 'Unknown Bird', count: 357 },
+        ...sevenNamed.slice(1),
+    ].map(({ species: name, count }) => ({
+        ...species[0],
+        species: name,
+        common_name: name === 'Unknown Bird' ? null : name,
+        scientific_name: name === 'Unknown Bird' ? null : name,
+        window_count: count,
+    }));
+    const perSpeciesBucket: Record<string, number> = {
+        'Great Tit': 6, 'Unknown Bird': 5, 'Blue Tit': 4, Robin: 3, Dunnock: 2, 'House Sparrow': 2, Wren: 1, Goldfinch: 1,
+    };
+    const bucketTotal = Object.values(perSpeciesBucket).reduce((sum, n) => sum + n, 0);
+    await page.addInitScript(() => {
+        localStorage.setItem('accessibility_device', JSON.stringify({ highContrast: true }));
+        document.documentElement.classList.add('high-contrast', 'dark');
+    });
+    await page.route('**/api/leaderboard/species?*', route =>
+        route.fulfill({ json: { span: 'week', species: rankingRows, window_start: start, window_end: end } })
+    );
+    await page.route('**/api/stats/detections/timeline?*', route => {
+        const compare = new URL(route.request().url()).searchParams.getAll('compare_species');
+        return route.fulfill({ json: {
+            span: 'week', bucket: 'day', total_count: points.length * bucketTotal, window_start: start, window_end: end,
+            points: points.map(point => ({ ...point, count: bucketTotal })),
+            compare_series: compare.map(name => ({
+                species: name,
+                points: points.map(point => ({ bucket_start: point.bucket_start, count: perSpeciesBucket[name] ?? 0 })),
+            })),
+        } });
+    });
+
+    await page.goto('/browser-tests/species-charts.html');
+    await page.evaluate(() => document.documentElement.classList.add('high-contrast', 'dark'));
+    await page.getByRole('checkbox', { name: 'Include Unknown bird' }).check();
+
+    const segments = page.locator('[data-capture-wall-segment]');
+    await expect(segments).toHaveCount(8);
+    const computed = await segments.evaluateAll(nodes =>
+        nodes.map(node => {
+            const style = getComputedStyle(node);
+            return {
+                label: node.getAttribute('aria-label') ?? '',
+                bg: style.backgroundColor,
+                color: style.color,
+                bgImage: style.backgroundImage,
+                borderColor: style.borderTopColor,
+            };
+        })
+    );
+
+    const unknownSeg = computed.find(item => item.label.startsWith('Unknown bird'));
+    expect(unknownSeg).toBeDefined();
+    expect(rgbStringToHex(unknownSeg!.bg)).toBe('#c8c8c8');
+    expect(rgbStringToHex(unknownSeg!.color)).toBe('#000000');
+    expect(unknownSeg!.bgImage).toContain('repeating-linear-gradient');
+    expect(rgbStringToHex(unknownSeg!.borderColor)).toBe('#00ffff');
+
+    const greatTitSeg = computed.find(item => item.label.startsWith('Great Tit'));
+    expect(greatTitSeg).toBeDefined();
+    expect(rgbStringToHex(greatTitSeg!.bg)).toBe('#3987e5');
+    expect(rgbStringToHex(greatTitSeg!.color)).toBe('#000000');
+    expect(rgbStringToHex(greatTitSeg!.borderColor)).toBe('#00ffff');
+
+    // No share-bar segment collapses to black on the black high-contrast track.
+    for (const seg of computed) {
+        expect(rgbStringToHex(seg.bg), seg.label).not.toBe('#000000');
+    }
+
+    await page.locator('canvas[aria-label^="Captures over time"]').scrollIntoViewIfNeeded();
+    await expect.poll(async () => rgbStringToHex((await trendSeriesColours(page))['Unknown bird'] ?? '')).toBe('#c8c8c8');
+    await page.locator('canvas[aria-label="Species composition"]').scrollIntoViewIfNeeded();
+    await expect.poll(async () => rgbStringToHex((await compositionSeriesColours(page))['Unknown bird'] ?? '')).toBe('#c8c8c8');
+});
+
+test('the capture wall hero names Unknown bird when it has the most visits and Include Unknown bird is ticked (#1176)', async ({ page }) => {
+    const rankingRows = [
+        { species: 'Unknown Bird', count: 357 },
+        { species: 'Great Tit', count: 320 },
+        { species: 'Blue Tit', count: 180 },
+    ].map(({ species: name, count }) => ({
+        ...species[0],
+        species: name,
+        common_name: name === 'Unknown Bird' ? null : name,
+        scientific_name: name === 'Unknown Bird' ? null : name,
+        window_count: count,
+    }));
+    await page.route('**/api/leaderboard/species?*', route =>
+        route.fulfill({ json: { span: 'week', species: rankingRows, window_start: start, window_end: end } })
+    );
+
+    await page.goto('/browser-tests/species-charts.html');
+    const wallHeader = page.locator('[data-capture-wall] header');
+    await expect(wallHeader.getByRole('heading', { level: 2 })).toHaveText('Great Tit');
+    await expect(wallHeader).toContainText('320');
+
+    await page.getByRole('checkbox', { name: 'Include Unknown bird' }).check();
+    await expect(wallHeader.getByRole('heading', { level: 2 })).toHaveText('Unknown bird');
+    await expect(wallHeader).toContainText('357');
 });
 
 test('a timeline answer for an earlier tick of Include Unknown bird never replaces a newer one (#1176)', async ({ page }) => {

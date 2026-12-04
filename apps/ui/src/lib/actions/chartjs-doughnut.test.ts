@@ -20,7 +20,7 @@ describe('doughnutInsightPlugin', () => {
             ctx,
             chartArea: { left: 0, right: 200, top: 0, bottom: 200 },
             data: {
-                datasets: [{ backgroundColor: ['#334155', '#e2e8f0', '#ffffff'] }],
+                datasets: [{ backgroundColor: ['#64748b', '#7b8ca2', '#c8c8c8'] }],
             },
             getDataVisibility: () => true,
             getDatasetMeta: () => ({

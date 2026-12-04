@@ -79,6 +79,7 @@
     import { StaleTracker } from '../utils/stale_tracker';
     import type { ChartDataset, Plugin } from 'chart.js';
     import { doughnutInsightPlugin } from '../actions/chartjs-doughnut';
+    import { unknownBarHatchPlugin, unknownDoughnutHatchPlugin } from '../actions/chartjs-unknown-hatch';
     import type { TemperatureUnit } from '../utils/temperature';
     import { evidenceFor, trendMeasured, type SpeciesEvidence } from '../leaderboard/evidence';
     import { standingSpecies } from '../leaderboard/standing';
@@ -91,9 +92,12 @@
     import {
         buildCompositionSlices,
         buildSpeciesSlotMap,
+        isUnknownBirdSpecies,
         otherSeriesColor,
         selectCompareSpecies as pickCompareSpecies,
-        speciesKeyColor
+        speciesKeyColor,
+        unknownHatchGradient,
+        unknownHatchStroke
     } from '../leaderboard/species-palette';
 
     type LeaderboardRow = {
@@ -1618,12 +1622,14 @@
                 ctx.restore();
             }
         };
+        const unknownDatasetIndex = series.findIndex((item) => item.type === 'bar' && isUnknownBirdSpecies(item.qualifier));
+        const unknownHatchPlugin = unknownBarHatchPlugin(unknownDatasetIndex, unknownHatchStroke(isDark(), isHighContrast()));
         const gridColor = isDark() ? 'rgba(148,163,184,0.12)' : 'rgba(148,163,184,0.2)';
         const textColor = isDark() ? '#94a3b8' : '#64748b';
         return {
             type: detectionUsesBars() ? 'bar' : 'line',
             data: { labels, datasets },
-            plugins: [rainPlugin, refillPlugin],
+            plugins: [rainPlugin, unknownHatchPlugin, refillPlugin],
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
@@ -1752,11 +1758,12 @@
     // wall regardless of Include Unknown bird; Unknown bird always uses its own neutral colour.
     let speciesSlot = $derived(() => buildSpeciesSlotMap(species));
     let timelineLegend = $derived(() =>
-        (chartOptions().data.datasets ?? []).map((dataset) => ({
+        (chartOptions().data.datasets ?? []).map((dataset, index) => ({
             label: String(dataset.label ?? ''),
             color: String(dataset.borderColor ?? ''),
             dashed: ((dataset as { borderDash?: number[] }).borderDash?.length ?? 0) > 0,
-            line: dataset.type === 'line'
+            line: dataset.type === 'line',
+            hatched: isStackedChart() && isUnknownBirdSpecies(timeline?.compare_series?.[index]?.species)
         }))
     );
     function toggleTimelineSeries(name: string) {
@@ -1843,10 +1850,12 @@
     }
     let donutHasData = $derived(() => donutSeries().series.some((v) => v > 0));
     let donutChartOptions = $derived((): CanvasChartConfig => {
-        const { labels, series } = donutSeries();
+        const { labels, series, keys } = donutSeries();
         const totalLabel = countsAreVisits
             ? $_('leaderboard.metric_visits', { default: 'Visits' })
             : $_('leaderboard.metric_detections', { default: 'Captures' });
+        const unknownSliceIndex = keys.findIndex((key) => isUnknownBirdSpecies(key));
+        const unknownHatch = unknownDoughnutHatchPlugin(unknownSliceIndex, unknownHatchStroke(isDark(), isHighContrast()));
         const centerTotal = doughnutInsightPlugin('leaderboardCenterTotal', series, totalLabel, isDark());
         return {
             type: 'doughnut',
@@ -1854,7 +1863,7 @@
                 labels,
                 datasets: [{ data: series, backgroundColor: labels.map((_, index) => donutColor(index)), borderColor: isHighContrast() ? '#000000' : isDark() ? '#0a1225' : '#ffffff', borderWidth: 2 }]
             },
-            plugins: [centerTotal],
+            plugins: [unknownHatch, centerTotal],
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
@@ -2147,7 +2156,7 @@
                                 {#if entry.line}
                                     <span class="inline-block h-0.5 w-4 rounded-full {entry.dashed ? 'border-t-2 border-dashed bg-transparent' : ''}" style={entry.dashed ? `border-color: ${entry.color}` : `background-color: ${entry.color}`}></span>
                                 {:else}
-                                    <span class="h-2.5 w-2.5 rounded-xs" style="background-color: {entry.color}"></span>
+                                    <span class="h-2.5 w-2.5 rounded-xs" style:background-color={entry.color} style:background-image={entry.hatched ? unknownHatchGradient(isDark(), isHighContrast(), true) : undefined}></span>
                                 {/if}
                                 {entry.label}
                             </button>
@@ -2422,6 +2431,8 @@
                 countLabel={showcaseCountLabel}
                 colourFor={(key) => speciesKeyColor(key, speciesSlot(), isDark(), isHighContrast())}
                 otherColour={otherSeriesColor(isDark())}
+                unknownHatch={unknownHatchGradient(isDark(), isHighContrast())}
+                unknownSwatchHatch={unknownHatchGradient(isDark(), isHighContrast(), true)}
                 loading={wallLoading && wallFetched.span !== loadedSpan}
                 retryGeneration={wallLoadGeneration}
                 maxTiles={authStore.isGuest ? GUEST_WALL_TILES : undefined}
@@ -2735,7 +2746,7 @@
                                     {#each donutSeries().labels as label, index}
                                         <button type="button" class="btn btn-ghost min-h-11 gap-1.5 px-2 text-xs focus-visible:ring-2 focus-visible:ring-focus {hiddenDonutSpecies.includes(index) ? 'opacity-45 line-through' : ''}"
                                             aria-pressed={!hiddenDonutSpecies.includes(index)} aria-label="{hiddenDonutSpecies.includes(index) ? $_('common.show') : $_('common.hide')} {label}" onclick={() => toggleDonutSlice(index)}>
-                                            <span class="h-2.5 w-2.5 rounded-xs" style="background-color: {donutColor(index)}"></span>{label}
+                                            <span class="h-2.5 w-2.5 rounded-xs" style:background-color={donutColor(index)} style:background-image={isUnknownBirdSpecies(donutSeries().keys[index]) ? unknownHatchGradient(isDark(), isHighContrast(), true) : undefined}></span>{label}
                                         </button>
                                     {/each}
                                 </div>

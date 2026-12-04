@@ -3,6 +3,7 @@
     import { getReelImageUrl } from '../api';
     import { toAppPath } from '../app/url-base';
     import { shareSegments, spotlightGroups, type ShowcaseRow } from '../leaderboard/showcase';
+    import { isUnknownBirdSpecies } from '../leaderboard/species-palette';
     import { packTiles, readableInk, WALL_MINIMUM, type WallTile } from '../leaderboard/wall';
     import { formatDateTime } from '../utils/datetime';
     import { SCORE_FILL, scoreBand } from '../utils/score-tone';
@@ -36,6 +37,9 @@
         /** The species' colour in the charts, so a highlight matches the rest of the page. */
         colourFor: (key: string | null) => string;
         otherColour: string;
+        /** Subtle diagonal hatch layered on the Unknown bird segment and its key swatch. */
+        unknownHatch?: string;
+        unknownSwatchHatch?: string;
         loading: boolean;
         /** Incremented when a real wall refetch settles so transiently failed tiles can retry. */
         retryGeneration?: number;
@@ -55,6 +59,8 @@
         countLabel,
         colourFor,
         otherColour,
+        unknownHatch,
+        unknownSwatchHatch,
         loading,
         retryGeneration = 0,
         maxTiles,
@@ -70,7 +76,9 @@
     const segments = $derived(shareSegments(rows));
     const segmentKeys = $derived(new Set(segments.map((segment) => segment.key)));
     const total = $derived(rows.reduce((sum, row) => sum + row.count, 0));
-    const leader = $derived(groups.list[0] ?? groups.unknown ?? null);
+    // Name the true leader of the displayed rows (including Unknown bird when ticked and ahead),
+    // while groups.list keeps the share bar's named slots separate.
+    const leader = $derived(rows.find((row) => !row.flagged) ?? null);
     const rowByKey = (key: string): ShowcaseRow | undefined => rows.find((row) => row.key === key);
 
     let reduceMotion = $state(false);
@@ -515,6 +523,7 @@
                         type="button"
                         class="segment-button {pinned === segment.key ? 'pinned' : ''}"
                         style:background-color={colour}
+                        style:background-image={segment.kind === 'species' && isUnknownBirdSpecies(segment.key) ? unknownHatch : undefined}
                         style:color={readableInk(colour)}
                         aria-label={segmentLabel(segment)}
                         aria-pressed={segment.kind === 'checks' ? undefined : pinned === segment.key}
@@ -535,7 +544,7 @@
         <ul class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink" aria-hidden="true" data-capture-wall-key>
             {#each segments as segment, index (`${segment.key}|${index}`)}
                 <li class="min-w-0 wrap-break-word {activeSegment === segment.key ? 'font-bold text-strong underline' : ''}">
-                    <span class="mr-1 inline-block h-2.5 w-2.5 rounded-xs align-baseline" style:background-color={segmentColour(segment)}></span>
+                    <span class="mr-1 inline-block h-2.5 w-2.5 rounded-xs align-baseline" style:background-color={segmentColour(segment)} style:background-image={segment.kind === 'species' && isUnknownBirdSpecies(segment.key) ? unknownSwatchHatch : undefined}></span>
                     {segmentName(segment.key, segment.kind)}
                     <span class="tabular-nums text-muted">{percentOfTotal(segment.count)} · {segment.count.toLocaleString()} {countLabel(segment.count)}</span>
                 </li>

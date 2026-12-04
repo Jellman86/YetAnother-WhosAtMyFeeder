@@ -6,18 +6,19 @@
  * teal beside pink, which a deuteranope cannot tell apart. Re-validate before reordering or adding
  * a slot.
  *
- * Unknown Bird is not a species and never competes for the seven species slots: it uses a
- * dedicated neutral colour matching `--status-neutral` in app.css in light, dark and high
- * contrast, kept distinct from the muted slate used for "Other" (remaining named species beyond
- * the seven slots).
+ * Unknown Bird is not a species and never competes for the seven species slots: it uses a quiet
+ * mid-tone neutral matching `--series-unknown` in app.css in light, dark and high contrast, paired
+ * with a subtle diagonal hatch so it stays subordinate to the named species while remaining
+ * clearly distinct from the flat muted slate used for "Other" (remaining named species beyond the
+ * seven slots).
  */
 const SERIES_LIGHT = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#4a3aa7'];
 const SERIES_DARK = ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#008300', '#9085e9'];
 const OTHER_LIGHT = '#94a3b8';
 const OTHER_DARK = '#64748b';
-const UNKNOWN_LIGHT = '#334155';
-const UNKNOWN_DARK = '#e2e8f0';
-const UNKNOWN_HIGH_CONTRAST = '#ffffff';
+const UNKNOWN_LIGHT = '#64748b';
+const UNKNOWN_DARK = '#7b8ca2';
+const UNKNOWN_HIGH_CONTRAST = '#c8c8c8';
 
 export const UNKNOWN_BIRD_SPECIES = 'Unknown Bird';
 
@@ -60,6 +61,20 @@ export function otherSeriesColor(dark: boolean): string {
 export function unknownSeriesColor(dark: boolean, highContrast = false): string {
     if (highContrast) return UNKNOWN_HIGH_CONTRAST;
     return dark ? UNKNOWN_DARK : UNKNOWN_LIGHT;
+}
+
+/** Stroke colour for the subtle diagonal hatch layered over Unknown bird series and segments. */
+export function unknownHatchStroke(dark: boolean, highContrast = false): string {
+    if (highContrast) return 'rgba(0, 0, 0, 0.34)';
+    return dark ? 'rgba(15, 23, 42, 0.26)' : 'rgba(255, 255, 255, 0.22)';
+}
+
+/** CSS background-image matching the canvas hatch for the share bar and legend swatches. */
+export function unknownHatchGradient(dark: boolean, highContrast = false, swatch = false): string {
+    const stripe = unknownHatchStroke(dark, highContrast);
+    return swatch
+        ? `repeating-linear-gradient(-45deg, transparent 0 2.5px, ${stripe} 2.5px 4px)`
+        : `repeating-linear-gradient(-45deg, transparent 0 4px, ${stripe} 4px 5.5px)`;
 }
 
 /**

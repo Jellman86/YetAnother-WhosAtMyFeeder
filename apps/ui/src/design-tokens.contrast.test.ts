@@ -198,6 +198,12 @@ describe('the chart series colours', () => {
             }
             expect(failures).toEqual([]);
         });
+
+        it(`keeps --series-unknown readable against --surface in ${modeName}`, () => {
+            const minimum = modeName.startsWith('high contrast') ? 7 : 3;
+            const ratio = contrastRatio(token(mode, '--series-unknown'), token(mode, '--surface'));
+            expect(ratio, `--series-unknown on --surface in ${modeName}`).toBeGreaterThanOrEqual(minimum);
+        });
     }
 
     it('are fixed, so a colour theme never repaints a line', () => {
