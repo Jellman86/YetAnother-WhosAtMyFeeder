@@ -1541,15 +1541,15 @@ def test_visits_today_species_list_stays_within_the_recorder_attribute_limit(nam
 
     attributes = sensor_module.YAWAMFVisitsTodaySensor(_today_coordinator(today)).extra_state_attributes
 
-    assert 0 < len(attributes["species"]) <= sensor_module.VISITS_TODAY_SPECIES_LIMIT
+    assert 0 < len(attributes["species"]) <= 30
     if name_character == "x":
-        assert len(attributes["species"]) == sensor_module.VISITS_TODAY_SPECIES_LIMIT
+        assert len(attributes["species"]) == 30
     assert attributes["species"][0]["visits"] == 400, "the busiest species are kept"
     assert attributes["species_truncated"] is True
     assert attributes["species_count"] == 400
-    # Home Assistant's recorder drops state attributes larger than 16 KiB.
+    # The live species list stays within the documented 15 KiB budget.
     state_attributes = attributes | {"unit_of_measurement": "visits", "friendly_name": "YA-WAMF Visits Today"}
-    assert len(json.dumps(state_attributes, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) < 16 * 1024
+    assert len(json.dumps(state_attributes, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) <= 15 * 1024
 
 
 def test_visits_today_attributes_stay_the_same_when_only_the_poll_time_changes():
@@ -1707,6 +1707,80 @@ async def test_coordinator_backs_off_today_requests_after_rate_limit():
         "http://yawamf.local/api/stats/daily-summary",
         "http://yawamf.local/api/stats/daily-summary",
     ]
+
+
+@pytest.mark.asyncio
+async def test_coordinator_shared_fixed_window_keeps_rolling_healthy_across_backoff_expiry(monkeypatch):
+    """Simulate an older server with a shared 2/min fixed-window bucket across 7 minutes (past backoff expiry)."""
+    from email.utils import format_datetime
+
+    coordinator_module, _ = _load_coordinator_and_sensor_modules()
+    clock = [datetime(2034, 3, 10, 12, 0, 0, tzinfo=timezone.utc)]
+    window_counts: dict[int, int] = {}
+
+    class _Resp:
+        def __init__(self, status: int, payload: dict, headers: dict | None = None):
+            self.status = status
+            self._payload = payload
+            self.headers = headers or {}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+        def raise_for_status(self):
+            if self.status >= 400:
+                raise RuntimeError(f"HTTP {self.status}")
+
+        async def json(self):
+            return self._payload
+
+    class _FixedWindowSession:
+        def get(self, url, **_kwargs):
+            minute = int(clock[0].timestamp() // 60)
+            used = window_counts.get(minute, 0) + 1
+            window_counts[minute] = used
+            if used > 2:
+                return _Resp(429, {"detail": "rate limited"})
+            if "window=today" in url:
+                return _Resp(200, {"window": "today", "total_count": 2, "top_species": []})
+            return _Resp(200, {"total_count": 5, "top_species": []})
+
+    coordinator = coordinator_module.YAWAMFDataUpdateCoordinator(
+        hass=types.SimpleNamespace(config=types.SimpleNamespace(time_zone="UTC")),
+        logger=logging.getLogger("yawamf-test"),
+        config_entry=types.SimpleNamespace(entry_id="entry-1"),
+        session=_FixedWindowSession(),
+        url="http://yawamf.local",
+        username=None,
+        password=None,
+        api_key=None,
+        update_interval=timedelta(seconds=30),
+    )
+    monkeypatch.setattr(coordinator, "_now", lambda: clock[0])
+
+    # Poll every 30s for 7 minutes (0s..420s): only the initial shared-bucket collision at 30s
+    # fails; every subsequent rolling poll across backoff expiry (60s..420s) stays healthy.
+    rolling_failures: list[int] = []
+    for elapsed in range(0, 421, 30):
+        clock[0] = datetime(2034, 3, 10, 12, 0, 0, tzinfo=timezone.utc) + timedelta(seconds=elapsed)
+        try:
+            result = await coordinator._async_update_data()
+            assert result["count_24h"] == 5
+        except coordinator_module.UpdateFailed:
+            rolling_failures.append(elapsed)
+
+    assert rolling_failures == [30]
+
+    # Retry-After supports both HTTP-date and malformed/infinite values without crashing.
+    now = datetime(2034, 3, 10, 12, 0, 0, tzinfo=timezone.utc)
+    future_http_date = format_datetime(now + timedelta(seconds=300), usegmt=True)
+    assert coordinator._parse_retry_after_seconds(_Resp(429, {}, {"Retry-After": future_http_date}), now) == 300
+    assert coordinator._parse_retry_after_seconds(_Resp(429, {}, {"Retry-After": "Infinity"}), now) == 120
+    assert coordinator._parse_retry_after_seconds(_Resp(429, {}, {"Retry-After": "NaN"}), now) == 120
+    assert coordinator._parse_retry_after_seconds(_Resp(429, {}, {"Retry-After": "not-a-date"}), now) == 120
 
 
 # ---------------------------------------------------------------------------
