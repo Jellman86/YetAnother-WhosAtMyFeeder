@@ -48,8 +48,9 @@ class YAWAMFDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._access_token: str | None = None
         self._access_token_expires_at: datetime | None = None
         self._today_backoff_until: datetime | None = None
-        self._last_today_request_at: datetime | None = None
-        self._today_paused_for_quota: bool = False
+        self._today_rate_limit_strikes: int = 0
+        self._today_probe_awaiting_rolling_ok: bool = False
+        self._last_rolling_ok_at: datetime | None = None
         self._login_lock = asyncio.Lock()
 
     def _headers(self) -> dict[str, str]:
@@ -104,7 +105,8 @@ class YAWAMFDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     raise UpdateFailed("YA-WAMF login did not return an access token")
 
                 self._access_token = token
-                self._today_paused_for_quota = False
+                self._today_rate_limit_strikes = 0
+                self._today_probe_awaiting_rolling_ok = False
                 self._today_backoff_until = None
                 if isinstance(expires_in_hours, int):
                     self._access_token_expires_at = datetime.now(timezone.utc) + timedelta(hours=expires_in_hours)
@@ -124,7 +126,7 @@ class YAWAMFDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return datetime.now(timezone.utc)
 
     def _parse_retry_after_seconds(self, resp: Any, now: datetime) -> int:
-        """Parse RFC 9110 Retry-After (delta-seconds or HTTP-date), falling back safely on malformed values."""
+        """Parse RFC 9110 §10.2.3 Retry-After (integer delta-seconds or HTTP-date), with safe fallback."""
         default_seconds = 120
         interval = getattr(self, "update_interval", None)
         if isinstance(interval, timedelta):
@@ -139,15 +141,9 @@ class YAWAMFDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not text:
             return default_seconds
 
-        try:
-            numeric = float(text)
-        except ValueError:
-            numeric = None
-
-        if numeric is not None:
-            if not math.isfinite(numeric):
-                return default_seconds
-            return max(60, min(3600, int(math.ceil(numeric))))
+        # RFC 9110 delay-seconds is strictly 1*DIGIT (no decimals, signs, or exponents).
+        if text.isascii() and text.isdigit():
+            return max(60, min(3600, int(text)))
 
         try:
             retry_at = parsedate_to_datetime(text)
@@ -161,27 +157,36 @@ class YAWAMFDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return default_seconds
         return max(60, min(3600, int(math.ceil(delta))))
 
-    def _note_rate_limit(self, resp: Any, *, today: bool) -> None:
-        """Protect rolling sensors from losing guest quota to optional today polls."""
+    def _note_rate_limit(self, resp: Any) -> None:
+        """Back off optional today polls exponentially after HTTP 429 so rolling sensors stay healthy."""
         now = self._now()
-        interval = getattr(self, "update_interval", None)
-        interval_seconds = interval.total_seconds() if isinstance(interval, timedelta) else 30.0
-        shared_window_seconds = max(60.0, interval_seconds * 2.0)
-
-        # If a rolling poll hits 429 shortly after a today poll, the server shares a tight rate-limit
-        # bucket between both windows (older YA-WAMF). Keep today paused so rolling sensors stay up.
-        if not today and self._last_today_request_at is not None:
-            if (now - self._last_today_request_at).total_seconds() <= shared_window_seconds:
-                self._today_paused_for_quota = True
-
-        retry_seconds = self._parse_retry_after_seconds(resp, now)
+        self._today_rate_limit_strikes += 1
+        self._today_probe_awaiting_rolling_ok = False
+        escalation = (120, 300, 900, 3600)
+        floor_seconds = escalation[min(self._today_rate_limit_strikes - 1, len(escalation) - 1)]
+        retry_seconds = max(floor_seconds, self._parse_retry_after_seconds(resp, now))
         self._today_backoff_until = now + timedelta(seconds=retry_seconds)
+
+    def _can_probe_today_safely(self, now: datetime) -> bool:
+        """After a rate limit, only probe today once rolling has already used its second slot in the minute.
+
+        On a tight shared-bucket server (e.g. 2/min at 30s polling), probing after the second rolling
+        poll of the minute means today itself absorbs any 429 rather than starving the next rolling poll.
+        """
+        if self._today_rate_limit_strikes == 0:
+            return True
+        interval = getattr(self, "update_interval", None)
+        if not isinstance(interval, timedelta) or interval.total_seconds() >= 60:
+            return True
+        if self._last_rolling_ok_at is None:
+            return False
+        same_minute = int(self._last_rolling_ok_at.timestamp() // 60) == int(now.timestamp() // 60)
+        return same_minute
 
     async def _async_get_summary(self, *, today: bool = False) -> dict[str, Any]:
         headers = self._headers()
         url = f"{self.url}/api/stats/daily-summary"
         if today:
-            self._last_today_request_at = self._now()
             url += "?window=today"
             if time_zone := self._time_zone():
                 headers["X-Timezone"] = time_zone
@@ -199,7 +204,7 @@ class YAWAMFDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "YA-WAMF requires authentication: provide credentials or enable public access"
                 )
             if resp.status == 429:
-                self._note_rate_limit(resp, today=today)
+                self._note_rate_limit(resp)
             resp.raise_for_status()
             summary_data = await resp.json()
 
@@ -207,17 +212,19 @@ class YAWAMFDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise UpdateFailed("YA-WAMF daily summary returned an invalid payload")
         return summary_data
 
-    async def _async_get_today(self) -> dict[str, Any] | None:
+    async def _async_get_today(self, *, now: datetime | None = None, can_probe: bool = True) -> dict[str, Any] | None:
         """Today so far in Home Assistant's time zone, or None when YA-WAMF cannot answer it.
 
         A YA-WAMF from before the `today` window answers the rolling 24 hours instead, so an answer
         that does not say it covers today is discarded rather than shown as today. A failure here
         leaves the rolling sensors working; only a rejected login stops the update.
         """
-        if self._today_paused_for_quota:
+        current = now if now is not None else self._now()
+        if self._today_backoff_until is not None and current < self._today_backoff_until:
             return None
-        if self._today_backoff_until is not None and self._now() < self._today_backoff_until:
+        if not can_probe:
             return None
+        was_recovering = self._today_rate_limit_strikes > 0
         try:
             today = await self._async_get_summary(today=True)
         except ConfigEntryAuthFailed:
@@ -226,6 +233,8 @@ class YAWAMFDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.logger.debug("YA-WAMF did not answer today's summary: %s", type(err).__name__)
             return None
         self._today_backoff_until = None
+        if was_recovering:
+            self._today_probe_awaiting_rolling_ok = True
         return today if today.get("window") == "today" else None
 
     async def _async_update_data(self) -> dict[str, Any]:
@@ -233,7 +242,13 @@ class YAWAMFDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             await self.async_ensure_logged_in()
             summary_data = await self._async_get_summary()
-            today = await self._async_get_today()
+            now = self._now()
+            if self._today_probe_awaiting_rolling_ok:
+                self._today_rate_limit_strikes = 0
+                self._today_probe_awaiting_rolling_ok = False
+            can_probe = self._can_probe_today_safely(now)
+            self._last_rolling_ok_at = now
+            today = await self._async_get_today(now=now, can_probe=can_probe)
 
             latest_detection = summary_data.get("latest_detection")
             top_species = summary_data.get("top_species")

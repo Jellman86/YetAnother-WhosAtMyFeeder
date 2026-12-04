@@ -1774,13 +1774,75 @@ async def test_coordinator_shared_fixed_window_keeps_rolling_healthy_across_back
 
     assert rolling_failures == [30]
 
-    # Retry-After supports both HTTP-date and malformed/infinite values without crashing.
+    # Retry-After supports RFC 9110 integer delta-seconds and HTTP-date, rejecting floats/exponents/malformed values.
     now = datetime(2034, 3, 10, 12, 0, 0, tzinfo=timezone.utc)
     future_http_date = format_datetime(now + timedelta(seconds=300), usegmt=True)
+    assert coordinator._parse_retry_after_seconds(_Resp(429, {}, {"Retry-After": "180"}), now) == 180
     assert coordinator._parse_retry_after_seconds(_Resp(429, {}, {"Retry-After": future_http_date}), now) == 300
-    assert coordinator._parse_retry_after_seconds(_Resp(429, {}, {"Retry-After": "Infinity"}), now) == 120
-    assert coordinator._parse_retry_after_seconds(_Resp(429, {}, {"Retry-After": "NaN"}), now) == 120
-    assert coordinator._parse_retry_after_seconds(_Resp(429, {}, {"Retry-After": "not-a-date"}), now) == 120
+    for malformed in ("1e3", "300.5", "-60", "Infinity", "NaN", "not-a-date"):
+        assert coordinator._parse_retry_after_seconds(_Resp(429, {}, {"Retry-After": malformed}), now) == 120
+
+
+@pytest.mark.asyncio
+async def test_coordinator_split_quota_recovers_visits_today_after_transient_rolling_429(monkeypatch):
+    """A single transient rolling 429 on a split-quota guest server does not permanently disable Visits Today."""
+    coordinator_module, _ = _load_coordinator_and_sensor_modules()
+    clock = [datetime(2034, 3, 10, 12, 0, 0, tzinfo=timezone.utc)]
+    rolling_calls = {"count": 0}
+
+    class _Resp:
+        def __init__(self, status: int, payload: dict):
+            self.status = status
+            self._payload = payload
+            self.headers: dict[str, str] = {}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+        def raise_for_status(self):
+            if self.status >= 400:
+                raise RuntimeError(f"HTTP {self.status}")
+
+        async def json(self):
+            return self._payload
+
+    class _SplitQuotaTransientSession:
+        def get(self, url, **_kwargs):
+            if "window=today" in url:
+                return _Resp(200, {"window": "today", "total_count": 7, "top_species": []})
+            rolling_calls["count"] += 1
+            if rolling_calls["count"] == 2:
+                return _Resp(429, {"detail": "transient rolling spike"})
+            return _Resp(200, {"total_count": 9, "top_species": []})
+
+    coordinator = coordinator_module.YAWAMFDataUpdateCoordinator(
+        hass=types.SimpleNamespace(config=types.SimpleNamespace(time_zone="UTC")),
+        logger=logging.getLogger("yawamf-test"),
+        config_entry=types.SimpleNamespace(entry_id="entry-1"),
+        session=_SplitQuotaTransientSession(),
+        url="http://yawamf.local",
+        username=None,
+        password=None,
+        api_key=None,
+        update_interval=timedelta(seconds=30),
+    )
+    monkeypatch.setattr(coordinator, "_now", lambda: clock[0])
+
+    today_seen_after_recovery = []
+    for elapsed in range(0, 421, 30):
+        clock[0] = datetime(2034, 3, 10, 12, 0, 0, tzinfo=timezone.utc) + timedelta(seconds=elapsed)
+        try:
+            result = await coordinator._async_update_data()
+            if elapsed >= 150 and result["today"] is not None:
+                today_seen_after_recovery.append(elapsed)
+        except coordinator_module.UpdateFailed:
+            assert elapsed == 30
+
+    # Visits Today recovers automatically at 150s and continues working on every subsequent poll.
+    assert today_seen_after_recovery == [150, 180, 210, 240, 270, 300, 330, 360, 390, 420]
 
 
 # ---------------------------------------------------------------------------
