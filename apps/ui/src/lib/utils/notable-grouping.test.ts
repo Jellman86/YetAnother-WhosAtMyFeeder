@@ -54,4 +54,15 @@ describe('groupNotableObservations', () => {
         ]);
         expect(groups[0].thumbnail_url).toBe('https://img/shrike.jpg');
     });
+
+    it('matches the modal place and report counts when location_id or whitespace differs', () => {
+        const groups = groupNotableObservations([
+            shrike('2026-09-03 09:10', 'Muskegon Park', { location_id: 'L100', checklist_id: 'S1' }),
+            shrike('2026-09-03 08:40', 'Muskegon Park ', { location_id: null, checklist_id: 'S2' }),
+            shrike('2026-09-03 08:40', 'Muskegon Park', { location_id: 'L100', checklist_id: 'S2' })
+        ]);
+        expect(groups).toHaveLength(1);
+        expect(groups[0].reports).toBe(2);
+        expect(groups[0].locations).toEqual(['Muskegon Park']);
+    });
 });

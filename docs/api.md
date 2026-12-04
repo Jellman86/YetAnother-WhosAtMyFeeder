@@ -2131,9 +2131,10 @@ history, hidden-event, and camera-privacy restrictions as the paginated event li
     in eBird's taxonomy, because eBird answers this read per species; `species_code` in the
     response is the code searched. If no code is given and neither name can be resolved, the
     response contains general sightings and a warning. Each sighting includes eBird's validity and
-    review flags (`obs_valid`, `obs_reviewed`) and, when valid, its `checklist_id` (`subId`) and
-    `location_id` (`locId`) so the UI can group reports by place and link directly to eBird
-    checklists.
+    review flags (`obs_valid`, `obs_reviewed`) and, when valid, its `checklist_id` (`subId`,
+    matching `^S[0-9]{1,20}$`) and `location_id` (`locId`, matching `^L[0-9]{1,20}$`); missing or
+    malformed IDs serialize as `null`. The UI uses these IDs to group reports by place and link
+    directly to eBird checklists.
   - `GET /api/ebird/notable`: recent rare or unusual reports around the feeder, using the same
     sighting shape including `checklist_id` and `location_id`.
 

@@ -24,7 +24,7 @@
   "ebird_status_unconfirmed": "未確認",
   "ebird_pending_note": "未審査の記録は、eBird の審査員によって却下される可能性があります。",
   "ebird_bird_count": "{count, plural, other {#羽}}",
-  "ebird_count_present": "確認あり",
+  "ebird_count_present": "記録あり",
   "ebird_view_checklist": "eBirdのチェックリストを見る",
   "ebird_checklists_count": "{count, plural, other {#件のチェックリスト}}",
   "ebird_show_all_locations": "{count, plural, other {全#か所を表示}}",

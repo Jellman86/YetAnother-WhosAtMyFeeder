@@ -1,3 +1,5 @@
+import { mergeAndGroupEbirdSightings, type EbirdSightingLike } from './ebird-sightings';
+
 /**
  * Fold repeated reports of one species into a single card.
  *
@@ -6,13 +8,7 @@
  * card per species says the same thing with room to say how many saw it and
  * where, which is the part a person actually wants to know.
  */
-export interface NotableObservationLike {
-    species_code?: string | null;
-    common_name?: string | null;
-    scientific_name?: string | null;
-    observed_at?: string | null;
-    location_name?: string | null;
-    how_many?: number | null;
+export interface NotableObservationLike extends EbirdSightingLike {
     thumbnail_url?: string | null;
 }
 
@@ -35,35 +31,60 @@ function keyFor(observation: NotableObservationLike): string {
     return `code:${(observation.species_code ?? '').trim().toLowerCase()}`;
 }
 
-function isLater(candidate: string | null | undefined, current: string | null | undefined): boolean {
-    if (!candidate) return false;
-    if (!current) return true;
-    return candidate > current;
-}
-
 export function groupNotableObservations<T extends NotableObservationLike>(observations: T[]): NotableSpeciesGroup<T>[] {
-    const groups = new Map<string, NotableSpeciesGroup<T>>();
+    const bySpecies = new Map<string, T[]>();
     for (const observation of observations) {
         const key = keyFor(observation);
-        const location = (observation.location_name ?? '').trim();
-        const existing = groups.get(key);
-        if (!existing) {
-            groups.set(key, {
-                key,
-                latest: observation,
-                reports: 1,
-                locations: location ? [location] : [],
-                observations: [observation],
-                thumbnail_url: observation.thumbnail_url ?? null
-            });
-            continue;
+        const bucket = bySpecies.get(key);
+        if (bucket) {
+            bucket.push(observation);
+        } else {
+            bySpecies.set(key, [observation]);
         }
-        existing.reports += 1;
-        existing.observations.push(observation);
-        if (location && !existing.locations.includes(location)) existing.locations.push(location);
-        if (!existing.thumbnail_url && observation.thumbnail_url) existing.thumbnail_url = observation.thumbnail_url;
-        if (isLater(observation.observed_at, existing.latest.observed_at)) existing.latest = observation;
     }
-    // First appearance order: eBird already lists the newest first.
-    return [...groups.values()];
+
+    // First appearance order: eBird already lists the newest species first.
+    const groups: NotableSpeciesGroup<T>[] = [];
+    for (const [key, speciesObservations] of bySpecies.entries()) {
+        // Use the same deduplication, timestamp ordering, and place grouping as the species modal
+        // so Dashboard counts ("19 reports · 7 places") never disagree with the card it opens (#1173).
+        const locationGroups = mergeAndGroupEbirdSightings(null, speciesObservations);
+        const mergedObservations = locationGroups.flatMap((place) => place.checklists);
+        const latest = locationGroups[0]?.latest ?? speciesObservations[0];
+        const thumbnailUrl =
+            speciesObservations.find((obs) => Boolean(obs.thumbnail_url))?.thumbnail_url ?? null;
+
+        // Preserve first-appearance order of place names while deduplicating by reconciled place group.
+        const locations: string[] = [];
+        const seenPlaceKeys = new Set<string>();
+        const placeNameByKey = new Map(locationGroups.map((place) => [place.key, place.locationName]));
+        for (const obs of speciesObservations) {
+            const obsName = (obs.location_name ?? '').trim().toLowerCase();
+            const obsLocId = (obs.location_id ?? '').trim();
+            const matchedPlace = locationGroups.find(
+                (place) =>
+                    (obsLocId && place.key === `loc:${obsLocId}`) ||
+                    (obsName && place.locationName.trim().toLowerCase() === obsName)
+            );
+            if (!matchedPlace || seenPlaceKeys.has(matchedPlace.key)) continue;
+            seenPlaceKeys.add(matchedPlace.key);
+            const label = placeNameByKey.get(matchedPlace.key) ?? '';
+            if (label) locations.push(label);
+        }
+        for (const place of locationGroups) {
+            if (seenPlaceKeys.has(place.key)) continue;
+            seenPlaceKeys.add(place.key);
+            if (place.locationName) locations.push(place.locationName);
+        }
+
+        groups.push({
+            key,
+            latest,
+            reports: mergedObservations.length,
+            locations,
+            observations: mergedObservations,
+            thumbnail_url: thumbnailUrl
+        });
+    }
+    return groups;
 }

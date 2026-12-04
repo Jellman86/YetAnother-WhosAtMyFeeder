@@ -27,7 +27,7 @@ describe('Notable nearby opens the species card', () => {
     it('the species card asks eBird with that code, groups checklists, shows bird counts, and links checklists', () => {
         expect(speciesCardSource).toContain('ebirdSpeciesCode?: string | null;');
         expect(speciesCardSource).toContain('ebirdNotableObservations?: EbirdObservation[] | null;');
-        expect(speciesCardSource).toContain('fetchEbirdNearby(name, sciName, ebirdSpeciesCode ?? undefined)');
+        expect(speciesCardSource).toContain('fetchEbirdNearby(name, sciName, speciesCode ?? undefined)');
         expect(speciesCardSource).toContain('mergeAndGroupEbirdSightings');
         expect(speciesCardSource).toContain('formatEbirdBirdCount');
         expect(speciesCardSource).toContain('ebirdChecklistUrl');

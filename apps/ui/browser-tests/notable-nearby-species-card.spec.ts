@@ -737,11 +737,122 @@ test('Multi-checklist Notable nearby bird shows bird counts, expandable checklis
 
     // Reveal the remaining 2 places beyond the initial 6.
     const showAll = dialog.locator('[data-ebird-show-all-locations]');
+    await expect(showAll).toHaveAttribute('aria-expanded', 'false');
     await expect(showAll).toHaveText('Show all 8 places');
     await showAll.click();
+    await expect(showAll).toHaveAttribute('aria-expanded', 'true');
     await expect(rows).toHaveCount(8);
+    await expect(rows.nth(6)).toBeFocused();
     await expect(rows.nth(7)).toContainText('Spring Lake');
     await expect(showAll).toHaveText('Show fewer places');
+
+    expect(pageErrors).toEqual([]);
+});
+
+test('Shared checklist with two taxa expands cleanly, fresh nearby review flags win, and rarity-only config still shows Notable reports (#1173)', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+
+    await openDashboardWithNotable(page, 'owner');
+
+    // 1. Two taxa reported on the exact same checklist S500 at one location, with Notable carrying stale pending flags
+    //    while fresh /nearby carries confirmed flags.
+    const sharedChecklistNotable = [
+        {
+            species_code: 'foxsp1',
+            common_name: 'Fox Sparrow (Red)',
+            scientific_name: 'Passerella iliaca',
+            location_name: 'Cascade Hills Country Club',
+            location_id: 'L500',
+            checklist_id: 'S500',
+            observed_at: '2026-12-03 10:00',
+            how_many: 2,
+            lat: 42.948,
+            lng: -85.578,
+            obs_valid: false,
+            obs_reviewed: false,
+            thumbnail_url: null
+        },
+        {
+            species_code: 'foxspa',
+            common_name: 'Fox Sparrow',
+            scientific_name: 'Passerella iliaca',
+            location_name: 'Cascade Hills Country Club',
+            location_id: 'L500',
+            checklist_id: 'S500',
+            observed_at: '2026-12-03 10:00',
+            how_many: 1,
+            lat: 42.948,
+            lng: -85.578,
+            obs_valid: false,
+            obs_reviewed: false,
+            thumbnail_url: null
+        }
+    ];
+    const sharedChecklistFreshNearby = sharedChecklistNotable.map((obs) => ({
+        ...obs,
+        obs_valid: true,
+        obs_reviewed: true
+    }));
+
+    await page.route('**/api/ebird/notable*', (route) => route.fulfill({ json: { status: 'ok', results: sharedChecklistNotable } }));
+    await page.route('**/api/ebird/nearby*', (route) => route.fulfill({
+        json: { status: 'ok', species_name: 'Fox Sparrow (Red)', species_code: 'foxspa', warning: null, results: sharedChecklistFreshNearby }
+    }));
+
+    await page.reload();
+    const notable = page.locator('[data-dashboard-notable-nearby]');
+    await expect(notable).toContainText('Fox Sparrow (Red)', { timeout: 15_000 });
+    await notable.getByRole('button', { name: /Fox Sparrow \(Red\)/ }).click();
+
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible({ timeout: 15_000 });
+    const row = dialog.locator('[data-ebird-nearby-row]').first();
+    // Both taxa share one checklist S500, so label says "2 reports" (never "2 checklists") and expands with zero crash.
+    const toggle = row.locator('[data-ebird-location-toggle]');
+    await expect(toggle).toContainText('2 reports');
+    await toggle.click();
+    await expect(row.locator('[data-ebird-location-checklists] [data-ebird-report-taxon]')).toHaveText([
+        'Fox Sparrow (Red)',
+        'Fox Sparrow'
+    ]);
+    // Fresh /nearby confirmed flags override the older Notable pending flags, so no pending note appears.
+    await expect(dialog.locator('[data-ebird-pending-note]')).toHaveCount(0);
+
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+
+    // 2. When eBird is enabled only for rarity (sightings disabled), opening a Notable bird still shows the Notable reports.
+    let rarityOnlyNearbyCalls = 0;
+    await page.route('**/api/auth/status', (route) => route.fulfill({
+        json: { ...OWNER_STATUS, enrichment_sightings_source: 'disabled', enrichment_rarity_source: 'ebird' }
+    }));
+    await page.route('**/api/settings', (route) => route.fulfill({
+        json: {
+            ...SHARED_EBIRD_STATUS,
+            enrichment_sightings_source: 'disabled',
+            enrichment_rarity_source: 'ebird',
+            ebird_default_days_back: 14,
+            classification_threshold: 0.6,
+            cameras: ['birdcam'],
+            media_cache_high_quality_event_snapshots: false,
+            clips_enabled: false,
+            beta_garden_animals: false
+        }
+    }));
+    await page.route('**/api/ebird/nearby*', (route) => {
+        rarityOnlyNearbyCalls += 1;
+        return route.fulfill({ json: { status: 'ok', results: [] } });
+    });
+
+    await page.reload();
+    await expect(notable).toContainText('Fox Sparrow (Red)', { timeout: 15_000 });
+    await notable.getByRole('button', { name: /Fox Sparrow \(Red\)/ }).click();
+    await expect(dialog).toBeVisible({ timeout: 15_000 });
+    await expect(dialog).toContainText('eBird · Notable nearby');
+    await expect(dialog.locator('[data-ebird-nearby-row]')).toHaveCount(1);
+    await expect(dialog.locator('[data-ebird-nearby-row]').first()).toContainText('Cascade Hills Country Club');
+    expect(rarityOnlyNearbyCalls).toBe(0);
 
     expect(pageErrors).toEqual([]);
 });
