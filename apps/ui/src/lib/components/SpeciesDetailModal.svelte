@@ -426,6 +426,9 @@
         settled: () => { statsPending = false; }
     });
 
+    let detailsRequestVersion = 0;
+    let loadedIdentityKey: string | null = null;
+
     let handledPublicHistoryVersion = detectionsStore.publicHistoryVersion;
     $effect(() => {
         const version = detectionsStore.publicHistoryVersion;
@@ -434,10 +437,18 @@
         untrack(() => {
             if (!observedLocalRecord && !statsPending) return;
             const hadLocalRecord = observedLocalRecord;
+            const detailsVersion = detailsRequestVersion;
             statsLoader.invalidate();
             statsPending = true;
-            void statsLoader.load().then(() => {
-                if (destroyed || statsPending || version !== detectionsStore.publicHistoryVersion || !authStore.isGuest) return;
+            void statsLoader.load().then((applied) => {
+                if (
+                    !applied
+                    || destroyed
+                    || statsPending
+                    || detailsVersion !== detailsRequestVersion
+                    || version !== detectionsStore.publicHistoryVersion
+                    || !authStore.isGuest
+                ) return;
                 if (!stats || stats.total_sightings <= 0) {
                     if (hadLocalRecord) onclose();
                 }
@@ -446,9 +457,6 @@
     });
 
     function getCurrentStats(): SpeciesStats | null { return stats; }
-
-    let detailsRequestVersion = 0;
-    let loadedIdentityKey: string | null = null;
 
     async function loadSpeciesDetails() {
         const version = ++detailsRequestVersion;
@@ -460,6 +468,7 @@
         loading = true;
         error = null;
         stats = null;
+        observedLocalRecord = false;
         info = null;
         ebirdNearby = null;
         ebirdNearbyError = null;

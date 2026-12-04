@@ -63,4 +63,14 @@ describe('Notable nearby opens the species card', () => {
         expect(recordReferenceSource).toContain("dataAttribute: 'data-ebird-report-taxon'");
         expect(speciesCardSource).toContain("dataAttribute: 'data-ebird-report-taxon'");
     });
+
+    it('resets observedLocalRecord when switching species in-place and guards stale guest history refreshes', () => {
+        // Switching from a locally observed species to a catalogue-only species must clear
+        // observedLocalRecord so a subsequent guest publicHistoryVersion tick cannot close the modal.
+        expect(speciesCardSource).toMatch(/async function loadSpeciesDetails\(\)[\s\S]*?stats = null;\s*observedLocalRecord = false;/);
+        // statsLoader.clear is invoked by invalidate() during same-species refresh, so it must not clear observedLocalRecord.
+        expect(speciesCardSource).toContain('clear: () => { stats = null; },');
+        // Stale or superseded guest history refreshes must check applied and detailsRequestVersion before closing.
+        expect(speciesCardSource).toMatch(/const detailsVersion = detailsRequestVersion;[\s\S]*?statsLoader\.load\(\)\.then\(\(applied\) => \{[\s\S]*?!applied[\s\S]*?detailsVersion !== detailsRequestVersion/);
+    });
 });
