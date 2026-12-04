@@ -27,6 +27,8 @@ export interface EbirdLocationGroup<T extends EbirdSightingLike = EbirdSightingL
     lng: number | null;
     /** Newest observation at this place. */
     latest: T;
+    /** Whether the group identifies a distinct place. */
+    knownPlace: boolean;
     /** Every observation at this place, newest first. */
     checklists: T[];
     /** Distinct known eBird checklist IDs represented at this place (two taxa on one checklist count as 1; ID-less reports do not inflate this). */
@@ -84,9 +86,9 @@ export function formatEbirdGroupCountLabel(group: EbirdLocationGroup, t: EbirdTr
     });
 }
 
-/** Count places that carry real location metadata (location ID, name, or coordinates). */
+/** Count identified places, excluding reports that could belong to multiple places. */
 export function countKnownEbirdPlaces(groups: readonly EbirdLocationGroup[]): number {
-    return groups.filter((group) => !group.key.startsWith('obs:')).length;
+    return groups.filter((group) => group.knownPlace).length;
 }
 
 /** Stable, unique Svelte each-block key for an observation row inside a place disclosure. */
@@ -129,13 +131,9 @@ function exactChecklistKey(item: EbirdSightingLike): string | null {
     return `sub:${checklistId}:${taxon}`;
 }
 
-function sameTimestamp(a: EbirdSightingLike, b: EbirdSightingLike): boolean {
-    const left = parseTimestampString(a.observed_at);
-    const right = parseTimestampString(b.observed_at);
-    if (left.ms !== null && right.ms !== null) {
-        return left.ms === right.ms && left.hasTime === right.hasTime;
-    }
-    return left.raw === right.raw;
+function timestampKey(item: EbirdSightingLike): string {
+    const { ms, hasTime, raw } = parseTimestampString(item.observed_at);
+    return ms === null ? `raw:${raw}` : `${hasTime ? 'time' : 'date'}:${ms}`;
 }
 
 function sameTaxon(a: EbirdSightingLike, b: EbirdSightingLike): boolean {
@@ -177,21 +175,12 @@ function samePlaceForMatch(
     return false;
 }
 
-function isUnambiguousCrossSourceMatch(
+function matchesWithoutChecklistId(
     seed: EbirdSightingLike,
     fresh: EbirdSightingLike,
     ambiguousLocationNames: ReadonlySet<string>
 ): boolean {
-    const seedId = trimmedId(seed.checklist_id);
-    const freshId = trimmedId(fresh.checklist_id);
-    // Exact ID matches are handled in pass 1; distinct known IDs never merge.
-    if (seedId && freshId) return false;
-    // Never merge two ID-less rows with each other.
-    if (!seedId && !freshId) return false;
-
-    // Only reconcile one missing checklist ID when place, timestamp, taxon, and count all agree.
     if (!samePlaceForMatch(seed, fresh, ambiguousLocationNames)) return false;
-    if (!sameTimestamp(seed, fresh)) return false;
     if (!sameTaxon(seed, fresh)) return false;
     const countA = typeof seed.how_many === 'number' && Number.isFinite(seed.how_many) ? Math.trunc(seed.how_many) : null;
     const countB = typeof fresh.how_many === 'number' && Number.isFinite(fresh.how_many) ? Math.trunc(fresh.how_many) : null;
@@ -274,6 +263,15 @@ function locationKeyFor(item: EbirdSightingLike, nameToLocId: Map<string, string
     return `obs:${trimmedId(item.checklist_id)}:${(item.observed_at ?? '').trim()}:${fallbackIndex}`;
 }
 
+function addIndex(index: Map<string, number[]>, key: string, itemIndex: number): void {
+    const entries = index.get(key);
+    if (entries) {
+        entries.push(itemIndex);
+    } else {
+        index.set(key, [itemIndex]);
+    }
+}
+
 function countDistinctChecklists(entries: readonly EbirdSightingLike[]): number {
     const ids = new Set<string>();
     for (const entry of entries) {
@@ -299,52 +297,80 @@ export function mergeAndGroupEbirdSightings<T extends EbirdSightingLike>(
     const matchedSeedIndices = new Set<number>();
     const matchedFreshIndices = new Set<number>();
 
-    // Pass 1: exact checklist ID + taxon matches always claim their seed before any ID-less reconciliation.
-    for (const [freshIdx, fresh] of freshItems.entries()) {
-        const freshExact = exactChecklistKey(fresh);
-        if (freshExact === null) continue;
-        const seedIdx = seeds.findIndex(
-            (seed, idx) => !matchedSeedIndices.has(idx) && exactChecklistKey(seed) === freshExact
-        );
-        if (seedIdx !== -1) {
-            seeds[seedIdx] = mergeMatchedObservation(seeds[seedIdx], fresh);
-            matchedSeedIndices.add(seedIdx);
-            matchedFreshIndices.add(freshIdx);
-        }
+    const { ambiguous: ambiguousLocationNames } = buildLocationNameIndex([...seeds, ...freshItems]);
+    const seedsByExactKey = new Map<string, number>();
+    const seedsByChecklistId = new Map<string, number[]>();
+    for (const [seedIdx, seed] of seeds.entries()) {
+        const exactKey = exactChecklistKey(seed);
+        if (exactKey === null) continue;
+        seedsByExactKey.set(exactKey, seedIdx);
+        addIndex(seedsByChecklistId, trimmedId(seed.checklist_id), seedIdx);
     }
 
-    // Pass 2: reconcile missing checklist IDs across sources only when one side carries an ID and the match is unambiguous.
-    const { ambiguous: ambiguousLocationNames } = buildLocationNameIndex([...seeds, ...freshItems]);
+    function mergeAt(seedIdx: number, freshIdx: number): void {
+        seeds[seedIdx] = mergeMatchedObservation(seeds[seedIdx], freshItems[freshIdx]);
+        matchedSeedIndices.add(seedIdx);
+        matchedFreshIndices.add(freshIdx);
+    }
+
+    // Exact checklist and taxon identities claim their seed before any fallback.
+    for (const [freshIdx, fresh] of freshItems.entries()) {
+        const exactKey = exactChecklistKey(fresh);
+        if (exactKey === null) continue;
+        const seedIdx = seedsByExactKey.get(exactKey);
+        if (seedIdx !== undefined) mergeAt(seedIdx, freshIdx);
+    }
+
+    // A known checklist can still match when one source omitted the species code.
     for (const [freshIdx, fresh] of freshItems.entries()) {
         if (matchedFreshIndices.has(freshIdx)) continue;
-        const candidates: number[] = [];
-        for (const [seedIdx, seed] of seeds.entries()) {
-            if (matchedSeedIndices.has(seedIdx)) continue;
-            if (isUnambiguousCrossSourceMatch(seed, fresh, ambiguousLocationNames)) {
-                candidates.push(seedIdx);
+        const candidates = seedsByChecklistId.get(trimmedId(fresh.checklist_id));
+        if (!candidates) continue;
+        const matches = candidates.filter((seedIdx) => sameTaxon(seeds[seedIdx], fresh));
+        if (matches.length === 1 && !matchedSeedIndices.has(matches[0])) mergeAt(matches[0], freshIdx);
+    }
+
+    // Merging can pair a seed's name with a different location ID from the fresh report.
+    for (const name of buildLocationNameIndex([...seeds, ...freshItems]).ambiguous) {
+        ambiguousLocationNames.add(name);
+    }
+
+    const knownSeedsByTime = new Map<string, number[]>();
+    const idlessSeedsByTime = new Map<string, number[]>();
+    for (const [seedIdx, seed] of seeds.entries()) {
+        const target = trimmedId(seed.checklist_id) ? knownSeedsByTime : idlessSeedsByTime;
+        addIndex(target, timestampKey(seed), seedIdx);
+    }
+
+    // Only one source can carry an ID. Claimed checklists can still make an ID-less report ambiguous.
+    for (const [freshIdx, fresh] of freshItems.entries()) {
+        if (matchedFreshIndices.has(freshIdx)) continue;
+        const freshHasId = Boolean(trimmedId(fresh.checklist_id));
+        const seedsByTime = freshHasId ? idlessSeedsByTime : knownSeedsByTime;
+        const candidates = seedsByTime.get(timestampKey(fresh));
+        if (!candidates) continue;
+
+        let matchIndex: number | undefined;
+        for (const seedIdx of candidates) {
+            const seed = seeds[seedIdx];
+            if (freshHasId && matchedSeedIndices.has(seedIdx)) continue;
+            if (!matchesWithoutChecklistId(seed, fresh, ambiguousLocationNames)) continue;
+            if (matchIndex === undefined) {
+                matchIndex = seedIdx;
+            } else if (!freshHasId || trimmedId(seed.location_id) !== trimmedId(seeds[matchIndex].location_id)) {
+                matchIndex = undefined;
+                break;
             }
         }
-        if (candidates.length === 1) {
-            const targetIdx = candidates[0];
-            seeds[targetIdx] = mergeMatchedObservation(seeds[targetIdx], fresh);
-            matchedSeedIndices.add(targetIdx);
-            matchedFreshIndices.add(freshIdx);
-        } else if (candidates.length > 1) {
-            const allSeedsIdless = candidates.every((idx) => !trimmedId(seeds[idx].checklist_id));
-            const distinctSeedLocs = new Set(candidates.map((idx) => trimmedId(seeds[idx].location_id)));
-            if (allSeedsIdless && distinctSeedLocs.size <= 1) {
-                const targetIdx = candidates[0];
-                seeds[targetIdx] = mergeMatchedObservation(seeds[targetIdx], fresh);
-                matchedSeedIndices.add(targetIdx);
-                matchedFreshIndices.add(freshIdx);
-            }
-        }
+        if (matchIndex !== undefined && !matchedSeedIndices.has(matchIndex)) mergeAt(matchIndex, freshIdx);
     }
 
     const combined: T[] = [...seeds, ...freshItems.filter((_, idx) => !matchedFreshIndices.has(idx))];
     if (combined.length === 0) return [];
 
-    const { unique: nameToLocId } = buildLocationNameIndex(combined);
+    const { unique: nameToLocId, ambiguous: combinedAmbiguousNames } = buildLocationNameIndex(combined);
+    for (const name of combinedAmbiguousNames) ambiguousLocationNames.add(name);
+    for (const name of ambiguousLocationNames) nameToLocId.delete(name);
     const groups = new Map<string, EbirdLocationGroup<T>>();
     for (const [index, item] of combined.entries()) {
         const key = locationKeyFor(item, nameToLocId, index);
@@ -357,6 +383,7 @@ export function mergeAndGroupEbirdSightings<T extends EbirdSightingLike>(
                 lat: typeof item.lat === 'number' && Number.isFinite(item.lat) ? item.lat : null,
                 lng: typeof item.lng === 'number' && Number.isFinite(item.lng) ? item.lng : null,
                 latest: item,
+                knownPlace: !key.startsWith('obs:') && !(key.startsWith('name:') && ambiguousLocationNames.has(key.slice(5))),
                 checklists: [item],
                 checklistCount: 0
             });

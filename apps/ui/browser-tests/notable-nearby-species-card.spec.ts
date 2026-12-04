@@ -1064,3 +1064,57 @@ test('Unnamed places keep Dashboard and modal counts aligned, warnings match lis
 
     expect(pageErrors).toEqual([]);
 });
+
+test('late range and seasonality responses cannot replace the current species in an open card', async ({ page }) => {
+    await openDashboardWithNotable(page, 'owner');
+    await page.route('**/api/settings', (route) => route.fulfill({
+        json: { ...SHARED_EBIRD_STATUS, enrichment_seasonality_source: 'inaturalist' }
+    }));
+    await page.route(/\/api\/species\/[^/]+\/info$/, (route) => {
+        const species = decodeURIComponent(new URL(route.request().url()).pathname.split('/')[3]);
+        return route.fulfill({ json: { title: species, taxa_id: species === 'Snow Goose' ? 2 : 1 } });
+    });
+
+    const releasePrevious = Promise.withResolvers<void>();
+    const previousRange = Promise.withResolvers<void>();
+    const previousSeasonality = Promise.withResolvers<void>();
+    await page.route(/\/api\/species\/[^/]+\/range(?:\?|$)/, async (route) => {
+        const previous = !route.request().url().includes('Snow%20Goose');
+        if (previous) {
+            previousRange.resolve();
+            await releasePrevious.promise;
+        }
+        await route.fulfill({ json: { status: 'unavailable', message: previous ? 'Fox Sparrow range' : 'Snow Goose range' } });
+    });
+    await page.route('**/api/inaturalist/seasonality?*', async (route) => {
+        const previous = new URL(route.request().url()).searchParams.get('taxon_id') === '1';
+        if (previous) {
+            previousSeasonality.resolve();
+            await releasePrevious.promise;
+        }
+        await route.fulfill({ json: { local: previous, month_counts: Array(12).fill(previous ? 1 : 2), total_observations: previous ? 12 : 24 } });
+    });
+
+    await page.reload();
+    const notable = page.locator('[data-dashboard-notable-nearby]');
+    await notable.getByRole('button', { name: /Fox Sparrow \(Red\)/ }).click();
+    await Promise.all([previousRange.promise, previousSeasonality.promise]);
+
+    const dialog = page.getByRole('dialog');
+    // Change the Dashboard selection without dismissing or remounting the open card.
+    await notable.getByRole('button', { name: /Snow Goose/ }).evaluate((button: HTMLButtonElement) => button.click());
+    await expect(dialog.getByText('Snow Goose range')).toBeVisible();
+    const globalSeasonality = dialog.getByRole('heading', { name: 'Global seasonality', exact: true });
+    await expect(globalSeasonality).toBeVisible();
+
+    const oldResponses = Promise.all([
+        page.waitForResponse((response) => response.url().includes('Fox%20Sparrow') && response.url().includes('/range')),
+        page.waitForResponse((response) => response.url().includes('/seasonality?taxon_id=1'))
+    ]);
+    releasePrevious.resolve();
+    for (const response of await oldResponses) await response.finished();
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+
+    await expect.soft(dialog.getByText('Snow Goose range')).toBeVisible();
+    await expect.soft(globalSeasonality).toBeVisible();
+});

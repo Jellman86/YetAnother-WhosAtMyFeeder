@@ -218,6 +218,68 @@ describe('mergeAndGroupEbirdSightings', () => {
         expect(ordered.map((item) => formatDateTime(item.observed_at))).toHaveLength(2);
     });
 
+    it('reconciles a known checklist when one source lacks a species code', () => {
+        const notable = [sighting({ checklist_id: 'S101', species_code: null, obs_reviewed: false })];
+        const nearby = [sighting({ checklist_id: 'S101', species_code: 'snogoo', obs_reviewed: true })];
+
+        const [group] = mergeAndGroupEbirdSightings(nearby, notable);
+        expect(group.checklists).toHaveLength(1);
+        expect(group.latest).toMatchObject({ species_code: 'snogoo', obs_reviewed: true });
+    });
+
+    it('keeps a code-less taxon separate when a claimed and an unclaimed taxon could both match', () => {
+        const notable = [
+            sighting({ checklist_id: 'S1', species_code: 'snogoo' }),
+            sighting({ checklist_id: 'S1', species_code: 'snogoo1' })
+        ];
+        const nearby = [
+            sighting({ checklist_id: 'S1', species_code: 'snogoo' }),
+            sighting({ checklist_id: 'S1', species_code: null })
+        ];
+
+        const [group] = mergeAndGroupEbirdSightings(nearby, notable);
+        expect(group.checklists.map((entry) => entry.species_code)).toEqual(['snogoo', 'snogoo1', null]);
+    });
+
+    it('keeps an ID-less row when an exact match claimed one of two compatible checklists', () => {
+        const notable = [sighting({ checklist_id: 'S1' }), sighting({ checklist_id: 'S2' })];
+        const nearby = [sighting({ checklist_id: 'S1' }), sighting({ checklist_id: null })];
+
+        const [group] = mergeAndGroupEbirdSightings(nearby, notable);
+        expect(group.checklists.map((entry) => entry.checklist_id)).toEqual(['S1', 'S2', null]);
+    });
+
+    it('retains ambiguous location evidence even if a fresh exact match renames a seed location', () => {
+        const notable = [
+            sighting({ checklist_id: 'S1', location_id: 'L1', location_name: 'City Park', obs_reviewed: false }),
+            sighting({ checklist_id: 'S2', location_id: 'L2', location_name: 'City Park', obs_reviewed: false })
+        ];
+        const nearby = [
+            sighting({ checklist_id: 'S1', location_id: 'L1', location_name: 'New Park', obs_reviewed: true }),
+            sighting({ checklist_id: null, location_id: null, location_name: 'City Park', obs_reviewed: true })
+        ];
+
+        const groups = mergeAndGroupEbirdSightings(nearby, notable);
+        expect(groups.map((group) => group.key).sort()).toEqual(['loc:L1', 'loc:L2', 'name:city park']);
+        expect(groups.find((group) => group.key === 'loc:L2')?.latest.obs_reviewed).toBe(false);
+    });
+
+    it('does not scan all seeds for each disjoint checklist ID', () => {
+        let idReads = 0;
+        const size = 300;
+        const notable = Array.from({ length: size }, (_, index) => ({
+            ...sighting(),
+            get checklist_id() {
+                idReads += 1;
+                return `S${index}`;
+            }
+        }));
+        const nearby = Array.from({ length: size }, (_, index) => sighting({ checklist_id: `S${size + index}` }));
+
+        expect(mergeAndGroupEbirdSightings(nearby, notable)[0].checklists).toHaveLength(2 * size);
+        expect(idReads).toBeLessThan(size * 20);
+    });
+
     it('keeps two matching ID-less nearby rows separate even when the notable seed is empty', () => {
         const nearby = [
             sighting({ checklist_id: null, location_id: 'L100', location_name: 'Pond', observed_at: '2026-12-02 09:00', how_many: 1 }),
@@ -270,6 +332,7 @@ describe('mergeAndGroupEbirdSightings', () => {
         expect(groups.find((g) => g.key === 'loc:L100')?.checklists).toHaveLength(1);
         expect(groups.find((g) => g.key === 'loc:L200')?.checklists).toHaveLength(1);
         expect(groups.find((g) => g.key === 'name:city park')?.checklists).toHaveLength(1);
+        expect(countKnownEbirdPlaces(groups)).toBe(2);
     });
 
     it('counts only known checklist IDs and labels ID-less or mixed groups honestly as reports', () => {
