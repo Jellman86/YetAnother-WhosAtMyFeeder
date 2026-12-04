@@ -300,6 +300,9 @@ class YAWAMFVisitsTodaySensor(CoordinatorEntity[YAWAMFDataUpdateCoordinator], Se
     _attr_icon = "mdi:calendar-today"
     _attr_native_unit_of_measurement = "visits"
     _attr_has_entity_name = True
+    # Keep the per-species list live for dashboards and templates without writing a fresh copy
+    # into Home Assistant's recorder on every visit.
+    _unrecorded_attributes = frozenset({"species"})
 
     def __init__(self, coordinator: YAWAMFDataUpdateCoordinator) -> None:
         super().__init__(coordinator)

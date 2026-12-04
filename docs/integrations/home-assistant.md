@@ -81,7 +81,7 @@ visit of the same species and stop counting on its own.
 | `captures` | The number of visible camera captures in the counted window. |
 | `species_count` | The number of named species in the counted window. |
 | `unknown_bird_visits` | The visits grouped under Unknown Bird. |
-| `species` | One entry per species, busiest first, each with `name`, `scientific_name`, `visits`, `captures` and `last_seen` (the time of its newest capture, in UTC). Unknown birds have their own entry with no scientific name. |
+| `species` | One entry per species, busiest first, each with `name`, `scientific_name`, `visits`, `captures` and `last_seen` (the time of its newest capture, in UTC). Unknown birds have their own entry with no scientific name. Excluded from Home Assistant's recorder history (`_unrecorded_attributes`) so dashboards and templates read it live without storing a copy on every visit; the numeric state and summary counts stay recorded. |
 | `species_truncated` | `true` when the 30-entry limit or Home Assistant's 16 KB recorder limit shortens the list. |
 | `window_start` | The beginning of the counted window, in UTC. |
 

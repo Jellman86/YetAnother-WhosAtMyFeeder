@@ -1611,6 +1611,17 @@ async def test_setup_registers_the_visits_today_sensor():
     assert any(isinstance(entity, sensor_module.YAWAMFVisitsTodaySensor) for entity in added)
 
 
+def test_visits_today_excludes_species_list_from_recorder_while_keeping_it_live():
+    sensor_module = _load_sensor_module()
+    sensor = sensor_module.YAWAMFVisitsTodaySensor(_today_coordinator(_today_payload()))
+
+    assert sensor._unrecorded_attributes == frozenset({"species"})
+    attrs = sensor.extra_state_attributes
+    assert isinstance(attrs["species"], list) and len(attrs["species"]) > 0
+    for recorded_key in ("window_start", "captures", "species_count", "unknown_bird_visits", "species_truncated"):
+        assert recorded_key not in sensor._unrecorded_attributes
+
+
 # ---------------------------------------------------------------------------
 # The example dashboard's Today card, rendered as Home Assistant renders it
 # ---------------------------------------------------------------------------
