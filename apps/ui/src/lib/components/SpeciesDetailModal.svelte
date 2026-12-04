@@ -4,6 +4,12 @@
     import StatusChip from './ui/StatusChip.svelte';
     import { ebirdSightingStatus, ebirdStatusLabel } from '../utils/ebird-sighting-status';
     import { ebirdReportTaxonName, shouldShowEbirdReportTaxa } from '../utils/ebird-sighting-taxon';
+    import {
+        ebirdChecklistUrl,
+        formatEbirdBirdCount,
+        mergeAndGroupEbirdSightings,
+        type EbirdLocationGroup
+    } from '../utils/ebird-sightings';
     import { onMount, untrack } from 'svelte';
     import Map from './Map.svelte';
     import TaxonomyLineage from './TaxonomyLineage.svelte';
@@ -17,6 +23,7 @@
         type SpeciesStats,
         type SpeciesInfo,
         type EbirdNearbyResult,
+        type EbirdObservation,
         getThumbnailUrl,
         ApiRequestError
     } from '../api';
@@ -33,7 +40,6 @@
     import { _, locale } from 'svelte-i18n';
     import { summaryInAnotherLanguage } from '../utils/summary-language';
     import { speciesStatLead, type RowFigure } from '../leaderboard/row-figure';
-    import { get } from 'svelte/store';
     import { trapFocus } from '../utils/focus-trap';
     import { toAppPath } from '../app/url-base';
     import { formatDate as formatDateValue, formatDateTime, formatHour, formatTime } from '../utils/datetime';
@@ -46,10 +52,18 @@
         openedFrom?: RowFigure | null;
         /** The eBird code of the report this was opened from, which eBird is asked with before the names. */
         ebirdSpeciesCode?: string | null;
+        /** Notable nearby checklists already fetched for this bird so multi-checklist places keep all reports (#1173). */
+        ebirdNotableObservations?: EbirdObservation[] | null;
         onclose: () => void;
     }
 
-    let { speciesName, openedFrom = null, ebirdSpeciesCode = null, onclose }: Props = $props();
+    let {
+        speciesName,
+        openedFrom = null,
+        ebirdSpeciesCode = null,
+        ebirdNotableObservations = null,
+        onclose
+    }: Props = $props();
 
     const statLead = $derived(speciesStatLead(openedFrom));
     const rowVisitsLabel = $derived.by(() => {
@@ -100,9 +114,12 @@
     let isUnknownBird = $state(false);
 
     // Enrichment (eBird)
+    const EBIRD_INITIAL_LOCATIONS = 6;
     let ebirdNearby = $state<EbirdNearbyResult | null>(null);
     let ebirdNearbyLoading = $state(false);
     let ebirdNearbyError = $state<string | null>(null);
+    let ebirdShowAllLocations = $state(false);
+    let ebirdExpandedLocations = $state<Record<string, boolean>>({});
     let seasonality = $state<{ month_counts: number[], total: number, local: boolean } | null>(null);
     let seasonalityLoading = $state(false);
     let rangeMap = $state<{ tileUrl: string; source: string | null; sourceUrl: string | null } | null>(null);
@@ -166,19 +183,52 @@
         enrichmentSightingsProvider === 'ebird' || enrichmentSeasonalityProvider === 'ebird'
     );
     const showEbirdNearbyCard = $derived(showEbirdNearby && ebirdEnabled);
-    const ebirdShown = $derived(ebirdNearby?.results.slice(0, 6) ?? []);
+    const hasNotableSeed = $derived((ebirdNotableObservations?.length ?? 0) > 0);
+    // When eBird fell back to general nearby species (unrelated birds), keep the species-specific
+    // notable checklists instead of mixing unrelated birds into the list.
+    const ebirdNearbyResults = $derived(
+        ebirdNearby?.warning && hasNotableSeed ? [] : (ebirdNearby?.results ?? [])
+    );
+    const ebirdLocationGroups = $derived(
+        mergeAndGroupEbirdSightings(ebirdNearbyResults, ebirdNotableObservations)
+    );
+    const ebirdAllSightings = $derived(
+        ebirdLocationGroups.flatMap((group) => group.checklists)
+    );
+    const ebirdTotalReports = $derived(ebirdAllSightings.length);
+    const ebirdVisibleGroups = $derived(
+        ebirdShowAllLocations ? ebirdLocationGroups : ebirdLocationGroups.slice(0, EBIRD_INITIAL_LOCATIONS)
+    );
+    const ebirdVisibleSightings = $derived(
+        ebirdVisibleGroups.flatMap((group) =>
+            ebirdExpandedLocations[group.key] ? group.checklists : [group.latest]
+        )
+    );
+    const ebirdLocatedGroups = $derived(
+        ebirdLocationGroups.filter(
+            (group): group is EbirdLocationGroup<EbirdObservation> & { lat: number; lng: number } =>
+                group.lat !== null && group.lng !== null
+        )
+    );
     // The note about pending reports belongs only where a shown report is still waiting (#1173).
-    const ebirdShowsPending = $derived(ebirdShown.some((obs) => ebirdSightingStatus(obs) === 'pending'));
+    const ebirdShowsPending = $derived(ebirdVisibleSightings.some((obs) => ebirdSightingStatus(obs) === 'pending'));
     // A subspecies group card searches eBird at species level, so its list can include plain
     // species or other group reports. Name each report's taxon whenever the list can differ from the card (#1173).
     const ebirdShowReportTaxa = $derived(
-        shouldShowEbirdReportTaxa(ebirdNearby?.results ?? [], {
+        shouldShowEbirdReportTaxa(ebirdAllSightings, {
             requestedCode: ebirdSpeciesCode,
             searchedCode: ebirdNearby?.species_code,
             cardScientificName: lineageName,
-            generalFallback: Boolean(ebirdNearby?.warning)
+            generalFallback: Boolean(ebirdNearby?.warning && !hasNotableSeed)
         })
     );
+
+    function toggleEbirdLocation(key: string) {
+        ebirdExpandedLocations = {
+            ...ebirdExpandedLocations,
+            [key]: !ebirdExpandedLocations[key]
+        };
+    }
     /** A bar chart's counts as a table: one row per bar, under the chart's own labels. */
     function countsTable(heading: string, labels: readonly string[], counts: readonly number[]): { columns: string[]; rows: string[][] } {
         return {
@@ -365,6 +415,8 @@
         stats = null;
         info = null;
         ebirdNearby = null;
+        ebirdShowAllLocations = false;
+        ebirdExpandedLocations = {};
         seasonality = null;
         rangeMap = null;
         rangeMapError = null;
@@ -799,9 +851,11 @@
                                 <div class="flex items-center justify-between gap-3 mb-4">
                                     <div class="flex items-center gap-2">
                                         <div class="flex flex-col">
-                                        <h3 class="text-sm font-semibold text-strong">eBird · {$_('species_detail.recent_sightings')}</h3>
-                                            <div class="flex items-center gap-1.5 mt-0.5">
-                                                <span class="text-xs font-medium text-muted">{ebirdRadiusLabel} · {ebirdDaysBack}d</span>
+                                            <h3 class="text-sm font-semibold text-strong">eBird · {$_('species_detail.recent_sightings')}</h3>
+                                            <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5">
+                                                <span class="text-xs font-medium text-muted" data-ebird-nearby-summary>
+                                                    {ebirdRadiusLabel} · {ebirdDaysBack}d{#if !ebirdNearbyLoading && ebirdLocationGroups.length > 0}{` · ${$_('dashboard.notable_nearby.reports', { values: { count: ebirdTotalReports }, default: '{count, plural, one {# report} other {# reports}}' })} · ${$_('dashboard.notable_nearby.places', { values: { count: ebirdLocationGroups.length }, default: '{count, plural, one {# place} other {# places}}' })}`}{/if}
+                                                </span>
                                             </div>
                                         </div>
                                     </div>
@@ -816,42 +870,53 @@
                                             </div>
                                         {/each}
                                     </div>
-                                {:else if ebirdNearbyError}
+                                {:else if ebirdNearbyError && ebirdLocationGroups.length === 0}
                                     <div class="flex items-center gap-2 rounded-xl border border-status-fail-line bg-status-fail-soft p-3 text-status-fail" role="alert">
                                         <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
                                         <p class="text-xs font-semibold">{ebirdNearbyError}</p>
                                     </div>
-                                {:else if ebirdNearby}
-                                    {#if ebirdNearby.warning}
+                                {:else if ebirdNearby || ebirdLocationGroups.length > 0}
+                                    {#if ebirdNearby?.warning && !hasNotableSeed}
                                         <p class="text-xs font-semibold text-status-attention mb-2">{ebirdNearby.warning}</p>
                                     {/if}
-                                    {#if (ebirdNearby?.results?.length || 0) === 0}
+                                    {#if ebirdLocationGroups.length === 0}
                                         <div class="text-center py-6">
                                             <p class="text-sm text-muted font-medium">{$_('species_detail.no_recent_sightings')}</p>
                                         </div>
                                     {:else}
-                                        {#if ebirdNearby.results.some(r => r.lat && r.lng)}
+                                        {#if ebirdLocatedGroups.length > 0}
                                             <div class="h-48 mb-4 rounded-xl overflow-hidden border border-line-soft relative z-0">
                                                 <Map
-                                                    markers={ebirdNearby.results
-                                                        .filter(r => r.lat && r.lng)
-                                                        .map(r => ({
-                                                            lat: r.lat!,
-                                                            lng: r.lng!,
-                                                            title: r.location_name || 'Unknown Location',
-                                                            popupLines: (() => {
-                                                                const t = get(_);
-                                                                const countLabel = t('species_detail.count_label', { default: 'Count' });
-                                                                const status = ebirdStatusLabel(ebirdSightingStatus(r), t);
-                                                                const taxon = ebirdShowReportTaxa ? ebirdReportTaxonName(r, showCommon, preferSci) : null;
-                                                                const lines = [
-                                                                    ...(taxon ? [taxon] : []),
-                                                                    formatEbirdDate(r.observed_at),
-                                                                    `${countLabel}: ${r.how_many ?? '?'}`
-                                                                ];
-                                                                return status ? [...lines, status] : lines;
-                                                            })()
-                                                        }))}
+                                                    markers={ebirdLocatedGroups.map((group) => {
+                                                        const r = group.latest;
+                                                        const status = ebirdStatusLabel(ebirdSightingStatus(r), $_);
+                                                        const taxon = ebirdShowReportTaxa ? ebirdReportTaxonName(r, showCommon, preferSci) : null;
+                                                        const checklistHref = ebirdChecklistUrl(r.checklist_id);
+                                                        const lines = [
+                                                            ...(taxon ? [taxon] : []),
+                                                            formatEbirdDate(r.observed_at),
+                                                            formatEbirdBirdCount(r.how_many, $_),
+                                                            ...(group.checklists.length > 1
+                                                                ? [$_('species_detail.ebird_checklists_count', {
+                                                                      values: { count: group.checklists.length },
+                                                                      default: '{count, plural, one {# checklist} other {# checklists}}'
+                                                                  })]
+                                                                : []),
+                                                            ...(status ? [status] : [])
+                                                        ];
+                                                        return {
+                                                            lat: group.lat,
+                                                            lng: group.lng,
+                                                            title: group.locationName || $_('common.unknown_location', { default: 'Unknown Location' }),
+                                                            popupLines: lines,
+                                                            popupLink: checklistHref
+                                                                ? {
+                                                                      href: checklistHref,
+                                                                      label: $_('species_detail.ebird_view_checklist', { default: 'View checklist on eBird' })
+                                                                  }
+                                                                : null
+                                                        };
+                                                    })}
                                                     userLocation={authStore.canModify && settingsStore.settings?.location_latitude && settingsStore.settings?.location_longitude ? [settingsStore.settings.location_latitude, settingsStore.settings.location_longitude] : null}
                                                     zoom={10}
                                                     obfuscate={!authStore.canModify}
@@ -859,33 +924,125 @@
                                             </div>
                                         {/if}
                                         <div class="space-y-2" data-ebird-nearby-list>
-                                            {#each ebirdShown as obs}
+                                            {#each ebirdVisibleGroups as group (group.key)}
+                                                {@const obs = group.latest}
                                                 {@const status = ebirdSightingStatus(obs)}
                                                 {@const statusLabel = ebirdStatusLabel(status, $_)}
                                                 {@const reportTaxon = ebirdShowReportTaxa ? ebirdReportTaxonName(obs, showCommon, preferSci) : null}
-                                                <div class="flex items-start justify-between gap-3 p-2.5 rounded-xl bg-surface border border-line-soft transition-colors" data-ebird-nearby-row>
-                                                    <div class="min-w-0">
-                                                        <p class="text-xs font-bold text-ink truncate">{obs.location_name || $_('common.unknown_location')}</p>
-                                                        {#if reportTaxon}
-                                                            <p class="mt-0.5 text-xs font-medium text-ink wrap-break-word" data-ebird-report-taxon>{reportTaxon}</p>
-                                                        {/if}
-                                                        <div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
-                                                            <p class="text-xs font-medium text-muted">
-                                                                {formatEbirdDate(obs.observed_at)}{#if status === 'valid' && statusLabel}{` · ${statusLabel}`}{/if}
-                                                            </p>
-                                                            {#if status !== 'valid' && statusLabel}
-                                                                <StatusChip tone="neutral" label={statusLabel} />
+                                                {@const checklistHref = ebirdChecklistUrl(obs.checklist_id)}
+                                                {@const birdCountLabel = formatEbirdBirdCount(obs.how_many, $_)}
+                                                {@const hasMultiple = group.checklists.length > 1}
+                                                {@const expanded = Boolean(ebirdExpandedLocations[group.key])}
+                                                <div class="p-2.5 rounded-xl bg-surface border border-line-soft transition-colors" data-ebird-nearby-row>
+                                                    <div class="flex items-start justify-between gap-3">
+                                                        <div class="min-w-0">
+                                                            <p class="text-xs font-bold text-ink wrap-break-word">{group.locationName || $_('common.unknown_location')}</p>
+                                                            {#if reportTaxon && (!hasMultiple || !expanded)}
+                                                                <p class="mt-0.5 text-xs font-medium text-ink wrap-break-word" data-ebird-report-taxon>{reportTaxon}</p>
+                                                            {/if}
+                                                            <div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                                                                <p class="text-xs font-medium text-muted">
+                                                                    {formatEbirdDate(obs.observed_at)}{#if status === 'valid' && statusLabel}{` · ${statusLabel}`}{/if}
+                                                                </p>
+                                                                {#if status !== 'valid' && statusLabel}
+                                                                    <StatusChip tone="neutral" label={statusLabel} />
+                                                                {/if}
+                                                            </div>
+                                                            {#if hasMultiple}
+                                                                <button
+                                                                    type="button"
+                                                                    aria-expanded={expanded}
+                                                                    onclick={() => toggleEbirdLocation(group.key)}
+                                                                    class="mt-1.5 inline-flex min-h-7 items-center gap-1 rounded-md text-xs font-semibold text-accent-ink hover:underline underline-offset-2 focus-ring"
+                                                                    data-ebird-location-toggle
+                                                                >
+                                                                    {$_('species_detail.ebird_checklists_count', {
+                                                                        values: { count: group.checklists.length },
+                                                                        default: '{count, plural, one {# checklist} other {# checklists}}'
+                                                                    })}
+                                                                    <svg class="h-3.5 w-3.5 transition-transform {expanded ? 'rotate-180' : ''}" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+                                                                    </svg>
+                                                                </button>
+                                                            {:else if checklistHref}
+                                                                <a
+                                                                    href={checklistHref}
+                                                                    target="_blank"
+                                                                    rel="noopener noreferrer"
+                                                                    class="mt-1 inline-flex min-h-6 items-center gap-1 rounded-sm text-xs font-semibold text-accent-ink underline underline-offset-2 focus-ring"
+                                                                    data-ebird-checklist-link
+                                                                >
+                                                                    {$_('species_detail.ebird_view_checklist', { default: 'View checklist on eBird' })}
+                                                                    <svg class="h-3 w-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                                                                    </svg>
+                                                                </a>
                                                             {/if}
                                                         </div>
-                                                    </div>
-                                                    {#if obs.how_many}
-                                                        <span class="shrink-0 rounded-lg bg-surface-raised px-2 py-1 text-xs font-bold text-ink">
-                                                            x{obs.how_many}
+                                                        <span class="shrink-0 rounded-lg bg-surface-raised px-2 py-1 text-xs font-semibold tabular-nums text-ink" data-ebird-bird-count>
+                                                            {birdCountLabel}
                                                         </span>
+                                                    </div>
+                                                    {#if hasMultiple && expanded}
+                                                        <ul class="mt-2.5 space-y-2 border-t border-line-soft pt-2.5" data-ebird-location-checklists>
+                                                            {#each group.checklists as entry, entryIndex (entry.checklist_id ?? `${group.key}-${entryIndex}`)}
+                                                                {@const entryStatus = ebirdSightingStatus(entry)}
+                                                                {@const entryStatusLabel = ebirdStatusLabel(entryStatus, $_)}
+                                                                {@const entryTaxon = ebirdShowReportTaxa ? ebirdReportTaxonName(entry, showCommon, preferSci) : null}
+                                                                {@const entryHref = ebirdChecklistUrl(entry.checklist_id)}
+                                                                <li class="flex items-start justify-between gap-3 text-xs">
+                                                                    <div class="min-w-0">
+                                                                        {#if entryTaxon}
+                                                                            <p class="font-medium text-ink wrap-break-word" data-ebird-report-taxon>{entryTaxon}</p>
+                                                                        {/if}
+                                                                        <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                                                            <p class="text-muted">
+                                                                                {formatEbirdDate(entry.observed_at)}{#if entryStatus === 'valid' && entryStatusLabel}{` · ${entryStatusLabel}`}{/if}
+                                                                            </p>
+                                                                            {#if entryStatus !== 'valid' && entryStatusLabel}
+                                                                                <StatusChip tone="neutral" label={entryStatusLabel} />
+                                                                            {/if}
+                                                                        </div>
+                                                                        {#if entryHref}
+                                                                            <a
+                                                                                href={entryHref}
+                                                                                target="_blank"
+                                                                                rel="noopener noreferrer"
+                                                                                class="mt-0.5 inline-flex min-h-6 items-center gap-1 rounded-sm font-semibold text-accent-ink underline underline-offset-2 focus-ring"
+                                                                                data-ebird-checklist-link
+                                                                            >
+                                                                                {$_('species_detail.ebird_view_checklist', { default: 'View checklist on eBird' })}
+                                                                                <svg class="h-3 w-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                                                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                                                                                </svg>
+                                                                            </a>
+                                                                        {/if}
+                                                                    </div>
+                                                                    <span class="shrink-0 font-semibold tabular-nums text-ink" data-ebird-bird-count>
+                                                                        {formatEbirdBirdCount(entry.how_many, $_)}
+                                                                    </span>
+                                                                </li>
+                                                            {/each}
+                                                        </ul>
                                                     {/if}
                                                 </div>
                                             {/each}
                                         </div>
+                                        {#if ebirdLocationGroups.length > EBIRD_INITIAL_LOCATIONS}
+                                            <button
+                                                type="button"
+                                                onclick={() => (ebirdShowAllLocations = !ebirdShowAllLocations)}
+                                                class="mt-2.5 inline-flex min-h-9 items-center rounded-lg border border-line px-3 py-1.5 text-xs font-semibold text-accent-ink transition-colors hover:bg-surface-raised focus-ring"
+                                                data-ebird-show-all-locations
+                                            >
+                                                {ebirdShowAllLocations
+                                                    ? $_('species_detail.ebird_show_fewer_locations', { default: 'Show fewer places' })
+                                                    : $_('species_detail.ebird_show_all_locations', {
+                                                          values: { count: ebirdLocationGroups.length },
+                                                          default: '{count, plural, one {Show # place} other {Show all # places}}'
+                                                      })}
+                                            </button>
+                                        {/if}
                                         {#if ebirdShowsPending}
                                             <p class="mt-2 text-xs text-muted" data-ebird-pending-note>
                                                 {$_('species_detail.ebird_pending_note', { default: "Reports not reviewed yet may still be rejected by eBird's reviewers." })}

@@ -1380,10 +1380,12 @@ export interface components {
     status: string;
 };
     EbirdObservation: {
+    checklist_id?: string | null;
     common_name?: string | null;
     how_many?: number | null;
     lat?: number | null;
     lng?: number | null;
+    location_id?: string | null;
     location_name?: string | null;
     obs_reviewed?: boolean | null;
     obs_valid?: boolean | null;

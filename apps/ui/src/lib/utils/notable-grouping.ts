@@ -22,6 +22,8 @@ export interface NotableSpeciesGroup<T extends NotableObservationLike> {
     latest: T;
     reports: number;
     locations: string[];
+    /** Every individual checklist in this group, kept so the species card can show them all. */
+    observations: T[];
     thumbnail_url: string | null;
 }
 
@@ -51,11 +53,13 @@ export function groupNotableObservations<T extends NotableObservationLike>(obser
                 latest: observation,
                 reports: 1,
                 locations: location ? [location] : [],
+                observations: [observation],
                 thumbnail_url: observation.thumbnail_url ?? null
             });
             continue;
         }
         existing.reports += 1;
+        existing.observations.push(observation);
         if (location && !existing.locations.includes(location)) existing.locations.push(location);
         if (!existing.thumbnail_url && observation.thumbnail_url) existing.thumbnail_url = observation.thumbnail_url;
         if (isLater(observation.observed_at, existing.latest.observed_at)) existing.latest = observation;

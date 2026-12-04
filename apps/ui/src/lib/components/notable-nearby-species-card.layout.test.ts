@@ -4,10 +4,10 @@ import dashboardSource from '../pages/Dashboard.svelte?raw';
 import speciesCardSource from './SpeciesDetailModal.svelte?raw';
 
 describe('Notable nearby opens the species card', () => {
-    it('each sighting is a real button that hands the species up', () => {
-        expect(notableNearbySource).toContain('onselectspecies?: (species: string, ebirdSpeciesCode?: string) => void');
-        // The report's own eBird code goes with the name, so the card does not look the name up again (#1173).
-        expect(notableNearbySource).toContain('onselectspecies?.(observationName, observation.species_code ?? undefined)');
+    it('each sighting is a real button that hands the species and its notable checklists up', () => {
+        expect(notableNearbySource).toContain('onselectspecies?: (species: string, ebirdSpeciesCode?: string, notableObservations?: EbirdObservation[]) => void');
+        // The report's own eBird code and grouped checklists go with the name (#1173).
+        expect(notableNearbySource).toContain('onselectspecies?.(observationName, observation.species_code ?? undefined, group.observations)');
         // A row without a handler or a name is honestly inert, not silently dead.
         expect(notableNearbySource).toContain('disabled={!onselectspecies || !observationName}');
         // Keyboard-visible focus per the accessibility floor.
@@ -16,17 +16,24 @@ describe('Notable nearby opens the species card', () => {
     });
 
     it('the dashboard routes it into its existing species modal', () => {
-        expect(dashboardSource).toContain('onselectspecies={(species, code) => openSpecies(species, code)}');
-        expect(dashboardSource).toContain('<SpeciesDetailModal speciesName={selectedSpecies} ebirdSpeciesCode={selectedEbirdCode}');
-        // Any other way into the card carries no code, and closing clears the last report's code.
+        expect(dashboardSource).toContain('onselectspecies={(species, code, observations) => openSpecies(species, code, observations)}');
+        expect(dashboardSource).toContain('<SpeciesDetailModal speciesName={selectedSpecies} ebirdSpeciesCode={selectedEbirdCode} ebirdNotableObservations={selectedNotableObservations}');
+        // Any other way into the card carries no code or notable seed, and closing clears both.
         expect(dashboardSource).toContain('onViewSpecies={(species: string) => openSpecies(species)}');
         expect(dashboardSource).toContain('selectedEbirdCode = null;');
+        expect(dashboardSource).toContain('selectedNotableObservations = null;');
     });
 
-    it('the species card asks eBird with that code and names each report taxon when results differ from the card', () => {
+    it('the species card asks eBird with that code, groups checklists, shows bird counts, and links checklists', () => {
         expect(speciesCardSource).toContain('ebirdSpeciesCode?: string | null;');
+        expect(speciesCardSource).toContain('ebirdNotableObservations?: EbirdObservation[] | null;');
         expect(speciesCardSource).toContain('fetchEbirdNearby(name, sciName, ebirdSpeciesCode ?? undefined)');
+        expect(speciesCardSource).toContain('mergeAndGroupEbirdSightings');
+        expect(speciesCardSource).toContain('formatEbirdBirdCount');
+        expect(speciesCardSource).toContain('ebirdChecklistUrl');
         expect(speciesCardSource).toContain('shouldShowEbirdReportTaxa');
         expect(speciesCardSource).toContain('data-ebird-report-taxon');
+        expect(speciesCardSource).toContain('data-ebird-checklist-link');
+        expect(speciesCardSource).toContain('data-ebird-show-all-locations');
     });
 });

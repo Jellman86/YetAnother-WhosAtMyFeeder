@@ -1,0 +1,1 @@
+- eBird nearby sightings now link directly to each report's eBird checklist, label bird counts cleanly (`1 bird`, `5 birds`, or `Present`), group multi-checklist locations with expandable checklist lists, and let you reveal all nearby places instead of silently capping the list (#1173, thanks @aav7fl).

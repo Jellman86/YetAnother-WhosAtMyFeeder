@@ -218,3 +218,62 @@ async def test_a_code_that_is_not_an_ebird_code_is_refused_before_ebird_is_asked
 
     assert response.status_code == 422
     assert _sighting_reads(ebird_against_a_recorded_ebird) == []
+
+
+@pytest.mark.asyncio
+async def test_nearby_sightings_carry_validated_checklist_and_location_ids(client, ebird_against_a_recorded_ebird):
+    response = await client.get("/api/ebird/nearby", params={"species_code": "foxsp1"})
+
+    assert response.status_code == 200, response.text
+    results = response.json()["results"]
+    assert [(item["checklist_id"], item["location_id"]) for item in results] == [
+        ("S100000001", "L1000001"),
+        ("S100000002", "L1000002"),
+    ]
+
+
+def test_simplify_observations_drops_malformed_checklist_and_location_ids():
+    service = EbirdService()
+    simplified = service.simplify_observations(
+        [
+            {
+                "speciesCode": "snogoo",
+                "comName": "Snow Goose",
+                "sciName": "Anser caerulescens",
+                "obsDt": "2026-12-03 16:06",
+                "locName": "Myers Lake Park",
+                "howMany": 1,
+                "lat": 43.1,
+                "lng": -85.5,
+                "obsValid": True,
+                "obsReviewed": True,
+                "subId": " S414825703 ",
+                "locId": "L12345",
+            },
+            {
+                "speciesCode": "snogoo",
+                "comName": "Snow Goose",
+                "sciName": "Anser caerulescens",
+                "obsDt": "2026-12-03 15:00",
+                "locName": "Injected",
+                "subId": "S123/../../evil",
+                "locId": "javascript:alert(1)",
+            },
+            {
+                "speciesCode": "snogoo",
+                "comName": "Snow Goose",
+                "sciName": "Anser caerulescens",
+                "obsDt": "2026-12-03 14:00",
+                "locName": "Lowercase",
+                "subId": "s414825703",
+                "locId": "",
+            },
+        ]
+    )
+
+    assert simplified[0]["checklist_id"] == "S414825703"
+    assert simplified[0]["location_id"] == "L12345"
+    assert simplified[1]["checklist_id"] is None
+    assert simplified[1]["location_id"] is None
+    assert simplified[2]["checklist_id"] is None
+    assert simplified[2]["location_id"] is None

@@ -1,7 +1,7 @@
 <script lang="ts">
     import { _ } from 'svelte-i18n';
     import { onDestroy } from 'svelte';
-    import { fetchEbirdNotable, type EbirdNotableResult } from '../api';
+    import { fetchEbirdNotable, type EbirdNotableResult, type EbirdObservation } from '../api';
     import { formatDateTime } from '../utils/datetime';
     import StateBlock from './ui/StateBlock.svelte';
     import { groupNotableObservations } from '../utils/notable-grouping';
@@ -15,7 +15,7 @@
         canConfigure?: boolean;
         refreshKey?: number;
         onconfigure?: () => void;
-        onselectspecies?: (species: string, ebirdSpeciesCode?: string) => void;
+        onselectspecies?: (species: string, ebirdSpeciesCode?: string, notableObservations?: EbirdObservation[]) => void;
     }
 
     let { canConfigure = false, refreshKey = 0, onconfigure, onselectspecies }: Props = $props();
@@ -169,7 +169,7 @@
                     <button
                         type="button"
                         disabled={!onselectspecies || !observationName}
-                        onclick={() => observationName && onselectspecies?.(observationName, observation.species_code ?? undefined)}
+                        onclick={() => observationName && onselectspecies?.(observationName, observation.species_code ?? undefined, group.observations)}
                         aria-label={$_('dashboard.notable_nearby.open_species', { values: { species: observationName || $_('common.unknown_species') } })}
                         class="flex min-h-11 w-full min-w-0 cursor-pointer items-center gap-3 rounded-xl p-2 text-left transition-colors hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-default disabled:hover:bg-transparent"
                     >

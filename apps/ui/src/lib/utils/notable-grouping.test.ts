@@ -21,6 +21,7 @@ describe('groupNotableObservations', () => {
         expect(groups).toHaveLength(1);
         const [group] = groups;
         expect(group.reports).toBe(4);
+        expect(group.observations).toHaveLength(4);
         expect(group.locations).toEqual(['The Avenue Country Park DWT NR', 'Carsington Water']);
         // The most recent report fronts the card, whatever order eBird sent them in.
         expect(group.latest.observed_at).toBe('2026-09-03 11:05');
