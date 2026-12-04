@@ -84,7 +84,7 @@ test('with no location the switch is disabled with the reason and a way to set o
     await card(page).getByRole('button', { name: 'Set location' }).click();
     await expect(page.locator('[data-fixture-route]')).toHaveAttribute('data-fixture-route', '/settings/cameras');
     // With an automatic location the coordinates are hidden, so the Manual choice that reveals them takes focus.
-    await expect(page.locator('#location-lat').or(page.locator('#setting-location-mode + div input[type="radio"]:not(:checked)'))).toBeFocused();
+    await expect(page.locator('#location-lat').or(page.locator('[aria-labelledby="setting-location-mode"] input[type="radio"]:not(:checked)'))).toBeFocused();
 });
 
 test('without an eBird key it names the missing key and that BirdNET-Go alone never filters', async ({ page }) => {

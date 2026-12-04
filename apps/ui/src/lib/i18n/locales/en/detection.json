@@ -260,7 +260,11 @@
         "frigate_retention_if_unexpected": "If this happened sooner than you expected, check how long Frigate keeps events."
       }
     },
-    "blocked_label": "Matched a blocked species: not applied"
+    "blocked_label": "Matched a blocked species: not applied",
+    "settled_auto_title": "Video not analysed automatically",
+    "settled_auto_off": "Automatic video analysis was turned off before this visit was analysed, so the snapshot identification was kept.",
+    "settled_auto_backlog_expired": "This visit waited over 24 hours in the video backlog and was cleared so newer visits stay current. The snapshot identification was kept.",
+    "analyse_video_action": "Analyse video"
   },
   "card_analysis": {
     "title": "Analysing this capture",
@@ -327,7 +331,9 @@
       "non_bird": "The video frames matched a non-bird label.",
       "blocked_label": "The video frames matched a species on your blocked list.",
       "low_confidence": "The video frames scored below your minimum confidence setting.",
-      "out_of_range": "The video frames named a species outside your regional range."
+      "out_of_range": "The video frames named a species outside your regional range.",
+      "auto_video_off": "Automatic video analysis was turned off before this visit was analysed.",
+      "auto_video_backlog_expired": "This visit waited over 24 hours in the video backlog and was cleared so newer visits stay current."
     },
     "snapshot_scanning": "Snapshot scan",
     "unchanged_reason_out_of_range": "The model named a species eBird has never recorded in your region, so the existing identification was kept."

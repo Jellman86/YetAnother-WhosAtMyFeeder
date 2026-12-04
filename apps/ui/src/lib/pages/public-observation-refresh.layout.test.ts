@@ -28,5 +28,8 @@ it('revalidates local species records separately from reference/catalogue enrich
     expect(detail).toContain('clear: () => { stats = null; }');
     expect(detail).toContain('href={toAppPath(`/events?event=${encodeURIComponent(sighting.frigate_event)}`)}');
     expect(detail).toContain('if (!observedLocalRecord && !statsPending) return;');
-    expect(detail).toContain('if (destroyed || statsPending || version !== detectionsStore.publicHistoryVersion || !authStore.isGuest) return;');
+    expect(detail).toContain('!applied');
+    expect(detail).toContain('detailsVersion !== detailsRequestVersion');
+    expect(detail).toContain('|| version !== detectionsStore.publicHistoryVersion');
+    expect(detail).toContain('|| !authStore.isGuest');
 });

@@ -2024,7 +2024,9 @@ The response keeps each workload in its own lane: `auto_video`, `video_analysis`
 event ID when applicable, status, current phase, progress counters and unit, timestamps, and an
 application route. Lane summaries report queued/running/terminal counts, queue capacity,
 `durable_backlog` (for the video lanes, the jobs waiting in the database behind the memory queue;
-a video lane with only waiting jobs is listed as `queued`), configured and effective worker
+a video lane with only waiting jobs is listed as `queued`), `durable_backlog_counted_at` (for the
+video lanes, when that database backlog count was last refreshed; `null` for non-video lanes),
+configured and effective worker
 concurrency, and a machine-readable blocker such as
 `paused_after_failures`, `waiting_for_live_detections`, or `waiting_for_capacity`. A video
 analysis that is waiting for Frigate to answer before it reads its event (as restored work does

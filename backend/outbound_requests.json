@@ -477,6 +477,10 @@
         "reason": "Serves requests; sends none"
       },
       {
+        "package": "opentelemetry-api",
+        "reason": "In-process no-op telemetry interfaces required by fastapi; no SDK or network exporters installed"
+      },
+      {
         "package": "uvicorn",
         "reason": "Serves requests; sends none"
       },

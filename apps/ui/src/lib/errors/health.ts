@@ -7,6 +7,8 @@ export interface VideoClassifierCardState {
     paused: boolean;
     /** When a pause ends, as the backend sent it; null when not paused or not stated. */
     pausedUntil: string | null;
+    /** Counts of automatically cleared video jobs grouped by backend reason code. */
+    settledByReason: Array<{ reason: string; count: number }>;
 }
 
 function asNumber(value: unknown): number {
@@ -27,6 +29,20 @@ function normalizeStatus(value: unknown): string {
 
 function asRecord(value: unknown): Record<string, unknown> {
     return value && typeof value === 'object' ? value as Record<string, unknown> : {};
+}
+
+function parseSettledByReason(value: unknown): Array<{ reason: string; count: number }> {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
+    const entries: Array<{ reason: string; count: number }> = [];
+    for (const [reason, raw] of Object.entries(value as Record<string, unknown>)) {
+        const key = reason.trim();
+        if (!key || typeof raw !== 'number' || !Number.isFinite(raw) || !Number.isInteger(raw) || raw <= 0) {
+            continue;
+        }
+        entries.push({ reason: key, count: raw });
+    }
+    entries.sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason));
+    return entries;
 }
 
 export interface FrigateMediaAdvisory {
@@ -94,5 +110,6 @@ export function getVideoClassifierCardState(
         failureCount,
         paused: circuitOpen,
         pausedUntil: circuitOpen && until ? until : null,
+        settledByReason: parseSettledByReason(video.settled_jobs_by_reason),
     };
 }

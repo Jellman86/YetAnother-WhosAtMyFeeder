@@ -183,7 +183,7 @@
                                 <p class="mt-1 text-3xs font-semibold text-ink">
                                     {presentation.runningLabel} · {presentation.queuedLabel}
                                     {#if presentation.waitingLabel}
-                                        · {presentation.waitingLabel}
+                                        · {presentation.waitingLabel}{#if presentation.waitingFreshnessLabel}{' '}<span class="font-normal text-muted" data-jobs-lane-waiting-freshness>({presentation.waitingFreshnessLabel})</span>{/if}
                                     {/if}
                                     {#if presentation.capacityLabel}
                                         · {presentation.capacityLabel}
