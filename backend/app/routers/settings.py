@@ -2622,6 +2622,7 @@ async def _run_analyze_unknowns() -> dict:
                         d.camera_name,
                         fallback_to_snapshot=True,
                         source="maintenance",
+                        origin="batch",
                     )
                     if result in {"queued", "deferred"}:
                         accepted += 1

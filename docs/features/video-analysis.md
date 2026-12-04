@@ -175,11 +175,40 @@ or when the first name was borrowed from Frigate's sub-label. The check runs whe
 result. Captures analysed before this check existed gain a comparison if a later clip run completes.
 
 **Notifications → Jobs** includes automatic and maintenance video work, delayed media retries and
-worker recovery. **Queued** means no worker has started yet. Unfinished automatic work is reclaimed
-after a container restart. Use its **Open Health** link, then **Diagnostics export**, to
+worker recovery. **Queued** means no worker has started yet. Use its **Open Health** link, then
+**Diagnostics export**, to
 [capture a fresh support bundle](../troubleshooting/diagnostics.md#capture-current-evidence-for-a-report).
 Missing recordings and temporary Frigate outages have bounded retries; they do not start endless
 recovery loops.
+
+### Waiting work and the backlog
+
+Every capture waiting for video analysis is saved in the history database, so nothing is lost when
+the memory queue is full or the container restarts. Each saved job also records who started it:
+automatic analysis of a new capture, your own **Score again**, or **Analyse all unknowns**. Captures
+from before this record existed count as automatic.
+
+- **New captures go first.** Automatic work runs newest capture first, so a bird that has just
+  arrived is analysed before older automatic work. When the memory queue is full, the oldest
+  automatic job steps back to the database to make room.
+- **The backlog comes back a page at a time.** Once a minute, and at startup, YA-WAMF moves up to
+  200 waiting jobs from the database into memory: your own requests first, then automatic work
+  newest first, then batch work. It never refills the memory queue to its full 1,000.
+- **Turning automatic analysis off stops automatic work.** Automatic jobs still waiting, in memory
+  or in the database, are not run. They go back to not analysed, so you can still analyse any of
+  them by hand or with **Analyse all unknowns**. Your own requests and a batch you started still run.
+- **Automatic work expires after 24 hours.** An automatic job whose capture is more than a day old
+  goes back to not analysed instead of waiting on. A result that late no longer helps the
+  notification or live view it was for, and many setups keep Frigate recordings for about a day.
+  Frigate keeps alert and detection clips for ten days by default, so you can still analyse the
+  capture by hand while its clip lasts.
+- **Orphaned work is cleaned up while the queue is busy.** A waiting job on a hidden capture, or on
+  one with no camera, is marked failed (`stale_timeout`) once it has not changed for the stale
+  limit (15 minutes by default). Nothing a worker, the memory queue or a retry holds is touched.
+
+A capture settled this way keeps the reason in its video error field: `auto_video_off` or
+`auto_video_backlog_expired`. Health's **Backend warnings and errors** list records each cleanup
+pass as `video_backlog_settled`, with the count for each reason.
 
 ## Settings
 
@@ -192,7 +221,8 @@ unset), with one clip per worker. The legacy `video_classification_max_concurren
 ignored. See [Jobs at once](../setup/configuration.md#jobs-at-once).
 
 Live snapshot work takes priority over new video starts. The **Health** page reports queue
-counts, waiting ages and active phases. Queue relief and pressure counters describe scheduler
+counts, waiting ages and active phases. `pending` counts the memory queue; `durable_backlog` counts
+the jobs waiting in the database behind it. Queue relief and pressure counters describe scheduler
 observations, not accelerator utilization or proof that a job succeeded; check its stored result.
 
 ## Requirements

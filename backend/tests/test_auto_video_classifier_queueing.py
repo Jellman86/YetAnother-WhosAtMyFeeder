@@ -5,7 +5,7 @@ import contextlib
 import types
 import time
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import ANY, AsyncMock, MagicMock
 
 import pytest
 
@@ -26,6 +26,7 @@ class _FakeDbContext:
 def _patch_detection_lookup(monkeypatch: pytest.MonkeyPatch, detection):
     repo = MagicMock()
     repo.get_by_frigate_event = AsyncMock(return_value=detection)
+    repo.get_video_classification_origin = AsyncMock(return_value="batch")
     monkeypatch.setattr(auto_video_classifier_module, "get_db", lambda: _FakeDbContext())
     monkeypatch.setattr(auto_video_classifier_module, "DetectionRepository", lambda _db: repo)
     return repo
@@ -165,6 +166,7 @@ async def test_manual_request_joins_sleeping_precheck_retry(monkeypatch):
 @pytest.mark.asyncio
 async def test_queued_precheck_retry_keeps_its_budget_when_dispatched(monkeypatch):
     service = AutoVideoClassifierService()
+    monkeypatch.setattr(settings.classification, "auto_video_classification", True)
     monkeypatch.setattr(service, "_update_status", AsyncMock(return_value=True))
     started = asyncio.Event()
     attempts = []
@@ -675,7 +677,9 @@ async def test_recording_clip_listener_requeues_failed_detection_for_retriable_e
 
     await service._on_recording_clip_cached("evt-late-clip")
 
-    queue.assert_awaited_once_with("evt-late-clip", "cam1", skip_delay=True, source="maintenance")
+    queue.assert_awaited_once_with(
+        "evt-late-clip", "cam1", skip_delay=True, source="maintenance", origin="batch", captured_at_epoch=None
+    )
     diagnostics.assert_called_once()
     assert diagnostics.call_args.kwargs["reason_code"] == "auto_classify_retry_after_late_clip"
     assert diagnostics.call_args.kwargs["context"] == {"prior_error": "clip_not_found"}
@@ -793,7 +797,9 @@ async def test_trigger_classification_uses_bounded_queue_path(monkeypatch: pytes
 
     await service.trigger_classification("evt-trigger-1", "cam1")
 
-    queue.assert_awaited_once_with("evt-trigger-1", "cam1", skip_delay=False, source="live")
+    queue.assert_awaited_once_with(
+        "evt-trigger-1", "cam1", skip_delay=False, source="live", origin="auto", captured_at_epoch=ANY
+    )
 
 
 @pytest.mark.asyncio
@@ -811,7 +817,9 @@ async def test_trigger_classification_ignores_open_maintenance_circuit(monkeypat
 
     await service.trigger_classification("evt-trigger-live-ok", "cam1")
 
-    queue.assert_awaited_once_with("evt-trigger-live-ok", "cam1", skip_delay=False, source="live")
+    queue.assert_awaited_once_with(
+        "evt-trigger-live-ok", "cam1", skip_delay=False, source="live", origin="auto", captured_at_epoch=ANY
+    )
 
 
 @pytest.mark.asyncio
@@ -1568,7 +1576,7 @@ async def test_35_missing_snapshots_settle_without_inference_circuit(monkeypatch
     )
     repo.get_video_classification_recovery_candidates = AsyncMock(
         side_effect=lambda **kwargs: [
-            {"event_id": event, "camera": "cam1", "status": status}
+            {"event_id": event, "camera": "cam1", "status": status, "origin": "batch"}
             for event, status in states.items()
             if status in {"pending", "processing"}
         ]

@@ -272,9 +272,56 @@
             ],
             "title": "Active Maintenance"
           },
+          "automatic_backlog_max_age_hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Automatic Backlog Max Age Hours"
+          },
           "circuit_open": {
             "title": "Circuit Open",
             "type": "boolean"
+          },
+          "durable_backlog": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Durable Backlog"
+          },
+          "durable_backlog_by_origin": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Durable Backlog By Origin"
+          },
+          "durable_backlog_counted_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Durable Backlog Counted At"
           },
           "failure_count": {
             "anyOf": [
@@ -500,6 +547,17 @@
             ],
             "title": "Remaining Candidates"
           },
+          "restore_page_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restore Page Size"
+          },
           "scan_limit": {
             "anyOf": [
               {
@@ -521,6 +579,20 @@
               }
             ],
             "title": "Scan Truncated"
+          },
+          "settled_jobs_by_reason": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settled Jobs By Reason"
           },
           "status": {
             "anyOf": [
@@ -13805,6 +13877,11 @@
           "completed": {
             "default": 0,
             "title": "Completed",
+            "type": "integer"
+          },
+          "durable_backlog": {
+            "default": 0,
+            "title": "Durable Backlog",
             "type": "integer"
           },
           "failed": {

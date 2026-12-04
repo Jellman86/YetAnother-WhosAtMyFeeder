@@ -163,7 +163,11 @@ class NotificationOrchestrator:
 
         det = await self._get_detection(event.frigate_event)
         pipeline_state = await video_classification_waiter.get_state(event.frigate_event)
-        media_pending = pipeline_state is not None and pipeline_state.get("status") not in {"completed", "failed"}
+        media_pending = pipeline_state is not None and pipeline_state.get("status") not in {
+            "completed",
+            "failed",
+            "skipped",
+        }
         if det is None or det.video_classification_status not in {"completed", "failed"} or media_pending:
             await video_classification_waiter.wait_for_final_status(event.frigate_event, timeout=timeout)
             det = await self._get_detection(event.frigate_event)

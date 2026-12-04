@@ -33,6 +33,9 @@ class JobLaneSnapshot(BaseModel):
     completed: int = 0
     failed: int = 0
     capacity: int | None = None
+    # Jobs of this lane waiting in the database behind the memory queue (`queued`); only the video
+    # lanes have one.
+    durable_backlog: int = 0
     max_concurrent_configured: int | None = None
     max_concurrent_effective: int | None = None
     state: str = "idle"
