@@ -3,6 +3,24 @@ import { readableInk } from '../leaderboard/wall';
 
 const HEX_COLOUR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 
+function drawLabelPill(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, radius: number): void {
+    const left = x - width / 2;
+    const top = y - height / 2;
+    const r = Math.min(radius, width / 2, height / 2);
+    ctx.beginPath();
+    ctx.moveTo(left + r, top);
+    ctx.lineTo(left + width - r, top);
+    ctx.quadraticCurveTo(left + width, top, left + width, top + r);
+    ctx.lineTo(left + width, top + height - r);
+    ctx.quadraticCurveTo(left + width, top + height, left + width - r, top + height);
+    ctx.lineTo(left + r, top + height);
+    ctx.quadraticCurveTo(left, top + height, left, top + height - r);
+    ctx.lineTo(left, top + r);
+    ctx.quadraticCurveTo(left, top, left + r, top);
+    ctx.closePath();
+    ctx.fill();
+}
+
 /** Show the count that follows legend filtering and legible shares on larger slices. */
 export function doughnutInsightPlugin(id: string, values: number[], totalLabel: string, dark: boolean): Plugin<'doughnut'> {
     return {
@@ -29,10 +47,20 @@ export function doughnutInsightPlugin(id: string, values: number[], totalLabel: 
                     if (!chart.getDataVisibility(index)) return;
                     const share = values[index] / visibleTotal;
                     if (share < 0.08) return;
-                    const sliceColour = Array.isArray(sliceColours) ? sliceColours[index] : sliceColours;
-                    ctx.fillStyle = typeof sliceColour === 'string' && HEX_COLOUR.test(sliceColour) ? readableInk(sliceColour) : '#ffffff';
                     const { x, y } = (arc as unknown as VisualElement).getCenterPoint();
-                    if (x !== null && y !== null) ctx.fillText(`${Math.round(share * 100)}%`, x, y);
+                    if (x === null || y === null) return;
+                    const label = `${Math.round(share * 100)}%`;
+                    const sliceColour = Array.isArray(sliceColours) ? sliceColours[index] : sliceColours;
+                    const hasHex = typeof sliceColour === 'string' && HEX_COLOUR.test(sliceColour);
+                    if (hasHex) {
+                        // A solid pill in the slice's own colour clears any diagonal hatch behind
+                        // the digits so percentage ink keeps its full contrast.
+                        const pillWidth = (ctx.measureText?.(label)?.width ?? label.length * 7) + 6;
+                        ctx.fillStyle = sliceColour;
+                        drawLabelPill(ctx, x, y, pillWidth, 14, 3);
+                    }
+                    ctx.fillStyle = hasHex ? readableInk(sliceColour) : '#ffffff';
+                    ctx.fillText(label, x, y);
                 });
             }
             ctx.restore();

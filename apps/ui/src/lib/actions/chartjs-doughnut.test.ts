@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { doughnutInsightPlugin } from './chartjs-doughnut';
 
 describe('doughnutInsightPlugin', () => {
-    it('picks dark ink on light slices (such as dark and high-contrast Unknown bird) and white ink on dark slices', () => {
+    it('picks dark ink on light slices (such as dark and high-contrast Unknown bird) and white ink on dark slices, with a solid backing pill behind each label', () => {
         const drawn: Array<{ text: string; fillStyle: string }> = [];
+        const pills: Array<{ fillStyle: string }> = [];
         const ctx = {
             fillStyle: '',
             font: '',
@@ -11,6 +12,15 @@ describe('doughnutInsightPlugin', () => {
             textBaseline: '',
             save() {},
             restore() {},
+            beginPath() {},
+            closePath() {},
+            moveTo() {},
+            lineTo() {},
+            quadraticCurveTo() {},
+            fill() {
+                pills.push({ fillStyle: this.fillStyle });
+            },
+            measureText: (text: string) => ({ width: text.length * 7 }),
             fillText(text: string) {
                 drawn.push({ text, fillStyle: this.fillStyle });
             },
@@ -34,6 +44,11 @@ describe('doughnutInsightPlugin', () => {
 
         plugin.afterDraw?.(chart as never, {} as never, {} as never);
 
+        expect(pills).toEqual([
+            { fillStyle: '#64748b' },
+            { fillStyle: '#7b8ca2' },
+            { fillStyle: '#c8c8c8' },
+        ]);
         expect(drawn.slice(-3)).toEqual([
             { text: '60%', fillStyle: '#ffffff' },
             { text: '25%', fillStyle: '#000000' },

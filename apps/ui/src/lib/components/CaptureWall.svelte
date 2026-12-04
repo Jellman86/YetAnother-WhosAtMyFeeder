@@ -534,7 +534,10 @@
                         onblur={() => segmentLeave(segment.key)}
                         onclick={() => pickSegment(segment.key, segment.kind)}
                     >
-                        <span class="segment-share">{percentOfTotal(segment.count)}</span>
+                        <span
+                            class="segment-share {segment.kind === 'species' && isUnknownBirdSpecies(segment.key) ? 'hatched-label' : ''}"
+                            style:background-color={segment.kind === 'species' && isUnknownBirdSpecies(segment.key) ? colour : undefined}
+                        >{percentOfTotal(segment.count)}</span>
                     </button>
                 </li>
             {/each}
@@ -785,6 +788,12 @@
         display: none;
         font-weight: 700;
         font-variant-numeric: tabular-nums;
+    }
+
+    .segment-share.hatched-label {
+        width: fit-content;
+        padding: 0 0.25em;
+        border-radius: 0.25em;
     }
 
     @container (width >= 4.5em) {

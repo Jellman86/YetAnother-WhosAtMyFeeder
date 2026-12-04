@@ -1134,12 +1134,16 @@ test('high contrast keeps capture-wall share-bar fills, hatch and readable ink a
     const computed = await segments.evaluateAll(nodes =>
         nodes.map(node => {
             const style = getComputedStyle(node);
+            const share = node.querySelector('.segment-share');
+            const shareStyle = share ? getComputedStyle(share) : null;
             return {
                 label: node.getAttribute('aria-label') ?? '',
                 bg: style.backgroundColor,
                 color: style.color,
                 bgImage: style.backgroundImage,
                 borderColor: style.borderTopColor,
+                shareBg: shareStyle?.backgroundColor ?? '',
+                shareColor: shareStyle?.color ?? '',
             };
         })
     );
@@ -1150,12 +1154,16 @@ test('high contrast keeps capture-wall share-bar fills, hatch and readable ink a
     expect(rgbStringToHex(unknownSeg!.color)).toBe('#000000');
     expect(unknownSeg!.bgImage).toContain('repeating-linear-gradient');
     expect(rgbStringToHex(unknownSeg!.borderColor)).toBe('#00ffff');
+    expect(rgbStringToHex(unknownSeg!.shareBg)).toBe('#000000');
+    expect(rgbStringToHex(unknownSeg!.shareColor)).toBe('#ffffff');
 
     const greatTitSeg = computed.find(item => item.label.startsWith('Great Tit'));
     expect(greatTitSeg).toBeDefined();
     expect(rgbStringToHex(greatTitSeg!.bg)).toBe('#3987e5');
     expect(rgbStringToHex(greatTitSeg!.color)).toBe('#000000');
     expect(rgbStringToHex(greatTitSeg!.borderColor)).toBe('#00ffff');
+    expect(rgbStringToHex(greatTitSeg!.shareBg)).toBe('#000000');
+    expect(rgbStringToHex(greatTitSeg!.shareColor)).toBe('#ffffff');
 
     // No share-bar segment collapses to black on the black high-contrast track.
     for (const seg of computed) {
@@ -1192,6 +1200,106 @@ test('the capture wall hero names Unknown bird when it has the most visits and I
     await page.getByRole('checkbox', { name: 'Include Unknown bird' }).check();
     await expect(wallHeader.getByRole('heading', { level: 2 })).toHaveText('Unknown bird');
     await expect(wallHeader).toContainText('357');
+});
+
+test('the Unknown bird hatch stays strictly inside current-frame geometry during chart animations (#1176)', async ({ page }) => {
+    const rankingRows = [
+        { species: 'Great Tit', count: 420 },
+        { species: 'Unknown Bird', count: 357 },
+        { species: 'Blue Tit', count: 210 },
+        { species: 'Robin', count: 150 },
+    ].map(({ species: name, count }) => ({
+        ...species[0],
+        species: name,
+        common_name: name === 'Unknown Bird' ? null : name,
+        scientific_name: name === 'Unknown Bird' ? null : name,
+        window_count: count,
+    }));
+    const perSpeciesBucket: Record<string, number> = {
+        'Great Tit': 6, 'Unknown Bird': 5, 'Blue Tit': 4, Robin: 3,
+    };
+    const bucketTotal = Object.values(perSpeciesBucket).reduce((sum, n) => sum + n, 0);
+    await page.route('**/api/leaderboard/species?*', route =>
+        route.fulfill({ json: { span: 'week', species: rankingRows, window_start: start, window_end: end } })
+    );
+    await page.route('**/api/stats/detections/timeline?*', route => {
+        const compare = new URL(route.request().url()).searchParams.getAll('compare_species');
+        return route.fulfill({ json: {
+            span: 'week', bucket: 'day', total_count: points.length * bucketTotal, window_start: start, window_end: end,
+            points: points.map(point => ({ ...point, count: bucketTotal })),
+            compare_series: compare.map(name => ({
+                species: name,
+                points: points.map(point => ({ bucket_start: point.bucket_start, count: perSpeciesBucket[name] ?? 0 })),
+            })),
+        } });
+    });
+
+    await page.goto('/browser-tests/species-charts.html');
+    await page.getByRole('checkbox', { name: 'Include Unknown bird' }).check();
+    const donut = page.locator('canvas[aria-label="Species composition"]');
+    await donut.scrollIntoViewIfNeeded();
+    await expect.poll(async () => Object.keys(await compositionSeriesColours(page))).toEqual(['Great Tit', 'Blue Tit', 'Robin', 'Unknown bird']);
+    await page.waitForTimeout(350);
+
+    // Hide Great Tit to trigger a real 250ms Chart.js doughnut animation and sample mid-flight frames.
+    const probePromise = donut.evaluate(node => new Promise<{ frames: number; spillOnNamed: number }>((resolve) => {
+        const canvas = node as HTMLCanvasElement & {
+            __chartjs?: {
+                currentDevicePixelRatio: number;
+                data: { datasets: Array<{ backgroundColor?: string[] }> };
+                getDatasetMeta: (index: number) => {
+                    data: Array<{ getProps: (props: string[], final?: boolean) => Record<string, number> }>;
+                };
+            };
+        };
+        const ctx = canvas.getContext('2d');
+        const hexToRgb = (hex: string) => [
+            parseInt(hex.slice(1, 3), 16),
+            parseInt(hex.slice(3, 5), 16),
+            parseInt(hex.slice(5, 7), 16),
+        ];
+        let frames = 0;
+        let spillOnNamed = 0;
+        const started = performance.now();
+        function sample() {
+            const chart = canvas.__chartjs;
+            if (chart && ctx) {
+                const dpr = chart.currentDevicePixelRatio || 1;
+                const meta = chart.getDatasetMeta(0);
+                const colours = chart.data.datasets[0]?.backgroundColor ?? [];
+                // Check interior midpoints of visible named slices (Blue Tit = 1, Robin = 2) at current-frame angles.
+                for (const sliceIndex of [1, 2]) {
+                    const arc = meta.data[sliceIndex];
+                    const colour = colours[sliceIndex];
+                    if (!arc || typeof colour !== 'string' || !colour.startsWith('#')) continue;
+                    const p = arc.getProps(['x', 'y', 'startAngle', 'endAngle', 'innerRadius', 'outerRadius'], false);
+                    const sweep = p.endAngle - p.startAngle;
+                    if (sweep < 0.25) continue;
+                    const [er, eg, eb] = hexToRgb(colour);
+                    // Sample a small grid near the outer half of the named slice (away from the centered % label and borders).
+                    const r = p.innerRadius + (p.outerRadius - p.innerRadius) * 0.78;
+                    for (const frac of [0.2, 0.35, 0.65, 0.8]) {
+                        const angle = p.startAngle + sweep * frac;
+                        const px = Math.round((p.x + Math.cos(angle) * r) * dpr);
+                        const py = Math.round((p.y + Math.sin(angle) * r) * dpr);
+                        const [dr, dg, db, da] = ctx.getImageData(px, py, 1, 1).data;
+                        if (da > 200 && (Math.abs(dr - er) > 8 || Math.abs(dg - eg) > 8 || Math.abs(db - eb) > 8)) {
+                            spillOnNamed += 1;
+                        }
+                    }
+                }
+                frames += 1;
+            }
+            if (performance.now() - started < 320) requestAnimationFrame(sample);
+            else resolve({ frames, spillOnNamed });
+        }
+        requestAnimationFrame(sample);
+    }));
+
+    await page.getByRole('group', { name: 'Species composition' }).getByRole('button', { name: 'Hide Great Tit' }).click();
+    const result = await probePromise;
+    expect(result.frames).toBeGreaterThan(2);
+    expect(result.spillOnNamed).toBe(0);
 });
 
 test('a timeline answer for an earlier tick of Include Unknown bird never replaces a newer one (#1176)', async ({ page }) => {

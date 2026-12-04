@@ -1222,7 +1222,7 @@ html.high-contrast.high-contrast.high-contrast {
     color: #ffffff !important;
   }
 
-  & button:not([data-capture-wall-segment]),
+  & button:where(:not([data-capture-wall-segment])),
   & a,
   & input,
   & select,
@@ -1232,10 +1232,18 @@ html.high-contrast.high-contrast.high-contrast {
     background-color: #000000 !important;
   }
 
-  /* Share-bar segments are data marks whose inline fill and readable ink carry each species'
-     colour; keep their fills and inks in high contrast alongside the cyan control outline. */
+  /* Share-bar segments are data marks whose inline fill carries each species' colour; keep their
+     fills in high contrast with a cyan outline and a 21:1 black pill behind each percentage label. */
   & button[data-capture-wall-segment] {
     border: 2px solid #00ffff !important;
+  }
+
+  & button[data-capture-wall-segment] .segment-share {
+    background-color: #000000 !important;
+    color: #ffffff !important;
+    padding: 0.0625rem 0.375rem;
+    border-radius: 0.25rem;
+    width: fit-content;
   }
 
   /* Ink, by family. Neutral text is white at every step, muted or not: hierarchy is carried by

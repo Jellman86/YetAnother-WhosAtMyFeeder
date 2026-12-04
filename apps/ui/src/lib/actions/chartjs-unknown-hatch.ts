@@ -2,7 +2,7 @@ import type { Plugin } from 'chart.js';
 
 type BarProps = { x?: number; y?: number; base?: number; width?: number };
 type ArcProps = { x?: number; y?: number; startAngle?: number; endAngle?: number; innerRadius?: number; outerRadius?: number };
-type PropsElement<T> = { getProps?: (names: readonly string[], final?: boolean) => T };
+type PropsElement<T> = { skip?: boolean; getProps?: (names: readonly string[], final?: boolean) => T };
 
 function createHatchPattern(ctx: CanvasRenderingContext2D, stroke: string): CanvasPattern | null {
     if (typeof document === 'undefined') return null;
@@ -38,8 +38,9 @@ function roundedRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, wi
 }
 
 /**
- * Layer a subtle diagonal hatch over the Unknown bird bar series while leaving its solid hex
- * `backgroundColor` and `borderColor` intact for legends and cross-chart colour checks.
+ * Layer a subtle diagonal hatch over the Unknown bird bar series using current-frame geometry
+ * (`final = false`) clipped to the plot area so hatch never spills outside the bar during
+ * animations, while leaving `backgroundColor` and `borderColor` as solid hex strings.
  */
 export function unknownBarHatchPlugin(datasetIndex: number, stroke: string): Plugin<'bar' | 'line'> {
     return {
@@ -50,9 +51,11 @@ export function unknownBarHatchPlugin(datasetIndex: number, stroke: string): Plu
             if (!meta?.data?.length) return;
             const pattern = createHatchPattern(chart.ctx, stroke);
             if (!pattern) return;
-            const { ctx } = chart;
+            const { ctx, chartArea } = chart;
             for (const element of meta.data) {
-                const props = (element as unknown as PropsElement<BarProps>).getProps?.(['x', 'y', 'base', 'width'], true);
+                const candidate = element as unknown as PropsElement<BarProps>;
+                if (candidate.skip) continue;
+                const props = candidate.getProps?.(['x', 'y', 'base', 'width'], false);
                 const x = props?.x ?? Number.NaN;
                 const y = props?.y ?? Number.NaN;
                 const base = props?.base ?? Number.NaN;
@@ -62,6 +65,11 @@ export function unknownBarHatchPlugin(datasetIndex: number, stroke: string): Plu
                 const left = x - width / 2;
                 const top = Math.min(y, base);
                 ctx.save();
+                if (chartArea) {
+                    ctx.beginPath();
+                    ctx.rect(chartArea.left, chartArea.top, chartArea.right - chartArea.left, chartArea.bottom - chartArea.top);
+                    ctx.clip();
+                }
                 roundedRectPath(ctx, left, top, width, height, 4);
                 ctx.clip();
                 ctx.fillStyle = pattern;
@@ -73,8 +81,9 @@ export function unknownBarHatchPlugin(datasetIndex: number, stroke: string): Plu
 }
 
 /**
- * Layer the same subtle diagonal hatch over the Unknown bird doughnut slice before slice
- * percentage labels are painted in `afterDraw`.
+ * Layer the same subtle diagonal hatch over the Unknown bird doughnut slice using current-frame
+ * arc angles (`final = false`) inset from the slice border so hatch never marks adjacent named
+ * slices or transparent plot space during animations.
  */
 export function unknownDoughnutHatchPlugin(sliceIndex: number, stroke: string): Plugin<'doughnut'> {
     return {
@@ -83,16 +92,18 @@ export function unknownDoughnutHatchPlugin(sliceIndex: number, stroke: string): 
             if (sliceIndex < 0 || !chart.getDataVisibility(sliceIndex)) return;
             const arc = chart.getDatasetMeta(0)?.data?.[sliceIndex];
             if (!arc) return;
-            const props = (arc as unknown as PropsElement<ArcProps>).getProps?.(
+            const candidate = arc as unknown as PropsElement<ArcProps>;
+            if (candidate.skip) return;
+            const props = candidate.getProps?.(
                 ['x', 'y', 'startAngle', 'endAngle', 'innerRadius', 'outerRadius'],
-                true
+                false
             );
             const x = props?.x ?? Number.NaN;
             const y = props?.y ?? Number.NaN;
             const startAngle = props?.startAngle ?? 0;
             const endAngle = props?.endAngle ?? 0;
-            const innerRadius = props?.innerRadius ?? 0;
-            const outerRadius = props?.outerRadius ?? 0;
+            const innerRadius = (props?.innerRadius ?? 0) + 1;
+            const outerRadius = (props?.outerRadius ?? 0) - 1;
             if (!Number.isFinite(x) || !Number.isFinite(y) || outerRadius <= innerRadius || endAngle - startAngle <= 0.001) return;
             const pattern = createHatchPattern(chart.ctx, stroke);
             if (!pattern) return;
