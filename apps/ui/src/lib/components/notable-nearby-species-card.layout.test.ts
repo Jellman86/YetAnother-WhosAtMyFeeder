@@ -63,4 +63,17 @@ describe('Notable nearby opens the species card', () => {
         expect(recordReferenceSource).toContain("dataAttribute: 'data-ebird-report-taxon'");
         expect(speciesCardSource).toContain("dataAttribute: 'data-ebird-report-taxon'");
     });
+
+    it('marks notable eBird reports with a shared info StatusChip and map popup chip in both the record and modal', () => {
+        for (const source of [speciesCardSource, recordReferenceSource]) {
+            expect(source).toContain('countKnownNotableEbirdSightings');
+            expect(source).toContain('formatEbirdNotableLabel');
+            expect(source).toContain('formatEbirdNotableCount');
+            expect(source).toContain('ebirdMapPopupNotableLine');
+            expect(source).toContain('tone="info"');
+            expect(source).toContain('data-ebird-notable');
+        }
+        // RecordSpeciesReference must not issue a new eBird notable call on its own.
+        expect(recordReferenceSource).not.toContain('fetchEbirdNotable');
+    });
 });

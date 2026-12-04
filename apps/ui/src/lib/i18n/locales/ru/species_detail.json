@@ -29,6 +29,8 @@
   "ebird_checklists_count": "{count, plural, one {# чек-лист} few {# чек-листа} many {# чек-листов} other {# чек-листа}}",
   "ebird_show_all_locations": "{count, plural, one {Показать все места (#)} few {Показать все # места} many {Показать все # мест} other {Показать все # места}}",
   "ebird_show_fewer_locations": "Показать меньше мест",
+  "ebird_notable_label": "Примечательное",
+  "ebird_notable_count": "{count, plural, one {# примечательное} few {# примечательных} many {# примечательных} other {# примечательных}}",
   "ebird_fallback_notable_only": "Не удалось сопоставить этот вид в eBird; показаны только записи из раздела «Примечательные наблюдения рядом».",
   "inat_observations": "Наблюдения iNaturalist",
   "time_of_day": "Время суток",

@@ -1,13 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
     countKnownEbirdPlaces,
+    countKnownNotableEbirdSightings,
     ebirdChecklistUrl,
+    ebirdMapPopupNotableLine,
     ebirdObservationRowKey,
     formatEbirdBirdCount,
     formatEbirdGroupCountLabel,
+    formatEbirdNotableCount,
+    formatEbirdNotableLabel,
     mergeAndGroupEbirdSightings,
     type EbirdSightingLike
 } from './ebird-sightings';
+import { groupNotableObservations } from './notable-grouping';
 import { formatDateTime } from './datetime';
 
 function sighting(overrides: Partial<EbirdSightingLike> = {}): EbirdSightingLike {
@@ -374,5 +379,183 @@ describe('mergeAndGroupEbirdSightings', () => {
         ]);
         expect(groups).toHaveLength(3);
         expect(countKnownEbirdPlaces(groups)).toBe(2);
+    });
+
+    it('marks seed reports as notable and unmatched nearby reports as non-notable while counting notable reports per place and overall', () => {
+        const notable = [
+            sighting({
+                species_code: 'swaspa',
+                common_name: 'Swamp Sparrow',
+                scientific_name: 'Melospiza georgiana',
+                checklist_id: 'S101',
+                location_id: 'L1',
+                location_name: 'Muskegon State Game Area',
+                observed_at: '2026-12-03 15:00',
+                obs_valid: false,
+                obs_reviewed: false
+            }),
+            sighting({
+                species_code: 'swaspa',
+                common_name: 'Swamp Sparrow',
+                scientific_name: 'Melospiza georgiana',
+                checklist_id: 'S202',
+                location_id: 'L2',
+                location_name: 'Myers Lake Park',
+                observed_at: '2026-12-02 09:00',
+                obs_valid: true,
+                obs_reviewed: true
+            })
+        ];
+        const nearby = [
+            // Fresh copy of notable S101 with updated review flags; must keep is_notable: true.
+            sighting({
+                species_code: 'swaspa',
+                common_name: 'Swamp Sparrow',
+                scientific_name: 'Melospiza georgiana',
+                checklist_id: 'S101',
+                location_id: 'L1',
+                location_name: 'Muskegon State Game Area',
+                observed_at: '2026-12-03 15:00',
+                obs_valid: true,
+                obs_reviewed: true
+            }),
+            // Newer non-notable checklist at the same place as older notable S202.
+            sighting({
+                species_code: 'swaspa',
+                common_name: 'Swamp Sparrow',
+                scientific_name: 'Melospiza georgiana',
+                checklist_id: 'S201',
+                location_id: 'L2',
+                location_name: 'Myers Lake Park',
+                observed_at: '2026-12-03 12:00'
+            }),
+            sighting({
+                species_code: 'swaspa',
+                common_name: 'Swamp Sparrow',
+                scientific_name: 'Melospiza georgiana',
+                checklist_id: 'S301',
+                location_id: 'L3',
+                location_name: 'Millennium Park',
+                observed_at: '2026-12-02 14:00'
+            }),
+            sighting({
+                species_code: 'swaspa',
+                common_name: 'Swamp Sparrow',
+                scientific_name: 'Melospiza georgiana',
+                checklist_id: 'S401',
+                location_id: 'L4',
+                location_name: 'Grand Ravines',
+                observed_at: '2026-12-01 11:00'
+            }),
+            sighting({
+                species_code: 'swaspa',
+                common_name: 'Swamp Sparrow',
+                scientific_name: 'Melospiza georgiana',
+                checklist_id: 'S501',
+                location_id: 'L5',
+                location_name: 'Reeds Lake',
+                observed_at: '2026-11-30 08:30'
+            })
+        ];
+
+        const groups = mergeAndGroupEbirdSightings(nearby, notable);
+        expect(groups).toHaveLength(5);
+        expect(groups.flatMap((g) => g.checklists)).toHaveLength(6);
+        expect(countKnownNotableEbirdSightings(groups)).toBe(2);
+
+        const placeOne = groups.find((g) => g.key === 'loc:L1');
+        expect(placeOne?.latest.is_notable).toBe(true);
+        expect(placeOne?.latest.obs_valid).toBe(true);
+        expect(placeOne?.notableCount).toBe(1);
+
+        const placeTwo = groups.find((g) => g.key === 'loc:L2');
+        expect(placeTwo?.checklists.map((c) => [c.checklist_id, c.is_notable])).toEqual([
+            ['S201', false],
+            ['S202', true]
+        ]);
+        expect(placeTwo?.latest.is_notable).toBe(false);
+        expect(placeTwo?.notableCount).toBe(1);
+
+        for (const key of ['loc:L3', 'loc:L4', 'loc:L5']) {
+            const regular = groups.find((g) => g.key === key);
+            expect(regular?.latest.is_notable).toBe(false);
+            expect(regular?.notableCount).toBe(0);
+        }
+    });
+
+    it('leaves notable status unknown when no notable seed was supplied', () => {
+        const nearby = [
+            sighting({ checklist_id: 'S1', location_id: 'L1', observed_at: '2026-12-03 10:00' }),
+            sighting({ checklist_id: 'S2', location_id: 'L2', observed_at: '2026-12-02 10:00' })
+        ];
+
+        for (const seed of [undefined, null, []] as const) {
+            const groups = mergeAndGroupEbirdSightings(nearby, seed);
+            expect(countKnownNotableEbirdSightings(groups)).toBeNull();
+            for (const group of groups) {
+                expect(group.notableCount).toBe(0);
+                for (const entry of group.checklists) {
+                    expect(entry.is_notable).toBeNull();
+                }
+            }
+        }
+    });
+
+    it('keeps Dashboard Notable nearby report count equal to the card notable count across duplicates and ID-less reports', () => {
+        const rawNotable = [
+            sighting({ checklist_id: 'S1', location_id: 'L1', location_name: 'Marsh', observed_at: '2026-12-03 15:00' }),
+            // Duplicate checklist ID in raw notable feed should dedupe identically in Dashboard and card.
+            sighting({ checklist_id: 'S1', location_id: 'L1', location_name: 'Marsh', observed_at: '2026-12-03 15:00' }),
+            sighting({ checklist_id: null, location_id: 'L1', location_name: 'Marsh', observed_at: '2026-12-02 09:00', how_many: 1 }),
+            sighting({ checklist_id: null, location_id: 'L1', location_name: 'Marsh', observed_at: '2026-12-02 09:00', how_many: 1 })
+        ];
+        const nearby = [
+            sighting({ checklist_id: 'S1', location_id: 'L1', location_name: 'Marsh', observed_at: '2026-12-03 15:00' }),
+            sighting({ checklist_id: 'S2', location_id: 'L1', location_name: 'Marsh', observed_at: '2026-12-02 09:00', how_many: 1 }),
+            sighting({ checklist_id: 'S3', location_id: 'L2', location_name: 'Woods', observed_at: '2026-12-01 08:00' })
+        ];
+
+        const [dashboardGroup] = groupNotableObservations(rawNotable);
+        const modalGroups = mergeAndGroupEbirdSightings(nearby, dashboardGroup.observations);
+
+        expect(dashboardGroup.reports).toBe(3);
+        expect(countKnownNotableEbirdSightings(modalGroups)).toBe(dashboardGroup.reports);
+    });
+});
+
+describe('notable label and popup formatting', () => {
+    const t = (key: string, options?: { values?: { count?: number }; default?: string }) => {
+        if (key === 'species_detail.ebird_notable_label') return 'Notable';
+        if (key === 'species_detail.ebird_notable_count') return `${options?.values?.count ?? 0} notable`;
+        return options?.default ?? key;
+    };
+
+    it('formats notable labels, counts, and map popup chip lines honestly', () => {
+        expect(formatEbirdNotableLabel(t)).toBe('Notable');
+        expect(formatEbirdNotableCount(2, t)).toBe('2 notable');
+
+        const [singleNotable] = mergeAndGroupEbirdSightings(null, [
+            sighting({ checklist_id: 'S1', location_id: 'L1', observed_at: '2026-12-03 15:00' })
+        ]);
+        expect(ebirdMapPopupNotableLine(singleNotable, t)).toEqual({
+            text: 'Notable',
+            dataAttribute: 'data-ebird-notable',
+            chip: 'info'
+        });
+
+        const [olderNotable] = mergeAndGroupEbirdSightings(
+            [sighting({ checklist_id: 'S2', location_id: 'L1', observed_at: '2026-12-03 16:00' })],
+            [sighting({ checklist_id: 'S1', location_id: 'L1', observed_at: '2026-12-02 09:00' })]
+        );
+        expect(ebirdMapPopupNotableLine(olderNotable, t)).toEqual({
+            text: '1 notable',
+            dataAttribute: 'data-ebird-notable',
+            chip: 'info'
+        });
+
+        const [unknownGroup] = mergeAndGroupEbirdSightings([
+            sighting({ checklist_id: 'S3', location_id: 'L1', observed_at: '2026-12-03 16:00' })
+        ]);
+        expect(ebirdMapPopupNotableLine(unknownGroup, t)).toBeNull();
     });
 });
