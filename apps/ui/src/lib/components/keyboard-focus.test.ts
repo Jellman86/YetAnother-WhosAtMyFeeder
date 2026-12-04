@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import historyStepSource from './setup/HistoryStep.svelte?raw';
 import speciesDetailModalSource from './SpeciesDetailModal.svelte?raw';
+import recordSpeciesReferenceSource from './record/RecordSpeciesReference.svelte?raw';
 
 /**
  * #266 was reported as "the live feed button does not work". It was not a
@@ -27,5 +28,15 @@ describe('a control must show when it has keyboard focus', () => {
         const badgeLink = speciesDetailModalSource.match(/<a[^>]*class="badge[^"]*"/s);
         expect(badgeLink, 'expected a badge-styled link to audit').not.toBeNull();
         expect(badgeLink?.[0]).toMatch(/focus-ring|focus-visible:/);
+    });
+
+    it('shows the kit focus-visible ring on newly revealed eBird rows after disclosure expansion', () => {
+        const modalRow = speciesDetailModalSource.match(/<div[^>]*data-ebird-nearby-row[^>]*>/);
+        expect(modalRow, 'expected modal eBird row').not.toBeNull();
+        expect(modalRow?.[0]).toMatch(/focus-ring|focus-visible:ring/);
+
+        const recordRow = recordSpeciesReferenceSource.match(/<li\s+tabindex="-1"[^>]*>/);
+        expect(recordRow, 'expected record eBird row').not.toBeNull();
+        expect(recordRow?.[0]).toMatch(/focus-ring|focus-visible:ring/);
     });
 });

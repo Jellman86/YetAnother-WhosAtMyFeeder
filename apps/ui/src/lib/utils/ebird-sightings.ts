@@ -3,6 +3,8 @@
  * chronological ordering, and grouping multiple checklists at the same place.
  */
 
+import { parseTimestampString } from './timestamp';
+
 export interface EbirdSightingLike {
     species_code?: string | null;
     common_name?: string | null;
@@ -27,7 +29,7 @@ export interface EbirdLocationGroup<T extends EbirdSightingLike = EbirdSightingL
     latest: T;
     /** Every observation at this place, newest first. */
     checklists: T[];
-    /** Distinct eBird checklists represented at this place (two taxa on one checklist count as 1). */
+    /** Distinct known eBird checklist IDs represented at this place (two taxa on one checklist count as 1; ID-less reports do not inflate this). */
     checklistCount: number;
 }
 
@@ -37,8 +39,6 @@ export type EbirdTranslator = (
 ) => string;
 
 const EBIRD_CHECKLIST_ID_PATTERN = /^S[0-9]{1,20}$/;
-const DATE_ONLY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
-const LOCAL_DATETIME_PATTERN = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/;
 
 /** Build an eBird checklist URL only when the checklist ID matches eBird's `S<digits>` format. */
 export function ebirdChecklistUrl(checklistId: string | null | undefined): string | null {
@@ -65,6 +65,30 @@ export function formatEbirdBirdCount(howMany: number | null | undefined, t: Ebir
     return t('species_detail.ebird_count_present', { default: 'Present' });
 }
 
+/**
+ * Label a multi-report place honestly: only say "N checklists" when every report at that place
+ * carries a known checklist ID and more than one distinct checklist is represented.
+ */
+export function formatEbirdGroupCountLabel(group: EbirdLocationGroup, t: EbirdTranslator): string {
+    const allHaveChecklistId =
+        group.checklists.length > 0 && group.checklists.every((entry) => Boolean(trimmedId(entry.checklist_id)));
+    if (allHaveChecklistId && group.checklistCount > 1) {
+        return t('species_detail.ebird_checklists_count', {
+            values: { count: group.checklistCount },
+            default: '{count, plural, one {# checklist} other {# checklists}}'
+        });
+    }
+    return t('dashboard.notable_nearby.reports', {
+        values: { count: group.checklists.length },
+        default: '{count, plural, one {# report} other {# reports}}'
+    });
+}
+
+/** Count places that carry real location metadata (location ID, name, or coordinates). */
+export function countKnownEbirdPlaces(groups: readonly EbirdLocationGroup[]): number {
+    return groups.filter((group) => !group.key.startsWith('obs:')).length;
+}
+
 /** Stable, unique Svelte each-block key for an observation row inside a place disclosure. */
 export function ebirdObservationRowKey(entry: EbirdSightingLike, groupKey: string, index: number): string {
     const checklistId = (entry.checklist_id ?? '').trim();
@@ -80,48 +104,10 @@ function trimmedId(value: string | null | undefined): string {
     return (value ?? '').trim();
 }
 
-interface ParsedTimestamp {
-    ms: number | null;
-    hasTime: boolean;
-    raw: string;
-}
-
-function parseObservedTimestamp(value: string | null | undefined): ParsedTimestamp {
-    const raw = (value ?? '').trim();
-    if (!raw) return { ms: null, hasTime: false, raw: '' };
-
-    const dateOnly = DATE_ONLY_PATTERN.exec(raw);
-    if (dateOnly) {
-        const ms = Date.UTC(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]));
-        return { ms: Number.isFinite(ms) ? ms : null, hasTime: false, raw };
-    }
-
-    const localDt = LOCAL_DATETIME_PATTERN.exec(raw);
-    if (localDt) {
-        const frac = localDt[7] ? Number(localDt[7].slice(0, 3).padEnd(3, '0')) : 0;
-        const ms = Date.UTC(
-            Number(localDt[1]),
-            Number(localDt[2]) - 1,
-            Number(localDt[3]),
-            Number(localDt[4]),
-            Number(localDt[5]),
-            localDt[6] ? Number(localDt[6]) : 0,
-            frac
-        );
-        return { ms: Number.isFinite(ms) ? ms : null, hasTime: true, raw };
-    }
-
-    const parsed = Date.parse(raw);
-    if (Number.isFinite(parsed)) {
-        return { ms: parsed, hasTime: true, raw };
-    }
-    return { ms: null, hasTime: false, raw };
-}
-
 /** Sort eBird observations newest first across ISO, offset, space-separated, date-only, and missing timestamps. */
 function compareObservedDesc(a: EbirdSightingLike, b: EbirdSightingLike): number {
-    const left = parseObservedTimestamp(a.observed_at);
-    const right = parseObservedTimestamp(b.observed_at);
+    const left = parseTimestampString(a.observed_at);
+    const right = parseTimestampString(b.observed_at);
 
     if (left.ms !== null && right.ms !== null) {
         if (left.ms !== right.ms) return right.ms - left.ms;
@@ -144,8 +130,8 @@ function exactChecklistKey(item: EbirdSightingLike): string | null {
 }
 
 function sameTimestamp(a: EbirdSightingLike, b: EbirdSightingLike): boolean {
-    const left = parseObservedTimestamp(a.observed_at);
-    const right = parseObservedTimestamp(b.observed_at);
+    const left = parseTimestampString(a.observed_at);
+    const right = parseTimestampString(b.observed_at);
     if (left.ms !== null && right.ms !== null) {
         return left.ms === right.ms && left.hasTime === right.hasTime;
     }
@@ -162,13 +148,24 @@ function sameTaxon(a: EbirdSightingLike, b: EbirdSightingLike): boolean {
     return !codeA && !codeB && !nameA && !nameB;
 }
 
-function samePlaceForMatch(a: EbirdSightingLike, b: EbirdSightingLike): boolean {
+function samePlaceForMatch(
+    a: EbirdSightingLike,
+    b: EbirdSightingLike,
+    ambiguousLocationNames: ReadonlySet<string>
+): boolean {
     const locA = trimmedId(a.location_id);
     const locB = trimmedId(b.location_id);
     if (locA && locB) return locA === locB;
     const nameA = normalizedText(a.location_name);
     const nameB = normalizedText(b.location_name);
-    if (nameA && nameB) return nameA === nameB;
+    if (nameA && nameB) {
+        if (nameA !== nameB) return false;
+        // When two distinct location IDs share a name, a name-only report cannot safely claim either one.
+        if ((locA || locB) && ambiguousLocationNames.has(nameA)) {
+            return false;
+        }
+        return true;
+    }
     if (
         typeof a.lat === 'number' &&
         typeof a.lng === 'number' &&
@@ -180,14 +177,20 @@ function samePlaceForMatch(a: EbirdSightingLike, b: EbirdSightingLike): boolean 
     return false;
 }
 
-function isUnambiguousCrossSourceMatch(seed: EbirdSightingLike, fresh: EbirdSightingLike): boolean {
+function isUnambiguousCrossSourceMatch(
+    seed: EbirdSightingLike,
+    fresh: EbirdSightingLike,
+    ambiguousLocationNames: ReadonlySet<string>
+): boolean {
     const seedId = trimmedId(seed.checklist_id);
     const freshId = trimmedId(fresh.checklist_id);
-    if (seedId && freshId) {
-        return seedId === freshId && sameTaxon(seed, fresh);
-    }
-    // Only reconcile across missing checklist IDs when place, timestamp, taxon, and count all agree.
-    if (!samePlaceForMatch(seed, fresh)) return false;
+    // Exact ID matches are handled in pass 1; distinct known IDs never merge.
+    if (seedId && freshId) return false;
+    // Never merge two ID-less rows with each other.
+    if (!seedId && !freshId) return false;
+
+    // Only reconcile one missing checklist ID when place, timestamp, taxon, and count all agree.
+    if (!samePlaceForMatch(seed, fresh, ambiguousLocationNames)) return false;
     if (!sameTimestamp(seed, fresh)) return false;
     if (!sameTaxon(seed, fresh)) return false;
     const countA = typeof seed.how_many === 'number' && Number.isFinite(seed.how_many) ? Math.trunc(seed.how_many) : null;
@@ -228,7 +231,10 @@ function dedupeWithinSource<T extends EbirdSightingLike>(source: readonly T[] | 
     return result;
 }
 
-function buildNameToUniqueLocationId(items: readonly EbirdSightingLike[]): Map<string, string> {
+function buildLocationNameIndex(items: readonly EbirdSightingLike[]): {
+    unique: Map<string, string>;
+    ambiguous: Set<string>;
+} {
     const candidates = new Map<string, Set<string>>();
     for (const item of items) {
         const name = normalizedText(item.location_name);
@@ -242,12 +248,15 @@ function buildNameToUniqueLocationId(items: readonly EbirdSightingLike[]): Map<s
         set.add(locId);
     }
     const unique = new Map<string, string>();
+    const ambiguous = new Set<string>();
     for (const [name, ids] of candidates.entries()) {
         if (ids.size === 1) {
             unique.set(name, [...ids][0]);
+        } else if (ids.size > 1) {
+            ambiguous.add(name);
         }
     }
-    return unique;
+    return { unique, ambiguous };
 }
 
 function locationKeyFor(item: EbirdSightingLike, nameToLocId: Map<string, string>, fallbackIndex: number): string {
@@ -267,56 +276,75 @@ function locationKeyFor(item: EbirdSightingLike, nameToLocId: Map<string, string
 
 function countDistinctChecklists(entries: readonly EbirdSightingLike[]): number {
     const ids = new Set<string>();
-    let withoutId = 0;
     for (const entry of entries) {
         const id = trimmedId(entry.checklist_id);
         if (id) {
             ids.add(id);
-        } else {
-            withoutId += 1;
         }
     }
-    return ids.size + withoutId;
+    return ids.size;
 }
 
 /**
  * Merge optional Notable nearby checklists (which carry every checklist for a rare bird) with
  * `/api/ebird/nearby` results (which carry fresh review flags and the latest checklist per place),
- * reconciling missing IDs without collapsing distinct ID-less reports, and grouping by place newest first.
+ * matching exact checklist IDs first, never collapsing ID-less rows with each other, and grouping by place newest first.
  */
 export function mergeAndGroupEbirdSightings<T extends EbirdSightingLike>(
     nearby: readonly T[] | null | undefined,
     notable?: readonly T[] | null
 ): EbirdLocationGroup<T>[] {
-    const combined: T[] = dedupeWithinSource(notable);
+    const seeds: T[] = dedupeWithinSource(notable);
+    const freshItems: T[] = dedupeWithinSource(nearby);
     const matchedSeedIndices = new Set<number>();
+    const matchedFreshIndices = new Set<number>();
 
-    for (const fresh of dedupeWithinSource(nearby)) {
+    // Pass 1: exact checklist ID + taxon matches always claim their seed before any ID-less reconciliation.
+    for (const [freshIdx, fresh] of freshItems.entries()) {
         const freshExact = exactChecklistKey(fresh);
-        let matchIndex = -1;
-
-        if (freshExact !== null) {
-            matchIndex = combined.findIndex(
-                (seed, idx) => !matchedSeedIndices.has(idx) && exactChecklistKey(seed) === freshExact
-            );
-        }
-        if (matchIndex === -1) {
-            matchIndex = combined.findIndex(
-                (seed, idx) => !matchedSeedIndices.has(idx) && isUnambiguousCrossSourceMatch(seed, fresh)
-            );
-        }
-
-        if (matchIndex !== -1) {
-            combined[matchIndex] = mergeMatchedObservation(combined[matchIndex], fresh);
-            matchedSeedIndices.add(matchIndex);
-        } else {
-            combined.push(fresh);
+        if (freshExact === null) continue;
+        const seedIdx = seeds.findIndex(
+            (seed, idx) => !matchedSeedIndices.has(idx) && exactChecklistKey(seed) === freshExact
+        );
+        if (seedIdx !== -1) {
+            seeds[seedIdx] = mergeMatchedObservation(seeds[seedIdx], fresh);
+            matchedSeedIndices.add(seedIdx);
+            matchedFreshIndices.add(freshIdx);
         }
     }
 
+    // Pass 2: reconcile missing checklist IDs across sources only when one side carries an ID and the match is unambiguous.
+    const { ambiguous: ambiguousLocationNames } = buildLocationNameIndex([...seeds, ...freshItems]);
+    for (const [freshIdx, fresh] of freshItems.entries()) {
+        if (matchedFreshIndices.has(freshIdx)) continue;
+        const candidates: number[] = [];
+        for (const [seedIdx, seed] of seeds.entries()) {
+            if (matchedSeedIndices.has(seedIdx)) continue;
+            if (isUnambiguousCrossSourceMatch(seed, fresh, ambiguousLocationNames)) {
+                candidates.push(seedIdx);
+            }
+        }
+        if (candidates.length === 1) {
+            const targetIdx = candidates[0];
+            seeds[targetIdx] = mergeMatchedObservation(seeds[targetIdx], fresh);
+            matchedSeedIndices.add(targetIdx);
+            matchedFreshIndices.add(freshIdx);
+        } else if (candidates.length > 1) {
+            const allSeedsIdless = candidates.every((idx) => !trimmedId(seeds[idx].checklist_id));
+            const distinctSeedLocs = new Set(candidates.map((idx) => trimmedId(seeds[idx].location_id)));
+            if (allSeedsIdless && distinctSeedLocs.size <= 1) {
+                const targetIdx = candidates[0];
+                seeds[targetIdx] = mergeMatchedObservation(seeds[targetIdx], fresh);
+                matchedSeedIndices.add(targetIdx);
+                matchedFreshIndices.add(freshIdx);
+            }
+        }
+    }
+
+    const combined: T[] = [...seeds, ...freshItems.filter((_, idx) => !matchedFreshIndices.has(idx))];
     if (combined.length === 0) return [];
 
-    const nameToLocId = buildNameToUniqueLocationId(combined);
+    const { unique: nameToLocId } = buildLocationNameIndex(combined);
     const groups = new Map<string, EbirdLocationGroup<T>>();
     for (const [index, item] of combined.entries()) {
         const key = locationKeyFor(item, nameToLocId, index);
@@ -330,7 +358,7 @@ export function mergeAndGroupEbirdSightings<T extends EbirdSightingLike>(
                 lng: typeof item.lng === 'number' && Number.isFinite(item.lng) ? item.lng : null,
                 latest: item,
                 checklists: [item],
-                checklistCount: 1
+                checklistCount: 0
             });
             continue;
         }

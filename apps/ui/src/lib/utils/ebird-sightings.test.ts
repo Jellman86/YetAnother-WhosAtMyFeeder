@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+    countKnownEbirdPlaces,
     ebirdChecklistUrl,
     ebirdObservationRowKey,
     formatEbirdBirdCount,
+    formatEbirdGroupCountLabel,
     mergeAndGroupEbirdSightings,
     type EbirdSightingLike
 } from './ebird-sightings';
+import { formatDateTime } from './datetime';
 
 function sighting(overrides: Partial<EbirdSightingLike> = {}): EbirdSightingLike {
     return {
@@ -181,14 +184,132 @@ describe('mergeAndGroupEbirdSightings', () => {
         expect(groups[0].checklists.some((c) => c.checklist_id === 'S900')).toBe(true);
     });
 
-    it('sorts mixed ISO, offset, space-separated, date-only, and missing timestamps chronologically', () => {
+    it('sorts mixed ISO, offset, space-separated, date-only, and missing timestamps in display order', () => {
+        // Pick an offset timestamp that sits strictly between 08:00 and 09:00 browser-local in every timezone
+        // and another strictly after 09:00 browser-local, so the order matches what formatDateTime renders.
+        const localEightThirty = new Date(2026, 11, 1, 8, 30, 0);
+        const localNineThirty = new Date(2026, 11, 1, 9, 30, 0);
+        const toPlusTwo = (date: Date): string => {
+            const shifted = new Date(date.getTime() + 2 * 60 * 60 * 1000);
+            const pad = (n: number) => String(n).padStart(2, '0');
+            return `${shifted.getUTCFullYear()}-${pad(shifted.getUTCMonth() + 1)}-${pad(shifted.getUTCDate())}T${pad(shifted.getUTCHours())}:${pad(shifted.getUTCMinutes())}:00+02:00`;
+        };
         const groups = mergeAndGroupEbirdSightings([
             sighting({ checklist_id: 'S1', observed_at: '2026-12-01T08:00:00' }),
             sighting({ checklist_id: 'S2', observed_at: '2026-12-01 09:00' }),
             sighting({ checklist_id: 'S3', observed_at: '2026-12-01' }),
             sighting({ checklist_id: 'S4', observed_at: null }),
-            sighting({ checklist_id: 'S5', observed_at: '2026-12-01T11:30:00+02:00' }) // 09:30Z -> newest!
+            sighting({ checklist_id: 'S5', observed_at: toPlusTwo(localNineThirty) }),
+            sighting({ checklist_id: 'S6', observed_at: toPlusTwo(localEightThirty) })
         ]);
-        expect(groups[0].checklists.map((c) => c.checklist_id)).toEqual(['S5', 'S2', 'S1', 'S3', 'S4']);
+        expect(groups[0].checklists.map((c) => c.checklist_id)).toEqual(['S5', 'S2', 'S6', 'S1', 'S3', 'S4']);
+    });
+
+    it('keeps sorted order aligned with browser-local formatDateTime for mixed offset and offset-less timestamps', () => {
+        const items = [
+            sighting({ checklist_id: 'S_LOCAL', observed_at: '2026-12-01 09:00' }),
+            sighting({ checklist_id: 'S_OFFSET', observed_at: '2026-12-01T11:30:00+02:00' })
+        ];
+        const groups = mergeAndGroupEbirdSightings(items);
+        const ordered = groups[0].checklists;
+        const displayedTimes = ordered.map((item) => new Date(item.observed_at!).getTime());
+        expect(displayedTimes[0]).toBeGreaterThanOrEqual(displayedTimes[1]);
+        // Also ensure formatDateTime succeeds for each timestamp in order.
+        expect(ordered.map((item) => formatDateTime(item.observed_at))).toHaveLength(2);
+    });
+
+    it('keeps two matching ID-less nearby rows separate even when the notable seed is empty', () => {
+        const nearby = [
+            sighting({ checklist_id: null, location_id: 'L100', location_name: 'Pond', observed_at: '2026-12-02 09:00', how_many: 1 }),
+            sighting({ checklist_id: null, location_id: 'L100', location_name: 'Pond', observed_at: '2026-12-02 09:00', how_many: 1 })
+        ];
+        const groups = mergeAndGroupEbirdSightings(nearby, []);
+        expect(groups).toHaveLength(1);
+        expect(groups[0].checklists).toHaveLength(2);
+    });
+
+    it('never merges two ID-less rows across notable and nearby sources', () => {
+        const notable = [
+            sighting({ checklist_id: null, location_id: 'L100', location_name: 'Pond', observed_at: '2026-12-02 09:00', how_many: 1 })
+        ];
+        const nearby = [
+            sighting({ checklist_id: null, location_id: 'L100', location_name: 'Pond', observed_at: '2026-12-02 09:00', how_many: 1 })
+        ];
+        const groups = mergeAndGroupEbirdSightings(nearby, notable);
+        expect(groups).toHaveLength(1);
+        expect(groups[0].checklists).toHaveLength(2);
+    });
+
+    it('matches exact checklist IDs before ID-less nearby rows so a seed is not stolen and duplicated', () => {
+        const notable = [
+            sighting({ checklist_id: 'S101', location_id: 'L100', location_name: 'Pond', observed_at: '2026-12-02 09:00', how_many: 1, obs_valid: false, obs_reviewed: false })
+        ];
+        const nearby = [
+            sighting({ checklist_id: null, location_id: 'L100', location_name: 'Pond', observed_at: '2026-12-02 09:00', how_many: 1 }),
+            sighting({ checklist_id: 'S101', location_id: 'L100', location_name: 'Pond', observed_at: '2026-12-02 09:00', how_many: 1, obs_valid: true, obs_reviewed: true })
+        ];
+        const groups = mergeAndGroupEbirdSightings(nearby, notable);
+        expect(groups).toHaveLength(1);
+        expect(groups[0].checklists).toHaveLength(2);
+        const withId = groups[0].checklists.filter((c) => c.checklist_id === 'S101');
+        expect(withId).toHaveLength(1);
+        expect(withId[0].obs_valid).toBe(true);
+        expect(groups[0].checklists.filter((c) => !c.checklist_id)).toHaveLength(1);
+    });
+
+    it('does not assign a name-only report to the first location when two location IDs share a name', () => {
+        const notable = [
+            sighting({ checklist_id: 'S1', location_id: 'L100', location_name: 'City Park', observed_at: '2026-12-02 09:00', how_many: 1, lat: 43.1, lng: -85.1 }),
+            sighting({ checklist_id: 'S2', location_id: 'L200', location_name: 'City Park', observed_at: '2026-12-02 09:00', how_many: 1, lat: 43.2, lng: -85.2 })
+        ];
+        const nearby = [
+            sighting({ checklist_id: null, location_id: null, location_name: 'City Park', observed_at: '2026-12-02 09:00', how_many: 1, lat: null, lng: null })
+        ];
+        const groups = mergeAndGroupEbirdSightings(nearby, notable);
+        expect(groups).toHaveLength(3);
+        expect(groups.find((g) => g.key === 'loc:L100')?.checklists).toHaveLength(1);
+        expect(groups.find((g) => g.key === 'loc:L200')?.checklists).toHaveLength(1);
+        expect(groups.find((g) => g.key === 'name:city park')?.checklists).toHaveLength(1);
+    });
+
+    it('counts only known checklist IDs and labels ID-less or mixed groups honestly as reports', () => {
+        const t = (key: string, options?: { values?: { count?: number }; default?: string }) => {
+            const count = options?.values?.count ?? 0;
+            if (key === 'species_detail.ebird_checklists_count') return count === 1 ? '1 checklist' : `${count} checklists`;
+            if (key === 'dashboard.notable_nearby.reports') return count === 1 ? '1 report' : `${count} reports`;
+            return options?.default ?? key;
+        };
+
+        const twoIdless = mergeAndGroupEbirdSightings([
+            sighting({ checklist_id: null, observed_at: '2026-12-02 09:00' }),
+            sighting({ checklist_id: null, observed_at: '2026-12-02 08:00' })
+        ]);
+        expect(twoIdless[0].checklistCount).toBe(0);
+        expect(formatEbirdGroupCountLabel(twoIdless[0], t)).toBe('2 reports');
+
+        const mixed = mergeAndGroupEbirdSightings([
+            sighting({ checklist_id: 'S1', observed_at: '2026-12-02 09:00' }),
+            sighting({ checklist_id: 'S2', observed_at: '2026-12-02 08:30' }),
+            sighting({ checklist_id: null, observed_at: '2026-12-02 08:00' })
+        ]);
+        expect(mixed[0].checklistCount).toBe(2);
+        expect(formatEbirdGroupCountLabel(mixed[0], t)).toBe('3 reports');
+
+        const twoKnown = mergeAndGroupEbirdSightings([
+            sighting({ checklist_id: 'S1', observed_at: '2026-12-02 09:00' }),
+            sighting({ checklist_id: 'S2', observed_at: '2026-12-02 08:00' })
+        ]);
+        expect(twoKnown[0].checklistCount).toBe(2);
+        expect(formatEbirdGroupCountLabel(twoKnown[0], t)).toBe('2 checklists');
+    });
+
+    it('counts only places with known location metadata (ID, name, or coordinates)', () => {
+        const groups = mergeAndGroupEbirdSightings([
+            sighting({ checklist_id: 'S1', location_id: 'L100', location_name: 'Pond', observed_at: '2026-12-02 09:00' }),
+            sighting({ checklist_id: 'S2', location_id: 'L200', location_name: null, lat: null, lng: null, observed_at: '2026-12-02 08:00' }),
+            sighting({ checklist_id: 'S3', location_id: null, location_name: null, lat: null, lng: null, observed_at: '2026-12-02 07:00' })
+        ]);
+        expect(groups).toHaveLength(3);
+        expect(countKnownEbirdPlaces(groups)).toBe(2);
     });
 });

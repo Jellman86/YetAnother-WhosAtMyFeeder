@@ -8,8 +8,10 @@ interface FakeElement {
     href: string;
     target: string;
     rel: string;
+    attributes: Record<string, string>;
     children: FakeElement[];
     append: (...nodes: FakeElement[]) => void;
+    setAttribute: (name: string, value: string) => void;
 }
 
 function installFakeDocument() {
@@ -21,9 +23,13 @@ function installFakeDocument() {
             href: '',
             target: '',
             rel: '',
+            attributes: {},
             children: [],
             append(...nodes: FakeElement[]) {
                 this.children.push(...nodes);
+            },
+            setAttribute(name: string, value: string) {
+                this.attributes[name] = value;
             }
         };
         return node;
@@ -90,5 +96,24 @@ describe('markerPopup', () => {
             }) as unknown as FakeElement | null;
             expect(findAnchor(node)).toBeNull();
         }
+    });
+
+    it('applies data-ebird-report-taxon to tagged popup lines and rejects non-data attributes', () => {
+        installFakeDocument();
+        const node = markerPopup({
+            lat: 42.948,
+            lng: -85.578,
+            title: 'Cascade Hills Country Club',
+            popupLines: [
+                { text: 'Fox Sparrow (Red)', dataAttribute: 'data-ebird-report-taxon' },
+                { text: '2026-12-02 15:45', dataAttribute: 'onclick' }
+            ]
+        }) as unknown as FakeElement | null;
+        expect(node).not.toBeNull();
+        const paragraphs = node?.children ?? [];
+        expect(paragraphs[1]?.textContent).toBe('Fox Sparrow (Red)');
+        expect(paragraphs[1]?.attributes).toEqual({ 'data-ebird-report-taxon': '' });
+        expect(paragraphs[2]?.textContent).toBe('2026-12-02 15:45');
+        expect(paragraphs[2]?.attributes).toEqual({});
     });
 });

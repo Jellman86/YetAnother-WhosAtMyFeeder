@@ -63,6 +63,29 @@ describe('groupNotableObservations', () => {
         ]);
         expect(groups).toHaveLength(1);
         expect(groups[0].reports).toBe(2);
+        expect(groups[0].placeCount).toBe(1);
         expect(groups[0].locations).toEqual(['Muskegon Park']);
+    });
+
+    it('counts a second place that has a valid location_id and no name so Dashboard and modal agree', () => {
+        const groups = groupNotableObservations([
+            shrike('2026-09-03 09:10', 'Muskegon Park', { location_id: 'L100', checklist_id: 'S1' }),
+            shrike('2026-09-03 08:40', '', { location_id: 'L200', location_name: null, checklist_id: 'S2' })
+        ]);
+        expect(groups).toHaveLength(1);
+        expect(groups[0].reports).toBe(2);
+        expect(groups[0].placeCount).toBe(2);
+        expect(groups[0].locations).toEqual(['Muskegon Park']);
+    });
+
+    it('does not count reports with no location metadata at all as places', () => {
+        const groups = groupNotableObservations([
+            shrike('2026-09-03 09:10', '', { location_id: null, location_name: null, lat: null, lng: null, checklist_id: 'S1' }),
+            shrike('2026-09-03 08:40', '', { location_id: null, location_name: null, lat: null, lng: null, checklist_id: 'S2' })
+        ]);
+        expect(groups).toHaveLength(1);
+        expect(groups[0].reports).toBe(2);
+        expect(groups[0].placeCount).toBe(0);
+        expect(groups[0].locations).toEqual([]);
     });
 });

@@ -5,9 +5,11 @@
     import { ebirdSightingStatus, ebirdStatusLabel } from '../utils/ebird-sighting-status';
     import { ebirdReportTaxonName, shouldShowEbirdReportTaxa } from '../utils/ebird-sighting-taxon';
     import {
+        countKnownEbirdPlaces,
         ebirdChecklistUrl,
         ebirdObservationRowKey,
         formatEbirdBirdCount,
+        formatEbirdGroupCountLabel,
         mergeAndGroupEbirdSightings,
         type EbirdLocationGroup
     } from '../utils/ebird-sightings';
@@ -201,6 +203,7 @@
         ebirdLocationGroups.flatMap((group) => group.checklists)
     );
     const ebirdTotalReports = $derived(ebirdAllSightings.length);
+    const ebirdPlaceCount = $derived(countKnownEbirdPlaces(ebirdLocationGroups));
     const ebirdVisibleGroups = $derived(
         ebirdShowAllLocations ? ebirdLocationGroups : ebirdLocationGroups.slice(0, EBIRD_INITIAL_LOCATIONS)
     );
@@ -230,6 +233,8 @@
 
     let ebirdListElement = $state<HTMLElement | null>(null);
     let ebirdRequestVersion = 0;
+    let seasonalityRequestVersion = 0;
+    let rangeMapRequestVersion = 0;
 
     function toggleEbirdLocation(key: string) {
         ebirdExpandedLocations = {
@@ -246,19 +251,6 @@
             const newlyRevealed = ebirdListElement?.querySelectorAll<HTMLElement>('[data-ebird-nearby-row]')[EBIRD_INITIAL_LOCATIONS];
             newlyRevealed?.focus();
         }
-    }
-
-    function formatGroupCountLabel(group: EbirdLocationGroup<EbirdObservation>): string {
-        if (group.checklistCount > 1) {
-            return $_('species_detail.ebird_checklists_count', {
-                values: { count: group.checklistCount },
-                default: '{count, plural, one {# checklist} other {# checklists}}'
-            });
-        }
-        return $_('dashboard.notable_nearby.reports', {
-            values: { count: group.checklists.length },
-            default: '{count, plural, one {# report} other {# reports}}'
-        });
     }
     /** A bar chart's counts as a table: one row per bar, under the chart's own labels. */
     function countsTable(heading: string, labels: readonly string[], counts: readonly number[]): { columns: string[]; rows: string[][] } {
@@ -368,25 +360,32 @@
     }
 
     async function loadSeasonality(taxonId: number) {
+        const version = ++seasonalityRequestVersion;
         seasonalityLoading = true;
         try {
             // Use local coords if available for local context
             const lat = settingsStore.settings?.location_latitude ?? undefined;
             const lng = settingsStore.settings?.location_longitude ?? undefined;
             const res = await fetchSeasonality(taxonId, lat, lng);
+            if (destroyed || version !== seasonalityRequestVersion) return;
             seasonality = { month_counts: res.month_counts, total: res.total_observations, local: res.local };
         } catch (e) {
+            if (destroyed || version !== seasonalityRequestVersion) return;
             console.error('Failed to load seasonality', e);
         } finally {
-            seasonalityLoading = false;
+            if (!destroyed && version === seasonalityRequestVersion) {
+                seasonalityLoading = false;
+            }
         }
     }
 
     async function loadRangeMap(name: string, scientificName?: string) {
+        const version = ++rangeMapRequestVersion;
         rangeMapLoading = true;
         rangeMapError = null;
         try {
             const res = await fetchSpeciesRange(name, scientificName);
+            if (destroyed || version !== rangeMapRequestVersion) return;
             if (res.status === 'ok' && res.map_tile_url) {
                 rangeMap = { tileUrl: res.map_tile_url, source: res.source ?? null, sourceUrl: res.source_url ?? null };
             } else {
@@ -394,10 +393,13 @@
                 rangeMapError = res.message || 'Range map unavailable';
             }
         } catch (e) {
+            if (destroyed || version !== rangeMapRequestVersion) return;
             rangeMapError = getErrorMessage(e) || 'Range map unavailable';
             rangeMap = null;
         } finally {
-            rangeMapLoading = false;
+            if (!destroyed && version === rangeMapRequestVersion) {
+                rangeMapLoading = false;
+            }
         }
     }
 
@@ -453,6 +455,8 @@
         const targetSpecies = speciesName;
         const targetCode = ebirdSpeciesCode;
         ebirdRequestVersion += 1;
+        seasonalityRequestVersion += 1;
+        rangeMapRequestVersion += 1;
         loading = true;
         error = null;
         stats = null;
@@ -463,7 +467,9 @@
         ebirdShowAllLocations = false;
         ebirdExpandedLocations = {};
         seasonality = null;
+        seasonalityLoading = false;
         rangeMap = null;
+        rangeMapLoading = false;
         rangeMapError = null;
         isUnknownBird = isUnknownLabel(targetSpecies);
 
@@ -533,6 +539,8 @@
             destroyed = true;
             detailsRequestVersion += 1;
             ebirdRequestVersion += 1;
+            seasonalityRequestVersion += 1;
+            rangeMapRequestVersion += 1;
             statsLoader.dispose();
             document.body.style.overflow = previousOverflow;
         };
@@ -923,7 +931,7 @@
                                             <h3 class="text-sm font-semibold text-strong">eBird · {showEbirdNearby ? $_('species_detail.recent_sightings') : $_('dashboard.notable_nearby.title')}</h3>
                                             <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5">
                                                 <span class="text-xs font-medium text-muted" data-ebird-nearby-summary>
-                                                    {ebirdRadiusLabel} · {ebirdDaysBack}d{#if !ebirdNearbyLoading && ebirdLocationGroups.length > 0}{` · ${$_('dashboard.notable_nearby.reports', { values: { count: ebirdTotalReports }, default: '{count, plural, one {# report} other {# reports}}' })} · ${$_('dashboard.notable_nearby.places', { values: { count: ebirdLocationGroups.length }, default: '{count, plural, one {# place} other {# places}}' })}`}{/if}
+                                                    {ebirdRadiusLabel} · {ebirdDaysBack}d{#if !ebirdNearbyLoading && ebirdTotalReports > 0}{` · ${$_('dashboard.notable_nearby.reports', { values: { count: ebirdTotalReports }, default: '{count, plural, one {# report} other {# reports}}' })}`}{#if ebirdPlaceCount > 0}{` · ${$_('dashboard.notable_nearby.places', { values: { count: ebirdPlaceCount }, default: '{count, plural, one {# place} other {# places}}' })}`}{/if}{/if}
                                                 </span>
                                             </div>
                                         </div>
@@ -951,7 +959,11 @@
                                         </p>
                                     {:else if ebirdNearby?.warning}
                                         <p class="text-xs font-semibold text-status-attention mb-2" role="status" data-ebird-nearby-notice>
-                                            {ebirdNearby.warning}{#if hasNotableSeed}{` · ${$_('dashboard.notable_nearby.title')}`}{/if}
+                                            {hasNotableSeed
+                                                ? $_('species_detail.ebird_fallback_notable_only', {
+                                                      default: 'Could not match this species on eBird; showing Notable nearby reports only.'
+                                                  })
+                                                : ebirdNearby.warning}
                                         </p>
                                     {/if}
                                     {#if ebirdLocationGroups.length === 0}
@@ -968,10 +980,10 @@
                                                         const taxon = ebirdShowReportTaxa ? ebirdReportTaxonName(r, showCommon, preferSci) : null;
                                                         const checklistHref = ebirdChecklistUrl(r.checklist_id);
                                                         const lines = [
-                                                            ...(taxon ? [taxon] : []),
+                                                            ...(taxon ? [{ text: taxon, dataAttribute: 'data-ebird-report-taxon' }] : []),
                                                             formatEbirdDate(r.observed_at),
                                                             formatEbirdBirdCount(r.how_many, $_),
-                                                            ...(group.checklists.length > 1 ? [formatGroupCountLabel(group)] : []),
+                                                            ...(group.checklists.length > 1 ? [formatEbirdGroupCountLabel(group, $_)] : []),
                                                             ...(status ? [status] : [])
                                                         ];
                                                         return {
@@ -1003,7 +1015,7 @@
                                                 {@const birdCountLabel = formatEbirdBirdCount(obs.how_many, $_)}
                                                 {@const hasMultiple = group.checklists.length > 1}
                                                 {@const expanded = Boolean(ebirdExpandedLocations[group.key])}
-                                                <div tabindex="-1" class="p-2.5 rounded-xl bg-surface border border-line-soft transition-colors focus:outline-hidden" data-ebird-nearby-row>
+                                                <div tabindex="-1" class="p-2.5 rounded-xl bg-surface border border-line-soft transition-colors focus:outline-hidden focus-ring" data-ebird-nearby-row>
                                                     <div class="flex items-start justify-between gap-3">
                                                         <div class="min-w-0">
                                                             <p class="text-xs font-bold text-ink wrap-break-word">{group.locationName || $_('common.unknown_location')}</p>
@@ -1026,7 +1038,7 @@
                                                                     class="mt-1.5 inline-flex min-h-7 items-center gap-1 rounded-md text-xs font-semibold text-accent-ink hover:underline underline-offset-2 focus-ring"
                                                                     data-ebird-location-toggle
                                                                 >
-                                                                    {formatGroupCountLabel(group)}
+                                                                    {formatEbirdGroupCountLabel(group, $_)}
                                                                     <svg class="h-3.5 w-3.5 transition-transform {expanded ? 'rotate-180' : ''}" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                                                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
                                                                     </svg>

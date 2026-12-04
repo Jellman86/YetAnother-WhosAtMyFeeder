@@ -489,6 +489,10 @@ test('Dashboard Notable nearby passes foxsp1, names report taxa under a group he
     await expect(rows.nth(1)).toContainText('Millennium Park');
     // The species-level report is explicitly named as Fox Sparrow rather than posing as Fox Sparrow (Red).
     await expect(rows.nth(1).locator('[data-ebird-report-taxon]')).toHaveText('Fox Sparrow');
+    await dialog.locator('.leaflet-marker-icon[title="Cascade Hills Country Club"]').dispatchEvent('click');
+    const foxPopup = dialog.locator('.leaflet-popup-content', { hasText: 'Cascade Hills Country Club' });
+    await expect(foxPopup).toHaveCount(1);
+    await expect(foxPopup.locator('[data-ebird-report-taxon]')).toHaveText('Fox Sparrow (Red)');
     await expect(dialog.locator('[data-ebird-pending-note]')).toBeVisible();
 
     expect(nearbyRequests).toHaveLength(1);
@@ -735,14 +739,21 @@ test('Multi-checklist Notable nearby bird shows bird counts, expandable checklis
     await expect(popup.locator('a')).toHaveAttribute('href', 'https://ebird.org/checklist/S414118369');
     await expect(popup.locator('a')).toHaveAttribute('target', '_blank');
 
-    // Reveal the remaining 2 places beyond the initial 6.
+    // Reveal the remaining 2 places beyond the initial 6 via keyboard and verify visible focus handoff.
     const showAll = dialog.locator('[data-ebird-show-all-locations]');
     await expect(showAll).toHaveAttribute('aria-expanded', 'false');
     await expect(showAll).toHaveText('Show all 8 places');
-    await showAll.click();
+    await showAll.focus();
+    await page.keyboard.press('Enter');
     await expect(showAll).toHaveAttribute('aria-expanded', 'true');
     await expect(rows).toHaveCount(8);
     await expect(rows.nth(6)).toBeFocused();
+    const revealedFocus = await rows.nth(6).evaluate((el) => ({
+        focusVisible: el.matches(':focus-visible'),
+        boxShadow: getComputedStyle(el).boxShadow
+    }));
+    expect(revealedFocus.focusVisible).toBe(true);
+    expect(revealedFocus.boxShadow).not.toBe('none');
     await expect(rows.nth(7)).toContainText('Spring Lake');
     await expect(showAll).toHaveText('Show fewer places');
 
@@ -853,6 +864,203 @@ test('Shared checklist with two taxa expands cleanly, fresh nearby review flags 
     await expect(dialog.locator('[data-ebird-nearby-row]')).toHaveCount(1);
     await expect(dialog.locator('[data-ebird-nearby-row]').first()).toContainText('Cascade Hills Country Club');
     expect(rarityOnlyNearbyCalls).toBe(0);
+
+    expect(pageErrors).toEqual([]);
+});
+
+test('Unnamed places keep Dashboard and modal counts aligned, warnings match listed rows, and map popups tag report taxa (#1173)', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+
+    await openDashboardWithNotable(page, 'owner');
+
+    // 1. Two places where the second has a valid location_id and no name, plus two ID-less reports at the first place.
+    const notableMissingMeta = [
+        {
+            species_code: 'snogoo',
+            common_name: 'Snow Goose',
+            scientific_name: 'Anser caerulescens',
+            location_name: 'Myers Lake Park',
+            location_id: 'L100',
+            checklist_id: null,
+            observed_at: '2026-12-03 14:15',
+            how_many: 1,
+            lat: 43.13,
+            lng: -85.51,
+            obs_valid: true,
+            obs_reviewed: true,
+            thumbnail_url: null
+        },
+        {
+            species_code: 'snogoo',
+            common_name: 'Snow Goose',
+            scientific_name: 'Anser caerulescens',
+            location_name: 'Myers Lake Park',
+            location_id: 'L100',
+            checklist_id: null,
+            observed_at: '2026-12-03 12:00',
+            how_many: 2,
+            lat: 43.13,
+            lng: -85.51,
+            obs_valid: true,
+            obs_reviewed: true,
+            thumbnail_url: null
+        },
+        {
+            species_code: 'snogoo',
+            common_name: 'Snow Goose',
+            scientific_name: 'Anser caerulescens',
+            location_name: null,
+            location_id: 'L200',
+            checklist_id: 'S414118900',
+            observed_at: '2026-12-02 10:00',
+            how_many: 1,
+            lat: 43.2,
+            lng: -85.6,
+            obs_valid: true,
+            obs_reviewed: true,
+            thumbnail_url: null
+        }
+    ];
+
+    await page.route('**/api/ebird/notable*', (route) => route.fulfill({ json: { status: 'ok', results: notableMissingMeta } }));
+    await page.route('**/api/ebird/nearby*', (route) => {
+        const url = new URL(route.request().url());
+        const name = url.searchParams.get('species_name');
+        if (name === 'Snow Goose') {
+            return route.fulfill({
+                json: {
+                    status: 'ok',
+                    species_name: 'Snow Goose',
+                    species_code: null,
+                    warning: 'Species code not found for provided name(s); returning general nearby sightings',
+                    results: [
+                        {
+                            species_code: 'mallar3',
+                            common_name: 'Mallard',
+                            scientific_name: 'Anas platyrhynchos',
+                            location_name: 'Unrelated Pond',
+                            location_id: 'L999',
+                            checklist_id: 'S999',
+                            observed_at: '2026-12-03 16:00',
+                            how_many: 4,
+                            lat: 43.0,
+                            lng: -85.0,
+                            obs_valid: true,
+                            obs_reviewed: true
+                        }
+                    ]
+                }
+            });
+        }
+        return route.fulfill({
+            json: {
+                status: 'ok',
+                species_name: name,
+                species_code: null,
+                warning: 'Species code not found for provided name(s); returning general nearby sightings',
+                results: []
+            }
+        });
+    });
+
+    await page.reload();
+    const notable = page.locator('[data-dashboard-notable-nearby]');
+    await expect(notable).toContainText('3 reports', { timeout: 15_000 });
+    // Second place has location_id L200 and no name, so Dashboard counts both places just like the modal.
+    await expect(notable).toContainText('2 places');
+
+    await notable.getByRole('button', { name: /Snow Goose/ }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible({ timeout: 15_000 });
+    await expect(dialog.locator('[data-ebird-nearby-summary]')).toContainText('3 reports · 2 places');
+
+    // Modal warning matches what is listed (Notable reports only), never claiming general sightings are returned.
+    const notice = dialog.locator('[data-ebird-nearby-notice]');
+    await expect(notice).toBeVisible();
+    await expect(notice).toContainText('Could not match this species on eBird; showing Notable nearby reports only.');
+    await expect(notice).not.toContainText('returning general nearby sightings');
+    await expect(dialog.locator('[data-ebird-nearby-list]')).not.toContainText('Unrelated Pond');
+
+    // Two ID-less reports at Myers Lake Park are labelled "2 reports", never "2 checklists".
+    const firstRow = dialog.locator('[data-ebird-nearby-row]').first();
+    await expect(firstRow.locator('[data-ebird-location-toggle]')).toContainText('2 reports');
+
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+
+    // 2. On the bird record, a fallback warning with zero rows is still shown instead of hidden.
+    await page.locator('[data-field-log-row] [data-field-log-action]').first().click();
+    const recordDialog = page.locator('[data-detection-detail-modal]');
+    await expect(recordDialog).toBeVisible({ timeout: 15_000 });
+    await expect(recordDialog.locator('[data-detection-reference-sightings] [data-ebird-warning]')).toContainText(
+        'Species code not found for provided name(s); returning general nearby sightings'
+    );
+    await expect(recordDialog.locator('[data-detection-reference-sightings]')).toContainText('No recent sightings nearby.');
+
+    await page.keyboard.press('Escape');
+    await expect(recordDialog).toHaveCount(0);
+
+    // 3. On the bird record, when general fallback returns rows, the map popup tags its taxon with data-ebird-report-taxon
+    //    and keyboard expansion of >5 places focuses the newly revealed row with a visible focus ring.
+    await page.route('**/api/ebird/nearby*', (route) => route.fulfill({
+        json: {
+            status: 'ok',
+            species_name: 'Eurasian Blackbird',
+            species_code: null,
+            warning: 'Species code not found for provided name(s); returning general nearby sightings',
+            results: [
+                {
+                    species_code: 'foxsp1',
+                    common_name: 'Fox Sparrow (Red)',
+                    scientific_name: 'Passerella iliaca',
+                    location_name: 'Cascade Hills Country Club',
+                    location_id: 'L501',
+                    checklist_id: 'S414118501',
+                    observed_at: '2026-12-03 15:00',
+                    how_many: 2,
+                    lat: 42.948,
+                    lng: -85.578,
+                    obs_valid: true,
+                    obs_reviewed: true
+                },
+                ...['Place Two', 'Place Three', 'Place Four', 'Place Five', 'Place Six'].map((place, index) => ({
+                    species_code: 'foxspa',
+                    common_name: 'Fox Sparrow',
+                    scientific_name: 'Passerella iliaca',
+                    location_name: place,
+                    location_id: `L51${index}`,
+                    checklist_id: `S41411860${index}`,
+                    observed_at: `2026-12-02 1${5 - index}:00`,
+                    how_many: 1,
+                    lat: 42.95 + index * 0.01,
+                    lng: -85.58 - index * 0.01,
+                    obs_valid: true,
+                    obs_reviewed: true
+                }))
+            ]
+        }
+    }));
+
+    await page.locator('[data-field-log-row] [data-field-log-action]').first().click();
+    await expect(recordDialog).toBeVisible({ timeout: 15_000 });
+    await expect(recordDialog.locator('[data-detection-reference-sightings] [data-ebird-report-taxon]').first()).toHaveText('Fox Sparrow (Red)');
+    await recordDialog.locator('[data-detection-reference-sightings] .leaflet-marker-icon[title="Cascade Hills Country Club"]').dispatchEvent('click');
+    const recordPopup = recordDialog.locator('[data-detection-reference-sightings] .leaflet-popup-content', { hasText: 'Cascade Hills Country Club' });
+    await expect(recordPopup).toHaveCount(1);
+    await expect(recordPopup.locator('[data-ebird-report-taxon]')).toHaveText('Fox Sparrow (Red)');
+
+    const recordShowAll = recordDialog.locator('[data-detection-reference-sightings] [data-ebird-show-all-locations]');
+    await recordShowAll.focus();
+    await page.keyboard.press('Enter');
+    const revealedRecordRow = recordDialog.locator('[data-detection-reference-sightings] > ul > li').nth(5);
+    await expect(revealedRecordRow).toBeFocused();
+    const recordFocus = await revealedRecordRow.evaluate((el) => ({
+        focusVisible: el.matches(':focus-visible'),
+        boxShadow: getComputedStyle(el).boxShadow
+    }));
+    expect(recordFocus.focusVisible).toBe(true);
+    expect(recordFocus.boxShadow).not.toBe('none');
 
     expect(pageErrors).toEqual([]);
 });

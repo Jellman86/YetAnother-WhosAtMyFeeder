@@ -29,6 +29,7 @@
   "ebird_checklists_count": "{count, plural, other {#份记录单}}",
   "ebird_show_all_locations": "{count, plural, other {显示全部 # 个地点}}",
   "ebird_show_fewer_locations": "收起地点",
+  "ebird_fallback_notable_only": "无法在 eBird 中匹配此物种；仅显示“附近的稀有记录”中的报告。",
   "inat_observations": "iNaturalist 观察记录",
   "time_of_day": "时间段",
   "day_of_week": "星期几",

@@ -17,6 +17,7 @@
         ebirdChecklistUrl,
         ebirdObservationRowKey,
         formatEbirdBirdCount,
+        formatEbirdGroupCountLabel,
         mergeAndGroupEbirdSightings,
         type EbirdLocationGroup
     } from '../../utils/ebird-sightings';
@@ -114,19 +115,6 @@
             const newlyRevealed = sightingsListElement?.querySelectorAll<HTMLElement>(':scope > li')[INITIAL_LOCATIONS];
             newlyRevealed?.focus();
         }
-    }
-
-    function formatGroupCountLabel(group: EbirdLocationGroup<EbirdObservation>): string {
-        if (group.checklistCount > 1) {
-            return $_('species_detail.ebird_checklists_count', {
-                values: { count: group.checklistCount },
-                default: '{count, plural, one {# checklist} other {# checklists}}'
-            });
-        }
-        return $_('dashboard.notable_nearby.reports', {
-            values: { count: group.checklists.length },
-            default: '{count, plural, one {# report} other {# reports}}'
-        });
     }
 
     async function loadInfo(name: string): Promise<void> {
@@ -286,15 +274,16 @@
                     </div>
                 {:else if sightingsError}
                     <p class="text-xs font-semibold text-status-fail" role="status">{sightingsError}</p>
-                {:else if locationGroups.length === 0}
-                    <p class="text-sm text-muted">
-                        {$_('detection.ebird_none_nearby')}
-                        <span class="block text-xs">{$_('detection.ebird_try_radius')}</span>
-                    </p>
-                {:else if sightings}
-                    {#if sightings.warning}
+                {:else}
+                    {#if sightings?.warning}
                         <p class="text-xs font-medium text-muted" role="status" data-ebird-warning>{sightings.warning}</p>
                     {/if}
+                    {#if locationGroups.length === 0}
+                        <p class="text-sm text-muted">
+                            {$_('detection.ebird_none_nearby')}
+                            <span class="block text-xs">{$_('detection.ebird_try_radius')}</span>
+                        </p>
+                    {:else}
                     {#if locatedGroups.length > 0}
                         <div class="relative z-0 h-48 overflow-hidden rounded-xl border border-line-soft">
                             <Map
@@ -307,10 +296,10 @@
                                         lng: group.lng,
                                         title: group.locationName || $_('common.unknown_location', { default: 'Unknown Location' }),
                                         popupLines: [
-                                            ...(taxon ? [taxon] : []),
+                                            ...(taxon ? [{ text: taxon, dataAttribute: 'data-ebird-report-taxon' }] : []),
                                             observedLabel(sighting.observed_at),
                                             formatEbirdBirdCount(sighting.how_many, $_),
-                                            ...(group.checklists.length > 1 ? [formatGroupCountLabel(group)] : []),
+                                            ...(group.checklists.length > 1 ? [formatEbirdGroupCountLabel(group, $_)] : []),
                                             ...[ebirdStatusLabel(ebirdSightingStatus(sighting), $_)].filter((line): line is string => line !== null)
                                         ],
                                         popupLink: checklistHref
@@ -336,7 +325,7 @@
                             {@const checklistHref = ebirdChecklistUrl(sighting.checklist_id)}
                             {@const hasMultiple = group.checklists.length > 1}
                             {@const expanded = Boolean(expandedLocations[group.key])}
-                            <li tabindex="-1" class="py-2 focus:outline-hidden">
+                            <li tabindex="-1" class="rounded-lg py-2 focus:outline-hidden focus-ring">
                                 <div class="flex items-start justify-between gap-3">
                                     <div class="min-w-0">
                                         <p class="text-xs font-semibold text-ink wrap-break-word">{group.locationName || $_('common.unknown_location')}</p>
@@ -359,7 +348,7 @@
                                                 class="mt-1 inline-flex min-h-6 items-center gap-1 rounded-sm text-xs font-semibold text-accent-ink hover:underline underline-offset-2 focus-ring"
                                                 data-ebird-location-toggle
                                             >
-                                                {formatGroupCountLabel(group)}
+                                                {formatEbirdGroupCountLabel(group, $_)}
                                                 <svg class="h-3.5 w-3.5 transition-transform {expanded ? 'rotate-180' : ''}" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
                                                 </svg>
@@ -448,6 +437,7 @@
                         <p class="text-xs text-muted" data-ebird-pending-note>
                             {$_('species_detail.ebird_pending_note', { default: "Reports not reviewed yet may still be rejected by eBird's reviewers." })}
                         </p>
+                    {/if}
                     {/if}
                 {/if}
             </div>

@@ -30,6 +30,7 @@
   "ebird_checklists_count": "{count, plural, one {# checklist} other {# checklists}}",
   "ebird_show_all_locations": "{count, plural, one {Show # place} other {Show all # places}}",
   "ebird_show_fewer_locations": "Show fewer places",
+  "ebird_fallback_notable_only": "Could not match this species on eBird; showing Notable nearby reports only.",
   "inat_observations": "iNaturalist observations",
   "time_of_day": "Time of day",
   "day_of_week": "Day of week",
