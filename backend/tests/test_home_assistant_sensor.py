@@ -1710,13 +1710,18 @@ async def test_coordinator_backs_off_today_requests_after_rate_limit():
 
 
 @pytest.mark.asyncio
-async def test_coordinator_shared_fixed_window_keeps_rolling_healthy_across_backoff_expiry(monkeypatch):
-    """Simulate an older server with a shared 2/min fixed-window bucket across 7 minutes (past backoff expiry)."""
+@pytest.mark.parametrize("start_offset_seconds", [0, 15, 30, 45])
+async def test_coordinator_shared_fixed_window_keeps_rolling_healthy_across_backoff_expiry(
+    monkeypatch, start_offset_seconds
+):
+    """Simulate slowapi/limits first-request fixed window (2/min) across 2 hours at every phase offset."""
     from email.utils import format_datetime
 
     coordinator_module, _ = _load_coordinator_and_sensor_modules()
-    clock = [datetime(2034, 3, 10, 12, 0, 0, tzinfo=timezone.utc)]
-    window_counts: dict[int, int] = {}
+    base = datetime(2034, 3, 10, 12, 0, 0, tzinfo=timezone.utc) + timedelta(seconds=start_offset_seconds)
+    clock = [base]
+    # Model limits.storage.MemoryStorage.incr: each 60s window opens on the first request after expiry.
+    window_state: dict[str, float | int | None] = {"expires_at": None, "used": 0}
 
     class _Resp:
         def __init__(self, status: int, payload: dict, headers: dict | None = None):
@@ -1737,12 +1742,15 @@ async def test_coordinator_shared_fixed_window_keeps_rolling_healthy_across_back
         async def json(self):
             return self._payload
 
-    class _FixedWindowSession:
+    class _LimitsFixedWindowSession:
         def get(self, url, **_kwargs):
-            minute = int(clock[0].timestamp() // 60)
-            used = window_counts.get(minute, 0) + 1
-            window_counts[minute] = used
-            if used > 2:
+            now_ts = clock[0].timestamp()
+            expires_at = window_state["expires_at"]
+            if expires_at is None or now_ts >= expires_at:
+                window_state["expires_at"] = now_ts + 60.0
+                window_state["used"] = 0
+            window_state["used"] = int(window_state["used"] or 0) + 1
+            if int(window_state["used"]) > 2:
                 return _Resp(429, {"detail": "rate limited"})
             if "window=today" in url:
                 return _Resp(200, {"window": "today", "total_count": 2, "top_species": []})
@@ -1752,7 +1760,7 @@ async def test_coordinator_shared_fixed_window_keeps_rolling_healthy_across_back
         hass=types.SimpleNamespace(config=types.SimpleNamespace(time_zone="UTC")),
         logger=logging.getLogger("yawamf-test"),
         config_entry=types.SimpleNamespace(entry_id="entry-1"),
-        session=_FixedWindowSession(),
+        session=_LimitsFixedWindowSession(),
         url="http://yawamf.local",
         username=None,
         password=None,
@@ -1761,18 +1769,21 @@ async def test_coordinator_shared_fixed_window_keeps_rolling_healthy_across_back
     )
     monkeypatch.setattr(coordinator, "_now", lambda: clock[0])
 
-    # Poll every 30s for 7 minutes (0s..420s): only the initial shared-bucket collision at 30s
-    # fails; every subsequent rolling poll across backoff expiry (60s..420s) stays healthy.
+    # Poll every 30s for 2 hours (0..7200s): at 0s/15s only the initial collision at 30s fails;
+    # at 30s/45s one probe flips the half-minute slot and rolling never fails again for the rest of the 2 hours.
     rolling_failures: list[int] = []
-    for elapsed in range(0, 421, 30):
-        clock[0] = datetime(2034, 3, 10, 12, 0, 0, tzinfo=timezone.utc) + timedelta(seconds=elapsed)
+    for elapsed in range(0, 7201, 30):
+        clock[0] = base + timedelta(seconds=elapsed)
         try:
             result = await coordinator._async_update_data()
             assert result["count_24h"] == 5
         except coordinator_module.UpdateFailed:
             rolling_failures.append(elapsed)
 
-    assert rolling_failures == [30]
+    if start_offset_seconds in (0, 15):
+        assert rolling_failures == [30]
+    else:
+        assert rolling_failures == [30, 210]
 
     # Retry-After supports RFC 9110 integer delta-seconds and HTTP-date, rejecting floats/exponents/malformed values.
     now = datetime(2034, 3, 10, 12, 0, 0, tzinfo=timezone.utc)

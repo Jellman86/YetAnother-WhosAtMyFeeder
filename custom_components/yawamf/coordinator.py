@@ -50,7 +50,7 @@ class YAWAMFDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._today_backoff_until: datetime | None = None
         self._today_rate_limit_strikes: int = 0
         self._today_probe_awaiting_rolling_ok: bool = False
-        self._last_rolling_ok_at: datetime | None = None
+        self._today_probe_slot: int = 1
         self._login_lock = asyncio.Lock()
 
     def _headers(self) -> dict[str, str]:
@@ -157,9 +157,13 @@ class YAWAMFDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return default_seconds
         return max(60, min(3600, int(math.ceil(delta))))
 
-    def _note_rate_limit(self, resp: Any) -> None:
+    def _note_rate_limit(self, resp: Any, *, today: bool) -> None:
         """Back off optional today polls exponentially after HTTP 429 so rolling sensors stay healthy."""
         now = self._now()
+        if not today and self._today_probe_awaiting_rolling_ok:
+            # Our last today probe succeeded on slot 1 of the server's fixed window and starved
+            # this rolling poll. Flip to the opposite half-minute so future probes land on slot 2.
+            self._today_probe_slot ^= 1
         self._today_rate_limit_strikes += 1
         self._today_probe_awaiting_rolling_ok = False
         escalation = (120, 300, 900, 3600)
@@ -168,20 +172,19 @@ class YAWAMFDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._today_backoff_until = now + timedelta(seconds=retry_seconds)
 
     def _can_probe_today_safely(self, now: datetime) -> bool:
-        """After a rate limit, only probe today once rolling has already used its second slot in the minute.
+        """After a rate limit, probe today only on the half-minute slot aligned with slot 2 of a 2/min window.
 
         On a tight shared-bucket server (e.g. 2/min at 30s polling), probing after the second rolling
-        poll of the minute means today itself absorbs any 429 rather than starving the next rolling poll.
+        poll of the server's window means today itself absorbs any 429 rather than starving rolling.
+        If the server's window is offset by 30s, `_note_rate_limit` flips `_today_probe_slot` once.
         """
         if self._today_rate_limit_strikes == 0:
             return True
         interval = getattr(self, "update_interval", None)
         if not isinstance(interval, timedelta) or interval.total_seconds() >= 60:
             return True
-        if self._last_rolling_ok_at is None:
-            return False
-        same_minute = int(self._last_rolling_ok_at.timestamp() // 60) == int(now.timestamp() // 60)
-        return same_minute
+        slot_seconds = max(1, int(interval.total_seconds()))
+        return (int(now.timestamp()) // slot_seconds) % 2 == self._today_probe_slot
 
     async def _async_get_summary(self, *, today: bool = False) -> dict[str, Any]:
         headers = self._headers()
@@ -204,7 +207,7 @@ class YAWAMFDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "YA-WAMF requires authentication: provide credentials or enable public access"
                 )
             if resp.status == 429:
-                self._note_rate_limit(resp)
+                self._note_rate_limit(resp, today=today)
             resp.raise_for_status()
             summary_data = await resp.json()
 
@@ -247,7 +250,6 @@ class YAWAMFDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._today_rate_limit_strikes = 0
                 self._today_probe_awaiting_rolling_ok = False
             can_probe = self._can_probe_today_safely(now)
-            self._last_rolling_ok_at = now
             today = await self._async_get_today(now=now, can_probe=can_probe)
 
             latest_detection = summary_data.get("latest_detection")
