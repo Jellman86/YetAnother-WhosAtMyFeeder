@@ -76,6 +76,8 @@
     import {
         getClassificationInputKind,
         getDetectionClassificationSource,
+        isSettledAutoVideoReason,
+        isVideoAnalysisSettledAuto,
         shouldShowVideoStatusNotice
     } from '../detection-classification-source';
     import { formatDateTime, formatTime } from '../utils/datetime';
@@ -1099,21 +1101,37 @@
             || error === 'no_confident_result';
     });
 
+    const videoAnalysisSettledAuto = $derived(
+        hasOwnerDetectionActions && isVideoAnalysisSettledAuto(detection)
+    );
+
     // Consolidated video-status notice: single source of truth that replaces
     // the three overlapping panels (Frigate-event-missing pill, "Result from
     // snapshot" amber notice, "Video Analysis Failed" red card) that used to
     // co-exist for the same underlying state.
     const videoStatusNoticeVisible = $derived.by(() => {
+        if (isVideoAnalysisSettledAuto(detection) && !hasOwnerDetectionActions) {
+            return shouldShowVideoStatusNotice(
+                { ...detection, video_classification_error: null },
+                missingEventNoticeVisible
+            );
+        }
         return shouldShowVideoStatusNotice(detection, missingEventNoticeVisible);
     });
     // Fail is kept for a video that failed with nothing recovered to fall back on. When the snapshot
     // already gave a real result, a confident one is neutral and a borderline one needs attention.
     const videoStatusNoticeTone = $derived.by((): 'fail' | 'attention' | 'neutral' => {
+        if (videoAnalysisSettledAuto) return 'neutral';
         const status = (detection.video_classification_status || '').trim().toLowerCase();
         if (status === 'failed' && !videoAnalysisAbstained && currentClassificationSource !== 'snapshot') return 'fail';
         return Number(detection.score ?? 0) >= 0.8 ? 'neutral' : 'attention';
     });
     const videoStatusNoticeTitle = $derived.by(() => {
+        if (videoAnalysisSettledAuto) {
+            return $_('detection.video_analysis.settled_auto_title', {
+                default: 'Video not analysed automatically'
+            });
+        }
         const status = (detection.video_classification_status || '').trim().toLowerCase();
         if (status === 'failed' && videoAnalysisAbstained) {
             return $_('detection.reclassification.unchanged_title', { default: 'Identification unchanged' });
@@ -1125,6 +1143,17 @@
     });
     const videoStatusNoticeDescription = $derived.by(() => {
         const error = (detection.video_classification_error || '').trim();
+        if (videoAnalysisSettledAuto && isSettledAutoVideoReason(error)) {
+            const settledCopy = error === 'auto_video_backlog_expired'
+                ? $_('detection.video_analysis.settled_auto_backlog_expired', {
+                    default: 'This visit waited over 24 hours in the video backlog and was cleared so newer visits stay current. The snapshot identification was kept.'
+                })
+                : $_('detection.video_analysis.settled_auto_off', {
+                    default: 'Automatic video analysis was turned off before this visit was analysed, so the snapshot identification was kept.'
+                });
+            const frigateNotice = !isManualObservation ? frigateEventNotice(frigateReading, $_) : null;
+            return frigateNotice ? `${settledCopy} ${frigateNotice}` : settledCopy;
+        }
         if (videoAnalysisAbstained) {
             return $_('detection.reclassification.unchanged_description', {
                 default: 'No result cleared the confidence rules, so the existing identification was kept.'
@@ -1146,6 +1175,14 @@
     // no error to detail, and the generic "video analysis failed" causes would be invented.
     const videoStatusShowTechnicalDetails = $derived(
         Boolean((detection.video_classification_error || '').trim()) || Boolean(videoClassificationDiagnostics)
+    );
+    const showSettledAutoVideoAction = $derived(
+        videoAnalysisSettledAuto
+        && hasOwnerDetectionActions
+        && Boolean(detection.has_clip || fullVisitFetched)
+        && Boolean(onReclassify)
+        && !reclassifyProgress
+        && !awaitingReclassifyOverlay
     );
 
     async function loadCommonNameOverride(scientificName: string) {
@@ -2252,8 +2289,10 @@
                         description={videoStatusNoticeDescription}
                         insight={videoFailureInsight}
                         {upstreamMissing}
-                        showTechnicalDetails={videoStatusShowTechnicalDetails}
+                        showTechnicalDetails={videoStatusShowTechnicalDetails && !videoAnalysisSettledAuto}
                         docsUrl={FRIGATE_MISSING_DOCS_URL}
+                        actionLabel={showSettledAutoVideoAction ? $_('detection.video_analysis.analyse_video_action', { default: 'Analyse video' }) : null}
+                        onaction={showSettledAutoVideoAction ? handleReclassifyClick : null}
                     />
                 {/key}
             {/if}

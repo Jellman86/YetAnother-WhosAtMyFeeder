@@ -119,6 +119,8 @@ def build_lanes(items: list[JobSnapshotItem]) -> list[JobLaneSnapshot]:
         kind: int(backlog_by_origin.get(origin) or 0)
         for kind, origin in (("auto_video", "auto"), ("video_analysis", "batch"), ("reclassify", "manual"))
     }
+    raw_counted_at = video_status.get("durable_backlog_counted_at")
+    video_backlog_counted_at = raw_counted_at.strip() or None if isinstance(raw_counted_at, str) else None
 
     lanes: list[JobLaneSnapshot] = []
     for kind in sorted(set(counts) | {kind for kind, waiting in durable_backlog.items() if waiting}):
@@ -148,6 +150,7 @@ def build_lanes(items: list[JobSnapshotItem]) -> list[JobLaneSnapshot]:
                 failed=kind_counts["failed"],
                 capacity=capacities.get(kind) or None,
                 durable_backlog=waiting_in_database,
+                durable_backlog_counted_at=video_backlog_counted_at if kind in durable_backlog else None,
                 max_concurrent_configured=configured,
                 max_concurrent_effective=effective,
                 state=state,

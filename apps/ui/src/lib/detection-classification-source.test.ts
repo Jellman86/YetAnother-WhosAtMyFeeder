@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
     getClassificationInputKind,
     getDetectionClassificationSource,
+    isSettledAutoVideoReason,
+    isVideoAnalysisSettledAuto,
     shouldShowVideoStatusNotice
 } from './detection-classification-source';
 import type { Detection } from './api';
@@ -109,5 +111,62 @@ describe('shouldShowVideoStatusNotice', () => {
 
     it('still explains missing upstream media for a snapshot identification', () => {
         expect(shouldShowVideoStatusNotice(buildDetection(), true)).toBe(true);
+    });
+
+    it('shows the calm notice for settled automatic video jobs (auto_video_off and auto_video_backlog_expired)', () => {
+        const off = buildDetection({
+            video_classification_status: null,
+            video_classification_error: 'auto_video_off'
+        });
+        const expired = buildDetection({
+            video_classification_status: '' as unknown as Detection['video_classification_status'],
+            video_classification_error: 'auto_video_backlog_expired'
+        });
+
+        expect(isSettledAutoVideoReason('auto_video_off')).toBe(true);
+        expect(isSettledAutoVideoReason('auto_video_backlog_expired')).toBe(true);
+        expect(isSettledAutoVideoReason('video_no_results')).toBe(false);
+        expect(isSettledAutoVideoReason(null)).toBe(false);
+
+        expect(isVideoAnalysisSettledAuto(off)).toBe(true);
+        expect(isVideoAnalysisSettledAuto(expired)).toBe(true);
+        expect(shouldShowVideoStatusNotice(off, false)).toBe(true);
+        expect(shouldShowVideoStatusNotice(expired, false)).toBe(true);
+    });
+
+    it('hides the settled automatic video notice when video completed, when manually identified, or for guest payloads without an error', () => {
+        const completed = buildDetection({
+            video_classification_status: 'completed',
+            video_classification_label: 'Blue Jay',
+            video_classification_error: 'auto_video_off'
+        });
+        const manual = buildDetection({
+            manual_tagged: true,
+            video_classification_status: null,
+            video_classification_error: 'auto_video_backlog_expired'
+        });
+        const guest = buildDetection({
+            video_classification_status: null,
+            video_classification_error: null
+        });
+
+        expect(isVideoAnalysisSettledAuto(completed)).toBe(false);
+        expect(shouldShowVideoStatusNotice(completed, false)).toBe(false);
+
+        expect(isVideoAnalysisSettledAuto(manual)).toBe(false);
+        expect(shouldShowVideoStatusNotice(manual, false)).toBe(false);
+
+        expect(isVideoAnalysisSettledAuto(guest)).toBe(false);
+        expect(shouldShowVideoStatusNotice(guest, false)).toBe(false);
+    });
+
+    it('keeps failed video jobs on the failure notice path rather than treating them as settled automatic skips', () => {
+        const failed = buildDetection({
+            video_classification_status: 'failed',
+            video_classification_error: 'clip_unavailable'
+        });
+
+        expect(isVideoAnalysisSettledAuto(failed)).toBe(false);
+        expect(shouldShowVideoStatusNotice(failed, false)).toBe(true);
     });
 });

@@ -319,6 +319,36 @@ async def test_the_jobs_lanes_report_the_database_backlog_by_lane(feeder, monkey
     assert (lanes["video_analysis"].queued, lanes["video_analysis"].durable_backlog) == (3, 1)
     assert (lanes["reclassify"].queued, lanes["reclassify"].durable_backlog) == (1, 0)
 
+    counted_at = feeder.service.get_status()["durable_backlog_counted_at"]
+    assert isinstance(counted_at, str)
+    for kind in ("auto_video", "video_analysis", "reclassify"):
+        assert lanes[kind].durable_backlog_counted_at == counted_at
+
+
+async def test_the_jobs_lanes_leave_durable_backlog_counted_at_empty_for_non_video_lanes(feeder, monkeypatch):
+    from app.services import jobs_snapshot
+
+    monkeypatch.setattr(jobs_snapshot, "auto_video_classifier", feeder.service)
+    await feeder.capture("auto-0", age=timedelta(minutes=1))
+    await feeder.service._maintain_durable_backlog()
+
+    snapshot = await jobs_snapshot.build_jobs_snapshot(
+        saved_high_quality_jobs=[
+            {
+                "id": "high_quality_snapshot:evt-1",
+                "event_id": "evt-1",
+                "kind": "high_quality_snapshot",
+                "source": "automatic",
+                "status": "queued",
+                "phase": "waiting",
+            }
+        ]
+    )
+    lanes = {lane.kind: lane for lane in snapshot.lanes}
+
+    assert lanes["auto_video"].durable_backlog_counted_at == feeder.service.get_status()["durable_backlog_counted_at"]
+    assert lanes["high_quality_snapshot"].durable_backlog_counted_at is None
+
 
 async def test_each_queue_path_records_who_started_the_job(feeder):
     for event_id in ("from-capture", "from-owner", "from-batch", "joined-by-owner"):

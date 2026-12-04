@@ -1928,6 +1928,7 @@ export interface components {
     capacity?: number | null;
     completed?: number;
     durable_backlog?: number;
+    durable_backlog_counted_at?: string | null;
     failed?: number;
     kind: string;
     max_concurrent_configured?: number | null;

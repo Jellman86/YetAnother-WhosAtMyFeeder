@@ -237,6 +237,7 @@
   "lane_running_count": "{count} in corso",
   "lane_queued_count": "{count} in coda",
   "lane_waiting_count": "{count, number} in attesa di entrare in coda",
+  "lane_waiting_counted_age": "contato {age} fa",
   "errors_reading": "Lettura dello stato più recente…",
   "errors_read_failed": "Non è stato possibile caricare la lettura dello stato, quindi questa pagina non indica alcuno stato.",
   "errors_read_failed_next": "Aggiorna per riprovare. Se continua a non riuscire, verifica che il backend di YA-WAMF sia in esecuzione.",
@@ -247,6 +248,13 @@
   "errors_video_paused_until": "L’analisi video è in pausa fino alle {at}, dopo {count, plural, one {# errore} other {# errori}} di fila.",
   "errors_video_paused": "L’analisi video è in pausa dopo {count, plural, one {# errore} other {# errori}} di fila.",
   "errors_video_not_paused": "L’analisi video non è in pausa: {queued} in attesa, {running} in corso.",
+  "errors_video_settled_title": "Chiusi automaticamente",
+  "errors_video_settled_reason": {
+    "auto_video_off": "Analisi video automatica disattivata",
+    "auto_video_backlog_expired": "In attesa da più di 24 ore",
+    "stale_timeout": "Ha smesso di avanzare",
+    "other": "Chiuso automaticamente"
+  },
   "errors_background_plain": "Lavoro in background: {queued} in attesa, {running} in corso.",
   "errors_summary_unknown": "Questa lettura non dice se YA-WAMF funziona, quindi non si indica alcuno stato.",
   "errors_subsystems_unread": "Niente da mostrare finché non viene caricata una lettura dello stato.",
@@ -365,6 +373,10 @@
     "video_cancelled": {
       "title": "L'analisi video per una visita è stata annullata prima di terminare.",
       "next": "Accade di solito durante un riavvio o ricaricamento del modello. Puoi rieseguirla dalla visita."
+    },
+    "video_backlog_settled": {
+      "title": "I lavori automatici di analisi video più vecchi sono stati chiusi perché l’analisi video automatica era disattivata o sono rimasti in attesa per più di 24 ore.",
+      "next": "Non occorre fare nulla se non ti serve l’analisi video per quelle visite. Puoi comunque aprire qualsiasi visita e avviare l’analisi video manualmente."
     },
     "video_exception": {
       "title": "L'analisi del clip video di una visita si è fermata per un errore di elaborazione.",

@@ -3,6 +3,7 @@ import type { JobProgressItem } from '../stores/job_progress.svelte';
 interface QueueTelemetrySnapshot {
     queued: number;
     durableBacklog?: number;
+    durableBacklogCountedAt?: number | null;
     running?: number;
     queueDepthKnown: boolean;
     updatedAt: number;
@@ -23,6 +24,7 @@ export interface JobPipelineKindRow {
     kind: string;
     queued: number | null;
     durableBacklog: number;
+    durableBacklogCountedAt: number | null;
     queueDepthKnown: boolean;
     running: number;
     stale: number;
@@ -68,6 +70,11 @@ function normalizeCount(value: unknown): number {
     const parsed = Number(value);
     if (!Number.isFinite(parsed)) return 0;
     return Math.max(0, Math.floor(parsed));
+}
+
+function normalizeTimestamp(value: unknown): number | null {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+    return value;
 }
 
 function normalizeKind(value: unknown): string {
@@ -170,6 +177,7 @@ export function buildJobsPipelineModel(
             kind,
             queued,
             durableBacklog,
+            durableBacklogCountedAt: normalizeTimestamp(queue?.durableBacklogCountedAt),
             queueDepthKnown,
             running: runningCount,
             stale: counters.stale,

@@ -13884,6 +13884,17 @@
             "title": "Durable Backlog",
             "type": "integer"
           },
+          "durable_backlog_counted_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Durable Backlog Counted At"
+          },
           "failed": {
             "default": 0,
             "title": "Failed",

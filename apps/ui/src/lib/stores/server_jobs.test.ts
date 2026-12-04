@@ -87,8 +87,42 @@ describe('ServerJobsStore', () => {
             queued: 1,
             running: 0,
             maxConcurrentConfigured: 2,
-            maxConcurrentEffective: 1
+            maxConcurrentEffective: 1,
+            durableBacklogCountedAt: null
         });
+    });
+
+    it('propagates durable_backlog_counted_at as a parsed timestamp or null when absent or invalid', () => {
+        const store = new ServerJobsStore();
+        store.snapshot = {
+            captured_at: '2026-07-22T12:00:00Z',
+            items: [],
+            lanes: [
+                {
+                    kind: 'auto_video',
+                    queued: 0,
+                    durable_backlog: 14,
+                    durable_backlog_counted_at: '2026-07-22T11:55:00Z',
+                    running: 0,
+                    completed: 0,
+                    failed: 0,
+                    state: 'queued'
+                },
+                {
+                    kind: 'video_analysis',
+                    queued: 1,
+                    durable_backlog: 2,
+                    durable_backlog_counted_at: 'not-a-timestamp',
+                    running: 0,
+                    completed: 0,
+                    failed: 0,
+                    state: 'queued'
+                }
+            ]
+        };
+
+        expect(store.queueByKind.auto_video.durableBacklogCountedAt).toBe(Date.parse('2026-07-22T11:55:00Z'));
+        expect(store.queueByKind.video_analysis.durableBacklogCountedAt).toBeNull();
     });
 
     it('keeps server identity without rolling back fresher browser progress', () => {

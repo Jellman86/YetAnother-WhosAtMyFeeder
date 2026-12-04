@@ -34,6 +34,7 @@ function makeRow(overrides: Partial<JobPipelineKindRow> = {}): JobPipelineKindRo
         kind: 'reclassify',
         queued: 12,
         durableBacklog: 0,
+        durableBacklogCountedAt: null,
         queueDepthKnown: true,
         running: 2,
         stale: 0,
@@ -271,6 +272,55 @@ describe('jobs presenter', () => {
         expect(summary.determinate).toBe(false);
         expect(lane.stateLabel).toBe('Waiting');
         expect(lane.waitingLabel).toBe('17 waiting to enter the queue');
+        expect(lane.waitingFreshnessLabel).toBeNull();
+    });
+
+    it('surfaces waitingFreshnessLabel only when durable backlog is positive and counted more than two minutes ago', () => {
+        const now = 500_000;
+        const fresh = presentWorkLane(
+            makeRow({ kind: 'auto_video', queued: 0, running: 0, durableBacklog: 9, durableBacklogCountedAt: now - 120_000 }),
+            null,
+            now,
+            t,
+            () => 'Automatic video analysis'
+        );
+        expect(fresh.waitingFreshnessLabel).toBeNull();
+
+        const stale = presentWorkLane(
+            makeRow({ kind: 'auto_video', queued: 0, running: 0, durableBacklog: 9, durableBacklogCountedAt: now - 185_000 }),
+            null,
+            now,
+            t,
+            () => 'Automatic video analysis'
+        );
+        expect(stale.waitingFreshnessLabel).toBe('counted 3m 5s ago');
+
+        const emptyBacklog = presentWorkLane(
+            makeRow({ kind: 'auto_video', queued: 1, running: 0, durableBacklog: 0, durableBacklogCountedAt: now - 300_000 }),
+            null,
+            now,
+            t,
+            () => 'Automatic video analysis'
+        );
+        expect(emptyBacklog.waitingFreshnessLabel).toBeNull();
+
+        const missingTimestamp = presentWorkLane(
+            makeRow({ kind: 'auto_video', queued: 0, running: 0, durableBacklog: 9, durableBacklogCountedAt: null }),
+            null,
+            now,
+            t,
+            () => 'Automatic video analysis'
+        );
+        expect(missingTimestamp.waitingFreshnessLabel).toBeNull();
+
+        const futureClockSkew = presentWorkLane(
+            makeRow({ kind: 'auto_video', queued: 0, running: 0, durableBacklog: 9, durableBacklogCountedAt: now + 60_000 }),
+            null,
+            now,
+            t,
+            () => 'Automatic video analysis'
+        );
+        expect(futureClockSkew.waitingFreshnessLabel).toBeNull();
     });
 
     it('counts running, queued and waiting jobs separately in the header', () => {

@@ -260,7 +260,11 @@
       "model_crop": "Ritaglio IA",
       "frigate_region_crop": "Area seguita da Frigate"
     },
-    "blocked_label": "Corrisponde a una specie bloccata: non applicato"
+    "blocked_label": "Corrisponde a una specie bloccata: non applicato",
+    "settled_auto_title": "Video non analizzato automaticamente",
+    "settled_auto_off": "L'analisi video automatica è stata disattivata prima dell'analisi di questa visita, quindi è stata mantenuta l'identificazione da snapshot.",
+    "settled_auto_backlog_expired": "Questa visita ha atteso oltre 24 ore nella coda video ed è stata rimossa per mantenere aggiornate le visite più recenti. È stata mantenuta l'identificazione da snapshot.",
+    "analyse_video_action": "Analizza video"
   },
   "card_analysis": {
     "title": "Analisi del rilevamento",
@@ -327,7 +331,9 @@
       "non_bird": "I fotogrammi video corrispondevano a un’etichetta non aviaria.",
       "blocked_label": "I fotogrammi video corrispondevano a una specie nella tua lista bloccata.",
       "low_confidence": "I fotogrammi video hanno ottenuto un punteggio inferiore alla confidenza minima.",
-      "out_of_range": "I fotogrammi video hanno indicato una specie fuori dalla tua area geografica."
+      "out_of_range": "I fotogrammi video hanno indicato una specie fuori dalla tua area geografica.",
+      "auto_video_off": "L'analisi video automatica è stata disattivata prima dell'analisi di questa visita.",
+      "auto_video_backlog_expired": "Questa visita ha atteso oltre 24 ore nella coda video ed è stata rimossa per mantenere aggiornate le visite più recenti."
     },
     "snapshot_scanning": "Scansione snapshot",
     "unchanged_reason_out_of_range": "Il modello ha indicato una specie che eBird non ha mai registrato nella tua regione, quindi l'identificazione esistente è stata mantenuta."

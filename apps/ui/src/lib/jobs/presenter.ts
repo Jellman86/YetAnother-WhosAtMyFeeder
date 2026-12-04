@@ -19,6 +19,7 @@ export interface PresentedWorkLane {
     runningLabel: string;
     queuedLabel: string;
     waitingLabel: string | null;
+    waitingFreshnessLabel: string | null;
     capacityLabel: string | null;
     blockerLabel: string | null;
     batchLabel: string | null;
@@ -37,6 +38,7 @@ export interface PresentedGlobalProgressSummary {
 
 const DEFAULT_ANALYZE_UNKNOWN_BATCH_LIMIT = 50;
 const DEFAULT_ANALYZE_UNKNOWN_SCAN_LIMIT = 200;
+const WAITING_COUNT_STALE_MS = 2 * 60 * 1000;
 
 function formatRunningHeadline(count: number, t: JobsTranslateFn): string {
     if (count === 1) {
@@ -347,6 +349,12 @@ export function presentWorkLane(
     const age = row.queueUpdatedAt !== null
         ? formatAge(Math.max(0, nowTs - row.queueUpdatedAt))
         : null;
+    const waitingAgeMs = row.durableBacklog > 0 && row.durableBacklogCountedAt !== null
+        ? nowTs - row.durableBacklogCountedAt
+        : null;
+    const waitingFreshnessLabel = waitingAgeMs !== null && waitingAgeMs > WAITING_COUNT_STALE_MS
+        ? t('jobs.lane_waiting_counted_age', { age: formatAge(waitingAgeMs) }, 'counted {age} ago')
+        : null;
 
     return {
         title: resolveLaneTitle(row, t, kindLabel),
@@ -354,6 +362,7 @@ export function presentWorkLane(
         runningLabel: counts.runningLabel,
         queuedLabel: counts.queuedLabel,
         waitingLabel: row.durableBacklog > 0 ? formatWaitingCount(row.durableBacklog, t) : null,
+        waitingFreshnessLabel,
         capacityLabel: resolveLaneCapacity(row, t),
         blockerLabel: resolveBlockerLabel(row, analysisStatus, t),
         batchLabel: queueStatusApplies ? resolveBatchLabel(analysisStatus, t) : null,

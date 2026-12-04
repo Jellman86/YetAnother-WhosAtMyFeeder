@@ -36,6 +36,7 @@ describe('diagnosticWordsKey', () => {
             'video_queue_full',
             'video_timeout',
             'video_cancelled',
+            'video_backlog_settled',
             'video_exception',
             'video_photo_update',
             'auto_classify_retry_after_worker_failure',
