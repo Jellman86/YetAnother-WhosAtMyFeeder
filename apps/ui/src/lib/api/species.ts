@@ -119,6 +119,7 @@ export async function clearCommonNameOverride(scientificName: string): Promise<C
 
 export type EbirdNearbyResult = paths['/api/ebird/nearby']['get']['response'];
 export type EbirdNotableResult = paths['/api/ebird/notable']['get']['response'];
+export type EbirdObservation = EbirdNearbyResult['results'][number];
 
 /** Recent sightings of one species; `speciesCode` is the eBird code a report carried, used before the names. */
 export async function fetchEbirdNearby(speciesName?: string, scientificName?: string, speciesCode?: string): Promise<EbirdNearbyResult> {

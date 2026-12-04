@@ -9845,6 +9845,17 @@
       "EbirdObservation": {
         "description": "A single eBird sighting, simplified from the raw eBird API shape.",
         "properties": {
+          "checklist_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checklist Id"
+          },
           "common_name": {
             "anyOf": [
               {
@@ -9888,6 +9899,17 @@
               }
             ],
             "title": "Lng"
+          },
+          "location_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location Id"
           },
           "location_name": {
             "anyOf": [

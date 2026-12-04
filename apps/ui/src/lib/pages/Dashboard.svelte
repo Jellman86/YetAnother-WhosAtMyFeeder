@@ -20,7 +20,7 @@
     import { createObservationProjectionLoader } from '../app/observation-projection-loader';
     import { detectionsStore } from '../stores/detections.svelte';
     import { toastStore } from '../stores/toast.svelte';
-    import type { AudioSummaryResponse, BlockedCapture, Detection, DailySummary } from '../api';
+    import type { AudioSummaryResponse, BlockedCapture, Detection, DailySummary, EbirdObservation } from '../api';
     import { blockSuggestedSpecies, deferReview, deleteDetection, hideDetection, IdentificationChangedError, undoReviewDecision, UndoRefusedError, updateDetectionSpecies, fetchAudioSummary, fetchDailySummary, fetchReviewQueue, fetchLeaderboardSpecies, fetchAudioSpeciesLeaderboard } from '../api';
     import { readRangeCheck, speciesChecksLink, type RangeCheckReading } from '../leaderboard/species-checks';
     import { createCoalescedReader, newerReading, readingFrom, withoutKnownWrites, writeSettled, writeStarted, type LocalWrite, type QueueReading } from '../utils/review-reading';
@@ -120,17 +120,20 @@
     let summaryLoading = $state(true);
     let selectedEvent = $state<Detection | null>(null);
     let selectedSpecies = $state<string | null>(null);
-    // The eBird code of the Notable nearby report the card was opened from, so it is not looked up again by name.
+    // The eBird code and individual checklists of the Notable nearby group the card was opened from.
     let selectedEbirdCode = $state<string | null>(null);
+    let selectedNotableObservations = $state<EbirdObservation[] | null>(null);
 
-    function openSpecies(species: string, ebirdSpeciesCode?: string): void {
+    function openSpecies(species: string, ebirdSpeciesCode?: string, notableObservations?: EbirdObservation[]): void {
         selectedSpecies = species;
         selectedEbirdCode = ebirdSpeciesCode ?? null;
+        selectedNotableObservations = notableObservations?.length ? notableObservations : null;
     }
 
     function closeSpecies(): void {
         selectedSpecies = null;
         selectedEbirdCode = null;
+        selectedNotableObservations = null;
     }
     let notableRefreshKey = $state(0);
 
@@ -1040,7 +1043,7 @@
                     canConfigure={canReview}
                     refreshKey={notableRefreshKey}
                     onconfigure={() => onnavigate?.(settingsPartPath('networks'))}
-                    onselectspecies={(species, code) => openSpecies(species, code)}
+                    onselectspecies={(species, code, observations) => openSpecies(species, code, observations)}
                 />
 
                 <div data-dashboard-top-visitors>
@@ -1133,7 +1136,7 @@
 {#if selectedSpecies}
     <LazyModal loader={loadSpeciesDetailModal} onclose={closeSpecies}>
         {#snippet children(SpeciesDetailModal)}
-            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies} ebirdSpeciesCode={selectedEbirdCode} onclose={closeSpecies} />{/if}
+            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies} ebirdSpeciesCode={selectedEbirdCode} ebirdNotableObservations={selectedNotableObservations} onclose={closeSpecies} />{/if}
         {/snippet}
     </LazyModal>
 {/if}

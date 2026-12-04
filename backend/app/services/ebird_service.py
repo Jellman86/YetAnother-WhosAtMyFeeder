@@ -27,6 +27,15 @@ LOCALE_CACHE_TTL = timedelta(hours=24)
 
 
 _SPECIES_CODE = re.compile(r"^[a-z0-9]{3,12}$")
+_CHECKLIST_ID = re.compile(r"^S[0-9]{1,20}$")
+_LOCATION_ID = re.compile(r"^L[0-9]{1,20}$")
+
+
+def _validated_id(value: Any, pattern: re.Pattern[str]) -> Optional[str]:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    return cleaned if pattern.fullmatch(cleaned) else None
 
 
 def _haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
@@ -466,6 +475,8 @@ class EbirdService:
                     "scientific_name": item.get("sciName"),
                     "observed_at": item.get("obsDt"),
                     "location_name": item.get("locName"),
+                    "location_id": _validated_id(item.get("locId"), _LOCATION_ID),
+                    "checklist_id": _validated_id(item.get("subId"), _CHECKLIST_ID),
                     "how_many": item.get("howMany"),
                     "lat": item.get("lat"),
                     "lng": item.get("lng"),

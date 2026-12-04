@@ -36,6 +36,8 @@ class EbirdObservation(BaseModel):
     scientific_name: str | None = None
     observed_at: str | None = None
     location_name: str | None = None
+    location_id: str | None = None
+    checklist_id: str | None = None
     how_many: int | None = None
     lat: float | None = None
     lng: float | None = None

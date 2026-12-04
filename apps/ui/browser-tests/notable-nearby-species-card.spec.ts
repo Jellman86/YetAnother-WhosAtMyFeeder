@@ -159,6 +159,8 @@ const BLACKBIRD_NEARBY = [
         common_name: 'Eurasian Blackbird',
         scientific_name: 'Turdus merula',
         location_name: 'Mill Meadow Reserve',
+        location_id: 'L999001',
+        checklist_id: 'S414118999',
         observed_at: '2026-12-02 09:15',
         how_many: 3,
         lat: 42.91,
@@ -531,6 +533,11 @@ test('Dashboard Notable nearby passes foxsp1, names report taxa under a group he
     await page.locator('[data-field-log-row] [data-field-log-action]').first().click();
     const recordDialog = page.locator('[data-detection-detail-modal]');
     await expect(recordDialog).toBeVisible({ timeout: 15_000 });
+    await expect(recordDialog.locator('[data-detection-reference-sightings] [data-ebird-bird-count]').first()).toHaveText('3 birds');
+    await expect(recordDialog.locator('[data-detection-reference-sightings] [data-ebird-checklist-link]').first()).toHaveAttribute(
+        'href',
+        'https://ebird.org/checklist/S414118999'
+    );
     await recordDialog.locator('[data-detection-species-details]').click();
 
     await expect(dialog).toBeVisible({ timeout: 15_000 });
@@ -585,6 +592,267 @@ test('Guest Dashboard Notable nearby opens Fox Sparrow (Red) with foxsp1 and no 
     expect(nearbyRequests).toHaveLength(2);
     expect(nearbyRequests[1].searchParams.has('species_code')).toBe(false);
     expect(nearbyRequests[1].searchParams.get('species_name')).toBe('Snow Goose');
+
+    expect(pageErrors).toEqual([]);
+});
+
+test('Multi-checklist Notable nearby bird shows bird counts, expandable checklists, direct eBird links, map popup links, and all places (#1173)', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+
+    await openDashboardWithNotable(page, 'owner');
+
+    // Override the two eBird endpoints with a realistic multi-checklist, 8-place Snow Goose payload.
+    const notableSnowGeese = [
+        {
+            species_code: 'snogoo',
+            common_name: 'Snow Goose',
+            scientific_name: 'Anser caerulescens',
+            location_name: 'Muskegon Wastewater System',
+            location_id: 'L100',
+            checklist_id: 'S414118369',
+            observed_at: '2026-12-03 14:15',
+            how_many: null,
+            lat: 43.23,
+            lng: -86.06,
+            obs_valid: true,
+            obs_reviewed: true,
+            thumbnail_url: null
+        },
+        {
+            species_code: 'snogoo',
+            common_name: 'Snow Goose',
+            scientific_name: 'Anser caerulescens',
+            location_name: 'Muskegon Wastewater System',
+            location_id: 'L100',
+            checklist_id: 'S414118310',
+            observed_at: '2026-12-03 10:00',
+            how_many: 5,
+            lat: 43.23,
+            lng: -86.06,
+            obs_valid: false,
+            obs_reviewed: false,
+            thumbnail_url: null
+        },
+        {
+            species_code: 'snogoo',
+            common_name: 'Snow Goose',
+            scientific_name: 'Anser caerulescens',
+            location_name: 'Muskegon Wastewater System',
+            location_id: 'L100',
+            checklist_id: 'S414118201',
+            observed_at: '2026-12-02 16:40',
+            how_many: 1,
+            lat: 43.23,
+            lng: -86.06,
+            obs_valid: true,
+            obs_reviewed: true,
+            thumbnail_url: null
+        },
+        ...['Myers Lake Park', 'Millennium Park', 'Grand Ravines', 'Reeds Lake', 'Aman Park', 'Riverside Park'].map((place, index) => ({
+            species_code: 'snogoo',
+            common_name: 'Snow Goose',
+            scientific_name: 'Anser caerulescens',
+            location_name: place,
+            location_id: `L20${index}`,
+            checklist_id: `S41411000${index}`,
+            observed_at: `2026-12-01 1${6 - index}:00`,
+            how_many: index === 0 ? 1 : index + 2,
+            lat: 42.9 + index * 0.03,
+            lng: -85.7 + index * 0.02,
+            obs_valid: true,
+            obs_reviewed: true,
+            thumbnail_url: null
+        }))
+    ];
+    const nearbySnowGeese = [
+        notableSnowGeese[0],
+        {
+            species_code: 'snogoo',
+            common_name: 'Snow Goose',
+            scientific_name: 'Anser caerulescens',
+            location_name: 'Spring Lake',
+            location_id: 'L300',
+            checklist_id: 'S414100001',
+            observed_at: '2026-11-30 09:00',
+            how_many: 2,
+            lat: 43.08,
+            lng: -86.19,
+            obs_valid: true,
+            obs_reviewed: true
+        }
+    ];
+
+    await page.route('**/api/ebird/notable*', (route) => route.fulfill({ json: { status: 'ok', results: notableSnowGeese } }));
+    await page.route('**/api/ebird/nearby*', (route) => route.fulfill({
+        json: { status: 'ok', species_name: 'Snow Goose', species_code: 'snogoo', warning: null, results: nearbySnowGeese }
+    }));
+
+    await page.reload();
+    const notable = page.locator('[data-dashboard-notable-nearby]');
+    await expect(notable).toContainText('9 reports', { timeout: 15_000 });
+    await expect(notable).toContainText('7 places');
+
+    await notable.getByRole('button', { name: /Snow Goose/ }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible({ timeout: 15_000 });
+
+    // 9 notable + 1 additional nearby place = 10 reports across 8 places, with 6 places shown initially.
+    await expect(dialog.locator('[data-ebird-nearby-summary]')).toContainText('10 reports · 8 places');
+    const rows = dialog.locator('[data-ebird-nearby-row]');
+    await expect(rows).toHaveCount(6, { timeout: 15_000 });
+
+    // Bird counts read honestly: "Present" for null how_many, "1 bird" for 1, never "x1".
+    await expect(rows.nth(0).locator('[data-ebird-bird-count]').first()).toHaveText('Present');
+    await expect(rows.nth(1).locator('[data-ebird-bird-count]').first()).toHaveText('1 bird');
+    await expect(rows.nth(1).locator('[data-ebird-checklist-link]')).toHaveAttribute('href', 'https://ebird.org/checklist/S414110000');
+    await expect(rows.nth(1).locator('[data-ebird-checklist-link]')).toHaveAttribute('target', '_blank');
+    await expect(rows.nth(1).locator('[data-ebird-checklist-link]')).toHaveAttribute('rel', 'noopener noreferrer');
+
+    // Expand Muskegon Wastewater System to inspect all 3 individual checklists and their links.
+    const toggle = rows.nth(0).locator('[data-ebird-location-toggle]');
+    await expect(toggle).toContainText('3 checklists');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+    const checklistLinks = rows.nth(0).locator('[data-ebird-location-checklists] [data-ebird-checklist-link]');
+    await expect(checklistLinks).toHaveCount(3);
+    await expect(checklistLinks.nth(0)).toHaveAttribute('href', 'https://ebird.org/checklist/S414118369');
+    await expect(checklistLinks.nth(1)).toHaveAttribute('href', 'https://ebird.org/checklist/S414118310');
+    await expect(checklistLinks.nth(2)).toHaveAttribute('href', 'https://ebird.org/checklist/S414118201');
+    await expect(rows.nth(0).locator('[data-ebird-location-checklists]')).toContainText('5 birds');
+    await expect(rows.nth(0).locator('[data-ebird-location-checklists]')).toContainText('1 bird');
+    // Expanding revealed the pending checklist S414118310, so the pending note appears.
+    await expect(dialog.locator('[data-ebird-pending-note]')).toBeVisible();
+
+    // Map popup shows bird count, checklist count, and a safe clickable eBird checklist link.
+    await dialog.locator('.leaflet-marker-icon[title="Muskegon Wastewater System"]').dispatchEvent('click');
+    const popup = dialog.locator('.leaflet-popup-content', { hasText: 'Muskegon Wastewater System' });
+    await expect(popup).toHaveCount(1);
+    await expect(popup).toContainText('Present');
+    await expect(popup).toContainText('3 checklists');
+    await expect(popup.locator('a')).toHaveAttribute('href', 'https://ebird.org/checklist/S414118369');
+    await expect(popup.locator('a')).toHaveAttribute('target', '_blank');
+
+    // Reveal the remaining 2 places beyond the initial 6.
+    const showAll = dialog.locator('[data-ebird-show-all-locations]');
+    await expect(showAll).toHaveAttribute('aria-expanded', 'false');
+    await expect(showAll).toHaveText('Show all 8 places');
+    await showAll.click();
+    await expect(showAll).toHaveAttribute('aria-expanded', 'true');
+    await expect(rows).toHaveCount(8);
+    await expect(rows.nth(6)).toBeFocused();
+    await expect(rows.nth(7)).toContainText('Spring Lake');
+    await expect(showAll).toHaveText('Show fewer places');
+
+    expect(pageErrors).toEqual([]);
+});
+
+test('Shared checklist with two taxa expands cleanly, fresh nearby review flags win, and rarity-only config still shows Notable reports (#1173)', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+
+    await openDashboardWithNotable(page, 'owner');
+
+    // 1. Two taxa reported on the exact same checklist S500 at one location, with Notable carrying stale pending flags
+    //    while fresh /nearby carries confirmed flags.
+    const sharedChecklistNotable = [
+        {
+            species_code: 'foxsp1',
+            common_name: 'Fox Sparrow (Red)',
+            scientific_name: 'Passerella iliaca',
+            location_name: 'Cascade Hills Country Club',
+            location_id: 'L500',
+            checklist_id: 'S500',
+            observed_at: '2026-12-03 10:00',
+            how_many: 2,
+            lat: 42.948,
+            lng: -85.578,
+            obs_valid: false,
+            obs_reviewed: false,
+            thumbnail_url: null
+        },
+        {
+            species_code: 'foxspa',
+            common_name: 'Fox Sparrow',
+            scientific_name: 'Passerella iliaca',
+            location_name: 'Cascade Hills Country Club',
+            location_id: 'L500',
+            checklist_id: 'S500',
+            observed_at: '2026-12-03 10:00',
+            how_many: 1,
+            lat: 42.948,
+            lng: -85.578,
+            obs_valid: false,
+            obs_reviewed: false,
+            thumbnail_url: null
+        }
+    ];
+    const sharedChecklistFreshNearby = sharedChecklistNotable.map((obs) => ({
+        ...obs,
+        obs_valid: true,
+        obs_reviewed: true
+    }));
+
+    await page.route('**/api/ebird/notable*', (route) => route.fulfill({ json: { status: 'ok', results: sharedChecklistNotable } }));
+    await page.route('**/api/ebird/nearby*', (route) => route.fulfill({
+        json: { status: 'ok', species_name: 'Fox Sparrow (Red)', species_code: 'foxspa', warning: null, results: sharedChecklistFreshNearby }
+    }));
+
+    await page.reload();
+    const notable = page.locator('[data-dashboard-notable-nearby]');
+    await expect(notable).toContainText('Fox Sparrow (Red)', { timeout: 15_000 });
+    await notable.getByRole('button', { name: /Fox Sparrow \(Red\)/ }).click();
+
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible({ timeout: 15_000 });
+    const row = dialog.locator('[data-ebird-nearby-row]').first();
+    // Both taxa share one checklist S500, so label says "2 reports" (never "2 checklists") and expands with zero crash.
+    const toggle = row.locator('[data-ebird-location-toggle]');
+    await expect(toggle).toContainText('2 reports');
+    await toggle.click();
+    await expect(row.locator('[data-ebird-location-checklists] [data-ebird-report-taxon]')).toHaveText([
+        'Fox Sparrow (Red)',
+        'Fox Sparrow'
+    ]);
+    // Fresh /nearby confirmed flags override the older Notable pending flags, so no pending note appears.
+    await expect(dialog.locator('[data-ebird-pending-note]')).toHaveCount(0);
+
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+
+    // 2. When eBird is enabled only for rarity (sightings disabled), opening a Notable bird still shows the Notable reports.
+    let rarityOnlyNearbyCalls = 0;
+    await page.route('**/api/auth/status', (route) => route.fulfill({
+        json: { ...OWNER_STATUS, enrichment_sightings_source: 'disabled', enrichment_rarity_source: 'ebird' }
+    }));
+    await page.route('**/api/settings', (route) => route.fulfill({
+        json: {
+            ...SHARED_EBIRD_STATUS,
+            enrichment_sightings_source: 'disabled',
+            enrichment_rarity_source: 'ebird',
+            ebird_default_days_back: 14,
+            classification_threshold: 0.6,
+            cameras: ['birdcam'],
+            media_cache_high_quality_event_snapshots: false,
+            clips_enabled: false,
+            beta_garden_animals: false
+        }
+    }));
+    await page.route('**/api/ebird/nearby*', (route) => {
+        rarityOnlyNearbyCalls += 1;
+        return route.fulfill({ json: { status: 'ok', results: [] } });
+    });
+
+    await page.reload();
+    await expect(notable).toContainText('Fox Sparrow (Red)', { timeout: 15_000 });
+    await notable.getByRole('button', { name: /Fox Sparrow \(Red\)/ }).click();
+    await expect(dialog).toBeVisible({ timeout: 15_000 });
+    await expect(dialog).toContainText('eBird · Notable nearby');
+    await expect(dialog.locator('[data-ebird-nearby-row]')).toHaveCount(1);
+    await expect(dialog.locator('[data-ebird-nearby-row]').first()).toContainText('Cascade Hills Country Club');
+    expect(rarityOnlyNearbyCalls).toBe(0);
 
     expect(pageErrors).toEqual([]);
 });

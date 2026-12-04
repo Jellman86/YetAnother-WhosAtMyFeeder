@@ -21,6 +21,7 @@ describe('groupNotableObservations', () => {
         expect(groups).toHaveLength(1);
         const [group] = groups;
         expect(group.reports).toBe(4);
+        expect(group.observations).toHaveLength(4);
         expect(group.locations).toEqual(['The Avenue Country Park DWT NR', 'Carsington Water']);
         // The most recent report fronts the card, whatever order eBird sent them in.
         expect(group.latest.observed_at).toBe('2026-09-03 11:05');
@@ -52,5 +53,16 @@ describe('groupNotableObservations', () => {
             shrike('2026-09-03 08:40', undefined, { thumbnail_url: 'https://img/shrike.jpg' })
         ]);
         expect(groups[0].thumbnail_url).toBe('https://img/shrike.jpg');
+    });
+
+    it('matches the modal place and report counts when location_id or whitespace differs', () => {
+        const groups = groupNotableObservations([
+            shrike('2026-09-03 09:10', 'Muskegon Park', { location_id: 'L100', checklist_id: 'S1' }),
+            shrike('2026-09-03 08:40', 'Muskegon Park ', { location_id: null, checklist_id: 'S2' }),
+            shrike('2026-09-03 08:40', 'Muskegon Park', { location_id: 'L100', checklist_id: 'S2' })
+        ]);
+        expect(groups).toHaveLength(1);
+        expect(groups[0].reports).toBe(2);
+        expect(groups[0].locations).toEqual(['Muskegon Park']);
     });
 });
