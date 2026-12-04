@@ -236,6 +236,7 @@
   "phase_waiting_for_frigate": "In attesa che Frigate risponda",
   "lane_running_count": "{count} in corso",
   "lane_queued_count": "{count} in coda",
+  "lane_waiting_count": "{count, number} in attesa di entrare in coda",
   "errors_reading": "Lettura dello stato più recente…",
   "errors_read_failed": "Non è stato possibile caricare la lettura dello stato, quindi questa pagina non indica alcuno stato.",
   "errors_read_failed_next": "Aggiorna per riprovare. Se continua a non riuscire, verifica che il backend di YA-WAMF sia in esecuzione.",
@@ -460,6 +461,7 @@
   "backfill_server_note": "Il server ha aggiunto: «{message}»",
   "state_idle": "Inattivo",
   "state_queued": "In coda",
+  "state_waiting": "In attesa",
   "state_running": "In esecuzione",
   "work_lane_analyze_unknowns": "Nominare le visite «uccello sconosciuto»",
   "health_dismiss": {

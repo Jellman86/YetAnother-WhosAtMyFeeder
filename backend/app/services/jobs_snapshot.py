@@ -114,17 +114,30 @@ def build_lanes(items: list[JobSnapshotItem]) -> list[JobLaneSnapshot]:
         ),
     }
 
+    backlog_by_origin = video_status.get("durable_backlog_by_origin") or {}
+    durable_backlog = {
+        kind: int(backlog_by_origin.get(origin) or 0)
+        for kind, origin in (("auto_video", "auto"), ("video_analysis", "batch"), ("reclassify", "manual"))
+    }
+
     lanes: list[JobLaneSnapshot] = []
-    for kind in sorted(counts):
-        kind_counts = counts[kind]
+    for kind in sorted(set(counts) | {kind for kind, waiting in durable_backlog.items() if waiting}):
+        kind_counts = counts.get(kind, Counter())
         queued = kind_counts["queued"] + kind_counts["retrying"]
+        waiting_in_database = durable_backlog.get(kind, 0)
         running = kind_counts["running"] + kind_counts["stale"]
         if kind == "high_quality_snapshot":
             queued = max(queued, int(hq_status.get("durable_pending") or 0) - running)
         blocker = blockers.get(kind)
         configured, effective = concurrency.get(kind, (None, None))
         state = (
-            "paused" if blocker == "paused_after_failures" else "running" if running else "queued" if queued else "idle"
+            "paused"
+            if blocker == "paused_after_failures"
+            else "running"
+            if running
+            else "queued"
+            if queued or waiting_in_database
+            else "idle"
         )
         lanes.append(
             JobLaneSnapshot(
@@ -134,6 +147,7 @@ def build_lanes(items: list[JobSnapshotItem]) -> list[JobLaneSnapshot]:
                 completed=kind_counts["completed"],
                 failed=kind_counts["failed"],
                 capacity=capacities.get(kind) or None,
+                durable_backlog=waiting_in_database,
                 max_concurrent_configured=configured,
                 max_concurrent_effective=effective,
                 state=state,

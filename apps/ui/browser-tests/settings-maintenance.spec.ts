@@ -76,3 +76,10 @@ test('the job sections are plain headings, with no collapsed sections to open', 
         await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0);
     }
 });
+
+test('daily analysis explains its dependency on Auto video analysis at the switch', async ({ page }) => {
+    await openMaintenance(page);
+    const daily = page.getByRole('switch', { name: 'Run automatically (daily)', exact: true });
+    await expect(daily).toHaveAccessibleDescription('Daily runs pause while Auto video analysis is off. You can still start an analysis here.');
+    await expect(daily).toBeEnabled();
+});

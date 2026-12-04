@@ -236,6 +236,7 @@
   "phase_waiting_for_frigate": "Frigate の応答を待機中",
   "lane_running_count": "{count} 件実行中",
   "lane_queued_count": "{count} 件待機中",
+  "lane_waiting_count": "{count, number} 件がキューへの追加待ち",
   "errors_reading": "最新の稼働状況を読み込み中…",
   "errors_read_failed": "稼働状況を読み込めなかったため、このページは状態を表示しません。",
   "errors_read_failed_next": "更新して再試行してください。失敗が続く場合は、YA-WAMF のバックエンドが動作していることを確認してください。",
@@ -460,6 +461,7 @@
   "backfill_server_note": "サーバーからの補足:「{message}」",
   "state_idle": "アイドル",
   "state_queued": "待機中",
+  "state_waiting": "追加待ち",
   "state_running": "実行中",
   "work_lane_analyze_unknowns": "「不明な鳥」の訪問に名前を付ける",
   "health_dismiss": {

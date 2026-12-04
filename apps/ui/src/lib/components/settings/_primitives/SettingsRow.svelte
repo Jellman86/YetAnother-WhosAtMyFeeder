@@ -31,8 +31,8 @@
     class="settings-row space-y-3 {wide ? '' : 'md:grid md:settings-row-columns md:items-start md:gap-x-8 md:space-y-0'}"
     data-settings-row
 >
-    <div id={labelId} class="min-w-0">
-        <span class="block text-base font-semibold text-strong" data-settings-row-label>{label}</span>
+    <div class="min-w-0">
+        <span id={labelId} class="block text-base font-semibold text-strong" data-settings-row-label>{label}</span>
         {#if description}
             <span id={descriptionId} class="mt-1 block max-w-prose text-sm leading-snug text-muted">
                 {description}

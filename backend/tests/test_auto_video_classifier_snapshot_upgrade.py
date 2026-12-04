@@ -1415,7 +1415,11 @@ async def test_a_worker_lost_mid_analysis_queues_the_visit_again_instead_of_fail
         assert terminal == []
 
         requeue.assert_awaited_once_with(
-            "evt-worker-lost", "cam1", skip_delay=True, fallback_to_snapshot=False, source="live"
+            "evt-worker-lost",
+            "cam1",
+            skip_delay=True,
+            fallback_to_snapshot=False,
+            source="live",
         )
         assert service._worker_failure_requeues["evt-worker-lost"] == 1
         assert "evt-worker-lost" not in service._worker_failure_retry_tasks

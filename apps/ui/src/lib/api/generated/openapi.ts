@@ -55,7 +55,11 @@ export interface components {
     AnalysisStatusResponse: {
     active: number;
     active_maintenance?: number | null;
+    automatic_backlog_max_age_hours?: number | null;
     circuit_open: boolean;
+    durable_backlog?: number | null;
+    durable_backlog_by_origin?: Record<string, number> | null;
+    durable_backlog_counted_at?: string | null;
     failure_count?: number | null;
     live_in_flight?: number | null;
     live_pressure_active?: boolean | null;
@@ -77,8 +81,10 @@ export interface components {
     pending_maintenance?: number | null;
     queue_limit?: number | null;
     remaining_candidates?: number | null;
+    restore_page_size?: number | null;
     scan_limit?: number | null;
     scan_truncated?: boolean | null;
+    settled_jobs_by_reason?: Record<string, number> | null;
     status?: string | null;
     throttled_for_live_pressure?: boolean | null;
     throttled_for_mqtt_pressure?: boolean | null;
@@ -1921,6 +1927,7 @@ export interface components {
     blocker?: string | null;
     capacity?: number | null;
     completed?: number;
+    durable_backlog?: number;
     failed?: number;
     kind: string;
     max_concurrent_configured?: number | null;

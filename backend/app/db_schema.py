@@ -71,6 +71,15 @@ detections = Table(
     Column("video_classification_model_id", String),
     Column("video_classification_input_source", String),
     Column("video_classification_diagnostics", String),
+    # Who started the capture's video job: automatic analysis, an owner's request or an owner's
+    # batch run; NULL on older rows, read as automatic (#1213).
+    Column(
+        "video_classification_origin",
+        String,
+        CheckConstraint(
+            "video_classification_origin IS NULL OR video_classification_origin IN ('auto', 'manual', 'batch')"
+        ),
+    ),
     Column("video_result_blocked", Boolean, default=False),
     # Whether the snapshot and video readings name the same bird; NULL when never compared (#804).
     Column(

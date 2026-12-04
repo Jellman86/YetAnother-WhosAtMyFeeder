@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, Callable, Collection, Iterable, Literal, Mapping, Optional, Sequence
+from typing import TYPE_CHECKING, Callable, Collection, Iterable, Literal, Mapping, Optional, Sequence, cast
 from dataclasses import dataclass
 from datetime import datetime, timedelta, date, timezone
 import aiosqlite
@@ -123,6 +123,18 @@ _SPECIES_ALIAS_CACHE: dict[tuple[str, str], tuple[float, dict]] = {}
 _SPECIES_ALIAS_CACHE_TTL_SECONDS = 60.0
 _SPECIES_ALIAS_CACHE_MAX_ENTRIES = 512
 _EVENT_LOOKUP_CHUNK = 500  # well under SQLite's bound-variable limit
+_VIDEO_SETTLE_CHUNK = 500  # well under SQLite's bound-variable limit
+
+VideoJobOrigin = Literal["auto", "manual", "batch"]
+# Who started a capture's video job. The values match the CHECK on
+# detections.video_classification_origin (migration a7c3e1f9b2d4).
+VIDEO_JOB_ORIGINS: tuple[VideoJobOrigin, ...] = ("auto", "manual", "batch")
+
+
+def _video_job_origin(value: object) -> VideoJobOrigin:
+    """A stored origin; a row from before the marker, or an unknown value, reads as automatic."""
+    text = str(value or "").strip().lower()
+    return cast(VideoJobOrigin, text) if text in VIDEO_JOB_ORIGINS else "auto"
 
 
 def clear_species_alias_cache() -> None:
@@ -1719,69 +1731,242 @@ class DetectionRepository:
         status: str,
         error: Optional[str] = None,
         diagnostics: Optional[dict] = None,
+        *,
+        origin: VideoJobOrigin | None = None,
+        expected: tuple[str | None, datetime | None] | None = None,
     ) -> bool:
-        """Update video classification status and report whether the detection exists."""
-        now = utc_naive_now()
+        """Update video classification status and optionally start a job with a new origin."""
+        origin_update = ", video_classification_origin = ?" if origin is not None else ""
+        expected_filter = ""
+        expected_params: tuple[str | None, ...] = ()
+        if expected is not None:
+            previous_status, previous_timestamp = expected
+            expected_filter = (
+                f"AND video_classification_status IS ? AND {stored_utc_sql('video_classification_timestamp')} IS ?"
+            )
+            expected_params = (
+                previous_status,
+                serialize_storage_datetime(previous_timestamp) if previous_timestamp is not None else None,
+            )
         await self.db.execute(
-            """
+            f"""
             UPDATE detections
             SET video_classification_status = ?,
                 video_classification_error = ?,
                 video_classification_diagnostics = ?,
                 video_classification_timestamp = ?
-            WHERE frigate_event = ?
-        """,
+                {origin_update}
+            WHERE frigate_event = ? {expected_filter}
+            """,
             (
                 status,
                 error,
                 json.dumps(diagnostics, separators=(",", ":"), sort_keys=True) if diagnostics else None,
-                now,
+                utc_naive_now(),
+                *((origin,) if origin is not None else ()),
                 frigate_event,
+                *expected_params,
             ),
         )
         changed = await self._last_statement_changes()
         await self.db.commit()
         return changed > 0
 
-    async def reset_stale_video_statuses(self, max_age_minutes: int) -> int:
-        """Mark pending/processing video classifications as failed if they are too old."""
-        now = utc_naive_now()
+    async def set_video_classification_origin(self, frigate_event: str, origin: VideoJobOrigin) -> bool:
+        """Record who started the capture's video job, so a restart can tell the kinds apart."""
+        if origin not in VIDEO_JOB_ORIGINS:
+            raise ValueError(f"unknown video job origin: {origin!r}")
         await self.db.execute(
-            """
-            UPDATE detections
-            SET video_classification_status = 'failed',
-                video_classification_error = 'stale_timeout',
-                video_classification_timestamp = ?
-            WHERE video_classification_status IN ('pending', 'processing')
-              AND (video_classification_timestamp IS NULL
-                   OR video_classification_timestamp < datetime('now', ?))
-        """,
-            (now, f"-{max_age_minutes} minutes"),
+            "UPDATE detections SET video_classification_origin = ? WHERE frigate_event = ?",
+            (origin, frigate_event),
         )
         changed = await self._last_statement_changes()
         await self.db.commit()
-        return changed
+        return changed > 0
 
-    async def get_video_classification_recovery_candidates(self, limit: int = 1000) -> list[dict[str, str]]:
-        """Return unfinished video jobs that must be reclaimed after a restart."""
-        safe_limit = max(1, min(int(limit), 5000))
+    async def get_video_classification_origin(self, frigate_event: str) -> VideoJobOrigin:
+        """Who started the capture's last video job; a row from before the marker reads as automatic."""
         async with self.db.execute(
-            """
-            SELECT frigate_event, camera_name, COALESCE(video_classification_status, 'pending')
+            "SELECT video_classification_origin FROM detections WHERE frigate_event = ?",
+            (frigate_event,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return _video_job_origin(row[0] if row else None)
+
+    async def get_video_classification_recovery_candidates(
+        self,
+        limit: int = 1000,
+        *,
+        include_automatic: bool = True,
+        automatic_captured_after: datetime | None = None,
+        batch_only: bool = False,
+    ) -> list[dict[str, object]]:
+        """Unfinished video jobs to reclaim, placing manual requests and batch jobs first.
+
+        Each kind is newest capture first, so a capture deferred by a full queue is reclaimed ahead
+        of the older backlog. Automatic jobs are left out when automatic analysis is off, and when
+        their capture is older than `automatic_captured_after`; the backlog cleanup settles those.
+        """
+        safe_limit = max(1, min(int(limit), 5000))
+        origin = "COALESCE(video_classification_origin, 'auto')"
+        automatic_conditions = ["0"] if not include_automatic else []
+        params: list[object] = []
+        if include_automatic and automatic_captured_after is not None:
+            automatic_conditions.append(f"{stored_utc_sql('detection_time')} >= ?")
+            params.append(serialize_storage_datetime(utc_naive_datetime(automatic_captured_after)))
+        automatic_filter = (
+            f"AND ({origin} != 'auto' OR ({' AND '.join(automatic_conditions)}))" if automatic_conditions else ""
+        )
+        origin_filter = f"AND {origin} = 'batch'" if batch_only else automatic_filter
+        async with self.db.execute(
+            f"""
+            SELECT frigate_event, camera_name, COALESCE(video_classification_status, 'pending'),
+                   {origin}, detection_time
             FROM detections
             WHERE video_classification_status IN ('pending', 'processing')
               AND (is_hidden = 0 OR is_hidden IS NULL)
-            ORDER BY COALESCE(video_classification_timestamp, detection_time) ASC
+              AND TRIM(COALESCE(camera_name, '')) != ''
+              {origin_filter}
+            ORDER BY CASE {origin} WHEN 'manual' THEN 0 WHEN 'batch' THEN 1 ELSE 2 END,
+                     CASE WHEN {origin} = 'batch' THEN detection_time END ASC,
+                     {stored_utc_sql("detection_time")} DESC, id DESC
             LIMIT ?
             """,
-            (safe_limit,),
+            (*(() if batch_only else params), safe_limit),
         ) as cursor:
             rows = await cursor.fetchall()
         return [
-            {"event_id": str(row[0]), "camera": str(row[1] or ""), "status": str(row[2])}
+            {
+                "event_id": str(row[0]),
+                "camera": str(row[1] or ""),
+                "status": str(row[2]),
+                "origin": _video_job_origin(row[3]),
+                "captured_at": _parse_datetime(row[4]) if row[4] else None,
+            }
             for row in rows
             if row[0] and row[1]
         ]
+
+    async def get_unfinished_automatic_video_jobs(self, *, captured_before: datetime | None, limit: int) -> list[str]:
+        """Automatic jobs still waiting or marked running, oldest capture first, hidden captures included."""
+        params: list[object] = []
+        age_filter = ""
+        if captured_before is not None:
+            age_filter = f"AND {stored_utc_sql('detection_time')} < ?"
+            params.append(serialize_storage_datetime(utc_naive_datetime(captured_before)))
+        async with self.db.execute(
+            f"""
+            SELECT frigate_event
+            FROM detections
+            WHERE video_classification_status IN ('pending', 'processing')
+              AND COALESCE(video_classification_origin, 'auto') = 'auto'
+              {age_filter}
+            ORDER BY detection_time ASC, id ASC
+            LIMIT ?
+            """,
+            (*params, max(1, int(limit))),
+        ) as cursor:
+            return [str(row[0]) for row in await cursor.fetchall() if row[0]]
+
+    async def settle_automatic_video_jobs(self, frigate_events: Collection[str], reason: str) -> list[str]:
+        """Return automatic jobs that will not run to "not analysed", keeping why in the error column.
+
+        Only rows still waiting or marked running, and still automatic, move: a job that finished, or
+        that an owner took over, in the meantime keeps its state.
+        """
+        return await self._settle_unfinished_video_jobs(
+            frigate_events,
+            status=None,
+            error=reason,
+            condition="COALESCE(video_classification_origin, 'auto') = 'auto'",
+        )
+
+    async def get_orphaned_video_jobs(self, *, max_age_minutes: int, limit: int) -> list[str]:
+        """Unfinished jobs restore can never reclaim: a hidden capture, or one without a camera.
+
+        Only rows whose status has not changed for `max_age_minutes` are returned.
+        """
+        cutoff = utc_naive_now() - timedelta(minutes=max(1, int(max_age_minutes)))
+        async with self.db.execute(
+            f"""
+            SELECT frigate_event
+            FROM detections
+            WHERE video_classification_status IN ('pending', 'processing')
+              AND (is_hidden = 1 OR TRIM(COALESCE(camera_name, '')) = '')
+              AND (video_classification_timestamp IS NULL
+                   OR {stored_utc_sql("video_classification_timestamp")} < ?)
+            ORDER BY id ASC
+            LIMIT ?
+            """,
+            (serialize_storage_datetime(cutoff), max(1, int(limit))),
+        ) as cursor:
+            return [str(row[0]) for row in await cursor.fetchall() if row[0]]
+
+    async def fail_stale_video_jobs(self, frigate_events: Collection[str], *, max_age_minutes: int) -> list[str]:
+        """Mark unfinished jobs that still cannot be restored and have not changed recently."""
+        cutoff = utc_naive_now() - timedelta(minutes=max(1, int(max_age_minutes)))
+        return await self._settle_unfinished_video_jobs(
+            frigate_events,
+            status="failed",
+            error="stale_timeout",
+            condition=(
+                "(is_hidden = 1 OR TRIM(COALESCE(camera_name, '')) = '') "
+                f"AND (video_classification_timestamp IS NULL "
+                f"OR {stored_utc_sql('video_classification_timestamp')} < ?)"
+            ),
+            condition_params=(serialize_storage_datetime(cutoff),),
+        )
+
+    async def _settle_unfinished_video_jobs(
+        self,
+        frigate_events: Collection[str],
+        *,
+        status: str | None,
+        error: str,
+        condition: str,
+        condition_params: tuple[str, ...] = (),
+    ) -> list[str]:
+        events = list(dict.fromkeys(str(event) for event in frigate_events if event))
+        settled: list[str] = []
+        now = serialize_storage_datetime(utc_naive_now())
+        for start in range(0, len(events), _VIDEO_SETTLE_CHUNK):
+            chunk = events[start : start + _VIDEO_SETTLE_CHUNK]
+            placeholders = ", ".join("?" for _ in chunk)
+            async with self.db.execute(
+                f"""
+                UPDATE detections
+                SET video_classification_status = ?,
+                    video_classification_error = ?,
+                    video_classification_timestamp = ?
+                WHERE frigate_event IN ({placeholders})
+                  AND video_classification_status IN ('pending', 'processing')
+                  AND {condition}
+                RETURNING frigate_event
+                """,
+                (status, error, now, *chunk, *condition_params),
+            ) as cursor:
+                settled.extend(str(row[0]) for row in await cursor.fetchall())
+        await self.db.commit()
+        return settled
+
+    async def count_video_backlog_by_origin(self, *, owned: Collection[str]) -> dict[str, int]:
+        """Count unfinished jobs with a camera that are waiting outside the scheduler."""
+        counts: dict[str, int] = dict.fromkeys(VIDEO_JOB_ORIGINS, 0)
+        async with self.db.execute(
+            """
+            SELECT COALESCE(video_classification_origin, 'auto'), count(*)
+            FROM detections
+            WHERE video_classification_status IN ('pending', 'processing')
+              AND (is_hidden = 0 OR is_hidden IS NULL)
+              AND TRIM(COALESCE(camera_name, '')) != ''
+              AND frigate_event NOT IN (SELECT value FROM json_each(?))
+            GROUP BY COALESCE(video_classification_origin, 'auto')
+            """,
+            (json.dumps(list(owned)),),
+        ) as cursor:
+            for origin, count in await cursor.fetchall():
+                counts[_video_job_origin(origin)] += int(count)
+        return counts
 
     async def mark_notified(self, frigate_event: str, timestamp: Optional[datetime] = None) -> None:
         """Mark a detection as notified."""
@@ -4346,13 +4531,19 @@ class DetectionRepository:
             await self.db.rollback()
             raise
 
-    async def get_unknown_detections(self, *, limit: int | None = None) -> list[Detection]:
+    async def get_unknown_detections(
+        self, *, limit: int | None = None, captured_after: datetime | None = None
+    ) -> list[Detection]:
         """Get unresolved detections labeled as 'Unknown Bird', newest first."""
         join_sql, species_condition, params = await self._canonical_species_query_parts(
             detection_alias="d",
             species_name="Unknown Bird",
         )
         query_params = list(params)
+        age_filter = ""
+        if captured_after is not None:
+            age_filter = f"AND {stored_utc_sql('d.detection_time')} >= ?"
+            query_params.append(serialize_storage_datetime(captured_after))
         query = f"""
             SELECT {DETECTION_SELECT_COLUMNS}
             FROM detections d
@@ -4361,6 +4552,7 @@ class DetectionRepository:
             WHERE {species_condition}
               AND COALESCE(d.video_classification_status, '') NOT IN ('pending', 'processing')
               AND COALESCE(d.video_classification_error, '') NOT IN ('clip_not_retained', 'frigate_retention_expired')
+            {age_filter}
             ORDER BY d.detection_time DESC, d.id DESC
         """
         if limit is not None:

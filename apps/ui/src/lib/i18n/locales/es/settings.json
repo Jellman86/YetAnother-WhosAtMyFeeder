@@ -157,6 +157,7 @@
     "auto_purge_missing_clips": "Ejecutar automáticamente (diario)",
     "auto_purge_missing_snapshots": "Ejecutar automáticamente (diario)",
     "auto_analyze_unknowns": "Ejecutar automáticamente (diario)",
+    "auto_analyze_unknowns_help": "Las ejecuciones diarias se pausan cuando el análisis de video automático está desactivado. Aún puedes iniciar un análisis aquí.",
     "purge_missing_scan_success": "Escaneo completo: {checked} comprobadas, {missing} faltantes, {deleted} eliminadas, {marked} marcadas como faltantes, {kept} conservadas, {restored} restauradas. No se pudieron comprobar {errors}; se conservó su estado guardado.",
     "clear_favorites_button": "Eliminar todos los favoritos",
     "clear_favorites_desc": "Quita cada marca de favorito con su foto y clip archivados. Las detecciones y la caché de medios se conservan.",

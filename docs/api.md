@@ -1886,7 +1886,15 @@ return 422. It does not reclassify saved detections or wait indefinitely for an 
   maintenance video-analysis circuit breakers after a transient Frigate outage. Queued and running
   jobs are preserved, not discarded.
 - `POST /api/maintenance/analyze-unknowns` (owner)
-- `GET /api/maintenance/analysis/status` (owner)
+- `GET /api/maintenance/analysis/status` (owner) — the video analysis queue. `pending` is the
+  memory queue (at most `pending_capacity`). `durable_backlog` counts the jobs waiting in the
+  database behind it, and `durable_backlog_by_origin` splits them by who started them (`auto`,
+  `manual`, `batch`); both are as of `durable_backlog_counted_at`, refreshed about once a minute.
+  `restore_page_size` is how many waiting jobs are moved into memory at a time, and
+  `automatic_backlog_max_age_hours` how old an automatic job's capture may be before it is settled
+  as not analysed. `settled_jobs_by_reason` counts jobs settled without running since startup, by
+  the code kept on the capture: `auto_video_off`, `auto_video_backlog_expired` or `stale_timeout`.
+  `GET /health` reports the same fields under `video_classifier`.
 - `DELETE /api/maintenance/feedback/clear` (owner)
 - `GET /api/cache/measurement` (owner, `no-store`). Without `measurement_id`,
   starts a read-only storage measurement or joins the one already running.
@@ -2014,8 +2022,10 @@ only-missing weather pass when the maintenance lane becomes available.
 The response keeps each workload in its own lane: `auto_video`, `video_analysis`,
 `high_quality_snapshot`, `full_visit`, `backfill`, and `weather_backfill`. Each item includes its
 event ID when applicable, status, current phase, progress counters and unit, timestamps, and an
-application route. Lane summaries report queued/running/terminal counts, queue capacity, configured
-and effective worker concurrency, and a machine-readable blocker such as
+application route. Lane summaries report queued/running/terminal counts, queue capacity,
+`durable_backlog` (for the video lanes, the jobs waiting in the database behind the memory queue;
+a video lane with only waiting jobs is listed as `queued`), configured and effective worker
+concurrency, and a machine-readable blocker such as
 `paused_after_failures`, `waiting_for_live_detections`, or `waiting_for_capacity`. A video
 analysis that is waiting for Frigate to answer before it reads its event (as restored work does
 after a restart) reports the phase `waiting_for_frigate` until Frigate answers.

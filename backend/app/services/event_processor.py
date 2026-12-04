@@ -2036,7 +2036,9 @@ class EventProcessor:
                 from app.services.auto_video_classifier_service import auto_video_classifier
 
                 try:
-                    await auto_video_classifier.trigger_classification(event.frigate_event, event.camera)
+                    await auto_video_classifier.trigger_classification(
+                        event.frigate_event, event.camera, captured_at_epoch=event.start_time_ts
+                    )
                 except Exception as exc:
                     log.warning(
                         "Detection saved but video classification scheduling failed",
