@@ -70,7 +70,7 @@
     const segments = $derived(shareSegments(rows));
     const segmentKeys = $derived(new Set(segments.map((segment) => segment.key)));
     const total = $derived(rows.reduce((sum, row) => sum + row.count, 0));
-    const leader = $derived(groups.list[0] ?? null);
+    const leader = $derived(groups.list[0] ?? groups.unknown ?? null);
     const rowByKey = (key: string): ShowcaseRow | undefined => rows.find((row) => row.key === key);
 
     let reduceMotion = $state(false);

@@ -77,9 +77,11 @@ BirdNET-Go's for **Heard**, and both for **Both**. On a new install the page say
 instead of reporting every species as a riser.
 
 Below the rankings, **Captures over time** shows when detections happened; its legend names each
-species and hides or restores it. Species beyond the chart's colours share **Other**; with
-**Include Unknown bird** ticked, Unknown bird has a series of its own, and ticking or unticking the
-box redraws the chart straight away. **Weather overlays** add temperature and wind as small charts of
+species and hides or restores it. Named species beyond the chart's seven colours share **Other**;
+with **Include Unknown bird** ticked, Unknown bird is added in its own neutral colour across the
+share bar, **Captures over time** and **Species composition** without taking a species slot or
+shifting any named species' colour, and ticking or unticking the box redraws the chart straight
+away. **Weather overlays** add temperature and wind as small charts of
 their own directly underneath, lined up day for day with the bars, rather than as a second scale on
 the same chart, and shade rainy buckets behind the bars. A species keeps the same colour in
 that chart and in **Species composition**, whose labelled buttons can hide or restore a slice with
