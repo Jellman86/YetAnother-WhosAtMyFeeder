@@ -1731,24 +1731,41 @@ class DetectionRepository:
         status: str,
         error: Optional[str] = None,
         diagnostics: Optional[dict] = None,
+        *,
+        origin: VideoJobOrigin | None = None,
+        expected: tuple[str | None, datetime | None] | None = None,
     ) -> bool:
-        """Update video classification status and report whether the detection exists."""
-        now = utc_naive_now()
+        """Update video classification status and optionally start a job with a new origin."""
+        origin_update = ", video_classification_origin = ?" if origin is not None else ""
+        expected_filter = ""
+        expected_params: tuple[str | None, ...] = ()
+        if expected is not None:
+            previous_status, previous_timestamp = expected
+            expected_filter = (
+                f"AND video_classification_status IS ? AND {stored_utc_sql('video_classification_timestamp')} IS ?"
+            )
+            expected_params = (
+                previous_status,
+                serialize_storage_datetime(previous_timestamp) if previous_timestamp is not None else None,
+            )
         await self.db.execute(
-            """
+            f"""
             UPDATE detections
             SET video_classification_status = ?,
                 video_classification_error = ?,
                 video_classification_diagnostics = ?,
                 video_classification_timestamp = ?
-            WHERE frigate_event = ?
-        """,
+                {origin_update}
+            WHERE frigate_event = ? {expected_filter}
+            """,
             (
                 status,
                 error,
                 json.dumps(diagnostics, separators=(",", ":"), sort_keys=True) if diagnostics else None,
-                now,
+                utc_naive_now(),
+                *((origin,) if origin is not None else ()),
                 frigate_event,
+                *expected_params,
             ),
         )
         changed = await self._last_statement_changes()
@@ -1782,8 +1799,9 @@ class DetectionRepository:
         *,
         include_automatic: bool = True,
         automatic_captured_after: datetime | None = None,
+        batch_only: bool = False,
     ) -> list[dict[str, object]]:
-        """Unfinished video jobs to reclaim, the owner's requests first, then automatic, then batch work.
+        """Unfinished video jobs to reclaim, placing manual requests and batch jobs first.
 
         Each kind is newest capture first, so a capture deferred by a full queue is reclaimed ahead
         of the older backlog. Automatic jobs are left out when automatic analysis is off, and when
@@ -1799,6 +1817,7 @@ class DetectionRepository:
         automatic_filter = (
             f"AND ({origin} != 'auto' OR ({' AND '.join(automatic_conditions)}))" if automatic_conditions else ""
         )
+        origin_filter = f"AND {origin} = 'batch'" if batch_only else automatic_filter
         async with self.db.execute(
             f"""
             SELECT frigate_event, camera_name, COALESCE(video_classification_status, 'pending'),
@@ -1807,12 +1826,13 @@ class DetectionRepository:
             WHERE video_classification_status IN ('pending', 'processing')
               AND (is_hidden = 0 OR is_hidden IS NULL)
               AND TRIM(COALESCE(camera_name, '')) != ''
-              {automatic_filter}
-            ORDER BY CASE {origin} WHEN 'manual' THEN 0 WHEN 'auto' THEN 1 ELSE 2 END,
-                     detection_time DESC, id DESC
+              {origin_filter}
+            ORDER BY CASE {origin} WHEN 'manual' THEN 0 WHEN 'batch' THEN 1 ELSE 2 END,
+                     CASE WHEN {origin} = 'batch' THEN detection_time END ASC,
+                     {stored_utc_sql("detection_time")} DESC, id DESC
             LIMIT ?
             """,
-            (*params, safe_limit),
+            (*(() if batch_only else params), safe_limit),
         ) as cursor:
             rows = await cursor.fetchall()
         return [
@@ -1882,9 +1902,20 @@ class DetectionRepository:
         ) as cursor:
             return [str(row[0]) for row in await cursor.fetchall() if row[0]]
 
-    async def fail_stale_video_jobs(self, frigate_events: Collection[str]) -> list[str]:
-        """Mark unfinished jobs nothing will run again as failed with `stale_timeout`."""
-        return await self._settle_unfinished_video_jobs(frigate_events, status="failed", error="stale_timeout")
+    async def fail_stale_video_jobs(self, frigate_events: Collection[str], *, max_age_minutes: int) -> list[str]:
+        """Mark unfinished jobs that still cannot be restored and have not changed recently."""
+        cutoff = utc_naive_now() - timedelta(minutes=max(1, int(max_age_minutes)))
+        return await self._settle_unfinished_video_jobs(
+            frigate_events,
+            status="failed",
+            error="stale_timeout",
+            condition=(
+                "(is_hidden = 1 OR TRIM(COALESCE(camera_name, '')) = '') "
+                f"AND (video_classification_timestamp IS NULL "
+                f"OR {stored_utc_sql('video_classification_timestamp')} < ?)"
+            ),
+            condition_params=(serialize_storage_datetime(cutoff),),
+        )
 
     async def _settle_unfinished_video_jobs(
         self,
@@ -1892,7 +1923,8 @@ class DetectionRepository:
         *,
         status: str | None,
         error: str,
-        condition: str = "1",
+        condition: str,
+        condition_params: tuple[str, ...] = (),
     ) -> list[str]:
         events = list(dict.fromkeys(str(event) for event in frigate_events if event))
         settled: list[str] = []
@@ -1900,40 +1932,41 @@ class DetectionRepository:
         for start in range(0, len(events), _VIDEO_SETTLE_CHUNK):
             chunk = events[start : start + _VIDEO_SETTLE_CHUNK]
             placeholders = ", ".join("?" for _ in chunk)
-            where = (
-                f"frigate_event IN ({placeholders}) "
-                f"AND video_classification_status IN ('pending', 'processing') AND {condition}"
-            )
-            async with self.db.execute(f"SELECT frigate_event FROM detections WHERE {where}", chunk) as cursor:
-                matched = [str(row[0]) for row in await cursor.fetchall()]
-            if not matched:
-                continue
-            await self.db.execute(
+            async with self.db.execute(
                 f"""
                 UPDATE detections
                 SET video_classification_status = ?,
                     video_classification_error = ?,
                     video_classification_timestamp = ?
-                WHERE {where}
+                WHERE frigate_event IN ({placeholders})
+                  AND video_classification_status IN ('pending', 'processing')
+                  AND {condition}
+                RETURNING frigate_event
                 """,
-                (status, error, now, *chunk),
-            )
-            settled.extend(matched)
+                (status, error, now, *chunk, *condition_params),
+            ) as cursor:
+                settled.extend(str(row[0]) for row in await cursor.fetchall())
         await self.db.commit()
         return settled
 
-    async def get_video_backlog_origins(self) -> dict[str, VideoJobOrigin]:
-        """Each unfinished job restore can reclaim, with who started it, for counting the backlog."""
+    async def count_video_backlog_by_origin(self, *, owned: Collection[str]) -> dict[str, int]:
+        """Count unfinished jobs with a camera that are waiting outside the scheduler."""
+        counts: dict[str, int] = dict.fromkeys(VIDEO_JOB_ORIGINS, 0)
         async with self.db.execute(
             """
-            SELECT frigate_event, video_classification_origin
+            SELECT COALESCE(video_classification_origin, 'auto'), count(*)
             FROM detections
             WHERE video_classification_status IN ('pending', 'processing')
               AND (is_hidden = 0 OR is_hidden IS NULL)
               AND TRIM(COALESCE(camera_name, '')) != ''
-            """
+              AND frigate_event NOT IN (SELECT value FROM json_each(?))
+            GROUP BY COALESCE(video_classification_origin, 'auto')
+            """,
+            (json.dumps(list(owned)),),
         ) as cursor:
-            return {str(row[0]): _video_job_origin(row[1]) for row in await cursor.fetchall() if row[0]}
+            for origin, count in await cursor.fetchall():
+                counts[_video_job_origin(origin)] += int(count)
+        return counts
 
     async def mark_notified(self, frigate_event: str, timestamp: Optional[datetime] = None) -> None:
         """Mark a detection as notified."""
@@ -4498,13 +4531,19 @@ class DetectionRepository:
             await self.db.rollback()
             raise
 
-    async def get_unknown_detections(self, *, limit: int | None = None) -> list[Detection]:
+    async def get_unknown_detections(
+        self, *, limit: int | None = None, captured_after: datetime | None = None
+    ) -> list[Detection]:
         """Get unresolved detections labeled as 'Unknown Bird', newest first."""
         join_sql, species_condition, params = await self._canonical_species_query_parts(
             detection_alias="d",
             species_name="Unknown Bird",
         )
         query_params = list(params)
+        age_filter = ""
+        if captured_after is not None:
+            age_filter = f"AND {stored_utc_sql('d.detection_time')} >= ?"
+            query_params.append(serialize_storage_datetime(captured_after))
         query = f"""
             SELECT {DETECTION_SELECT_COLUMNS}
             FROM detections d
@@ -4513,6 +4552,7 @@ class DetectionRepository:
             WHERE {species_condition}
               AND COALESCE(d.video_classification_status, '') NOT IN ('pending', 'processing')
               AND COALESCE(d.video_classification_error, '') NOT IN ('clip_not_retained', 'frigate_retention_expired')
+            {age_filter}
             ORDER BY d.detection_time DESC, d.id DESC
         """
         if limit is not None:

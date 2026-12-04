@@ -84,10 +84,11 @@ async def _seed(path: Path) -> None:
                        video_classification_score, video_classification_label, video_classification_status,
                        video_classification_timestamp, video_classification_error, video_classification_provider,
                        video_classification_backend, video_classification_model_id,
-                       video_classification_input_source, video_classification_diagnostics, frigate_last_error)
+                       video_classification_input_source, video_classification_diagnostics, frigate_last_error,
+                       video_classification_origin)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.7, NULL, 14.5, 'Cloudy', 3.2, ?, ?,
                        0.88, ?, 'completed', ?, 'none', 'cpu', 'onnxruntime', 'model-a', 'recording',
-                       '{"frames": 4}', 'missing clip')""",
+                       '{"frames": 4}', 'missing clip', 'manual')""",
                 (
                     (START + timedelta(minutes=minutes)).isoformat(sep=" "),
                     index,

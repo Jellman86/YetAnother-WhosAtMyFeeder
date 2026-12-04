@@ -183,25 +183,26 @@ recovery loops.
 
 ### Waiting work and the backlog
 
-Every capture waiting for video analysis is saved in the history database, so nothing is lost when
-the memory queue is full or the container restarts. Each saved job also records who started it:
-automatic analysis of a new capture, your own **Score again**, or **Analyse all unknowns**. Captures
-from before this record existed count as automatic.
+Waiting video jobs are saved with the capture and record who started them: automatic analysis,
+your own **Score again** request, or **Analyse all unknowns**. On the first start after updating,
+waiting jobs created by an older version are treated as automatic. If you have a batch in
+progress, let it finish before updating or start it again for the remaining captures afterward.
 
-- **New captures go first.** Automatic work runs newest capture first, so a bird that has just
-  arrived is analysed before older automatic work. When the memory queue is full, the oldest
-  automatic job steps back to the database to make room.
-- **The backlog comes back a page at a time.** Once a minute, and at startup, YA-WAMF moves up to
-  200 waiting jobs from the database into memory: your own requests first, then automatic work
-  newest first, then batch work. It never refills the memory queue to its full 1,000.
-- **Turning automatic analysis off stops automatic work.** Automatic jobs still waiting, in memory
-  or in the database, are not run. They go back to not analysed, so you can still analyse any of
-  them by hand or with **Analyse all unknowns**. Your own requests and a batch you started still run.
-- **Automatic work expires after 24 hours.** An automatic job whose capture is more than a day old
-  goes back to not analysed instead of waiting on. A result that late no longer helps the
-  notification or live view it was for, and many setups keep Frigate recordings for about a day.
-  Frigate keeps alert and detection clips for ten days by default, so you can still analyse the
-  capture by hand while its clip lasts.
+- **New captures go ahead of older automatic work.** Your individual requests get priority, and
+  automatic work runs newest capture first. The scheduler also gives long-waiting batch work a
+  turn. When memory is full, an older automatic job or a batch job can move back to the database.
+  If a notification was waiting on that job, it can use the photograph right away.
+- **The backlog comes back a page at a time.** At startup and about once a minute, YA-WAMF tops
+  up the memory queue to 200 from the database. Individual requests and batch jobs are restored
+  first, then automatic work newest first. When the queue is already at or above 200, a waiting
+  batch can take the place of one automatic job if no batch job is already scheduled.
+- **Turning automatic analysis off stops automatic starts.** Work already running can finish.
+  Waiting automatic jobs return to not analysed and can be started by hand or with
+  **Analyse all unknowns**. Individual requests and batches you started on this version still run.
+  Scheduled **Analyse all unknowns** runs require automatic video analysis to be on.
+- **Automatic work expires after 24 hours.** A waiting automatic job whose capture is more than
+  a day old goes back to not analysed. Older captures already waiting at upgrade follow the same
+  rule. You can still start analysis by hand while Frigate has the clip.
 - **Orphaned work is cleaned up while the queue is busy.** A waiting job on a hidden capture, or on
   one with no camera, is marked failed (`stale_timeout`) once it has not changed for the stale
   limit (15 minutes by default). Nothing a worker, the memory queue or a retry holds is touched.

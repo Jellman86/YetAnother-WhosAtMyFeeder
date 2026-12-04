@@ -291,9 +291,9 @@ async def test_status_reports_the_database_backlog_apart_from_the_memory_queue(f
     status = feeder.service.get_status()
 
     assert status["pending"] == 4
-    # The page took the owner's request and the three newest automatic jobs.
+    # The page took two owner jobs and the two newest automatic jobs.
     assert status["durable_backlog"] == 5
-    assert status["durable_backlog_by_origin"] == {"auto": 4, "manual": 0, "batch": 1}
+    assert status["durable_backlog_by_origin"] == {"auto": 5, "manual": 0, "batch": 0}
     assert isinstance(status["durable_backlog_counted_at"], str)
     assert status["restore_page_size"] == 4
     assert status["automatic_backlog_max_age_hours"] == module.AUTOMATIC_BACKLOG_MAX_AGE.total_seconds() / 3600
@@ -305,17 +305,19 @@ async def test_the_jobs_lanes_report_the_database_backlog_by_lane(feeder, monkey
     monkeypatch.setattr(jobs_snapshot, "auto_video_classifier", feeder.service)
     for minute in range(6):
         await feeder.capture(f"auto-{minute}", age=timedelta(minutes=minute + 1))
-    await feeder.capture("batch-1", age=timedelta(hours=2), origin="batch")
+    for minute in range(4):
+        await feeder.capture(f"batch-lane-{minute}", age=timedelta(minutes=minute + 1), origin="batch")
+    await feeder.capture("pending-manual-lane", age=timedelta(minutes=1), origin="manual")
     await feeder.service._maintain_durable_backlog()
 
     snapshot = await jobs_snapshot.build_jobs_snapshot(saved_high_quality_jobs=[])
     lanes = {lane.kind: lane for lane in snapshot.lanes}
 
-    assert (lanes["auto_video"].queued, lanes["auto_video"].durable_backlog) == (4, 2)
     # A lane with nothing in memory still shows the work waiting in the database.
-    assert (lanes["video_analysis"].queued, lanes["video_analysis"].durable_backlog) == (0, 1)
-    assert lanes["video_analysis"].state == "queued"
-    assert "reclassify" not in lanes
+    assert (lanes["auto_video"].queued, lanes["auto_video"].durable_backlog) == (0, 6)
+    assert lanes["auto_video"].state == "queued"
+    assert (lanes["video_analysis"].queued, lanes["video_analysis"].durable_backlog) == (3, 1)
+    assert (lanes["reclassify"].queued, lanes["reclassify"].durable_backlog) == (1, 0)
 
 
 async def test_each_queue_path_records_who_started_the_job(feeder):
@@ -342,16 +344,208 @@ async def test_a_job_an_owner_joined_still_runs_after_automatic_analysis_is_turn
 
     await feeder.service._maintain_durable_backlog()
 
-    assert "joined" in feeder.service._pending_ids
-    assert (await feeder.row("joined"))["status"] == "pending"
+    analysed = asyncio.Event()
+
+    async def analyse(event_id, *_args, source, **_kwargs):
+        assert (event_id, source) == ("joined", "manual")
+        analysed.set()
+
+    monkeypatch.setattr(feeder.service, "_process_event", analyse)
+    async with feeder.service._queue_lock:
+        assert await feeder.service._dispatch_next_job({"effective_max_concurrent": 1})
+    await asyncio.wait_for(analysed.wait(), 1)
 
 
 async def test_settling_never_rewrites_a_row_that_finished_meanwhile(feeder, monkeypatch):
     monkeypatch.setattr(settings.classification, "auto_video_classification", False)
-    await feeder.capture("finished", age=timedelta(minutes=1), status="completed")
-    await feeder.capture("failed", age=timedelta(minutes=1), status="failed")
+    await feeder.capture("finished", age=timedelta(minutes=1), status="pending")
+    original = module.DetectionRepository.get_unfinished_automatic_video_jobs
 
+    async def finish_after_selection(repo, **kwargs):
+        selected = await original(repo, **kwargs)
+        assert "finished" in selected
+        await repo.update_video_status("finished", "completed")
+        return selected
+
+    monkeypatch.setattr(module.DetectionRepository, "get_unfinished_automatic_video_jobs", finish_after_selection)
     await feeder.service._maintain_durable_backlog()
 
     assert (await feeder.row("finished"))["status"] == "completed"
-    assert (await feeder.row("failed"))["status"] == "failed"
+    assert feeder.service.get_status()["settled_jobs_by_reason"]["auto_video_off"] == 0
+
+
+async def test_manual_request_dispatches_ahead_of_live_backlog(feeder, monkeypatch):
+    service = feeder.service
+    started = []
+
+    async def analyse(event_id, *_args, source, **_kwargs):
+        started.append((event_id, source))
+
+    monkeypatch.setattr(service, "_process_event", analyse)
+    for event_id, source in (("old-live", "live"), ("asked-next", "manual"), ("new-live", "live")):
+        await feeder.capture(event_id, age=timedelta(minutes=1), status=None)
+        assert await service.queue_classification(event_id, "cam1", source=source) == "queued"
+
+    for _ in range(3):
+        async with service._queue_lock:
+            assert await service._dispatch_next_job({"effective_max_concurrent": 1})
+        await asyncio.gather(*list(service._active_tasks.values()))
+
+    assert started == [("asked-next", "manual"), ("new-live", "live"), ("old-live", "live")]
+
+
+async def test_new_capture_can_displace_durable_batch_without_losing_it(feeder):
+    for minute in range(6):
+        event_id = f"batch-{minute}"
+        await feeder.capture(event_id, age=timedelta(minutes=minute), status=None)
+        assert await feeder.service.queue_classification(event_id, "cam1", origin="batch") == "queued"
+    await feeder.capture("after-batch", age=timedelta(seconds=1), status=None)
+
+    await feeder.service.trigger_classification("after-batch", "cam1")
+
+    assert feeder.queued()[0] == ("after-batch", "live")
+    assert "batch-5" not in feeder.service._pending_ids
+    assert await feeder.row("batch-5") == {"status": "pending", "error": None, "origin": "batch"}
+
+
+async def test_memory_only_automatic_job_is_not_evicted(feeder):
+    for minute in range(6):
+        assert await feeder.service.queue_classification(f"no-row-{minute}", "cam1", source="live") == "queued"
+    await feeder.capture("durable-new", age=timedelta(seconds=1), status=None)
+
+    assert await feeder.service.queue_classification("durable-new", "cam1", source="live") == "deferred"
+    assert feeder.service._pending_ids == {f"no-row-{minute}" for minute in range(6)}
+    assert (await feeder.row("durable-new"))["status"] == "pending"
+
+
+async def test_eviction_releases_notification_waiter_but_preserves_pending_status(feeder):
+    from app.services.video_classification_waiter import video_classification_waiter
+
+    for minute in range(6):
+        event_id = f"wait-{minute}"
+        await feeder.capture(event_id, age=timedelta(minutes=6 - minute), status=None)
+        await feeder.service.trigger_classification(event_id, "cam1")
+    await feeder.capture("new-with-waiter", age=timedelta(seconds=1), status=None)
+    waiting = asyncio.create_task(video_classification_waiter.wait_for_final_status("wait-0", timeout=0.5))
+    await asyncio.sleep(0)
+
+    await feeder.service.trigger_classification("new-with-waiter", "cam1")
+
+    assert (await waiting)["status"] == "skipped"
+    assert (await feeder.row("wait-0"))["status"] == "pending"
+
+
+async def test_recovered_automatic_failures_do_not_open_fresh_capture_breaker(feeder, monkeypatch):
+    service = feeder.service
+    monkeypatch.setattr(settings.classification, "video_classification_failure_threshold", 1)
+    await feeder.capture("restored-breaker", age=timedelta(hours=2), origin="auto")
+    await feeder.capture("fresh-after-failure", age=timedelta(seconds=1), status=None)
+    assert await service._restore_unfinished_jobs() == 1
+
+    async def fail_inference(event_id, *_args, source, **_kwargs):
+        service._record_failure(event_id, "video_timeout", source=source)
+        service._running = False
+
+    monkeypatch.setattr(service, "_process_event", fail_inference)
+    service._running = True
+    await asyncio.wait_for(service._process_queue_loop(), 3)
+    assert not service.get_circuit_status("live")["open"]
+
+    await service.trigger_classification("fresh-after-failure", "cam1")
+    assert (await feeder.row("fresh-after-failure"))["status"] == "pending"
+
+
+async def test_manual_request_during_dispatch_settlement_is_admitted(feeder, monkeypatch):
+    service = feeder.service
+    await feeder.capture("rescue-at-dispatch", age=timedelta(minutes=1), status=None)
+    await service.trigger_classification("rescue-at-dispatch", "cam1")
+    monkeypatch.setattr(settings.classification, "auto_video_classification", False)
+
+    settling = asyncio.Event()
+    resume = asyncio.Event()
+    processed = asyncio.Event()
+    original = service._settle_automatic_jobs
+
+    async def paused_settlement(*args, **kwargs):
+        settling.set()
+        await resume.wait()
+        return await original(*args, **kwargs)
+
+    async def analyse(*_args, **_kwargs):
+        processed.set()
+        service._running = False
+
+    monkeypatch.setattr(service, "_settle_automatic_jobs", paused_settlement)
+    monkeypatch.setattr(service, "_process_event", analyse)
+    service._running = True
+    service._processor_task = asyncio.create_task(service._process_queue_loop())
+    await asyncio.wait_for(settling.wait(), 3)
+    owner = asyncio.create_task(service.queue_classification("rescue-at-dispatch", "cam1", source="manual"))
+    await asyncio.sleep(0.05)
+    resume.set()
+
+    assert await owner == "queued"
+    await asyncio.wait_for(processed.wait(), 3)
+    assert (await feeder.row("rescue-at-dispatch"))["origin"] == "manual"
+
+
+async def test_admission_commits_status_and_origin_together(feeder, monkeypatch):
+    service = feeder.service
+    await feeder.capture("atomic-admission", age=timedelta(days=3), status=None, origin="auto")
+    original = service._update_status
+    commits = []
+
+    async def observe_commit(*args, **kwargs):
+        result = await original(*args, **kwargs)
+        commits.append(await feeder.row("atomic-admission"))
+        return result
+
+    monkeypatch.setattr(service, "_update_status", observe_commit)
+    assert await service.queue_classification("atomic-admission", "cam1", source="manual") == "queued"
+    assert commits == [{"status": "pending", "error": None, "origin": "manual"}]
+
+
+async def test_saturated_automatic_queue_does_not_strand_durable_batch(feeder):
+    service = feeder.service
+    for minute in range(6):
+        event_id = f"busy-auto-{minute}"
+        await feeder.capture(event_id, age=timedelta(minutes=minute + 1), status=None)
+        await service.trigger_classification(event_id, "cam1")
+    await feeder.capture("durable-owner-batch", age=timedelta(hours=2), origin="batch")
+    await service._maintain_durable_backlog()
+
+    assert "durable-owner-batch" in service._pending_ids
+    assert service._pending_queue.qsize() == 6
+    assert (await feeder.row("busy-auto-0"))["status"] == "pending"
+    assert (await feeder.row("durable-owner-batch"))["origin"] == "batch"
+
+
+async def test_batch_precheck_cannot_overwrite_a_manual_job_started_while_it_waits(feeder, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.routers import settings as settings_router
+
+    await feeder.capture("manual-during-batch-check", age=timedelta(minutes=1), status=None)
+    async with feeder.database() as db:
+        original_detection = await module.DetectionRepository(db).get_by_frigate_event("manual-during-batch-check")
+
+    async def candidates(*_args, **_kwargs):
+        return [original_detection]
+
+    async def precheck(*_args, **_kwargs):
+        assert (
+            await feeder.service.queue_classification("manual-during-batch-check", "cam1", source="manual") == "queued"
+        )
+        return None, "event_not_found"
+
+    monkeypatch.setattr(settings_router, "get_db", feeder.database)
+    monkeypatch.setattr(settings_router, "auto_video_classifier", feeder.service)
+    monkeypatch.setattr(module.DetectionRepository, "get_unknown_detections", candidates)
+    monkeypatch.setattr(settings_router.frigate_client, "get_config", AsyncMock(return_value={}))
+    monkeypatch.setattr(settings_router.frigate_client, "get_event_with_error", precheck)
+
+    result = await settings_router._run_analyze_unknowns()
+
+    assert await feeder.row("manual-during-batch-check") == {"status": "pending", "error": None, "origin": "manual"}
+    assert result["skipped_missing_event"] == 0
+    assert result["skipped_duplicate"] == 1

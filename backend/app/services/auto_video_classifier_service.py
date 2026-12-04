@@ -42,13 +42,13 @@ from app.routers.proxy import _get_valid_cached_recording_clip_path
 from app.utils.tasks import create_background_task
 from app.utils.system_stats import get_ram_usage_string
 from app.utils.canonical_species import should_hide_species_label, user_facing_species_fields
-from app.utils.api_datetime import serialize_api_datetime, utc_naive_now  # noqa: F401 - compatibility for tests
+from app.utils.api_datetime import serialize_api_datetime, utc_naive_datetime, utc_naive_now  # noqa: F401 - compatibility for tests
 from app.utils.video_analysis import rank_video_top_frames
 from app.utils.frigate_track import compact_frigate_path_data
 from app.services.video_acquisition import ClipUnavailable, acquire_video_clip
 
 if TYPE_CHECKING:
-    from app.repositories.detection_repository import VideoJobOrigin
+    from app.repositories.detection_repository import Detection, VideoJobOrigin
     from app.services.detection_service import NonBirdSaveRejection
 
 log = structlog.get_logger()
@@ -217,6 +217,7 @@ resolve_live_classifier = getattr(
 )
 VideoClassificationWorkerError = classifier_service_module.VideoClassificationWorkerError
 JobSource = Literal["live", "manual", "maintenance"]
+BreakerSource = Literal["live", "manual", "maintenance", "recovery"]
 QueuedVideoJob = tuple[str, str, bool, bool, JobSource]
 # The lane a job runs in follows who started it: automatic work keeps live priority, an owner's
 # request its manual lane, and a batch run the maintenance lane.
@@ -224,29 +225,49 @@ _SOURCE_FOR_ORIGIN: dict[VideoJobOrigin, JobSource] = {"auto": "live", "manual":
 _ORIGIN_FOR_SOURCE: dict[JobSource, VideoJobOrigin] = {"live": "auto", "manual": "manual", "maintenance": "batch"}
 
 
-class VideoJobQueue(asyncio.Queue[QueuedVideoJob]):
-    """The bounded memory queue: first in, first out, except that automatic work runs newest first.
+def _dispatch_rank(source: JobSource, index: int) -> tuple[int, float, int]:
+    if source == "manual":
+        return (0, index, index)
+    if source == "live":
+        return (1, -index, index)
+    return (2, index, index)
 
-    When the scheduler reaches automatic (live) work it takes the newest automatic job, so a new
-    capture never waits behind older automatic work. Owner requests and batch work keep their
-    order.
-    """
+
+class VideoJobQueue(asyncio.Queue[QueuedVideoJob]):
+    """Bounded queue that gives owner requests and new captures a chance to run."""
 
     def _init(self, maxsize: int) -> None:
         self._queue: deque[QueuedVideoJob] = deque()
+        self._items_available = asyncio.Event()
 
     def _put(self, item: QueuedVideoJob) -> None:
         self._queue.append(item)
+        self._items_available.set()
 
     def _get(self) -> QueuedVideoJob:
-        if self._queue[0][4] != "live":
-            return self._queue.popleft()
-        for index in range(len(self._queue) - 1, -1, -1):
-            if self._queue[index][4] == "live":
-                item = self._queue[index]
-                del self._queue[index]
-                return item
-        return self._queue.popleft()
+        return self._take(lambda job, index: _dispatch_rank(job[4], index))
+
+    def _take(self, rank: Callable[[QueuedVideoJob, int], tuple[int, float, int] | None]) -> QueuedVideoJob:
+        best = min(
+            (priority for index, job in enumerate(self._queue) if (priority := rank(job, index)) is not None),
+            default=None,
+        )
+        if best is None:
+            raise asyncio.QueueEmpty
+        index = best[2]
+        item = self._queue[index]
+        del self._queue[index]
+        return item
+
+    def take_ready(self, rank: Callable[[QueuedVideoJob, int], tuple[int, float, int] | None]) -> QueuedVideoJob:
+        item = self._take(rank)
+        self._wakeup_next(self._putters)
+        return item
+
+    async def wait_for_items(self) -> None:
+        if self.empty():
+            self._items_available.clear()
+            await self._items_available.wait()
 
     def remove_where(
         self, predicate: Callable[[QueuedVideoJob], bool], *, limit: int | None = None
@@ -265,24 +286,9 @@ class VideoJobQueue(asyncio.Queue[QueuedVideoJob]):
         return removed
 
 
-def _empty_breaker_state() -> dict[JobSource, dict[str, object]]:
-    return {
-        "live": {
-            "failure_events": deque(),
-            "failure_event_ids": set(),
-            "open_until": None,
-        },
-        "manual": {
-            "failure_events": deque(),
-            "failure_event_ids": set(),
-            "open_until": None,
-        },
-        "maintenance": {
-            "failure_events": deque(),
-            "failure_event_ids": set(),
-            "open_until": None,
-        },
-    }
+def _empty_breaker_state() -> dict[BreakerSource, dict[str, object]]:
+    sources: tuple[BreakerSource, ...] = ("live", "manual", "maintenance", "recovery")
+    return {source: {"failure_events": deque(), "failure_event_ids": set(), "open_until": None} for source in sources}
 
 
 def _empty_timeout_state() -> dict[JobSource, dict[str, object]]:
@@ -625,121 +631,148 @@ class AutoVideoClassifierService:
                     await asyncio.sleep(1)
                     continue
 
-                # Get next task
-                try:
-                    # Wait for a task or timeout to recheck constraints
-                    frigate_event, camera, skip_delay, fallback_to_snapshot, source = await asyncio.wait_for(
-                        self._pending_queue.get(),
-                        timeout=1.0,
-                    )
-                except asyncio.TimeoutError:
-                    continue
-
-                try:
-                    if frigate_event in self._active_tasks:
-                        self._pending_ids.discard(frigate_event)
-                        self._pending_metadata.pop(frigate_event, None)
-                        continue
-
-                    if self._is_circuit_open(source):
-                        self._pending_queue.put_nowait(
-                            (frigate_event, camera, skip_delay, fallback_to_snapshot, source)
-                        )
-                        self._observe_queue_state(throttle_state, blocked_reason="circuit")
-                        await asyncio.sleep(1)
-                        continue
-
-                    maintenance_holder_id = None
-                    if source == "maintenance":
-                        maintenance_holder_id = self._maintenance_holder_id(source, frigate_event)
-                        acquired = await maintenance_coordinator.try_acquire(
-                            maintenance_holder_id,
-                            kind="video_classification",
-                        )
-                        if not acquired:
-                            self._pending_queue.put_nowait(
-                                (frigate_event, camera, skip_delay, fallback_to_snapshot, source)
-                            )
-                            self._observe_queue_state(throttle_state, blocked_reason="maintenance_capacity")
-                            await asyncio.sleep(1)
-                            continue
-
-                    settle_reason = self._automatic_job_settle_reason(frigate_event)
-                    if settle_reason is not None:
-                        if maintenance_holder_id:
-                            await maintenance_coordinator.release(maintenance_holder_id)
-                        await self._settle_automatic_jobs([frigate_event], settle_reason)
-                        self._release_from_memory([(frigate_event, camera, skip_delay, fallback_to_snapshot, source)])
-                        continue
-
-                    # Start task - skip initial delay for queued (historical) tasks
-                    pending_metadata = self._pending_metadata.get(frigate_event, {})
-                    task = create_background_task(
-                        self._process_event(
-                            frigate_event,
-                            camera,
-                            skip_delay=skip_delay,
-                            fallback_to_snapshot=fallback_to_snapshot,
-                            source=source,
-                            precheck_retry_attempt=int(pending_metadata.get("precheck_retry_attempt") or 0),
-                        ),
-                        name=f"video_classifier:{frigate_event}",
-                    )
-                    self._active_tasks[frigate_event] = task
-                    started_at_epoch = time.time()
-                    self._active_metadata[frigate_event] = {
-                        "source": source,
-                        "queued_at": pending_metadata.get("queued_at", time.monotonic()),
-                        "started_at": time.monotonic(),
-                        # Keep the queue admission time as the job's identity timestamp.
-                        # Replacing it with the worker start time made rows jump whenever
-                        # queued work became active.
-                        "queued_at_epoch": pending_metadata.get("queued_at_epoch", started_at_epoch),
-                        "started_at_epoch": started_at_epoch,
-                        "updated_at_epoch": started_at_epoch,
-                        "phase": "preparing",
-                        "current": 0,
-                        "total": int(settings.classification.video_classification_frames or 0),
-                        "manual_requested": (source == "manual" or frigate_event in self._manual_requested_ids),
-                        "maintenance_holder_id": maintenance_holder_id,
-                        "origin": pending_metadata.get("origin"),
-                        "captured_at_epoch": pending_metadata.get("captured_at_epoch"),
-                    }
-                    if source == "maintenance":
-                        self._maintenance_last_progress_at = time.monotonic()
-                    task.add_done_callback(lambda t, eid=frigate_event: self._cleanup_task(eid, t))
-                    # Only clear pending dedupe marker after active registration.
-                    self._pending_ids.discard(frigate_event)
-                    self._pending_metadata.pop(frigate_event, None)
-                    self._queue_transition_counts["starts"] += 1
-                    if throttle_state.get("maintenance_starvation_relief_active"):
-                        self._queue_transition_counts["relief_starts"] += 1
-                    self._note_queue_transition()
-
-                    log.debug(
-                        "Started queued video classification",
-                        event_id=frigate_event,
-                        queue_size=self._pending_queue.qsize(),
-                    )
-                except Exception as e:
-                    if source == "maintenance":
-                        await maintenance_coordinator.release(self._maintenance_holder_id(source, frigate_event))
-                    self._pending_ids.discard(frigate_event)
-                    self._pending_metadata.pop(frigate_event, None)
-                    log.error(
-                        "Failed to start queued video classification",
-                        event_id=frigate_event,
-                        error=str(e),
-                        exc_info=True,
-                    )
-                finally:
-                    self._pending_queue.task_done()
+                async with self._queue_lock:
+                    dispatched = await self._dispatch_next_job(throttle_state)
+                    pending = not self._pending_queue.empty()
+                if pending and not dispatched:
+                    await asyncio.sleep(1)
+                elif not pending and not dispatched:
+                    try:
+                        await asyncio.wait_for(self._pending_queue.wait_for_items(), timeout=1.0)
+                    except asyncio.TimeoutError:
+                        pass
 
             except asyncio.CancelledError:
                 break
             except Exception as e:
                 log.error("Error in video classification queue loop", error=str(e))
                 await asyncio.sleep(5)
+
+    async def _dispatch_next_job(self, throttle_state: dict) -> bool:
+        """Transfer ownership to a worker or settle a queued job while admission is locked."""
+        relief = throttle_state.get("maintenance_starvation_relief_active")
+        batch_wait = throttle_state.get("oldest_maintenance_pending_age_seconds")
+        batch_due = (
+            isinstance(batch_wait, (int, float))
+            and batch_wait >= MAINTENANCE_VIDEO_STARVATION_RELIEF_SECONDS
+            and time.monotonic() - (self._maintenance_last_progress_at or 0)
+            >= MAINTENANCE_VIDEO_STARVATION_RELIEF_SECONDS
+        )
+        capacity_blocked = False
+        circuit_blocked = False
+
+        def rank(job: QueuedVideoJob, index: int) -> tuple[int, float, int] | None:
+            nonlocal circuit_blocked
+            event_id, *_args, queued_source = job
+            source = self._dispatch_source(event_id, queued_source)
+            if self._automatic_job_settle_reason(event_id) is None:
+                if capacity_blocked and source == "maintenance":
+                    return None
+                if self._is_circuit_open(self._job_breaker_source(event_id, source)):
+                    circuit_blocked = True
+                    return None
+            if source == "maintenance" and (relief or batch_due):
+                return (0, index, index) if relief else (1, index, index)
+            if source == "live":
+                captured = self._job_captured_at_epoch(event_id)
+                if captured is not None:
+                    return (2, -captured, index)
+                return (2, -index, index)
+            return (3, index, index) if source == "maintenance" else _dispatch_rank(source, index)
+
+        while True:
+            try:
+                job = self._pending_queue.take_ready(rank)
+            except asyncio.QueueEmpty:
+                blocked_reason = "maintenance_capacity" if capacity_blocked else "circuit" if circuit_blocked else None
+                self._observe_queue_state(throttle_state, blocked_reason=blocked_reason)
+                return False
+            frigate_event, camera, skip_delay, fallback_to_snapshot, queued_source = job
+            source = self._dispatch_source(frigate_event, queued_source)
+            maintenance_holder_id = None
+            try:
+                if frigate_event in self._active_tasks:
+                    self._release_from_memory([job])
+                    return True
+
+                settle_reason = self._automatic_job_settle_reason(frigate_event)
+                if settle_reason is not None:
+                    settled = await self._settle_automatic_jobs([frigate_event], settle_reason)
+                    if not settled and not self._job_metadata(frigate_event).get("durable"):
+                        await video_classification_waiter.publish(frigate_event, "skipped", error=settle_reason)
+                    self._release_from_memory([job])
+                    return True
+
+                if source == "maintenance":
+                    holder_id = self._maintenance_holder_id(source, frigate_event)
+                    if not await maintenance_coordinator.try_acquire(holder_id, kind="video_classification"):
+                        self._pending_queue.put_nowait(job)
+                        capacity_blocked = True
+                        continue
+                    maintenance_holder_id = holder_id
+
+                # Start task - skip initial delay for queued (historical) tasks
+                pending_metadata = self._pending_metadata.get(frigate_event, {})
+                task = create_background_task(
+                    self._process_event(
+                        frigate_event,
+                        camera,
+                        skip_delay=skip_delay,
+                        fallback_to_snapshot=fallback_to_snapshot,
+                        source=source,
+                        precheck_retry_attempt=int(pending_metadata.get("precheck_retry_attempt") or 0),
+                    ),
+                    name=f"video_classifier:{frigate_event}",
+                )
+                self._active_tasks[frigate_event] = task
+                started_at_epoch = time.time()
+                self._active_metadata[frigate_event] = {
+                    "source": source,
+                    "queued_at": pending_metadata.get("queued_at", time.monotonic()),
+                    "started_at": time.monotonic(),
+                    # Keep the queue admission time as the job's identity timestamp.
+                    # Replacing it with the worker start time made rows jump whenever
+                    # queued work became active.
+                    "queued_at_epoch": pending_metadata.get("queued_at_epoch", started_at_epoch),
+                    "started_at_epoch": started_at_epoch,
+                    "updated_at_epoch": started_at_epoch,
+                    "phase": "preparing",
+                    "current": 0,
+                    "total": int(settings.classification.video_classification_frames or 0),
+                    "manual_requested": (source == "manual" or frigate_event in self._manual_requested_ids),
+                    "maintenance_holder_id": maintenance_holder_id,
+                    "origin": pending_metadata.get("origin"),
+                    "recovered": pending_metadata.get("recovered", False),
+                    "captured_at_epoch": pending_metadata.get("captured_at_epoch"),
+                }
+                if source == "maintenance":
+                    self._maintenance_last_progress_at = time.monotonic()
+                task.add_done_callback(lambda t, eid=frigate_event: self._cleanup_task(eid, t))
+                # Only clear pending dedupe marker after active registration.
+                self._pending_ids.discard(frigate_event)
+                self._pending_metadata.pop(frigate_event, None)
+                self._queue_transition_counts["starts"] += 1
+                if throttle_state.get("maintenance_starvation_relief_active"):
+                    self._queue_transition_counts["relief_starts"] += 1
+                self._note_queue_transition()
+
+                log.debug(
+                    "Started queued video classification",
+                    event_id=frigate_event,
+                    queue_size=self._pending_queue.qsize(),
+                )
+                return True
+            except Exception:
+                if maintenance_holder_id:
+                    await maintenance_coordinator.release(maintenance_holder_id)
+                self._release_from_memory([job])
+                log.exception("Failed to start queued video classification", event_id=frigate_event)
+                return True
+            finally:
+                self._pending_queue.task_done()
+
+    def _dispatch_source(self, event_id: str, queued_source: JobSource) -> JobSource:
+        return "manual" if event_id in self._manual_requested_ids else queued_source
 
     def _get_mqtt_throttle_state(self, configured_max: int) -> dict:
         """Reduce background concurrency when MQTT ingest pressure or Live Classifier pressure rises."""
@@ -946,7 +979,7 @@ class AutoVideoClassifierService:
                 log.error("Error in stale watchdog loop", error=str(e))
             await asyncio.sleep(60)
 
-    def _breaker_bucket(self, source: JobSource) -> dict[str, object]:
+    def _breaker_bucket(self, source: BreakerSource) -> dict[str, object]:
         return self._breaker_state[source]
 
     def _timeout_bucket(self, source: JobSource) -> dict[str, object]:
@@ -979,7 +1012,12 @@ class AutoVideoClassifierService:
     def _circuit_open_until(self, value: float | None) -> None:
         self._breaker_bucket("live")["open_until"] = value
 
-    def _prune_failures(self, source: JobSource):
+    def _job_breaker_source(self, event_id: str, source: JobSource) -> BreakerSource:
+        if source == "live" and self._job_metadata(event_id).get("recovered"):
+            return "recovery"
+        return source
+
+    def _prune_failures(self, source: BreakerSource):
         window = settings.classification.video_classification_failure_window_minutes * 60
         now = time.time()
         failure_events = cast(deque[tuple[float, str]], self._breaker_bucket(source)["failure_events"])
@@ -997,6 +1035,7 @@ class AutoVideoClassifierService:
                 return
             if any(error.startswith(pfx) for pfx in _FRIGATE_CONNECTIVITY_ERROR_PREFIXES):
                 return
+        source = self._job_breaker_source(event_id, source)
         self._prune_failures(source)
         failure_events = cast(deque[tuple[float, str]], self._breaker_bucket(source)["failure_events"])
         failure_event_ids = cast(set[str], self._breaker_bucket(source)["failure_event_ids"])
@@ -1035,6 +1074,7 @@ class AutoVideoClassifierService:
 
     def _record_success(self, event_id: str, *, source: JobSource = "live"):
         self._worker_failure_requeues.pop(event_id, None)
+        source = self._job_breaker_source(event_id, source)
         self._prune_failures(source)
         failure_events = cast(deque[tuple[float, str]], self._breaker_bucket(source)["failure_events"])
         failure_event_ids = cast(set[str], self._breaker_bucket(source)["failure_event_ids"])
@@ -1055,7 +1095,7 @@ class AutoVideoClassifierService:
             details.update(dict(context))
         bucket["last"] = details
 
-    def _is_circuit_open(self, source: JobSource = "live") -> bool:
+    def _is_circuit_open(self, source: BreakerSource = "live") -> bool:
         open_until = cast(float | None, self._breaker_bucket(source)["open_until"])
         if not open_until:
             return False
@@ -1068,7 +1108,7 @@ class AutoVideoClassifierService:
             return False
         return True
 
-    def get_circuit_status(self, source: JobSource = "live") -> dict:
+    def get_circuit_status(self, source: BreakerSource = "live") -> dict:
         open_status = self._is_circuit_open(source)
         until = None
         open_until = cast(float | None, self._breaker_bucket(source)["open_until"])
@@ -1264,102 +1304,147 @@ class AutoVideoClassifierService:
         Use this for bulk operations or retries.
 
         `origin` records who started the job so a restart can tell automatic, manual and batch
-        work apart. A retry passes the origin of the job it repeats; without one, an owner's
-        request is recorded as manual and anything else keeps the capture's recorded origin.
+        work apart. A retry keeps the origin of its current owner, including any manual request
+        that joined while it was waiting.
         """
         async with self._queue_lock:
             self._cleanup_completed_tasks()
-            if (
+            retry_tasks = (
+                self._precheck_retry_tasks.get(frigate_event),
+                self._worker_failure_retry_tasks.get(frigate_event),
+            )
+            current_task = asyncio.current_task()
+            retrying = current_task is not None and current_task in retry_tasks
+            owned_elsewhere = (
                 frigate_event in self._active_tasks
                 or frigate_event in self._pending_ids
-                or any(
-                    task is not None and task is not asyncio.current_task()
-                    for task in (
-                        self._precheck_retry_tasks.get(frigate_event),
-                        self._worker_failure_retry_tasks.get(frigate_event),
-                    )
-                )
-            ):
-                if source == "manual":
+                or any(task is not None and task is not current_task for task in retry_tasks)
+            )
+            if owned_elsewhere:
+                if source != "manual":
+                    return "duplicate"
+                # Persist the promotion with dispatch and backlog cleanup locked out.
+                # A worker or retry can still finish while the write is in progress.
+                await self._record_job_origin(frigate_event, "manual")
+                if frigate_event in self._owned_event_ids():
                     self._manual_requested_ids.add(frigate_event)
-                    metadata = (
-                        self._active_metadata.get(frigate_event)
-                        or self._pending_metadata.get(frigate_event)
-                        or self._retry_metadata.get(frigate_event)
+                    self._job_metadata(frigate_event).update(
+                        manual_requested=True,
+                        origin="manual",
+                        updated_at_epoch=time.time(),
                     )
-                    if isinstance(metadata, dict):
-                        metadata["manual_requested"] = True
-                        metadata["origin"] = "manual"
-                        metadata["updated_at_epoch"] = time.time()
-                        self._note_queue_transition()
-                    # The owner asked for this capture: the job is theirs now, and the off switch
-                    # and the backlog age limit no longer apply to it, after a restart too.
-                    await self._record_job_origin(frigate_event, "manual")
-                log.debug("Video classification already queued/active; skipping duplicate", event_id=frigate_event)
-                return "duplicate"
-            if self._is_circuit_open(source):
-                return "blocked"
-            recorded_origin = origin or ("manual" if source == "manual" else None)
-            job_origin: VideoJobOrigin = recorded_origin or _ORIGIN_FOR_SOURCE[source]
-            status_persisted = False
-            try:
-                status_persisted = bool(
-                    await self._update_status(frigate_event, "pending", error=None, broadcast=False)
-                )
-                if not status_persisted:
-                    log.warning(
-                        "Unable to persist queued video status because the detection does not exist",
-                        event_id=frigate_event,
-                    )
-            except Exception as exc:
-                log.warning("Unable to persist queued video status", event_id=frigate_event, error=str(exc))
-            if status_persisted and recorded_origin is not None:
-                await self._record_job_origin(frigate_event, recorded_origin)
-            job: QueuedVideoJob = (frigate_event, camera, bool(skip_delay), bool(fallback_to_snapshot), source)
-            if source == "live" and self._pending_queue.full():
-                self._release_oldest_automatic_job()
-            try:
-                self._pending_queue.put_nowait(job)
-            except asyncio.QueueFull:
+                    self._note_queue_transition()
+                    return "duplicate"
+            if retrying:
+                origin = self._job_origin(frigate_event)
+                captured_at_epoch = self._job_captured_at_epoch(frigate_event)
+            return await self._admit_video_job(
+                frigate_event,
+                camera,
+                skip_delay,
+                fallback_to_snapshot,
+                source,
+                precheck_retry_attempt,
+                origin or _ORIGIN_FOR_SOURCE[source],
+                captured_at_epoch,
+                retrying,
+            )
+
+    async def _admit_video_job(
+        self,
+        frigate_event: str,
+        camera: str,
+        skip_delay: bool,
+        fallback_to_snapshot: bool,
+        source: JobSource,
+        precheck_retry_attempt: int,
+        origin: VideoJobOrigin,
+        captured_at_epoch: float | None,
+        retrying: bool,
+    ) -> Literal["queued", "deferred", "full", "blocked"]:
+        recovered = retrying and bool(self._job_metadata(frigate_event).get("recovered"))
+        dispatch_source = "manual" if origin == "manual" else source
+        breaker_source = "recovery" if dispatch_source == "live" and recovered else dispatch_source
+        automatic_disabled = origin == "auto" and not settings.classification.auto_video_classification
+        if not automatic_disabled and self._is_circuit_open(breaker_source):
+            if source == "live" and not skip_delay and not retrying:
+                await self._fail_fresh_capture_at_open_circuit(frigate_event)
+            return "blocked"
+        if dispatch_source == "manual" and self._pending_queue.full():
+            if not await self._release_job_for_admission():
+                return "full"
+        status_persisted = False
+        try:
+            status_persisted = bool(
+                await self._update_status(frigate_event, "pending", error=None, broadcast=False, origin=origin)
+            )
+            if not status_persisted:
                 log.warning(
-                    (
-                        "Video classification memory queue full; durable pending job will be reclaimed"
-                        if status_persisted
-                        else "Video classification queue full and durable pending state was unavailable"
-                    ),
+                    "Unable to persist queued video status because the detection does not exist",
                     event_id=frigate_event,
-                    queue_size=self._pending_queue.qsize(),
-                    max_pending=MAX_PENDING_QUEUE,
                 )
-                if source == "manual":
-                    if status_persisted:
-                        await self._update_status(
-                            frigate_event,
-                            "failed",
-                            error="video_queue_full",
-                            broadcast=True,
-                        )
-                    return "full"
-                return "deferred" if status_persisted else "full"
-            self._pending_ids.add(frigate_event)
-            if source == "manual":
-                self._manual_requested_ids.add(frigate_event)
-            self._pending_metadata[frigate_event] = {
-                "source": source,
-                "origin": job_origin,
-                "captured_at_epoch": captured_at_epoch,
-                "queued_at": time.monotonic(),
-                "queued_at_epoch": time.time(),
-                "updated_at_epoch": time.time(),
-                "phase": "waiting",
-                "current": 0,
-                "total": int(settings.classification.video_classification_frames or 0),
-                "manual_requested": source == "manual" or frigate_event in self._manual_requested_ids,
-                "precheck_retry_attempt": precheck_retry_attempt,
-            }
-            self._note_queue_transition()
-            log.debug("Queued video classification", event_id=frigate_event, queue_size=self._pending_queue.qsize())
-            return "queued"
+        except Exception as exc:
+            log.warning("Unable to persist queued video status", event_id=frigate_event, error=str(exc))
+        job: QueuedVideoJob = (frigate_event, camera, bool(skip_delay), bool(fallback_to_snapshot), source)
+        if source == "live" and self._pending_queue.full():
+            await self._release_job_for_admission()
+        if retrying and self._pending_queue.full():
+            # Restoring this retry as fresh work would reset its attempt budget.
+            return "full"
+        try:
+            self._pending_queue.put_nowait(job)
+        except asyncio.QueueFull:
+            log.warning(
+                (
+                    "Video classification memory queue full; durable pending job will be reclaimed"
+                    if status_persisted
+                    else "Video classification queue full and durable pending state was unavailable"
+                ),
+                event_id=frigate_event,
+                queue_size=self._pending_queue.qsize(),
+                max_pending=MAX_PENDING_QUEUE,
+            )
+            return "deferred" if status_persisted else "full"
+        self._pending_ids.add(frigate_event)
+        if origin == "manual":
+            self._manual_requested_ids.add(frigate_event)
+        self._pending_metadata[frigate_event] = {
+            "source": source,
+            "origin": origin,
+            "durable": status_persisted,
+            "recovered": recovered,
+            "retrying": retrying,
+            "captured_at_epoch": captured_at_epoch,
+            "queued_at": time.monotonic(),
+            "queued_at_epoch": time.time(),
+            "updated_at_epoch": time.time(),
+            "phase": "waiting",
+            "current": 0,
+            "total": int(settings.classification.video_classification_frames or 0),
+            "manual_requested": source == "manual" or frigate_event in self._manual_requested_ids,
+            "precheck_retry_attempt": precheck_retry_attempt,
+        }
+        self._note_queue_transition()
+        log.debug("Queued video classification", event_id=frigate_event, queue_size=self._pending_queue.qsize())
+        return "queued"
+
+    async def record_batch_precheck_failure(self, detection: Detection, reason: str, *, origin: VideoJobOrigin) -> bool:
+        """Keep a batch's media precheck from replacing a newer job or result."""
+        event_id = detection.frigate_event
+        async with self._queue_lock:
+            if event_id in self._owned_event_ids():
+                return False
+            async with get_db() as db:
+                updated = await DetectionRepository(db).update_video_status(
+                    event_id,
+                    "failed",
+                    error=reason,
+                    origin=origin,
+                    expected=(detection.video_classification_status, detection.video_classification_timestamp),
+                )
+            if updated:
+                await video_classification_waiter.publish(event_id, "failed", error=reason)
+            return updated
 
     async def _record_job_origin(self, frigate_event: str, origin: VideoJobOrigin) -> None:
         try:
@@ -1369,31 +1454,28 @@ class AutoVideoClassifierService:
             log.warning("Unable to record who started the video job", event_id=frigate_event, error=str(exc))
 
     def _job_is_automatic(self, event_id: str) -> bool:
-        metadata = self._pending_metadata.get(event_id) or self._active_metadata.get(event_id) or {}
-        if metadata.get("manual_requested") or event_id in self._manual_requested_ids:
-            return False
         return self._job_origin(event_id) == "auto"
 
-    def _job_origin(self, event_id: str) -> VideoJobOrigin:
-        metadata = (
+    def _job_metadata(self, event_id: str) -> dict[str, object]:
+        return (
             self._pending_metadata.get(event_id)
             or self._active_metadata.get(event_id)
             or self._retry_metadata.get(event_id)
             or {}
         )
+
+    def _job_origin(self, event_id: str) -> VideoJobOrigin:
+        if event_id in self._manual_requested_ids:
+            return "manual"
+        metadata = self._job_metadata(event_id)
         origin = metadata.get("origin")
         if origin in _SOURCE_FOR_ORIGIN:
             return cast("VideoJobOrigin", origin)
         source = metadata.get("source")
-        return _ORIGIN_FOR_SOURCE.get(cast(JobSource, source), "batch") if source else "batch"
+        return _ORIGIN_FOR_SOURCE.get(cast(JobSource, source), "batch")
 
     def _job_captured_at_epoch(self, event_id: str) -> float | None:
-        metadata = (
-            self._pending_metadata.get(event_id)
-            or self._active_metadata.get(event_id)
-            or self._retry_metadata.get(event_id)
-            or {}
-        )
+        metadata = self._job_metadata(event_id)
         captured = metadata.get("captured_at_epoch")
         return float(captured) if isinstance(captured, (int, float)) and math.isfinite(captured) else None
 
@@ -1415,18 +1497,33 @@ class AutoVideoClassifierService:
         if jobs:
             self._note_queue_transition()
 
-    def _release_oldest_automatic_job(self) -> None:
-        """Make room for a new capture by leaving the oldest automatic job to the durable backlog.
+    async def _release_job_for_admission(self, *, allow_batch: bool = True) -> bool:
+        """Free a slot using a recoverable job with no process-local retry budget."""
 
-        Its row stays `pending`, so restore reclaims it when there is room, or the age limit
-        settles it.
-        """
-        released = self._pending_queue.remove_where(
-            lambda job: job[4] == "live" and self._job_is_automatic(job[0]), limit=1
-        )
-        self._release_from_memory(released)
-        for event_id, *_rest in released:
-            log.info("Left the oldest automatic video job to the durable backlog for a new capture", event_id=event_id)
+        def rank(job: QueuedVideoJob, index: int) -> tuple[int, float, int] | None:
+            event_id = job[0]
+            metadata = self._job_metadata(event_id)
+            if not metadata.get("durable") or metadata.get("retrying"):
+                return None
+            origin = self._job_origin(event_id)
+            if origin == "auto":
+                captured = self._job_captured_at_epoch(event_id) or float(metadata.get("queued_at_epoch") or 0)
+                return (0, captured, index)
+            if origin == "batch" and allow_batch:
+                return (1, -index, index)
+            return None
+
+        try:
+            released = self._pending_queue.take_ready(rank)
+        except asyncio.QueueEmpty:
+            return False
+        self._pending_queue.task_done()
+        self._release_from_memory([released])
+        event_id = released[0]
+        # The durable job may run later. A current notification can use its photograph now.
+        await video_classification_waiter.publish(event_id, "skipped", error="video_deferred_to_backlog")
+        log.info("Released queued video job to the durable backlog", event_id=event_id)
+        return True
 
     def _owned_event_ids(self) -> set[str]:
         """Captures something in this process holds: the memory queue, a worker or a sleeping retry."""
@@ -1438,29 +1535,36 @@ class AutoVideoClassifierService:
         )
 
     async def _restore_unfinished_jobs(self) -> int:
+        async with self._queue_lock:
+            return await self._restore_video_page()
+
+    async def _restore_video_page(self) -> int:
         """Top the memory queue up to one page from the durable backlog, the most urgent work first.
 
-        The owner's requests come first, then automatic work newest capture first, then batch
-        work. Automatic jobs are left in the database while automatic analysis is off or once
-        their capture is older than the backlog age limit; the backlog cleanup settles those.
+        Reserve room for owner work during continuous automatic arrivals. The dispatcher
+        decides which job runs first once they are in memory.
         """
         room = DURABLE_RESTORE_PAGE_SIZE - self._pending_queue.qsize()
-        if room <= 0:
-            return 0
+        batch_only = room <= 0
         owned = self._owned_event_ids()
+        if batch_only and any(self._job_origin(event_id) == "batch" for event_id in owned):
+            return 0
+        if batch_only:
+            room = 1
         try:
             async with get_db() as db:
                 candidates = await DetectionRepository(db).get_video_classification_recovery_candidates(
                     limit=room + len(owned),
                     include_automatic=bool(settings.classification.auto_video_classification),
                     automatic_captured_after=utc_naive_now() - AUTOMATIC_BACKLOG_MAX_AGE,
+                    batch_only=batch_only,
                 )
         except Exception as exc:
             log.warning("Unable to recover unfinished video classifications", error=str(exc))
             return 0
 
         # Taken after the read and used before the next await, so nothing can claim a row in between.
-        owned = self._owned_event_ids()
+        owned.update(self._owned_event_ids())
         page: list[dict[str, object]] = []
         for candidate in candidates:
             event_id = str(candidate.get("event_id") or "").strip()
@@ -1472,6 +1576,8 @@ class AutoVideoClassifierService:
             page.append(candidate)
             if len(page) >= room:
                 break
+        if batch_only and (not page or not await self._release_job_for_admission(allow_batch=False)):
+            return 0
         # Automatic work runs newest first, so the oldest of the page goes in first.
         automatic = [candidate for candidate in page if candidate.get("origin", "auto") == "auto"]
         owner_work = [candidate for candidate in page if candidate.get("origin", "auto") != "auto"]
@@ -1494,7 +1600,9 @@ class AutoVideoClassifierService:
                 "source": source,
                 "origin": origin,
                 "captured_at_epoch": (
-                    captured_at.replace(tzinfo=timezone.utc).timestamp() if isinstance(captured_at, datetime) else None
+                    utc_naive_datetime(captured_at).replace(tzinfo=timezone.utc).timestamp()
+                    if isinstance(captured_at, datetime)
+                    else None
                 ),
                 "queued_at": time.monotonic(),
                 "queued_at_epoch": time.time(),
@@ -1504,6 +1612,7 @@ class AutoVideoClassifierService:
                 "total": int(settings.classification.video_classification_frames or 0),
                 "manual_requested": source == "manual",
                 "recovered": True,
+                "durable": True,
             }
             restored += 1
         if restored:
@@ -1520,8 +1629,8 @@ class AutoVideoClassifierService:
         async with self._queue_lock:
             await self._settle_automatic_backlog()
             await self._settle_orphaned_jobs()
-        await self._restore_unfinished_jobs()
-        await self._count_durable_backlog()
+            await self._restore_video_page()
+            await self._count_durable_backlog()
 
     async def _settle_automatic_backlog(self) -> None:
         settled: dict[str, int] = {}
@@ -1534,6 +1643,10 @@ class AutoVideoClassifierService:
                 lambda job, reason=reason: self._automatic_job_settle_reason(job[0]) == reason,
                 limit=BACKLOG_SETTLE_BATCH,
             )
+            removed = {job[0] for job in in_memory}
+            for event_id in removed:
+                if not self._job_metadata(event_id).get("durable"):
+                    await video_classification_waiter.publish(event_id, "skipped", error=reason)
             self._release_from_memory(in_memory)
             owned = self._owned_event_ids()
             async with get_db() as db:
@@ -1541,7 +1654,10 @@ class AutoVideoClassifierService:
                     captured_before=captured_before,
                     limit=BACKLOG_SETTLE_BATCH + len(owned),
                 )
-            unowned = [event_id for event_id in waiting if event_id not in owned][:BACKLOG_SETTLE_BATCH]
+            remaining = BACKLOG_SETTLE_BATCH - len(in_memory)
+            unowned = [event_id for event_id in waiting if event_id not in owned and event_id not in removed][
+                :remaining
+            ]
             count = await self._settle_automatic_jobs(
                 [*(job[0] for job in in_memory), *unowned], reason, diagnostic=False
             )
@@ -1576,7 +1692,7 @@ class AutoVideoClassifierService:
                 max_age_minutes=max_age, limit=BACKLOG_SETTLE_BATCH + len(owned)
             )
             unowned = [event_id for event_id in orphaned if event_id not in owned][:BACKLOG_SETTLE_BATCH]
-            failed = await repo.fail_stale_video_jobs(unowned) if unowned else []
+            failed = await repo.fail_stale_video_jobs(unowned, max_age_minutes=max_age) if unowned else []
         for event_id in failed:
             await video_classification_waiter.publish(event_id, "failed", error=STALE_TIMEOUT)
         if failed:
@@ -1607,15 +1723,10 @@ class AutoVideoClassifierService:
     async def _count_durable_backlog(self) -> None:
         try:
             async with get_db() as db:
-                origins = await DetectionRepository(db).get_video_backlog_origins()
+                by_origin = await DetectionRepository(db).count_video_backlog_by_origin(owned=self._owned_event_ids())
         except Exception as exc:
             log.warning("Unable to count the durable video backlog", error=str(exc))
             return
-        owned = self._owned_event_ids()
-        by_origin = dict.fromkeys(("auto", "manual", "batch"), 0)
-        for event_id, origin in origins.items():
-            if event_id not in owned:
-                by_origin[origin] += 1
         self._durable_backlog = {
             "total": sum(by_origin.values()),
             "by_origin": by_origin,
@@ -1624,9 +1735,10 @@ class AutoVideoClassifierService:
 
     def _cleanup_task(self, frigate_event: str, task: asyncio.Task):
         """Safely cleanup a completed task from the active tasks dict."""
+        if self._active_tasks.get(frigate_event) is not task:
+            return
         try:
             self._active_tasks.pop(frigate_event, None)
-            self._pending_metadata.pop(frigate_event, None)
             metadata = self._active_metadata.pop(frigate_event, None)
             if metadata is not None:
                 self._queue_transition_counts["finishes"] += 1
@@ -1826,23 +1938,14 @@ class AutoVideoClassifierService:
             },
         )
 
-    async def trigger_classification(self, frigate_event: str, camera: str):
+    async def trigger_classification(
+        self, frigate_event: str, camera: str, *, captured_at_epoch: float | None = None
+    ) -> None:
         """
         Trigger automatic video classification for an event.
         Queue through the same bounded scheduler used by batch analysis.
         """
         if not settings.classification.auto_video_classification:
-            return
-
-        if self._is_circuit_open("live"):
-            log.warning("Circuit breaker open, skipping auto video classification", event_id=frigate_event)
-            self._record_diagnostic(
-                frigate_event,
-                reason_code="video_circuit_open",
-                message="Video classification skipped because the circuit breaker is open",
-                severity="warning",
-            )
-            await self._update_status(frigate_event, "failed", error="circuit_open", broadcast=True)
             return
 
         result = await self.queue_classification(
@@ -1851,7 +1954,7 @@ class AutoVideoClassifierService:
             skip_delay=False,
             source="live",
             origin="auto",
-            captured_at_epoch=time.time(),
+            captured_at_epoch=captured_at_epoch if captured_at_epoch is not None else time.time(),
         )
         if result == "duplicate":
             log.debug("Video classification already queued/active; skipping duplicate", event_id=frigate_event)
@@ -1871,11 +1974,21 @@ class AutoVideoClassifierService:
                 context={"queue_size": self._pending_queue.qsize(), "max_pending": MAX_PENDING_QUEUE},
             )
 
+    async def _fail_fresh_capture_at_open_circuit(self, frigate_event: str) -> None:
+        log.warning("Circuit breaker open, skipping auto video classification", event_id=frigate_event)
+        self._record_diagnostic(
+            frigate_event,
+            reason_code="video_circuit_open",
+            message="Video classification skipped because the circuit breaker is open",
+            severity="warning",
+        )
+        await self._update_status(frigate_event, "failed", error="circuit_open", broadcast=True)
+
     def _cleanup_completed_tasks(self):
         """Remove all completed/failed tasks from the active tasks dict."""
-        completed = [event_id for event_id, task in self._active_tasks.items() if task.done()]
-        for event_id in completed:
-            self._active_tasks.pop(event_id, None)
+        completed = [(event_id, task) for event_id, task in self._active_tasks.items() if task.done()]
+        for event_id, task in completed:
+            self._cleanup_task(event_id, task)
         if completed:
             log.debug("Cleaned up completed tasks", count=len(completed))
 
@@ -2055,7 +2168,7 @@ class AutoVideoClassifierService:
                         event_error == "event_not_found"
                         and precheck_retry_attempt < _PRECHECK_NO_CLIP_MAX_RETRIES
                         and bool(getattr(settings.frigate, "recording_clip_enabled", False))
-                        and not self._is_circuit_open(source)
+                        and not self._is_circuit_open(self._job_breaker_source(frigate_event, source))
                         and self._running
                         and frigate_event not in self._precheck_retry_tasks
                     )
@@ -3136,8 +3249,6 @@ class AutoVideoClassifierService:
                 skip_delay=True,
                 fallback_to_snapshot=fallback_to_snapshot,
                 source=source,
-                origin=self._job_origin(frigate_event),
-                captured_at_epoch=self._job_captured_at_epoch(frigate_event),
             )
             if outcome in {"queued", "duplicate", "deferred"}:
                 return
@@ -3245,8 +3356,6 @@ class AutoVideoClassifierService:
                     fallback_to_snapshot=fallback_to_snapshot,
                     source=source,
                     precheck_retry_attempt=next_attempt,
-                    origin=self._job_origin(frigate_event),
-                    captured_at_epoch=self._job_captured_at_epoch(frigate_event),
                 )
                 if outcome not in {"queued", "duplicate"}:
                     self._manual_requested_ids.discard(frigate_event)
@@ -3334,6 +3443,8 @@ class AutoVideoClassifierService:
         error: Optional[str] = None,
         diagnostics: Optional[dict] = None,
         broadcast: bool = False,
+        *,
+        origin: VideoJobOrigin | None = None,
     ) -> bool:
         """Update video classification status in DB."""
         async with get_db() as db:
@@ -3343,6 +3454,7 @@ class AutoVideoClassifierService:
                 status,
                 error=error,
                 diagnostics=diagnostics,
+                **({"origin": origin} if origin is not None else {}),
             )
             await video_classification_waiter.publish(frigate_event, status, error=error)
             if broadcast:

@@ -44,6 +44,7 @@ async def _create_detections_table(db: aiosqlite.Connection) -> None:
             video_classification_index INTEGER,
             video_classification_timestamp TIMESTAMP,
             video_classification_status TEXT,
+            video_classification_origin TEXT CHECK (video_classification_origin IN ('auto', 'manual', 'batch')),
             video_classification_error TEXT,
             video_classification_provider TEXT,
             video_classification_backend TEXT,

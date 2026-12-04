@@ -1420,8 +1420,6 @@ async def test_a_worker_lost_mid_analysis_queues_the_visit_again_instead_of_fail
             skip_delay=True,
             fallback_to_snapshot=False,
             source="live",
-            origin="auto",
-            captured_at_epoch=None,
         )
         assert service._worker_failure_requeues["evt-worker-lost"] == 1
         assert "evt-worker-lost" not in service._worker_failure_retry_tasks
