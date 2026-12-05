@@ -59,7 +59,8 @@
     import { currentMoment, groupCandidatesIntoMoments, outlineLabelClass, outlineLabelPlace, preferredCandidate, type FrameMoment } from '../utils/frame-moments';
     import { WholeScenePeek } from '../utils/whole-scene-peek.svelte';
     import { photoFitFor, type PhotoFit } from '../utils/photo-fit';
-    import { speciesPickerNames } from '../utils/species-picker';
+    import { createLatestRequest } from '../utils/latest-request';
+    import { feederSpeciesEmptyNote, speciesPickerHeading, speciesPickerNames, withoutCurrentSpecies } from '../utils/species-picker';
     import { detectionsStore, type ReclassificationProgress } from '../stores/detections.svelte';
     import { settingsStore } from '../stores/settings.svelte';
     import { authStore } from '../stores/auth.svelte';
@@ -75,6 +76,8 @@
     import {
         getClassificationInputKind,
         getDetectionClassificationSource,
+        isSettledAutoVideoReason,
+        isVideoAnalysisSettledAuto,
         shouldShowVideoStatusNotice
     } from '../detection-classification-source';
     import { formatDateTime, formatTime } from '../utils/datetime';
@@ -689,6 +692,10 @@
     let tagSearchQuery = $state('');
     let searchResults = $state<SearchResult[]>([]);
     let isSearching = $state(false);
+    let feederSpeciesFailed = $state(false);
+    const tagSearching = $derived(tagSearchQuery.trim().length > 0);
+    // Until something is typed, the record's own species is left out: this picker is for a different one.
+    const tagChoices = $derived(tagSearching ? searchResults : withoutCurrentSpecies(searchResults, detection));
     const debugUiEnabled = $derived(settingsStore.settings?.debug_ui_enabled ?? false);
     let isDarkMode = $state(false);
 
@@ -1094,21 +1101,37 @@
             || error === 'no_confident_result';
     });
 
+    const videoAnalysisSettledAuto = $derived(
+        hasOwnerDetectionActions && isVideoAnalysisSettledAuto(detection)
+    );
+
     // Consolidated video-status notice: single source of truth that replaces
     // the three overlapping panels (Frigate-event-missing pill, "Result from
     // snapshot" amber notice, "Video Analysis Failed" red card) that used to
     // co-exist for the same underlying state.
     const videoStatusNoticeVisible = $derived.by(() => {
+        if (isVideoAnalysisSettledAuto(detection) && !hasOwnerDetectionActions) {
+            return shouldShowVideoStatusNotice(
+                { ...detection, video_classification_error: null },
+                missingEventNoticeVisible
+            );
+        }
         return shouldShowVideoStatusNotice(detection, missingEventNoticeVisible);
     });
     // Fail is kept for a video that failed with nothing recovered to fall back on. When the snapshot
     // already gave a real result, a confident one is neutral and a borderline one needs attention.
     const videoStatusNoticeTone = $derived.by((): 'fail' | 'attention' | 'neutral' => {
+        if (videoAnalysisSettledAuto) return 'neutral';
         const status = (detection.video_classification_status || '').trim().toLowerCase();
         if (status === 'failed' && !videoAnalysisAbstained && currentClassificationSource !== 'snapshot') return 'fail';
         return Number(detection.score ?? 0) >= 0.8 ? 'neutral' : 'attention';
     });
     const videoStatusNoticeTitle = $derived.by(() => {
+        if (videoAnalysisSettledAuto) {
+            return $_('detection.video_analysis.settled_auto_title', {
+                default: 'Video not analysed automatically'
+            });
+        }
         const status = (detection.video_classification_status || '').trim().toLowerCase();
         if (status === 'failed' && videoAnalysisAbstained) {
             return $_('detection.reclassification.unchanged_title', { default: 'Identification unchanged' });
@@ -1120,6 +1143,17 @@
     });
     const videoStatusNoticeDescription = $derived.by(() => {
         const error = (detection.video_classification_error || '').trim();
+        if (videoAnalysisSettledAuto && isSettledAutoVideoReason(error)) {
+            const settledCopy = error === 'auto_video_backlog_expired'
+                ? $_('detection.video_analysis.settled_auto_backlog_expired', {
+                    default: 'This visit waited over 24 hours in the video backlog and was cleared so newer visits stay current. The snapshot identification was kept.'
+                })
+                : $_('detection.video_analysis.settled_auto_off', {
+                    default: 'Automatic video analysis was turned off before this visit was analysed, so the snapshot identification was kept.'
+                });
+            const frigateNotice = !isManualObservation ? frigateEventNotice(frigateReading, $_) : null;
+            return frigateNotice ? `${settledCopy} ${frigateNotice}` : settledCopy;
+        }
         if (videoAnalysisAbstained) {
             return $_('detection.reclassification.unchanged_description', {
                 default: 'No result cleared the confidence rules, so the existing identification was kept.'
@@ -1141,6 +1175,14 @@
     // no error to detail, and the generic "video analysis failed" causes would be invented.
     const videoStatusShowTechnicalDetails = $derived(
         Boolean((detection.video_classification_error || '').trim()) || Boolean(videoClassificationDiagnostics)
+    );
+    const showSettledAutoVideoAction = $derived(
+        videoAnalysisSettledAuto
+        && hasOwnerDetectionActions
+        && Boolean(detection.has_clip || fullVisitFetched)
+        && Boolean(onReclassify)
+        && !reclassifyProgress
+        && !awaitingReclassifyOverlay
     );
 
     async function loadCommonNameOverride(scientificName: string) {
@@ -1211,39 +1253,52 @@
     });
 
     // Searching starts when the owner opens the species picker, not when a record opens.
+    // Only the newest read fills the list: a typed search that answers after the field was
+    // cleared would otherwise sit under "Seen at this feeder" (#1175).
     let searchTimeout: ReturnType<typeof setTimeout> | undefined;
+    const tagSearch = createLatestRequest();
     $effect(() => {
         if (!hasOwnerDetectionActions || !showTagDropdown) return;
         const query = tagSearchQuery.trim();
+        clearTimeout(searchTimeout);
         if (query.length === 0) {
-            clearTimeout(searchTimeout);
+            const read = tagSearch.begin();
             isSearching = true;
+            feederSpeciesFailed = false;
             (async () => {
                 try {
-                    searchResults = await fetchFeederSpecies();
+                    const results = await fetchFeederSpecies();
+                    if (read.isCurrent()) searchResults = results;
                 } catch (e) {
                     console.error("Search failed", e);
-                    // The raw classifier labels stand in only when the catalogue search fails, so they are read then.
-                    searchResults = await classifierLabelsStore.searchFallback('', 20);
+                    // The opening list is this feeder's own species (#1175). Model labels it never
+                    // recorded do not stand in for it; the search below still reaches every species.
+                    if (read.isCurrent()) {
+                        searchResults = [];
+                        feederSpeciesFailed = true;
+                    }
                 } finally {
-                    isSearching = false;
+                    if (read.isCurrent()) isSearching = false;
                 }
             })();
             return;
         }
 
-        clearTimeout(searchTimeout);
+        tagSearch.supersede();
         searchTimeout = setTimeout(async () => {
+            const read = tagSearch.begin();
             isSearching = true;
             try {
                 // Use backend search for rich taxonomy results
                 const searchOptions = getManualTagSearchOptions(query);
-                searchResults = await searchSpecies(query, searchOptions.limit, searchOptions.hydrateMissing);
+                const results = await searchSpecies(query, searchOptions.limit, searchOptions.hydrateMissing);
+                if (read.isCurrent()) searchResults = results;
             } catch (e) {
                 console.error("Search failed", e);
-                searchResults = await classifierLabelsStore.searchFallback(query);
+                const fallback = await classifierLabelsStore.searchFallback(query);
+                if (read.isCurrent()) searchResults = fallback;
             } finally {
-                isSearching = false;
+                if (read.isCurrent()) isSearching = false;
             }
         }, 300);
     });
@@ -2234,8 +2289,10 @@
                         description={videoStatusNoticeDescription}
                         insight={videoFailureInsight}
                         {upstreamMissing}
-                        showTechnicalDetails={videoStatusShowTechnicalDetails}
+                        showTechnicalDetails={videoStatusShowTechnicalDetails && !videoAnalysisSettledAuto}
                         docsUrl={FRIGATE_MISSING_DOCS_URL}
+                        actionLabel={showSettledAutoVideoAction ? $_('detection.video_analysis.analyse_video_action', { default: 'Analyse video' }) : null}
+                        onaction={showSettledAutoVideoAction ? handleReclassifyClick : null}
                     />
                 {/key}
             {/if}
@@ -2638,8 +2695,11 @@
                             class="input-base min-h-11 text-base sm:text-sm"
                         />
                     </div>
-                    <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1">
-                        {#each searchResults as result}
+                    <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1" role="group" aria-labelledby="manual-tag-species-choices">
+                        <p id="manual-tag-species-choices" class="px-4 pb-1 pt-2 text-2xs font-semibold text-muted">
+                            {speciesPickerHeading(tagSearching, $_)}
+                        </p>
+                        {#each tagChoices as result}
                             {@const names = speciesPickerNames(result)}
                             {@const isPending = updatingTag && pendingManualTagId === result.id}
                             <button
@@ -2662,9 +2722,13 @@
                                 {/if}
                             </button>
                         {/each}
-                        {#if searchResults.length === 0}
+                        {#if tagChoices.length === 0}
                             <p class="px-4 py-6 text-sm text-muted italic text-center">
-                                {isSearching ? $_('common.loading') : $_('detection.tagging.no_results')}
+                                {#if tagSearching}
+                                    {isSearching ? $_('common.loading') : $_('detection.tagging.no_results')}
+                                {:else}
+                                    {feederSpeciesEmptyNote({ loading: isSearching, failed: feederSpeciesFailed, recordedCount: searchResults.length }, $_)}
+                                {/if}
                             </p>
                         {/if}
                     </div>

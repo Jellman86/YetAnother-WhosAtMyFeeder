@@ -61,7 +61,8 @@ async def _create_taxonomy_tables(db: aiosqlite.Connection) -> None:
             scientific_name TEXT NOT NULL UNIQUE,
             common_name TEXT,
             manual_common_name TEXT,
-            taxa_id INTEGER UNIQUE
+            taxa_id INTEGER UNIQUE,
+            is_not_found BOOLEAN DEFAULT 0
         )
     """)
 
@@ -159,6 +160,60 @@ async def test_canonical_identity_repair_service_repairs_missing_taxonomy_and_re
         counts = await rollup_counts_by_display_name(repo)
         assert list(counts.keys()) == ["Blue Tit"]
         assert counts["Blue Tit"] >= 2
+
+
+async def _repair_a_capture_nothing_names(*, negative_cache_row: bool) -> tuple:
+    from app.services.canonical_identity_repair_service import CanonicalIdentityRepairService
+
+    async with aiosqlite.connect(":memory:") as db:
+        await _create_detections_table(db)
+        await _create_taxonomy_tables(db)
+        await _create_rollup_table(db)
+        if negative_cache_row:
+            # How get_names records a miss: the searched text stands in the scientific name column.
+            await db.execute(
+                "INSERT INTO taxonomy_cache (scientific_name, common_name, taxa_id, is_not_found) VALUES (?, NULL, NULL, 1)",
+                ("Garden mystery bird",),
+            )
+            await db.commit()
+        await DetectionRepository(db).create(
+            Detection(
+                detection_time=datetime.utcnow(),
+                detection_index=1,
+                score=0.9,
+                display_name="Garden mystery bird",
+                category_name="Garden mystery bird",
+                frigate_event="evt_repair_unresolved",
+                camera_name="cam_1",
+                scientific_name=None,
+                common_name=None,
+                taxa_id=None,
+            )
+        )
+        miss = {"scientific_name": "Garden mystery bird", "common_name": None, "taxa_id": None, "is_not_found": True}
+        with patch(
+            "app.services.canonical_identity_repair_service.taxonomy_service.get_names",
+            new=AsyncMock(return_value=miss),
+        ):
+            result = await CanonicalIdentityRepairService().run(db=db, batch_size=100)
+        async with db.execute(
+            "SELECT scientific_name, common_name, taxa_id FROM detections WHERE frigate_event = 'evt_repair_unresolved'"
+        ) as cursor:
+            return result, await cursor.fetchone()
+
+
+@pytest.mark.asyncio
+async def test_canonical_identity_repair_never_saves_the_searched_text_as_a_scientific_name_on_a_miss():
+    result, row = await _repair_a_capture_nothing_names(negative_cache_row=False)
+    assert row == (None, None, None)
+    assert result["updated"] == 0
+
+
+@pytest.mark.asyncio
+async def test_canonical_identity_repair_never_reads_a_cached_miss_as_a_scientific_name():
+    result, row = await _repair_a_capture_nothing_names(negative_cache_row=True)
+    assert row == (None, None, None)
+    assert result["updated"] == 0
 
 
 @pytest.mark.asyncio

@@ -606,6 +606,24 @@ class BirdObservationRepository:
         await self.db.commit()
         return bool(row and row[0])
 
+    async def species_state(self, frigate_event: str, bird_id: int) -> tuple[str | None, bool] | None:
+        """A counted bird's species and whether the owner named it, or None when it is gone."""
+        async with self.db.execute(
+            "SELECT species, manual_species FROM bird_observations WHERE frigate_event = ? AND id = ?",
+            (frigate_event, bird_id),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return (row[0], bool(row[1])) if row is not None else None
+
+    async def restore_species(self, frigate_event: str, bird_id: int, species: str | None, manual: bool) -> None:
+        """Put a counted bird's species back inside the caller's write transaction (#1179)."""
+        await self.db.execute(
+            """UPDATE bird_observations
+               SET species = ?, manual_species = ?, updated_at = CURRENT_TIMESTAMP
+               WHERE frigate_event = ? AND id = ?""",
+            (species, int(manual), frigate_event, bird_id),
+        )
+
     async def set_hidden(self, frigate_event: str, bird_id: int, hidden: bool) -> bool:
         await self.db.execute(
             """UPDATE bird_observations

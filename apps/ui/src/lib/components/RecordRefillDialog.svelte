@@ -2,8 +2,8 @@
     import { _ } from 'svelte-i18n';
     import DialogHeader from './ui/DialogHeader.svelte';
     import { ApiRequestError } from '../api/core';
-    import { recordRefill, type FeederRefillRecorded } from '../api/refills';
-    import { camerasToOffer } from '../leaderboard/refills';
+    import { fetchRefillCameras, recordRefill, type FeederRefillRecorded } from '../api/refills';
+    import { camerasToOffer, type RefillCameraRead } from '../leaderboard/refills';
     import { portal } from '../utils/portal';
     import { trapFocus } from '../utils/focus-trap';
     import { lockDocumentScroll } from '../utils/document-scroll-lock';
@@ -12,22 +12,31 @@
 
     /**
      * Records one feeder refill (#946): when, which camera watches that feeder, and a note. The
-     * camera starts on the only one configured; with several it starts on none, which the owner can
-     * keep. A refill cannot be edited afterwards, only deleted and recorded again, so the dialog
-     * says what will be stored before it is.
+     * cameras are the ones YA-WAMF watches, asked of the server: those chosen in Settings, or every
+     * Frigate camera when none are chosen (#1174). The camera starts on the only one; with several
+     * it starts on none, which the owner can keep, and with none the dialog says why. A refill
+     * cannot be edited afterwards, only deleted and recorded again, so the dialog says what will be
+     * stored before it is.
      */
     type Props = {
-        cameras: readonly string[];
         onclose: () => void;
         onrecorded: (result: FeederRefillRecorded) => void;
         /** The connection failed after the request left, so the refill may or may not be stored. */
         onunconfirmed: () => void;
     };
 
-    let { cameras, onclose, onrecorded, onunconfirmed }: Props = $props();
+    let { onclose, onrecorded, onunconfirmed }: Props = $props();
 
     const NOTE_LIMIT = 280;
-    const offer = $derived(camerasToOffer(cameras));
+    let cameraRead = $state<RefillCameraRead>({ state: 'reading' });
+    const offer = $derived(camerasToOffer(cameraRead));
+    const cameraRequest = new AbortController();
+    fetchRefillCameras(cameraRequest.signal).then(
+        (list) => (cameraRead = { state: 'read', list }),
+        () => {
+            if (!cameraRequest.signal.aborted) cameraRead = { state: 'failed' };
+        }
+    );
     let dialog = $state<HTMLElement | null>(null);
     let whenInput = $state<HTMLInputElement | null>(null);
     // The field shows the minute the dialog opened; left as it is, the refill keeps that exact instant.
@@ -44,6 +53,7 @@
     let timeInvalid = $state(false);
 
     $effect(() => lockDocumentScroll());
+    $effect(() => () => cameraRequest.abort());
     $effect(() => {
         if (!dialog) return;
         const release = trapFocus(dialog);
@@ -60,7 +70,7 @@
 
     async function submit(event: SubmitEvent) {
         event.preventDefault();
-        if (saving) return;
+        if (saving || cameraRead.state === 'reading') return;
         problem = null;
         serverDetail = null;
         timeInvalid = false;
@@ -158,6 +168,7 @@
                         id="record-refill-camera"
                         class="select-base mt-1.5 min-h-11"
                         value={camera}
+                        disabled={cameraRead.state === 'reading'}
                         onchange={(event) => (chosenCamera = event.currentTarget.value)}
                         aria-describedby="record-refill-camera-help"
                         data-record-refill-camera
@@ -167,7 +178,19 @@
                             <option value={name}>{name}</option>
                         {/each}
                     </select>
-                    <p id="record-refill-camera-help" class="mt-1 text-xs text-muted">{$_('leaderboard.refill.camera_help', { default: 'The camera that watches this feeder. Choose No camera when the refill was for every feeder.' })}</p>
+                    <p id="record-refill-camera-help" class="mt-1 text-xs text-muted" data-record-refill-camera-help={offer.unavailable ?? 'offered'}>
+                        {#if offer.unavailable === 'reading'}
+                            {$_('leaderboard.refill.camera_reading', { default: 'Reading the cameras YA-WAMF watches…' })}
+                        {:else if offer.unavailable === 'frigate_unreadable'}
+                            {$_('leaderboard.refill.camera_frigate_unreadable', { default: 'YA-WAMF watches every Frigate camera, but could not read the camera list from Frigate, so only No camera can be chosen. Check that Frigate can be reached in Settings → Cameras & connection, then open this again.' })}
+                        {:else if offer.unavailable === 'no_cameras'}
+                            {$_('leaderboard.refill.camera_none_in_frigate', { default: 'Frigate has no cameras yet, so only No camera can be chosen. Add a camera in Frigate, then open this again.' })}
+                        {:else if offer.unavailable === 'failed'}
+                            {$_('leaderboard.refill.camera_read_failed', { default: 'The camera list could not be read, so only No camera can be chosen. Check that YA-WAMF can be reached, then open this again.' })}
+                        {:else}
+                            {$_('leaderboard.refill.camera_help', { default: 'The camera that watches this feeder. Choose No camera when the refill was for every feeder.' })}
+                        {/if}
+                    </p>
                 </div>
                 <div>
                     <label for="record-refill-note" class="text-sm font-semibold text-strong">{$_('leaderboard.refill.note_label', { default: 'Note (optional)' })}</label>
@@ -202,7 +225,7 @@
                 {/if}
             </div>
             <div class="flex shrink-0 justify-end gap-2 border-t border-line-soft px-4 py-3 sm:px-5">
-                <button type="submit" class="btn btn-primary min-h-11 px-4 text-sm" disabled={saving} data-record-refill-submit>
+                <button type="submit" class="btn btn-primary min-h-11 px-4 text-sm" disabled={saving || cameraRead.state === 'reading'} aria-busy={cameraRead.state === 'reading'} data-record-refill-submit>
                     {saving
                         ? $_('leaderboard.refill.saving', { default: 'Recording…' })
                         : $_('leaderboard.refill.submit', { default: 'Record refill' })}

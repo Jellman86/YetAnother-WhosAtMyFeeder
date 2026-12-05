@@ -215,8 +215,7 @@ export function dismissOutcome(result: DismissDiagnosticsResponse, stillListed: 
     return stillListed ? 'happened_again' : 'dismissed';
 }
 
-/** A notice incident the reading measured as rare: listed, but not an open issue. */
-function isRareNotice(component: string, reasonCode: string, health: Record<string, unknown> | null): boolean {
+function isNotice(component: string, reasonCode: string, health: Record<string, unknown> | null): boolean {
     const normalizedComponent = normalizeString(component).toLowerCase();
     const normalizedReason = normalizeString(reasonCode).toLowerCase();
     const notice = NOTICE_INCIDENTS.find(
@@ -234,7 +233,7 @@ function deriveEventStatus(
     const statefulOpen = isStatefulIncidentOpen(component, reasonCode, health);
     if (statefulOpen === true) return 'open';
     if (statefulOpen === false) return 'resolved';
-    if (isRareNotice(component, reasonCode, health)) return 'notice';
+    if (isNotice(component, reasonCode, health)) return 'notice';
     return deriveStatus(job);
 }
 
@@ -243,7 +242,7 @@ class IncidentWorkspaceStore {
     currentIssues = $state<IncidentRecord[]>([]);
     /** Resolved and not dismissed. */
     recentIncidents = $state<IncidentRecord[]>([]);
-    /** Recorded but rare enough not to be an open issue, and not dismissed; listed, never counted. */
+    /** Recorded and visible without affecting the open issue count. */
     notices = $state<IncidentRecord[]>([]);
     /** Hidden by the owner, open or resolved, newest first; kept for Show dismissed and the export. */
     dismissedIncidents = $state<IncidentRecord[]>([]);

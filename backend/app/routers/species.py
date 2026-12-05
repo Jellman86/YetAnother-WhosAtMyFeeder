@@ -63,6 +63,7 @@ from app.utils.species_aliases import (
     parse_species_alias_label as _parse_species_alias_label,
     split_species_alias_parts as _split_species_alias_parts,
 )
+from app.utils.blocked_species import is_blocked_species
 from app.utils.canonical_species import should_hide_species_label
 from app.utils.api_datetime import serialize_api_datetime
 from app.utils.language import get_user_language
@@ -409,11 +410,16 @@ async def _hydrate_species_search_results(
             if not taxonomy or taxonomy.get("is_not_found"):
                 return
 
-            if not item.get("scientific_name") and taxonomy.get("scientific_name"):
-                item["scientific_name"] = taxonomy.get("scientific_name")
+            scientific_name = taxonomy.get("scientific_name")
+            if not item.get("scientific_name") and scientific_name:
+                item["scientific_name"] = scientific_name
 
             common_name = taxonomy.get("common_name")
             taxa_id = taxonomy.get("taxa_id")
+            if item.get("scientific_name") == scientific_name:
+                if item.get("taxa_id") is None:
+                    item["taxa_id"] = taxa_id
+                item.setdefault("canonical_common_name", common_name)
             if lang != "en" and taxa_id:
                 try:
                     localized = await asyncio.wait_for(
@@ -433,7 +439,6 @@ async def _hydrate_species_search_results(
 
             if not item.get("common_name") and common_name:
                 item["common_name"] = common_name
-                item["canonical_common_name"] = taxonomy.get("common_name")
 
     await asyncio.gather(*(_hydrate_one(item) for item in candidates), return_exceptions=True)
 
@@ -533,6 +538,18 @@ async def _save_species_info(species_name: str, taxa_id: int | None, language: s
         )
 
 
+def _is_blocked_search_result(label: str, result: dict) -> bool:
+    return is_blocked_species(
+        blocked_labels=settings.classification.blocked_labels,
+        blocked_species=settings.classification.blocked_species,
+        label=label,
+        scientific_name=result["scientific_name"],
+        common_name=result["common_name"],
+        taxa_id=result["taxa_id"],
+        extra_labels=[result.get("canonical_common_name")],
+    )
+
+
 @router.get("/species/search", response_model=list[SpeciesSearchResult])
 @guest_rate_limit()
 async def search_species(
@@ -542,17 +559,18 @@ async def search_species(
     hydrate_missing: bool = Query(False, description="Best-effort hydrate missing taxonomy/common names"),
     auth: AuthContext = Depends(get_auth_context_with_legacy),
 ):
-    """Search classifier labels plus cached/stored taxa and return taxonomy info."""
+    """Species matching `q` among classifier labels and cached or stored taxa, with taxonomy.
+
+    An empty `q` is a picker opening and returns only the species this feeder has recorded.
+    """
     q = (q or "").strip()
     limit = max(1, min(limit, 100))
-
-    q_lower = q.lower() if q else ""
-    classifier = get_classifier()
-    labels = [label for label in classifier.labels if not should_hide_species_label(label)]
     lang = get_user_language(request)
 
     async with get_db() as db:
         if q:
+            q_lower = q.lower()
+            labels = [label for label in get_classifier().labels if not should_hide_species_label(label)]
             # Each source keeps its own budget: truncating the union let a
             # model whose label list matched the query fifty times push every
             # detection-derived species out of the payload, and the block list
@@ -568,25 +586,26 @@ async def search_species(
             seen = set()
             matches = [m for m in label_matches + stored_matches if not (m in seen or seen.add(m))]
         else:
-            # An empty query is a reclassify picker opening: lead with this
-            # feeder's own species, most seen first, then the model's labels
-            # (#503). Owners only: the ranking counts all history, which a guest's
-            # window may not cover, and only owners reclassify. Over-fetch so
-            # unknown labels dropped below still leave a full page.
-            seen_here = (
+            # An empty query is a picker opening: only the species this feeder has
+            # recorded, most visible captures first (#503). Model labels never recorded
+            # here used to pad the page under "Seen at this feeder", one click from a
+            # wrong record (#1175); typing reaches every other species. Owners only:
+            # the ranking counts all history, which a guest's window may not cover.
+            matches = (
                 [
                     label
-                    for label in await SpeciesRepository(db).most_detected_labels(limit * 2)
+                    for label in await SpeciesRepository(db).most_detected_labels()
                     if not should_hide_species_label(label)
-                ][:limit]
+                ]
                 if auth.is_owner
                 else []
             )
-            seen = set()
-            matches = [m for m in seen_here + labels[:limit] if not (m in seen or seen.add(m))]
 
         looked_up: list[dict] = []
+        kept_species: set[str] = set()
         for label in matches:
+            if not q and len(kept_species) >= limit:
+                break
             sci_name, common_name, taxa_id = await _lookup_species_search_taxonomy(
                 db,
                 label=label,
@@ -600,12 +619,21 @@ async def search_species(
                 "common_name": common_name,
                 "taxa_id": taxa_id,
             }
+            # A blocked species is never named again, so it is not offered as seen here. A typed
+            # search still finds it: the block list in Settings is chosen from that search.
+            if not q and _is_blocked_search_result(label, result):
+                continue
+            kept_species.add(_species_search_result_key(result))
             looked_up.append(result)
 
         results = _dedupe_species_search_results(looked_up)[:limit]
 
     if hydrate_missing and results:
         await _hydrate_species_search_results(results, lang)
+        if not q:
+            # Hydration can be the first to name a recorded label's species, and that species may be
+            # blocked: offering it as seen here would only end in a refused pick.
+            results = [result for result in results if not _is_blocked_search_result(result["id"], result)]
         # Hydration can reveal that two labels name the same species after the
         # first pass already decided they were different.
         results = _dedupe_species_search_results(results)
@@ -1255,7 +1283,7 @@ async def get_leaderboard_species(
                 for instant in (
                     oldest_stored.replace(tzinfo=None) if oldest_stored else None,
                     local_midnight_utc(first_sealed, zone) if first_sealed is not None else None,
-                    await totals_repo.oldest_lost_capture(guest_start),
+                    await totals_repo.oldest_lost_capture(guest_start, bounds.get("end_date")),
                 )
                 if instant is not None
             ),

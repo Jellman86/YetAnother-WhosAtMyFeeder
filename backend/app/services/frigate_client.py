@@ -550,10 +550,10 @@ class FrigateClient:
             log.error("Failed to set sublabel", event_id=event_id, error=safe_connection_error(e))
             return False
 
-    async def get_config(self) -> Optional[dict]:
+    async def get_config(self, timeout: float = 30.0) -> Optional[dict]:
         """Fetch Frigate configuration."""
         try:
-            resp = await self.get("api/config")
+            resp = await self.get("api/config", timeout=timeout)
             if resp.status_code == 200:
                 return resp.json()
         except Exception as e:

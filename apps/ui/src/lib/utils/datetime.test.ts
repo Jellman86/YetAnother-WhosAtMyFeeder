@@ -62,6 +62,21 @@ describe('time format follows the owner setting, not the browser locale', () => 
         const expected = AFTERNOON.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         expect(formatTime(AFTERNOON)).toBe(expected);
     });
+
+    it('preserves native parsing for offset-less datetimes, including early years and invalid clocks', () => {
+        settingsState.settings = { date_format: 'ymd', time_format: '24h' };
+        const historical = '0099-12-01T02:15:00';
+        const invalid = '2026-12-01T27:15:00';
+        expect(formatDateTime(historical)).toBe(formatDateTime(new Date(historical)));
+        expect(formatDateTime(invalid)).toBe(invalid);
+    });
+
+    it('keeps offset-less date-only and space-separated timestamps on the local clock in every timezone', () => {
+        settingsState.settings = { date_format: 'ymd', time_format: '24h' };
+        expect(formatDateTime('2026-12-01')).toBe('2026-12-01 00:00');
+        expect(formatDateTime('2026-12-01 09:00')).toBe('2026-12-01 09:00');
+        expect(formatDateTime('2026-12-01T08:00:00')).toBe('2026-12-01 08:00');
+    });
 });
 
 

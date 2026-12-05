@@ -26,7 +26,7 @@ describe('review queue walk-through', () => {
     });
 
     it('offers species this feeder sees before the full label list', () => {
-        expect(modalSource).toContain('dashboard.review_session.seen_here');
+        expect(modalSource).toContain('speciesPickerHeading(searching, $_)');
         // The alphabetical head of an 11,000-label list is invertebrates, not birds.
         expect(modalSource).not.toContain('labels.slice(0, 8)');
     });
@@ -37,7 +37,7 @@ describe('review queue walk-through', () => {
         expect(modalSource).toContain('fetchFeederSpecies()');
         expect(modalSource).toContain('withoutCurrentSpecies(');
         expect(modalSource).toContain('speciesPickerNames(');
-        expect(modalSource).toContain('dashboard.review_session.suggestions_unavailable');
+        expect(modalSource).toContain('feederSpeciesEmptyNote(');
         expect(dashboardSource).not.toContain('recentSpecies');
         expect(dashboardSource).not.toContain('suggestions=');
     });
@@ -128,7 +128,7 @@ describe('review queue walk-through', () => {
         expect(modalSource).toContain('actions.confirm_delete');
         // Destructive work is not styled like the neutral way out beside it.
         expect(modalSource).toContain('text-red-700');
-        expect(dashboardSource).toContain('ondelete={deleteFromQueue}');
+        expect(dashboardSource).toContain('ondelete={(detection) => whileWriting(detection, () => deleteFromQueue(detection))}');
         expect(dashboardSource).toContain('async function deleteFromQueue');
     });
 
@@ -172,7 +172,7 @@ describe('review queue walk-through', () => {
     });
 
     it('closes from a labelled icon button and shows progress on every screen size', () => {
-        expect(modalSource).toContain('<DialogCloseButton class="ml-auto" onclick={onclose} />');
+        expect(modalSource).toContain("<DialogCloseButton class={decisionText ? 'ml-auto sm:ml-0' : 'ml-auto'} onclick={onclose} />");
         expect(modalSource).toContain('absolute inset-x-0 -bottom-px h-0.5');
         expect(modalSource).not.toContain('hidden h-1.5 w-32');
     });
@@ -229,5 +229,28 @@ describe('review queue walk-through', () => {
     it('marks a clear queue with the success scale, which every theme keeps green', () => {
         expect(modalSource).not.toContain('emerald');
         expect(modalSource).toContain('bg-success-100 text-success-700');
+    });
+
+    it('says what the last decision saved and offers Undo until the next one or closing (#1179)', () => {
+        // The line rides the header, so the capture below never moves for it.
+        const header = modalSource.slice(modalSource.indexOf('id="review-session-title"'), modalSource.indexOf('<DialogCloseButton'));
+        expect(header).toContain('data-review-decision');
+        expect(header).toContain("$_('common.undo'");
+        expect(header).toContain('aria-describedby="review-decision-status"');
+        // Announced politely, from a region that exists before the first decision.
+        expect(modalSource).toMatch(/id="review-decision-status" class="sr-only" aria-live="polite"/);
+        // Each decision kind the dialog makes records its undo; deleting cannot be undone.
+        for (const kind of ["kind: 'saved'", "kind: 'hidden'", "kind: 'blocked'"]) expect(modalSource).toContain(kind);
+        expect(modalSource).toContain('lastDecision = null;');
+        // Undo takes the owner back to the capture, in the walkthrough as it stood before the decision.
+        expect(modalSource).toContain('returnTo(decision.before, decision.eventId');
+        // Nothing times it out while someone is reading it.
+        expect(modalSource).not.toContain('setTimeout(() => { lastDecision');
+        expect(modalSource).not.toMatch(/setTimeout\([^)]*undo/i);
+        for (const key of ['decision_saved', 'decision_hidden', 'decision_blocked', 'decision_undone', 'undo_changed', 'undo_unavailable', 'undo_failed']) {
+            expect(modalSource).toContain(`dashboard.review_session.${key}`);
+        }
+        expect(dashboardSource).toContain('onundo={(detection, token) => whileWriting(detection, () => undoFromQueue(detection, token))}');
+        expect(dashboardSource).toContain('await undoReviewDecision(detection.frigate_event, undoToken)');
     });
 });

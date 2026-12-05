@@ -1,4 +1,4 @@
-import { test, expect, type Locator } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 
 const start = '2026-09-01T00:00:00Z';
 const end = '2026-09-08T00:00:00Z';
@@ -292,6 +292,133 @@ test('a visit opens its pop-out on keyboard focus, arrows move between visits an
     await page.keyboard.press('Escape');
     await expect(page.locator('[data-capture-wall-popout]')).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+// The record is another page; standing it in keeps the fixture from booting the whole app.
+async function standInRecord(page: Page): Promise<void> {
+    await page.route(url => url.pathname === '/events', route => route.fulfill({ contentType: 'text/html', body: '<h1>Record</h1>' }));
+}
+
+test('a photograph opens the record of the capture it shows, not its species (#1185)', async ({ page }) => {
+    wallCaptures = captures(30);
+    await standInRecord(page);
+    await page.reload();
+    const tile = page.locator('[data-capture-wall-tile]').nth(5);
+    await expect(tile).toBeVisible();
+    const event = await tile.getAttribute('data-capture-wall-event');
+    expect(event).toMatch(/^wall-\d+$/);
+    await expect(tile).toHaveAttribute('href', `/events?event=${event}`);
+    await tile.click();
+    await expect(page).toHaveURL(new RegExp(`/events\\?event=${event}$`));
+});
+
+test('a visit the rankings do not name still opens its record', async ({ page }) => {
+    wallCaptures = captures(30).map((capture, index) => (index === 1 ? { ...capture, display_name: 'Blackbird', scientific_name: 'Turdus merula' } : capture));
+    await page.reload();
+    const unranked = page.locator('[data-capture-wall-event="wall-1"]');
+    await expect(unranked).toBeVisible();
+    await expect(unranked).toHaveAttribute('data-species', '');
+    await expect(unranked).not.toHaveAttribute('aria-disabled', /.*/);
+    await expect(unranked).toHaveAttribute('href', '/events?event=wall-1');
+});
+
+test('the pop-out offers the record and the species, and the keyboard reaches both (#1185)', async ({ page }) => {
+    wallCaptures = captures(30);
+    await page.route(url => url.pathname.startsWith('/api/species/') && !url.pathname.endsWith('/info'), route => route.fulfill({ status: 404, json: { detail: 'Not in this fixture' } }));
+    await page.reload();
+    const first = page.locator('[data-capture-wall-tile][tabindex="0"]');
+    await expect(first).toBeVisible();
+    await first.focus();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowLeft');
+    const popout = page.locator('[data-capture-wall-popout]');
+    await expect(popout).toBeVisible();
+    // A pop-out that holds controls is a group named for its subject, not a tooltip.
+    await expect(popout).toHaveAttribute('role', 'group');
+    const event = await first.getAttribute('data-capture-wall-event');
+    const record = popout.getByRole('link', { name: 'Open the record' });
+    await expect(record).toHaveAttribute('href', `/events?event=${event}`);
+    const speciesName = await first.getAttribute('data-species');
+    const speciesAction = popout.getByRole('button', { name: `Open ${speciesName}` });
+    await expect(speciesAction).toBeVisible();
+
+    // Tab carries focus into the pop-out as if it sat after its visit; Shift+Tab goes back.
+    await page.keyboard.press('Tab');
+    await expect(record).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(first).toBeFocused();
+    await expect(popout).toBeVisible();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await expect(speciesAction).toBeFocused();
+    // Escape from inside the pop-out closes it and hands focus back to its visit.
+    await page.keyboard.press('Escape');
+    await expect(popout).toHaveCount(0);
+    await expect(first).toBeFocused();
+
+    // Tab past the pop-out leaves the wall, never back to the visit in a loop.
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowLeft');
+    await expect(popout).toBeVisible();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await expect(popout).toHaveCount(0);
+    expect(await page.evaluate(() => Boolean(document.activeElement?.closest('[data-capture-wall-grid], [data-capture-wall-popout]')))).toBe(false);
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
+
+    // The species stays one click away from the pointer.
+    const tile = page.locator('[data-capture-wall-tile]').nth(2);
+    await tile.hover();
+    await expect(popout).toBeVisible();
+    const hoveredSpecies = await tile.getAttribute('data-species');
+    await popout.getByRole('button', { name: `Open ${hoveredSpecies}` }).click();
+    await expect(page.getByRole('dialog').first()).toBeVisible();
+    await expect(popout).toHaveCount(0);
+});
+
+for (const pointerMove of ['onto another tile', 'out of the preview'] as const) {
+    test(`keyboard focus stays in the preview when the pointer moves ${pointerMove}`, async ({ page }) => {
+        wallCaptures = captures(30);
+        await page.reload();
+        const tiles = page.locator('[data-capture-wall-tile]');
+        const first = tiles.first();
+        await first.focus();
+        await page.keyboard.press('ArrowRight');
+        await page.keyboard.press('ArrowLeft');
+        const preview = page.locator('[data-capture-wall-popout]');
+        const record = preview.locator('[data-capture-wall-popout-record]');
+        await page.keyboard.press('Tab');
+        await expect(record).toBeFocused();
+        const recordHref = await first.getAttribute('href');
+
+        await page.clock.install();
+        await record.hover();
+        if (pointerMove === 'onto another tile') await tiles.nth(3).hover();
+        else await page.mouse.move(0, 0);
+        await page.clock.runFor(250);
+
+        await expect(record).toHaveAttribute('href', recordHref ?? '');
+        await expect(record).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(preview).toHaveCount(0);
+        await expect(first).toBeFocused();
+    });
+}
+
+test.describe('on touch', () => {
+    test.use({ hasTouch: true });
+
+    test('a tap on a photograph opens its record (#1185)', async ({ page }) => {
+        wallCaptures = captures(30);
+        await standInRecord(page);
+        await page.reload();
+        const tile = page.locator('[data-capture-wall-tile]').nth(3);
+        await expect(tile).toBeVisible();
+        const event = await tile.getAttribute('data-capture-wall-event');
+        await tile.tap();
+        await expect(page).toHaveURL(new RegExp(`/events\\?event=${event}$`));
+    });
 });
 
 async function rainPixels(canvas: Locator): Promise<number[][] | null> {
@@ -669,6 +796,200 @@ test('Species counts the named species only, with Include Unknown bird ticked as
     await expect(table.getByRole('row').filter({ hasText: 'Unknown bird' })).toBeVisible();
     await expect(figure).toHaveText('3');
     await expect(corroborated).toContainText(/1\s*\/\s*3 species/);
+});
+
+// A week of Robin, Dunnock, Wren and Unknown bird captures. Each timeline answer carries a series
+// for every compare species it was asked for, and the totals hold the Unknown bird captures, so
+// what is not asked for falls into Other.
+const withUnknown = [...species, { ...species[2], species: 'Unknown Bird', common_name: null, scientific_name: null, window_count: 9 }];
+const perBucket: Record<string, number> = { Robin: 3, Dunnock: 2, Wren: 1, 'Unknown Bird': 2 };
+function timelineFor(compare: string[]) {
+    return {
+        span: 'month', bucket: 'day', total_count: points.length * 8, window_start: start, window_end: end,
+        points: points.map(point => ({ ...point, count: 8 })),
+        compare_series: compare.map(name => ({
+            species: name,
+            points: points.map(point => ({ bucket_start: point.bucket_start, count: perBucket[name] ?? 0 })),
+        })),
+    };
+}
+async function trendLabels(page: import('@playwright/test').Page): Promise<string[] | undefined> {
+    return page.locator('canvas[aria-label^="Captures over time"]').evaluate(node => {
+        const chart = (node as HTMLCanvasElement & { __chartjs?: { data: { datasets: Array<{ label?: string }> } } }).__chartjs;
+        return chart?.data.datasets.map(dataset => dataset.label ?? '');
+    });
+}
+
+// The colour Captures over time and Species composition give Unknown bird: one bird, one colour.
+async function unknownBirdColours(page: import('@playwright/test').Page): Promise<{ trend: string; composition: string }> {
+    const trend = await page.locator('canvas[aria-label^="Captures over time"]').evaluate(node => {
+        const chart = (node as HTMLCanvasElement & { __chartjs?: { data: { datasets: Array<{ label?: string; borderColor?: unknown }> } } }).__chartjs;
+        return String(chart?.data.datasets.find(dataset => dataset.label === 'Unknown bird')?.borderColor ?? '');
+    });
+    const composition = await page.locator('canvas[aria-label="Species composition"]').evaluate(node => {
+        const chart = (node as HTMLCanvasElement & { __chartjs?: { data: { labels?: unknown[]; datasets: Array<{ backgroundColor?: unknown }> } } }).__chartjs;
+        const index = chart?.data.labels?.indexOf('Unknown bird') ?? -1;
+        const colours = chart?.data.datasets[0]?.backgroundColor;
+        return Array.isArray(colours) && index >= 0 ? String(colours[index]) : '';
+    });
+    return { trend, composition };
+}
+
+for (const view of ['owner', 'guest'] as const) {
+    test(`Include Unknown bird asks Captures over time again with its own series, without reloading the rankings (${view}, #1176)`, async ({ page }) => {
+        let rankings = 0;
+        const asked: string[][] = [];
+        await page.route('**/api/leaderboard/species?*', route => {
+            rankings += 1;
+            return route.fulfill({ json: { span: 'month', species: withUnknown, window_start: start, window_end: end } });
+        });
+        await page.route('**/api/stats/detections/timeline?*', route => {
+            const compare = new URL(route.request().url()).searchParams.getAll('compare_species');
+            asked.push(compare);
+            return route.fulfill({ json: timelineFor(compare) });
+        });
+        await page.goto(`/browser-tests/species-charts.html${view === 'guest' ? '?guest' : ''}`);
+
+        await expect.poll(() => trendLabels(page)).toEqual(['Robin', 'Dunnock', 'Wren', 'Other']);
+        expect(asked.at(-1)).toEqual(['Robin', 'Dunnock', 'Wren']);
+        // The page loaded before this test's routes may still have asked through them; count from here.
+        rankings = 0;
+        asked.length = 0;
+
+        await page.getByRole('checkbox', { name: 'Include Unknown bird' }).check();
+        await expect.poll(() => asked.at(-1)).toEqual(['Robin', 'Dunnock', 'Wren', 'Unknown Bird']);
+        await expect.poll(() => trendLabels(page)).toEqual(['Robin', 'Dunnock', 'Wren', 'Unknown bird']);
+        const legend = page.getByRole('group', { name: 'Series in this chart' });
+        await expect(legend.getByRole('button', { name: 'Hide Unknown bird', exact: true })).toBeVisible();
+        await expect(legend.getByRole('button', { name: 'Hide Other', exact: true })).toHaveCount(0);
+        await page.locator('canvas[aria-label="Species composition"]').scrollIntoViewIfNeeded();
+        await expect.poll(async () => {
+            const { trend, composition } = await unknownBirdColours(page);
+            return trend !== '' && trend === composition;
+        }).toBe(true);
+
+        await page.getByRole('checkbox', { name: 'Include Unknown bird' }).uncheck();
+        await expect.poll(() => asked.at(-1)).toEqual(['Robin', 'Dunnock', 'Wren']);
+        await expect.poll(() => trendLabels(page)).toEqual(['Robin', 'Dunnock', 'Wren', 'Other']);
+        // Only the timeline was read again: the rankings on screen already hold Unknown bird.
+        expect(rankings).toBe(0);
+        expect(asked).toEqual([['Robin', 'Dunnock', 'Wren', 'Unknown Bird'], ['Robin', 'Dunnock', 'Wren']]);
+    });
+}
+
+test('a timeline answer for an earlier tick of Include Unknown bird never replaces a newer one (#1176)', async ({ page }) => {
+    const asked: string[][] = [];
+    let releaseFirstTick: () => void = () => undefined;
+    const firstTickHeld = new Promise<void>(resolve => { releaseFirstTick = resolve; });
+    let firstTickAnswered = false;
+    await page.route('**/api/leaderboard/species?*', route => route.fulfill({ json: { span: 'month', species: withUnknown, window_start: start, window_end: end } }));
+    await page.route('**/api/stats/detections/timeline?*', async route => {
+        const compare = new URL(route.request().url()).searchParams.getAll('compare_species');
+        asked.push(compare);
+        // The first answer with Unknown bird arrives last of all.
+        const held = compare.includes('Unknown Bird') && asked.filter(list => list.includes('Unknown Bird')).length === 1;
+        if (held) await firstTickHeld;
+        // The page may have given up on the held request; that answer then has nowhere to go.
+        await route.fulfill({ json: timelineFor(compare) }).catch(() => undefined);
+        if (held) firstTickAnswered = true;
+    });
+    await page.reload();
+    await expect.poll(() => trendLabels(page)).toEqual(['Robin', 'Dunnock', 'Wren', 'Other']);
+
+    const box = page.getByRole('checkbox', { name: 'Include Unknown bird' });
+    await box.check();
+    await expect.poll(() => asked.filter(list => list.includes('Unknown Bird')).length).toBe(1);
+    await box.uncheck();
+    await box.check();
+    await expect.poll(() => asked.filter(list => list.includes('Unknown Bird')).length).toBe(2);
+    await expect.poll(() => trendLabels(page)).toEqual(['Robin', 'Dunnock', 'Wren', 'Unknown bird']);
+    await box.uncheck();
+    await expect.poll(() => trendLabels(page)).toEqual(['Robin', 'Dunnock', 'Wren', 'Other']);
+
+    releaseFirstTick();
+    await expect.poll(() => firstTickAnswered).toBe(true);
+    await page.waitForTimeout(200);
+    await expect.poll(() => trendLabels(page)).toEqual(['Robin', 'Dunnock', 'Wren', 'Other']);
+    await expect(page.getByRole('group', { name: 'Series in this chart' }).getByRole('button', { name: 'Hide Unknown bird', exact: true })).toHaveCount(0);
+});
+
+test('ticking Include Unknown bird while the board is still reading its charts draws Unknown bird all the same (#1176)', async ({ page }) => {
+    const asked: string[][] = [];
+    let reloaded = false;
+    let loadHeld = false;
+    let releaseLoad: () => void = () => undefined;
+    const loadAnswer = new Promise<void>(resolve => { releaseLoad = resolve; });
+    await page.route('**/api/leaderboard/species?*', route => route.fulfill({ json: { span: 'month', species: withUnknown, window_start: start, window_end: end } }));
+    await page.route('**/api/stats/detections/timeline?*', async route => {
+        const compare = new URL(route.request().url()).searchParams.getAll('compare_species');
+        if (!reloaded) return route.fulfill({ json: timelineFor(compare) });
+        asked.push(compare);
+        // The load has chosen its compare species and waits for its chart while the box is ticked.
+        if (asked.length === 1) {
+            loadHeld = true;
+            await loadAnswer;
+        }
+        await route.fulfill({ json: timelineFor(compare) }).catch(() => undefined);
+    });
+    reloaded = true;
+    await page.reload();
+    await expect.poll(() => loadHeld).toBe(true);
+    expect(asked[0]).toEqual(['Robin', 'Dunnock', 'Wren']);
+
+    await page.getByRole('checkbox', { name: 'Include Unknown bird' }).check();
+    await expect.poll(() => asked.at(-1)).toEqual(['Robin', 'Dunnock', 'Wren', 'Unknown Bird']);
+    await expect.poll(() => trendLabels(page)).toEqual(['Robin', 'Dunnock', 'Wren', 'Unknown bird']);
+
+    // The load's answer, chosen before the tick, arrives last and has nowhere to go.
+    releaseLoad();
+    await page.waitForTimeout(200);
+    await expect.poll(() => trendLabels(page)).toEqual(['Robin', 'Dunnock', 'Wren', 'Unknown bird']);
+});
+
+test('a refill read asked for before a tick of Include Unknown bird cannot bring back the old series (#1176)', async ({ page }) => {
+    const saved: Array<{ id: number; refilled_at: string; camera_name: string | null; note: string | null }> = [];
+    let refillReadHeld = false;
+    let refillReadAnswered = false;
+    let releaseRefillRead: () => void = () => undefined;
+    const refillReadAnswer = new Promise<void>(resolve => { releaseRefillRead = resolve; });
+    await page.route('**/api/leaderboard/species?*', route => route.fulfill({ json: { span: 'month', species: withUnknown, window_start: start, window_end: end } }));
+    await page.route('**/api/refills/cameras', route => route.fulfill({ json: { cameras: ['birdcam'], source: 'chosen' } }));
+    await page.route('**/api/refills', async route => {
+        const body = route.request().postDataJSON() as { refilled_at: string; camera_name: string | null; note: string | null };
+        const refill = { id: 40 + saved.length, refilled_at: body.refilled_at, camera_name: body.camera_name, note: body.note };
+        saved.push(refill);
+        await route.fulfill({ status: 201, json: { outcome: 'recorded', refill: { ...refill, source: 'manual', source_event_id: null, created_at: refill.refilled_at } } });
+    });
+    await page.route('**/api/stats/detections/timeline?*', async route => {
+        const compare = new URL(route.request().url()).searchParams.getAll('compare_species');
+        const answer = { ...timelineFor(compare), refills: [...saved], latest_refill: saved.at(-1) ?? null };
+        // The read after the write still asks for the series on screen before the tick; it answers last.
+        const held = saved.length > 0 && !refillReadHeld && !compare.includes('Unknown Bird');
+        if (held) {
+            refillReadHeld = true;
+            await refillReadAnswer;
+        }
+        await route.fulfill({ json: answer }).catch(() => undefined);
+        if (held) refillReadAnswered = true;
+    });
+    await page.goto('/browser-tests/species-charts.html?cameras=birdcam');
+    await expect.poll(() => trendLabels(page)).toEqual(['Robin', 'Dunnock', 'Wren', 'Other']);
+
+    await page.getByRole('button', { name: 'Record a refill' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Filled at').fill('2026-09-05T07:15');
+    await dialog.getByRole('button', { name: 'Record refill' }).click();
+    await expect.poll(() => refillReadHeld).toBe(true);
+
+    await page.getByRole('checkbox', { name: 'Include Unknown bird' }).check();
+    await expect.poll(() => trendLabels(page)).toEqual(['Robin', 'Dunnock', 'Wren', 'Unknown bird']);
+    await expect(page.locator('[data-leaderboard-refill-key]')).toBeVisible();
+
+    releaseRefillRead();
+    await expect.poll(() => refillReadAnswered).toBe(true);
+    await page.waitForTimeout(200);
+    await expect.poll(() => trendLabels(page)).toEqual(['Robin', 'Dunnock', 'Wren', 'Unknown bird']);
+    await expect(page.locator('[data-leaderboard-refill-key]')).toBeVisible();
 });
 
 test('while Today loads, the rows and charts on screen keep the name of the period they counted', async ({ page }) => {

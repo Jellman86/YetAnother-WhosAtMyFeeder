@@ -64,6 +64,8 @@
     "viewing_hidden": "Affichage des chants masqués. Restaurez un chant pour le réintégrer à l'historique et au rapprochement audio de YA-WAMF.",
     "back_to_visible": "Afficher les chants visibles",
     "empty_hidden": "Aucun chant masqué ne correspond à ces filtres.",
+    "page_emptied_refreshing": "Il ne reste aucun chant sur cette page. Relecture de la liste en cours.",
+    "page_emptied_stale": "Il ne reste aucun chant sur cette page depuis cette lecture. Sélectionnez Réessayer pour relire la liste.",
     "search_label": "Rechercher dans l'historique des chants",
     "search_placeholder": "Rechercher une espèce ou une source…",
     "search_species_placeholder": "Rechercher une espèce…",

@@ -230,10 +230,10 @@ UNKNOWN_ANALYSIS_MAX_RETRIES = 5
 
 async def _run_scheduled_unknown_analysis() -> bool:
     """Run scheduled analysis; return whether Frigate readiness needs a retry."""
-    if not settings.maintenance.auto_analyze_unknowns:
+    if not (settings.maintenance.auto_analyze_unknowns and settings.classification.auto_video_classification):
         return False
     try:
-        result = await settings_router._run_analyze_unknowns()
+        result = await settings_router._run_analyze_unknowns(scheduled=True)
         if result.get("reason") == "frigate_unavailable":
             log.info(
                 "Scheduled unknown analysis waiting for Frigate", retry_after_seconds=UNKNOWN_ANALYSIS_RETRY_SECONDS

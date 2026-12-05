@@ -1,5 +1,5 @@
-import { API_BASE, apiFetch, fetchWithAbort, handleResponse } from './core';
-import type { paths } from './generated/openapi';
+import { API_BASE, apiFetch, apiFetchJson, fetchWithAbort, handleResponse } from './core';
+import type { components, paths } from './generated/openapi';
 import type { Detection } from './types';
 
 export interface FetchEventsOptions {
@@ -212,11 +212,27 @@ export type HideDetectionResult = paths['/api/events/{event_id}/hide']['post']['
 
 export type FavoriteDetectionResult = paths['/api/events/{event_id}/favorite']['post']['response'];
 
-export async function hideDetection(frigateEventId: string): Promise<HideDetectionResult> {
+/**
+ * Hides or shows a detection. With `hidden` the server sets that state and changes nothing if the
+ * detection already reads that way, so a stale click can never flip it back; without it, it toggles.
+ */
+export async function hideDetection(frigateEventId: string, hidden?: boolean): Promise<HideDetectionResult> {
+    const body: components['schemas']['HideRequest'] | undefined = hidden === undefined ? undefined : { hidden };
     const response = await apiFetch(`${API_BASE}/events/${encodeURIComponent(frigateEventId)}/hide`, {
-        method: 'POST'
+        method: 'POST',
+        ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})
     });
     return handleResponse<HideDetectionResult>(response);
+}
+
+export type ReviewDeferralResult = paths['/api/events/{event_id}/defer-review']['post']['response'];
+
+/** Skip for now: the capture waits at the back of Needs your call, on every device (#1183). Owner only. */
+export async function deferReview(frigateEventId: string): Promise<ReviewDeferralResult> {
+    const response = await apiFetch(`${API_BASE}/events/${encodeURIComponent(frigateEventId)}/defer-review`, {
+        method: 'POST'
+    });
+    return handleResponse<ReviewDeferralResult>(response);
 }
 
 export type MoveToGardenResult = paths['/api/events/{event_id}/move-to-garden']['post']['response'];
@@ -266,11 +282,16 @@ export async function fetchHiddenCount(): Promise<paths['/api/events/hidden-coun
 
 export type ReviewQueueResponse = paths['/api/events/review-queue']['get']['response'];
 
-/** Everything waiting on a person, oldest first, with the full count. Owner only. */
+/** Everything waiting on a person, oldest first and skipped captures last, with the full count. Owner only. */
 type ReviewQueueWindow = NonNullable<paths['/api/events/review-queue']['get']['query']['window']>;
 
+/** How long one read of the queue may take, body included, before it fails and can be tried again. */
+const REVIEW_QUEUE_TIMEOUT_MS = 30_000;
+
 /** What waits on the owner in `window`: the Dashboard's Today or its last 24 hours. */
-export async function fetchReviewQueue(options: { limit: number; window?: ReviewQueueWindow; signal?: AbortSignal }): Promise<ReviewQueueResponse> {
-    const response = await apiFetch(`${API_BASE}/events/review-queue?limit=${options.limit}&window=${options.window ?? 'rolling'}`, { signal: options.signal });
-    return handleResponse<ReviewQueueResponse>(response);
+export function fetchReviewQueue(options: { limit: number; window?: ReviewQueueWindow; signal?: AbortSignal }): Promise<ReviewQueueResponse> {
+    return apiFetchJson<ReviewQueueResponse>(
+        `${API_BASE}/events/review-queue?limit=${options.limit}&window=${options.window ?? 'rolling'}`,
+        { signal: options.signal, timeoutMs: REVIEW_QUEUE_TIMEOUT_MS }
+    );
 }

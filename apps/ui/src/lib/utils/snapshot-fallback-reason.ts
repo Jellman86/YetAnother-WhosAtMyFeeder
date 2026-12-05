@@ -28,7 +28,9 @@ export const SNAPSHOT_FALLBACK_REASON_KEYS = [
     'non_bird',
     'blocked_label',
     'low_confidence',
-    'out_of_range'
+    'out_of_range',
+    'auto_video_off',
+    'auto_video_backlog_expired'
 ] as const;
 
 const KNOWN_REASON_KEYS = new Set<string>(SNAPSHOT_FALLBACK_REASON_KEYS);

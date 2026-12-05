@@ -11,7 +11,7 @@ import enAbout from '../i18n/locales/en/about.json';
 const en = { about: enAbout };
 
 describe('the leaderboard opens on a wall of this feeder\'s own visits', () => {
-    it('sits above the share bar, every tile a visit that opens its species', () => {
+    it('sits above the share bar, every tile a visit that opens the record of the capture it shows', () => {
         const wall = speciesSource.indexOf('<CaptureWall');
         expect(wall).toBeGreaterThan(-1);
         expect(wall).toBeLessThan(speciesSource.indexOf('<SpeciesChecks'));
@@ -23,7 +23,7 @@ describe('the leaderboard opens on a wall of this feeder\'s own visits', () => {
         // thumbnail and never the multi-megabyte original.
         expect(wallSource).toContain("src={getReelImageUrl(tile.frigateEvent, large(tile) ? 'card' : 'tile')}");
         expect(wallSource).not.toContain('getSnapshotUrl');
-        expect(wallSource).toContain('<button');
+        expect(wallSource).toContain('href={recordHref(tile)}');
         expect(wallSource).toContain('aria-label={tileName(tile)}');
         // The About page no longer carries a reel of its own.
         expect(aboutSource).not.toContain('CaptureWall');
@@ -33,7 +33,7 @@ describe('the leaderboard opens on a wall of this feeder\'s own visits', () => {
         expect(wallSource).toContain('onpointerenter={(event) => hoverTile(event, tile)}');
         expect(wallSource).toContain('onfocus={(event) => focusTile(event, tile)}');
         expect(wallSource).toContain("target.matches(':focus-visible')");
-                // Touch has no hover, so a tap opens the species instead of a pop-out.
+        // Touch has no hover, so a tap opens the record instead of a pop-out.
         expect(wallSource).toContain("event.pointerType === 'touch'");
         // The wall dims only from the share bar: a visit under the pointer is ringed, never resized.
         expect(wallSource).toContain('.wall.has-active .tile:not(.lit)');
@@ -41,7 +41,8 @@ describe('the leaderboard opens on a wall of this feeder\'s own visits', () => {
     });
 
     it('opens a pop-out that stays inside the viewport and closes on Escape or scroll', () => {
-        expect(wallSource).toContain('role="tooltip"');
+        // A group, because it holds the visit's actions; a tooltip may not.
+        expect(wallSource).toContain('role="group"');
         expect(wallSource).toContain('aria-describedby={activeTile === tile.key ? popoutId : undefined}');
         expect(wallSource).toContain("event.key !== 'Escape'");
         expect(wallSource).toContain("window.addEventListener('scroll', follow");

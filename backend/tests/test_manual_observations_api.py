@@ -610,3 +610,40 @@ async def test_duplicate_upload_names_the_draft_and_then_the_saved_observation(c
     assert after_save.json()["detail"]["draft_id"] == draft_id
     assert after_save.json()["detail"]["event_id"] == event_id
     assert (await client.delete(f"/api/events/{event_id}")).status_code == 200
+
+
+MISS = {"scientific_name": "Garden mystery bird", "common_name": None, "taxa_id": None, "is_not_found": True}
+
+
+@pytest.mark.asyncio
+async def test_a_result_nothing_resolves_offers_no_scientific_name() -> None:
+    classifier = MagicMock()
+    classifier.get_status.return_value = {}
+    with patch(
+        "app.services.manual_observation_service.taxonomy_service.get_names", new=AsyncMock(return_value=dict(MISS))
+    ):
+        results = await _prepare_classification_results([{"label": "Garden mystery bird", "score": 0.5}], classifier)
+
+    assert "scientific_name" not in results[0]
+
+
+@pytest.mark.asyncio
+async def test_a_saved_upload_named_with_text_nothing_resolves_has_no_scientific_name(client: httpx.AsyncClient):
+    created = await _upload(client, "mystery.jpg", _jpeg_bytes((31, 64, 97)))
+    draft_id = created.json()["id"]
+    await _mark_ready(draft_id)
+
+    with patch(
+        "app.services.manual_observation_service.taxonomy_service.get_names", new=AsyncMock(return_value=dict(MISS))
+    ):
+        saved = await client.post(f"/api/manual-observations/{draft_id}/confirm", json={"label": "Garden mystery bird"})
+
+    assert saved.status_code == 200, saved.text
+    async with get_db() as db:
+        async with db.execute(
+            "SELECT display_name, category_name, scientific_name FROM detections WHERE frigate_event = ?",
+            (saved.json()["event_id"],),
+        ) as cursor:
+            row = await cursor.fetchone()
+    assert row == ("Garden mystery bird", "Garden mystery bird", None)
+    assert (await client.delete(f"/api/events/{saved.json()['event_id']}")).status_code == 200

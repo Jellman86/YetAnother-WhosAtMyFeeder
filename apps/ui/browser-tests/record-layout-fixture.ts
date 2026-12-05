@@ -27,6 +27,11 @@ export interface RecordOptions {
      * species, `rerun` is `renamed` after an owner-requested model run that still disagrees.
      */
     readings?: 'renamed' | 'kept' | 'decided' | 'rerun';
+    /**
+     * The nearby eBird reports carry every pair of eBird's flags (#1173): `withPending` holds one
+     * report not reviewed yet, `withoutPending` holds none, so the note about pending reports is absent.
+     */
+    sightingFlags?: 'withPending' | 'withoutPending';
 }
 
 const picture = (width: number, height: number): string =>
@@ -54,6 +59,17 @@ const SIGHTINGS = ['Straws Bridge LNR', '42 Woodland Avenue, Breaston, England',
     location_name, observed_at: `2026-11-${19 - Math.floor(index / 2)}T1${4 - index}:43:00Z`, how_many: 4 - (index % 4), obs_valid: true,
     lat: 53.2 + index * 0.02, lng: -1.4 + index * 0.03
 }));
+
+type Flag = boolean | null;
+/** `obs_valid` and `obs_reviewed` for each of the five reports, in list order. */
+const SIGHTING_FLAGS: Readonly<Record<'withPending' | 'withoutPending', readonly (readonly [Flag, Flag])[]>> = {
+    withPending: [[false, false], [false, true], [false, null], [true, false], [null, false]],
+    withoutPending: [[false, true], [false, null], [true, true], [true, null], [null, null]]
+};
+
+function flaggedSightings(flags: readonly (readonly [Flag, Flag])[]): Record<string, unknown>[] {
+    return SIGHTINGS.map((sighting, index) => ({ ...sighting, obs_valid: flags[index][0], obs_reviewed: flags[index][1] }));
+}
 
 const SCENE = { width: 1280, height: 720 };
 const MOMENTS = [10, 30, 50, 70, 90, 110];
@@ -105,7 +121,7 @@ export async function openRecordLayout(page: Page, size: { width: number; height
             return route.fulfill({ json: { lineage: options.lineage === false ? [] : LINEAGE } });
         }
         if (path === '/api/taxonomy/facts') return route.fulfill({ json: { scope: 'all', shared_days: null, facts: [] } });
-        if (path === '/api/ebird/nearby') return route.fulfill({ json: { status: 'ok', results: SIGHTINGS } });
+        if (path === '/api/ebird/nearby') return route.fulfill({ json: { status: 'ok', results: options.sightingFlags ? flaggedSightings(SIGHTING_FLAGS[options.sightingFlags]) : SIGHTINGS } });
         if (/^\/api\/species\/[^/]+\/info$/.test(path)) return route.fulfill({ json: {
             title: 'Eurasian magpie', source: 'Wikipedia', summary_source: 'Wikipedia',
             extract: 'The Eurasian magpie or common magpie is a resident breeding bird throughout the northern part of the Eurasian continent. It is one of several birds in the crow family designated magpies, and belongs to the Holarctic radiation of monochrome magpies.',

@@ -68,6 +68,12 @@ DECODER_MESSAGES: dict[DecoderState, str] = {
 
 
 _PR_SET_PDEATHSIG = 1
+_RLIMIT_CORE = 4
+PROBE_SIGNAL_RETRIES = 1
+
+
+class _Rlimit(ctypes.Structure):
+    _fields_ = [("rlim_cur", ctypes.c_uint64), ("rlim_max", ctypes.c_uint64)]
 
 
 def owned_by_this_process() -> Callable[[], None] | None:
@@ -76,17 +82,24 @@ def owned_by_this_process() -> Callable[[], None] | None:
     Bird pre-emption kills the motion worker, and a decoder stalled before its next pipe
     write would otherwise outlive it. The kernel sends the decoder SIGKILL when its parent
     exits, however it exits; checking the parent afterwards closes the race where it died
-    before the hook ran. prctl is resolved before fork, so the child makes only system calls.
+    before the hook ran. Setting ``RLIMIT_CORE`` to zero survives ``execve`` and keeps any
+    GPU driver fault from writing large core dumps to disk. Both libc calls are resolved
+    before fork, so the child makes only system calls.
     """
     if sys.platform != "linux":
         return None
     # Python warns that pre-exec code is unsafe in a threaded process because the child may
-    # need a lock another thread held at fork. This hook takes none: prctl is looked up here,
-    # before fork, and the child only makes the prctl and getppid system calls, then execs.
-    prctl = ctypes.CDLL(None, use_errno=True).prctl
+    # need a lock another thread held at fork. This hook takes none: libc symbols and the
+    # zero rlimit struct are allocated here, before fork, and the child only makes system
+    # calls, then execs.
+    libc = ctypes.CDLL(None, use_errno=True)
+    prctl = libc.prctl
+    setrlimit = libc.setrlimit
+    no_core = ctypes.byref(_Rlimit(0, 0))
     parent = os.getpid()
 
     def bind() -> None:
+        setrlimit(_RLIMIT_CORE, no_core)
         if prctl(_PR_SET_PDEATHSIG, int(signal.SIGKILL), 0, 0, 0) != 0 or os.getppid() != parent:
             os._exit(127)
 
@@ -406,7 +419,7 @@ async def _reap(process: Any) -> None:
     await asyncio.shield(process.wait())
 
 
-async def _decodes_probe_clip(command: list[str], timeout: float) -> bool:
+async def _decodes_probe_clip(command: list[str], timeout: float) -> tuple[bool, int | None]:
     process = await asyncio.create_subprocess_exec(
         *command,
         stdin=asyncio.subprocess.DEVNULL,
@@ -417,12 +430,12 @@ async def _decodes_probe_clip(command: list[str], timeout: float) -> bool:
     try:
         output, _ = await asyncio.wait_for(process.communicate(), timeout)
     except TimeoutError:
-        return False
+        return False, None
     finally:
         # Covers a timeout and cancellation alike, such as shutdown during the startup check.
         await _reap(process)
     width, height = PROBE_SIZE
-    return process.returncode == 0 and len(output) == width * height * 3
+    return process.returncode == 0 and len(output) == width * height * 3, process.returncode
 
 
 async def probe_motion_decoder(
@@ -437,9 +450,15 @@ async def probe_motion_decoder(
     if not nodes:
         return MotionDecoder("no_render_node")
     for node in nodes:
-        try:
-            if await _decodes_probe_clip(frame_command(node, PROBE_CLIP, [0], ffmpeg=ffmpeg), timeout):
+        for attempt in range(PROBE_SIGNAL_RETRIES + 1):
+            try:
+                ok, returncode = await _decodes_probe_clip(frame_command(node, PROBE_CLIP, [0], ffmpeg=ffmpeg), timeout)
+            except (OSError, ValueError):
+                break
+            if ok:
                 return MotionDecoder("vaapi", node)
-        except (OSError, ValueError):
-            continue
+            # Retry once only when the decoder terminated via a signal (e.g. transient GPU
+            # driver fault during startup); deterministic non-zero exits and timeouts move on.
+            if returncode is None or returncode >= 0 or attempt >= PROBE_SIGNAL_RETRIES:
+                break
     return MotionDecoder("probe_failed")

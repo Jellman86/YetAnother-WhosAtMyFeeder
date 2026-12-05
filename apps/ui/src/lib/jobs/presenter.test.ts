@@ -33,6 +33,8 @@ function makeRow(overrides: Partial<JobPipelineKindRow> = {}): JobPipelineKindRo
     return {
         kind: 'reclassify',
         queued: 12,
+        durableBacklog: 0,
+        durableBacklogCountedAt: null,
         queueDepthKnown: true,
         running: 2,
         stale: 0,
@@ -258,6 +260,77 @@ describe('jobs presenter', () => {
         expect(summary.headline).toBe('Naming Unknown bird visits: queued');
         expect(summary.subline).toBe('0 running · 18 queued');
         expect(summary.progressLabel).toBe('Up to 50 at a time, from the newest 200');
+        expect(summary.determinate).toBe(false);
+    });
+
+    it('shows work waiting to enter the queue even when no job is listed', () => {
+        const row = makeRow({ kind: 'auto_video', queued: 0, running: 0, durableBacklog: 17 });
+        const summary = buildGlobalProgressSummary([], new Map([[row.kind, row]]), null, 125_000, t, () => 'Automatic video analysis');
+        const lane = presentWorkLane(row, null, 125_000, t, () => 'Automatic video analysis');
+
+        expect(summary.headline).toBe('17 waiting to enter the queue');
+        expect(summary.determinate).toBe(false);
+        expect(lane.stateLabel).toBe('Waiting');
+        expect(lane.waitingLabel).toBe('17 waiting to enter the queue');
+        expect(lane.waitingFreshnessLabel).toBeNull();
+    });
+
+    it('surfaces waitingFreshnessLabel only when durable backlog is positive and counted more than two minutes ago', () => {
+        const now = 500_000;
+        const fresh = presentWorkLane(
+            makeRow({ kind: 'auto_video', queued: 0, running: 0, durableBacklog: 9, durableBacklogCountedAt: now - 120_000 }),
+            null,
+            now,
+            t,
+            () => 'Automatic video analysis'
+        );
+        expect(fresh.waitingFreshnessLabel).toBeNull();
+
+        const stale = presentWorkLane(
+            makeRow({ kind: 'auto_video', queued: 0, running: 0, durableBacklog: 9, durableBacklogCountedAt: now - 185_000 }),
+            null,
+            now,
+            t,
+            () => 'Automatic video analysis'
+        );
+        expect(stale.waitingFreshnessLabel).toBe('counted 3m 5s ago');
+
+        const emptyBacklog = presentWorkLane(
+            makeRow({ kind: 'auto_video', queued: 1, running: 0, durableBacklog: 0, durableBacklogCountedAt: now - 300_000 }),
+            null,
+            now,
+            t,
+            () => 'Automatic video analysis'
+        );
+        expect(emptyBacklog.waitingFreshnessLabel).toBeNull();
+
+        const missingTimestamp = presentWorkLane(
+            makeRow({ kind: 'auto_video', queued: 0, running: 0, durableBacklog: 9, durableBacklogCountedAt: null }),
+            null,
+            now,
+            t,
+            () => 'Automatic video analysis'
+        );
+        expect(missingTimestamp.waitingFreshnessLabel).toBeNull();
+
+        const futureClockSkew = presentWorkLane(
+            makeRow({ kind: 'auto_video', queued: 0, running: 0, durableBacklog: 9, durableBacklogCountedAt: now + 60_000 }),
+            null,
+            now,
+            t,
+            () => 'Automatic video analysis'
+        );
+        expect(futureClockSkew.waitingFreshnessLabel).toBeNull();
+    });
+
+    it('counts running, queued and waiting jobs separately in the header', () => {
+        const row = makeRow({ queued: 3, running: 1, durableBacklog: 17 });
+        const summary = buildGlobalProgressSummary(
+            [makeJob()], new Map([[row.kind, row]]), null, 125_000, t, () => 'Video analysis',
+            { running: 1, queued: 3, browserOnly: [], progress: { current: 3, total: 10, unit: 'frames' } }
+        );
+
+        expect(summary.headline).toBe('1 running · 3 queued · 17 waiting to enter the queue');
         expect(summary.determinate).toBe(false);
     });
 

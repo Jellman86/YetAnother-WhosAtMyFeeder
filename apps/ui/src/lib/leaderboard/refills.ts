@@ -125,8 +125,26 @@ export function refillAge(refilledAt: string, now: number): RefillAge | null {
     return { unit: 'days', count: Math.floor(hours / 24) };
 }
 
-/** The cameras a refill can name, each once, and the one to start on: the only camera, if there is one. */
-export function camerasToOffer(configured: readonly string[] | null | undefined): { options: string[]; preselected: string } {
-    const options = [...new Set((configured ?? []).map((name) => name.trim()).filter(Boolean))];
-    return { options, preselected: options.length === 1 ? options[0] : '' };
+/** Where the record dialog stands on the camera list it asked YA-WAMF for. */
+export type RefillCameraRead =
+    | { state: 'reading' }
+    | { state: 'failed' }
+    | { state: 'read'; list: { cameras: readonly string[]; source: 'chosen' | 'frigate' | 'frigate_unreadable' } };
+
+/** Why the dialog can offer only No camera, or null when it offers cameras. */
+type CameraUnavailable = 'reading' | 'failed' | 'frigate_unreadable' | 'no_cameras';
+
+export type CameraOffer = { options: string[]; preselected: string; unavailable: CameraUnavailable | null };
+
+/**
+ * The cameras a refill can name, each once, and the one to start on: the only camera, if there is
+ * one. With none to offer, it says why, so the dialog can tell the owner what to do.
+ */
+export function camerasToOffer(read: RefillCameraRead): CameraOffer {
+    if (read.state !== 'read') return { options: [], preselected: '', unavailable: read.state };
+    const options = [...new Set(read.list.cameras.map((name) => name.trim()).filter(Boolean))];
+    if (options.length === 0) {
+        return { options, preselected: '', unavailable: read.list.source === 'frigate_unreadable' ? 'frigate_unreadable' : 'no_cameras' };
+    }
+    return { options, preselected: options.length === 1 ? options[0] : '', unavailable: null };
 }

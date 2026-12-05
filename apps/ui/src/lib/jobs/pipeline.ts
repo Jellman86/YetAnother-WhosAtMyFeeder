@@ -2,6 +2,8 @@ import type { JobProgressItem } from '../stores/job_progress.svelte';
 
 interface QueueTelemetrySnapshot {
     queued: number;
+    durableBacklog?: number;
+    durableBacklogCountedAt?: number | null;
     running?: number;
     queueDepthKnown: boolean;
     updatedAt: number;
@@ -21,6 +23,8 @@ export type QueueTelemetryByKind = Record<string, QueueTelemetrySnapshot>;
 export interface JobPipelineKindRow {
     kind: string;
     queued: number | null;
+    durableBacklog: number;
+    durableBacklogCountedAt: number | null;
     queueDepthKnown: boolean;
     running: number;
     stale: number;
@@ -66,6 +70,11 @@ function normalizeCount(value: unknown): number {
     const parsed = Number(value);
     if (!Number.isFinite(parsed)) return 0;
     return Math.max(0, Math.floor(parsed));
+}
+
+function normalizeTimestamp(value: unknown): number | null {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+    return value;
 }
 
 function normalizeKind(value: unknown): string {
@@ -153,10 +162,11 @@ export function buildJobsPipelineModel(
         const queued = queueDepthKnown
             ? (nonQueuedKind ? 0 : normalizeCount(queue?.queued))
             : null;
+        const durableBacklog = normalizeCount(queue?.durableBacklog);
         const runningFromQueue = normalizeCount(queue?.running);
         const runningCount = Math.max(counters.running, runningFromQueue);
         const hasJobActivity = runningCount > 0 || counters.completed > 0 || counters.failed > 0;
-        const hasQueuePressure = (queued ?? 0) > 0 || runningFromQueue > 0;
+        const hasQueuePressure = (queued ?? 0) > 0 || runningFromQueue > 0 || durableBacklog > 0;
 
         // Hide idle queue-only rows (for example, reclassify queue reported at 0/0 after clear-all).
         if (!hasJobActivity && !hasQueuePressure) {
@@ -166,6 +176,8 @@ export function buildJobsPipelineModel(
         const row: JobPipelineKindRow = {
             kind,
             queued,
+            durableBacklog,
+            durableBacklogCountedAt: normalizeTimestamp(queue?.durableBacklogCountedAt),
             queueDepthKnown,
             running: runningCount,
             stale: counters.stale,

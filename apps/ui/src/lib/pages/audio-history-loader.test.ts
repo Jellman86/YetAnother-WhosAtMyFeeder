@@ -41,6 +41,31 @@ it('ignores a response after the page is disposed', async () => {
     expect(apply).not.toHaveBeenCalled(); expect(finish).not.toHaveBeenCalled();
 });
 
+it('withdraws a narrowed reading without a new request and ignores a response already in flight', async () => {
+    let release: (value: AudioHistoryResponse) => void = () => undefined;
+    const fetchHistory = vi.fn()
+        .mockResolvedValueOnce(history('Now hidden bird'))
+        .mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }))
+        .mockRejectedValueOnce(new Error('503'));
+    const apply = vi.fn();
+    const clear = vi.fn();
+    const fail = vi.fn();
+    const loader = createAudioHistoryLoader({
+        fetchHistory, fetchSummary: async () => summary('Public bird'), fetchHeatmap: async () => grid(1),
+        begin: vi.fn(), apply, clear, fail, finish: vi.fn()
+    });
+    await loader.load();
+    const previous = loader.load();
+    loader.invalidate();
+    expect(clear).toHaveBeenCalledOnce();
+    expect(fetchHistory).toHaveBeenCalledTimes(2);
+    release(history('Now hidden bird'));
+    await previous;
+    expect(apply).toHaveBeenCalledOnce();
+    await loader.load();
+    expect(fail).toHaveBeenCalledWith(expect.any(Error), { stale: false });
+});
+
 it('keeps the last reading, marked stale, when the same request fails on refresh', async () => {
     let key = 'days=7';
     const fetchHistory = vi.fn().mockResolvedValueOnce(history('Robin')).mockRejectedValueOnce(new Error('500'));
@@ -109,4 +134,74 @@ it('withdraws the grid with the list when the list itself cannot be read for a n
     expect(apply).toHaveBeenCalledTimes(1);
     expect(clear).toHaveBeenCalledTimes(1);
     expect(fail).toHaveBeenCalledWith(expect.any(Error), { stale: false });
+});
+
+it('says a load is a refresh only when it asks again what the reading on screen answered', async () => {
+    let key = 'days=30';
+    const begin = vi.fn();
+    const fetchHistory = vi.fn().mockResolvedValue(history('Robin'));
+    const loader = createAudioHistoryLoader({ requestKey: () => key, fetchHistory, fetchSummary: async () => summary('Robin'), fetchHeatmap: async () => grid(1), begin, apply: vi.fn(), clear: vi.fn(), fail: vi.fn(), finish: vi.fn() });
+    // Nothing is on screen yet: a first read.
+    await loader.load();
+    expect(begin).toHaveBeenLastCalledWith({ refreshing: false });
+    // The same window, filters and page again (a hidden call, a language change, Refresh).
+    await loader.load();
+    expect(begin).toHaveBeenLastCalledWith({ refreshing: true });
+    // Another window is a new question; the rows on screen do not answer it.
+    key = 'days=7';
+    await loader.load();
+    expect(begin).toHaveBeenLastCalledWith({ refreshing: false });
+    // A withdrawn reading is never refreshed in place.
+    await loader.load(true);
+    expect(begin).toHaveBeenLastCalledWith({ refreshing: false });
+});
+
+it('reads again from scratch after a failed read left nothing of that request on screen', async () => {
+    let key = 'days=7';
+    const begin = vi.fn();
+    const fetchHistory = vi.fn().mockResolvedValueOnce(history('Robin')).mockRejectedValueOnce(new Error('500')).mockResolvedValueOnce(history('Wren'));
+    const loader = createAudioHistoryLoader({ requestKey: () => key, fetchHistory, fetchSummary: async () => summary('Robin'), fetchHeatmap: async () => grid(1), begin, apply: vi.fn(), clear: vi.fn(), fail: vi.fn(), finish: vi.fn() });
+    await loader.load();
+    key = 'days=30';
+    await loader.load();
+    await loader.load();
+    expect(begin).toHaveBeenLastCalledWith({ refreshing: false });
+});
+
+it('keeps refreshing the reading on screen when a refresh fails, so a retry is a refresh too', async () => {
+    const begin = vi.fn();
+    const fetchHistory = vi.fn().mockResolvedValueOnce(history('Robin')).mockRejectedValueOnce(new Error('500')).mockResolvedValueOnce(history('Robin'));
+    const loader = createAudioHistoryLoader({ requestKey: () => 'days=7', fetchHistory, fetchSummary: async () => summary('Robin'), fetchHeatmap: async () => grid(1), begin, apply: vi.fn(), clear: vi.fn(), fail: vi.fn(), finish: vi.fn() });
+    await loader.load();
+    await loader.load();
+    await loader.load();
+    expect(begin).toHaveBeenLastCalledWith({ refreshing: true });
+});
+
+it('reads the page it is moved to, rather than showing a page past the end', async () => {
+    let offset = 25;
+    const pastEnd = { items: [], total: 25, limit: 25, offset: 25 } as unknown as AudioHistoryResponse;
+    const lastPage = { items: [{ species: 'Robin' }], total: 25, limit: 25, offset: 0 } as unknown as AudioHistoryResponse;
+    const fetchHistory = vi.fn(async (request: number) => (request === 25 ? pastEnd : lastPage));
+    const apply = vi.fn(); const finish = vi.fn(); const begin = vi.fn();
+    const loader = createAudioHistoryLoader({
+        resolveRequest: () => offset,
+        requestKey: (request) => String(request),
+        fetchHistory, fetchSummary: async () => summary('Robin'), fetchHeatmap: async () => grid(25),
+        begin, apply, clear: vi.fn(), fail: vi.fn(), finish,
+        movedPastEnd: (history) => {
+            if (history.items.length > 0 || history.total === 0 || offset === 0) return false;
+            offset = 0;
+            return true;
+        }
+    });
+
+    await loader.load();
+    await vi.waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+
+    expect(fetchHistory.mock.calls.map(([request]) => request)).toEqual([25, 0]);
+    expect(apply).toHaveBeenCalledWith(lastPage, expect.anything(), expect.anything(), 0);
+    expect(finish).toHaveBeenCalledTimes(1);
+    // The moved request is a new question: its rows replace the empty page's.
+    expect(begin).toHaveBeenLastCalledWith({ refreshing: false });
 });

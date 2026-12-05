@@ -14,6 +14,7 @@ from app.services.guest_history_signal import (
         {"type": "detection_deleted"},
         {"type": "detection_deleted", "data": "not-a-dict"},
         {"type": "detection_updated", "data": {"frigate_event": "e1", "is_hidden": True}},
+        {"type": "audio_history_changed", "data": {"is_hidden": True}},
     ],
 )
 def test_a_delete_or_a_record_now_hidden_narrows_guest_history(message):
@@ -27,6 +28,7 @@ def test_a_delete_or_a_record_now_hidden_narrows_guest_history(message):
         {"type": "detection_updated", "data": {"frigate_event": "e1", "is_hidden": False}},
         {"type": "detection_updated", "data": {"frigate_event": "e1"}},
         {"type": "audio_history_changed"},
+        {"type": "audio_history_changed", "data": {"is_hidden": False}},
     ],
 )
 def test_a_capture_an_unhide_or_another_update_only_changes_guest_history(message):

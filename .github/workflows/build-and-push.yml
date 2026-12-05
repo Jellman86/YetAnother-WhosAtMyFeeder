@@ -46,7 +46,7 @@ jobs:
     needs: detect-changes
     if: needs.detect-changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -78,7 +78,17 @@ jobs:
         run: |
           cd backend
           export DB_PATH=/tmp/ci-speciesid.db
-          python -m alembic downgrade -1
+          # Alembic requires an explicit parent when the current head joins two branches.
+          downgrade_target=$(python - <<'PY'
+          from alembic.config import Config
+          from alembic.script import ScriptDirectory
+
+          script = ScriptDirectory.from_config(Config("alembic.ini"))
+          parent = script.get_revision("head").down_revision
+          print(parent[0] if isinstance(parent, tuple) else parent or "base")
+          PY
+          )
+          python -m alembic downgrade "$downgrade_target"
           python -m alembic upgrade head
 
       - name: Migration upgrade path matrix (sampled revisions)

@@ -11,6 +11,7 @@ from app.repositories.detection_repository import (
     _row_to_detection,
 )
 from app.repositories.catalogue_identity import species_ids_condition
+from app.repositories.utc_window import utc_window_conditions
 from app.repositories.audio_history_repository import public_audio_evidence_sql
 from app.repositories.bird_observation_repository import BirdObservationRepository, events_condition
 from app.config import settings
@@ -59,11 +60,8 @@ class VisitRepository(DetectionRepository):
     ) -> tuple[str, list]:
         """The visit rule up to ``visit_previous``: each capture beside the latest finish before it."""
         conditions = ["d.is_hidden = 1" if hidden_only else "COALESCE(d.is_hidden, 0) = 0"]
-        params: list = []
-        for bound, operator in ((start, ">="), (end, "<=")):
-            if bound is not None:
-                conditions.append(f"d.detection_time {operator} ?")
-                params.append(bound.isoformat(sep=" "))
+        window_conditions, params = utc_window_conditions("d.detection_time", start, end, end_inclusive=True)
+        conditions += window_conditions
         camera_condition = "WHERE s.camera_name = ?" if camera else ""
         has_bounds = await self._table_exists("detection_event_bounds")
         bounds_join = "LEFT JOIN detection_event_bounds b ON b.frigate_event = d.frigate_event" if has_bounds else ""

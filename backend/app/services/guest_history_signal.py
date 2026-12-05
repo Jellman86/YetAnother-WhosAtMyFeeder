@@ -30,6 +30,6 @@ def guest_history_signal(message: Mapping[str, object]) -> str | None:
         return None
     if event_type == "detection_deleted":
         return PUBLIC_HISTORY_NARROWED
-    if event_type == "detection_updated" and _record_is_now_hidden(message):
+    if event_type in {"detection_updated", "audio_history_changed"} and _record_is_now_hidden(message):
         return PUBLIC_HISTORY_NARROWED
     return PUBLIC_HISTORY_CHANGED

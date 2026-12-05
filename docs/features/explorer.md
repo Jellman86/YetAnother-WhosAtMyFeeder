@@ -30,6 +30,30 @@ your call** while it is inside the Dashboard window. For an older capture, the d
 its record in **Explorer**. You can remove the block in **Settings → Identifying birds**.
 Removing it leaves the capture's saved identification as it is.
 
+After each decision in **Needs your call**, the dialog's header says what was saved, for example
+*Saved as Eurasian Tree Sparrow.*, with an **Undo** button. Undo puts that capture back exactly as
+it was and takes you back to it in the queue. It works for a species pick, a confirmation,
+**Unknown bird**, **Not a bird, hide it** and **Block this species**; undoing a block takes the
+species off the blocked list only if that block added it. The line stays until your next decision
+or until you close the dialog. If the capture changed after your decision, for example in another
+tab or when a video result finished, Undo says so and changes nothing. **Delete permanently**
+cannot be undone.
+
+**Skip for now** sends a capture to the back of **Needs your call**. In the walkthrough it comes
+round once more after the others; skip it again and it waits for next time. The skip is saved, so
+the next time you open the queue, on any device, the captures nobody has looked at come first,
+oldest first, and the skipped ones follow in the order you skipped them. A skipped capture is still
+waiting and still counted. Deciding, hiding or deleting it clears the skip, and Undo puts the skip
+back with the rest of the capture. A capture still leaves the queue when it falls out of the
+Dashboard window.
+
+While you work through the queue, the walkthrough checks with YA-WAMF after each decision and
+whenever a skip could not be saved where you asked. A capture decided or hidden in another tab
+or device leaves the walkthrough, and the summary counts it as no longer waiting. Before it says
+the queue is clear, the walkthrough checks once more, and it names any capture still waiting
+that it does not hold. **Not a bird, hide it** always hides: on a capture someone already hid, it
+changes nothing.
+
 ## Show what was seen and heard
 
 1. Open **Explorer** and choose a time range. Use **Cameras** and the other filters to narrow the

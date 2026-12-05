@@ -221,6 +221,9 @@ async def _prepare_classification_results(results: list[dict], classifier: objec
         except Exception as exc:
             log.warning("Manual observation taxonomy lookup failed", label=label, error=str(exc))
             return
+        # A miss hands back the label as its scientific name; it names nothing (#1166).
+        if names.get("is_not_found"):
+            return
         for key in ("scientific_name", "common_name", "taxa_id"):
             if names.get(key) is not None:
                 item[key] = names[key]
@@ -536,6 +539,9 @@ class ManualObservationService:
         if not normalized_label:
             raise HTTPException(status_code=422, detail="Choose or enter a species before saving.")
         taxonomy = dict(await taxonomy_service.get_names(normalized_label) or {})
+        if taxonomy.get("is_not_found"):
+            # The typed text came back as the scientific name; the capture keeps it as its label only (#1166).
+            taxonomy = {}
         if not taxonomy.get("common_name") and taxonomy.get("taxa_id"):
             # The events list fills a missing common name from the taxon, but a live
             # update carries the stored one, so an upload saved without it fell back

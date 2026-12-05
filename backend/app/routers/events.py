@@ -3,7 +3,7 @@ import time
 import unicodedata
 from collections.abc import Collection
 from dataclasses import dataclass
-from fastapi import APIRouter, HTTPException, Query, Request, Response, Depends
+from fastapi import APIRouter, Body, HTTPException, Query, Request, Response, Depends
 from typing import List, Optional, Literal
 from datetime import datetime, date, timedelta, timezone, tzinfo
 from pydantic import BaseModel, Field
@@ -14,6 +14,7 @@ from app.utils.diagnostic_redaction import safe_error_message
 from app.database import get_db
 from app.models import DetectionListItemResponse, DetectionResponse
 from app.repositories.detection_repository import DetectionRepository, Detection as StoredDetection
+from app.repositories.detection_repository import REVIEW_QUEUE_MAX_NEW_SPECIES_DAYS
 from app.repositories.explorer_facet_repository import ExplorerFacetRepository, FacetCount, OptionFilter
 from app.repositories.visit_repository import VisitRepository
 from app.config import settings
@@ -33,6 +34,13 @@ from app.services.detection_presenter import (
 )
 from app.services.explorer_search import bird_taxon_members
 from app.services.explorer_facets import Facet, FacetScope, facet_scope, viewer_scope
+from app.services.review_decision_undo import (
+    UndoRefused,
+    decision_undo_ledger,
+    read_before_decision,
+    record_decision,
+    undo_decision,
+)
 from app.services.review_species_block import block_suggested_species
 from app.services.taxonomy.taxonomy_service import taxonomy_service
 from app.services.audio.audio_service import audio_service
@@ -94,6 +102,10 @@ class ManualTagResponse(BaseModel):
     taxa_id: int | None = None
     manual_tagged: bool
     photo_changed: bool = False
+    undo_token: str | None = Field(
+        default=None,
+        description="Undoes this decision through POST /api/events/{event_id}/undo-decision; absent when it cannot be undone",
+    )
 
 
 def _build_event_classification_input_context(
@@ -1141,7 +1153,9 @@ class NewSpeciesQueueResponse(BaseModel):
 @router.get("/events/new-species", response_model=NewSpeciesQueueResponse)
 async def get_new_species_queue(
     max_sightings: int = Query(default=3, ge=1, le=50, description="A species with more sightings is established"),
-    window_days: int = Query(default=14, ge=1, le=365, description="Only species first seen this recently"),
+    window_days: int = Query(
+        default=14, ge=1, le=REVIEW_QUEUE_MAX_NEW_SPECIES_DAYS, description="Only species first seen this recently"
+    ),
     auth: AuthContext = Depends(require_owner),
 ):
     """Species that appeared recently and no person has confirmed (#310).
@@ -1207,7 +1221,7 @@ REVIEW_QUEUE_NEW_SPECIES_LIMIT = 20_000
 @router.get("/events/review-queue", response_model=ReviewQueueResponse)
 async def get_review_queue(
     request: Request,
-    limit: int = Query(default=12, ge=1, le=500, description="How many to list, oldest first"),
+    limit: int = Query(default=12, ge=1, le=500, description="How many to list, oldest first and skipped ones last"),
     window: Literal["rolling", "today"] = Query(
         default="rolling",
         description=(
@@ -1219,7 +1233,9 @@ async def get_review_queue(
         default=24, ge=1, le=168, description="How far back a detection can still be waiting, for the rolling window"
     ),
     max_sightings: int = Query(default=3, ge=1, le=50, description="A species with more sightings is established"),
-    window_days: int = Query(default=14, ge=1, le=365, description="Only species first seen this recently"),
+    window_days: int = Query(
+        default=14, ge=1, le=REVIEW_QUEUE_MAX_NEW_SPECIES_DAYS, description="Only species first seen this recently"
+    ),
     auth: AuthContext = Depends(require_owner),
 ):
     """Everything waiting on a person: the source of Needs your call (#917).
@@ -1400,6 +1416,10 @@ class HideResponse(BaseModel):
     status: str
     event_id: str
     is_hidden: bool
+    undo_token: str | None = Field(
+        default=None,
+        description="Undoes this decision through POST /api/events/{event_id}/undo-decision; absent when it cannot be undone",
+    )
 
 
 class FavoriteResponse(BaseModel):
@@ -1411,16 +1431,39 @@ class FavoriteResponse(BaseModel):
     archive_state: str | None = None
 
 
+class HideRequest(BaseModel):
+    hidden: bool = Field(
+        description="The state to set. Setting the state the detection already has changes nothing and offers no undo"
+    )
+
+
 @router.post("/events/{event_id}/hide", response_model=HideResponse)
-async def toggle_hide_event(event_id: str, request: Request, auth: AuthContext = Depends(require_owner)):
-    """Toggle the hidden/ignored status of a detection. Owner only."""
+async def toggle_hide_event(
+    event_id: str,
+    request: Request,
+    body: Optional[HideRequest] = Body(default=None),
+    auth: AuthContext = Depends(require_owner),
+):
+    """Hide or show a detection. Owner only.
+
+    With ``{"hidden": true}`` or ``{"hidden": false}`` the detection is set to that state, so a
+    repeated or stale request never flips it back; this is what Needs your call sends. Without a
+    body the hidden status toggles.
+    """
     lang = get_user_language(request)
     async with get_db() as db:
         repo = DetectionRepository(db)
-        new_status = await repo.toggle_hidden(event_id)
+        before = await read_before_decision(db, repo, event_id)
+        new_status = await repo.toggle_hidden(event_id, hidden=body.hidden if body else None, commit=False)
 
         if new_status is None:
             raise HTTPException(status_code=404, detail=i18n_service.translate("errors.detection_not_found", lang=lang))
+        after = await repo.read_decision_state(event_id)
+        await db.commit()
+        if before is not None and before == after:
+            # Already as asked: nothing changed, so there is nothing to undo or announce.
+            return HideResponse(status="unchanged", event_id=event_id, is_hidden=new_status, undo_token=None)
+        undo_token = record_decision(event_id=event_id, kind="hide", before=before, after=after)
 
         detection = await repo.get_by_frigate_event(event_id)
         if detection:
@@ -1429,7 +1472,29 @@ async def toggle_hide_event(event_id: str, request: Request, auth: AuthContext =
         action = "hidden" if new_status else "unhidden"
         log.info(f"Detection {action}", event_id=event_id, is_hidden=new_status)
 
-        return HideResponse(status="updated", event_id=event_id, is_hidden=new_status)
+        return HideResponse(status="updated", event_id=event_id, is_hidden=new_status, undo_token=undo_token)
+
+
+class ReviewDeferralResponse(BaseModel):
+    event_id: str
+    deferred: bool = Field(
+        description="Whether the skip was saved. False for a decided, hidden or out-of-range capture."
+    )
+
+
+@router.post("/events/{event_id}/defer-review", response_model=ReviewDeferralResponse)
+async def defer_review(event_id: str, request: Request, auth: AuthContext = Depends(require_owner)):
+    """Skip for now: send a waiting capture to the back of Needs your call, on every device. Owner only.
+
+    The capture stays waiting and counted. The queue lists it after every capture nobody has
+    skipped, in the order captures were skipped. Deciding, hiding or deleting the capture clears it.
+    """
+    async with get_db() as db:
+        deferred = await DetectionRepository(db).defer_review(event_id)
+    if deferred is None:
+        lang = get_user_language(request)
+        raise HTTPException(status_code=404, detail=i18n_service.translate("errors.detection_not_found", lang=lang))
+    return ReviewDeferralResponse(event_id=event_id, deferred=deferred)
 
 
 class MoveToGardenResponse(BaseModel):
@@ -1730,7 +1795,8 @@ async def _prefetch_manual_tag_taxonomy(
 
     try:
         result = await taxonomy_service.get_names(taxonomy_lookup_name, force_refresh=True)
-        taxonomy = result if isinstance(result, dict) else {}
+        # A miss hands back the searched text as its scientific name; it names nothing (#1166).
+        taxonomy = result if isinstance(result, dict) and not result.get("is_not_found") else {}
     except Exception as exc:
         log.warning(
             "Manual tag taxonomy lookup failed; using local alias resolution fallback",
@@ -1776,14 +1842,23 @@ async def _identification_changed(repo: DetectionRepository, event_id: str, lang
     return HTTPException(status_code=409, detail=detail.model_dump())
 
 
+class BlockedCaptureResponse(DetectionResponse):
+    """The capture after Block this species, with the token that undoes the block."""
+
+    undo_token: str | None = Field(
+        default=None,
+        description="Undoes this decision through POST /api/events/{event_id}/undo-decision; absent when it cannot be undone",
+    )
+
+
 @router.post(
     "/events/{event_id}/block-species",
-    response_model=DetectionResponse,
+    response_model=BlockedCaptureResponse,
     responses={409: {"model": IdentificationChangedResponse}},
 )
 async def reject_suggested_species(
     event_id: str, update: BlockSuggestedSpeciesRequest, request: Request, auth: AuthContext = Depends(require_owner)
-) -> DetectionResponse:
+) -> BlockedCaptureResponse:
     """Block the species and return the same capture waiting for identification. Owner only."""
     result = await block_suggested_species(event_id, update.expected_category_name)
     if result is None:
@@ -1795,6 +1870,62 @@ async def reject_suggested_species(
     )
     if result.blocked_list_changed:
         # The same notice a Settings save sends, so another open tab knows its copy of the list is stale.
+        await broadcaster.broadcast(
+            {"type": "settings_updated", "data": {"changed_fields": ["blocked_species"], "updated_by": auth.username}}
+        )
+    presented = (await present_events([capture], request, auth))[0]
+    return BlockedCaptureResponse(**dict(presented), undo_token=result.undo_token)
+
+
+class UndoDecisionRequest(BaseModel):
+    undo_token: str = Field(max_length=128, description="The `undo_token` the decision answered with")
+
+
+class UndoRefusedDetail(BaseModel):
+    """Why an undo wrote nothing."""
+
+    code: Literal["undo_unavailable", "decision_changed"]
+    message: str = Field(..., description="Plain-language reason, in the request's language")
+
+
+class UndoRefusedResponse(BaseModel):
+    detail: UndoRefusedDetail
+
+
+@router.post(
+    "/events/{event_id}/undo-decision",
+    response_model=DetectionResponse,
+    responses={
+        409: {
+            "model": UndoRefusedResponse,
+            "description": "The capture changed after the decision; nothing was written.",
+        },
+        410: {
+            "model": UndoRefusedResponse,
+            "description": "The decision can no longer be undone; nothing was written.",
+        },
+    },
+)
+async def undo_review_decision(
+    event_id: str, body: UndoDecisionRequest, request: Request, auth: AuthContext = Depends(require_owner)
+) -> DetectionResponse:
+    """Put a capture back exactly as it was before a Needs your call decision. Owner only.
+
+    Refused, writing nothing, when the capture changed after the decision. A block only takes its
+    species off the blocked list when that block put it there.
+    """
+    lang = get_user_language(request)
+    try:
+        result = await undo_decision(event_id, body.undo_token)
+    except UndoRefused as refused:
+        status = 409 if refused.code == "decision_changed" else 410
+        detail = UndoRefusedDetail(
+            code=refused.code, message=i18n_service.translate(f"errors.events.{refused.code}", lang)
+        )
+        raise HTTPException(status_code=status, detail=detail.model_dump()) from refused
+    capture = result.capture
+    await broadcaster.broadcast({"type": "detection_updated", "data": _detection_updated_payload(capture)})
+    if result.blocked_list_changed:
         await broadcaster.broadcast(
             {"type": "settings_updated", "data": {"changed_fields": ["blocked_species"], "updated_by": auth.username}}
         )
@@ -1810,7 +1941,9 @@ async def _apply_manual_tag_update(
     lang: str,
     prefetched_taxonomy: dict,
     expected_category_name: str | None = None,
+    record_undo: bool = False,
 ) -> dict:
+    """Apply one manual species decision. With ``record_undo`` the answer carries an ``undo_token``."""
     old_species = detection.display_name
     old_category_name = detection.category_name
     old_score = detection.score
@@ -1826,12 +1959,15 @@ async def _apply_manual_tag_update(
     )
 
     async def confirm_existing_species() -> dict:
+        before = await read_before_decision(db, repo, event_id) if record_undo else None
         if not await repo.confirm_manual_species_tag(
             frigate_event=event_id, expected_category_name=expected_category_name
         ):
             await db.rollback()
             raise await _identification_changed(repo, event_id, lang)
+        after = await repo.read_decision_state(event_id) if record_undo else None
         await db.commit()
+        undo_token = record_decision(event_id=event_id, kind="confirm", before=before, after=after)
 
         refreshed_detection = await repo.get_by_frigate_event(event_id)
         payload_source = refreshed_detection or detection
@@ -1855,6 +1991,7 @@ async def _apply_manual_tag_update(
             "common_name": detection.common_name,
             "taxa_id": detection.taxa_id,
             "manual_tagged": True,
+            "undo_token": undo_token,
         }
 
     if _normalize_species_name(old_species) == _normalize_species_name(new_species):
@@ -1885,12 +2022,13 @@ async def _apply_manual_tag_update(
 
     taxonomy = prefetched_taxonomy if normalized_label != "Unknown Bird" else {}
 
-    sci_name = taxonomy.get("scientific_name") or resolved_aliases.get("scientific_name") or normalized_label
+    # A name nothing resolves stays the capture's label, without a scientific name (#1166).
+    sci_name = taxonomy.get("scientific_name") or resolved_aliases.get("scientific_name")
     com_name = taxonomy.get("common_name") or resolved_aliases.get("common_name")
     t_id = taxonomy.get("taxa_id") if taxonomy.get("taxa_id") is not None else resolved_aliases.get("taxa_id")
 
-    if sci_name and (not com_name or t_id is None):
-        canonical_cache_names = await repo.get_taxonomy_names(sci_name)
+    if not sci_name or not com_name or t_id is None:
+        canonical_cache_names = await repo.get_taxonomy_names(sci_name or normalized_label)
         if canonical_cache_names.get("scientific_name"):
             sci_name = canonical_cache_names["scientific_name"]
         if not com_name and canonical_cache_names.get("common_name"):
@@ -1921,7 +2059,7 @@ async def _apply_manual_tag_update(
     try:
         audio_confirmed, audio_species, audio_score = await audio_service.correlate_species(
             target_time=detection.detection_time,
-            species_name=sci_name,
+            species_name=sci_name or normalized_label,
             camera_name=detection.camera_name,
             taxonomy={"scientific_name": sci_name, "common_name": com_name},
         )
@@ -1958,6 +2096,7 @@ async def _apply_manual_tag_update(
                 "Could not resolve corrected species identity", error=safe_error_message(exc), event_id=event_id
             )
 
+    before = await read_before_decision(db, repo, event_id) if record_undo else None
     written = await repo.apply_manual_species_tag(
         expected_category_name=expected_category_name,
         frigate_event=event_id,
@@ -1993,7 +2132,9 @@ async def _apply_manual_tag_update(
             predicted_score=old_score,
             source="manual_tag",
         )
+    after = await repo.read_decision_state(event_id) if record_undo else None
     await db.commit()
+    undo_token = record_decision(event_id=event_id, kind="identify", before=before, after=after)
 
     log.info(
         "Manually updated detection species",
@@ -2037,6 +2178,7 @@ async def _apply_manual_tag_update(
         "common_name": com_name,
         "taxa_id": t_id,
         "manual_tagged": True,
+        "undo_token": undo_token,
     }
 
 
@@ -2487,8 +2629,13 @@ async def update_event(
             lang=lang,
             prefetched_taxonomy=prefetched_taxonomy,
             expected_category_name=update_request.expected_category_name,
+            record_undo=True,
         )
     result["photo_changed"] = await _photo_follows_species(result, update_request.display_name)
+    if result["photo_changed"]:
+        # Undo cannot put the uploaded video's photo back, so it does not offer to.
+        decision_undo_ledger.discard(result["undo_token"])
+        result["undo_token"] = None
     return result
 
 

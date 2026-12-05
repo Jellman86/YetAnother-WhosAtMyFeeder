@@ -355,13 +355,25 @@ it to the visits, the captures, their count, Garden and the heard calls, so ever
 covers the same 24 hours.
 
 ```bash
-# Everything from today, oldest first in pages of 500, then today's visits in one request.
-curl -fsS "http://localhost:9852/api/events?start_date=today&end_date=today&sort=oldest&limit=500"
-curl -fsS "http://localhost:9852/api/visits?start_date=today&end_date=today&limit=500"
+# With an owner token, request the first page of today's captures, then the first page of visits.
+curl -fsS -H "Authorization: Bearer <token>" \
+  "http://localhost:9852/api/events?start_date=today&end_date=today&sort=oldest&limit=500"
+curl -fsS -H "Authorization: Bearer <token>" \
+  "http://localhost:9852/api/visits?start_date=today&end_date=today&limit=500"
 # The captures and their count over an exact 24 hours.
 curl -fsS "http://localhost:9852/api/events?start_time=2026-11-24T10:00:00Z&end_time=2026-11-25T10:00:00Z"
 curl -fsS "http://localhost:9852/api/events/count?start_time=2026-11-24T10:00:00Z&end_time=2026-11-25T10:00:00Z"
 ```
+
+When sign-in and public access are both enabled, requests without credentials use guest access.
+Guests get at most 50 results per request from `GET /api/events` and `GET /api/visits`. Use `offset`
+to read more pages. With sign-in off, requests have owner access. With sign-in on and public
+access off, requests without credentials return `401`.
+
+For a day's totals in one request, use `GET /api/stats/daily-summary?window=today`. It counts
+visits, captures and species across the full effective window, including any limits set by the
+guest history settings. It has no page size limit, and each `top_species` row includes
+`last_seen`. See [Statistics](#statistics).
 
 - `GET /api/events` Returns one page of events (`limit` 1 to 500, 50 by default; `offset` skips
   that many). While more events match, the response carries an `X-Next-Offset` header with the
@@ -489,23 +501,51 @@ current behaviour.
   half-open interval, and `window_start` and `window_end` name the window used. A new species waits
   whenever it was first seen in the last `window_days` and before `window_end` (a sighting at or
   after it is the next read's), in either window, and counts once when it is also a capture waiting
-  in the window. Lists the oldest `limit` (default 12, up to 500), each with its `reason`, and
+  in the window. Lists the first `limit` (default 12, up to 500), each with its `reason`, and
   `total` counts everything however many were listed. `unresolved_count` counts captures waiting
   in the window and `additional_new_species_count` counts the remaining new-species entries. Both
   counts come from the same reading and ignore the list limit. `max_sightings`, `window_days`
   and blocked species work as they do for new species.
+  The list puts the entries nobody has skipped first, oldest first, then the skipped ones in the
+  order they were last skipped (see `defer-review` below). A skipped entry is still counted.
+- `POST /api/events/{event_id}/defer-review` (owner) — **Skip for now**: send a waiting capture to
+  the back of the review queue, on every device. Answers `{"event_id": "…", "deferred": true}`.
+  Skipping again moves it behind the captures skipped since. A decided or hidden capture, one dated
+  in the future, or one older than the longest supported queue lookback stays unchanged and answers
+  `"deferred": false`. A missing capture returns `404`. Deciding, hiding or deleting the capture
+  clears the skip, and `undo-decision` restores it with the rest of the capture.
 - `POST /api/events/{event_id}/block-species` (owner) — block the species shown for one capture.
   Send `expected_category_name` from that capture. On success, the response is the capture as
   **Unknown bird**, waiting for a name. Its media and rejected classification are preserved.
   Captures outside the selected Dashboard window can be opened in Explorer. Other captures
   keep their names. A stale decision returns `409` with the current identification, or `404` if
   the capture is gone. Removing the block in Settings allows future identifications of the
-  species and leaves the capture's current name as saved.
+  species and leaves the capture's current name as saved. The response also carries `undo_token`.
+- `POST /api/events/{event_id}/undo-decision` (owner) — put a capture back exactly as it was
+  before a Needs your call decision. Body: `{"undo_token": "…"}`, the `undo_token` that
+  `PATCH /api/events/{event_id}`, `POST /api/events/{event_id}/hide` or
+  `POST /api/events/{event_id}/block-species` answered with. Only what the decision changed is
+  written back: the names and identity, `manual_tagged`, the audio fields, `is_hidden`,
+  `video_result_blocked`, the skip the decision cleared and the owner's species choice. A skip made
+  after the decision is kept and does not count as a change that refuses the undo. The correction feedback and the rejection
+  record the decision added are removed, and so is the blocked-species entry when that block added
+  it (a species that was already blocked stays blocked, and so does one a later block of another
+  capture relies on). A counted bird renamed with the pick (sent
+  with the same `undo_token`) gets its name back. Returns the capture. `409`
+  (`code: "decision_changed"`) when anything changed the capture after the decision, such as
+  another tab or a finished video result; `410` (`code: "undo_unavailable"`) when the token was
+  already used, belongs to another capture, or was lost when the app restarted. Neither writes
+  anything. Tokens live in memory and each works once.
 - `GET /api/events/{event_id}/classification-status` (owner)
-- `PATCH /api/events/{event_id}` (owner)
+- `PATCH /api/events/{event_id}` (owner). Returns `undo_token`, or `null` when an uploaded video's
+  photo followed the corrected species, which an undo could not put back.
 - `PATCH /api/events/bulk/manual-tag` (owner)
 - `DELETE /api/events/{event_id}` (owner)
-- `POST /api/events/{event_id}/hide` (owner)
+- `POST /api/events/{event_id}/hide` (owner). Hides or shows a detection again; returns `undo_token`.
+  Send `{"hidden": true}` or `{"hidden": false}` to set that state: when the detection already reads
+  that way nothing changes, `status` is `unchanged` and `undo_token` is `null`, so a repeated or stale
+  request never flips it back. Needs your call always sends `{"hidden": true}`. Without a body the
+  hidden status toggles.
 - `POST /api/events/{event_id}/move-to-garden` (owner) records a detection of a declared
   domestic bird (see `garden_domestic_birds`) as a confirmed Garden capture of that bird, with
   the detection's label, score and id as `domestic_route` evidence, and hides the detection in the
@@ -1059,6 +1099,7 @@ Guest responses and list projections omit all three.
   stays attached to the matched box when HQ candidates are regenerated.
   A species must be a complete known common or scientific name. Partial or ambiguous names return
   HTTP 400. Send the selected `id` from `/api/species/search` to preserve canonical identity.
+  With `undo_token` from the capture's species pick, undoing that pick restores this bird too.
 - `PATCH /api/frigate/{event_id}/snapshot/candidates/{candidate_id}` (owner). Body:
   `{"dismissed": true}` removes a photo choice; `false` restores it. Pass `candidate_id = "as-recorded"`
   to remove or restore the original Frigate snapshot option. Returns the updated candidate
@@ -1184,7 +1225,11 @@ Notes:
   `camera_count` empty, because a daily total has no capture times or scores. Those fields, and
   the rolling `count_1d`, `count_7d`, `count_30d`, `days_seen_*` and `trend_*` figures, still
   describe stored captures only. A guest takes no sealed day that began before the shared window.
-- `GET /api/species/search` A result's `common_name` is in the request language;
+- `GET /api/species/search` With an empty `q`, returns only the species this installation has
+  recorded on a visible capture, most captures first, up to `limit`; Unknown bird and blocked
+  species are left out, and a guest gets an empty list. It no longer adds classifier labels never
+  recorded here. A non-empty `q` searches classifier labels and cached or stored taxa as before.
+  A result's `common_name` is in the request language;
   `canonical_common_name` is the name the taxonomy cache holds for the species, the same in every
   language, and is what Settings saves for a blocked species. A name no lookup resolved comes back
   with `scientific_name` empty rather than the searched text.
@@ -1374,7 +1419,10 @@ stores it (parentheses included when the source writes them), or null when unrec
   and taxonomy come only from named captures: within a bucket, from its newest named capture, with a
   missing taxon or common name taken from its other named captures when they agree. A merge keeps
   the name of the bucket with more captures (ties by catalogue key), so a row can carry another
-  bucket's name. A row's `latest_event` is its newest capture of any kind. Rows are ordered by visits, then captures.
+  bucket's name. A row's `latest_event` is its newest capture of any kind, and `last_seen` is when
+  that capture was made (UTC, written like `window_start`), so the photo and the last sighting are
+  always the same capture. A hidden capture never counts, and for a guest only captures inside the
+  shared window do. Rows are ordered by visits, then captures.
   A legacy group label is grouped like a species by the visit rule, so naming one of its captures
   can split its visit instead, and a record added by hand stays its own visit even once named. `unresolved_count` counts visible undecided captures inside
   the same effective window (unknown species or scored below the naming threshold, excluding manually
@@ -1568,7 +1616,7 @@ A detection set aside is dropped with reason `filter_out_of_range`, and `POST
 Refill times show when someone was in the garden. When authentication is enabled, every request
 requires an owner bearer token. Guests receive `403`, and unauthenticated requests to a private
 instance receive `401`. A refill is a marker beside the detection history (#946).
-Each refill has `id`, `refilled_at` (UTC), `camera_name` (a configured camera, or null),
+Each refill has `id`, `refilled_at` (UTC), `camera_name` (a camera YA-WAMF watches, or null),
 `source` (`manual` when recorded in YA-WAMF, `api` when sent by an automation, `mqtt` when it
 arrived on the opt-in refill topic; see [Feeder refills over MQTT](integrations/feeder-refills-mqtt.md)), `note` (one line of plain text; show it as text, never as markup),
 `source_event_id` and `created_at`.
@@ -1580,6 +1628,12 @@ arrived on the opt-in refill topic; see [Feeder refills over MQTT](integrations/
   `limit` is 1–500 (default 100), and `offset` is 0–100,000 (default 0).
   `latest` is the newest refill at or before `end`, inside the window or not, or `null`.
   The response uses `Cache-Control: no-store`.
+- `GET /api/refills/cameras` — the cameras a refill may name, as the record dialog offers them:
+  `{"cameras": ["birdcam"], "source": "frigate"}`. `source` is `chosen` when cameras are chosen
+  under **Settings → Cameras & connection → Cameras to watch**, `frigate` when none are chosen, so
+  every Frigate camera is watched and the list is Frigate's own, or `frigate_unreadable` when none
+  are chosen and Frigate's camera list could not be read; then `cameras` is empty and only a refill
+  without a camera can be recorded. The response uses `Cache-Control: no-store`.
 - `POST /api/refills` — record a refill. Every field is optional:
   `{"refilled_at": "2026-11-28T09:15:00+01:00", "camera_name": "birdcam", "source": "api",
   "note": "Sunflower hearts", "source_event_id": "ha-feeder-door-1732785300"}`. Without
@@ -1587,13 +1641,17 @@ arrived on the opt-in refill topic; see [Feeder refills over MQTT](integrations/
   returns `200` with the existing refill. The outcome is `same_event` when the same event ID was
   sent before, or `within_cooldown` when the same camera (or no camera) already has a refill
   within 15 minutes of this one. Event IDs from cooldown repeats are remembered until the
-  associated refill is deleted. Future times, unknown cameras, notes over 280 characters, and
+  associated refill is deleted. Future times, cameras not in `GET /api/refills/cameras` (with
+  every Frigate camera watched, YA-WAMF reads Frigate's list when a camera is named, keeps a list
+  it read for a minute, and refuses the camera when that list cannot be read), notes over 280 characters, and
   event IDs that are empty, over 128 characters, have surrounding whitespace, or contain
   non-printable characters return `422`. A blank camera name means no camera. Line breaks and
   tabs in a note become spaces. `source` accepts `manual` or `api` (the default).
 - `DELETE /api/refills/{refill_id}` — delete a refill permanently; it cannot be restored. Returns
   `{"id": 3, "deleted": true}`, `404` when no refill has that ID, or `422` when the ID is outside
-  the positive SQLite integer range.
+  the positive SQLite integer range. YA-WAMF remembers up to 500 event IDs from deleted refills,
+  including IDs from cooldown repeats. It refuses an MQTT message while its ID is remembered.
+  An automation retrying through `POST /api/refills` after a delete records the refill again.
 
 ### Settings and Maintenance
 
@@ -1628,7 +1686,14 @@ Settings writes are partial and use the flat API field names, rather than the ne
 `config.json` layout. `visit_gap_seconds` (stored as `visits.gap_seconds`, 5 to 300, default 60,
 environment override `VISITS__GAP_SECONDS`) sets the visit gap: captures of one species on one camera no further apart than this are one visit,
 for birds and Garden animals. It applies to the next query, with no restart. Days already sealed
-into daily totals keep the visit counts they were sealed with. Omitted fields stay unchanged. Empty or redacted secrets retain
+into daily totals keep the visit counts they were sealed with. Omitted fields stay unchanged.
+`blocked_species` and `blocked_labels` replace the saved list unless the save also sends
+`blocked_species_base` or `blocked_labels_base`, the list as the client last read it. Then only the
+entries added or removed since are applied to the list saved now, so a block made by **Block this
+species**, its **Undo**, or another tab after the client read the list is kept. Case changes and
+different names for the same taxon ID do not add another block. A removal takes off the entry
+the client originally read. Settings sends a blocked list only when the owner edited it, each with
+its base, so a save of other settings leaves both lists alone. Empty or redacted secrets retain
 the saved value; they do not clear it. A provider or execution-mode change reloads
 the classifier, as does a saved-coordinate change. Invalid requests are rejected
 before changing any settings, including public-access controls. Every refusal a form save can
@@ -1821,7 +1886,15 @@ return 422. It does not reclassify saved detections or wait indefinitely for an 
   maintenance video-analysis circuit breakers after a transient Frigate outage. Queued and running
   jobs are preserved, not discarded.
 - `POST /api/maintenance/analyze-unknowns` (owner)
-- `GET /api/maintenance/analysis/status` (owner)
+- `GET /api/maintenance/analysis/status` (owner) — the video analysis queue. `pending` is the
+  memory queue (at most `pending_capacity`). `durable_backlog` counts the jobs waiting in the
+  database behind it, and `durable_backlog_by_origin` splits them by who started them (`auto`,
+  `manual`, `batch`); both are as of `durable_backlog_counted_at`, refreshed about once a minute.
+  `restore_page_size` is how many waiting jobs are moved into memory at a time, and
+  `automatic_backlog_max_age_hours` how old an automatic job's capture may be before it is settled
+  as not analysed. `settled_jobs_by_reason` counts jobs settled without running since startup, by
+  the code kept on the capture: `auto_video_off`, `auto_video_backlog_expired` or `stale_timeout`.
+  `GET /health` reports the same fields under `video_classifier`.
 - `DELETE /api/maintenance/feedback/clear` (owner)
 - `GET /api/cache/measurement` (owner, `no-store`). Without `measurement_id`,
   starts a read-only storage measurement or joins the one already running.
@@ -1829,9 +1902,18 @@ return 422. It does not reclassify saved detections or wait indefinitely for an 
   `completed_at`, `stats` (the cache-stats shape only on success), and `error`.
   Poll with the returned `measurement_id`; polling never starts a new scan.
   Up to 16 process-local results are retained. A missing/expired id or restart
-  returns `404`; start a new measurement to recover. The UI bounds each request
-  to ten seconds and the polling session to ten minutes, retaining the pending
-  id for Retry. Slow filesystem I/O continues independently of the request.
+  returns `404`; start a new measurement to recover. Each id has a 120-second
+  deadline on the server. An id whose measurement finished before its deadline
+  stays `completed`; one whose measurement had not finished by then reports
+  `failed` from then on, even if that measurement finishes later, so no poll
+  waits forever on a walk that never returns. A request without
+  `measurement_id` then gets a new id with its own deadline: while the earlier
+  measurement is still running the new id waits on it rather than starting a
+  second one, and once it has ended a new measurement starts. The UI bounds each request to ten seconds and the polling session
+  to ten minutes, retaining the pending id for Retry; after ten seconds of
+  measuring it says a large media folder can take a few minutes, and a `failed`
+  id shows **Couldn't load** with **Retry**. Slow filesystem I/O continues
+  independently of the request.
 - `GET /api/cache/stats` (owner). Includes `storage_available` (false when the media folder cannot
   be written, so nothing is being kept), `archive_count`, `archive_size_bytes` and the favourite
   counts by archive state. `garden_count`, `garden_size_bytes` and `garden_size_mb` describe the kept
@@ -1940,8 +2022,12 @@ only-missing weather pass when the maintenance lane becomes available.
 The response keeps each workload in its own lane: `auto_video`, `video_analysis`,
 `high_quality_snapshot`, `full_visit`, `backfill`, and `weather_backfill`. Each item includes its
 event ID when applicable, status, current phase, progress counters and unit, timestamps, and an
-application route. Lane summaries report queued/running/terminal counts, queue capacity, configured
-and effective worker concurrency, and a machine-readable blocker such as
+application route. Lane summaries report queued/running/terminal counts, queue capacity,
+`durable_backlog` (for the video lanes, the jobs waiting in the database behind the memory queue;
+a video lane with only waiting jobs is listed as `queued`), `durable_backlog_counted_at` (for the
+video lanes, when that database backlog count was last refreshed; `null` for non-video lanes),
+configured and effective worker
+concurrency, and a machine-readable blocker such as
 `paused_after_failures`, `waiting_for_live_detections`, or `waiting_for_capacity`. A video
 analysis that is waiting for Frigate to answer before it reads its event (as restored work does
 after a restart) reports the phase `waiting_for_frigate` until Frigate answers.
@@ -2049,8 +2135,26 @@ snapshot, not a destructive queue-control API.
 history, hidden-event, and camera-privacy restrictions as the paginated event list.
 - eBird:
   - `GET /api/ebird/export` (owner only; guests receive `403`). Exports precise configured location, camera names and non-hidden history in the selected date range. Local CSV export does not require enabling eBird or configuring its API key. Supported legacy owner authentication and auth-disabled owner-equivalent access are preserved.
-  - `GET /api/ebird/nearby`
-  - `GET /api/ebird/notable`
+  - `GET /api/ebird/nearby`: recent eBird sightings around the feeder. A request with
+    `species_code`, `species_name` or `scientific_name` includes provisional sightings.
+    `species_code` is an eBird code (3 to 12 lowercase letters and digits, as a Notable nearby
+    report carries it) and is used before the names; anything else is refused with `422`. A
+    subspecies group, such as Fox Sparrow (Red), is searched as its species, named by `reportAs`
+    in eBird's taxonomy, because eBird answers this read per species; `species_code` in the
+    response is the code searched. If no code is given and neither name can be resolved, the
+    response contains general sightings and a warning. Each sighting includes eBird's validity and
+    review flags (`obs_valid`, `obs_reviewed`) and, when valid, its `checklist_id` (`subId`,
+    matching `^S[0-9]{1,20}$`) and `location_id` (`locId`, matching `^L[0-9]{1,20}$`); missing or
+    malformed IDs serialize as `null`. The UI uses these IDs to group reports by place and link
+    directly to eBird checklists.
+  - `GET /api/ebird/notable`: recent rare or unusual reports around the feeder, using the same
+    sighting shape including `checklist_id` and `location_id`.
+
+  Both are public reads when public access is on, held to the guest rate limit, because each one
+  spends the owner's eBird key. A guest's search always centres on the location at the precision the
+  owner shares (approximate unless **exact** is chosen). The owner may pass both `lat` and `lng`
+  to search another place. The routes validate `lat` (`-90` to `90`) and `lng` (`-180` to `180`)
+  before making any eBird requests. Valid coordinates supplied by a guest have no effect on the search.
 - iNaturalist:
   - `GET /api/inaturalist/status`
   - `GET /api/inaturalist/oauth/authorize`
@@ -2287,10 +2391,10 @@ length oracle.
    in addition to connection/heartbeat frames; none carries an ID or any other field. Fetch
    allowed data through the public HTTP API and refresh sharing preferences.
    `public_history_narrowed` means records left the shared history (a delete, including an
-   automatic false-positive removal, or an update whose record is now hidden). Discard answers
+   automatic false-positive removal, or a detection or audio call that was just hidden). Discard answers
    requested before the signal and use the next scheduled refresh to reread within the guest rate
-   limit. `public_history_changed` covers new captures, other detection updates and audio history
-   changes. Clients can keep earlier answers until that refresh.
+   limit. `public_history_changed` covers new captures, other detection updates and restored audio
+   calls. Clients can keep earlier answers until that refresh.
 
 ## See Also
 

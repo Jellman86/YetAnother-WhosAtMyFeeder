@@ -236,6 +236,8 @@
   "phase_waiting_for_frigate": "À espera de que o Frigate responda",
   "lane_running_count": "{count} em curso",
   "lane_queued_count": "{count} na fila",
+  "lane_waiting_count": "{count, number} à espera para entrar na fila",
+  "lane_waiting_counted_age": "contado há {age}",
   "errors_reading": "A ler o estado mais recente…",
   "errors_read_failed": "Não foi possível carregar a leitura do estado, por isso esta página não indica nenhum estado.",
   "errors_read_failed_next": "Atualize para tentar de novo. Se continuar a falhar, verifique se o backend do YA-WAMF está a funcionar.",
@@ -246,6 +248,13 @@
   "errors_video_paused_until": "A análise de vídeo está em pausa até às {at}, após {count, plural, one {# falha} other {# falhas}} seguidas.",
   "errors_video_paused": "A análise de vídeo está em pausa após {count, plural, one {# falha} other {# falhas}} seguidas.",
   "errors_video_not_paused": "A análise de vídeo não está em pausa: {queued} à espera, {running} em curso.",
+  "errors_video_settled_title": "Encerradas automaticamente",
+  "errors_video_settled_reason": {
+    "auto_video_off": "Análise automática de vídeo desativada",
+    "auto_video_backlog_expired": "Aguardou mais de 24 horas",
+    "stale_timeout": "Parou de progredir",
+    "other": "Encerrada automaticamente"
+  },
   "errors_background_plain": "Trabalho em segundo plano: {queued} à espera, {running} em curso.",
   "errors_summary_unknown": "Esta leitura não indica se o YA-WAMF está a funcionar, por isso não se indica nenhum estado.",
   "errors_subsystems_unread": "Nada a mostrar até ser carregada uma leitura do estado.",
@@ -282,8 +291,12 @@
       "next": "Verifique se há um modelo carregado em Definições → Modelos."
     },
     "save_and_notify_failed": {
-      "title": "Uma deteção foi identificada, mas não foi possível guardá-la.",
-      "next": "Verifique se a pasta de dados tem espaço livre e pode ser escrita."
+      "title": "Salvar uma captura parou com um erro.",
+      "next": "A captura pode estar faltando no seu histórico. Na maioria das vezes, a pasta de dados está cheia ou não permite escrita, então verifique isso primeiro."
+    },
+    "save_slow": {
+      "title": "Salvar uma captura demorou mais do que o normal.",
+      "next": "Um salvamento lento recebe mais tempo em vez de ser interrompido após 6 segundos. Isso costuma acontecer quando o disco ou o banco de dados está ocupado, por exemplo durante um backup ou uma limpeza grande. Se acontecer com frequência, verifique Notificações e BD acima."
     },
     "stale_job": {
       "title": "Uma tarefa em segundo plano deixou de avançar.",
@@ -360,6 +373,10 @@
     "video_cancelled": {
       "title": "A análise de vídeo de uma visita foi cancelada antes de terminar.",
       "next": "Isso geralmente acontece durante uma reinicialização ou recarga do modelo. Você pode executá-la novamente pela visita."
+    },
+    "video_backlog_settled": {
+      "title": "Tarefas antigas de vídeo automático foram encerradas porque a análise automática de vídeo estava desativada ou aguardaram mais de 24 horas.",
+      "next": "Nenhuma ação é necessária se você não precisar da análise de vídeo para essas visitas. Você ainda pode abrir qualquer visita e executar a análise de vídeo manualmente."
     },
     "video_exception": {
       "title": "A análise do clipe de vídeo de uma visita parou com um erro de processamento.",
@@ -456,6 +473,7 @@
   "backfill_server_note": "O servidor acrescentou: “{message}”",
   "state_idle": "Ocioso",
   "state_queued": "Na fila",
+  "state_waiting": "A aguardar",
   "state_running": "Em execução",
   "work_lane_analyze_unknowns": "Nomear visitas de “ave desconhecida”",
   "health_dismiss": {

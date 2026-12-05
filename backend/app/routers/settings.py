@@ -30,7 +30,7 @@ from app.auth import (
 )
 from app.database import get_db
 from app.models.public_settings import PublicSettings, build_public_settings
-from app.repositories.detection_repository import DetectionRepository
+from app.repositories.detection_repository import DetectionRepository, VideoJobOrigin
 
 from app.services.blocked_species_leftovers import captures_still_carrying_blocked_names
 from app.services.species_entry_names import names_for_entries
@@ -41,7 +41,7 @@ from app.services.notification_service import notification_service
 from app.services.notifications.delivery_failure import delivery_failure_payload
 from app.services.garden_domestic_birds import DomesticBirdKey, normalize_domestic_birds
 from app.services.notification_links import instance_base, notification_link
-from app.services.auto_video_classifier_service import auto_video_classifier
+from app.services.auto_video_classifier_service import AUTOMATIC_BACKLOG_MAX_AGE, auto_video_classifier
 from app.services.birdweather_service import birdweather_service
 from app.services.ha_weather import IlluminanceMissingReason
 from app.services.inaturalist_service import inaturalist_service
@@ -1009,6 +1009,21 @@ class SettingsUpdate(BaseModel):
     blocked_species: List[BlockedSpeciesEntry] = Field(
         default_factory=list, description="Structured blocked species entries"
     )
+    blocked_labels_base: Optional[List[str]] = Field(
+        None,
+        description=(
+            "The blocked_labels this save was edited from. When sent, only the labels added or removed since "
+            "are applied, so a change saved elsewhere meanwhile is kept; when left out, blocked_labels replaces the list"
+        ),
+    )
+    blocked_species_base: Optional[List[BlockedSpeciesEntry]] = Field(
+        None,
+        description=(
+            "The blocked_species this save was edited from. When sent, only the species added or removed since "
+            "are applied, so a block or undo made elsewhere meanwhile is kept; when left out, blocked_species "
+            "replaces the list"
+        ),
+    )
     trust_frigate_sublabel: bool = Field(True, description="Trust Frigate sublabels when available")
     write_frigate_sublabel: bool = Field(True, description="Write YA-WAMF labels back to Frigate sublabels")
     display_common_names: bool = Field(True, description="Display common names instead of scientific")
@@ -1401,13 +1416,16 @@ class SettingsUpdate(BaseModel):
         return normalized
 
 
+# Fields that say what a save was edited from; they change nothing themselves.
+EDIT_BASE_FIELDS = frozenset({"blocked_labels_base", "blocked_species_base"})
+
 _settings_response_fields = {
     name: (
         field.annotation,
         field.default if not field.is_required() else ...,
     )
     for name, field in SettingsUpdate.model_fields.items()
-    if name != "auth_password"
+    if name != "auth_password" and name not in EDIT_BASE_FIELDS
 }
 _settings_response_fields.update(
     {
@@ -1937,7 +1955,7 @@ async def _update_settings(
             {
                 "type": "settings_updated",
                 "data": {
-                    "changed_fields": sorted(list(fields_set)),
+                    "changed_fields": sorted(fields_set - EDIT_BASE_FIELDS),
                     "updated_by": auth.username,
                 },
             }
@@ -2429,7 +2447,7 @@ async def purge_missing_snapshots(auth: AuthContext = Depends(require_owner)):
     return result
 
 
-async def _run_analyze_unknowns() -> dict:
+async def _run_analyze_unknowns(*, scheduled: bool = False) -> dict:
     """Core logic for analyzing unknown detections. Used by endpoint and scheduler."""
     guard = _maintenance_guardrail_status()
     pending_maintenance = int(guard.get("pending_maintenance") or 0)
@@ -2481,12 +2499,16 @@ async def _run_analyze_unknowns() -> dict:
             "retry_after_seconds": BATCH_ANALYSIS_RETRY_AFTER_SECONDS,
             "message": "Maintenance work is already in progress. Batch analysis is already in progress.",
         }
+    origin: VideoJobOrigin = "auto" if scheduled else "batch"
     accepted = 0
     skipped_duplicate = 0
     dropped_full = 0
-    skipped_no_clip = 0
-    skipped_missing_event = 0
-    skipped_outside_retention = 0
+    precheck_failures = {"outside_retention": 0, "missing_event": 0, "no_clip": 0}
+    precheck_reasons = {
+        "outside_retention": "frigate_retention_expired",
+        "missing_event": "event_not_found",
+        "no_clip": "clip_not_retained",
+    }
     precheck_errors = 0
     total_candidates = 0
     processed_candidates = 0
@@ -2521,7 +2543,10 @@ async def _run_analyze_unknowns() -> dict:
         # Frigate once per detection, in rounds, and the whole loop can run for
         # minutes on a large backlog. The writes re-acquire, one round at a time.
         async with get_db() as db:
-            unknowns = await DetectionRepository(db).get_unknown_detections(limit=BATCH_ANALYSIS_MAX_SCAN_PER_RUN)
+            scope = {"captured_after": utc_naive_now() - AUTOMATIC_BACKLOG_MAX_AGE} if scheduled else {}
+            unknowns = await DetectionRepository(db).get_unknown_detections(
+                limit=BATCH_ANALYSIS_MAX_SCAN_PER_RUN, **scope
+            )
             total_candidates = len(unknowns)
             scan_truncated = total_candidates >= BATCH_ANALYSIS_MAX_SCAN_PER_RUN
 
@@ -2570,6 +2595,8 @@ async def _run_analyze_unknowns() -> dict:
         for offset in range(0, len(unknowns), BATCH_ANALYSIS_CHECK_CONCURRENCY):
             if accepted >= BATCH_ANALYSIS_MAX_QUEUE_PER_RUN:
                 break
+            if scheduled and not settings.classification.auto_video_classification:
+                break
             batch = unknowns[offset : offset + BATCH_ANALYSIS_CHECK_CONCURRENCY]
             prechecked = await asyncio.gather(*(precheck_detection(d) for d in batch))
             if all(state == "precheck_error" for state, _ in prechecked):
@@ -2579,46 +2606,50 @@ async def _run_analyze_unknowns() -> dict:
                 log.warning("Batch analysis deferred after Frigate precheck outage", checked=len(batch))
                 break
 
-            async with get_db() as db:
-                repo = DetectionRepository(db)
-                for state, d in prechecked:
-                    processed_candidates += 1
-                    if state == "outside_retention":
-                        skipped_outside_retention += 1
-                        await repo.update_video_status(d.frigate_event, "failed", error="frigate_retention_expired")
-                        continue
-                    if state == "missing_event":
-                        skipped_missing_event += 1
-                        await repo.update_video_status(d.frigate_event, "failed", error="event_not_found")
-                        continue
-                    if state == "no_clip":
-                        skipped_no_clip += 1
-                        await repo.update_video_status(d.frigate_event, "failed", error="clip_not_retained")
-                        continue
-                    if state == "precheck_error":
-                        precheck_errors += 1
-                        continue
-
-                    result = await auto_video_classifier.queue_classification(
-                        d.frigate_event,
-                        d.camera_name,
-                        fallback_to_snapshot=True,
-                        source="maintenance",
+            for state, d in prechecked:
+                if scheduled and not settings.classification.auto_video_classification:
+                    break
+                processed_candidates += 1
+                if state in precheck_reasons:
+                    written = await auto_video_classifier.record_batch_precheck_failure(
+                        d, precheck_reasons[state], origin=origin
                     )
-                    if result in {"queued", "deferred"}:
-                        accepted += 1
-                        if accepted >= BATCH_ANALYSIS_MAX_QUEUE_PER_RUN:
-                            break
-                    elif result == "duplicate":
+                    if written:
+                        precheck_failures[state] += 1
+                    else:
                         skipped_duplicate += 1
-                    elif result == "full":
-                        dropped_full += 1
+                    continue
+                if state == "precheck_error":
+                    precheck_errors += 1
+                    continue
+
+                result = await auto_video_classifier.queue_classification(
+                    d.frigate_event,
+                    d.camera_name,
+                    fallback_to_snapshot=True,
+                    source="maintenance",
+                    origin=origin,
+                    captured_at_epoch=(
+                        d.detection_time.replace(tzinfo=timezone.utc).timestamp() if scheduled else None
+                    ),
+                )
+                if result in {"queued", "deferred"}:
+                    accepted += 1
+                    if accepted >= BATCH_ANALYSIS_MAX_QUEUE_PER_RUN:
                         break
+                elif result == "duplicate":
+                    skipped_duplicate += 1
+                elif result == "full":
+                    dropped_full += 1
+                    break
             if dropped_full > 0:
                 break
     finally:
         await maintenance_coordinator.release(holder_id)
 
+    skipped_outside_retention = precheck_failures["outside_retention"]
+    skipped_missing_event = precheck_failures["missing_event"]
+    skipped_no_clip = precheck_failures["no_clip"]
     count = accepted  # Backward-compatible field expected by current UI.
     remaining_candidates = max(0, total_candidates - processed_candidates + precheck_errors)
     msg = (

@@ -15,6 +15,7 @@ from sqlalchemy import (
     PrimaryKeyConstraint,
     CheckConstraint,
     DateTime,
+    text,
 )
 from sqlalchemy.sql import func
 
@@ -70,6 +71,15 @@ detections = Table(
     Column("video_classification_model_id", String),
     Column("video_classification_input_source", String),
     Column("video_classification_diagnostics", String),
+    # Who started the capture's video job: automatic analysis, an owner's request or an owner's
+    # batch run; NULL on older rows, read as automatic (#1213).
+    Column(
+        "video_classification_origin",
+        String,
+        CheckConstraint(
+            "video_classification_origin IS NULL OR video_classification_origin IN ('auto', 'manual', 'batch')"
+        ),
+    ),
     Column("video_result_blocked", Boolean, default=False),
     # Whether the snapshot and video readings name the same bird; NULL when never compared (#804).
     Column(
@@ -90,6 +100,13 @@ detections = Table(
 Index("idx_detections_time", detections.c.detection_time)
 Index("idx_detections_species", detections.c.display_name)
 Index("idx_detections_hidden", detections.c.is_hidden)
+Index(
+    "idx_detections_visible_species_time",
+    detections.c.is_hidden,
+    detections.c.display_name,
+    detections.c.detection_time,
+    sqlite_where=text("is_hidden = 0 AND TRIM(COALESCE(display_name, '')) != ''"),
+)
 Index("idx_detections_camera", detections.c.camera_name)
 Index("idx_detections_camera_time", detections.c.camera_name, detections.c.detection_time)
 Index("idx_detections_scientific", detections.c.scientific_name)
@@ -502,3 +519,14 @@ feeder_refill_event_aliases = Table(
 )
 
 Index("idx_feeder_refill_event_aliases_refill_id", feeder_refill_event_aliases.c.refill_id)
+
+# The event ids of deleted refills, newest kept, so a retained MQTT message cannot record one again.
+feeder_refill_deleted_events = Table(
+    "feeder_refill_deleted_events",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("source_event_id", String, nullable=False),
+    Column("deleted_at", TIMESTAMP, nullable=False),
+    UniqueConstraint("source_event_id", name="uq_feeder_refill_deleted_events_source_event_id"),
+    sqlite_autoincrement=True,
+)

@@ -56,4 +56,14 @@ describe('an open record follows the live store', () => {
         const counted = withLiveFields(record, { bird_summary: { count: 2 } as unknown as Detection['bird_summary'] });
         expect(counted).not.toBe(record);
     });
+
+    it('notices a live patch that only sets video_classification_error', () => {
+        const off = withLiveFields(record, { video_classification_error: 'auto_video_off' });
+        expect(off).not.toBe(record);
+        expect(off.video_classification_error).toBe('auto_video_off');
+
+        const expired = withLiveFields(off, { video_classification_error: 'auto_video_backlog_expired' });
+        expect(expired).not.toBe(off);
+        expect(expired.video_classification_error).toBe('auto_video_backlog_expired');
+    });
 });

@@ -272,7 +272,8 @@ export async function fetchSnapshotCandidates(frigateEvent: string): Promise<Sna
 export async function updateCountedBird(
     frigateEvent: string,
     birdId: number,
-    change: { species: string } | { is_hidden: boolean }
+    /** `undo_token` ties a rename to the species pick it goes with, so undoing the pick puts the bird back too. */
+    change: { species: string; undo_token?: string } | { is_hidden: boolean }
 ): Promise<BirdObservation> {
     const response = await apiFetch(`${API_BASE}/frigate/${encodeURIComponent(frigateEvent)}/birds/${birdId}`, {
         method: 'PATCH',

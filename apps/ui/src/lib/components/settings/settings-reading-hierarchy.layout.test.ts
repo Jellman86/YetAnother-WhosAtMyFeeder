@@ -117,7 +117,7 @@ describe('Settings weights', () => {
 
     it('makes the label the one semibold thing in a row: help and values are regular', () => {
         const row = read('_primitives', 'SettingsRow.svelte');
-        expect(row).toContain('<span class="block text-base font-semibold text-strong" data-settings-row-label>{label}</span>');
+        expect(row).toContain('<span id={labelId} class="block text-base font-semibold text-strong" data-settings-row-label>{label}</span>');
         expect(row).toMatch(/<span id=\{descriptionId\} class="mt-1 block max-w-prose text-sm leading-snug text-muted">/);
         const slider = read('_primitives', 'SettingsSlider.svelte');
         expect(slider).toContain('<label for={id} class="block text-base font-semibold text-strong" data-settings-row-label>{label}</label>');

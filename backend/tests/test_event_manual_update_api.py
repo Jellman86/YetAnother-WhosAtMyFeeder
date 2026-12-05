@@ -147,7 +147,10 @@ async def test_manual_update_confirms_exact_existing_species_without_rewriting_t
             )
 
         assert response.status_code == 200, response.text
-        assert response.json() == {
+        answer = response.json()
+        # The confirmation can be undone from Needs your call (#1179).
+        assert isinstance(answer.pop("undo_token"), str)
+        assert answer == {
             "status": "unchanged",
             "event_id": event_id,
             "new_species": "Blue Tit",
@@ -323,6 +326,41 @@ async def test_manual_update_backfills_canonical_common_name_from_cache_when_tax
         async with get_db() as db:
             await db.execute("DELETE FROM taxonomy_cache WHERE taxa_id = ?", (replacement_taxa_id,))
             await db.commit()
+        await _cleanup_detection_and_taxonomy(event_id=event_id, taxa_id=taxa_id)
+
+
+@pytest.mark.asyncio
+async def test_manual_update_to_a_name_nothing_resolves_saves_no_scientific_name(client: httpx.AsyncClient):
+    """A miss hands back the typed text as its scientific name; storing it would name a species that is not one."""
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+
+    event_id = f"manual-{uuid.uuid4().hex[:10]}"
+    taxa_id = 930000 + int(uuid.uuid4().hex[:4], 16)
+    await _seed_detection_and_taxonomy(event_id=event_id, taxa_id=taxa_id)
+    miss = {"scientific_name": "Garden mystery bird", "common_name": None, "taxa_id": None, "is_not_found": True}
+
+    try:
+        with (
+            patch("app.routers.events.DetectionRepository.resolve_species_aliases", new=AsyncMock(return_value={})),
+            patch("app.routers.events.taxonomy_service.get_names", new=AsyncMock(return_value=miss)),
+            patch(
+                "app.routers.events.audio_service.correlate_species", new=AsyncMock(return_value=(False, None, None))
+            ),
+            patch("app.routers.events.broadcaster.broadcast", new=AsyncMock()),
+        ):
+            response = await client.patch(f"/api/events/{event_id}", json={"display_name": "Garden mystery bird"})
+
+        assert response.status_code == 200, response.text
+        async with get_db() as db:
+            async with db.execute(
+                "SELECT display_name, category_name, scientific_name, common_name, taxa_id FROM detections"
+                " WHERE frigate_event = ?",
+                (event_id,),
+            ) as cursor:
+                row = await cursor.fetchone()
+        assert row == ("Garden mystery bird", "Garden mystery bird", None, None, None)
+    finally:
         await _cleanup_detection_and_taxonomy(event_id=event_id, taxa_id=taxa_id)
 
 

@@ -260,7 +260,11 @@
       "model_crop": "KI-Ausschnitt",
       "frigate_region_crop": "Von Frigate verfolgter Bereich"
     },
-    "blocked_label": "Mit blockierter Art übereinstimmend: nicht angewendet"
+    "blocked_label": "Mit blockierter Art übereinstimmend: nicht angewendet",
+    "settled_auto_title": "Video nicht automatisch analysiert",
+    "settled_auto_off": "Die automatische Videoanalyse war ausgeschaltet, bevor dieser Besuch analysiert wurde, daher wurde die Bestimmung aus dem Snapshot beibehalten.",
+    "settled_auto_backlog_expired": "Dieser Besuch wartete über 24 Stunden im Video-Rückstau und wurde entfernt, damit neuere Besuche aktuell bleiben. Die Bestimmung aus dem Snapshot wurde beibehalten.",
+    "analyse_video_action": "Video analysieren"
   },
   "card_analysis": {
     "title": "Diese Aufnahme wird analysiert",
@@ -327,7 +331,9 @@
       "non_bird": "Die Videobilder passten zu einem Nicht-Vogel-Label.",
       "blocked_label": "Die Videobilder passten zu einer Art auf Ihrer Sperrliste.",
       "low_confidence": "Die Videobilder lagen unter Ihrer Mindestkonfidenz.",
-      "out_of_range": "Die Videobilder nannten eine Art außerhalb Ihres regionalen Verbreitungsgebiets."
+      "out_of_range": "Die Videobilder nannten eine Art außerhalb Ihres regionalen Verbreitungsgebiets.",
+      "auto_video_off": "Die automatische Videoanalyse war ausgeschaltet, bevor dieser Besuch analysiert wurde.",
+      "auto_video_backlog_expired": "Dieser Besuch wartete über 24 Stunden im Video-Rückstau und wurde entfernt, damit neuere Besuche aktuell bleiben."
     },
     "snapshot_scanning": "Snapshot-Scan",
     "unchanged_reason_out_of_range": "Das Modell nannte eine Art, die eBird in Ihrer Region nie erfasst hat, daher wurde die bestehende Bestimmung beibehalten."

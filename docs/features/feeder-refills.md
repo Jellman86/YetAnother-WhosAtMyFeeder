@@ -9,13 +9,22 @@ and their timeline carries no refill times, because those show when someone was 
 
 ## Record a refill
 
-On the **Leaderboard**, under **Captures over time**, choose **Record a refill**.
+On the **Leaderboard**, under **Captures over time**, choose **Record a refill**. It is there on
+an empty window too: on an early **Today** with no visits yet, the page still says so, and shows
+the chart and the button beneath it, so a refill made before the first bird of the day can be
+recorded and marked (#1174).
 
 | Field | What it does |
 |---|---|
 | **Filled at** | When you filled the feeder. It starts at now; change it to record an earlier refill. A time in the future is refused. |
-| **Camera** | The camera that watches that feeder. With one camera configured it is chosen for you; with several it starts on **No camera**, which is right for a refill of every feeder. |
+| **Camera** | The camera that watches that feeder. With one camera to offer it is chosen for you; with several it starts on **No camera**, which is right for a refill of every feeder. |
 | **Note (optional)** | Up to 280 characters, such as what you put out. It is kept as one line of plain text. |
+
+The cameras offered are the ones YA-WAMF watches. With cameras chosen under **Settings → Cameras &
+connection → Cameras to watch**, those are offered. With none chosen, every Frigate camera is
+watched, so YA-WAMF asks Frigate for its camera list and offers each one; nothing else needs setting
+up. If Frigate cannot be reached at that moment, the dialog says so and offers only **No camera**;
+check the Frigate connection, then open the dialog again.
 
 **Record refill** stores it. Two refills of the same camera within 15 minutes are one trip to the
 feeder, so the second records nothing new and the page says which refill it matched.
@@ -44,6 +53,7 @@ recorded yet." Open **Refills in this window** to see each one with its note.
 
 Open **Refills in this window** and choose **Delete** beside the refill. YA-WAMF asks first: a
 deleted refill is removed for good and leaves the chart. Record it again if you need it back.
+YA-WAMF remembers recent deleted refill IDs and refuses repeat MQTT deliveries carrying them.
 
 ## What is not measured
 

@@ -44,6 +44,7 @@ async def _create_detections_table(db: aiosqlite.Connection) -> None:
             video_classification_index INTEGER,
             video_classification_timestamp TIMESTAMP,
             video_classification_status TEXT,
+            video_classification_origin TEXT CHECK (video_classification_origin IN ('auto', 'manual', 'batch')),
             video_classification_error TEXT,
             video_classification_provider TEXT,
             video_classification_backend TEXT,
@@ -93,7 +94,8 @@ async def _create_taxonomy_tables(db: aiosqlite.Connection) -> None:
             scientific_name TEXT NOT NULL UNIQUE,
             common_name TEXT,
             manual_common_name TEXT,
-            taxa_id INTEGER UNIQUE
+            taxa_id INTEGER UNIQUE,
+            is_not_found BOOLEAN DEFAULT 0
         )
     """)
     await db.execute("""
@@ -503,6 +505,33 @@ async def test_taxonomy_lookup_resolves_localized_common_name_without_language_h
 
         assert taxonomy["taxa_id"] == 1234
         assert taxonomy["scientific_name"] == "Cyanistes caeruleus"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "language"),
+    [
+        ("Uncatalogued café bird", None),
+        ("Uncatalogued cafe bird", None),
+        ("Mésange locale", "fr"),
+        ("Mesange locale", "fr"),
+        ("Mesange locale", None),
+    ],
+)
+async def test_taxonomy_lookup_ignores_negative_rows_even_through_alias_searches(name, language):
+    async with aiosqlite.connect(":memory:") as db:
+        await _create_taxonomy_tables(db)
+        await db.executemany(
+            "INSERT INTO taxonomy_cache (scientific_name, taxa_id, is_not_found) VALUES (?, ?, 1)",
+            [("Uncatalogued café bird", None), ("Older negative row with an id", 5678)],
+        )
+        await db.execute(
+            "INSERT INTO taxonomy_translations (taxa_id, language_code, common_name) VALUES (5678, 'fr', 'Mésange locale')"
+        )
+
+        taxonomy = await DetectionRepository(db).get_taxonomy_names(name, language=language)
+
+        assert taxonomy == {"scientific_name": None, "common_name": None, "taxa_id": None}
 
 
 @pytest.mark.asyncio

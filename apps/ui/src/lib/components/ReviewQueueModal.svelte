@@ -31,11 +31,13 @@
         shouldAutoFocusUncertainBird,
         singleUncertainBirdToSync
     } from '../utils/review-focus';
-    import { speciesPickerNames, withoutCurrentSpecies } from '../utils/species-picker';
+    import { feederSpeciesEmptyNote, speciesPickerHeading, speciesPickerNames, withoutCurrentSpecies } from '../utils/species-picker';
     import { getManualTagSearchOptions } from '../search/manual-tag-search';
     import { confirmAction } from '../stores/confirm_dialog.svelte';
-    import { advance, createReviewSession, refreshCurrent, type ReviewSession } from '../utils/review-session';
-    import { IdentificationChangedError } from '../api/classifier';
+    import { advance, advancePast, createReviewSession, refreshCurrent, retire, returnTo, stillSkipped, type ReviewSession } from '../utils/review-session';
+    import type { SkipStatus } from '../utils/review-skips';
+    import { finishedBefore, noLongerWaiting, waitingBeyond, type LocalWrite, type QueueReading } from '../utils/review-reading';
+    import { IdentificationChangedError, UndoRefusedError, type BlockedCapture } from '../api/classifier';
     import { formatDate, formatTime } from '../utils/datetime';
     import { trapFocus } from '../utils/focus-trap';
     import { lockDocumentScroll } from '../utils/document-scroll-lock';
@@ -54,10 +56,33 @@
         moreWaiting?: number;
         /** Why each detection is queued; absent means a low score. */
         reasons?: Map<string, ReviewReason>;
-        onidentify: (detection: Detection, species: string) => Promise<void> | void;
-        onhide: (detection: Detection) => Promise<void> | void;
+        /**
+         * Each decision answers with the token that undoes it, or null when it cannot be undone. A pick
+         * may carry `followUp`, the rest of the same decision (the counted bird it renames), for the
+         * page to run before it counts the decision as settled.
+         */
+        onidentify: (
+            detection: Detection,
+            species: string,
+            followUp?: (undoToken: string | null) => Promise<void>
+        ) => Promise<string | null | void> | void;
+        onhide: (detection: Detection) => Promise<string | null | void> | void;
         /** Block the suggested species and return the capture with its name cleared. */
-        onblock?: (detection: Detection) => Promise<Detection>;
+        onblock?: (detection: Detection) => Promise<BlockedCapture>;
+        /** Put the capture back as it was before its decision, and return it as it reads now (#1179). */
+        onundo?: (detection: Detection, undoToken: string) => Promise<Detection>;
+        /** Skip for now: send the capture to the back of the queue for next time too (#1183). */
+        onskip?: (detection: Detection) => void;
+        /** How each capture's latest skip is getting on with the server. */
+        skipStatuses?: ReadonlyMap<string, SkipStatus>;
+        /** The server's latest full reading of what waits, and the decisions written since (#1183). */
+        reading?: QueueReading | null;
+        writes?: readonly LocalWrite[];
+        /** Whether the latest full read failed, so what waits is not known. */
+        readFailed?: boolean;
+        /** The walkthrough finished: read the queue once more. Answers when it finished. */
+        onfinish?: () => number;
+        onretry?: () => void;
         windowKind?: DeskWindowKind;
         /** Delete outright, for when Frigate caught a rock rather than a bird (#375). */
         ondelete?: (detection: Detection) => Promise<void> | void;
@@ -66,9 +91,49 @@
         onbirdschanged?: () => void;
     }
 
-    let { queue, moreWaiting = 0, reasons, onidentify, onhide, onblock, windowKind = 'rolling', ondelete, onopen, onclose, onbirdschanged }: Props = $props();
+    let { queue, moreWaiting = 0, reasons, onidentify, onhide, onblock, onundo, onskip, skipStatuses, reading = null, writes = [], readFailed = false, onfinish, onretry, windowKind = 'rolling', ondelete, onopen, onclose, onbirdschanged }: Props = $props();
 
-    let session = $state<ReviewSession>(untrack(() => createReviewSession(queue)));
+    let walkState = $state<ReviewSession>(untrack(() => createReviewSession(queue)));
+    // A capture the server's reading no longer lists leaves the walkthrough, so nothing is offered on
+    // one decided or hidden elsewhere. A capture with a decision on its way, or settled after that
+    // reading began, is unknown to it and stays put: its answer and its Undo need it here.
+    const absent = $derived(noLongerWaiting(walkState.items.map((item) => item.frigate_event), reading, writes));
+    // A capture blocked here stays open as Unknown bird for a name while the walkthrough runs, even
+    // one older than the window that the queue no longer lists (it links to Explorer instead). Once
+    // the walkthrough is done, the summary says what the reading says about it.
+    let blockedHere = $state.raw<ReadonlySet<string>>(new Set());
+    const session = $derived.by((): ReviewSession => {
+        const open = retire(walkState, withoutBlocked(absent, blockedHere));
+        return open.done && blockedHere.size > 0 ? retire(walkState, absent) : open;
+    });
+    // The queue is called clear, or anything said to wait beyond it, only from a reading begun after
+    // the walkthrough finished and that every decision had reached.
+    let finishedAt = $state<number | null>(null);
+    $effect(() => {
+        // Asks the server once the walkthrough is done, however it got there (a decision, a skip, or
+        // a capture leaving), and forgets the answer when Undo opens it again.
+        const done = session.done;
+        untrack(() => {
+            if (!done) finishedAt = null;
+            else if (finishedAt === null) finishedAt = onfinish?.() ?? null;
+        });
+    });
+    const confirmed = $derived(!onfinish || (finishedAt !== null && finishedBefore(reading, writes, finishedAt)));
+    const queueClear = $derived(
+        confirmed && (onfinish && reading ? reading.total === 0 : session.skipped === 0 && moreWaiting === 0)
+    );
+    const beyond = $derived(
+        !confirmed ? 0 : onfinish && reading ? waitingBeyond(stillSkipped(session), reading) : moreWaiting
+    );
+
+    function withoutEvent(eventIds: ReadonlySet<string>, eventId: string): ReadonlySet<string> {
+        return eventIds.has(eventId) ? new Set([...eventIds].filter((id) => id !== eventId)) : eventIds;
+    }
+
+    function withoutBlocked(eventIds: ReadonlySet<string>, blocked: ReadonlySet<string>): ReadonlySet<string> {
+        if (eventIds.size === 0 || blocked.size === 0) return eventIds;
+        return new Set([...eventIds].filter((id) => !blocked.has(id)));
+    }
     const rejectedSpecies = $derived(speciesWasRejected(session.current));
     const rejectedOutsideWindow = $derived(rejectedSpecies && session.current !== null
         && Date.parse(session.current.detection_time) < deskWindowStart(windowKind, new Date()));
@@ -191,8 +256,8 @@
     // An 11,000-label list sorted alphabetically opens on earthworms and spiders, which is
     // no help at a bird feeder. Until someone types, offer what this feeder actually sees.
     // The same opening list as "Pick a different species" on the full record (#503): the
-    // feeder's own species, most visits first. Today's sightings alone offered two species
-    // on a feeder with forty, and never the likely answer to a first-time oddity.
+    // feeder's own species, most visits first, and nothing it has never recorded (#1175).
+    // Today's sightings alone offered two species on a feeder with forty.
     let feederSpecies = $state.raw<SearchResult[] | null>(null);
     let feederSpeciesFailed = $state(false);
     fetchFeederSpecies()
@@ -514,25 +579,147 @@
         return trapFocus(dialogEl);
     });
 
-    async function identify(species: string): Promise<void> {
+    // The last decision stays undoable until the next one is made or the dialog closes (#1179).
+    // It is never timed out: someone may still be reading it.
+    interface LastDecision {
+        readonly eventId: string;
+        readonly kind: 'saved' | 'hidden' | 'blocked';
+        /** The species as the line names it, in the reader's naming. */
+        readonly species: string;
+        readonly undoToken: string | null;
+        /** The walkthrough as it stood just before the decision, which Undo goes back to. */
+        readonly before: ReviewSession;
+    }
+    type UndoStatus = 'ready' | 'working' | 'undone' | 'changed' | 'unavailable' | 'failed';
+    let lastDecision = $state<LastDecision | null>(null);
+    let undoStatus = $state<UndoStatus>('ready');
+
+    function decided(decision: LastDecision): void {
+        lastDecision = decision;
+        undoStatus = 'ready';
+    }
+
+    const decisionText = $derived.by((): string => {
+        if (!lastDecision) return '';
+        switch (undoStatus) {
+            case 'undone':
+                return $_('dashboard.review_session.decision_undone', { default: 'Undone. This capture is back as it was.' });
+            case 'changed':
+                return $_('dashboard.review_session.undo_changed', {
+                    default: "This capture changed after your decision, so it was not undone. Open its record to see what it reads now."
+                });
+            case 'unavailable':
+                return $_('dashboard.review_session.undo_unavailable', {
+                    default: "This decision can no longer be undone. Correct it from the capture's record."
+                });
+            case 'failed':
+                return $_('dashboard.review_session.undo_failed', { default: "Couldn't undo. Check the connection and try again." });
+        }
+        const saved = lastDecision.kind === 'hidden'
+            ? $_('dashboard.review_session.decision_hidden', { default: 'Hidden as not a bird.' })
+            : lastDecision.kind === 'blocked'
+              ? $_('dashboard.review_session.decision_blocked', { values: { species: lastDecision.species }, default: 'Blocked {species}.' })
+              : $_('dashboard.review_session.decision_saved', { values: { species: lastDecision.species }, default: 'Saved as {species}.' });
+        // Only a pick can lose its Undo to a changed photo; a hide with no Undo changed nothing.
+        return lastDecision.undoToken || lastDecision.kind !== 'saved'
+            ? saved
+            : `${saved} ${$_('dashboard.review_session.undo_not_offered', { default: 'Its photo changed with the species, so it cannot be undone here.' })}`;
+    });
+    // Where the skipped captures go next time is said only once the server has every skip; a skip
+    // that never arrived, or that the server refused while the capture still waits, is named instead.
+    const skippedPlacement = $derived.by((): string => {
+        const waiting = stillSkipped(session);
+        if (waiting.length === 0 || !onskip) return '';
+        const statuses = waiting.map((eventId) => skipStatuses?.get(eventId));
+        const failed = statuses.filter((status) => status === 'failed' || status === 'refused').length;
+        if (failed > 0) {
+            return $_('dashboard.review_session.skipped_not_saved', {
+                values: { count: failed },
+                default: '{count, plural, one {# skip was not saved, so that capture may come first again next time.} other {# skips were not saved, so those captures may come first again next time.}}'
+            });
+        }
+        if (statuses.some((status) => status !== 'saved')) {
+            return $_('dashboard.review_session.skipped_saving', {
+                values: { count: waiting.length },
+                default: '{count, plural, one {Saving the skip.} other {Saving the skips.}}'
+            });
+        }
+        return $_('dashboard.review_session.skipped_saved', {
+            values: { count: waiting.length },
+            default: '{count, plural, one {It comes after the others next time.} other {They come after the others next time.}}'
+        });
+    });
+    const canUndo = $derived(
+        Boolean(lastDecision?.undoToken && onundo) && (undoStatus === 'ready' || undoStatus === 'working' || undoStatus === 'failed')
+    );
+
+    async function undoLastDecision(): Promise<void> {
+        const decision = lastDecision;
+        if (!decision?.undoToken || !onundo || busy) return;
+        // From the walkthrough as it was before the decision: the capture is there whatever happened since.
+        const decidedCapture = decision.before.items.find((item) => item.frigate_event === decision.eventId);
+        if (!decidedCapture) return;
+        busy = true;
+        undoStatus = 'working';
+        try {
+            const restored = await onundo(decidedCapture, decision.undoToken);
+            walkState = returnTo(decision.before, decision.eventId, { ...decidedCapture, ...restored });
+            // Undone, the block no longer keeps the capture open: the reading decides again whether it waits.
+            if (decision.kind === 'blocked') blockedHere = withoutEvent(blockedHere, decision.eventId);
+            lastDecision = { ...decision, undoToken: null };
+            undoStatus = 'undone';
+            await tick();
+            // The Undo button has gone; the capture's own decision area takes the focus.
+            reasonElement?.focus({ preventScroll: true });
+        } catch (error) {
+            if (error instanceof UndoRefusedError) {
+                lastDecision = { ...decision, undoToken: null };
+                undoStatus = error.reason === 'decision_changed' ? 'changed' : 'unavailable';
+            } else {
+                undoStatus = 'failed';
+            }
+        } finally {
+            busy = false;
+        }
+    }
+
+    /** Shows what a capture reads now, while it is still the one on screen. */
+    function refreshShown(eventId: string, changes: Partial<Detection>): void {
+        if (session.current?.frigate_event === eventId) walkState = refreshCurrent(session, changes);
+    }
+
+    async function identify(species: string, savedAs: string): Promise<void> {
         const current = session.current;
         if (!current || busy) return;
         const syncTarget = singleUncertainBirdToSync(countedBirds, confidenceThreshold);
+        const before = session;
         busy = true;
         try {
-            await onidentify(current, species);
-            if (syncTarget) {
-                try {
-                    await updateCountedBird(current.frigate_event, syncTarget.id, { species });
-                    onbirdschanged?.();
-                } catch {
-                    // Best-effort: the visit itself is identified; the bird can still be edited in the full record.
-                }
-            }
-            session = advance(session, 'resolved');
+            // The counted bird the pick renames is part of the same decision: it settles inside it, so no
+            // reading of the queue can take the capture away before the decision is recorded here.
+            let followedUp = false;
+            const followUp = syncTarget
+                ? async (token: string | null): Promise<void> => {
+                      followedUp = true;
+                      try {
+                          await updateCountedBird(
+                              current.frigate_event,
+                              syncTarget.id,
+                              token ? { species, undo_token: token } : { species }
+                          );
+                          onbirdschanged?.();
+                      } catch {
+                          // Best-effort: the visit itself is identified; the bird can still be edited in the full record.
+                      }
+                  }
+                : undefined;
+            const undoToken = (await onidentify(current, species, followUp)) ?? null;
+            if (followUp && !followedUp) await followUp(undoToken);
+            decided({ eventId: current.frigate_event, kind: 'saved', species: savedAs, undoToken, before });
+            walkState = advancePast(session, current.frigate_event, 'resolved');
         } catch (error) {
             // Someone else decided first: stay on the visit and show what it says now.
-            if (error instanceof IdentificationChangedError) session = refreshCurrent(session, error.current);
+            if (error instanceof IdentificationChangedError) refreshShown(current.frigate_event, error.current);
             else throw error;
         } finally {
             busy = false;
@@ -542,10 +729,12 @@
     async function hide(): Promise<void> {
         const current = session.current;
         if (!current || busy) return;
+        const before = session;
         busy = true;
         try {
-            await onhide(current);
-            session = advance(session, 'resolved');
+            const undoToken = (await onhide(current)) ?? null;
+            decided({ eventId: current.frigate_event, kind: 'hidden', species: '', undoToken, before });
+            walkState = advancePast(session, current.frigate_event, 'resolved');
         } finally {
             busy = false;
         }
@@ -554,13 +743,19 @@
     async function block(): Promise<void> {
         const current = session.current;
         if (!current || busy || !onblock) return;
+        const blockedName = $birdNames(current, settingsStore.displayCommonNames, settingsStore.scientificNamePrimary).primary
+            || current.display_name;
+        const before = session;
         busy = true;
         try {
-            session = refreshCurrent(session, await onblock(current));
+            const { capture, undoToken } = await onblock(current);
+            blockedHere = new Set([...blockedHere, current.frigate_event]);
+            refreshShown(current.frigate_event, capture);
+            decided({ eventId: current.frigate_event, kind: 'blocked', species: blockedName, undoToken, before });
             await tick();
             reasonElement?.focus({ preventScroll: true });
         } catch (error) {
-            if (error instanceof IdentificationChangedError) session = refreshCurrent(session, error.current);
+            if (error instanceof IdentificationChangedError) refreshShown(current.frigate_event, error.current);
         } finally {
             busy = false;
         }
@@ -579,15 +774,20 @@
         busy = true;
         try {
             await ondelete(current);
-            session = advance(session, 'resolved');
+            // Deleting cannot be undone, and the dialog said so before it happened.
+            lastDecision = null;
+            walkState = advancePast(session, current.frigate_event, 'resolved');
         } finally {
             busy = false;
         }
     }
 
     function skip(): void {
-        if (busy) return;
-        session = advance(session, 'skipped');
+        const current = session.current;
+        if (busy || !current) return;
+        walkState = advance(session, 'skipped');
+        // Saved in the background: the walkthrough never waits on it, and the page says if it failed.
+        onskip?.(current);
     }
 
     function handleKeydown(event: KeyboardEvent): void {
@@ -635,17 +835,24 @@
         onkeydown={handleKeydown}
         class="flex h-dvh max-h-dvh w-full max-w-5xl flex-col overflow-hidden rounded-none border border-white/20 bg-surface shadow-2xl sm:h-auto sm:max-h-[92vh] sm:rounded-2xl"
     >
-        <div class="relative flex items-center gap-3 border-b border-slate-200 py-1.5 pl-5 pr-2 dark:border-slate-700">
+        <!-- The last decision's line rides the header, so the capture below never moves for it. On a phone
+             it takes a row of its own under the title. -->
+        <div class="relative flex flex-wrap items-center gap-x-3 border-b border-slate-200 py-1.5 pl-5 pr-2 dark:border-slate-700">
             <div class="flex min-w-0 items-baseline gap-x-2.5">
                 <h2 id="review-session-title" class="wrap-break-word font-display text-base font-bold text-slate-900 dark:text-white">
                     {$_('dashboard.review_queue.title', { default: 'Needs your call' })}
                 </h2>
                 <p class="shrink-0 text-xs tabular-nums text-slate-600 dark:text-slate-400" data-review-position>
                     {session.done
-                        ? $_('dashboard.review_session.summary', {
-                              values: { resolved: session.resolved, skipped: session.skipped },
-                              default: '{resolved} decided, {skipped} skipped'
-                          })
+                        ? session.leftElsewhere > 0
+                            ? $_('dashboard.review_session.summary_with_elsewhere', {
+                                  values: { resolved: session.resolved, skipped: session.skipped, elsewhere: session.leftElsewhere },
+                                  default: '{resolved} decided, {skipped} skipped, {elsewhere} no longer waiting'
+                              })
+                            : $_('dashboard.review_session.summary', {
+                                  values: { resolved: session.resolved, skipped: session.skipped },
+                                  default: '{resolved} decided, {skipped} skipped'
+                              })
                         : $_('dashboard.review_session.position', {
                               values: { position: session.position, total: session.total },
                               default: '{position} of {total}'
@@ -653,13 +860,39 @@
                 </p>
             </div>
 
-            <DialogCloseButton class="ml-auto" onclick={onclose} />
+            {#if decisionText}
+                <div class="order-last flex min-h-11 min-w-0 basis-full items-center gap-1 sm:order-none sm:ml-auto sm:basis-auto" data-review-decision>
+                    {#if undoStatus === 'ready' || undoStatus === 'working' || undoStatus === 'undone'}
+                        <svg class="h-4 w-4 shrink-0 text-status-ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="m5 12 4 4L19 6" />
+                        </svg>
+                    {/if}
+                    <!-- Read once, from the status below, rather than twice. -->
+                    <p class="min-w-0 py-1 text-xs text-ink sm:truncate" aria-hidden="true" title={decisionText}>{decisionText}</p>
+                    {#if canUndo}
+                        <button
+                            class="btn btn-ghost min-h-11 shrink-0 px-2 text-xs"
+                            disabled={busy}
+                            aria-describedby="review-decision-status"
+                            onclick={undoLastDecision}
+                            data-review-undo
+                        >
+                            {$_('common.undo', { default: 'Undo' })}
+                        </button>
+                    {/if}
+                </div>
+            {/if}
+
+            <DialogCloseButton class={decisionText ? 'ml-auto sm:ml-0' : 'ml-auto'} onclick={onclose} />
+
+            <!-- Always present, so a screen reader hears each decision and each undo as it happens. -->
+            <p id="review-decision-status" class="sr-only" aria-live="polite">{decisionText}</p>
 
             <!-- Progress rides the header's own rule, on every screen size; the words above say it too. -->
             <div class="absolute inset-x-0 -bottom-px h-0.5" aria-hidden="true">
                 <div
                     class="h-full bg-brand-500 transition-[width] duration-300 motion-reduce:transition-none"
-                    style="width: {session.total === 0 ? 100 : (session.index / session.total) * 100}%"
+                    style="width: {session.total === 0 ? 100 : (session.handled / session.total) * 100}%"
                 ></div>
             </div>
         </div>
@@ -672,25 +905,53 @@
                     </svg>
                 </div>
                 <h3 class="font-display text-xl font-bold text-slate-900 dark:text-white">
-                    {session.skipped > 0 || moreWaiting > 0
+                    {!queueClear
                         ? $_('dashboard.review_session.done_with_skips', { default: 'Queue worked through' })
                         : $_('dashboard.review_session.done', { default: 'Queue clear' })}
                 </h3>
-                <p class="max-w-sm text-sm text-slate-600 dark:text-slate-300">
-                    {session.skipped > 0
-                        ? $_('dashboard.review_session.skipped_note', {
-                              values: { count: session.skipped },
-                              default: '{count, plural, one {# left for later. It stays in the queue.} other {# left for later. They stay in the queue.}}'
-                          })
-                        : moreWaiting > 0
-                          ? ''
-                          : $_('dashboard.review_session.done_note', {
-                                default: 'Every visit has a species. Your corrections feed the per-camera ranking.'
-                            })}
-                </p>
-                {#if moreWaiting > 0}
+                {#if session.skipped > 0}
+                    <p class="max-w-sm text-sm text-muted" data-review-skipped-note>
+                        {[
+                            $_('dashboard.review_session.skipped_note', {
+                                values: { count: session.skipped },
+                                default: '{count, plural, one {# left for later. It stays in the queue.} other {# left for later. They stay in the queue.}}'
+                            }),
+                            skippedPlacement
+                        ].filter(Boolean).join(' ')}
+                    </p>
+                {/if}
+                {#if session.leftElsewhere > 0}
+                    <!-- A capture that left this way was not given a species here, so nothing claims it was. -->
+                    <p class="max-w-sm text-sm text-muted" data-review-left-elsewhere>
+                        {$_('dashboard.review_session.left_elsewhere_note', {
+                            values: { count: session.leftElsewhere },
+                            default: '{count, plural, one {# capture no longer needs your call. It was decided or hidden elsewhere, or fell outside the Dashboard window.} other {# captures no longer need your call. They were decided or hidden elsewhere, or fell outside the Dashboard window.}}'
+                        })}
+                    </p>
+                {/if}
+                {#if !confirmed && readFailed}
+                    <div class="flex max-w-sm flex-col items-center gap-2" role="status" data-review-check-failed>
+                        <p class="text-sm text-muted">
+                            {$_('dashboard.review_session.waiting_check_failed', { default: "Couldn't check what is still waiting, so there may be more to decide." })}
+                        </p>
+                        <button class="btn btn-secondary min-h-11 px-4 py-2 text-xs" onclick={() => onretry?.()}>
+                            {$_('common.retry', { default: 'Retry' })}
+                        </button>
+                    </div>
+                {:else if !confirmed}
+                    <p class="max-w-sm text-sm text-muted" role="status" data-review-checking>
+                        {$_('dashboard.review_session.checking_waiting', { default: 'Checking what is still waiting.' })}
+                    </p>
+                {:else if queueClear && session.skipped === 0 && session.leftElsewhere === 0}
+                    <p class="max-w-sm text-sm text-muted">
+                        {$_('dashboard.review_session.done_note', {
+                            default: 'Every visit has a species. Your corrections feed the per-camera ranking.'
+                        })}
+                    </p>
+                {/if}
+                {#if beyond > 0}
                     <p class="max-w-sm text-sm font-semibold text-attention-800 dark:text-attention-300" data-review-more-waiting>
-                        {$_('dashboard.review_session.more_waiting', { values: { count: moreWaiting }, default: '{count, plural, one {# more is waiting. Open the queue again to carry on.} other {# more are waiting. Open the queue again to carry on.}}' })}
+                        {$_('dashboard.review_session.more_waiting', { values: { count: beyond }, default: '{count, plural, one {# more is waiting. Open the queue again to carry on.} other {# more are waiting. Open the queue again to carry on.}}' })}
                     </p>
                 {/if}
                 <button class="btn btn-primary mt-2 min-h-11 px-5 py-2" onclick={onclose}>
@@ -999,7 +1260,7 @@
                             <button
                                 class="btn btn-primary min-h-11 flex-1 px-3 py-2 text-xs"
                                 disabled={busy}
-                                onclick={() => identify(suggestion)}
+                                onclick={() => identify(suggestion, naming.primary || suggestion)}
                             >
                                 {$_('dashboard.review_session.confirm_species', {
                                     values: { species: naming.primary || suggestion },
@@ -1031,9 +1292,7 @@
                     </label>
 
                     <p id="review-species-choices" class="-mb-1 text-2xs font-semibold text-slate-600 dark:text-slate-400">
-                        {searching
-                            ? $_('dashboard.review_session.all_species', { default: 'All species' })
-                            : $_('dashboard.review_session.seen_here', { default: 'Seen at this feeder' })}
+                        {speciesPickerHeading(searching, $_)}
                     </p>
 
                     <!-- One list, rows split by hairlines rather than a stack of cards. -->
@@ -1046,7 +1305,7 @@
                                 <button
                                     class="group flex min-h-11 w-full items-center justify-between gap-3 rounded-lg px-2 py-2 text-left text-sm text-slate-800 transition-colors hover:bg-brand-50 focus-ring disabled:opacity-50 dark:text-slate-100 dark:hover:bg-brand-950/30"
                                     disabled={busy}
-                                    onclick={() => identify(choice.id)}
+                                    onclick={() => identify(choice.id, choice.primary)}
                                 >
                                     <span class="min-w-0">
                                         <span class="block wrap-break-word font-medium">{choice.primary}</span>
@@ -1074,16 +1333,15 @@
                                     {$_('dashboard.review_session.no_matches', {
                                         default: 'No species matches that. Try fewer letters.'
                                     })}
-                                {:else if feederSpeciesFailed}
-                                    {$_('dashboard.review_session.suggestions_unavailable', {
-                                        default: "Couldn't load this feeder's species. Search the full list above."
-                                    })}
-                                {:else if feederSpecies === null}
-                                    {$_('common.loading')}
                                 {:else}
-                                    {$_('dashboard.review_session.no_suggestions', {
-                                        default: 'No species recorded yet. Search the full list above.'
-                                    })}
+                                    {feederSpeciesEmptyNote(
+                                        {
+                                            loading: feederSpecies === null && !feederSpeciesFailed,
+                                            failed: feederSpeciesFailed,
+                                            recordedCount: feederSpecies?.length ?? 0
+                                        },
+                                        $_
+                                    )}
                                 {/if}
                             </li>
                         {/each}

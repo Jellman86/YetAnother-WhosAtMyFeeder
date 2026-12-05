@@ -10,7 +10,7 @@ vi.mock('./core', () => ({
     handleResponse: vi.fn()
 }));
 
-import { exportEbirdCsv, fetchEbirdNotable, fetchSpeciesInfo } from './species';
+import { exportEbirdCsv, fetchEbirdNearby, fetchEbirdNotable, fetchSpeciesInfo } from './species';
 
 it('binds Garden references to the scientific identity rather than a name-only bird search', async () => {
     apiFetchMock.mockReset();
@@ -18,6 +18,22 @@ it('binds Garden references to the scientific identity rather than a name-only b
     await fetchSpeciesInfo('Domestic Dog', controller.signal, 'Canis familiaris');
     expect(apiFetchMock).toHaveBeenCalledWith('/api/species/Domestic%20Dog/info?scientific_name=Canis+familiaris', {
         signal: controller.signal, timeoutMs: 15_000, waitForLanguageApart: expect.any(Function)
+    });
+});
+
+describe('fetchEbirdNearby', () => {
+    beforeEach(() => {
+        apiFetchMock.mockReset();
+    });
+
+    it('sends the eBird code a Notable nearby report carried, beside the names (#1173)', async () => {
+        await fetchEbirdNearby('Fox Sparrow (Red)', undefined, 'foxsp1');
+        expect(apiFetchMock).toHaveBeenCalledWith('/api/ebird/nearby?species_name=Fox+Sparrow+%28Red%29&species_code=foxsp1');
+    });
+
+    it('sends only the names when no code is known', async () => {
+        await fetchEbirdNearby('Fox Sparrow', 'Passerella iliaca');
+        expect(apiFetchMock).toHaveBeenCalledWith('/api/ebird/nearby?species_name=Fox+Sparrow&scientific_name=Passerella+iliaca');
     });
 });
 

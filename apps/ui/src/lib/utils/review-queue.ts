@@ -77,13 +77,12 @@ export function reviewSuggestion(detection: Detection, reason: ReviewReason): st
 }
 
 export interface ReviewQueue {
-    /** Longest-waiting first, capped by the caller's limit. */
+    /** In the server's order, capped by the caller's limit: longest-waiting first, captures skipped earlier last (#1183). */
     items: Detection[];
     /** Every detection needing a decision, not just the previewed ones. */
     total: number;
     /** How many are not in `items`. */
     remaining: number;
-    oldest: Detection | null;
     /** Reason per frigate_event, for every queued detection. */
     reasons: Map<string, ReviewReason>;
     /** Sighting count per frigate_event for new-species entries. */
@@ -137,18 +136,9 @@ export interface ReviewQueueOptions {
     localChoices?: ReadonlyMap<string, Partial<Detection>>;
 }
 
-function oldestFirst(left: QueuedDetection, right: QueuedDetection): number {
-    const leftAt = Date.parse(left.detection.detection_time);
-    const rightAt = Date.parse(right.detection.detection_time);
-    if (Number.isNaN(leftAt) && Number.isNaN(rightAt)) return 0;
-    if (Number.isNaN(leftAt)) return 1;
-    if (Number.isNaN(rightAt)) return -1;
-    return leftAt - rightAt;
-}
-
 /**
- * The server decides what is waiting. Newer knowledge here can only take a detection away:
- * a saved choice or a live update settles it before the next reading arrives.
+ * The server decides what is waiting, and in what order. Newer knowledge here can only take a
+ * detection away: a saved choice or a live update settles it before the next reading arrives.
  */
 export function buildReviewQueue(
     reading: ReviewQueueReading,
@@ -168,7 +158,6 @@ export function buildReviewQueue(
         if (entry.reason === 'low_score' && reviewThreshold !== null && !needsReview(detection, reviewThreshold)) continue;
         open.push({ ...entry, detection });
     }
-    open.sort(oldestFirst);
 
     const reasons = new Map<string, ReviewReason>();
     const newSpeciesSightings = new Map<string, number>();
@@ -179,5 +168,5 @@ export function buildReviewQueue(
 
     const total = Math.max(reading.total - (reading.entries.length - open.length), 0);
     const items = open.slice(0, limit).map((entry) => entry.detection);
-    return { items, total, remaining: Math.max(total - items.length, 0), oldest: items[0] ?? null, reasons, newSpeciesSightings };
+    return { items, total, remaining: Math.max(total - items.length, 0), reasons, newSpeciesSightings };
 }

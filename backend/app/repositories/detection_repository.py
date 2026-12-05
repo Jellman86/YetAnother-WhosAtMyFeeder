@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, Callable, Collection, Iterable, Literal, Mapping, Optional, Sequence
+from typing import TYPE_CHECKING, Callable, Collection, Iterable, Literal, Mapping, Optional, Sequence, cast
 from dataclasses import dataclass
 from datetime import datetime, timedelta, date, timezone
 import aiosqlite
@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from app.config_models import BlockedSpeciesEntry
 from app.models.classification_evidence import ClassificationEvidence
 from app.utils.blocked_species import is_blocked_species
+from app.utils.decision_undo import DECISION_COLUMNS, DecisionState
 from app.utils.frigate import normalize_sub_label
 from app.utils.canonical_species import (
     UNKNOWN_BIRD_DISPLAY_LABEL,
@@ -22,6 +23,7 @@ from app.utils.canonical_species import (
 )
 from app.repositories.audio_history_repository import public_audio_evidence_sql
 from app.repositories.catalogue_identity import species_ids_condition
+from app.repositories.utc_window import stored_second_sql, stored_utc_sql, utc_outside_ranges_sql, utc_window_conditions
 from app.utils.owner_confirmation import owner_confirmed_sql
 from app.utils.local_hour_buckets import utc_hour_bucket_sql
 from app.utils.api_datetime import (
@@ -47,6 +49,7 @@ CHOOSE_ANOTHER_PHOTOGRAPH_FIRST = "Choose another photograph before removing thi
 
 
 OWNER_SPECIES_REJECTION = "owner_species_rejection"
+REVIEW_QUEUE_MAX_NEW_SPECIES_DAYS = 365
 ReviewReason = Literal["unknown_species", "low_score", "new_species"]
 
 
@@ -64,6 +67,41 @@ class ReviewQueueEntry:
     detection: "Detection"
     reason: ReviewReason
     species_sightings: Optional[int] = None
+
+
+# Needs your call's scan, read after every decision. Written as `is_hidden = 0 OR is_hidden IS
+# NULL`, SQLite without planner statistics searched the hidden-flag index twice and visited every
+# visible capture in the history; one COALESCE term keeps the search on the time index.
+WAITING_IN_WINDOW_SQL = """
+    SELECT d.id, d.frigate_event, d.detection_time, d.display_name, d.category_name, d.score,
+           d.review_deferred_at
+    FROM detections d
+    WHERE COALESCE(d.is_hidden, 0) = 0
+      AND COALESCE(d.manual_tagged, 0) = 0
+      AND d.detection_time >= ?
+      AND d.detection_time <= ?
+"""
+
+
+@dataclass(frozen=True)
+class _WaitingCapture:
+    at: datetime
+    row_id: int
+    reason: ReviewReason
+    sightings: Optional[int] = None
+    # When the owner last skipped it in Needs your call (#1183); None if nobody has.
+    deferred_at: Optional[datetime] = None
+
+
+def _stored_deferral(value: object) -> Optional[datetime]:
+    return utc_naive_datetime(_parse_datetime(value)) if value else None
+
+
+def _queue_position(waiting: _WaitingCapture) -> tuple:
+    """Captures nobody has put off come first, oldest first; skipped ones follow in the order they were skipped."""
+    if waiting.deferred_at is None:
+        return (0, waiting.at, waiting.at, waiting.row_id)
+    return (1, waiting.deferred_at, waiting.at, waiting.row_id)
 
 
 AI_PROMPT_CONTEXT_COLUMNS = ("id", "display_name", "detection_time", "temperature", "weather_condition")
@@ -85,6 +123,18 @@ _SPECIES_ALIAS_CACHE: dict[tuple[str, str], tuple[float, dict]] = {}
 _SPECIES_ALIAS_CACHE_TTL_SECONDS = 60.0
 _SPECIES_ALIAS_CACHE_MAX_ENTRIES = 512
 _EVENT_LOOKUP_CHUNK = 500  # well under SQLite's bound-variable limit
+_VIDEO_SETTLE_CHUNK = 500  # well under SQLite's bound-variable limit
+
+VideoJobOrigin = Literal["auto", "manual", "batch"]
+# Who started a capture's video job. The values match the CHECK on
+# detections.video_classification_origin (migration a7c3e1f9b2d4).
+VIDEO_JOB_ORIGINS: tuple[VideoJobOrigin, ...] = ("auto", "manual", "batch")
+
+
+def _video_job_origin(value: object) -> VideoJobOrigin:
+    """A stored origin; a row from before the marker, or an unknown value, reads as automatic."""
+    text = str(value or "").strip().lower()
+    return cast(VideoJobOrigin, text) if text in VIDEO_JOB_ORIGINS else "auto"
 
 
 def clear_species_alias_cache() -> None:
@@ -205,24 +255,15 @@ def species_match_sql(
 
 
 def _history_bounds_sql(start_date: datetime | None, end_date: datetime | None, column: str) -> tuple[str, list]:
-    """Optional history bounds, applied before grouping or pagination."""
-    sql, params = "", []
-    if start_date is not None:
-        sql += f" AND {column} >= ?"
-        params.append(serialize_storage_datetime(start_date))
-    if end_date is not None:
-        sql += f" AND {column} < ?"
-        params.append(serialize_storage_datetime(end_date))
-    return sql, params
+    """Optional half-open history bounds by UTC instant, applied before grouping or pagination."""
+    conditions, params = utc_window_conditions(column, start_date, end_date, end_inclusive=False)
+    return "".join(f" AND {condition}" for condition in conditions), params
 
 
-def _outside_ranges_sql(ranges: Sequence[tuple[datetime, datetime]], column: str) -> tuple[str, list]:
-    """True for a capture outside every ``[start, end)`` range: the sealed days, whose totals count it (#949)."""
-    if not ranges:
-        return "1 = 1", []
-    clauses = " OR ".join(f"({column} >= ? AND {column} < ?)" for _ in ranges)
-    params = [serialize_storage_datetime(moment) for range_ in ranges for moment in range_]
-    return f"NOT ({clauses})", params
+def _window_sql(column: str, start: datetime, end: datetime, *, end_inclusive: bool = False) -> tuple[str, list]:
+    """One window by UTC instant, half-open unless ``end_inclusive``, as SQL and its parameters."""
+    conditions, params = utc_window_conditions(column, start, end, end_inclusive=end_inclusive)
+    return " AND ".join(conditions), params
 
 
 def _fold_same_bird(rows: list[dict], combine: Callable[[dict, dict], None]) -> list[dict]:
@@ -1690,69 +1731,242 @@ class DetectionRepository:
         status: str,
         error: Optional[str] = None,
         diagnostics: Optional[dict] = None,
+        *,
+        origin: VideoJobOrigin | None = None,
+        expected: tuple[str | None, datetime | None] | None = None,
     ) -> bool:
-        """Update video classification status and report whether the detection exists."""
-        now = utc_naive_now()
+        """Update video classification status and optionally start a job with a new origin."""
+        origin_update = ", video_classification_origin = ?" if origin is not None else ""
+        expected_filter = ""
+        expected_params: tuple[str | None, ...] = ()
+        if expected is not None:
+            previous_status, previous_timestamp = expected
+            expected_filter = (
+                f"AND video_classification_status IS ? AND {stored_utc_sql('video_classification_timestamp')} IS ?"
+            )
+            expected_params = (
+                previous_status,
+                serialize_storage_datetime(previous_timestamp) if previous_timestamp is not None else None,
+            )
         await self.db.execute(
-            """
+            f"""
             UPDATE detections
             SET video_classification_status = ?,
                 video_classification_error = ?,
                 video_classification_diagnostics = ?,
                 video_classification_timestamp = ?
-            WHERE frigate_event = ?
-        """,
+                {origin_update}
+            WHERE frigate_event = ? {expected_filter}
+            """,
             (
                 status,
                 error,
                 json.dumps(diagnostics, separators=(",", ":"), sort_keys=True) if diagnostics else None,
-                now,
+                utc_naive_now(),
+                *((origin,) if origin is not None else ()),
                 frigate_event,
+                *expected_params,
             ),
         )
         changed = await self._last_statement_changes()
         await self.db.commit()
         return changed > 0
 
-    async def reset_stale_video_statuses(self, max_age_minutes: int) -> int:
-        """Mark pending/processing video classifications as failed if they are too old."""
-        now = utc_naive_now()
+    async def set_video_classification_origin(self, frigate_event: str, origin: VideoJobOrigin) -> bool:
+        """Record who started the capture's video job, so a restart can tell the kinds apart."""
+        if origin not in VIDEO_JOB_ORIGINS:
+            raise ValueError(f"unknown video job origin: {origin!r}")
         await self.db.execute(
-            """
-            UPDATE detections
-            SET video_classification_status = 'failed',
-                video_classification_error = 'stale_timeout',
-                video_classification_timestamp = ?
-            WHERE video_classification_status IN ('pending', 'processing')
-              AND (video_classification_timestamp IS NULL
-                   OR video_classification_timestamp < datetime('now', ?))
-        """,
-            (now, f"-{max_age_minutes} minutes"),
+            "UPDATE detections SET video_classification_origin = ? WHERE frigate_event = ?",
+            (origin, frigate_event),
         )
         changed = await self._last_statement_changes()
         await self.db.commit()
-        return changed
+        return changed > 0
 
-    async def get_video_classification_recovery_candidates(self, limit: int = 1000) -> list[dict[str, str]]:
-        """Return unfinished video jobs that must be reclaimed after a restart."""
-        safe_limit = max(1, min(int(limit), 5000))
+    async def get_video_classification_origin(self, frigate_event: str) -> VideoJobOrigin:
+        """Who started the capture's last video job; a row from before the marker reads as automatic."""
         async with self.db.execute(
-            """
-            SELECT frigate_event, camera_name, COALESCE(video_classification_status, 'pending')
+            "SELECT video_classification_origin FROM detections WHERE frigate_event = ?",
+            (frigate_event,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return _video_job_origin(row[0] if row else None)
+
+    async def get_video_classification_recovery_candidates(
+        self,
+        limit: int = 1000,
+        *,
+        include_automatic: bool = True,
+        automatic_captured_after: datetime | None = None,
+        batch_only: bool = False,
+    ) -> list[dict[str, object]]:
+        """Unfinished video jobs to reclaim, placing manual requests and batch jobs first.
+
+        Each kind is newest capture first, so a capture deferred by a full queue is reclaimed ahead
+        of the older backlog. Automatic jobs are left out when automatic analysis is off, and when
+        their capture is older than `automatic_captured_after`; the backlog cleanup settles those.
+        """
+        safe_limit = max(1, min(int(limit), 5000))
+        origin = "COALESCE(video_classification_origin, 'auto')"
+        automatic_conditions = ["0"] if not include_automatic else []
+        params: list[object] = []
+        if include_automatic and automatic_captured_after is not None:
+            automatic_conditions.append(f"{stored_utc_sql('detection_time')} >= ?")
+            params.append(serialize_storage_datetime(utc_naive_datetime(automatic_captured_after)))
+        automatic_filter = (
+            f"AND ({origin} != 'auto' OR ({' AND '.join(automatic_conditions)}))" if automatic_conditions else ""
+        )
+        origin_filter = f"AND {origin} = 'batch'" if batch_only else automatic_filter
+        async with self.db.execute(
+            f"""
+            SELECT frigate_event, camera_name, COALESCE(video_classification_status, 'pending'),
+                   {origin}, detection_time
             FROM detections
             WHERE video_classification_status IN ('pending', 'processing')
               AND (is_hidden = 0 OR is_hidden IS NULL)
-            ORDER BY COALESCE(video_classification_timestamp, detection_time) ASC
+              AND TRIM(COALESCE(camera_name, '')) != ''
+              {origin_filter}
+            ORDER BY CASE {origin} WHEN 'manual' THEN 0 WHEN 'batch' THEN 1 ELSE 2 END,
+                     CASE WHEN {origin} = 'batch' THEN detection_time END ASC,
+                     {stored_utc_sql("detection_time")} DESC, id DESC
             LIMIT ?
             """,
-            (safe_limit,),
+            (*(() if batch_only else params), safe_limit),
         ) as cursor:
             rows = await cursor.fetchall()
         return [
-            {"event_id": str(row[0]), "camera": str(row[1] or ""), "status": str(row[2])}
+            {
+                "event_id": str(row[0]),
+                "camera": str(row[1] or ""),
+                "status": str(row[2]),
+                "origin": _video_job_origin(row[3]),
+                "captured_at": _parse_datetime(row[4]) if row[4] else None,
+            }
             for row in rows
             if row[0] and row[1]
         ]
+
+    async def get_unfinished_automatic_video_jobs(self, *, captured_before: datetime | None, limit: int) -> list[str]:
+        """Automatic jobs still waiting or marked running, oldest capture first, hidden captures included."""
+        params: list[object] = []
+        age_filter = ""
+        if captured_before is not None:
+            age_filter = f"AND {stored_utc_sql('detection_time')} < ?"
+            params.append(serialize_storage_datetime(utc_naive_datetime(captured_before)))
+        async with self.db.execute(
+            f"""
+            SELECT frigate_event
+            FROM detections
+            WHERE video_classification_status IN ('pending', 'processing')
+              AND COALESCE(video_classification_origin, 'auto') = 'auto'
+              {age_filter}
+            ORDER BY detection_time ASC, id ASC
+            LIMIT ?
+            """,
+            (*params, max(1, int(limit))),
+        ) as cursor:
+            return [str(row[0]) for row in await cursor.fetchall() if row[0]]
+
+    async def settle_automatic_video_jobs(self, frigate_events: Collection[str], reason: str) -> list[str]:
+        """Return automatic jobs that will not run to "not analysed", keeping why in the error column.
+
+        Only rows still waiting or marked running, and still automatic, move: a job that finished, or
+        that an owner took over, in the meantime keeps its state.
+        """
+        return await self._settle_unfinished_video_jobs(
+            frigate_events,
+            status=None,
+            error=reason,
+            condition="COALESCE(video_classification_origin, 'auto') = 'auto'",
+        )
+
+    async def get_orphaned_video_jobs(self, *, max_age_minutes: int, limit: int) -> list[str]:
+        """Unfinished jobs restore can never reclaim: a hidden capture, or one without a camera.
+
+        Only rows whose status has not changed for `max_age_minutes` are returned.
+        """
+        cutoff = utc_naive_now() - timedelta(minutes=max(1, int(max_age_minutes)))
+        async with self.db.execute(
+            f"""
+            SELECT frigate_event
+            FROM detections
+            WHERE video_classification_status IN ('pending', 'processing')
+              AND (is_hidden = 1 OR TRIM(COALESCE(camera_name, '')) = '')
+              AND (video_classification_timestamp IS NULL
+                   OR {stored_utc_sql("video_classification_timestamp")} < ?)
+            ORDER BY id ASC
+            LIMIT ?
+            """,
+            (serialize_storage_datetime(cutoff), max(1, int(limit))),
+        ) as cursor:
+            return [str(row[0]) for row in await cursor.fetchall() if row[0]]
+
+    async def fail_stale_video_jobs(self, frigate_events: Collection[str], *, max_age_minutes: int) -> list[str]:
+        """Mark unfinished jobs that still cannot be restored and have not changed recently."""
+        cutoff = utc_naive_now() - timedelta(minutes=max(1, int(max_age_minutes)))
+        return await self._settle_unfinished_video_jobs(
+            frigate_events,
+            status="failed",
+            error="stale_timeout",
+            condition=(
+                "(is_hidden = 1 OR TRIM(COALESCE(camera_name, '')) = '') "
+                f"AND (video_classification_timestamp IS NULL "
+                f"OR {stored_utc_sql('video_classification_timestamp')} < ?)"
+            ),
+            condition_params=(serialize_storage_datetime(cutoff),),
+        )
+
+    async def _settle_unfinished_video_jobs(
+        self,
+        frigate_events: Collection[str],
+        *,
+        status: str | None,
+        error: str,
+        condition: str,
+        condition_params: tuple[str, ...] = (),
+    ) -> list[str]:
+        events = list(dict.fromkeys(str(event) for event in frigate_events if event))
+        settled: list[str] = []
+        now = serialize_storage_datetime(utc_naive_now())
+        for start in range(0, len(events), _VIDEO_SETTLE_CHUNK):
+            chunk = events[start : start + _VIDEO_SETTLE_CHUNK]
+            placeholders = ", ".join("?" for _ in chunk)
+            async with self.db.execute(
+                f"""
+                UPDATE detections
+                SET video_classification_status = ?,
+                    video_classification_error = ?,
+                    video_classification_timestamp = ?
+                WHERE frigate_event IN ({placeholders})
+                  AND video_classification_status IN ('pending', 'processing')
+                  AND {condition}
+                RETURNING frigate_event
+                """,
+                (status, error, now, *chunk, *condition_params),
+            ) as cursor:
+                settled.extend(str(row[0]) for row in await cursor.fetchall())
+        await self.db.commit()
+        return settled
+
+    async def count_video_backlog_by_origin(self, *, owned: Collection[str]) -> dict[str, int]:
+        """Count unfinished jobs with a camera that are waiting outside the scheduler."""
+        counts: dict[str, int] = dict.fromkeys(VIDEO_JOB_ORIGINS, 0)
+        async with self.db.execute(
+            """
+            SELECT COALESCE(video_classification_origin, 'auto'), count(*)
+            FROM detections
+            WHERE video_classification_status IN ('pending', 'processing')
+              AND (is_hidden = 0 OR is_hidden IS NULL)
+              AND TRIM(COALESCE(camera_name, '')) != ''
+              AND frigate_event NOT IN (SELECT value FROM json_each(?))
+            GROUP BY COALESCE(video_classification_origin, 'auto')
+            """,
+            (json.dumps(list(owned)),),
+        ) as cursor:
+            for origin, count in await cursor.fetchall():
+                counts[_video_job_origin(origin)] += int(count)
+        return counts
 
     async def mark_notified(self, frigate_event: str, timestamp: Optional[datetime] = None) -> None:
         """Mark a detection as notified."""
@@ -1909,17 +2123,26 @@ class DetectionRepository:
         await self.db.commit()
         return changed > 0
 
-    async def toggle_hidden(self, frigate_event: str) -> Optional[bool]:
-        """Toggle the hidden status of a detection. Returns new hidden status or None if not found."""
+    async def toggle_hidden(
+        self, frigate_event: str, *, hidden: Optional[bool] = None, commit: bool = True
+    ) -> Optional[bool]:
+        """Toggle the hidden status of a detection, or set it to ``hidden`` when given.
+
+        Returns the new hidden status, or None if not found. Setting a state the detection already
+        has writes nothing, so a repeated or stale request cannot flip it back. With
+        ``commit=False`` the caller commits, so it can read the result inside the same write.
+        """
         detection = await self.get_by_frigate_event(frigate_event)
         if not detection:
             return None
 
-        new_status = not detection.is_hidden
-        await self.db.execute(
-            "UPDATE detections SET is_hidden = ? WHERE frigate_event = ?", (1 if new_status else 0, frigate_event)
-        )
-        await self.db.commit()
+        new_status = (not detection.is_hidden) if hidden is None else hidden
+        if new_status != bool(detection.is_hidden):
+            await self.db.execute(
+                "UPDATE detections SET is_hidden = ? WHERE frigate_event = ?", (1 if new_status else 0, frigate_event)
+            )
+        if commit:
+            await self.db.commit()
         return new_status
 
     async def favorite_detection(self, frigate_event: str, created_by: Optional[str] = None) -> Optional[bool]:
@@ -2233,32 +2456,24 @@ class DetectionRepository:
         window_start: datetime,
         window_end: datetime,
         threshold: float,
-    ) -> dict[str, tuple[datetime, int, ReviewReason, Optional[int]]]:
+    ) -> dict[str, _WaitingCapture]:
         """Visible undecided detections inside [window_start, window_end) judged by presentation rules."""
         # Text bounds a day wider than the window keep the index in use for every stored format.
         wide_start = (window_start - timedelta(days=1)).date().isoformat()
         wide_end = (window_end + timedelta(days=2)).date().isoformat()
-        async with self.db.execute(
-            """
-            SELECT d.id, d.frigate_event, d.detection_time, d.display_name, d.category_name, d.score
-            FROM detections d
-            WHERE (d.is_hidden = 0 OR d.is_hidden IS NULL)
-              AND COALESCE(d.manual_tagged, 0) = 0
-              AND d.detection_time >= ?
-              AND d.detection_time <= ?
-            """,
-            (wide_start, wide_end),
-        ) as cursor:
+        async with self.db.execute(WAITING_IN_WINDOW_SQL, (wide_start, wide_end)) as cursor:
             rows = await cursor.fetchall()
 
-        waiting: dict[str, tuple[datetime, int, ReviewReason, Optional[int]]] = {}
-        for row_id, frigate_event, detection_time, display_name, category_name, score in rows:
+        waiting: dict[str, _WaitingCapture] = {}
+        for row_id, frigate_event, detection_time, display_name, category_name, score, deferred_at in rows:
             at = utc_naive_datetime(_parse_datetime(detection_time))
             if not window_start <= at < window_end:
                 continue
             reason = _waiting_reason(display_name, category_name, score, threshold)
             if reason:
-                waiting[frigate_event] = (at, int(row_id), reason, None)
+                waiting[frigate_event] = _WaitingCapture(
+                    at, int(row_id), reason, deferred_at=_stored_deferral(deferred_at)
+                )
         return waiting
 
     async def count_unresolved_in_window(
@@ -2320,11 +2535,14 @@ class DetectionRepository:
         new_species: list[tuple[Detection, int]],
         limit: int,
     ) -> tuple[list[ReviewQueueEntry], int, int]:
-        """What is waiting on a person, oldest first, with the full count however long the list is.
+        """What is waiting on a person, with the full count however long the list is.
 
         A detection waits when it is visible, no person has decided it, it falls inside the
         window, and it has no species or scores below the threshold. Each new species' latest
         sighting waits too, wherever it falls, and counts once if it qualifies both ways.
+
+        The captures nobody has skipped come first, oldest first, and the skipped ones after them
+        in the order they were skipped (#1183). A skipped capture is still waiting and still counted.
 
         The window's rows are judged here rather than in SQL, by the same functions that present
         them: SQLite's text handling differs from Python's on whitespace and non-ASCII labels, and
@@ -2338,13 +2556,17 @@ class DetectionRepository:
         )
         unresolved_count = len(waiting)
         newcomers = {detection.frigate_event: detection for detection, _sightings in new_species}
+        newcomer_deferrals = await self._review_deferrals([int(d.id or 0) for d in newcomers.values()])
         # "First of its kind here" is the sharper question than "shaky score".
         for detection, sightings in new_species:
             at = utc_naive_datetime(detection.detection_time)
-            waiting[detection.frigate_event] = (at, int(detection.id or 0), "new_species", sightings)
+            row_id = int(detection.id or 0)
+            waiting[detection.frigate_event] = _WaitingCapture(
+                at, row_id, "new_species", sightings, deferred_at=newcomer_deferrals.get(row_id)
+            )
 
-        ordered = sorted(waiting.items(), key=lambda item: item[1][:2])[: max(1, int(limit))]
-        to_read = [item[1][1] for item in ordered if item[0] not in newcomers]
+        ordered = sorted(waiting.items(), key=lambda item: _queue_position(item[1]))[: max(1, int(limit))]
+        to_read = [item[1].row_id for item in ordered if item[0] not in newcomers]
         detections: dict[str, Detection] = dict(newcomers)
         if to_read:
             placeholders = ",".join("?" for _ in to_read)
@@ -2362,11 +2584,64 @@ class DetectionRepository:
                     detections[detection.frigate_event] = detection
 
         entries = [
-            ReviewQueueEntry(detections[event], reason, sightings)
-            for event, (_at, _id, reason, sightings) in ordered
+            ReviewQueueEntry(detections[event], item.reason, item.sightings)
+            for event, item in ordered
             if event in detections
         ]
         return entries, len(waiting), unresolved_count
+
+    async def _review_deferrals(self, row_ids: Sequence[int]) -> dict[int, datetime]:
+        """When each of these captures was last skipped, for those that were."""
+        if not row_ids:
+            return {}
+        placeholders = ",".join("?" for _ in row_ids)
+        async with self.db.execute(
+            f"SELECT id, review_deferred_at FROM detections WHERE id IN ({placeholders}) "
+            "AND review_deferred_at IS NOT NULL",
+            list(row_ids),
+        ) as cursor:
+            return {int(row_id): _stored_deferral(value) for row_id, value in await cursor.fetchall()}
+
+    async def defer_review(self, frigate_event: str) -> Optional[bool]:
+        """Send a capture to the back of Needs your call (#1183). None when there is no such capture.
+
+        A decided or hidden capture, or one outside the longest supported queue lookback, is left
+        unchanged. Skipping again moves it behind the captures skipped since.
+        """
+        await self.db.execute("BEGIN IMMEDIATE")
+        try:
+            async with self.db.execute(
+                "SELECT id, detection_time, is_hidden, manual_tagged FROM detections WHERE frigate_event = ?",
+                (frigate_event,),
+            ) as cursor:
+                capture = await cursor.fetchone()
+            if capture is None:
+                return None
+            row_id, detection_time, hidden, decided = capture
+            now = utc_naive_now()
+            cutoff = now - timedelta(days=REVIEW_QUEUE_MAX_NEW_SPECIES_DAYS)
+            if hidden or decided or not cutoff <= utc_naive_datetime(_parse_datetime(detection_time)) < now:
+                return False
+            async with self.db.execute(
+                "SELECT last_deferred_at FROM review_deferral_clock WHERE singleton = 1"
+            ) as cursor:
+                previous = await cursor.fetchone()
+            # Reserve the next time in SQLite's write order. Undo can restore a cleared mark,
+            # so the last assigned time must survive even when no capture currently has it.
+            if previous:
+                now = max(now, utc_naive_datetime(_parse_datetime(previous[0])) + timedelta(microseconds=1))
+            deferred_at = serialize_storage_datetime(now)
+            await self.db.execute(
+                "INSERT INTO review_deferral_clock (singleton, last_deferred_at) VALUES (1, ?) "
+                "ON CONFLICT (singleton) DO UPDATE SET last_deferred_at = excluded.last_deferred_at",
+                (deferred_at,),
+            )
+            await self.db.execute("UPDATE detections SET review_deferred_at = ? WHERE id = ?", (deferred_at, row_id))
+            await self.db.commit()
+            return True
+        finally:
+            if self.db.in_transaction:
+                await self.db.rollback()
 
     async def delete_by_frigate_event(self, frigate_event: str, *, preserve_favorites: bool = False) -> bool:
         """Delete a detection by Frigate event ID. Returns True if deleted."""
@@ -3085,12 +3360,11 @@ class DetectionRepository:
         elif not include_hidden:
             conditions.append("(d.is_hidden = 0 OR d.is_hidden IS NULL)")
 
-        if start_date:
-            conditions.append("d.detection_time >= ?")
-            params.append(start_date.isoformat(sep=" "))
-        if end_date:
-            conditions.append("d.detection_time <= ?")
-            params.append(end_date.isoformat(sep=" "))
+        window_conditions, window_params = utc_window_conditions(
+            "d.detection_time", start_date, end_date, end_inclusive=True
+        )
+        conditions += window_conditions
+        params += window_params
         if species:
             species_condition, species_params = await self._build_canonical_species_condition(
                 detection_alias="d",
@@ -3157,6 +3431,8 @@ class DetectionRepository:
             query += " ORDER BY d.detection_time ASC, d.id ASC"
         elif sort == "confidence":
             query += " ORDER BY d.score DESC, d.detection_time DESC, d.id DESC"
+        elif sort == "newest_utc":
+            query += f" ORDER BY {stored_utc_sql('d.detection_time')} DESC, d.id DESC"
         else:  # newest (default)
             query += " ORDER BY d.detection_time DESC, d.id DESC"
 
@@ -3259,12 +3535,11 @@ class DetectionRepository:
         elif not include_hidden:
             conditions.append("(d.is_hidden = 0 OR d.is_hidden IS NULL)")
 
-        if start_date:
-            conditions.append("d.detection_time >= ?")
-            params.append(start_date.isoformat(sep=" "))
-        if end_date:
-            conditions.append("d.detection_time <= ?")
-            params.append(end_date.isoformat(sep=" "))
+        window_conditions, window_params = utc_window_conditions(
+            "d.detection_time", start_date, end_date, end_inclusive=True
+        )
+        conditions += window_conditions
+        params += window_params
         if species:
             species_condition, species_params = await self._build_canonical_species_condition(
                 detection_alias="d",
@@ -3459,25 +3734,41 @@ class DetectionRepository:
             rows = await cursor.fetchall()
             return [row[0] for row in rows]
 
-    async def latest_rejected_species(self, detection_id: int) -> tuple[str, BlockedSpeciesEntry] | None:
-        async with self.db.execute(
-            """
-            SELECT json_extract(classification_json, '$.category_name'),
-                   json_extract(classification_json, '$.scientific_name'),
-                   json_extract(classification_json, '$.common_name'),
-                   json_extract(classification_json, '$.display_name'),
-                   json_extract(classification_json, '$.taxa_id')
-            FROM detection_species_rejections WHERE detection_id = ? ORDER BY id DESC LIMIT 1
-            """,
-            (detection_id,),
-        ) as cursor:
-            row = await cursor.fetchone()
-        if row is None:
-            return None
+    _REJECTED_SPECIES_COLUMNS = """
+        json_extract(classification_json, '$.category_name'),
+        json_extract(classification_json, '$.scientific_name'),
+        json_extract(classification_json, '$.common_name'),
+        json_extract(classification_json, '$.display_name'),
+        json_extract(classification_json, '$.taxa_id')
+    """
+
+    @staticmethod
+    def _rejected_species(row: tuple) -> tuple[str, BlockedSpeciesEntry]:
         category, scientific, common, display, taxa_id = row
         return category, BlockedSpeciesEntry(
             scientific_name=scientific or category, common_name=common or display, taxa_id=taxa_id
         )
+
+    async def latest_rejected_species(self, detection_id: int) -> tuple[str, BlockedSpeciesEntry] | None:
+        async with self.db.execute(
+            f"""SELECT {self._REJECTED_SPECIES_COLUMNS}
+                FROM detection_species_rejections WHERE detection_id = ? ORDER BY id DESC LIMIT 1""",
+            (detection_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return self._rejected_species(row) if row is not None else None
+
+    async def rejected_species_since(
+        self, rejection_id: int, *, other_than: int
+    ) -> list[tuple[str, BlockedSpeciesEntry]]:
+        """The species other captures had rejected after the given rejection, for undoing a block (#1179)."""
+        async with self.db.execute(
+            f"""SELECT {self._REJECTED_SPECIES_COLUMNS}
+                FROM detection_species_rejections WHERE id > ? AND detection_id != ? ORDER BY id""",
+            (rejection_id, other_than),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [self._rejected_species(row) for row in rows if row[0]]
 
     async def reject_species(self, detection_id: int, *, video_result_blocked: bool) -> None:
         """Archive the primary reading and clear it inside the caller's write transaction."""
@@ -3515,6 +3806,82 @@ class DetectionRepository:
                 detection_id,
             ),
         )
+
+    async def read_decision_state(self, frigate_event: str) -> DecisionState | None:
+        """The capture's decision fields and the rows a decision adds or replaces, for undo (#1179)."""
+        columns = ", ".join(DECISION_COLUMNS)
+        async with self.db.execute(
+            f"SELECT id, {columns} FROM detections WHERE frigate_event = ?", (frigate_event,)
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None:
+            return None
+        detection_id = int(row[0])
+        choice = None
+        if await self._table_exists("detection_species_choices"):
+            async with self.db.execute(
+                """SELECT category_name, display_name, scientific_name, common_name
+                   FROM detection_species_choices WHERE detection_id = ?""",
+                (detection_id,),
+            ) as cursor:
+                choice_row = await cursor.fetchone()
+            choice = tuple(choice_row) if choice_row is not None else None
+        feedback_ids: frozenset[int] = frozenset()
+        if await self._table_exists("classification_feedback"):
+            async with self.db.execute(
+                "SELECT id FROM classification_feedback WHERE frigate_event = ?", (frigate_event,)
+            ) as cursor:
+                feedback_ids = frozenset(int(r[0]) for r in await cursor.fetchall())
+        rejection_ids: frozenset[int] = frozenset()
+        if await self._table_exists("detection_species_rejections"):
+            async with self.db.execute(
+                "SELECT id FROM detection_species_rejections WHERE detection_id = ?", (detection_id,)
+            ) as cursor:
+                rejection_ids = frozenset(int(r[0]) for r in await cursor.fetchall())
+        return DecisionState(
+            detection_id=detection_id,
+            columns=dict(zip(DECISION_COLUMNS, row[1:])),
+            species_choice=choice,
+            feedback_ids=feedback_ids,
+            rejection_ids=rejection_ids,
+        )
+
+    async def restore_decision_state(
+        self,
+        *,
+        detection_id: int,
+        columns: Mapping[str, object],
+        species_choice: tuple[object, ...] | None,
+        remove_feedback_ids: Collection[int],
+        remove_rejection_ids: Collection[int],
+    ) -> None:
+        """Write a capture's prior decision state back inside the caller's write transaction."""
+        unknown = set(columns) - set(DECISION_COLUMNS)
+        if unknown:
+            raise ValueError(f"Not a decision column: {sorted(unknown)}")
+        if columns:
+            assignments = ", ".join(f"{column} = ?" for column in columns)
+            await self.db.execute(
+                f"UPDATE detections SET {assignments} WHERE id = ?", (*columns.values(), detection_id)
+            )
+        if await self._table_exists("detection_species_choices"):
+            await self.db.execute("DELETE FROM detection_species_choices WHERE detection_id = ?", (detection_id,))
+            if species_choice is not None:
+                await self.db.execute(
+                    """INSERT INTO detection_species_choices
+                       (detection_id, category_name, display_name, scientific_name, common_name)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    (detection_id, *species_choice),
+                )
+        if remove_feedback_ids:
+            await self.db.executemany(
+                "DELETE FROM classification_feedback WHERE id = ?", [(i,) for i in remove_feedback_ids]
+            )
+        if remove_rejection_ids:
+            await self.db.executemany(
+                "DELETE FROM detection_species_rejections WHERE id = ? AND detection_id = ?",
+                [(i, detection_id) for i in remove_rejection_ids],
+            )
 
     async def apply_manual_species_tag(
         self,
@@ -3792,9 +4159,11 @@ class DetectionRepository:
             """SELECT scientific_name, COALESCE(manual_common_name, common_name), taxa_id,
                       manual_common_name
                FROM taxonomy_cache
-               WHERE LOWER(scientific_name) = LOWER(?)
-                  OR LOWER(common_name) = LOWER(?)
-                  OR LOWER(manual_common_name) = LOWER(?)""",
+               WHERE (LOWER(scientific_name) = LOWER(?)
+                      OR LOWER(common_name) = LOWER(?)
+                      OR LOWER(manual_common_name) = LOWER(?))
+                 -- A cached miss keeps the searched text where a scientific name goes; it names nothing.
+                 AND COALESCE(is_not_found, 0) = 0""",
             (name, name, name),
         ) as cursor:
             row = await cursor.fetchone()
@@ -3817,6 +4186,7 @@ class DetectionRepository:
                    JOIN taxonomy_cache tc ON tc.taxa_id = tt.taxa_id
                    WHERE tt.language_code = ?
                      AND LOWER(tt.common_name) = LOWER(?)
+                     AND COALESCE(tc.is_not_found, 0) = 0
                    LIMIT 1""",
                 (language, name),
             ) as cursor:
@@ -3843,7 +4213,8 @@ class DetectionRepository:
                           tc.taxa_id, tt.common_name, tc.manual_common_name
                    FROM taxonomy_translations tt
                    JOIN taxonomy_cache tc ON tc.taxa_id = tt.taxa_id
-                   WHERE tt.language_code = ?""",
+                   WHERE tt.language_code = ?
+                     AND COALESCE(tc.is_not_found, 0) = 0""",
                 (language,),
             ) as cursor:
                 rows = await cursor.fetchall()
@@ -3863,7 +4234,8 @@ class DetectionRepository:
                 """SELECT tc.scientific_name, COALESCE(tc.manual_common_name, tc.common_name),
                           tc.taxa_id, tt.common_name, tc.manual_common_name
                    FROM taxonomy_translations tt
-                   JOIN taxonomy_cache tc ON tc.taxa_id = tt.taxa_id"""
+                   JOIN taxonomy_cache tc ON tc.taxa_id = tt.taxa_id
+                   WHERE COALESCE(tc.is_not_found, 0) = 0"""
             ) as cursor:
                 rows = await cursor.fetchall()
             for row in rows:
@@ -3878,7 +4250,8 @@ class DetectionRepository:
         if result["taxa_id"] is None and normalized_lookup:
             async with self.db.execute(
                 """SELECT scientific_name, COALESCE(manual_common_name, common_name),
-                          taxa_id, manual_common_name FROM taxonomy_cache"""
+                          taxa_id, manual_common_name FROM taxonomy_cache
+                   WHERE COALESCE(is_not_found, 0) = 0"""
             ) as cursor:
                 rows = await cursor.fetchall()
             for row in rows:
@@ -3959,7 +4332,9 @@ class DetectionRepository:
         # so display-label queries can match historical rows when label style changes.
         if taxa_id is not None:
             async with self.db.execute(
-                "SELECT scientific_name, common_name FROM taxonomy_cache WHERE taxa_id = ? LIMIT 1", (taxa_id,)
+                "SELECT scientific_name, common_name FROM taxonomy_cache"
+                " WHERE taxa_id = ? AND COALESCE(is_not_found, 0) = 0 LIMIT 1",
+                (taxa_id,),
             ) as cursor:
                 row = await cursor.fetchone()
                 if row:
@@ -4156,13 +4531,19 @@ class DetectionRepository:
             await self.db.rollback()
             raise
 
-    async def get_unknown_detections(self, *, limit: int | None = None) -> list[Detection]:
+    async def get_unknown_detections(
+        self, *, limit: int | None = None, captured_after: datetime | None = None
+    ) -> list[Detection]:
         """Get unresolved detections labeled as 'Unknown Bird', newest first."""
         join_sql, species_condition, params = await self._canonical_species_query_parts(
             detection_alias="d",
             species_name="Unknown Bird",
         )
         query_params = list(params)
+        age_filter = ""
+        if captured_after is not None:
+            age_filter = f"AND {stored_utc_sql('d.detection_time')} >= ?"
+            query_params.append(serialize_storage_datetime(captured_after))
         query = f"""
             SELECT {DETECTION_SELECT_COLUMNS}
             FROM detections d
@@ -4171,6 +4552,7 @@ class DetectionRepository:
             WHERE {species_condition}
               AND COALESCE(d.video_classification_status, '') NOT IN ('pending', 'processing')
               AND COALESCE(d.video_classification_error, '') NOT IN ('clip_not_retained', 'frigate_retention_expired')
+            {age_filter}
             ORDER BY d.detection_time DESC, d.id DESC
         """
         if limit is not None:
@@ -4191,10 +4573,11 @@ class DetectionRepository:
     async def get_detection_time_bounds(
         self, *, start_date: datetime | None = None, end_date: datetime | None = None
     ) -> tuple[datetime | None, datetime | None]:
-        """Return (min_detection_time, max_detection_time) across all detections."""
+        """Return the first and last visible capture instants as naive UTC."""
         bounds_sql, bounds_params = _history_bounds_sql(start_date, end_date, "detection_time")
+        instant = stored_utc_sql("detection_time")
         async with self.db.execute(
-            f"SELECT MIN(detection_time), MAX(detection_time) FROM detections WHERE (is_hidden = 0 OR is_hidden IS NULL){bounds_sql}",
+            f"SELECT MIN({instant}), MAX({instant}) FROM detections WHERE (is_hidden = 0 OR is_hidden IS NULL){bounds_sql}",
             bounds_params,
         ) as cursor:
             row = await cursor.fetchone()
@@ -4272,15 +4655,17 @@ class DetectionRepository:
         self, start: datetime, end: datetime, *, align_minutes: int = 0
     ) -> dict[str, int]:
         """Counts grouped by UTC hour bucket within [start, end), each starting ``align_minutes`` past the hour."""
+        window_sql, window_params = _window_sql("detection_time", start, end)
+        stamp = stored_second_sql("detection_time")
         query = f"""
-            SELECT {utc_hour_bucket_sql("detection_time", align_minutes)} as bucket, COUNT(*) as c
+            SELECT {utc_hour_bucket_sql(stamp, align_minutes)} as bucket, COUNT(*) as c
             FROM detections
-            WHERE detection_time >= ? AND detection_time < ?
+            WHERE {window_sql}
               AND (is_hidden = 0 OR is_hidden IS NULL)
             GROUP BY bucket
             ORDER BY bucket ASC
         """
-        async with self.db.execute(query, (start, end)) as cursor:
+        async with self.db.execute(query, window_params) as cursor:
             rows = await cursor.fetchall()
         return {row[0]: int(row[1] or 0) for row in rows if row and row[0]}
 
@@ -4291,18 +4676,20 @@ class DetectionRepository:
         - YYYY-MM-DDT00:00:00Z for AM
         - YYYY-MM-DDT12:00:00Z for PM
         """
-        query = """
+        window_sql, window_params = _window_sql("detection_time", start, end)
+        stamp = stored_second_sql("detection_time")
+        query = f"""
             SELECT
-                date(detection_time) as d,
-                CASE WHEN CAST(strftime('%H', detection_time) AS integer) < 12 THEN 0 ELSE 12 END as hour_start,
+                date({stamp}) as d,
+                CASE WHEN CAST(strftime('%H', {stamp}) AS integer) < 12 THEN 0 ELSE 12 END as hour_start,
                 COUNT(*) as c
             FROM detections
-            WHERE detection_time >= ? AND detection_time < ?
+            WHERE {window_sql}
               AND (is_hidden = 0 OR is_hidden IS NULL)
             GROUP BY d, hour_start
             ORDER BY d ASC, hour_start ASC
         """
-        async with self.db.execute(query, (start, end)) as cursor:
+        async with self.db.execute(query, window_params) as cursor:
             rows = await cursor.fetchall()
         out: dict[str, int] = {}
         for d, hour_start, c in rows:
@@ -4315,29 +4702,33 @@ class DetectionRepository:
 
     async def get_timebucket_counts_daily(self, start: datetime, end: datetime) -> dict[str, int]:
         """Counts grouped by day within [start, end). Key is YYYY-MM-DD."""
-        query = """
-            SELECT date(detection_time) as d, COUNT(*) as c
+        window_sql, window_params = _window_sql("detection_time", start, end)
+        stamp = stored_second_sql("detection_time")
+        query = f"""
+            SELECT date({stamp}) as d, COUNT(*) as c
             FROM detections
-            WHERE detection_time >= ? AND detection_time < ?
+            WHERE {window_sql}
               AND (is_hidden = 0 OR is_hidden IS NULL)
             GROUP BY d
             ORDER BY d ASC
         """
-        async with self.db.execute(query, (start, end)) as cursor:
+        async with self.db.execute(query, window_params) as cursor:
             rows = await cursor.fetchall()
         return {row[0]: int(row[1] or 0) for row in rows if row and row[0]}
 
     async def get_timebucket_counts_monthly(self, start: datetime, end: datetime) -> dict[str, int]:
         """Counts grouped by month within [start, end). Key is YYYY-MM-01."""
-        query = """
-            SELECT strftime('%Y-%m-01', detection_time) as m, COUNT(*) as c
+        window_sql, window_params = _window_sql("detection_time", start, end)
+        stamp = stored_second_sql("detection_time")
+        query = f"""
+            SELECT strftime('%Y-%m-01', {stamp}) as m, COUNT(*) as c
             FROM detections
-            WHERE detection_time >= ? AND detection_time < ?
+            WHERE {window_sql}
               AND (is_hidden = 0 OR is_hidden IS NULL)
             GROUP BY m
             ORDER BY m ASC
         """
-        async with self.db.execute(query, (start, end)) as cursor:
+        async with self.db.execute(query, window_params) as cursor:
             rows = await cursor.fetchall()
         return {row[0]: int(row[1] or 0) for row in rows if row and row[0]}
 
@@ -4351,10 +4742,12 @@ class DetectionRepository:
         - unique_species
         - avg_confidence
         """
+        window_sql, window_params = _window_sql("d.detection_time", start, end)
+        stamp = stored_second_sql("d.detection_time")
         if bucket == "hour":
             query = f"""
                 SELECT
-                    {utc_hour_bucket_sql("d.detection_time", align_minutes)} as bucket,
+                    {utc_hour_bucket_sql(stamp, align_minutes)} as bucket,
                     COUNT(*) as c,
                     COUNT(DISTINCT COALESCE(
                         CAST(d.taxa_id AS TEXT),
@@ -4370,17 +4763,17 @@ class DetectionRepository:
                     )) as unique_species,
                     AVG(d.score) as avg_confidence
                 FROM detections d
-                WHERE d.detection_time >= ? AND d.detection_time < ?
+                WHERE {window_sql}
                   AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
                 GROUP BY bucket
                 ORDER BY bucket ASC
             """
-            params = (start, end)
+            params = window_params
         elif bucket == "halfday":
-            query = """
+            query = f"""
                 SELECT
-                    date(d.detection_time) as d,
-                    CASE WHEN CAST(strftime('%H', d.detection_time) AS integer) < 12 THEN 0 ELSE 12 END as hour_start,
+                    date({stamp}) as d,
+                    CASE WHEN CAST(strftime('%H', {stamp}) AS integer) < 12 THEN 0 ELSE 12 END as hour_start,
                     COUNT(*) as c,
                     COUNT(DISTINCT COALESCE(
                         CAST(d.taxa_id AS TEXT),
@@ -4396,16 +4789,16 @@ class DetectionRepository:
                     )) as unique_species,
                     AVG(d.score) as avg_confidence
                 FROM detections d
-                WHERE d.detection_time >= ? AND d.detection_time < ?
+                WHERE {window_sql}
                   AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
                 GROUP BY d, hour_start
                 ORDER BY d ASC, hour_start ASC
             """
-            params = (start, end)
+            params = window_params
         elif bucket == "day":
-            query = """
+            query = f"""
                 SELECT
-                    date(d.detection_time) as d,
+                    date({stamp}) as d,
                     COUNT(*) as c,
                     COUNT(DISTINCT COALESCE(
                         CAST(d.taxa_id AS TEXT),
@@ -4421,16 +4814,16 @@ class DetectionRepository:
                     )) as unique_species,
                     AVG(d.score) as avg_confidence
                 FROM detections d
-                WHERE d.detection_time >= ? AND d.detection_time < ?
+                WHERE {window_sql}
                   AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
                 GROUP BY d
                 ORDER BY d ASC
             """
-            params = (start, end)
+            params = window_params
         else:
-            query = """
+            query = f"""
                 SELECT
-                    strftime('%Y-%m-01', d.detection_time) as m,
+                    strftime('%Y-%m-01', {stamp}) as m,
                     COUNT(*) as c,
                     COUNT(DISTINCT COALESCE(
                         CAST(d.taxa_id AS TEXT),
@@ -4446,12 +4839,12 @@ class DetectionRepository:
                     )) as unique_species,
                     AVG(d.score) as avg_confidence
                 FROM detections d
-                WHERE d.detection_time >= ? AND d.detection_time < ?
+                WHERE {window_sql}
                   AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
                 GROUP BY m
                 ORDER BY m ASC
             """
-            params = (start, end)
+            params = window_params
 
         async with self.db.execute(query, params) as cursor:
             rows = await cursor.fetchall()
@@ -4525,67 +4918,69 @@ class DetectionRepository:
         placeholders = ",".join(["?"] * len(selected_labels))
         labels_params = tuple(selected_labels)
 
+        window_sql, window_params = _window_sql("detection_time", start, end)
+        stamp = stored_second_sql("detection_time")
         if bucket == "hour":
             query = f"""
                 SELECT
-                    strftime('%Y-%m-%dT%H:00:00Z', detection_time) as bucket_key,
+                    strftime('%Y-%m-%dT%H:00:00Z', {stamp}) as bucket_key,
                     display_name,
                     scientific_name,
                     COUNT(*) as c
                 FROM detections
-                WHERE detection_time >= ? AND detection_time < ?
+                WHERE {window_sql}
                   AND (is_hidden = 0 OR is_hidden IS NULL)
                   AND (display_name IN ({placeholders}) OR scientific_name IN ({placeholders}))
                 GROUP BY bucket_key, display_name, scientific_name
                 ORDER BY bucket_key ASC
             """
-            params = (start, end, *labels_params, *labels_params)
+            params = (*window_params, *labels_params, *labels_params)
         elif bucket == "halfday":
             query = f"""
                 SELECT
-                    date(detection_time) as d,
-                    CASE WHEN CAST(strftime('%H', detection_time) AS integer) < 12 THEN 0 ELSE 12 END as hour_start,
+                    date({stamp}) as d,
+                    CASE WHEN CAST(strftime('%H', {stamp}) AS integer) < 12 THEN 0 ELSE 12 END as hour_start,
                     display_name,
                     scientific_name,
                     COUNT(*) as c
                 FROM detections
-                WHERE detection_time >= ? AND detection_time < ?
+                WHERE {window_sql}
                   AND (is_hidden = 0 OR is_hidden IS NULL)
                   AND (display_name IN ({placeholders}) OR scientific_name IN ({placeholders}))
                 GROUP BY d, hour_start, display_name, scientific_name
                 ORDER BY d ASC, hour_start ASC
             """
-            params = (start, end, *labels_params, *labels_params)
+            params = (*window_params, *labels_params, *labels_params)
         elif bucket == "day":
             query = f"""
                 SELECT
-                    date(detection_time) as d,
+                    date({stamp}) as d,
                     display_name,
                     scientific_name,
                     COUNT(*) as c
                 FROM detections
-                WHERE detection_time >= ? AND detection_time < ?
+                WHERE {window_sql}
                   AND (is_hidden = 0 OR is_hidden IS NULL)
                   AND (display_name IN ({placeholders}) OR scientific_name IN ({placeholders}))
                 GROUP BY d, display_name, scientific_name
                 ORDER BY d ASC
             """
-            params = (start, end, *labels_params, *labels_params)
+            params = (*window_params, *labels_params, *labels_params)
         else:
             query = f"""
                 SELECT
-                    strftime('%Y-%m-01', detection_time) as m,
+                    strftime('%Y-%m-01', {stamp}) as m,
                     display_name,
                     scientific_name,
                     COUNT(*) as c
                 FROM detections
-                WHERE detection_time >= ? AND detection_time < ?
+                WHERE {window_sql}
                   AND (is_hidden = 0 OR is_hidden IS NULL)
                   AND (display_name IN ({placeholders}) OR scientific_name IN ({placeholders}))
                 GROUP BY m, display_name, scientific_name
                 ORDER BY m ASC
             """
-            params = (start, end, *labels_params, *labels_params)
+            params = (*window_params, *labels_params, *labels_params)
 
         async with self.db.execute(query, params) as cursor:
             rows = await cursor.fetchall()
@@ -4669,14 +5064,16 @@ class DetectionRepository:
                 species_name=name,
             )
 
+            window_sql, window_params = _window_sql("d.detection_time", start, end)
+            stamp = stored_second_sql("d.detection_time")
             if bucket == "hour":
                 query = f"""
                     SELECT
-                        {utc_hour_bucket_sql("d.detection_time", align_minutes)} as bucket_key,
+                        {utc_hour_bucket_sql(stamp, align_minutes)} as bucket_key,
                         COUNT(*) as c
                     FROM detections d
                     {join_sql}
-                    WHERE d.detection_time >= ? AND d.detection_time < ?
+                    WHERE {window_sql}
                       AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
                       AND {species_condition}
                     GROUP BY bucket_key
@@ -4685,12 +5082,12 @@ class DetectionRepository:
             elif bucket == "halfday":
                 query = f"""
                     SELECT
-                        date(d.detection_time) as d,
-                        CASE WHEN CAST(strftime('%H', d.detection_time) AS integer) < 12 THEN 0 ELSE 12 END as hour_start,
+                        date({stamp}) as d,
+                        CASE WHEN CAST(strftime('%H', {stamp}) AS integer) < 12 THEN 0 ELSE 12 END as hour_start,
                         COUNT(*) as c
                     FROM detections d
                     {join_sql}
-                    WHERE d.detection_time >= ? AND d.detection_time < ?
+                    WHERE {window_sql}
                       AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
                       AND {species_condition}
                     GROUP BY d, hour_start
@@ -4699,11 +5096,11 @@ class DetectionRepository:
             elif bucket == "day":
                 query = f"""
                     SELECT
-                        date(d.detection_time) as d,
+                        date({stamp}) as d,
                         COUNT(*) as c
                     FROM detections d
                     {join_sql}
-                    WHERE d.detection_time >= ? AND d.detection_time < ?
+                    WHERE {window_sql}
                       AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
                       AND {species_condition}
                     GROUP BY d
@@ -4712,18 +5109,18 @@ class DetectionRepository:
             else:
                 query = f"""
                     SELECT
-                        strftime('%Y-%m-01', d.detection_time) as m,
+                        strftime('%Y-%m-01', {stamp}) as m,
                         COUNT(*) as c
                     FROM detections d
                     {join_sql}
-                    WHERE d.detection_time >= ? AND d.detection_time < ?
+                    WHERE {window_sql}
                       AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
                       AND {species_condition}
                     GROUP BY m
                     ORDER BY m ASC
                 """
 
-            params = [start, end, *species_params]
+            params = [*window_params, *species_params]
             async with self.db.execute(query, params) as cursor:
                 rows = await cursor.fetchall()
 
@@ -4780,19 +5177,21 @@ class DetectionRepository:
                 detection_alias="d",
                 species_name=species_name,
             )
+        window_sql, window_params = _window_sql("d.detection_time", start, end)
+        stamp = stored_second_sql("d.detection_time")
         query = f"""
             SELECT
-                {utc_hour_bucket_sql("d.detection_time", align_minutes)} as bucket_start,
+                {utc_hour_bucket_sql(stamp, align_minutes)} as bucket_start,
                 COUNT(*) as c
             FROM detections d
             {join_sql}
-            WHERE d.detection_time >= ? AND d.detection_time < ?
+            WHERE {window_sql}
               AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
               AND {species_condition}
             GROUP BY bucket_start
             ORDER BY bucket_start ASC
         """
-        async with self.db.execute(query, (start, end, *species_params)) as cursor:
+        async with self.db.execute(query, (*window_params, *species_params)) as cursor:
             rows = await cursor.fetchall()
 
         out: list[tuple[datetime, int]] = []
@@ -4887,7 +5286,7 @@ class DetectionRepository:
         canonical_key = self._canonical_key_sql()
         taxonomy_join = self._taxonomy_join_sql()
         bounds_sql, bounds_params = _history_bounds_sql(start_date, end_date, "d.detection_time")
-        live_sql, live_params = _outside_ranges_sql(sealed_ranges, "d.detection_time")
+        live_sql, live_params = utc_outside_ranges_sql("d.detection_time", sealed_ranges)
         query = f"""
             SELECT
                 {canonical_key} as unified_id,
@@ -4958,7 +5357,7 @@ class DetectionRepository:
         from app.repositories.visit_repository import VisitRepository
 
         key_sql, join_sql = self._canonical_key_sql(), self._taxonomy_join_sql()
-        live_sql, live_params = _outside_ranges_sql(sealed_ranges, "d.detection_time")
+        live_sql, live_params = utc_outside_ranges_sql("d.detection_time", sealed_ranges)
         selected_sql, selected_params = "0", []
         if selected_species is not None:
             _, selected_sql, selected_params = await self._canonical_species_query_parts(
@@ -5016,8 +5415,16 @@ class DetectionRepository:
         audio_evidence_sql, audio_evidence_params = (
             await public_audio_evidence_sql(self.db) if public_audio_evidence else ("1 = 1", [])
         )
-        live_sql, live_params = _outside_ranges_sql(sealed_ranges, "d.detection_time")
+        live_sql, live_params = utc_outside_ranges_sql("d.detection_time", sealed_ranges)
+        span_sql, span_params = _window_sql("d.detection_time", prev_start, window_end)
+        instant = stored_utc_sql("d.detection_time")
+        current_window = f"{instant} >= bounds.current_start AND {instant} < bounds.current_end"
+        prior_window = f"{instant} >= bounds.previous_start AND {instant} < bounds.previous_end"
+        window_params = [
+            serialize_storage_datetime(bound) for bound in (window_start, window_end, prev_start, prev_end)
+        ]
         query = f"""
+            WITH bounds(current_start, current_end, previous_start, previous_end) AS (VALUES (?, ?, ?, ?))
             SELECT
                 {canonical_key} as unified_id,
                 COALESCE(MAX(tc.scientific_name), MAX(d.scientific_name)) as scientific_name,
@@ -5025,48 +5432,29 @@ class DetectionRepository:
                 MAX(d.display_name) as display_name,
                 COALESCE(MAX(d.taxa_id), MAX(tc.taxa_id)) as taxa_id,
 
-                SUM(CASE WHEN d.detection_time >= ? AND d.detection_time < ? AND {live_sql} THEN 1 ELSE 0 END) as window_count,
-                SUM(CASE WHEN d.detection_time >= ? AND d.detection_time < ? AND {live_sql} THEN 1 ELSE 0 END) as prev_count,
+                SUM(CASE WHEN {current_window} AND {live_sql} THEN 1 ELSE 0 END) as window_count,
+                SUM(CASE WHEN {prior_window} AND {live_sql} THEN 1 ELSE 0 END) as prev_count,
 
-                MIN(CASE WHEN d.detection_time >= ? AND d.detection_time < ? THEN d.detection_time ELSE NULL END) as window_first_seen,
-                MAX(CASE WHEN d.detection_time >= ? AND d.detection_time < ? THEN d.detection_time ELSE NULL END) as window_last_seen,
+                MIN(CASE WHEN {current_window} THEN {instant} ELSE NULL END) as window_first_seen,
+                MAX(CASE WHEN {current_window} THEN {instant} ELSE NULL END) as window_last_seen,
 
-                AVG(CASE WHEN d.detection_time >= ? AND d.detection_time < ? THEN d.score ELSE NULL END) as window_avg_confidence,
-                COUNT(DISTINCT CASE WHEN d.detection_time >= ? AND d.detection_time < ? THEN d.camera_name ELSE NULL END) as window_camera_count,
-                SUM(CASE WHEN d.detection_time >= ? AND d.detection_time < ? AND d.manual_tagged = 1 THEN 1 ELSE 0 END) as window_confirmed_count,
-                SUM(CASE WHEN d.detection_time >= ? AND d.detection_time < ? AND d.audio_confirmed = 1 AND {audio_evidence_sql} THEN 1 ELSE 0 END) as window_audio_confirmed_count,
-                SUM(CASE WHEN d.detection_time >= ? AND d.detection_time < ? THEN 1 ELSE 0 END) as window_scored_count
-            FROM detections d
+                AVG(CASE WHEN {current_window} THEN d.score ELSE NULL END) as window_avg_confidence,
+                COUNT(DISTINCT CASE WHEN {current_window} THEN d.camera_name ELSE NULL END) as window_camera_count,
+                SUM(CASE WHEN {current_window} AND d.manual_tagged = 1 THEN 1 ELSE 0 END) as window_confirmed_count,
+                SUM(CASE WHEN {current_window} AND d.audio_confirmed = 1 AND {audio_evidence_sql} THEN 1 ELSE 0 END) as window_audio_confirmed_count,
+                SUM(CASE WHEN {current_window} THEN 1 ELSE 0 END) as window_scored_count
+            FROM detections d CROSS JOIN bounds
             {taxonomy_join}
             WHERE (d.is_hidden = 0 OR d.is_hidden IS NULL)
-              AND d.detection_time >= ?
-              AND d.detection_time < ?
+              AND {span_sql}
             GROUP BY {canonical_key}
         """
         params = (
-            window_start,
-            window_end,
+            *window_params,
             *live_params,
-            prev_start,
-            prev_end,
             *live_params,
-            window_start,
-            window_end,
-            window_start,
-            window_end,
-            window_start,
-            window_end,
-            window_start,
-            window_end,
-            window_start,
-            window_end,
-            window_start,
-            window_end,
             *audio_evidence_params,
-            window_start,
-            window_end,
-            prev_start,
-            window_end,
+            *span_params,
         )
         async with self.db.execute(query, params) as cursor:
             rows = await cursor.fetchall()
@@ -5122,36 +5510,31 @@ class DetectionRepository:
         if not labels:
             return None
         placeholders = ",".join(["?"] * len(labels))
+        span_sql, span_params = _window_sql("detection_time", prev_start, window_end)
+        instant = stored_utc_sql("detection_time")
+        current_window = f"{instant} >= bounds.current_start AND {instant} < bounds.current_end"
+        prior_window = f"{instant} >= bounds.previous_start AND {instant} < bounds.previous_end"
+        window_params = [
+            serialize_storage_datetime(bound) for bound in (window_start, window_end, prev_start, prev_end)
+        ]
         query = f"""
+            WITH bounds(current_start, current_end, previous_start, previous_end) AS (VALUES (?, ?, ?, ?))
             SELECT
-                SUM(CASE WHEN detection_time >= ? AND detection_time < ? THEN 1 ELSE 0 END) as window_count,
-                SUM(CASE WHEN detection_time >= ? AND detection_time < ? THEN 1 ELSE 0 END) as prev_count,
-                MIN(CASE WHEN detection_time >= ? AND detection_time < ? THEN detection_time ELSE NULL END) as window_first_seen,
-                MAX(CASE WHEN detection_time >= ? AND detection_time < ? THEN detection_time ELSE NULL END) as window_last_seen,
-                AVG(CASE WHEN detection_time >= ? AND detection_time < ? THEN score ELSE NULL END) as window_avg_confidence,
-                COUNT(DISTINCT CASE WHEN detection_time >= ? AND detection_time < ? THEN camera_name ELSE NULL END) as window_camera_count
-            FROM detections
+                SUM(CASE WHEN {current_window} THEN 1 ELSE 0 END) as window_count,
+                SUM(CASE WHEN {prior_window} THEN 1 ELSE 0 END) as prev_count,
+                MIN(CASE WHEN {current_window} THEN {instant} ELSE NULL END) as window_first_seen,
+                MAX(CASE WHEN {current_window} THEN {instant} ELSE NULL END) as window_last_seen,
+                AVG(CASE WHEN {current_window} THEN score ELSE NULL END) as window_avg_confidence,
+                COUNT(DISTINCT CASE WHEN {current_window} THEN camera_name ELSE NULL END) as window_camera_count
+            FROM detections CROSS JOIN bounds
             WHERE (is_hidden = 0 OR is_hidden IS NULL)
               AND display_name IN ({placeholders})
-              AND detection_time >= ?
-              AND detection_time < ?
+              AND {span_sql}
         """
         params = (
-            window_start,
-            window_end,
-            prev_start,
-            prev_end,
-            window_start,
-            window_end,
-            window_start,
-            window_end,
-            window_start,
-            window_end,
-            window_start,
-            window_end,
+            *window_params,
             *labels,
-            prev_start,
-            window_end,
+            *span_params,
         )
         async with self.db.execute(query, params) as cursor:
             row = await cursor.fetchone()
@@ -5633,7 +6016,7 @@ class DetectionRepository:
             species_name=species_name,
         )
         bounds_sql, bounds_params = _history_bounds_sql(start_date, end_date, "d.detection_time")
-        live_sql, live_params = _outside_ranges_sql(sealed_ranges, "d.detection_time")
+        live_sql, live_params = utc_outside_ranges_sql("d.detection_time", sealed_ranges)
         async with self.db.execute(
             f"""
                 SELECT SUM(CASE WHEN {live_sql} THEN 1 ELSE 0 END), MIN(d.detection_time), MAX(d.detection_time),
@@ -5720,51 +6103,40 @@ class DetectionRepository:
         audio_evidence_sql, audio_evidence_params = (
             await public_audio_evidence_sql(self.db) if public_audio_evidence else ("1 = 1", [])
         )
-        live_sql, live_params = _outside_ranges_sql(sealed_ranges, "d.detection_time")
+        live_sql, live_params = utc_outside_ranges_sql("d.detection_time", sealed_ranges)
+        span_sql, span_params = _window_sql("d.detection_time", prev_start, window_end)
+        instant = stored_utc_sql("d.detection_time")
+        current_window = f"{instant} >= bounds.current_start AND {instant} < bounds.current_end"
+        prior_window = f"{instant} >= bounds.previous_start AND {instant} < bounds.previous_end"
+        window_params = [
+            serialize_storage_datetime(bound) for bound in (window_start, window_end, prev_start, prev_end)
+        ]
         async with self.db.execute(
             f"""
+                WITH bounds(current_start, current_end, previous_start, previous_end) AS (VALUES (?, ?, ?, ?))
                 SELECT
-                    SUM(CASE WHEN d.detection_time >= ? AND d.detection_time < ? AND {live_sql} THEN 1 ELSE 0 END) as window_count,
-                    SUM(CASE WHEN d.detection_time >= ? AND d.detection_time < ? AND {live_sql} THEN 1 ELSE 0 END) as prev_count,
-                    MIN(CASE WHEN d.detection_time >= ? AND d.detection_time < ? THEN d.detection_time ELSE NULL END) as window_first_seen,
-                    MAX(CASE WHEN d.detection_time >= ? AND d.detection_time < ? THEN d.detection_time ELSE NULL END) as window_last_seen,
-                    AVG(CASE WHEN d.detection_time >= ? AND d.detection_time < ? THEN d.score ELSE NULL END) as window_avg_confidence,
-                    COUNT(DISTINCT CASE WHEN d.detection_time >= ? AND d.detection_time < ? THEN d.camera_name ELSE NULL END) as window_camera_count,
-                    SUM(CASE WHEN d.detection_time >= ? AND d.detection_time < ? AND d.manual_tagged = 1 THEN 1 ELSE 0 END) as window_confirmed_count,
-                    SUM(CASE WHEN d.detection_time >= ? AND d.detection_time < ? AND d.audio_confirmed = 1 AND {audio_evidence_sql} THEN 1 ELSE 0 END) as window_audio_confirmed_count,
-                    SUM(CASE WHEN d.detection_time >= ? AND d.detection_time < ? THEN 1 ELSE 0 END) as window_scored_count
-                FROM detections d
+                    SUM(CASE WHEN {current_window} AND {live_sql} THEN 1 ELSE 0 END) as window_count,
+                    SUM(CASE WHEN {prior_window} AND {live_sql} THEN 1 ELSE 0 END) as prev_count,
+                    MIN(CASE WHEN {current_window} THEN {instant} ELSE NULL END) as window_first_seen,
+                    MAX(CASE WHEN {current_window} THEN {instant} ELSE NULL END) as window_last_seen,
+                    AVG(CASE WHEN {current_window} THEN d.score ELSE NULL END) as window_avg_confidence,
+                    COUNT(DISTINCT CASE WHEN {current_window} THEN d.camera_name ELSE NULL END) as window_camera_count,
+                    SUM(CASE WHEN {current_window} AND d.manual_tagged = 1 THEN 1 ELSE 0 END) as window_confirmed_count,
+                    SUM(CASE WHEN {current_window} AND d.audio_confirmed = 1 AND {audio_evidence_sql} THEN 1 ELSE 0 END) as window_audio_confirmed_count,
+                    SUM(CASE WHEN {current_window} THEN 1 ELSE 0 END) as window_scored_count
+                FROM detections d CROSS JOIN bounds
                 {join_sql}
                 WHERE (d.is_hidden = 0 OR d.is_hidden IS NULL)
-                  AND d.detection_time >= ?
-                  AND d.detection_time < ?
+                  AND {span_sql}
                   AND {species_condition}
             """,
             [
-                window_start,
-                window_end,
+                *window_params,
                 *live_params,
-                prev_start,
-                prev_end,
                 *live_params,
-                window_start,
-                window_end,
-                window_start,
-                window_end,
-                window_start,
-                window_end,
-                window_start,
-                window_end,
-                window_start,
-                window_end,
-                window_start,
-                window_end,
                 *audio_evidence_params,
-                window_start,
-                window_end,
                 # The rows span both windows, or prev_count could never be anything but 0.
-                prev_start,
-                window_end,
+                *span_params,
                 *params,
             ],
         ) as cursor:
@@ -5887,13 +6259,15 @@ class DetectionRepository:
 
     async def get_global_hourly_distribution(self, start_date: datetime, end_date: datetime) -> list[int]:
         """Get 24-element list of detection counts per hour for ALL species in range."""
+        window_sql, window_params = _window_sql("detection_time", start_date, end_date, end_inclusive=True)
+        stamp = stored_second_sql("detection_time")
         async with self.db.execute(
-            """SELECT strftime('%H', detection_time) as hour, COUNT(*)
+            f"""SELECT strftime('%H', {stamp}) as hour, COUNT(*)
                FROM detections 
-               WHERE detection_time >= ? AND detection_time <= ?
+               WHERE {window_sql}
                AND (is_hidden = 0 OR is_hidden IS NULL)
                GROUP BY hour""",
-            (start_date.isoformat(sep=" "), end_date.isoformat(sep=" ")),
+            window_params,
         ) as cursor:
             rows = await cursor.fetchall()
             distribution = [0] * 24
@@ -5911,9 +6285,10 @@ class DetectionRepository:
             species_name=species_name,
         )
         bounds_sql, bounds_params = _history_bounds_sql(start_date, end_date, "d.detection_time")
+        stamp = stored_second_sql("d.detection_time")
         async with self.db.execute(
             f"""
-                SELECT strftime('%Y-%m-%d %H:00:00', d.detection_time) as bucket_start, COUNT(*)
+                SELECT strftime('%Y-%m-%d %H:00:00', {stamp}) as bucket_start, COUNT(*)
                 FROM detections d
                 {join_sql}
                 WHERE ({species_condition}) AND (d.is_hidden = 0 OR d.is_hidden IS NULL){bounds_sql}
@@ -5935,12 +6310,13 @@ class DetectionRepository:
 
     async def get_camera_last_seen(self, start_date: datetime, end_date: datetime) -> dict[str, datetime]:
         """The latest visible detection per camera in a time range."""
+        window_sql, window_params = _window_sql("detection_time", start_date, end_date, end_inclusive=True)
         async with self.db.execute(
-            """SELECT camera_name, MAX(detection_time) FROM detections
-               WHERE detection_time >= ? AND detection_time <= ?
+            f"""SELECT camera_name, MAX(detection_time) FROM detections
+               WHERE {window_sql}
                  AND (is_hidden = 0 OR is_hidden IS NULL)
                GROUP BY camera_name""",
-            (start_date.isoformat(sep=" "), end_date.isoformat(sep=" ")),
+            window_params,
         ) as cursor:
             rows = await cursor.fetchall()
         return {str(row[0]): _parse_datetime(row[1]) for row in rows if row[0] and row[1]}
@@ -6046,13 +6422,14 @@ class DetectionRepository:
     ) -> int:
         """Count confirmations, with current public evidence for anonymous summaries."""
         evidence_sql, evidence_params = await public_audio_evidence_sql(self.db) if public_evidence else ("1 = 1", [])
+        window_sql, window_params = _window_sql("d.detection_time", start_date, end_date, end_inclusive=True)
         async with self.db.execute(
             f"""SELECT COUNT(*) FROM detections d
-               WHERE d.detection_time >= ? AND d.detection_time <= ?
+               WHERE {window_sql}
                AND d.audio_confirmed = 1
                AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
                AND {evidence_sql}""",
-            [serialize_storage_datetime(start_date), serialize_storage_datetime(end_date), *evidence_params],
+            [*window_params, *evidence_params],
         ) as cursor:
             row = await cursor.fetchone()
             return int(row[0] or 0)

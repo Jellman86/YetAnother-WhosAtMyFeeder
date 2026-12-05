@@ -116,6 +116,8 @@ describe('Health page', () => {
         expect(errorsSource).not.toContain("'jobs.errors_metric_in_flight'");
         expect(errorsSource).not.toContain("'jobs.errors_metric_capacity'");
         expect(errorsSource).toContain('videoSummary()');
+        expect(errorsSource).toContain('videoClassifierCard.settledByReason.length > 0');
+        expect(errorsSource).toContain('data-health-video-settled');
         // A quiet pipeline with the broker down is unmeasured, not healthy.
         expect(errorsSource).toContain('pipelineCardStatus(eventPipelineVerdict(');
         // The broker's errno text is worded from its cause code and kept under Technical details.

@@ -36,6 +36,7 @@ describe('diagnosticWordsKey', () => {
             'video_queue_full',
             'video_timeout',
             'video_cancelled',
+            'video_backlog_settled',
             'video_exception',
             'video_photo_update',
             'auto_classify_retry_after_worker_failure',
@@ -76,6 +77,18 @@ describe('diagnosticWordsKey', () => {
             expect(words[key]?.title?.trim().length ?? 0, `missing English title for ${key}`).toBeGreaterThan(0);
             expect(words[key]?.next?.trim().length ?? 0, `missing English next step for ${key}`).toBeGreaterThan(0);
         }
+    });
+
+    it('words a slow save apart from a failed one, so a busy disk is not reported as a full one', () => {
+        // Past its 6-second threshold a save is warned about, not stopped (#1191).
+        expect(diagnosticWordsKey('save_slow')).toBe('save_slow');
+        const words = enJobs.diagnostic_words as Record<string, { title: string; next: string }>;
+        expect(words.save_slow.title).not.toMatch(/could not|failed|error|dropped/i);
+        expect(words.save_slow.next).not.toMatch(/full|free space/i);
+        // A failed save may have come after the database write, so it never claims the capture is gone.
+        expect(words.save_and_notify_failed.next).toMatch(/may be missing/);
+        expect(words.save_and_notify_failed.next).toMatch(/full or cannot be written to/);
+        expect(words.save_and_notify_failed.next).not.toMatch(/technical details/i);
     });
 
     it('gives any other code a generic cause, never the raw message as its title', () => {

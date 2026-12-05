@@ -36,7 +36,10 @@ A message is a small JSON object. Every field is optional:
 
 YA-WAMF applies the same rules as a refill recorded by hand:
 
-- A time in the future, or a camera YA-WAMF does not watch, is refused.
+- A time in the future, or a camera YA-WAMF does not watch, is refused. With no camera chosen
+  under Cameras to watch, every Frigate camera is watched, so any camera Frigate lists is accepted.
+  Frigate's list is read at most once a minute, however many messages arrive. If Frigate cannot be
+  reached when the message arrives, a message naming a camera is refused.
 - Two refills of the same camera (or of no camera) within 15 minutes are one refill. A
   door that opens and closes, or a button pressed twice, records once.
 - The same `id` records one refill, even when the message is delivered again. A refill keeps up
@@ -56,9 +59,11 @@ an `id`, so each delivery is the same refill, and an `at` time, so a late delive
 the time of the refill and not when it arrived. A retained message without either is ignored.
 An empty message, which is how a retained message is cleared, is always ignored.
 
-It is simplest not to retain these messages at all. If you do, and you delete a refill a retained
-message recorded, clear the retained message first (publish an empty retained message to the
-topic). Otherwise the next reconnect records that refill again.
+It is simplest not to retain these messages at all. If you do, YA-WAMF remembers up to 500
+event IDs from deleted refills and refuses a message carrying one, so a reconnect or restart
+does not record it again while its ID is remembered. The refusal is logged as
+`deleted_refill`. To stop that delivery altogether, clear the retained message (publish an empty
+retained message to the topic).
 
 ## Home Assistant
 

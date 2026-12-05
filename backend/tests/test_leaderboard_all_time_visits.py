@@ -237,7 +237,7 @@ async def test_counting_openings_agrees_with_numbering_every_visit_across_varied
     """
     import random
 
-    from app.repositories.detection_repository import _outside_ranges_sql
+    from app.repositories.utc_window import utc_outside_ranges_sql
 
     rng = random.Random(1148)
     tag = uuid.uuid4().hex[:8]
@@ -331,7 +331,7 @@ async def test_counting_openings_agrees_with_numbering_every_visit_across_varied
                                 sealed_ranges=sealed,
                                 selected_species=selected,
                             )
-                            live_sql, live_params = _outside_ranges_sql(sealed, "d.detection_time")
+                            live_sql, live_params = utc_outside_ranges_sql("d.detection_time", sealed)
                             spans = ((window_start, window_end), (prev_start, prev_end))
                             numbered = await _numbered_visit_counts(
                                 db,

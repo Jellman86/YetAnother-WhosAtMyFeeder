@@ -79,5 +79,39 @@ describe('video classifier health card state', () => {
         });
 
         expect(state.status).toBe('queued');
+        expect(state.settledByReason).toEqual([]);
+    });
+
+    it('parses settled_jobs_by_reason as positive integers sorted by count descending then reason ascending', () => {
+        const state = getVideoClassifierCardState({
+            video_classifier: {
+                active: 0,
+                pending: 0,
+                circuit_open: false,
+                failure_count: 0,
+                settled_jobs_by_reason: {
+                    stale_timeout: 2,
+                    auto_video_off: 7,
+                    auto_video_backlog_expired: 2,
+                    ignored_zero: 0,
+                    ignored_negative: -3,
+                    ignored_float: 1.5,
+                    ignored_nan: Number.NaN,
+                    ignored_string: '4'
+                }
+            }
+        });
+
+        expect(state.settledByReason).toEqual([
+            { reason: 'auto_video_off', count: 7 },
+            { reason: 'auto_video_backlog_expired', count: 2 },
+            { reason: 'stale_timeout', count: 2 }
+        ]);
+    });
+
+    it('defaults settledByReason to empty when absent or malformed', () => {
+        expect(getVideoClassifierCardState(null).settledByReason).toEqual([]);
+        expect(getVideoClassifierCardState({ video_classifier: { settled_jobs_by_reason: null } }).settledByReason).toEqual([]);
+        expect(getVideoClassifierCardState({ video_classifier: { settled_jobs_by_reason: [] } }).settledByReason).toEqual([]);
     });
 });

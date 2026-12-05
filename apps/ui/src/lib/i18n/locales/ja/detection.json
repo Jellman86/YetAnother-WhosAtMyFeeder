@@ -260,7 +260,11 @@
       "model_crop": "AI切り抜き",
       "frigate_region_crop": "Frigateが追跡した範囲"
     },
-    "blocked_label": "ブロック対象の種に一致: 適用されません"
+    "blocked_label": "ブロック対象の種に一致: 適用されません",
+    "settled_auto_title": "動画は自動解析されませんでした",
+    "settled_auto_off": "この訪問が解析される前に自動動画解析が無効になったため、スナップショットの識別結果が保持されました。",
+    "settled_auto_backlog_expired": "この訪問は動画解析の待機列で24時間以上経過したため、新しい訪問を優先して取り消されました。スナップショットの識別結果が保持されました。",
+    "analyse_video_action": "動画を解析"
   },
   "card_analysis": {
     "title": "検出を解析中",
@@ -327,7 +331,9 @@
       "non_bird": "動画フレームが鳥以外のラベルに一致しました。",
       "blocked_label": "動画フレームがブロックリストの種に一致しました。",
       "low_confidence": "動画フレームのスコアが最小信頼度の設定を下回りました。",
-      "out_of_range": "動画フレームで判定された種は地域の分布範囲外でした。"
+      "out_of_range": "動画フレームで判定された種は地域の分布範囲外でした。",
+      "auto_video_off": "この訪問が解析される前に自動動画解析が無効になりました。",
+      "auto_video_backlog_expired": "この訪問は動画解析の待機列で24時間以上経過したため、新しい訪問を優先して取り消されました。"
     },
     "snapshot_scanning": "スナップショットをスキャン中",
     "unchanged_reason_out_of_range": "モデルが挙げた種は eBird があなたの地域で一度も記録していないため、既存の識別を維持しました。"

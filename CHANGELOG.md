@@ -6,6 +6,202 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [2.26.3] - 2026-12-05
+
+### Needs your call
+
+- **Undo the last decision in Needs your call.** A quick click on the wrong species was saved at once, and the only way back was to find the capture again and pick once more. Now, after each decision, the dialog's header says what was saved, such as *Saved as Eurasian Tree Sparrow.*, with an **Undo** button beside it. Undo puts the capture back exactly as it was and takes you back to it in the queue, for a species pick, a confirmation, Unknown bird, **Not a bird, hide it** and **Block this species**. Undoing a block takes the species off the blocked list only if that block put it there and no later block of another capture still relies on it. The line stays until your next decision or until you close the dialog, and it never times out while you read it. If anything changed the capture after your decision, such as another tab or a finished video result, Undo says so and changes nothing. **Delete permanently** still cannot be undone. Thanks to @miroslawkluz for the suggestion. (#1179)
+- **Skip for now sends a capture to the back of Needs your call.** Skipping only moved the walkthrough on, so the captures you skipped were first again the next time you opened the queue, ahead of ones nobody had looked at. On a busy feeder that meant the same hard few kept coming back. Now a skipped capture comes round once more at the end of the walkthrough, and a second skip leaves it for next time. The skip is saved, so the next time you open the queue, on any device, the captures nobody has looked at come first and the skipped ones follow in the order you skipped them. Skipped captures stay in the queue and in the count, still leave it when they fall out of the Dashboard window, and lose the skip once you decide, hide or delete them; Undo puts the skip back with the rest of the capture. While you work, the walkthrough checks with YA-WAMF, so a capture decided or hidden in another tab leaves it and is counted as no longer waiting, and it says the queue is clear only once that is true. **Not a bird, hide it** now always hides, so on a capture someone else already hid it no longer shows it again. Thanks to @darkslen1 for the report and the careful trace. (#1183)
+- **Needs your call no longer says "Saving the skip." for ever.** When the server refused a skip
+  because the capture had just been decided or hidden in another tab, and the capture then came
+  back into the queue, the summary kept saying it was saving. It now says the skip was not saved,
+  so that capture may come first again next time.
+- **Undoing a block lets the capture leave the walkthrough.** After **Block this species** and
+  **Undo**, a capture decided or hidden in another tab stayed on screen with its buttons until the
+  walkthrough ended. It now leaves as soon as the queue no longer lists it.
+- **Needs your call answers faster on a long history.** The queue is read again after every
+  decision, and that read now goes straight to the window's captures instead of walking the whole
+  history: under 1 ms instead of about 40 ms on 200,000 captures.
+- **The species picker opens on your feeder's own species, and nothing else.** In **Needs your call** and in **Pick a different species** on a record, the list under **Seen at this feeder** was topped up to twenty with model labels this feeder had never recorded, with the same one-click **Identify**, so a stray click could name a bird wrongly and the padding pushed real visitors off the list. The list now holds only species recorded on a visible capture here, most recorded first, up to fifty, so a well-watched garden's rare visitors fit too. Unknown bird and blocked species are left out, and so is the species the capture already carries. Typing still searches every species, under **All species**. A feeder with no history yet says so and points at the search, and one whose only species is the capture's own says there are no others yet. The Explorer's bulk species picker and the species for a counted bird open the same way. If the list cannot load, it says so instead of showing model labels. `GET /api/species/search` with an empty `q` now returns only recorded species (see `docs/api.md`). Thanks to @darkslen1 for tracing it. (#1175)
+- **The species picker opens faster, and never offers a species you blocked.** "Seen at this
+  feeder" is ranked from one index instead of every capture, three to four times faster on a long
+  history. A recorded name that the name lookup only now recognises as a blocked species is left
+  out, so a click on it can no longer be refused.
+
+### eBird
+
+- **eBird sightings link to their checklists and say how many birds were seen.** Each nearby report now opens its eBird
+  checklist, counts read **1 bird**, **5 birds** or **Present** instead of "x1" or a blank, a place with several
+  checklists groups them under one row you can expand, and **Show all places** reveals the rest instead of cutting the
+  list off. Thanks to @aav7fl for the suggestions. (#1173)
+- **A species card opened on a subspecies group lists that bird's recent sightings.** Notable
+  nearby lists rare reports as birders entered them, sometimes as a subspecies group such as
+  **Fox Sparrow (Red)**. Opening one showed no recent sightings, because the card asked eBird
+  for the group, and eBird answers that question only for a whole species. The card now asks for
+  the species the group belongs to, so it lists every nearby Fox Sparrow report, the group's
+  included, each still marked with what eBird decided about it. A card opened from Notable nearby
+  also uses the eBird code the report carried rather than looking its name up again. Thanks to
+  @aav7fl for testing the first fix and finding this one. (#1173)
+- **A species' recent eBird sightings include the reports eBird has not reviewed yet.** Notable
+  nearby already listed unconfirmed rarities, but opening one showed no recent sightings until
+  eBird's reviewers had accepted the reports, which can take days. The species card and a record's
+  reference now ask eBird for those reports too, and say what eBird decided about each one, the
+  same in the list and on its map pin: **Valid observation**, **Unconfirmed, not reviewed yet**,
+  **Not confirmed by eBird reviewers**, or **Unconfirmed** when eBird does not say whether anyone
+  reviewed it. A report eBird gives no verdict on is shown without a claim either way. When a report
+  is still waiting, a line under the list says eBird's reviewers may still reject it. Thanks to
+  @aav7fl for the report. (#1173)
+- **Visitors' eBird searches stay on your feeder's area.** With public access on, a visitor could
+  send their own coordinates to the eBird sightings and notable reads and spend your eBird key on
+  any place in the world, with no limit on how often. A visitor's search now always centres on the
+  location at the precision you share, and both reads are held to the guest rate limit like the
+  other public pages. As the owner you can still search another place, but only at a real
+  coordinate (see [the API reference](docs/api.md)).
+
+### Leaderboard and refills
+
+- **Record a refill before the first bird of the day.** On an early **Today** with no visits yet,
+  the Leaderboard still says "No visits yet today", and now shows the chart and **Record a refill**
+  beneath it. The refill is marked on the empty chart once it is saved. The chart's count axis also
+  steps in whole captures, so a quiet or empty day no longer reads "0 0 1 1". Thanks to
+  @miroslawkluz for the report (#1174).
+- **The refill dialog offers your cameras when every Frigate camera is watched.** With no camera
+  chosen under **Cameras to watch**, the dialog offered only **No camera**, and a refill naming a
+  camera was refused. It now asks Frigate for its camera list, as Settings does, for the dialog, the
+  API and the MQTT refill topic. If Frigate cannot be reached, the dialog says why only **No camera**
+  is offered. `GET /api/refills/cameras` returns the list (see [the API reference](docs/api.md#feeder-refills)).
+- **Include Unknown bird now changes Captures over time too.** On the Leaderboard, ticking
+  **Include Unknown bird** updated the table, the composition and the heatmaps, but Captures over
+  time kept Unknown bird inside **Other** until you changed the period. The chart now reads its
+  series again as soon as you tick or untick the box: ticked, Unknown bird has its own series and
+  **Other** holds only the species without a colour of their own; unticked, it is as before. Only
+  the chart is read again, so the rest of the page stays as it is, and an answer for an earlier
+  click never replaces a newer one. Thanks to @darkslen1 for tracing it. (#1176)
+- **A photograph on the Leaderboard's wall opens the capture it shows.** Clicking or tapping a
+  photograph under "Photographs of recent visits to this feeder" used to open the species, whose
+  **Recent captures** lists only the five newest, so the visit you picked was often not there, and on
+  a phone it could not be reached at all. Each photograph now opens the record of that capture in
+  Explorer, on mouse, keyboard and touch, including visits the rankings do not name. The species is
+  still one step away: its rankings row, the pinned **Open {species}** and a new **Open {species}**
+  button in the photograph's preview beside **Open the record**. Tab reaches the preview's actions.
+  Thanks to @darkslen1 for the report and the trace (#1185).
+- **A deleted refill stays deleted.** A refill sent over MQTT as a retained message came back after
+  the next reconnect or restart, because the broker delivered the message again. YA-WAMF now
+  remembers up to 500 event IDs from deleted refills and refuses a message that carries one.
+  See [Feeder refills over MQTT](docs/integrations/feeder-refills-mqtt.md#retained-messages).
+
+### Audio history
+
+- **Audio history stays on screen while it refreshes.** Hiding a call, restoring one, hiding several
+  at once or pressing **Undo** used to swap the whole call log for loading rows and the figures for
+  placeholders until the page had been read again, so the page flashed. Now the call you hid or
+  restored leaves the list at once, the rest of the list and the figures stay where they are, and
+  the counts change when the new reading arrives. The **Refresh** button shows that the page is
+  busy. If that reading fails, the earlier one stays and the page says it may be out of date. A
+  language change and an ordinary guest refresh keep the list on screen too. If a call is hidden,
+  guest Audio history clears the shared reading until it can refresh. A different window, filter,
+  search or page still shows the loading rows. Thanks to @darkslen1 for tracing it. (#1186)
+- **Audio history no longer says "No calls match" while it still counts calls.** Hiding the last
+  call on a page left an empty list under a non-zero total while the list was read again, and after
+  a failed refresh. The page now says no calls are left on this page and that the list is being
+  read again, or how to read it again.
+
+### Health, storage and Settings
+
+- **A slow save is no longer cut off at 6 seconds or blamed on your disk space.** When saving a
+  capture took more than 6 seconds, YA-WAMF stopped the save and Health said **A visit was named
+  but could not be saved**, with advice to check free space, even when the disk had room and the
+  database had already kept the capture. Now a save past 6 seconds is not stopped there; it keeps
+  the 90 seconds every Frigate message already has, and Health records **Saving a capture took
+  longer than usual.** as a notice without changing the Health verdict. A save that stops with an
+  error now says **Saving a capture stopped with an error.**, that the capture may be missing,
+  and to check first that the data folder is not full or read-only. Thanks to @byrnes-patrick for
+  the report and the diagnostics file. (#1191)
+- **Space used and Archived favourites no longer say "Measuring…" with no end.** If the storage
+  measurement never finished, the server kept calling it running, so the page waited ten minutes
+  and Retry went back to the same stuck measurement. Now a measurement that has not finished
+  within two minutes is reported as not finished, with **Retry**; one that finishes in time still
+  shows its figures. While the earlier measurement is still running, Retry waits on it again
+  instead of starting a second one. After a few seconds of measuring, the page says that a large
+  media folder on a busy disk can take a few minutes. No figure is shown until one has been
+  measured. Thanks again to @byrnes-patrick. (#1191)
+- **An open Settings tab no longer undoes a block.** Blocking a species in **Needs your call**, or
+  pressing **Undo** on that block, and then saving any setting in a Settings tab opened earlier used
+  to write the tab's old blocked list back, so the species came off the list again (or went back on).
+  A save now applies only the blocked species and labels you added or removed in that tab, and a
+  Settings tab whose blocked list you have not edited follows a change made elsewhere as it happens.
+  See `blocked_species_base` in [the API reference](docs/api.md).
+- **Old Settings addresses for Health open Health straight away.** `/settings#health` and
+  `/settings/#health` took several seconds and could stall, because Settings rewrote the address in
+  a loop. With unsaved changes, Settings now asks once before leaving.
+
+### Video analysis, backups and hardware decode
+
+- **Video analysis keeps up with new birds, and stops when you turn it off.** On a busy feeder the
+  video queue could fill to its 1,000-job limit and stay there: every restart, and every minute in
+  between, refilled it from the oldest waiting captures, so a bird that had just arrived waited behind
+  days of older work, and the work carried on after automatic video analysis was turned off. Now each
+  waiting job records who started it (automatic analysis, your own request, or **Analyse all
+  unknowns**). Your own requests get priority and automatic work runs newest capture first. Waiting
+  jobs come back from the database 200 at a time instead of refilling the whole queue. With automatic
+  analysis off, automatic jobs are no longer run: they go back to not analysed, so you can still
+  analyse any of them by hand, while your own requests and batch runs carry on. Automatic work whose
+  capture is more than a day old goes back to not analysed instead of waiting forever, and a waiting
+  job on a hidden capture is cleaned up even while the queue is busy. Health and the Jobs lanes now
+  report the jobs waiting in the database separately from the memory queue
+  ([video analysis](docs/features/video-analysis.md#waiting-work-and-the-backlog)). Thanks to
+  @darkslen1 for the detailed report and code trace. (#1213)
+
+  **Before you update**, let any video batch finish or start it again for the remaining captures
+  after updating. Waiting jobs from an older version count as automatic. If automatic analysis is
+  off or a waiting capture is already more than a day old, its job returns to not analysed.
+- **Clearer automatic video analysis status.** The Jobs banner separates captures in the queue from
+  captures waiting to enter it and notes when a waiting count is older than two minutes. Health now
+  summarises video jobs cleared automatically, the daily analysis setting explains when automatic
+  runs pause and how to run analysis yourself, and individual records note when automatic video
+  analysis did not run. (#1213)
+- **Skip redundant database backups when no schema changes are pending.** Startup now checks whether
+  any migrations need to run before taking a pre-migration copy of `speciesid.db`, avoiding repeated
+  full-database writes on routine restarts while still creating a verified restore point before any
+  real schema upgrade.
+- **Prevent Intel GPU motion-decode crashes and core dumps.** Fixed a shutdown race in the Intel
+  image's bundled hardware decoder (`yawamf-ffmpeg`) where the VA-API decode context could be freed
+  while frame download was still finishing, disabled core dumps on decoder child processes, and
+  retried a one-off startup probe signal crash before falling back to CPU decode.
+
+### Names, history and the API
+
+- **A name YA-WAMF cannot look up is no longer saved as a scientific name.** When the species lookup
+  found nothing, automatic identifications, the taxonomy repair, manual corrections, uploads and
+  BirdNET-Go calls could store a common or made-up name in the scientific-name field. They now
+  keep that text as the capture or call's name and leave the scientific name empty. Captures
+  saved this way earlier are not changed.
+- **A visitor's shared history starts at the same moment on every page.** Some older installs
+  stored capture times with a time zone offset, and those were compared as text, so the visit list,
+  the capture list, the daily summary's latest capture and a record found by its id could show a
+  visitor a capture from just before the shared history began, or leave out one just inside it.
+  The visit and capture lists, their counts, the charts, the Leaderboard and the daily summary now
+  admit captures to a visitor's window by their real UTC time, as the daily summary's species rows
+  already did, and still use the time index.
+- **The daily summary says when each species was last seen.** Each species in
+  `GET /api/stats/daily-summary` now carries `last_seen`, the time of its newest capture in the
+  window: the same capture as its `latest_event`, with hidden captures left out and a guest's
+  shared window applied as for the rest of the summary. With `window=today`, a script or a Home
+  Assistant sensor that is not signed in can read the whole day's visits, captures, species and
+  each species' last sighting in one request, instead of paging through visits 50 at a time. The
+  API reference now says that guests get at most 50 results per request from `GET /api/events`
+  and `GET /api/visits`, and points to the daily summary for a day's totals (see
+  [the API reference](docs/api.md#statistics)). Thanks to @aav7fl for the suggestion. (#1187)
+
+### Development and testing
+
+- **The backend test gate allows fifteen minutes instead of ten for application tests.** Nothing
+  changes for someone at their feeder. As the application test lane grew past 7,100 tests, recent
+  green runs took 439 to 554 seconds on GitHub-hosted runners and a slower runner timed out at 600
+  seconds with 88% finished and nothing hung. Raising the lane deadline to fifteen minutes and the
+  backend workflow job limits to twenty-five minutes keeps headroom for slower runners while still
+  catching a real teardown hang.
+
 ## [2.26.2] - 2026-12-01
 
 ### Names and search

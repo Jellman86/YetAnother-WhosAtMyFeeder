@@ -73,5 +73,8 @@ describe('global progress colour', () => {
         expect(progressSource).not.toMatch(/\baccent-\d/);
         expect(progressSource).toContain('bg-status-info-line');
         expect(progressSource).toContain("presentation.blockerLabel ? 'text-status-attention'");
+        expect(progressSource).toContain('data-jobs-lane-waiting-freshness');
+        expect(progressSource).toMatch(/class="[^"]*\btext-muted\b[^"]*"[^>]*data-jobs-lane-waiting-freshness/);
+        expect(progressSource).not.toMatch(/text-status-attention[^>]*data-jobs-lane-waiting-freshness/);
     });
 });

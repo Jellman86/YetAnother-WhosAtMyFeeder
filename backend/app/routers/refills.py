@@ -12,18 +12,19 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, st
 from pydantic import BaseModel, Field
 
 from app.auth import AuthContext, require_owner
-from app.config import settings
 from app.database import get_db
 from app.models.feeder_refill import RefillSource, StoredRefill
 from app.repositories.feeder_refill_repository import FeederRefillRepository
 from app.services.feeder_refills import (
     NOTE_MAX_LENGTH,
+    CameraListSource,
     SOURCE_EVENT_ID_MAX_LENGTH,
     RefillOutcome,
     RefillRefused,
     RefillRequest,
     record_refill,
 )
+from app.services.refill_cameras import read_refill_cameras, refill_cameras_for
 from app.utils.api_datetime import ExactInstant, serialize_api_datetime, utc_naive_datetime, utc_naive_now
 
 router = APIRouter(prefix="/refills", tags=["refills"])
@@ -86,6 +87,17 @@ class FeederRefillPage(BaseModel):
     )
 
 
+class RefillCameraList(BaseModel):
+    cameras: list[str] = Field(description="The cameras a refill may name, in the order Settings or Frigate lists them")
+    source: CameraListSource = Field(
+        description=(
+            "chosen: the cameras chosen under Cameras to watch; frigate: none are chosen, so every Frigate camera "
+            "is watched and this is Frigate's list; frigate_unreadable: none are chosen and Frigate's list could "
+            "not be read, so a refill can be recorded only without a camera"
+        )
+    )
+
+
 class FeederRefillDeleted(BaseModel):
     id: int
     deleted: bool = Field(description="Always true; the refill is gone and cannot be restored")
@@ -138,6 +150,14 @@ async def list_refills(
     )
 
 
+@router.get("/cameras", response_model=RefillCameraList)
+async def list_refill_cameras(response: Response, auth: AuthContext = Depends(require_owner)) -> RefillCameraList:
+    """The cameras a refill may name, as the record dialog offers them."""
+    cameras = await read_refill_cameras()
+    response.headers["Cache-Control"] = "no-store"
+    return RefillCameraList(cameras=list(cameras.names), source=cameras.source)
+
+
 @router.post(
     "",
     response_model=FeederRefillRecorded,
@@ -155,11 +175,10 @@ async def create_refill(
         note=body.note,
         source_event_id=body.source_event_id,
     )
+    cameras = await refill_cameras_for(body.camera_name)
     try:
         async with get_db() as db:
-            decision = await record_refill(
-                FeederRefillRepository(db), request, now=utc_naive_now(), configured_cameras=settings.frigate.camera
-            )
+            decision = await record_refill(FeederRefillRepository(db), request, now=utc_naive_now(), cameras=cameras)
     except RefillRefused as refused:
         raise HTTPException(status_code=422, detail=str(refused)) from refused
     if decision.refill is None:

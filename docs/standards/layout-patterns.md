@@ -698,12 +698,22 @@ Hovering or focusing a visit rings it and draws its photograph in a little close
 changes size and nothing around it moves. After a short intent delay a pop-out opens beside it under
 the hover contract (§4): the larger photograph, rank, the common and scientific names, the
 classifier's confidence, when and where it was seen, how many frames the visit holds and whether a
-clip exists. Once one is open, the next visit's pop-out is immediate and the pop-out glides to it.
-It sits against the viewport on the side that points into the wall, follows its tile while the page
-scrolls, can be reached with the pointer so its text can be read, and closes on Escape, on leaving,
-or when its tile leaves the screen. On touch a tap opens the species. The wall has one Tab stop and
-the arrow keys, Home and End move between visits. It rises into place once on first paint and
-stands still under reduced motion.
+clip exists, then two actions: **Open the record** and **Open {species}**. Once one is open, the
+next visit's pop-out is immediate and the pop-out glides to it. It sits against the viewport on the
+side that points into the wall, follows its tile while the page scrolls, can be reached with the
+pointer so its text can be read and its actions used, and closes on Escape, on leaving, or when its
+tile leaves the screen. While focus is on a pop-out action, moving the pointer keeps that preview
+open on the same visit. Because it holds actions it is a `group` named for the visit, not a tooltip.
+
+Every photograph is a link to the record of the capture it shows (`/events?event=…`, the destination
+the species dialog's own captures use), so a click, Enter or a tap opens that capture however old the
+visit is, and a visit the rankings do not name opens too. The species is reached from its rankings
+row, the pinned segment's **Open {species}** and the pop-out. The wall has one Tab stop and the arrow
+keys, Home and End move between visits. The pop-out is portalled, so Tab from the open visit carries
+focus into its actions, Shift+Tab from the first returns to the visit, Tab from the last carries on to
+whatever follows the wall, and Escape or the pop-out closing hands focus back to the visit. A guest's
+wall shows only captures a guest may read, so its records open for a guest too. It rises into place
+once on first paint and stands still under reduced motion.
 
 The pop-out plays a film once one is made (`VisitFilm`): four silent seconds of the visit, cut
 from Frigate's recording around the moment of the visit's best snapshot and framed on the bird, so
@@ -850,7 +860,7 @@ never an empty state and its count reads "Count unavailable", earlier results st
 alert, and a refetch dims what it replaces with `aria-busy` until the new page arrives.
 
 Pure logic lives in `apps/ui/src/lib/utils/`: `visit-grouping.ts` (summary adapters, fixture grouping, the desk window and
-threshold-aware review decisions), `review-queue.ts` (queue selection and ordering),
+threshold-aware review decisions), `review-queue.ts` (queue selection in the server's order), `review-session.ts` (the walkthrough, where a skip goes to the end once),
 `dashboard-cameras.ts` (configured-camera scope and visit counts), `camera-watch.ts` (each camera's
 Off, Birds, Garden animals or Both choice and how it saves to the server's separate camera lists), `pipeline-health.ts` (which
 dropped events are faults and which are expected filtering) and `health-timeline.ts` (merging kept
@@ -864,7 +874,8 @@ need review, but a named detection is not flagged against an invented threshold.
 **Pickers open on what is likely, not on what is first.** The classifier knows eleven thousand
 labels and sorts them alphabetically, so an unfiltered list opens on earthworms and spiders. Any
 species picker offers what this feeder has actually recorded, most frequent first, and searches the
-full list only once someone types.
+full list only once someone types. The opening list holds nothing else: a label this feeder has never
+recorded under "Seen at this feeder" is one stray click from a wrong record (#1175).
 
 ---
 
@@ -884,7 +895,8 @@ Any preview that opens on hover must satisfy all of this, because hover alone fa
 - Dismisses on `Escape` without moving focus elsewhere unexpectedly.
 - Reuses the image already fetched. A preview must not cost a second request.
 - Respects `prefers-reduced-motion`: it appears without the scale transition.
-- The trigger is a real `button` with a visible focus ring.
+- The trigger is a real `button`, or a link where choosing it opens a page (the Leaderboard wall's
+  photographs open their records), with a visible focus ring.
 - While open, the panel has a unique stable `id` and its trigger points at it with `aria-describedby`, so
   a screen reader reads the name, score, state and camera after the trigger's label. The attribute is
   removed when the panel closes. `HoverPopout` takes the component's `$props.id()` and supplies both.
