@@ -22,6 +22,7 @@ from app.services.classifier_service import get_classifier
 from app.services.frigate_client import frigate_client
 from app.services.frigate_event_absence import frigate_event_absence
 from app.services.frigate_event_check import EventAvailability, classify_event_check
+from app.services.frigate_event_availability import frigate_event_availability
 from app.services.auto_video_classifier_service import auto_video_classifier
 from app.services.media_cache import media_cache
 from app.services.archive_service import archive_service, retry_due_at
@@ -134,7 +135,6 @@ def _build_event_classification_input_context(
 log = structlog.get_logger()
 
 
-CLIP_CHECK_CONCURRENCY = 24
 CLIP_CHECK_TIMEOUT_SECONDS = 2.0
 EVENT_FILTERS_CACHE_TTL_SECONDS = 60
 UNKNOWN_BIRD_FILTER_ALIAS = "alias:unknown_bird"
@@ -379,71 +379,87 @@ async def local_media_availability(event_ids: list[str]) -> dict[str, EventAvail
     }
 
 
-async def batch_check_clips(event_ids: list[str]) -> dict[str, EventAvailability]:
-    """
-    Check Frigate event/media availability for multiple events.
-    Returns a dict mapping event_id -> availability flags, with what Frigate
-    answered: only `not_found` means the event is gone upstream.
-    """
-    if not event_ids:
-        return {}
+async def _check_clip_availability(event_id: str) -> EventAvailability:
+    """Read one event's media state, falling back only to media YA-WAMF holds."""
+    if event_id.startswith("manual_"):
+        from app.services.manual_observation_service import manual_observation_service
 
-    semaphore = asyncio.Semaphore(CLIP_CHECK_CONCURRENCY)
+        snapshot = await manual_observation_service.path_for_event(event_id, preview=True)
+        media = await manual_observation_service.path_for_event(event_id, preview=False)
+        return {
+            "has_frigate_event": False,
+            "frigate_event_check": "not_checked",
+            "has_clip": bool(media and media.suffix.lower() in {".mp4", ".mov", ".webm"}),
+            "has_snapshot": bool(snapshot),
+        }
 
-    async def check(event_id: str) -> tuple[str, EventAvailability]:
-        async with semaphore:
-            if event_id.startswith("manual_"):
-                from app.services.manual_observation_service import manual_observation_service
-
-                snapshot = await manual_observation_service.path_for_event(event_id, preview=True)
-                media = await manual_observation_service.path_for_event(event_id, preview=False)
-                return event_id, {
-                    "has_frigate_event": False,
-                    "frigate_event_check": "not_checked",
-                    "has_clip": bool(media and media.suffix.lower() in {".mp4", ".mov", ".webm"}),
-                    "has_snapshot": bool(snapshot),
-                }
-            # Frigate is always asked, so a restored event or a transient 404
-            # during a Frigate restart is never reported from stale memory. The
-            # absence record only throttles logging.
-            try:
-                event_data, error = await frigate_client.get_event_with_error(
-                    event_id,
-                    timeout=CLIP_CHECK_TIMEOUT_SECONDS,
+    try:
+        event_data, error = await frigate_client.get_event_with_error(
+            event_id,
+            timeout=CLIP_CHECK_TIMEOUT_SECONDS,
+        )
+        cached_flags = await cached_media_flags(event_id)
+        if not event_data:
+            if error == "event_not_found" and frigate_event_absence.record_absent(event_id):
+                log.info(
+                    "Frigate no longer has this event; serving cached media only",
+                    event_id=event_id,
                 )
-                cached_flags = await cached_media_flags(event_id)
-                if not event_data:
-                    if error == "event_not_found" and frigate_event_absence.record_absent(event_id):
-                        log.info(
-                            "Frigate no longer has this event; serving cached media only",
-                            event_id=event_id,
-                        )
-                    return event_id, {
-                        "has_frigate_event": False,
-                        "frigate_event_check": classify_event_check(
-                            None, error, frigate_client.readiness.not_ready_cause
-                        ),
-                        "has_clip": cached_flags["has_clip"],
-                        "has_snapshot": cached_flags["has_snapshot"],
-                    }
-                frigate_event_absence.record_present(event_id)
-                return event_id, {
-                    "has_frigate_event": True,
-                    "frigate_event_check": "found",
-                    "has_clip": bool(event_data.get("has_clip", False)) or cached_flags["has_clip"],
-                    "has_snapshot": bool(event_data.get("has_snapshot", True)) or cached_flags["has_snapshot"],
-                }
-            except Exception:
-                cached_flags = await cached_media_flags(event_id)
-                return event_id, {
-                    "has_frigate_event": False,
-                    "frigate_event_check": "failed",
-                    "has_clip": cached_flags["has_clip"],
-                    "has_snapshot": cached_flags["has_snapshot"],
-                }
+            return {
+                "has_frigate_event": False,
+                "frigate_event_check": classify_event_check(None, error, frigate_client.readiness.not_ready_cause),
+                "has_clip": cached_flags["has_clip"],
+                "has_snapshot": cached_flags["has_snapshot"],
+            }
+        frigate_event_absence.record_present(event_id)
+        return {
+            "has_frigate_event": True,
+            "frigate_event_check": "found",
+            "has_clip": bool(event_data.get("has_clip", False)) or cached_flags["has_clip"],
+            "has_snapshot": bool(event_data.get("has_snapshot", True)) or cached_flags["has_snapshot"],
+        }
+    except Exception:
+        cached_flags = await cached_media_flags(event_id)
+        return {
+            "has_frigate_event": False,
+            "frigate_event_check": "failed",
+            "has_clip": cached_flags["has_clip"],
+            "has_snapshot": cached_flags["has_snapshot"],
+        }
 
-    results = await asyncio.gather(*(check(event_id) for event_id in event_ids))
-    return dict(results)
+
+async def batch_check_clips(event_ids: list[str]) -> dict[str, EventAvailability]:
+    """Return fresh, single-flight Frigate answers for unique event ids."""
+    return await frigate_event_availability.resolve_many(event_ids, _check_clip_availability)
+
+
+async def list_clip_availability(events: list[StoredDetection]) -> dict[str, EventAvailability]:
+    """Serve a list from local/stale state and refresh Frigate answers in the background."""
+    answers: dict[str, EventAvailability] = {}
+    refresh: list[str] = []
+    for event in events:
+        event_id = event.frigate_event
+        if event_id.startswith("manual_"):
+            answers[event_id] = await _check_clip_availability(event_id)
+            continue
+        cached = frigate_event_availability.cached(event_id, allow_stale=True)
+        if cached is not None:
+            answers[event_id] = cached
+        else:
+            local = await cached_media_flags(event_id)
+            status = getattr(event, "frigate_status", None)
+            known_missing = status in {"missing", "not_retained"}
+            answers[event_id] = {
+                "has_frigate_event": not known_missing,
+                "frigate_event_check": "not_found" if known_missing else "not_checked",
+                "has_clip": local["has_clip"],
+                "has_snapshot": local["has_snapshot"],
+            }
+        if frigate_event_availability.cached(event_id) is None:
+            refresh.append(event_id)
+
+    frigate_event_availability.refresh(refresh, _check_clip_availability)
+    return answers
 
 
 def _detection_updated_payload(detection, overrides: dict | None = None) -> dict:
@@ -1103,7 +1119,9 @@ async def present_events(
     # busy page block everything else needing the database, which is what an
     # owner experienced as the whole interface being slow (#300). The rows are
     # already read, so the connection is given back first.
-    if ask_frigate_about is None:
+    if fields == "list" and ask_frigate_about is None:
+        clip_availability = await list_clip_availability(events)
+    elif ask_frigate_about is None:
         clip_availability = await batch_check_clips(event_ids)
     else:
         asked = [event_id for event_id in dict.fromkeys(event_ids) if event_id in ask_frigate_about]
