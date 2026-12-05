@@ -4048,20 +4048,17 @@ class ClassifierService:
                 # event is still being saved must not pair this output index with
                 # another model's identity.
                 model_sha256 = _instance_model_sha256(bird)
-                resolved_model_id: str | None = None
                 if model_sha256:
                     from app.services.species_catalog_resolver import species_catalog_resolver
 
                     resolved_model_id = species_catalog_resolver.model_id_for_sha256(model_sha256)
-                if not resolved_model_id:
-                    candidate_model_id = self._resolve_active_model_id()
-                    if candidate_model_id and candidate_model_id != "unknown":
-                        resolved_model_id = candidate_model_id
-                if model_sha256 or resolved_model_id:
+                    if not resolved_model_id:
+                        candidate_model_id = self._resolve_active_model_id()
+                        if candidate_model_id and candidate_model_id != "unknown":
+                            resolved_model_id = candidate_model_id
                     for result in results:
                         if isinstance(result, dict):
-                            if model_sha256:
-                                result["model_sha256"] = model_sha256
+                            result["model_sha256"] = model_sha256
                             if resolved_model_id:
                                 result.setdefault("model_id", resolved_model_id)
                 return attach_classification_input_provenance(
