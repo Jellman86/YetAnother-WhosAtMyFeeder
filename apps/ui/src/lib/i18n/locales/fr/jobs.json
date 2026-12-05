@@ -105,6 +105,7 @@
   "errors_pipeline_dropped": "{count, plural, one {# événement a été abandonné à cause d’une panne.} other {# événements ont été abandonnés à cause d’une panne.}}",
   "errors_pipeline_snapshot_misses": "{count, plural, one {# événement Frigate a été ignoré car Frigate n’avait pas de capture pour lui. C’est souvent normal pour les oiseaux qui passent très vite.} other {# événements Frigate ont été ignorés car Frigate n’avait pas de capture pour eux. C’est souvent normal pour les oiseaux qui passent très vite.}}",
   "errors_notices_title": "Noté, pas un problème ouvert",
+  "errors_open_issues_title": "{count, plural, one {Problème ouvert} other {Problèmes ouverts}}",
   "errors_filtered_title": "Détections filtrées",
   "errors_filtered_none": "Rien n’a encore été filtré.",
   "errors_filtered_summary": "{count, plural, one {# détection n’a pas satisfait vos réglages de détection.} other {# détections n’ont pas satisfait vos réglages de détection.}} C’est le filtre qui fonctionne, pas une panne.",
@@ -391,8 +392,9 @@
       "next": "Vérifiez l'utilisation des ressources ci-dessus. Si cela se répète, choisissez un modèle plus léger ou ajustez l'accélération matérielle."
     },
     "clip_unavailable": {
-      "title": "Frigate ne disposait plus de l'enregistrement ou du clip nécessaire à l'analyse vidéo.",
-      "next": "Augmentez la rétention des clips ou enregistrements dans Frigate si vous souhaitez analyser des visites plus anciennes."
+      "title": "Frigate n'avait ni l'événement ni le clip pour l'analyse vidéo d'une visite.",
+      "next": "Les oiseaux de passage bref ne laissent souvent aucun clip dans Frigate, et la capture est tout de même conservée. Si cela arrive souvent, vérifiez que les enregistrements sont activés pour la caméra dans Frigate et conservés assez longtemps pour que l'analyse vidéo les atteigne.",
+      "next_common": "{misses} des {attempts} dernières analyses vidéo automatiques ({percent} %) n'avaient ni événement ni clip dans Frigate. Les captures sont tout de même conservées à partir de leurs instantanés. Vérifiez que les enregistrements sont activés pour la caméra dans Frigate et conservés assez longtemps pour que l'analyse vidéo les atteigne."
     },
     "maintenance_held_back": {
       "title": "L'analyse en arrière-plan s'est mise en pause pour prioriser les visites en direct.",
@@ -480,7 +482,8 @@
     "dismiss": "Masquer",
     "dismissing": "Masquage…",
     "effect": "Le masque pour tout le monde sur cette installation. Les vérifications en direct continuent, et il réapparaît s’il se reproduit.",
-    "live_note": "Disparaît de lui-même quand la vérification réussit.",
+    "live_note": "Ne peut pas être masqué tant qu'il est actif. Disparaît de lui-même quand la vérification réussit.",
+    "live_common_note": "Ne peut pas être masqué tant que les absences sont fréquentes. Disparaît de lui-même dès qu'elles redeviennent rares.",
     "show_dismissed": "{count, plural, one {Afficher # élément masqué} other {Afficher # éléments masqués}}",
     "hide_dismissed": "Cacher les éléments masqués",
     "dismissed_note": "Masqués pour tout le monde sur cette installation. Les vérifications en direct continuent, et un élément réapparaît s’il se reproduit. Effacer l’historique des erreurs les supprime aussi.",

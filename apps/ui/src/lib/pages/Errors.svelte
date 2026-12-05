@@ -24,7 +24,7 @@
         recentHeldBackDetections,
         keyedPipelineDetections
     } from '../utils/pipeline-health';
-    import { getFrigateMediaAdvisory, getVideoClassifierCardState } from '../errors/health';
+    import { getFrigateMediaAdvisory, getVideoClassifierCardState, getVideoMediaMissRate } from '../errors/health';
     import { STATUS_SURFACE, STATUS_TONE, statusLabelKey, statusTone } from '../utils/status-tone';
     import { frigateCardStatus, healthProblems, healthVerdict, mqttCardStatus, pipelineCardStatus, type HealthProblem } from '../utils/connection-health';
     import { diagnosticWordsKey } from '../utils/diagnostic-words';
@@ -153,6 +153,7 @@
         ...currentIssues.map((incident) => ({ key: `incident:${incident.id}`, problem: null, incident }))
     ]);
     let videoClassifierCard = $derived(getVideoClassifierCardState(health));
+    let videoMediaMissRate = $derived(getVideoMediaMissRate(health));
     let frigateMediaAdvisory = $derived(getFrigateMediaAdvisory(health));
     let frigateMediaDropPercent = $derived(Math.round(frigateMediaAdvisory.rate * 100));
     let faultEvents = $derived(faultDiagnostics(workspacePayload?.backend_diagnostics?.events ?? []));
@@ -1034,19 +1035,46 @@
 {/snippet}
 
 {#snippet incidentItem(incident: (typeof currentIssues)[number], titleId: string, kind: 'open' | 'notice')}
+    {@const wordsKey = diagnosticWordsKey(incident.primaryReasonCode)}
     {@const text = diagnosticWords(incident.primaryReasonCode)}
+    {@const showCommonVideoMiss = kind === 'open' && wordsKey === 'clip_unavailable' && videoMediaMissRate !== null}
+    {@const nextText = showCommonVideoMiss && videoMediaMissRate
+        ? $_('jobs.diagnostic_words.clip_unavailable.next_common', {
+            values: {
+                misses: videoMediaMissRate.misses,
+                attempts: videoMediaMissRate.attempts,
+                percent: videoMediaMissRate.percent
+            },
+            default: '{misses} of the last {attempts} automatic video runs ({percent}%) had no event or clip in Frigate. The captures are still kept from their snapshots. Check that recordings are enabled for the camera in Frigate and kept long enough for video analysis to reach them.'
+        })
+        : text.next}
     <li class="py-3 first:pt-0 last:pb-0 wrap-break-word text-sm" data-health-open-incident={kind === 'open' ? '' : undefined} data-health-notice={kind === 'notice' ? '' : undefined}>
-        <p id={titleId} class="font-semibold text-strong">{text.title}</p>
-        {#if text.next}<p class="mt-0.5 text-ink">{text.next}</p>{/if}
-        <div class="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-            <p class="text-xs tabular-nums text-ink" data-health-incident-meta>{incidentMetaLine(incident)}</p>
-            {#if incident.live}
-                <!-- A live check shows this open now, so dismissing it could hide a real failure. -->
-                <p class="py-2 text-xs text-ink" data-health-live-incident>{$_('jobs.health_dismiss.live_note', { default: 'Clears by itself when the check passes.' })}</p>
-            {:else}
+        <p id={titleId} class="max-w-prose font-semibold text-strong">{text.title}</p>
+        {#if nextText}<p class="mt-0.5 max-w-prose text-ink">{nextText}</p>{/if}
+        {#if showCommonVideoMiss}
+            <a
+                href={`${FRIGATE_MISSING_DOCS_URL}#when-health-calls-it-an-open-issue`}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="-mx-1.5 mt-1.5 inline-flex min-h-6 items-center rounded px-1.5 text-xs font-bold text-strong underline underline-offset-2 hover:no-underline focus-ring"
+            >
+                {$_('jobs.frigate_media_advisory_link', { default: 'How to reduce this →' })}
+            </a>
+        {/if}
+        {#if incident.live}
+            <p class="mt-1.5 text-xs tabular-nums text-ink" data-health-incident-meta>{incidentMetaLine(incident)}</p>
+            <!-- A live check or common-miss window keeps this open now, so say plainly why Dismiss is absent. -->
+            <p class="mt-1.5 max-w-prose text-xs font-medium text-ink" data-health-live-incident>
+                {incident.liveReason === 'common'
+                    ? $_('jobs.health_dismiss.live_common_note', { default: 'Cannot be dismissed while misses are common. Clears by itself once misses are rare again.' })
+                    : $_('jobs.health_dismiss.live_note', { default: 'Cannot be dismissed while active. Clears by itself when the check passes.' })}
+            </p>
+        {:else}
+            <div class="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                <p class="text-xs tabular-nums text-ink" data-health-incident-meta>{incidentMetaLine(incident)}</p>
                 {@render dismissButton(`incident:${incident.id}`, titleId, incidentWorkspaceStore.dismissalEntries(incident), 'backend')}
-            {/if}
-        </div>
+            </div>
+        {/if}
         {@render technicalDetails(incidentDetails(incident))}
     </li>
 {/snippet}
@@ -1092,13 +1120,16 @@
                             {@render technicalDetails([refreshError])}
                         {:else}
                             {#if openItems.length > 0}
-                                <ul class="mt-1 divide-y divide-line-soft" data-health-problems>
+                                <h4 class="mt-1 eyebrow text-ink" data-health-open-heading>
+                                    {$_('jobs.errors_open_issues_title', { values: { count: openItems.length }, default: '{count, plural, one {Open issue} other {Open issues}}' })}
+                                </h4>
+                                <ul class="mt-2 divide-y divide-line-soft" data-health-problems>
                                     {#each openItems as item, index (item.key)}
                                         {#if item.problem}
                                             {@const text = problemItem(item.problem)}
                                             <li class="py-3 first:pt-0 last:pb-0 wrap-break-word text-sm" data-health-problem={item.problem}>
-                                                <p class="font-semibold text-strong">{text.title}</p>
-                                                <p class="mt-0.5 text-ink">{text.next}</p>
+                                                <p class="max-w-prose font-semibold text-strong">{text.title}</p>
+                                                <p class="mt-0.5 max-w-prose text-ink">{text.next}</p>
                                             </li>
                                         {:else if item.incident}
                                             {@render incidentItem(item.incident, `health-open-${index}`, 'open')}
@@ -1106,13 +1137,13 @@
                                     {/each}
                                 </ul>
                             {:else}
-                                <p class="text-sm text-ink">{overallSummary()}</p>
+                                <p class="max-w-prose text-sm text-ink">{overallSummary()}</p>
                             {/if}
                             {#if notices.length > 0}
                                 <!-- Notices keep their count, camera and time without adding an open issue. -->
-                                <div class="mt-3 border-t border-line-soft pt-3" data-health-notices>
-                                    <h4 class="eyebrow">{$_('jobs.errors_notices_title', { default: 'Noted, not an open issue' })}</h4>
-                                    <ul class="mt-1 divide-y divide-line-soft">
+                                <div class="mt-4 border-t border-line pt-3.5" data-health-notices>
+                                    <h4 class="eyebrow text-ink">{$_('jobs.errors_notices_title', { default: 'Noted, not an open issue' })}</h4>
+                                    <ul class="mt-2 divide-y divide-line-soft">
                                         {#each notices as incident, index (incident.id)}
                                             {@render incidentItem(incident, `health-notice-${index}`, 'notice')}
                                         {/each}
@@ -1471,7 +1502,7 @@
                                     <!-- The state, the time and Dismiss share the top row, so the title below keeps the card's full measure. -->
                                     <div class="flex flex-wrap items-center justify-between gap-2">
                                         <StatusChip tone={STATUS_TONE[statusTone(event.severity ?? 'warning')]} label={statusLabel(event.severity ?? 'warning')} title={event.severity} />
-                                        <div class="flex items-center gap-3">
+                                        <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
                                             <span class="text-xs tabular-nums text-ink">{camera ? `${camera} · ` : ''}{formatDateTime(Date.parse(event.timestamp))}</span>
                                             {@render dismissButton(`entry:${event.id}`, titleId, [{ id: event.id, count: Math.max(1, event.count ?? 1) }], 'backend')}
                                         </div>
