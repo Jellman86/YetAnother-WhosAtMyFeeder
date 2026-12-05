@@ -84,9 +84,16 @@ def test_hung_test_process_is_reaped_and_fails(monkeypatch):
         process.kill.assert_called_once()
 
 
-def test_the_application_lane_deadline_stays_inside_the_ci_job_limit():
-    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
-    job_seconds = workflow["jobs"]["backend"]["timeout-minutes"] * 60
+@pytest.mark.parametrize(
+    ("workflow_name", "job_name"),
+    [
+        ("ci.yml", "backend"),
+        ("build-and-push.yml", "test-backend"),
+    ],
+)
+def test_the_application_lane_deadline_stays_inside_the_ci_job_limit(workflow_name, job_name):
+    workflow = yaml.safe_load((ROOT / ".github/workflows" / workflow_name).read_text())
+    job_seconds = workflow["jobs"][job_name]["timeout-minutes"] * 60
     # Installation, migration checks and the pure lane run before the application lane.
     assert gate.PURE_TEST_TIMEOUT_SECONDS + gate.TEST_TIMEOUT_SECONDS <= job_seconds - 5 * 60
 
