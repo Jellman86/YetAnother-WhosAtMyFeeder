@@ -96,4 +96,32 @@ describe('withReadings', () => {
         const shown = { ...listRow, reading_agreement: 'disagree', snapshot_reading: snapshot, video_reading: video } as Detection;
         expect(withReadings(shown, { ...shown, snapshot_reading: { ...snapshot } } as Detection)).toBe(shown);
     });
+
+    it('fills model provenance from the owner detail read without overwriting a local owner rename', () => {
+        const detail = {
+            ...listRow,
+            model_id: 'small_birds/eu',
+            model_name: 'Small Birds (Europe)',
+            model_artifact_id: 7,
+            model_output_index: 42
+        } as Detection;
+        const filled = withReadings(listRow, detail);
+        expect(filled.model_id).toBe('small_birds/eu');
+        expect(filled.model_name).toBe('Small Birds (Europe)');
+        expect(filled.model_artifact_id).toBe(7);
+        expect(filled.model_output_index).toBe(42);
+
+        const locallyRenamed = {
+            ...listRow,
+            manual_tagged: true,
+            display_name: 'Eurasian Wren',
+            model_id: null,
+            model_name: null,
+            model_artifact_id: null,
+            model_output_index: null
+        } as Detection;
+        const kept = withReadings(locallyRenamed, detail);
+        expect(kept.model_id).toBeNull();
+        expect(kept.model_name).toBeNull();
+    });
 });

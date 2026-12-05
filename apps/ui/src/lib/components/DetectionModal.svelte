@@ -2616,6 +2616,15 @@
 
             <!-- The identifiers, last on screen and last in the tab order. -->
             <RecordTechnicalDetails title={$_('detection.id')} identifier={detection.frigate_event} data-detection-technical-identity>
+                    {#if hasOwnerDetectionActions && (detection.model_name || detection.model_id)}
+                        <p class="mt-2 text-muted" data-detection-model-provenance>
+                            <span>{$_('detection.named_by_model', { default: 'Named by' })}</span>
+                            <span class="font-medium text-ink">{detection.model_name ?? detection.model_id}</span>
+                            {#if detection.model_id && detection.model_name && detection.model_id !== detection.model_name}
+                                <span class="break-all font-mono">({detection.model_id})</span>
+                            {/if}
+                        </p>
+                    {/if}
                     {#if frigateEventUrl}
                         <p class="mt-1">
                             <a

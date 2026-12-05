@@ -82,6 +82,7 @@
   "weather_light": "Luce",
   "weather_icy": "Ghiaccio",
   "id": "ID rilevamento",
+  "named_by_model": "Identificato da",
   "open_in_frigate": "Apri in Frigate",
   "open_in_frigate_gone": "Non più in Frigate",
   "upstream_check": {

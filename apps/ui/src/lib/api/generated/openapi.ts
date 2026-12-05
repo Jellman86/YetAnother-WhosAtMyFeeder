@@ -504,6 +504,10 @@ export interface components {
     is_favorite?: boolean;
     is_hidden?: boolean;
     manual_tagged?: boolean;
+    model_artifact_id?: number | null;
+    model_id?: string | null;
+    model_name?: string | null;
+    model_output_index?: number | null;
     observation_latitude?: number | null;
     observation_location_source?: string | null;
     observation_longitude?: number | null;
@@ -1058,6 +1062,10 @@ export interface components {
     is_favorite?: boolean;
     is_hidden?: boolean;
     manual_tagged?: boolean;
+    model_artifact_id?: number | null;
+    model_id?: string | null;
+    model_name?: string | null;
+    model_output_index?: number | null;
     observation_source?: string;
     reading_agreement?: "agree" | "disagree" | "cannot_compare" | null;
     scientific_name?: string | null;
@@ -1155,6 +1163,10 @@ export interface components {
     is_favorite?: boolean;
     is_hidden?: boolean;
     manual_tagged?: boolean;
+    model_artifact_id?: number | null;
+    model_id?: string | null;
+    model_name?: string | null;
+    model_output_index?: number | null;
     observation_latitude?: number | null;
     observation_location_source?: string | null;
     observation_longitude?: number | null;

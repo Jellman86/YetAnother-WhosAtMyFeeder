@@ -82,6 +82,7 @@
   "weather_light": "Luz",
   "weather_icy": "Helado",
   "id": "ID de detección",
+  "named_by_model": "Identificado por",
   "open_in_frigate": "Abrir en Frigate",
   "open_in_frigate_gone": "Ya no está en Frigate",
   "upstream_check": {

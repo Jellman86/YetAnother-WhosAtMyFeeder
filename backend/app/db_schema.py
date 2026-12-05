@@ -57,6 +57,9 @@ detections = Table(
     Column("species_id", Integer),
     Column("model_artifact_id", Integer),
     Column("model_output_index", Integer),
+    # Classifier model id that produced the stored primary name (#1216); NULL for
+    # non-model sources (Frigate sublabel, audio, owner rename) and older rows.
+    Column("classification_model_id", String),
     Column("notified_at", TIMESTAMP),
     Column("classification_input_json", String),
     # Video classification columns

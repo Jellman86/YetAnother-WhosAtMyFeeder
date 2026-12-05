@@ -82,6 +82,7 @@
   "weather_light": "明るさ",
   "weather_icy": "凍結",
   "id": "検出ID",
+  "named_by_model": "判定モデル",
   "open_in_frigate": "Frigate で開く",
   "open_in_frigate_gone": "Frigate に存在しません",
   "upstream_check": {

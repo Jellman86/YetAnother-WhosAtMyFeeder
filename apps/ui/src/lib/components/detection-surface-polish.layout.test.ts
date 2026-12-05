@@ -261,6 +261,13 @@ describe('detection surface polish', () => {
         expect(detectionModalSource).toContain('data-detection-archive-state={archiveState}');
         // Which device and model ran the video analysis is diagnostics, not record content.
         expect(detectionModalSource).not.toMatch(/video_classification_model_name|completedVideoInferenceBadge/);
+        // Model provenance for the current species stays inside the closed-by-default technical details drawer, owner-only.
+        const techStart = detectionModalSource.indexOf('<RecordTechnicalDetails');
+        const techEnd = detectionModalSource.indexOf('</RecordTechnicalDetails>', techStart);
+        expect(techStart).toBeGreaterThan(-1);
+        const techDrawer = detectionModalSource.slice(techStart, techEnd);
+        expect(techDrawer).toContain('data-detection-model-provenance');
+        expect(techDrawer).toContain('hasOwnerDetectionActions && (detection.model_name || detection.model_id)');
     });
 
     it('never lets the scrolling column squash the More actions list', () => {
