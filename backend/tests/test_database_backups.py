@@ -158,3 +158,116 @@ def test_backup_flush_uses_a_writable_handle_before_publishing(tmp_path, monkeyp
     assert backup is not None
     with closing(sqlite3.connect(backup)) as restored:
         assert restored.execute("SELECT value FROM saved").fetchall() == [("owner data",)]
+
+
+def _alembic_heads(backend_dir: Path) -> tuple[str, str]:
+    from app.database import _load_alembic_script
+
+    script = _load_alembic_script(str(backend_dir))
+    heads = script.get_heads()
+    assert len(heads) == 1
+    head = heads[0]
+    rev = script.get_revision(head)
+    assert rev is not None and rev.down_revision is not None
+    down = rev.down_revision if isinstance(rev.down_revision, str) else rev.down_revision[0]
+    return head, down
+
+
+def test_has_pending_migrations_reflects_database_schema_state(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.database import _has_pending_migrations
+
+    backend_dir = Path(__file__).resolve().parents[1]
+    # Prove _load_alembic_script resolves relative script_location regardless of process cwd.
+    monkeypatch.chdir(tmp_path)
+    head, previous = _alembic_heads(backend_dir)
+
+    # Fresh / missing DB needs migrations.
+    missing = tmp_path / "missing.db"
+    assert _has_pending_migrations(str(backend_dir), str(missing)) is True
+
+    # DB without alembic_version (pre-Alembic legacy or empty file) needs migrations.
+    legacy = tmp_path / "legacy.db"
+    create_database(legacy)
+    assert _has_pending_migrations(str(backend_dir), str(legacy)) is True
+
+    # DB at current Alembic head has zero pending migrations -> skip backup.
+    at_head = tmp_path / "at_head.db"
+    with closing(sqlite3.connect(at_head)) as db, db:
+        db.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
+        db.execute("INSERT INTO alembic_version (version_num) VALUES (?)", (head,))
+    assert _has_pending_migrations(str(backend_dir), str(at_head)) is False
+
+    # DB behind head has pending migrations -> create backup.
+    behind = tmp_path / "behind.db"
+    with closing(sqlite3.connect(behind)) as db, db:
+        db.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
+        db.execute("INSERT INTO alembic_version (version_num) VALUES (?)", (previous,))
+    assert _has_pending_migrations(str(backend_dir), str(behind)) is True
+
+    # DB ahead of codebase (e.g. rolled back from dev to live) cannot be migrated by this image;
+    # skipping backup avoids unnecessary disk writes and preserves genuine pre-migration snapshots.
+    ahead = tmp_path / "ahead.db"
+    with closing(sqlite3.connect(ahead)) as db, db:
+        db.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
+        db.execute("INSERT INTO alembic_version (version_num) VALUES ('ffffffffffff')")
+    assert _has_pending_migrations(str(backend_dir), str(ahead)) is False
+
+    # Unreadable / corrupt DB fails closed so backup still runs before Alembic touches it.
+    corrupt = tmp_path / "corrupt.db"
+    corrupt.write_bytes(b"not sqlite")
+    assert _has_pending_migrations(str(backend_dir), str(corrupt)) is True
+
+
+@pytest.mark.asyncio
+async def test_init_db_skips_pre_migration_backup_at_head_and_backs_up_when_pending(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import subprocess
+    import sys
+    import app.database as database_module
+
+    backend_dir = Path(__file__).resolve().parents[1]
+    _head, previous = _alembic_heads(backend_dir)
+    db_path = tmp_path / "speciesid.db"
+
+    # Prepare a real migrated database at head first.
+    env = {**__import__("os").environ, "DB_PATH": str(db_path)}
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        cwd=str(backend_dir),
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    monkeypatch.delenv("YA_WAMF_TEST_DB_INITIALIZED", raising=False)
+    monkeypatch.setenv("DB_PATH", str(db_path))
+
+    # Startup against an already-at-head DB must NOT create a pre-migration backup.
+    await database_module.init_db()
+    await database_module.close_db()
+    assert list(tmp_path.glob("speciesid.pre-migration-*.db")) == []
+
+    # Downgrade one revision so a real migration is pending; next startup MUST create a backup.
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "downgrade", previous],
+        cwd=str(backend_dir),
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    await database_module.init_db()
+    await database_module.close_db()
+    backups = list(tmp_path.glob("speciesid.pre-migration-*.db"))
+    assert len(backups) == 1
+
+    # Subsequent restart now that DB is back at head again creates NO additional backup.
+    await database_module.init_db()
+    await database_module.close_db()
+    assert list(tmp_path.glob("speciesid.pre-migration-*.db")) == backups
