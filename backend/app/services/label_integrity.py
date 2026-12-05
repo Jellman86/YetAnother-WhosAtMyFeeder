@@ -17,7 +17,7 @@ import hashlib
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Sequence
 
 import structlog
 
@@ -90,6 +90,13 @@ def published_labels_sha256(model_id: str, region: Optional[str] = None) -> Opti
     return None
 
 
+def _label_format(entry: object, parent: Optional[dict] = None) -> Optional[str]:
+    if not isinstance(entry, dict):
+        return None
+    value = str(entry.get("label_format") or "").strip()
+    return value or str((parent or {}).get("label_format") or "").strip() or None
+
+
 def published_label_format(model_id: str, region: Optional[str] = None) -> Optional[str]:
     """The label grammar the registry declares for a model's label file.
 
@@ -104,26 +111,58 @@ def published_label_format(model_id: str, region: Optional[str] = None) -> Optio
         return None
     region_key = str(region or "").strip().lower() or None
 
-    def declared(entry: object, parent: Optional[dict] = None) -> Optional[str]:
-        if not isinstance(entry, dict):
-            return None
-        value = str(entry.get("label_format") or "").strip()
-        if not value and parent is not None:
-            value = str(parent.get("label_format") or "").strip()
-        return value or None
-
     for spec in REMOTE_REGISTRY:
         if not isinstance(spec, dict):
             continue
         if str(spec.get("id") or "") == wanted:
             if region_key:
                 variant = (spec.get("region_variants") or {}).get(region_key)
-                return declared(variant, spec)
-            return declared(spec)
+                return _label_format(variant, spec)
+            return _label_format(spec)
         for variant in spec.get("variants", []) or []:
             if isinstance(variant, dict) and str(variant.get("id") or "") == wanted:
-                return declared(variant, spec)
+                return _label_format(variant, spec)
     return None
+
+
+def declared_label_format(
+    model_id: Optional[str],
+    *,
+    model_sha256: Optional[str] = None,
+    registry: Optional[Sequence[object]] = None,
+) -> Optional[str]:
+    """Read the format of the producing weights, or use the model id without a checksum.
+
+    Snapshot results may only carry a checksum. The checksum also distinguishes
+    regional weights under the same id and stays valid across model switches.
+    Without one, a family id only supplies the grammar its regions all share.
+    """
+    wanted = str(model_id or "").strip()
+    weights = str(model_sha256 or "").strip().lower()
+    if not wanted and not weights:
+        return None
+    if registry is None:
+        from app.services.model_manager import REMOTE_REGISTRY
+
+        registry = REMOTE_REGISTRY
+
+    formats: set[Optional[str]] = set()
+    for spec in registry:
+        if not isinstance(spec, dict):
+            continue
+        regions = [entry for entry in (spec.get("region_variants") or {}).values() if isinstance(entry, dict)]
+        artifacts = [(spec.get("id"), entry) for entry in regions or [spec]]
+        artifacts.extend(
+            (entry.get("id"), entry) for entry in spec.get("variants", []) or [] if isinstance(entry, dict)
+        )
+        for artifact_id, entry in artifacts:
+            if weights:
+                matches = str(entry.get("sha256") or "").strip().lower() == weights
+            else:
+                matches = artifact_id == wanted
+            if matches:
+                formats.add(_label_format(entry, spec))
+    return formats.pop() if len(formats) == 1 else None
 
 
 def _digest_file(path: Path) -> Optional[str]:

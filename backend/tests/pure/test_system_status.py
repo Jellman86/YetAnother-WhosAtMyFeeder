@@ -353,6 +353,34 @@ def test_a_job_moving_on_or_a_connection_dropping_is_a_material_change():
     assert material_key(base) != material_key(dropped)
 
 
+def test_lane_durable_backlog_counted_at_refresh_is_not_a_material_change_but_backlog_count_is():
+    def with_video_lane(*, durable_backlog: int, counted_at: str | None):
+        return snapshot_of(
+            healthy(
+                jobs=JobsSnapshotResponse(
+                    captured_at="t",
+                    items=[],
+                    lanes=[
+                        JobLaneSnapshot(
+                            kind="auto_video",
+                            queued=0,
+                            durable_backlog=durable_backlog,
+                            durable_backlog_counted_at=counted_at,
+                            state="queued" if durable_backlog else "idle",
+                        )
+                    ],
+                )
+            )
+        )
+
+    first = with_video_lane(durable_backlog=5, counted_at="2026-11-16T09:00:00+00:00")
+    refreshed_timestamp = with_video_lane(durable_backlog=5, counted_at="2026-11-16T09:01:00+00:00")
+    changed_count = with_video_lane(durable_backlog=4, counted_at="2026-11-16T09:01:00+00:00")
+
+    assert material_key(first) == material_key(refreshed_timestamp)
+    assert material_key(first) != material_key(changed_count)
+
+
 def test_a_change_is_pushed_at_once_and_figures_at_most_every_refresh_interval():
     assert should_publish(previous_key=None, key="a", seconds_since_publish=None, refresh_after_seconds=15)
     assert should_publish(previous_key="a", key="b", seconds_since_publish=0.5, refresh_after_seconds=15)

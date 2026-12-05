@@ -404,6 +404,65 @@ async def test_timeline_compare_unknown_bird_includes_hidden_noncanonical_labels
 
 
 @pytest.mark.asyncio
+async def test_timeline_compare_keeps_seven_named_species_plus_unknown_bird(client: httpx.AsyncClient):
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+
+    suffix = uuid.uuid4().hex[:6]
+    named_species = [f"Named Bird {index} {suffix}" for index in range(1, 8)]
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    event_ids: list[str] = []
+
+    async with get_db() as db:
+        for index, species_name in enumerate(named_species):
+            event_id = f"stats-seven-{index}-{suffix}"
+            event_ids.append(event_id)
+            await db.execute(
+                """
+                INSERT INTO detections (
+                    detection_time, detection_index, score, display_name, category_name,
+                    frigate_event, camera_name, is_hidden, manual_tagged,
+                    scientific_name, common_name
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    now_iso,
+                    index + 1,
+                    0.9,
+                    species_name,
+                    species_name,
+                    event_id,
+                    "feeder",
+                    0,
+                    0,
+                    species_name,
+                    species_name,
+                ),
+            )
+        await db.commit()
+
+    unknown_event_id = f"stats-seven-unknown-{suffix}"
+    event_ids.append(unknown_event_id)
+    await _insert_hidden_group_detection(unknown_event_id)
+
+    try:
+        compare = [*named_species, "Unknown Bird"]
+        response = await client.get(
+            "/api/stats/detections/timeline",
+            params={"span": "week", "compare_species": compare},
+        )
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        returned = payload["compare_series"] or []
+        assert [entry["species"] for entry in returned] == compare
+        for entry in returned:
+            assert sum(point["count"] for point in entry["points"]) >= 1
+    finally:
+        for event_id in event_ids:
+            await _delete_detection(event_id)
+
+
+@pytest.mark.asyncio
 async def test_timeline_compare_canonical_species_with_taxonomy_cache_joins_cleanly(client: httpx.AsyncClient):
     settings.auth.enabled = False
     settings.public_access.enabled = False

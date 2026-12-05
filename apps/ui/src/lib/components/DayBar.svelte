@@ -31,11 +31,11 @@
         loading?: boolean;
         /** The same for the microphone's reading, which arrives on its own. */
         audioLoading?: boolean;
-        /** The window the figures on screen describe, which names the bar. */
+        /** The window the figures on screen describe; the bar names it only when it offers no choice. */
         windowKind?: DeskWindowKind;
         /** The window this device chose; it differs from `windowKind` only while the choice is read. */
         choice?: DeskWindowKind;
-        /** Without it the bar names its window and offers no choice. */
+        /** Without it the bar offers no choice and names its window in a quiet line instead. */
         onwindowchange?: (next: DeskWindowKind) => void;
         /** A guest's Today when the owner's shared history begins after the viewer's midnight. */
         sharedFrom?: string | null;
@@ -134,17 +134,17 @@
     {/if}
 {/snippet}
 
-<!-- The window, then every figure for it in one ruled band. Labels sit above their figures so a
-     row of six reads across like a ledger; each figure names its scope beneath when it has one.
-     Columns follow the bar's own width in rem, so a larger text size narrows them as a smaller
-     screen does. -->
+<!-- The page's name and its window, then every figure for it in one ruled band. Labels sit above
+     their figures so a row of six reads across like a ledger; each figure names its scope beneath
+     when it has one. Columns follow the bar's own width in rem, so a larger text size narrows them
+     as a smaller screen does. -->
 <div class="day-bar space-y-4" data-dashboard-day-bar>
-    <div class="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
-        <div class="min-w-0 space-y-1">
-            <p class="eyebrow">{$_('nav.dashboard')}</p>
-            <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-                <h1 class="day-bar-window font-display text-3xl font-bold leading-tight text-strong sm:text-4xl sm:leading-10">
-                    {windowName}
+    <div class="space-y-1">
+        <div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+            <!-- The page is named as every page is; the switch beside it names the period, once (#1184). -->
+            <div class="flex min-w-0 flex-wrap {onwindowchange ? 'items-center' : 'items-baseline'} gap-x-4 gap-y-2">
+                <h1 class="day-bar-title font-display text-3xl font-bold leading-tight text-strong sm:text-4xl sm:leading-10">
+                    {$_('nav.dashboard', { default: 'Dashboard' })}
                 </h1>
                 {#if onwindowchange}
                     <Segmented
@@ -156,38 +156,40 @@
                         size="sm"
                         optionAttribute="data-day-bar-window"
                     />
+                {:else}
+                    <p class="text-sm text-muted" data-day-bar-window-name>{windowName}</p>
                 {/if}
             </div>
-            {#if sharedFrom}
-                <p class="text-sm text-muted" data-day-bar-shared-from>
-                    {$_('dashboard.day_bar.shared_from', {
-                        values: { time: formatTime(sharedFrom) },
-                        default: 'Shared history starts at {time}, so visits earlier today are not shown.'
-                    })}
-                </p>
-            {/if}
-        </div>
 
-        <!-- On a phone the line has a row of its own, two lines tall, from the first paint: its
-             sentence grows from "Connecting" to a full reason once the broker's state is read, and
-             without the held row that pushes the whole Dashboard down. -->
-        <p class="flex min-h-10 max-w-full basis-full items-center gap-2 text-sm font-semibold sm:min-h-0 sm:basis-auto" data-day-bar-feed={feed}>
-            <span
-                class="h-2 w-2 shrink-0 rounded-full {feedTone === 'live'
-                    ? 'bg-status-ok-line ring-4 ring-status-ok-line/20'
+            <!-- On a phone the line has a row of its own, two lines tall, from the first paint: its
+                 sentence grows from "Connecting" to a full reason once the broker's state is read, and
+                 without the held row that pushes the whole Dashboard down. -->
+            <p class="flex min-h-10 max-w-full basis-full items-center gap-2 text-sm font-semibold sm:min-h-0 sm:basis-auto" data-day-bar-feed={feed}>
+                <span
+                    class="h-2 w-2 shrink-0 rounded-full {feedTone === 'live'
+                        ? 'bg-status-ok-line ring-4 ring-status-ok-line/20'
+                        : feedTone === 'attention'
+                          ? 'bg-status-attention-line ring-4 ring-status-attention-line/20'
+                          : 'bg-status-neutral-line'}"
+                    aria-hidden="true"
+                ></span>
+                <span class={feedTone === 'live'
+                    ? 'text-status-ok'
                     : feedTone === 'attention'
-                      ? 'bg-status-attention-line ring-4 ring-status-attention-line/20'
-                      : 'bg-status-neutral-line'}"
-                aria-hidden="true"
-            ></span>
-            <span class={feedTone === 'live'
-                ? 'text-status-ok'
-                : feedTone === 'attention'
-                  ? 'text-status-attention'
-                  : 'text-muted'}>
-                {feedLabel}
-            </span>
-        </p>
+                      ? 'text-status-attention'
+                      : 'text-muted'}>
+                    {feedLabel}
+                </span>
+            </p>
+        </div>
+        {#if sharedFrom}
+            <p class="text-sm text-muted" data-day-bar-shared-from>
+                {$_('dashboard.day_bar.shared_from', {
+                    values: { time: formatTime(sharedFrom) },
+                    default: 'Shared history starts at {time}, so visits earlier today are not shown.'
+                })}
+            </p>
+        {/if}
     </div>
 
     <dl class="day-bar-figures card-base grid">
@@ -198,8 +200,8 @@
              for a narrow column end in an ellipsis, while the button keeps them whole as its name and
              the reason holds the rest. An invisible 44px target overflows the line for a finger, and
              the band does not clip it; the focus ring stays around the words. -->
-        {#snippet figure(hook: string, label: string, value: number | null, pending: boolean, tone: 'plain' | 'attention' | 'clear' = 'plain', note: string = '', title: string = '', noted: boolean = false, hint: string = '')}
-            <div class="flex min-w-0 flex-col gap-1.5 px-5 py-4" title={title || undefined} data-day-bar-figure={hook}>
+        {#snippet figure(hook: string, label: string, value: number | null, pending: boolean, tone: 'plain' | 'attention' | 'clear' = 'plain', note: string = '', noted: boolean = false, hint: string = '')}
+            <div class="flex min-w-0 flex-col gap-1.5 px-5 py-4" data-day-bar-figure={hook}>
                 <dt class="wrap-break-word text-sm text-muted">{label}</dt>
                 <dd class="flex min-w-0 flex-col gap-1">
                     <span
@@ -237,7 +239,6 @@
             loading,
             'plain',
             capturesNote,
-            '',
             true
         )}
         {#if slots.countedBirds}
@@ -248,8 +249,8 @@
                 loading,
                 'plain',
                 countedCaptures === null ? '' : $_('dashboard.day_bar.birds_scope_short', { values: { count: countedCaptures }, default: 'from {count, plural, one {# analysed capture} other {# analysed captures}}' }),
-                countedCaptures === null ? '' : $_('dashboard.day_bar.birds_scope', { values: { count: countedCaptures }, default: 'From {count, plural, one {# analysed capture} other {# analysed captures}}; birds may be missed' }),
-                true
+                true,
+                countedCaptures === null ? '' : $_('dashboard.day_bar.birds_scope', { values: { count: countedCaptures }, default: 'From {count, plural, one {# analysed capture} other {# analysed captures}}; birds may be missed' })
             )}
         {/if}
         {@render figure(
@@ -259,7 +260,6 @@
             loading,
             'plain',
             unknownBirdsNote,
-            '',
             true,
             unknownBirdsExplanation
         )}
@@ -275,7 +275,6 @@
                       default: 'plus {count, plural, one {# new species to confirm} other {# new species to confirm}}'
                   })
                 : unresolvedCount === 0 && !othersAwaitReview ? $_('dashboard.day_bar.nothing_to_review', { default: 'nothing needs your call' }) : '',
-            '',
             true
         )}
         {#if slots.audio}
@@ -287,7 +286,6 @@
                 loading,
                 'plain',
                 $_('dashboard.day_bar.seen_and_heard', { default: 'seen and heard' }),
-                '',
                 true
             )}
         {/if}
@@ -311,7 +309,7 @@
 
     /* Never smaller to fit: in a column too narrow for a word, the word breaks instead. */
     @container (width < 16rem) {
-        .day-bar-window {
+        .day-bar-title {
             hyphens: auto;
             overflow-wrap: anywhere;
         }

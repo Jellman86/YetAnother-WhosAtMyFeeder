@@ -1,6 +1,7 @@
 import type { LeaderboardPortrait } from '../api';
 import type { SourceMode } from './source-metrics';
 import { countForMode } from './source-metrics';
+import { isUnknownBirdSpecies } from './species-palette';
 import { distinctSeriesLabels } from '../utils/distinct-series-labels';
 
 /** One species at the top of the leaderboard: what it is, how it stands, and what to show for it. */
@@ -105,14 +106,18 @@ export function buildShowcaseRows<T extends ShowcaseSource>(
 /**
  * The ranked rows split the way the spotlight shows them. Flagged species (probably
  * misidentifications) never take a place in the tour or the list; they are named apart so
- * they can be checked. Every other species past the list is summed, not dropped.
+ * they can be checked. Unknown Bird is not a species and never takes a named slot; when
+ * included it gets its own segment. Every other named species past the list is summed, not dropped.
  */
 export function spotlightGroups(rows: ShowcaseRow[], listSize = SPOTLIGHT_LIST) {
     const trusted = rows.filter((row) => !row.flagged);
-    const list = trusted.slice(0, listSize);
-    const others = trusted.slice(listSize);
+    const named = trusted.filter((row) => !isUnknownBirdSpecies(row.key));
+    const unknown = trusted.find((row) => isUnknownBirdSpecies(row.key)) ?? null;
+    const list = named.slice(0, listSize);
+    const others = named.slice(listSize);
     return {
         list,
+        unknown,
         others: { species: others.length, count: others.reduce((sum, row) => sum + row.count, 0), members: others.map((row) => row.key) },
         checks: rows.filter((row) => row.flagged)
     };
@@ -126,14 +131,14 @@ export interface ShareSegment {
 }
 
 /**
- * The share bar: one segment per listed species, then everyone else, then the species that
- * need a check. Percentages are of every ranked count, so the segments fill the bar exactly
- * and nothing is quietly left out.
+ * The share bar: one segment per listed species, then Unknown Bird when included, then everyone
+ * else, then the species that need a check. Percentages are of every ranked count, so the segments
+ * fill the bar exactly and nothing is quietly left out.
  */
 export function shareSegments(rows: ShowcaseRow[], listSize = SPOTLIGHT_LIST): ShareSegment[] {
     const total = rows.reduce((sum, row) => sum + row.count, 0);
     if (total <= 0) return [];
-    const { list, others, checks } = spotlightGroups(rows, listSize);
+    const { list, unknown, others, checks } = spotlightGroups(rows, listSize);
     const share = (count: number) => (count / total) * 100;
     const segments: ShareSegment[] = list.map((row) => ({
         key: row.key,
@@ -141,6 +146,9 @@ export function shareSegments(rows: ShowcaseRow[], listSize = SPOTLIGHT_LIST): S
         count: row.count,
         percent: share(row.count)
     }));
+    if (unknown && unknown.count > 0) {
+        segments.push({ key: unknown.key, kind: 'species', count: unknown.count, percent: share(unknown.count) });
+    }
     if (others.count > 0) segments.push({ key: 'others', kind: 'others', count: others.count, percent: share(others.count) });
     const checkCount = checks.reduce((sum, row) => sum + row.count, 0);
     if (checkCount > 0) segments.push({ key: 'checks', kind: 'checks', count: checkCount, percent: share(checkCount) });

@@ -147,8 +147,9 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
           default: return '';
       }
   });
-  // One h1 per page. The Dashboard's day bar carries its own, so there the header keeps only
-  // the owner's controls; a guest has none of those controls but still needs the page named.
+  // One h1 per page. The Dashboard's day bar carries its own, "Dashboard" beside the period's
+  // switch, so there the header keeps only the owner's controls; a guest has none of those
+  // controls but still needs the page named.
   let pageHeaderTitle = $derived(routeId === 'dashboard' ? undefined : pageTitle);
   const GUEST_TITLED_ROUTES: ReadonlySet<RouteId> = new Set(['explorer', 'leaderboard', 'audio_history', 'about']);
   let showPageHeader = $derived(

@@ -42,14 +42,13 @@
     let hasRunningBackfill = $derived(activeJobs.some((item) =>
         item.status === 'running' && (item.kind === 'backfill' || item.kind === 'weather_backfill')
     ));
-    let queueByKind = $derived({
-        ...analysisQueueStatusStore.queueByKind,
-        ...Object.fromEntries(
-            Object.entries(serverJobsStore.queueByKind).filter(([kind]) => {
-                const jobs = serverJobsStore.activeJobs.filter((job) => job.kind === kind);
-                return jobs.some((job) => job.visibility === 'prominent');
-            })
-        )
+    let queueByKind = $derived.by(() => {
+        if (!serverJobsStore.snapshot) return analysisQueueStatusStore.queueByKind;
+        const prominentKinds = new Set(
+            serverJobsStore.activeJobs.filter((job) => job.visibility === 'prominent').map((job) => job.kind)
+        );
+        return Object.fromEntries(Object.entries(serverJobsStore.queueByKind)
+            .filter(([kind, lane]) => prominentKinds.has(kind) || (lane.durableBacklog ?? 0) > 0));
     });
     let analysisStatus = $derived(analysisQueueStatusStore.analysisStatus);
     let pipeline = $derived(buildJobsPipelineModel(activeJobs, [], queueByKind));
@@ -66,6 +65,7 @@
         if (kind === 'backfill') return $_('jobs.kind_backfill', { default: 'Import of missed visits' });
         if (kind === 'weather_backfill') return $_('jobs.kind_weather_backfill', { default: 'Filling in missing weather' });
         if (kind === 'taxonomy_sync') return $_('jobs.kind_taxonomy_sync', { default: 'Taxonomy sync' });
+        if (kind === 'auto_video') return $_('jobs.kind_auto_video', { default: 'Automatic video analysis' });
         if (kind === 'video_analysis') return $_('jobs.kind_video_analysis', { default: 'Video analysis' });
         return kind.replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
     }
@@ -77,7 +77,14 @@
         if (!summary) return undefined;
         const browserOnly = serverJobsStore.browserOnlyActive(jobProgressStore.activeJobs)
             .filter((job) => job.status !== 'completed' && job.status !== 'failed');
-        return { running: summary.running, queued: summary.queued, progress: summary.progress ?? null, browserOnly };
+        // Include the automatic lane's queue when its waiting work is visible in the banner.
+        const automatic = queueByKind.auto_video;
+        return {
+            running: summary.running + (automatic?.running ?? 0),
+            queued: summary.queued + (automatic?.queued ?? 0),
+            progress: summary.progress ?? null,
+            browserOnly
+        };
     });
     let aggregate = $derived(buildGlobalProgressSummary(activeJobs, rowsByKind, analysisStatus, nowTs, t, kindLabel, serverCounts));
 
@@ -175,6 +182,9 @@
                                 </div>
                                 <p class="mt-1 text-3xs font-semibold text-ink">
                                     {presentation.runningLabel} · {presentation.queuedLabel}
+                                    {#if presentation.waitingLabel}
+                                        · {presentation.waitingLabel}{#if presentation.waitingFreshnessLabel}{' '}<span class="font-normal text-muted" data-jobs-lane-waiting-freshness>({presentation.waitingFreshnessLabel})</span>{/if}
+                                    {/if}
                                     {#if presentation.capacityLabel}
                                         · {presentation.capacityLabel}
                                     {/if}

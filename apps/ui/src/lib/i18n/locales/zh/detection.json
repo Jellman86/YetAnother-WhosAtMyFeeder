@@ -260,7 +260,11 @@
       "model_crop": "AI 裁剪",
       "frigate_region_crop": "Frigate 跟踪的区域"
     },
-    "blocked_label": "匹配到已屏蔽的物种：未应用"
+    "blocked_label": "匹配到已屏蔽的物种：未应用",
+    "settled_auto_title": "未自动分析视频",
+    "settled_auto_off": "在此访问开始分析前自动视频分析已关闭，因此保留了快照识别结果。",
+    "settled_auto_backlog_expired": "此访问在视频分析队列中等待超过24小时，已自动清理以保持最新访问的时效性。已保留快照识别结果。",
+    "analyse_video_action": "分析视频"
   },
   "card_analysis": {
     "title": "正在分析检测",
@@ -327,7 +331,9 @@
       "non_bird": "视频帧匹配到了非鸟类标签。",
       "blocked_label": "视频帧匹配到了已屏蔽列表中的物种。",
       "low_confidence": "视频帧的得分低于最低置信度设置。",
-      "out_of_range": "视频帧识别出的物种不在你所在地区的分布范围内。"
+      "out_of_range": "视频帧识别出的物种不在你所在地区的分布范围内。",
+      "auto_video_off": "在此访问开始分析前自动视频分析已关闭。",
+      "auto_video_backlog_expired": "此访问在视频分析队列中等待超过24小时，已自动清理以保持最新访问的时效性。"
     },
     "snapshot_scanning": "正在扫描快照",
     "unchanged_reason_out_of_range": "模型给出的物种 eBird 从未在你所在地区记录过，因此保留了现有识别。"

@@ -10,6 +10,12 @@ function parseTimestamp(value: string | null | undefined, fallback: number): num
     return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+function parseOptionalTimestamp(value: string | null | undefined): number | null {
+    if (!value) return null;
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : null;
+}
+
 function titleForJob(job: ServerJob): string {
     // A Frigate event id is an identifier, not a title. Naming the work is what tells an owner
     // whether a row matters to them; the event it belongs to is reachable by opening the row.
@@ -140,6 +146,8 @@ export class ServerJobsStore {
             lane.kind,
             {
                 queued: Math.max(0, Math.floor(lane.queued ?? 0)),
+                durableBacklog: lane.durable_backlog,
+                durableBacklogCountedAt: parseOptionalTimestamp(lane.durable_backlog_counted_at),
                 running: Math.max(0, Math.floor(lane.running ?? 0)),
                 queueDepthKnown: true,
                 updatedAt: capturedAt,

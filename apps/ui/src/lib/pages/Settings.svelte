@@ -1560,7 +1560,7 @@
         field?.focus({ preventScroll: true });
     }
     const openLocationField = (): Promise<void> =>
-        openFieldInPart('location', '#location-lat', '#setting-location-mode + div input[type="radio"]:not(:checked)');
+        openFieldInPart('location', '#location-lat', '[aria-labelledby="setting-location-mode"] input[type="radio"]:not(:checked)');
     const openEbirdField = (): Promise<void> =>
         openFieldInPart('networks', '#ebird-api-key', 'button[aria-labelledby="integration-ebird-title"]');
 

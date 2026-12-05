@@ -79,6 +79,7 @@
     import { StaleTracker } from '../utils/stale_tracker';
     import type { ChartDataset, Plugin } from 'chart.js';
     import { doughnutInsightPlugin } from '../actions/chartjs-doughnut';
+    import { unknownBarHatchPlugin, unknownDoughnutHatchPlugin } from '../actions/chartjs-unknown-hatch';
     import type { TemperatureUnit } from '../utils/temperature';
     import { evidenceFor, trendMeasured, type SpeciesEvidence } from '../leaderboard/evidence';
     import { standingSpecies } from '../leaderboard/standing';
@@ -88,7 +89,16 @@
     import { HEATMAP_SPECIES_CHOICES, busiestHourOfDay, keptHeatmapChoice, weekdayHourTable } from '../leaderboard/heatmap';
     import ActivityHeatmap from '../components/ActivityHeatmap.svelte';
     import HeatmapSpeciesChips from '../components/HeatmapSpeciesChips.svelte';
-    import { otherSeriesColor, speciesSeriesColor, SPECIES_SERIES_SLOTS } from '../leaderboard/species-palette';
+    import {
+        buildCompositionSlices,
+        buildSpeciesSlotMap,
+        isUnknownBirdSpecies,
+        otherSeriesColor,
+        selectCompareSpecies as pickCompareSpecies,
+        speciesKeyColor,
+        unknownHatchGradient,
+        unknownHatchStroke
+    } from '../leaderboard/species-palette';
 
     type LeaderboardRow = {
         species: string;
@@ -246,13 +256,13 @@
     let chartEl = $state<HTMLCanvasElement | null>(null);
     let donutChartEl = $state<HTMLCanvasElement | null>(null);
     let hiddenDonutState = $state({ theme: '', indices: [] as number[] });
-    let hiddenDonutSpecies = $derived(hiddenDonutState.theme === `${themeStore.isDark}-${themeStore.colorTheme}-${accessibilityApplied.reducedMotion}` ? hiddenDonutState.indices : []);
+    let hiddenDonutSpecies = $derived(hiddenDonutState.theme === `${themeStore.isDark}-${accessibilityApplied.highContrast}-${themeStore.colorTheme}-${accessibilityApplied.reducedMotion}` ? hiddenDonutState.indices : []);
 
     function toggleDonutSlice(index: number) {
         const visible = toggleChartSlice(donutChartEl, index);
         if (visible === null) return;
         hiddenDonutState = {
-            theme: `${themeStore.isDark}-${themeStore.colorTheme}-${accessibilityApplied.reducedMotion}`,
+            theme: `${themeStore.isDark}-${accessibilityApplied.highContrast}-${themeStore.colorTheme}-${accessibilityApplied.reducedMotion}`,
             indices: visible ? hiddenDonutSpecies.filter((item) => item !== index) : [...hiddenDonutSpecies, index],
         };
     }
@@ -812,14 +822,7 @@
     }
 
     function selectCompareSpecies(rows: LeaderboardRow[]): string[] {
-        const source = includeUnknownBird
-            ? rows
-            : rows.filter((item) => item.species !== "Unknown Bird");
-        return [...source]
-            .sort((a, b) => (b.count || 0) - (a.count || 0))
-            .map((item) => item.scientific_name || item.species)
-            .filter(Boolean)
-            .slice(0, SPECIES_SERIES_SLOTS);
+        return pickCompareSpecies(rows, includeUnknownBird);
     }
 
     // A Today load sent either side of midnight can be answered for two different days; it is asked
@@ -1208,6 +1211,7 @@
         return $_('leaderboard.chart_auto', { default: 'Auto' });
     });
     let isDark = $derived(() => themeStore.isDark);
+    let isHighContrast = $derived(() => accessibilityApplied.highContrast);
     let weatherUnitSystem = $derived(
         resolveWeatherUnitSystem(
             settingsStore.settings?.location_weather_unit_system ?? authStore.locationWeatherUnitSystem,
@@ -1489,7 +1493,7 @@
                         name: displayNames.get(entry.species) ?? entry.species,
                         qualifier: entry.species,
                         type: 'bar',
-                        color: speciesSeriesColor(speciesSlot().get(entry.species) ?? idx, isDark()),
+                        color: speciesKeyColor(entry.species, speciesSlot(), isDark(), isHighContrast()),
                         data: indexedPoints.map(({ point, x }) => ({
                             x,
                             y: compareMaps[idx].get(point.bucket_start) ?? 0
@@ -1618,12 +1622,14 @@
                 ctx.restore();
             }
         };
+        const unknownDatasetIndex = series.findIndex((item) => item.type === 'bar' && isUnknownBirdSpecies(item.qualifier));
+        const unknownHatchPlugin = unknownBarHatchPlugin(unknownDatasetIndex, unknownHatchStroke(isDark(), isHighContrast()));
         const gridColor = isDark() ? 'rgba(148,163,184,0.12)' : 'rgba(148,163,184,0.2)';
         const textColor = isDark() ? '#94a3b8' : '#64748b';
         return {
             type: detectionUsesBars() ? 'bar' : 'line',
             data: { labels, datasets },
-            plugins: [rainPlugin, refillPlugin],
+            plugins: [rainPlugin, unknownHatchPlugin, refillPlugin],
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
@@ -1748,21 +1754,16 @@
         ].filter((item): item is WeatherPanel => item !== null);
     });
 
-    // A species keeps its colour slot in both charts: the slot is its rank in this window.
-    let speciesSlot = $derived(() => {
-        const slots = new Map<string, number>();
-        sortedSpecies().slice(0, SPECIES_SERIES_SLOTS).forEach((row, index) => {
-            slots.set(row.species, index);
-            if (row.scientific_name) slots.set(row.scientific_name, index);
-        });
-        return slots;
-    });
+    // Named species keep the same colour slot across the timeline, composition chart and capture
+    // wall regardless of Include Unknown bird; Unknown bird always uses its own neutral colour.
+    let speciesSlot = $derived(() => buildSpeciesSlotMap(species));
     let timelineLegend = $derived(() =>
-        (chartOptions().data.datasets ?? []).map((dataset) => ({
+        (chartOptions().data.datasets ?? []).map((dataset, index) => ({
             label: String(dataset.label ?? ''),
             color: String(dataset.borderColor ?? ''),
             dashed: ((dataset as { borderDash?: number[] }).borderDash?.length ?? 0) > 0,
-            line: dataset.type === 'line'
+            line: dataset.type === 'line',
+            hatched: isStackedChart() && isUnknownBirdSpecies(timeline?.compare_series?.[index]?.species)
         }))
     );
     function toggleTimelineSeries(name: string) {
@@ -1783,22 +1784,15 @@
 
 
 
-    const DONUT_MAX_SLICES = SPECIES_SERIES_SLOTS;
     let donutSeries = $derived(() => {
-        const sorted = sortedSpecies();
-        if (!sorted.length) return { labels: [] as string[], series: [] as number[] };
-        const top = sorted.slice(0, DONUT_MAX_SLICES);
-        const rest = sorted.slice(DONUT_MAX_SLICES);
-        const names: SeriesName[] = top.map((s) => ({ name: s.displayName, qualifier: s.scientific_name }));
-        const values = top.map((s) => s.count || 0);
-        if (rest.length > 0) {
-            const otherCount = rest.reduce((sum, s) => sum + (s.count || 0), 0);
-            if (otherCount > 0) {
-                names.push({ name: $_('leaderboard.other_species', { default: 'Other' }) });
-                values.push(otherCount);
-            }
-        }
-        return { labels: distinctSeriesLabels(names), series: values };
+        const slices = buildCompositionSlices(sortedSpecies(), $_('leaderboard.other_species', { default: 'Other' }));
+        if (!slices.length) return { labels: [] as string[], series: [] as number[], keys: [] as Array<string | null> };
+        const names: SeriesName[] = slices.map((slice) => ({ name: slice.name, qualifier: slice.qualifier }));
+        return {
+            labels: distinctSeriesLabels(names),
+            series: slices.map((slice) => slice.value),
+            keys: slices.map((slice) => slice.key)
+        };
     });
     // Each chart as a table, built from what the chart draws (its labels, visible series and
     // weather), so the equivalent record follows the window, the series shown and the overlays.
@@ -1852,22 +1846,24 @@
     });
 
     function donutColor(index: number): string {
-        return index < DONUT_MAX_SLICES ? speciesSeriesColor(index, isDark()) : otherSeriesColor(isDark());
+        return speciesKeyColor(donutSeries().keys[index], speciesSlot(), isDark(), isHighContrast());
     }
     let donutHasData = $derived(() => donutSeries().series.some((v) => v > 0));
     let donutChartOptions = $derived((): CanvasChartConfig => {
-        const { labels, series } = donutSeries();
+        const { labels, series, keys } = donutSeries();
         const totalLabel = countsAreVisits
             ? $_('leaderboard.metric_visits', { default: 'Visits' })
             : $_('leaderboard.metric_detections', { default: 'Captures' });
+        const unknownSliceIndex = keys.findIndex((key) => isUnknownBirdSpecies(key));
+        const unknownHatch = unknownDoughnutHatchPlugin(unknownSliceIndex, unknownHatchStroke(isDark(), isHighContrast()));
         const centerTotal = doughnutInsightPlugin('leaderboardCenterTotal', series, totalLabel, isDark());
         return {
             type: 'doughnut',
             data: {
                 labels,
-                datasets: [{ data: series, backgroundColor: labels.map((_, index) => donutColor(index)), borderColor: isDark() ? '#0a1225' : '#ffffff', borderWidth: 2 }]
+                datasets: [{ data: series, backgroundColor: labels.map((_, index) => donutColor(index)), borderColor: isHighContrast() ? '#000000' : isDark() ? '#0a1225' : '#ffffff', borderWidth: 2 }]
             },
-            plugins: [centerTotal],
+            plugins: [unknownHatch, centerTotal],
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
@@ -2131,7 +2127,7 @@
             >
                 <div class="mt-6 w-full shrink-0 {isStackedChart() ? 'chart-h-tall' : 'chart-h'}">
                     {#if timeline?.points?.length}
-                        {#key `${span}-${timeline.total_count}-${timeline.bucket}-${showPrecip}-${isDark()}-${themeStore.colorTheme}-${accessibilityApplied.reducedMotion}`}
+                        {#key `${span}-${timeline.total_count}-${timeline.bucket}-${showPrecip}-${isDark()}-${isHighContrast()}-${themeStore.colorTheme}-${accessibilityApplied.reducedMotion}`}
                             <div class="flex h-full min-w-0 flex-col">
                                 <div class="relative min-h-0 flex-1"><canvas use:chartjsWhenNear={chartOptions()} bind:this={chartEl} aria-label="{$_('leaderboard.detections_over_time')}: {metricLabel()}" class="w-full"></canvas></div>
                             </div>
@@ -2160,7 +2156,7 @@
                                 {#if entry.line}
                                     <span class="inline-block h-0.5 w-4 rounded-full {entry.dashed ? 'border-t-2 border-dashed bg-transparent' : ''}" style={entry.dashed ? `border-color: ${entry.color}` : `background-color: ${entry.color}`}></span>
                                 {:else}
-                                    <span class="h-2.5 w-2.5 rounded-xs" style="background-color: {entry.color}"></span>
+                                    <span class="h-2.5 w-2.5 rounded-xs" style:background-color={entry.color} style:background-image={entry.hatched ? unknownHatchGradient(isDark(), isHighContrast(), true) : undefined}></span>
                                 {/if}
                                 {entry.label}
                             </button>
@@ -2433,8 +2429,10 @@
                 eyebrow={wallEyebrow()}
                 label={$_('leaderboard.wall_label', { default: 'Photographs of recent visits to this feeder' })}
                 countLabel={showcaseCountLabel}
-                colourFor={(key) => (key ? speciesSeriesColor(speciesSlot().get(key) ?? SPECIES_SERIES_SLOTS, isDark()) : otherSeriesColor(isDark()))}
+                colourFor={(key) => speciesKeyColor(key, speciesSlot(), isDark(), isHighContrast())}
                 otherColour={otherSeriesColor(isDark())}
+                unknownHatch={unknownHatchGradient(isDark(), isHighContrast())}
+                unknownSwatchHatch={unknownHatchGradient(isDark(), isHighContrast(), true)}
                 loading={wallLoading && wallFetched.span !== loadedSpan}
                 retryGeneration={wallLoadGeneration}
                 maxTiles={authStore.isGuest ? GUEST_WALL_TILES : undefined}
@@ -2742,13 +2740,13 @@
                 >
                     <div class="min-h-64">
                         {#if donutHasData()}
-                            {#key `${span}-${donutSeries().series.join(',')}-${isDark()}-${themeStore.colorTheme}-${accessibilityApplied.reducedMotion}`}
+                            {#key `${span}-${donutSeries().series.join(',')}-${isDark()}-${isHighContrast()}-${themeStore.colorTheme}-${accessibilityApplied.reducedMotion}`}
                                 <div class="relative chart-h w-full"><canvas use:chartjsWhenNear={donutChartOptions()} bind:this={donutChartEl} aria-label={$_('leaderboard.detection_breakdown_subtitle', { default: 'Species composition' })}></canvas></div>
                                 <div class="mt-2 flex flex-wrap justify-center gap-x-1" role="group" aria-label={$_('leaderboard.detection_breakdown_subtitle', { default: 'Species composition' })}>
                                     {#each donutSeries().labels as label, index}
                                         <button type="button" class="btn btn-ghost min-h-11 gap-1.5 px-2 text-xs focus-visible:ring-2 focus-visible:ring-focus {hiddenDonutSpecies.includes(index) ? 'opacity-45 line-through' : ''}"
                                             aria-pressed={!hiddenDonutSpecies.includes(index)} aria-label="{hiddenDonutSpecies.includes(index) ? $_('common.show') : $_('common.hide')} {label}" onclick={() => toggleDonutSlice(index)}>
-                                            <span class="h-2.5 w-2.5 rounded-xs" style="background-color: {donutColor(index)}"></span>{label}
+                                            <span class="h-2.5 w-2.5 rounded-xs" style:background-color={donutColor(index)} style:background-image={isUnknownBirdSpecies(donutSeries().keys[index]) ? unknownHatchGradient(isDark(), isHighContrast(), true) : undefined}></span>{label}
                                         </button>
                                     {/each}
                                 </div>

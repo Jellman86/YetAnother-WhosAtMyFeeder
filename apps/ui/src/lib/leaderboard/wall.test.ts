@@ -249,4 +249,13 @@ describe('the leaderboard wall', () => {
     it('needs at least a handful of visits to be a wall', () => {
         expect(WALL_MINIMUM).toBeGreaterThanOrEqual(6);
     });
+
+    it('still features the leading named species when Unknown Bird has more visits', () => {
+        const detections = Array.from({ length: 16 }, (_unused, index) =>
+            capture(`d${index}`, 'Dunnock', index * 30, { score: (60 + index) / 100 })
+        );
+        const tiles = wallTiles(detections, [row('Unknown Bird', 1, { count: 357 }), row('Dunnock', 2, { count: 16 })], options);
+        expect(tiles.filter((tile) => tile.featured)).toHaveLength(2);
+        expect(tiles.filter((tile) => tile.featured).every((tile) => tile.speciesKey === 'Dunnock')).toBe(true);
+    });
 });

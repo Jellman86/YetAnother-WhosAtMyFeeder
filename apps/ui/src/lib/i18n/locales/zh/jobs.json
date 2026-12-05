@@ -236,6 +236,8 @@
   "phase_waiting_for_frigate": "正在等待 Frigate 响应",
   "lane_running_count": "{count} 个运行中",
   "lane_queued_count": "{count} 个排队中",
+  "lane_waiting_count": "{count, number} 个等待进入队列",
+  "lane_waiting_counted_age": "{age}前统计",
   "errors_reading": "正在读取最新运行状况…",
   "errors_read_failed": "无法加载运行状况读数，因此本页不声明任何状态。",
   "errors_read_failed_next": "刷新以重试。如果仍然失败，请检查 YA-WAMF 后端是否正在运行。",
@@ -246,6 +248,13 @@
   "errors_video_paused_until": "连续 {count, plural, other {# 次}}失败后，视频分析暂停至 {at}。",
   "errors_video_paused": "连续 {count, plural, other {# 次}}失败后，视频分析已暂停。",
   "errors_video_not_paused": "视频分析未暂停：{queued} 个等待中，{running} 个运行中。",
+  "errors_video_settled_title": "已自动清理",
+  "errors_video_settled_reason": {
+    "auto_video_off": "自动视频分析已关闭",
+    "auto_video_backlog_expired": "等待超过 24 小时",
+    "stale_timeout": "停止推进",
+    "other": "已自动清理"
+  },
   "errors_background_plain": "后台工作：{queued} 个等待中，{running} 个运行中。",
   "errors_summary_unknown": "此读数未说明 YA-WAMF 是否正常工作，因此不声明任何状态。",
   "errors_subsystems_unread": "加载运行状况读数之前无内容可显示。",
@@ -365,6 +374,10 @@
       "title": "某次访问的视频分析在完成前被取消。",
       "next": "通常发生在重启或重新加载模型期间。您可以在该访问记录中重新运行视频分析。"
     },
+    "video_backlog_settled": {
+      "title": "较早的自动视频分析任务已被清理，因为自动视频分析已关闭或任务等待超过了 24 小时。",
+      "next": "如果不需要对这些访问进行视频分析，可保持现状。你仍可打开任意访问并手动运行视频分析。"
+    },
     "video_exception": {
       "title": "分析访问视频片段时因处理错误而停止。",
       "next": "请查看下方技术详情。如果反复出现，请导出诊断包并提交反馈。"
@@ -460,6 +473,7 @@
   "backfill_server_note": "服务器补充：“{message}”",
   "state_idle": "空闲",
   "state_queued": "排队中",
+  "state_waiting": "等待入队",
   "state_running": "运行中",
   "work_lane_analyze_unknowns": "为“未知鸟类”访问命名",
   "health_dismiss": {

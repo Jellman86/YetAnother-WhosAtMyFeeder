@@ -12,11 +12,12 @@ if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 from app.utils.python_subprocess import python_subprocess_launch  # noqa: E402
 
-# The application lane took 297 to 450 s on GitHub-hosted runners across the
-# eleven CI runs after the pure lane split off, and one slower runner reached
-# 93% of it at 480 s with nothing hung. Ten minutes still stops a real teardown
-# hang well inside the job's 20-minute limit.
-TEST_TIMEOUT_SECONDS = 600
+# The application lane grew past 7,100 tests and took 439 to 554 s on
+# GitHub-hosted runners across recent green runs, with a slower runner timing
+# out at 600 s at 88% done and nothing hung. Fifteen minutes keeps headroom for
+# slower hosted runners while still stopping a real teardown hang well inside
+# each job's 25-minute limit.
+TEST_TIMEOUT_SECONDS = 900
 # Pure tests need no database or app, so they run first in their own process:
 # that proves they still do not, and fails fast on a broken decision rule.
 PURE_TEST_TIMEOUT_SECONDS = 120

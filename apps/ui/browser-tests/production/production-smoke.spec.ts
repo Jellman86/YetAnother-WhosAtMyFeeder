@@ -134,7 +134,7 @@ async function openFeeder(page: Page): Promise<Watch> {
 const loaded = (seen: Watch, chunk: string): boolean => seen.scripts.some((path) => path.split('/').pop()?.startsWith(`${chunk}-`));
 
 const PAGES: ReadonlyArray<[path: string, heading: string]> = [
-    ['/', 'Last 24 hours'],
+    ['/', 'Dashboard'],
     ['/events', 'Explorer'],
     ['/events?visitors=garden&review=pending', 'Explorer'],
     ['/observations/new', 'Add observation'],
@@ -270,7 +270,7 @@ test('a script still loading when the next page replaces it is not a fault', asy
     const cancelled = page.waitForEvent('requestfailed', (request) => aboutPageCode(new URL(request.url())));
     await page.goto('/');
     expect((await cancelled).failure()?.errorText).toBe('net::ERR_ABORTED');
-    await expect(page.getByRole('heading', { level: 1, name: 'Last 24 hours', exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('heading', { level: 1, name: 'Dashboard', exact: true })).toBeVisible({ timeout: 15_000 });
     expect(problems(seen)).toEqual([]);
 });
 

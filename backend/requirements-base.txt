@@ -1,5 +1,7 @@
 # Core application and runtime dependencies shared by every image flavor.
 fastapi==0.165.0
+# fastapi 0.165.0 calls opentelemetry._logs.get_logger with positional args, which opentelemetry-api 1.46.0 made keyword-only.
+opentelemetry-api>=1.44.0,<1.46.0
 uvicorn[standard]==0.54.0
 pydantic==2.14.4
 pydantic-settings==2.16.3

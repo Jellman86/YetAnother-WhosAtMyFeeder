@@ -44,6 +44,8 @@
     "custom_range": "Dal {start} al {end}",
     "custom_from": "Dal {start}",
     "custom_until": "Fino al {end}",
+    "history_hint": "La durata cronologia è di {duration}, quindi i giorni precedenti possono essere incompleti.",
+    "history_days": "{days, plural, one {# giorno} other {# giorni}}",
     "no_species": "Nessuna specie registrata finora."
   },
   "sort": {
@@ -52,6 +54,7 @@
     "confidence": "Confidenza"
   },
   "empty_title": "Nessun evento ancora",
+  "empty_birds_title": "Nessuna visita di uccelli ancora",
   "empty_desc": "Le visite compaiono qui quando le telecamere identificano gli uccelli. Per importare eventi Frigate più vecchi, avvia un recupero da Impostazioni → Archiviazione e manutenzione.",
   "load_failed": "Non è stato possibile caricare le visite. La tua cronologia è invariata.",
   "bulk_tag_partial": "{count, plural, one {# evento selezionato non è stato aggiornato.} other {# eventi selezionati non sono stati aggiornati.}}",
@@ -66,6 +69,7 @@
   "row_select": "Seleziona {species}",
   "row_below_threshold": "Sotto la soglia di denominazione",
   "empty_filtered_title": "Nessuna visita corrisponde a questi filtri",
+  "empty_filtered_birds_title": "Nessuna visita di uccelli corrisponde a questi filtri",
   "empty_filtered_desc": "La tua cronologia è ancora qui. Allarga il periodo o rimuovi un filtro per vederla.",
   "empty_filtered_clear": "Rimuovi tutti i filtri",
   "also_in_one_capture": "Anche in un’acquisizione: {species}",

@@ -30,6 +30,7 @@ const WORDED = new Set([
     'video_queue_full',
     'video_timeout',
     'video_cancelled',
+    'video_backlog_settled',
     'video_exception',
     'video_photo_update',
     'video_retry_after_worker_failure',

@@ -158,7 +158,7 @@ def test_upgrade_from_the_deleted_refill_revision_keeps_captures_and_refill_tomb
         upgraded = _schema(db)
         assert ("index", INDEX) in [(kind, name) for kind, name, _sql in upgraded]
 
-    alembic("downgrade", "-1")
+    alembic("downgrade", PARENT)
     with sqlite3.connect(path) as db:
         assert db.execute("SELECT version_num FROM alembic_version").fetchall() == [(PARENT,)]
     alembic("upgrade", "head")

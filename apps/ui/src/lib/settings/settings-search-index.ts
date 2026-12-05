@@ -190,7 +190,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
     { anchor: 'setting-backfill-window', part: 'maintenance', labelKey: 'settings.data.backfill_window', disclosures: [more('storage')] },
     { anchor: 'settings-group-data-batch-analysis', part: 'maintenance', kind: 'group', labelKey: 'settings.data.batch_analysis_title', disclosures: [more('storage')] },
     { anchor: 'setting-maintenance-analyse', part: 'maintenance', labelKey: 'settings.maintenance.analyse_row', disclosures: [more('storage')], keywords: ['unknown', 'reanalyse', 'batch', 'reclassify'] },
-    { anchor: 'setting-auto-analyze', part: 'maintenance', labelKey: 'settings.data.auto_analyze_unknowns', disclosures: [more('storage')] },
+    { anchor: 'setting-auto-analyze', part: 'maintenance', labelKey: 'settings.data.auto_analyze_unknowns', helpKey: 'settings.data.auto_analyze_unknowns_help', disclosures: [more('storage')] },
     { anchor: 'maintenance-concurrency', part: 'maintenance', kind: 'group', labelKey: 'settings.data.maintenance_jobs_title', disclosures: [more('storage')] },
     { anchor: 'setting-maint-concurrency', part: 'maintenance', labelKey: 'settings.data.maintenance_max_concurrent', helpKey: 'settings.data.maintenance_max_concurrent_help', disclosures: [more('storage')], keywords: ['parallel', 'jobs', 'speed'] },
     { anchor: 'settings-group-detection-models-card', part: 'models', kind: 'group', labelKey: 'settings.detection.models_card_title', keywords: ['model', 'classifier', 'detector', 'download'] },
