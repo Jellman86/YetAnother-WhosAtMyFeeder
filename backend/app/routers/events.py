@@ -29,6 +29,7 @@ from app.services.broadcaster import broadcaster
 from app.services.detection_presenter import (
     LOCALIZED_NAME_CONCURRENCY,
     PresentationScope,
+    detection_model_provenance,
     present_detections,
     video_classification_model_name,
 )
@@ -458,6 +459,11 @@ def _detection_updated_payload(detection, overrides: dict | None = None) -> dict
         common_name=getattr(detection, "common_name", None),
         taxa_id=getattr(detection, "taxa_id", None),
     )
+    model_id, model_name, model_artifact_id, model_output_index = detection_model_provenance(
+        classification_model_id=getattr(detection, "classification_model_id", None),
+        model_artifact_id=getattr(detection, "model_artifact_id", None),
+        model_output_index=getattr(detection, "model_output_index", None),
+    )
     payload = {
         "frigate_event": detection.frigate_event,
         "display_name": public_species["display_name"],
@@ -486,6 +492,10 @@ def _detection_updated_payload(detection, overrides: dict | None = None) -> dict
         "scientific_name": public_species["scientific_name"],
         "common_name": public_species["common_name"],
         "taxa_id": public_species["taxa_id"],
+        "model_id": model_id,
+        "model_name": model_name,
+        "model_artifact_id": model_artifact_id,
+        "model_output_index": model_output_index,
         "video_classification_score": detection.video_classification_score,
         "video_classification_label": detection.video_classification_label,
         "video_classification_status": detection.video_classification_status,
@@ -908,6 +918,10 @@ _OWNER_ONLY_FIELDS = {
     "bird_summary",
     "classification_input",
     "initial_classification_input",
+    "model_id",
+    "model_name",
+    "model_artifact_id",
+    "model_output_index",
     "reading_agreement",
     "snapshot_reading",
     "video_reading",

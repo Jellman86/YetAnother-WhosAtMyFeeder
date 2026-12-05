@@ -82,6 +82,7 @@
   "weather_light": "Свет",
   "weather_icy": "Лёд",
   "id": "ID обнаружения",
+  "named_by_model": "Определено моделью",
   "open_in_frigate": "Открыть в Frigate",
   "open_in_frigate_gone": "Больше нет в Frigate",
   "upstream_check": {

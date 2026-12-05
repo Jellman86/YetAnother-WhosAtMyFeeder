@@ -18,6 +18,7 @@ from app.services.broadcaster import broadcaster
 from app.services.range_filter import RangeCandidate, RangeDecision, decide_range_admission
 from app.services.range_filter_service import range_filter_service
 from app.services.reading_agreement import ReadingAgreement, compare_readings, reading_from_model_output
+from app.services.detection_presenter import detection_model_provenance
 from app.services.taxonomy.taxonomy_service import taxonomy_service
 from app.services.birdweather_service import birdweather_service
 from app.services.ha_weather import valid_illuminance_lux
@@ -36,6 +37,29 @@ from app.utils.tasks import create_background_task
 from app.database import get_db
 
 log = structlog.get_logger()
+
+
+_NON_MODEL_CLASSIFICATION_SOURCES = frozenset({"frigate_fallback", "audio_fallback"})
+
+
+def _resolved_classification_model_id(classification: dict, shadow: ShadowResolution) -> str | None:
+    """The classifier model id that produced a stored detection name (#1216).
+
+    Returns ``None`` when the name came from a Frigate sublabel or audio fallback so
+    non-model names are never attributed to a classifier. Prefers the catalogue's
+    verified ``registry_id`` for ``shadow.model_artifact_id`` when present, falling
+    back to the model id carried on the classification result so custom or
+    unregistered models still record provenance.
+    """
+    source = str(classification.get("source") or "").strip().lower()
+    if source in _NON_MODEL_CLASSIFICATION_SOURCES:
+        return None
+    if shadow.model_artifact_id is not None:
+        resolved = species_catalog_resolver.model_id_for_artifact_id(shadow.model_artifact_id)
+        if resolved:
+            return resolved
+    explicit = str(classification.get("model_id") or "").strip()
+    return explicit or None
 
 
 async def _catalog_shadow_resolution(
@@ -782,6 +806,7 @@ class DetectionService:
                 display_name = scientific_name
 
         shadow = await _catalog_shadow_resolution(classification, scientific_name, frigate_event)
+        classification_model_id = _resolved_classification_model_id(classification, shadow)
 
         async with get_db() as db:
             repo = DetectionRepository(db)
@@ -796,6 +821,7 @@ class DetectionService:
                 species_id=shadow.species_id,
                 model_artifact_id=shadow.model_artifact_id,
                 model_output_index=shadow.model_output_index,
+                classification_model_id=classification_model_id,
                 score=score,
                 display_name=display_name,
                 category_name=category_name,
@@ -877,6 +903,11 @@ class DetectionService:
                 # (potentially non-English from BirdNET-Go). Per-client localization is not
                 # possible here — the broadcast is language-agnostic. Clients should re-fetch
                 # via GET /events for localized names.
+                model_id, model_name, model_artifact_id, model_output_index = detection_model_provenance(
+                    classification_model_id=persisted.classification_model_id,
+                    model_artifact_id=persisted.model_artifact_id,
+                    model_output_index=persisted.model_output_index,
+                )
                 await self.broadcaster.broadcast(
                     {
                         "type": "detection",
@@ -887,6 +918,10 @@ class DetectionService:
                             "scientific_name": public_species["scientific_name"],
                             "common_name": public_species["common_name"],
                             "taxa_id": public_species["taxa_id"],
+                            "model_id": model_id,
+                            "model_name": model_name,
+                            "model_artifact_id": model_artifact_id,
+                            "model_output_index": model_output_index,
                             "score": score,
                             "timestamp": serialize_api_datetime(timestamp),
                             "camera": camera,
@@ -1309,6 +1344,7 @@ class DetectionService:
                     species_id=shadow.species_id,
                     model_artifact_id=shadow.model_artifact_id,
                     model_output_index=shadow.model_output_index,
+                    classification_model_id=_resolved_classification_model_id({"model_id": video_model_id}, shadow),
                     whole_frame_correction_of=whole_frame_correction_of,
                     expected_category_name=existing.category_name,
                 )
@@ -1347,6 +1383,11 @@ class DetectionService:
                         common_name=updated.common_name,
                         taxa_id=updated.taxa_id,
                     )
+                    model_id, model_name, model_artifact_id, model_output_index = detection_model_provenance(
+                        classification_model_id=updated.classification_model_id,
+                        model_artifact_id=updated.model_artifact_id,
+                        model_output_index=updated.model_output_index,
+                    )
                     await self.broadcaster.broadcast(
                         {
                             "type": "detection_updated",
@@ -1372,6 +1413,10 @@ class DetectionService:
                                 "scientific_name": public_species["scientific_name"],
                                 "common_name": public_species["common_name"],
                                 "taxa_id": public_species["taxa_id"],
+                                "model_id": model_id,
+                                "model_name": model_name,
+                                "model_artifact_id": model_artifact_id,
+                                "model_output_index": model_output_index,
                                 "video_classification_label": updated.video_classification_label,
                                 "video_classification_score": updated.video_classification_score,
                                 "video_classification_status": updated.video_classification_status,

@@ -571,6 +571,21 @@ current behaviour.
 - `POST /api/events/{event_id}/reclassify` (owner)
 - `POST /api/events/{event_id}/classify-wildlife` (owner)
 
+For owners, each full event row from `GET /api/events` (default, `fields=detail`, or a custom
+field list naming them) and each detection nested inside `GET /api/visits` and
+`GET /api/visits/{visit_id}/captures` carries model provenance for the current species name:
+`model_id`, `model_name`, `model_artifact_id`, and `model_output_index`. `model_id` is the
+classifier identifier (for example `bioclip25_inat9025` or `small_birds/eu`), `model_name` is its
+human-readable name (falling back to `model_id` for retired or custom models), `model_artifact_id`
+is the species catalogue artifact row id when the model was registered in the catalogue, and
+`model_output_index` is the raw class index. Historical detections written before this field was
+recorded still resolve `model_id` and `model_name` from `model_artifact_id` when present. All four
+fields are `null` when the species did not come from a YA-WAMF classifier (for example manual
+uploads, Frigate sub-label fallbacks, audio fallbacks, rejected species, or captures the owner
+renamed to a different species). Confirming the model's existing species preserves them, and
+undoing a rename restores them. Guests never receive these fields (`null` on full rows and stripped
+from custom `fields=` projections).
+
 For owners, each event row from `GET /api/events` (default, `fields=detail`, `fields=list`, or a
 custom field list naming it) carries `bird_summary`: the localized birds stored for that capture,
 read in one batched query per page. `counted` excludes birds the owner excluded, `unknown` counts

@@ -52,7 +52,7 @@ interface SseData extends Omit<Partial<Detection>, 'id'> {
     job_id?: string;
     kind?: string;
     message?: string;
-    model_name?: string;
+    model_name?: string | null;
     new_detections?: number;
     outcome?: 'success' | 'no_result' | 'failed';
     processed?: number;
@@ -268,6 +268,10 @@ export function toDetection(data: SseData): Detection {
         common_name: data.common_name,
         taxa_id: data.taxa_id,
         species_id: data.species_id,
+        model_id: data.model_id,
+        model_name: data.model_name,
+        model_artifact_id: data.model_artifact_id,
+        model_output_index: data.model_output_index,
         video_classification_score: data.video_classification_score,
         video_classification_label: data.video_classification_label,
         video_classification_status: data.video_classification_status,

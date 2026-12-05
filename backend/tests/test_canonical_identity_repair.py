@@ -45,7 +45,8 @@ async def _create_detections_table(db: aiosqlite.Connection) -> None:
             frigate_missing_since TIMESTAMP,
             frigate_last_checked_at TIMESTAMP,
             frigate_last_error TEXT,
-            classification_input_json TEXT
+            classification_input_json TEXT,
+            classification_model_id TEXT
         )
     """)
 
