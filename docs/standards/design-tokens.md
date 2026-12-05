@@ -81,6 +81,11 @@ checks that the colours are clearly apart for normal vision; for colour-blind re
 close, and the dash is what tells those lines apart. A fifth line is left out and named in words
 rather than given a recycled colour or dash.
 
+`series-unknown` is the quiet mid-tone neutral for Unknown bird on the Leaderboard charts, paired
+with a subtle diagonal hatch so it stays distinct from the flat muted slate of **Other** while
+meeting WCAG 1.4.11 (3:1, and 7:1 in high contrast) on the chart surface without competing with
+the named species hues.
+
 ### What the tests prove
 
 [`design-tokens.contrast.test.ts`](../../apps/ui/src/design-tokens.contrast.test.ts) reads the

@@ -20,7 +20,7 @@ describe('the leaderboard share bar, now the wall\'s navigation', () => {
     it('fills the bar from the same segments and colours as before', () => {
         expect(wallSource).toContain('const segments = $derived(shareSegments(rows));');
         expect(wallSource).toContain('const groups = $derived(spotlightGroups(rows));');
-        expect(leaderboardSource).toContain('colourFor={(key) => (key ? speciesSeriesColor(speciesSlot().get(key) ?? SPECIES_SERIES_SLOTS, isDark()) : otherSeriesColor(isDark()))}');
+        expect(leaderboardSource).toContain('colourFor={(key) => speciesKeyColor(key, speciesSlot(), isDark(), isHighContrast())}');
     });
 
     it('opens a segment out on hover and focus, and pins its highlight on click, which is all touch has', () => {
