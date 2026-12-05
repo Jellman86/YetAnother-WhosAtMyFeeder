@@ -91,4 +91,44 @@ describe('applyManualTagResult', () => {
             ai_analysis_timestamp: null
         });
     });
+
+    it('preserves model provenance on same-species confirmation and clears it when renamed to another species', () => {
+        const attributed = {
+            ...detection,
+            model_id: 'bioclip25_inat9025',
+            model_name: 'BioCLIP 2.5 (iNat 9025)',
+            model_artifact_id: 4,
+            model_output_index: 12
+        };
+
+        const confirmed = applyManualTagResult(attributed, {
+            status: 'unchanged',
+            event_id: 'event-1',
+            new_species: 'Blue Tit',
+            category_name: 'Cyanistes caeruleus',
+            scientific_name: 'Cyanistes caeruleus',
+            common_name: 'Blue Tit',
+            taxa_id: 144028,
+            manual_tagged: true
+        });
+        expect(confirmed.model_id).toBe('bioclip25_inat9025');
+        expect(confirmed.model_name).toBe('BioCLIP 2.5 (iNat 9025)');
+        expect(confirmed.model_artifact_id).toBe(4);
+        expect(confirmed.model_output_index).toBe(12);
+
+        const renamed = applyManualTagResult(attributed, {
+            status: 'updated',
+            event_id: 'event-1',
+            new_species: 'Great Tit',
+            category_name: 'Parus major',
+            scientific_name: 'Parus major',
+            common_name: 'Great Tit',
+            taxa_id: 145252,
+            manual_tagged: true
+        });
+        expect(renamed.model_id).toBeNull();
+        expect(renamed.model_name).toBeNull();
+        expect(renamed.model_artifact_id).toBeNull();
+        expect(renamed.model_output_index).toBeNull();
+    });
 });

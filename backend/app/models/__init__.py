@@ -106,6 +106,11 @@ class Detection(APIModel):
     taxa_id: int | None = None
     # The species catalogue's opaque identity, the one a visit is grouped by.
     species_id: int | None = None
+    # Owner-only provenance for the classifier that produced the stored primary name (#1216).
+    model_id: str | None = None
+    model_name: str | None = None
+    model_artifact_id: int | None = None
+    model_output_index: int | None = None
     frigate_status: str = "present"
     frigate_missing_since: datetime | None = None
     frigate_last_checked_at: datetime | None = None

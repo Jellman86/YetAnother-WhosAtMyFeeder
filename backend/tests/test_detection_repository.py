@@ -60,7 +60,8 @@ async def _create_detections_table(db: aiosqlite.Connection) -> None:
             frigate_missing_since TIMESTAMP,
             frigate_last_checked_at TIMESTAMP,
             frigate_last_error TEXT,
-            classification_input_json TEXT
+            classification_input_json TEXT,
+            classification_model_id TEXT
         )
     """)
     await db.execute("""
@@ -1409,6 +1410,7 @@ async def _round_trip_catalog_identity(repo):
             species_id=4815,
             model_artifact_id=7,
             model_output_index=42,
+            classification_model_id="small_birds/eu",
         )
     )
     await repo.create(
@@ -1427,8 +1429,10 @@ async def _round_trip_catalog_identity(repo):
     assert with_identity.species_id == 4815
     assert with_identity.model_artifact_id == 7
     assert with_identity.model_output_index == 42
+    assert with_identity.classification_model_id == "small_birds/eu"
 
     without_identity = await repo.get_by_frigate_event("evt-catalog-2")
     assert without_identity.species_id is None
     assert without_identity.model_artifact_id is None
     assert without_identity.model_output_index is None
+    assert without_identity.classification_model_id is None

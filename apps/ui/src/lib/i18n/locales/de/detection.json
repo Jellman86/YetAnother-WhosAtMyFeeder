@@ -82,6 +82,7 @@
   "weather_light": "Helligkeit",
   "weather_icy": "Eisig",
   "id": "Eintrags-ID",
+  "named_by_model": "Benannt von",
   "open_in_frigate": "In Frigate öffnen",
   "open_in_frigate_gone": "Nicht mehr in Frigate",
   "upstream_check": {
