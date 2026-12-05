@@ -877,6 +877,431 @@ for (const view of ['owner', 'guest'] as const) {
     });
 }
 
+async function trendSeriesColours(page: Page): Promise<Record<string, string>> {
+    return page.locator('canvas[aria-label^="Captures over time"]').evaluate(node => {
+        const chart = (node as HTMLCanvasElement & { __chartjs?: { data: { datasets: Array<{ label?: string; borderColor?: unknown }> } } }).__chartjs;
+        const map: Record<string, string> = {};
+        for (const dataset of chart?.data.datasets ?? []) {
+            if (dataset.label) map[dataset.label] = String(dataset.borderColor ?? '');
+        }
+        return map;
+    });
+}
+
+async function compositionSeriesColours(page: Page): Promise<Record<string, string>> {
+    return page.locator('canvas[aria-label="Species composition"]').evaluate(node => {
+        const chart = (node as HTMLCanvasElement & { __chartjs?: { data: { labels?: unknown[]; datasets: Array<{ backgroundColor?: unknown }> } } }).__chartjs;
+        const map: Record<string, string> = {};
+        const labels = chart?.data.labels ?? [];
+        const colours = chart?.data.datasets[0]?.backgroundColor;
+        if (Array.isArray(colours)) {
+            labels.forEach((label, index) => {
+                map[String(label)] = String(colours[index] ?? '');
+            });
+        }
+        return map;
+    });
+}
+
+async function wallShareColours(page: Page): Promise<Record<string, string>> {
+    return page.locator('[data-capture-wall-key] li').evaluateAll(items => {
+        const map: Record<string, string> = {};
+        for (const item of items) {
+            const swatch = item.querySelector('span');
+            if (!swatch) continue;
+            // Read the species name text node right after the swatch span.
+            const label = (item.childNodes[1]?.textContent ?? '').trim();
+            if (label) map[label] = getComputedStyle(swatch).backgroundColor;
+        }
+        return map;
+    });
+}
+
+function rgbStringToHex(value: string): string {
+    if (value.startsWith('#')) return value.toLowerCase();
+    const match = value.match(/rgb\(\s*(\d+),\s*(\d+),\s*(\d+)\s*\)/i);
+    if (!match) return value.toLowerCase();
+    return `#${[match[1], match[2], match[3]].map(n => Number(n).toString(16).padStart(2, '0')).join('')}`;
+}
+
+test('a high-count Unknown bird uses its own neutral colour across all charts and never shifts any of seven named species (#1176)', async ({ page }) => {
+    const sevenNamed = [
+        { species: 'Great Tit', count: 420 },
+        { species: 'Blue Tit', count: 210 },
+        { species: 'Robin', count: 150 },
+        { species: 'Dunnock', count: 110 },
+        { species: 'House Sparrow', count: 90 },
+        { species: 'Wren', count: 65 },
+        { species: 'Goldfinch', count: 40 },
+    ];
+    const rankingRows = [
+        sevenNamed[0],
+        { species: 'Unknown Bird', count: 357 },
+        ...sevenNamed.slice(1),
+    ].map(({ species: name, count }) => ({
+        ...species[0],
+        species: name,
+        common_name: name === 'Unknown Bird' ? null : name,
+        scientific_name: name === 'Unknown Bird' ? null : name,
+        window_count: count,
+    }));
+    const perSpeciesBucket: Record<string, number> = {
+        'Great Tit': 6, 'Unknown Bird': 5, 'Blue Tit': 4, Robin: 3, Dunnock: 2, 'House Sparrow': 2, Wren: 1, Goldfinch: 1,
+    };
+    const bucketTotal = Object.values(perSpeciesBucket).reduce((sum, n) => sum + n, 0);
+    const asked: string[][] = [];
+    await page.route('**/api/leaderboard/species?*', route =>
+        route.fulfill({ json: { span: 'week', species: rankingRows, window_start: start, window_end: end } })
+    );
+    await page.route('**/api/stats/detections/timeline?*', route => {
+        const compare = new URL(route.request().url()).searchParams.getAll('compare_species');
+        asked.push(compare);
+        return route.fulfill({ json: {
+            span: 'week', bucket: 'day', total_count: points.length * bucketTotal, window_start: start, window_end: end,
+            points: points.map(point => ({ ...point, count: bucketTotal })),
+            compare_series: compare.map(name => ({
+                species: name,
+                points: points.map(point => ({ bucket_start: point.bucket_start, count: perSpeciesBucket[name] ?? 0 })),
+            })),
+        } });
+    });
+
+    await page.goto('/browser-tests/species-charts.html');
+    const trend = page.locator('canvas[aria-label^="Captures over time"]');
+    const donut = page.locator('canvas[aria-label="Species composition"]');
+    await trend.scrollIntoViewIfNeeded();
+    const namedLabels = sevenNamed.map(row => row.species);
+    await expect.poll(() => trendLabels(page)).toEqual([...namedLabels, 'Other']);
+    await donut.scrollIntoViewIfNeeded();
+    await expect.poll(async () => Object.keys(await compositionSeriesColours(page))).toEqual(namedLabels);
+
+    const untickedTrend = await trendSeriesColours(page);
+    const untickedComposition = await compositionSeriesColours(page);
+    const untickedWall = await wallShareColours(page);
+    for (const name of namedLabels) {
+        expect(untickedTrend[name]).toBeTruthy();
+        expect(untickedComposition[name]).toBe(untickedTrend[name]);
+    }
+    expect(untickedComposition['Other']).toBeUndefined();
+
+    await page.getByRole('checkbox', { name: 'Include Unknown bird' }).check();
+    await expect.poll(() => asked.at(-1)).toEqual([...namedLabels, 'Unknown Bird']);
+    await trend.scrollIntoViewIfNeeded();
+    await expect.poll(() => trendLabels(page)).toEqual([...namedLabels, 'Unknown bird']);
+    await donut.scrollIntoViewIfNeeded();
+    await expect.poll(async () => Object.keys(await compositionSeriesColours(page))).toEqual([...namedLabels, 'Unknown bird']);
+
+    const tickedTrend = await trendSeriesColours(page);
+    const tickedComposition = await compositionSeriesColours(page);
+    const tickedWall = await wallShareColours(page);
+
+    // Every named species keeps its exact colour with Include Unknown bird ticked, and Other is 0.
+    for (const name of namedLabels) {
+        expect(tickedTrend[name], `timeline ${name}`).toBe(untickedTrend[name]);
+        expect(tickedComposition[name], `composition ${name}`).toBe(untickedComposition[name]);
+    }
+    for (const name of namedLabels.slice(0, 6)) {
+        expect(tickedWall[name], `wall ${name}`).toBe(untickedWall[name]);
+    }
+    expect(tickedTrend['Other']).toBeUndefined();
+    expect(tickedComposition['Other']).toBeUndefined();
+
+    // Unknown bird wears the same quiet mid-tone neutral colour (with its subtle hatch) in Captures over time, Species composition and the capture wall.
+    const unknownTrendHex = rgbStringToHex(tickedTrend['Unknown bird']);
+    const unknownCompositionHex = rgbStringToHex(tickedComposition['Unknown bird']);
+    const unknownWallHex = rgbStringToHex(tickedWall['Unknown bird']);
+    expect(unknownTrendHex).toBe('#7b8ca2');
+    expect(unknownCompositionHex).toBe(unknownTrendHex);
+    expect(unknownWallHex).toBe(unknownTrendHex);
+    const unknownSegmentBg = await page.locator('[data-capture-wall-segment="species"]').last().evaluate(node => getComputedStyle(node).backgroundImage);
+    expect(unknownSegmentBg).toContain('repeating-linear-gradient');
+
+    // Switching to light mode keeps all three charts agreed on the light neutral token.
+    await page.getByRole('button', { name: 'Toggle theme' }).click();
+    await trend.scrollIntoViewIfNeeded();
+    await expect.poll(async () => rgbStringToHex((await trendSeriesColours(page))['Unknown bird'] ?? '')).toBe('#64748b');
+    await donut.scrollIntoViewIfNeeded();
+    await expect.poll(async () => rgbStringToHex((await compositionSeriesColours(page))['Unknown bird'] ?? '')).toBe('#64748b');
+    await expect.poll(async () => rgbStringToHex((await wallShareColours(page))['Unknown bird'] ?? '')).toBe('#64748b');
+});
+
+test('with more than seven named species plus Unknown bird, Other holds only the extra named species in its own muted slate (#1176)', async ({ page }) => {
+    const nineNamed = [
+        { species: 'Great Tit', count: 420 },
+        { species: 'Blue Tit', count: 210 },
+        { species: 'Robin', count: 150 },
+        { species: 'Dunnock', count: 110 },
+        { species: 'House Sparrow', count: 90 },
+        { species: 'Wren', count: 65 },
+        { species: 'Goldfinch', count: 40 },
+        { species: 'Chaffinch', count: 20 },
+        { species: 'Greenfinch', count: 10 },
+    ];
+    const rankingRows = [
+        { species: 'Unknown Bird', count: 357 },
+        ...nineNamed,
+    ].map(({ species: name, count }) => ({
+        ...species[0],
+        species: name,
+        common_name: name === 'Unknown Bird' ? null : name,
+        scientific_name: name === 'Unknown Bird' ? null : name,
+        window_count: count,
+    }));
+    const perSpeciesBucket: Record<string, number> = {
+        'Unknown Bird': 5, 'Great Tit': 6, 'Blue Tit': 4, Robin: 3, Dunnock: 2, 'House Sparrow': 2, Wren: 1, Goldfinch: 1, Chaffinch: 1, Greenfinch: 1,
+    };
+    const bucketTotal = Object.values(perSpeciesBucket).reduce((sum, n) => sum + n, 0);
+    await page.route('**/api/leaderboard/species?*', route =>
+        route.fulfill({ json: { span: 'week', species: rankingRows, window_start: start, window_end: end } })
+    );
+    await page.route('**/api/stats/detections/timeline?*', route => {
+        const compare = new URL(route.request().url()).searchParams.getAll('compare_species');
+        return route.fulfill({ json: {
+            span: 'week', bucket: 'day', total_count: points.length * bucketTotal, window_start: start, window_end: end,
+            points: points.map(point => ({ ...point, count: bucketTotal })),
+            compare_series: compare.map(name => ({
+                species: name,
+                points: points.map(point => ({ bucket_start: point.bucket_start, count: perSpeciesBucket[name] ?? 0 })),
+            })),
+        } });
+    });
+
+    await page.goto('/browser-tests/species-charts.html');
+    await page.getByRole('checkbox', { name: 'Include Unknown bird' }).check();
+    const topSeven = nineNamed.slice(0, 7).map(row => row.species);
+    await page.locator('canvas[aria-label^="Captures over time"]').scrollIntoViewIfNeeded();
+    await expect.poll(() => trendLabels(page)).toEqual([...topSeven, 'Unknown bird', 'Other']);
+    await page.locator('canvas[aria-label="Species composition"]').scrollIntoViewIfNeeded();
+    await expect.poll(async () => Object.keys(await compositionSeriesColours(page))).toEqual([...topSeven, 'Unknown bird', 'Other']);
+
+    const trendColours = await trendSeriesColours(page);
+    const compositionColours = await compositionSeriesColours(page);
+    expect(trendColours['Unknown bird']).not.toBe(trendColours['Other']);
+    expect(compositionColours['Unknown bird']).toBe(trendColours['Unknown bird']);
+    expect(compositionColours['Other']).toBe(trendColours['Other']);
+});
+
+test('high contrast keeps capture-wall share-bar fills, hatch and readable ink alongside cyan outlines (#1176)', async ({ page }) => {
+    const sevenNamed = [
+        { species: 'Great Tit', count: 420 },
+        { species: 'Blue Tit', count: 210 },
+        { species: 'Robin', count: 150 },
+        { species: 'Dunnock', count: 110 },
+        { species: 'House Sparrow', count: 90 },
+        { species: 'Wren', count: 65 },
+        { species: 'Goldfinch', count: 40 },
+    ];
+    const rankingRows = [
+        sevenNamed[0],
+        { species: 'Unknown Bird', count: 357 },
+        ...sevenNamed.slice(1),
+    ].map(({ species: name, count }) => ({
+        ...species[0],
+        species: name,
+        common_name: name === 'Unknown Bird' ? null : name,
+        scientific_name: name === 'Unknown Bird' ? null : name,
+        window_count: count,
+    }));
+    const perSpeciesBucket: Record<string, number> = {
+        'Great Tit': 6, 'Unknown Bird': 5, 'Blue Tit': 4, Robin: 3, Dunnock: 2, 'House Sparrow': 2, Wren: 1, Goldfinch: 1,
+    };
+    const bucketTotal = Object.values(perSpeciesBucket).reduce((sum, n) => sum + n, 0);
+    await page.addInitScript(() => {
+        localStorage.setItem('accessibility_device', JSON.stringify({ highContrast: true }));
+        document.documentElement.classList.add('high-contrast', 'dark');
+    });
+    await page.route('**/api/leaderboard/species?*', route =>
+        route.fulfill({ json: { span: 'week', species: rankingRows, window_start: start, window_end: end } })
+    );
+    await page.route('**/api/stats/detections/timeline?*', route => {
+        const compare = new URL(route.request().url()).searchParams.getAll('compare_species');
+        return route.fulfill({ json: {
+            span: 'week', bucket: 'day', total_count: points.length * bucketTotal, window_start: start, window_end: end,
+            points: points.map(point => ({ ...point, count: bucketTotal })),
+            compare_series: compare.map(name => ({
+                species: name,
+                points: points.map(point => ({ bucket_start: point.bucket_start, count: perSpeciesBucket[name] ?? 0 })),
+            })),
+        } });
+    });
+
+    await page.goto('/browser-tests/species-charts.html');
+    await page.evaluate(() => document.documentElement.classList.add('high-contrast', 'dark'));
+    await page.getByRole('checkbox', { name: 'Include Unknown bird' }).check();
+
+    const segments = page.locator('[data-capture-wall-segment]');
+    await expect(segments).toHaveCount(8);
+    const computed = await segments.evaluateAll(nodes =>
+        nodes.map(node => {
+            const style = getComputedStyle(node);
+            const share = node.querySelector('.segment-share');
+            const shareStyle = share ? getComputedStyle(share) : null;
+            return {
+                label: node.getAttribute('aria-label') ?? '',
+                bg: style.backgroundColor,
+                color: style.color,
+                bgImage: style.backgroundImage,
+                borderColor: style.borderTopColor,
+                shareBg: shareStyle?.backgroundColor ?? '',
+                shareColor: shareStyle?.color ?? '',
+            };
+        })
+    );
+
+    const unknownSeg = computed.find(item => item.label.startsWith('Unknown bird'));
+    expect(unknownSeg).toBeDefined();
+    expect(rgbStringToHex(unknownSeg!.bg)).toBe('#c8c8c8');
+    expect(rgbStringToHex(unknownSeg!.color)).toBe('#000000');
+    expect(unknownSeg!.bgImage).toContain('repeating-linear-gradient');
+    expect(rgbStringToHex(unknownSeg!.borderColor)).toBe('#00ffff');
+    expect(rgbStringToHex(unknownSeg!.shareBg)).toBe('#000000');
+    expect(rgbStringToHex(unknownSeg!.shareColor)).toBe('#ffffff');
+
+    const greatTitSeg = computed.find(item => item.label.startsWith('Great Tit'));
+    expect(greatTitSeg).toBeDefined();
+    expect(rgbStringToHex(greatTitSeg!.bg)).toBe('#3987e5');
+    expect(rgbStringToHex(greatTitSeg!.color)).toBe('#000000');
+    expect(rgbStringToHex(greatTitSeg!.borderColor)).toBe('#00ffff');
+    expect(rgbStringToHex(greatTitSeg!.shareBg)).toBe('#000000');
+    expect(rgbStringToHex(greatTitSeg!.shareColor)).toBe('#ffffff');
+
+    // No share-bar segment collapses to black on the black high-contrast track.
+    for (const seg of computed) {
+        expect(rgbStringToHex(seg.bg), seg.label).not.toBe('#000000');
+    }
+
+    await page.locator('canvas[aria-label^="Captures over time"]').scrollIntoViewIfNeeded();
+    await expect.poll(async () => rgbStringToHex((await trendSeriesColours(page))['Unknown bird'] ?? '')).toBe('#c8c8c8');
+    await page.locator('canvas[aria-label="Species composition"]').scrollIntoViewIfNeeded();
+    await expect.poll(async () => rgbStringToHex((await compositionSeriesColours(page))['Unknown bird'] ?? '')).toBe('#c8c8c8');
+});
+
+test('the capture wall hero names Unknown bird when it has the most visits and Include Unknown bird is ticked (#1176)', async ({ page }) => {
+    const rankingRows = [
+        { species: 'Unknown Bird', count: 357 },
+        { species: 'Great Tit', count: 320 },
+        { species: 'Blue Tit', count: 180 },
+    ].map(({ species: name, count }) => ({
+        ...species[0],
+        species: name,
+        common_name: name === 'Unknown Bird' ? null : name,
+        scientific_name: name === 'Unknown Bird' ? null : name,
+        window_count: count,
+    }));
+    await page.route('**/api/leaderboard/species?*', route =>
+        route.fulfill({ json: { span: 'week', species: rankingRows, window_start: start, window_end: end } })
+    );
+
+    await page.goto('/browser-tests/species-charts.html');
+    const wallHeader = page.locator('[data-capture-wall] header');
+    await expect(wallHeader.getByRole('heading', { level: 2 })).toHaveText('Great Tit');
+    await expect(wallHeader).toContainText('320');
+
+    await page.getByRole('checkbox', { name: 'Include Unknown bird' }).check();
+    await expect(wallHeader.getByRole('heading', { level: 2 })).toHaveText('Unknown bird');
+    await expect(wallHeader).toContainText('357');
+});
+
+test('the Unknown bird hatch stays strictly inside current-frame geometry during chart animations (#1176)', async ({ page }) => {
+    const rankingRows = [
+        { species: 'Great Tit', count: 420 },
+        { species: 'Unknown Bird', count: 357 },
+        { species: 'Blue Tit', count: 210 },
+        { species: 'Robin', count: 150 },
+    ].map(({ species: name, count }) => ({
+        ...species[0],
+        species: name,
+        common_name: name === 'Unknown Bird' ? null : name,
+        scientific_name: name === 'Unknown Bird' ? null : name,
+        window_count: count,
+    }));
+    const perSpeciesBucket: Record<string, number> = {
+        'Great Tit': 6, 'Unknown Bird': 5, 'Blue Tit': 4, Robin: 3,
+    };
+    const bucketTotal = Object.values(perSpeciesBucket).reduce((sum, n) => sum + n, 0);
+    await page.route('**/api/leaderboard/species?*', route =>
+        route.fulfill({ json: { span: 'week', species: rankingRows, window_start: start, window_end: end } })
+    );
+    await page.route('**/api/stats/detections/timeline?*', route => {
+        const compare = new URL(route.request().url()).searchParams.getAll('compare_species');
+        return route.fulfill({ json: {
+            span: 'week', bucket: 'day', total_count: points.length * bucketTotal, window_start: start, window_end: end,
+            points: points.map(point => ({ ...point, count: bucketTotal })),
+            compare_series: compare.map(name => ({
+                species: name,
+                points: points.map(point => ({ bucket_start: point.bucket_start, count: perSpeciesBucket[name] ?? 0 })),
+            })),
+        } });
+    });
+
+    await page.goto('/browser-tests/species-charts.html');
+    await page.getByRole('checkbox', { name: 'Include Unknown bird' }).check();
+    const donut = page.locator('canvas[aria-label="Species composition"]');
+    await donut.scrollIntoViewIfNeeded();
+    await expect.poll(async () => Object.keys(await compositionSeriesColours(page))).toEqual(['Great Tit', 'Blue Tit', 'Robin', 'Unknown bird']);
+    await page.waitForTimeout(350);
+
+    // Hide Great Tit to trigger a real 250ms Chart.js doughnut animation and sample mid-flight frames.
+    const probePromise = donut.evaluate(node => new Promise<{ frames: number; spillOnNamed: number }>((resolve) => {
+        const canvas = node as HTMLCanvasElement & {
+            __chartjs?: {
+                currentDevicePixelRatio: number;
+                data: { datasets: Array<{ backgroundColor?: string[] }> };
+                getDatasetMeta: (index: number) => {
+                    data: Array<{ getProps: (props: string[], final?: boolean) => Record<string, number> }>;
+                };
+            };
+        };
+        const ctx = canvas.getContext('2d');
+        const hexToRgb = (hex: string) => [
+            parseInt(hex.slice(1, 3), 16),
+            parseInt(hex.slice(3, 5), 16),
+            parseInt(hex.slice(5, 7), 16),
+        ];
+        let frames = 0;
+        let spillOnNamed = 0;
+        const started = performance.now();
+        function sample() {
+            const chart = canvas.__chartjs;
+            if (chart && ctx) {
+                const dpr = chart.currentDevicePixelRatio || 1;
+                const meta = chart.getDatasetMeta(0);
+                const colours = chart.data.datasets[0]?.backgroundColor ?? [];
+                // Check interior midpoints of visible named slices (Blue Tit = 1, Robin = 2) at current-frame angles.
+                for (const sliceIndex of [1, 2]) {
+                    const arc = meta.data[sliceIndex];
+                    const colour = colours[sliceIndex];
+                    if (!arc || typeof colour !== 'string' || !colour.startsWith('#')) continue;
+                    const p = arc.getProps(['x', 'y', 'startAngle', 'endAngle', 'innerRadius', 'outerRadius'], false);
+                    const sweep = p.endAngle - p.startAngle;
+                    if (sweep < 0.25) continue;
+                    const [er, eg, eb] = hexToRgb(colour);
+                    // Sample a small grid near the outer half of the named slice (away from the centered % label and borders).
+                    const r = p.innerRadius + (p.outerRadius - p.innerRadius) * 0.78;
+                    for (const frac of [0.2, 0.35, 0.65, 0.8]) {
+                        const angle = p.startAngle + sweep * frac;
+                        const px = Math.round((p.x + Math.cos(angle) * r) * dpr);
+                        const py = Math.round((p.y + Math.sin(angle) * r) * dpr);
+                        const [dr, dg, db, da] = ctx.getImageData(px, py, 1, 1).data;
+                        if (da > 200 && (Math.abs(dr - er) > 8 || Math.abs(dg - eg) > 8 || Math.abs(db - eb) > 8)) {
+                            spillOnNamed += 1;
+                        }
+                    }
+                }
+                frames += 1;
+            }
+            if (performance.now() - started < 320) requestAnimationFrame(sample);
+            else resolve({ frames, spillOnNamed });
+        }
+        requestAnimationFrame(sample);
+    }));
+
+    await page.getByRole('group', { name: 'Species composition' }).getByRole('button', { name: 'Hide Great Tit' }).click();
+    const result = await probePromise;
+    expect(result.frames).toBeGreaterThan(2);
+    expect(result.spillOnNamed).toBe(0);
+});
+
 test('a timeline answer for an earlier tick of Include Unknown bird never replaces a newer one (#1176)', async ({ page }) => {
     const asked: string[][] = [];
     let releaseFirstTick: () => void = () => undefined;

@@ -6,7 +6,8 @@ from typing import Optional
 class VideoClassificationWaiter:
     """In-process coordination for video classification completion events."""
 
-    _FINAL_STATUSES = {"completed", "failed"}
+    # "skipped": the job was settled without running (#1213), so nothing more will arrive.
+    _FINAL_STATUSES = {"completed", "failed", "skipped"}
 
     def __init__(self, ttl_seconds: int = 3600, max_entries: int = 5000):
         self._ttl_seconds = ttl_seconds

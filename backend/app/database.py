@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager, contextmanager, closing
 from contextvars import ContextVar
 from collections.abc import Callable
 from types import CodeType
-from typing import Optional, ParamSpec, TypeVar
+from typing import Any, Optional, ParamSpec, TypeVar
 from app.utils.system_stats import get_process_uid_gid
 
 log = structlog.get_logger()
@@ -250,6 +250,63 @@ def _backup_db(
         return None
 
 
+def _load_alembic_script(backend_dir: str) -> Any:
+    """Load Alembic's ScriptDirectory resolving relative script_location against ``backend_dir``."""
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    cfg = Config(os.path.join(backend_dir, "alembic.ini"))
+    script_location = cfg.get_main_option("script_location")
+    if script_location and not os.path.isabs(script_location):
+        cfg.set_main_option("script_location", os.path.join(backend_dir, script_location))
+    return ScriptDirectory.from_config(cfg)
+
+
+def _has_pending_migrations(backend_dir: str, db_path: str) -> bool:
+    """Return True when Alembic has pending migrations to apply to ``db_path``.
+
+    Avoids creating a full SQLite pre-migration snapshot on every container
+    restart when the database is already at Alembic head (or ahead of this
+    image's revision graph on a rollback, where Alembic will not modify the
+    database and taking a new snapshot would prune older restore points).
+    Fails closed (returns True) on any unexpected state so data safety is
+    always preserved.
+    """
+    src = Path(db_path)
+    if not src.exists():
+        return True
+    try:
+        script = _load_alembic_script(backend_dir)
+        expected_heads = set(script.get_heads())
+        if len(expected_heads) != 1:
+            return True
+        known = {rev.revision for rev in script.walk_revisions()}
+    except Exception as error:
+        log.warning("Could not inspect Alembic heads before backup; assuming migrations pending", error=str(error))
+        return True
+
+    try:
+        with closing(sqlite3.connect(src.resolve().as_uri() + "?mode=ro", uri=True, timeout=1.0)) as conn:
+            rows = conn.execute("SELECT version_num FROM alembic_version").fetchall()
+    except sqlite3.OperationalError:
+        # Missing alembic_version table (fresh or pre-Alembic legacy DB) -> migrations pending.
+        return True
+    except Exception as error:
+        log.warning("Could not inspect alembic_version before backup; assuming migrations pending", error=str(error))
+        return True
+
+    db_versions = {row[0] for row in rows if row and row[0]}
+    if not db_versions:
+        return True
+    if db_versions == expected_heads:
+        return False
+    if not db_versions.issubset(known):
+        # Rolled-forward DB running on an older image: Alembic cannot apply
+        # any migration here, and creating a backup would prune real restore points.
+        return False
+    return True
+
+
 def _db_is_ahead_of_codebase(db_versions: set, backend_dir: str) -> bool:
     """
     Return True when the database's current revision is not reachable from
@@ -258,11 +315,7 @@ def _db_is_ahead_of_codebase(db_versions: set, backend_dir: str) -> bool:
     now switched back to the live image, which doesn't know those revisions.
     """
     try:
-        from alembic.config import Config
-        from alembic.script import ScriptDirectory
-
-        cfg = Config(os.path.join(backend_dir, "alembic.ini"))
-        script = ScriptDirectory.from_config(cfg)
+        script = _load_alembic_script(backend_dir)
         known = {rev.revision for rev in script.walk_revisions()}
         return bool(db_versions and not db_versions.issubset(known))
     except Exception:
@@ -270,11 +323,7 @@ def _db_is_ahead_of_codebase(db_versions: set, backend_dir: str) -> bool:
 
 
 async def _verify_schema(backend_dir: str, db_path: str) -> None:
-    from alembic.config import Config
-    from alembic.script import ScriptDirectory
-
-    config = Config(os.path.join(backend_dir, "alembic.ini"))
-    script = ScriptDirectory.from_config(config)
+    script = _load_alembic_script(backend_dir)
     expected_heads = set(script.get_heads())
     if len(expected_heads) > 1:
         log.error(
@@ -786,7 +835,12 @@ async def init_db():
     if os.environ.get("YA_WAMF_TEST_DB_INITIALIZED") == "1":
         log.info("Test DB already initialized, skipping migrations")
     else:
-        backup_path = await asyncio.to_thread(_backup_db, db_path)
+        backup_skipped = not await asyncio.to_thread(_has_pending_migrations, backend_dir, db_path)
+        if backup_skipped:
+            backup_path = None
+            log.info("Database schema has no pending migrations; skipping pre-migration backup")
+        else:
+            backup_path = await asyncio.to_thread(_backup_db, db_path)
 
         log.info("Running database migrations...")
         try:
@@ -843,10 +897,16 @@ async def init_db():
                             "The extra schema is additive and this image can run "
                             "safely, but some newer features will not be available.  "
                             "To fully restore, either upgrade back to the newer image "
-                            "or restore from the pre-migration backup created at startup.",
+                            "or restore from the pre-migration backup created before "
+                            "the last migration run.",
                             db_versions=sorted(db_versions),
                             alembic_stderr=result.stderr.strip(),
-                            backup_path=backup_path or "none (backup failed or DB was new)",
+                            backup_path=backup_path
+                            or (
+                                "skipped (no pending migrations)"
+                                if backup_skipped
+                                else "none (backup failed or DB was new)"
+                            ),
                         )
                         # Fall through — _verify_schema below will also detect
                         # the ahead-case and warn rather than raise.

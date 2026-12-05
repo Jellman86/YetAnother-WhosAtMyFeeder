@@ -187,7 +187,8 @@ describe('leaderboard field-journal layout', () => {
     });
 
     it('gives a species the same colour in the timeline and the composition chart', () => {
-        expect(leaderboardSource).toContain('speciesSeriesColor(speciesSlot().get(entry.species) ?? idx, isDark())');
+        expect(leaderboardSource).toContain('speciesKeyColor(entry.species, speciesSlot(), isDark(), isHighContrast())');
+        expect(leaderboardSource).toContain('speciesKeyColor(donutSeries().keys[index], speciesSlot(), isDark(), isHighContrast())');
         expect(leaderboardSource).toContain('backgroundColor: labels.map((_, index) => donutColor(index))');
         expect(leaderboardSource).toContain('data-leaderboard-timeline-legend');
     });

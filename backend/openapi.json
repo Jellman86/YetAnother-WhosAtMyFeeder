@@ -272,9 +272,56 @@
             ],
             "title": "Active Maintenance"
           },
+          "automatic_backlog_max_age_hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Automatic Backlog Max Age Hours"
+          },
           "circuit_open": {
             "title": "Circuit Open",
             "type": "boolean"
+          },
+          "durable_backlog": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Durable Backlog"
+          },
+          "durable_backlog_by_origin": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Durable Backlog By Origin"
+          },
+          "durable_backlog_counted_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Durable Backlog Counted At"
           },
           "failure_count": {
             "anyOf": [
@@ -536,6 +583,17 @@
             ],
             "title": "Remaining Candidates"
           },
+          "restore_page_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restore Page Size"
+          },
           "scan_limit": {
             "anyOf": [
               {
@@ -557,6 +615,20 @@
               }
             ],
             "title": "Scan Truncated"
+          },
+          "settled_jobs_by_reason": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settled Jobs By Reason"
           },
           "status": {
             "anyOf": [
@@ -9881,6 +9953,17 @@
       "EbirdObservation": {
         "description": "A single eBird sighting, simplified from the raw eBird API shape.",
         "properties": {
+          "checklist_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checklist Id"
+          },
           "common_name": {
             "anyOf": [
               {
@@ -9924,6 +10007,17 @@
               }
             ],
             "title": "Lng"
+          },
+          "location_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location Id"
           },
           "location_name": {
             "anyOf": [
@@ -13820,6 +13914,22 @@
             "default": 0,
             "title": "Completed",
             "type": "integer"
+          },
+          "durable_backlog": {
+            "default": 0,
+            "title": "Durable Backlog",
+            "type": "integer"
+          },
+          "durable_backlog_counted_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Durable Backlog Counted At"
           },
           "failed": {
             "default": 0,
@@ -27586,7 +27696,7 @@
   },
   "info": {
     "title": "Yet Another WhosAtMyFeeder API",
-    "version": "2.26.2"
+    "version": "2.26.3"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -31705,6 +31815,25 @@
               ],
               "description": "Scientific name fallback",
               "title": "Scientific Name"
+            }
+          },
+          {
+            "description": "eBird code of the taxon to search, as a Notable nearby report carries it; used before the names. A subspecies group's code searches its species.",
+            "in": "query",
+            "name": "species_code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-z0-9]{3,12}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "eBird code of the taxon to search, as a Notable nearby report carries it; used before the names. A subspecies group's code searches its species.",
+              "title": "Species Code"
             }
           },
           {

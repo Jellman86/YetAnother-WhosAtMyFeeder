@@ -21,6 +21,8 @@ Reports, recordings, support bundles and retests help reproduce problems and che
   the [storage measurement report (#755)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/755),
   the [leaderboard failure report (#762)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/762)
   and the [distance units report (#911)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/911).
+  Thanks also for the [Health issues report (#1191)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1191), with a diagnostics file that showed a slow save
+  blamed on disk space and a storage measurement that never finished.
 - [@aav7fl](https://github.com/aav7fl)
   Thanks for the [multi-bird photograph report (#481)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/481),
   original clips, screenshots, support bundles and follow-up testing. That evidence exposed
@@ -38,6 +40,9 @@ Reports, recordings, support bundles and retests help reproduce problems and che
   and to [ask the API for today (#950)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/950),
   both confirmed on the development image, and for reporting the missing
   [`hacs.json` manifest (#1067)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1067).
+  Thanks also for the [unconfirmed eBird reports request (#1173)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1173), with a retest that found the Fox Sparrow
+  subspecies case, the [Home Assistant sensor limit report (#1187)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1187), which led to `last_seen` in the daily
+  summary, and the [back gesture request (#1172)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1172).
 - [@giulianob](https://github.com/giulianob)
   Thanks for the [range filter request (#696)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/696),
   the [early identification request (#743)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/743)
@@ -57,6 +62,7 @@ Reports, recordings, support bundles and retests help reproduce problems and che
   Thanks also for the [missing visit report (#1155)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1155), the [request to see captures beside visits (#1152)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1152),
   and for offering the [Polish translation (#1153)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1153), which the new translation guide was written for.
   Thanks also for confirming the Explorer's visits and captures count on the development image.
+  Thanks also for the [refill on an empty day report (#1174)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1174) and the [Undo request (#1179)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1179).
 - [@zobe123](https://github.com/zobe123)
   Thanks for the [report that the Species page failed when two birds shared a German name (#938)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/938),
   with the exact taxa, the browser error and a working workaround.
@@ -85,3 +91,7 @@ Reports, recordings, support bundles and retests help reproduce problems and che
   confirmed on the development image, and the [heard-only names report (#1160)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1160), traced to its cause.
   Thanks also for tracing the Audio history search reports ([#1162](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1162), [#1164](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1164), [#1167](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1167)), the
   [blocked species language report (#1165)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1165) and the [made-up scientific name report (#1166)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1166).
+  Thanks also for the [Captures over time report (#1176)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1176), the [species picker proposal (#1175)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1175),
+  the [skip order proposal (#1183)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1183), the [Dashboard heading proposal (#1184)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1184), the
+  [wall photograph report (#1185)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1185), the [Audio history refresh report (#1186)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1186)
+  and the [video backlog report (#1213)](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1213), each traced to its cause.

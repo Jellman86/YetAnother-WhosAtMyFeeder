@@ -19,10 +19,13 @@
   let mapElement: HTMLElement;
   let map: LeafletMap | null = null;
   let L: LeafletApi | null = null;
+  let destroyed = false;
 
   // Track map instance to destroy
   onDestroy(() => {
+    destroyed = true;
     if (map) {
+      map.stop();
       map.remove();
       map = null;
     }
@@ -42,7 +45,9 @@
       // Import CSS
       await import('leaflet/dist/leaflet.css');
 
-      initMap();
+      if (!destroyed) {
+        initMap();
+      }
     }
   });
 
@@ -82,7 +87,7 @@
     // Auto-fit bounds logic (only if we didn't force a center or obfuscate)
     if (markers.length > 0 && !center && !userLocation && !obfuscate) {
         const group = L.featureGroup(markers.map(m => L!.marker([m.lat, m.lng])));
-        map.fitBounds(group.getBounds().pad(0.1));
+        map.fitBounds(group.getBounds().pad(0.1), { animate: false });
     }
   }
 

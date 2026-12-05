@@ -237,6 +237,8 @@
   "phase_waiting_for_frigate": "Esperando a que Frigate responda",
   "lane_running_count": "{count} en curso",
   "lane_queued_count": "{count} en cola",
+  "lane_waiting_count": "{count, number} esperando para entrar en cola",
+  "lane_waiting_counted_age": "contado hace {age}",
   "errors_reading": "Leyendo el estado más reciente…",
   "errors_read_failed": "No se pudo cargar la lectura del estado, así que esta página no afirma ningún estado.",
   "errors_read_failed_next": "Actualiza para volver a intentarlo. Si sigue fallando, comprueba que el backend de YA-WAMF está en marcha.",
@@ -247,6 +249,13 @@
   "errors_video_paused_until": "El análisis de vídeo está en pausa hasta las {at}, tras {count, plural, one {# fallo} other {# fallos}} seguidos.",
   "errors_video_paused": "El análisis de vídeo está en pausa tras {count, plural, one {# fallo} other {# fallos}} seguidos.",
   "errors_video_not_paused": "El análisis de vídeo no está en pausa: {queued} en espera, {running} en curso.",
+  "errors_video_settled_title": "Descartados automáticamente",
+  "errors_video_settled_reason": {
+    "auto_video_off": "Análisis automático de vídeo desactivado",
+    "auto_video_backlog_expired": "Esperó más de 24 horas",
+    "stale_timeout": "Dejó de avanzar",
+    "other": "Descartado automáticamente"
+  },
   "errors_background_plain": "Trabajo en segundo plano: {queued} en espera, {running} en curso.",
   "errors_summary_unknown": "Esta lectura no indica si YA-WAMF funciona, así que no se afirma ningún estado.",
   "errors_subsystems_unread": "No hay nada que mostrar hasta que se cargue una lectura del estado.",
@@ -366,6 +375,10 @@
       "title": "El análisis de vídeo de una visita se canceló antes de terminar.",
       "next": "Suele ocurrir durante un reinicio o recarga del modelo. Puedes volver a ejecutarlo desde la visita."
     },
+    "video_backlog_settled": {
+      "title": "Se descartaron trabajos antiguos de vídeo automático porque el análisis automático de vídeo estaba desactivado o esperaron más de 24 horas.",
+      "next": "No hace falta hacer nada si no necesitas el análisis de vídeo para esas visitas. Aún puedes abrir cualquier visita y ejecutar el análisis de vídeo manualmente."
+    },
     "video_exception": {
       "title": "El análisis del clip de vídeo de una visita se detuvo por un error de procesamiento.",
       "next": "Revisa Detalles técnicos abajo. Si se repite, captura un paquete de diagnóstico y repórtalo."
@@ -462,6 +475,7 @@
   "backfill_server_note": "El servidor añadió: «{message}»",
   "state_idle": "Inactivo",
   "state_queued": "En cola",
+  "state_waiting": "En espera",
   "state_running": "En ejecución",
   "work_lane_analyze_unknowns": "Nombrar visitas de «ave desconocida»",
   "health_dismiss": {

@@ -65,7 +65,59 @@ on the integration asking for new ones.
 | **Last Detection Event** | The raw YA-WAMF/Frigate event ID for the most recent detection. Use this as the safest trigger when you want an automation to fire for every new detection, regardless of species. |
 | **Last Detection Time** | A proper Home Assistant timestamp entity for the most recent detection time. |
 | **Bird Count (24h)** | How many detections there were in the last 24 hours. It is a rolling window, not a count since midnight, so it can go down as old visits age out. |
+| **Visits Today** | How many visits YA-WAMF has counted since midnight in Home Assistant's time zone, matching the dashboard's Visits for today when both use the same time zone and access level. Its attributes list the day's captures and species. See [Visits Today](#visits-today). |
 | **Latest Bird Snapshot** | A camera entity showing the last detected bird. |
+
+### Visits Today
+
+`sensor.ya_wamf_visits_today` counts the day's visits: several captures of one bird make one
+visit, as on the YA-WAMF dashboard. The day starts at midnight in the time zone set under
+Home Assistant's **Settings → System → General**, which the integration sends to YA-WAMF with
+each request. The count can fall during the day: when an Unknown bird is named, it can join a
+visit of the same species and stop counting on its own.
+
+| Attribute | What it holds |
+|-----------|---------------|
+| `captures` | The number of visible camera captures in the counted window. |
+| `species_count` | The number of named species in the counted window. |
+| `unknown_bird_visits` | The visits grouped under Unknown Bird. |
+| `species` | One entry per species, busiest first, each with `name`, `scientific_name`, `visits`, `captures` and `last_seen` (the time of its newest capture, in UTC). Unknown birds have their own entry with no scientific name. Excluded from Home Assistant's recorder history (`_unrecorded_attributes`) so dashboards and templates read it live without storing a copy on every visit; the numeric state and summary counts stay recorded. |
+| `species_truncated` | `true` when the 30-entry or 15 KiB live-list budget shortens the list. |
+| `window_start` | The beginning of the counted window, in UTC. |
+
+The sensor reads the dashboard's `GET /api/stats/daily-summary?window=today` endpoint. It uses the
+integration's credentials, so it works with **Public access** switched off. If the integration
+connects as a guest, YA-WAMF's public time limits apply. The sensor adds one request to each poll;
+`window=today` uses its own guest rate-limit bucket so it does not consume the rolling 24-hour
+sensor's quota, and the integration backs off `today` requests after HTTP 429 against older servers.
+
+- **Older YA-WAMF versions** leave the attributes they do not send empty (`null`) rather than
+  guessing them: `last_seen` needs 2.26.3, `captures` and `species_count` need 2.26.1, and
+  `unknown_bird_visits` needs 2.25.0.
+- **Before 2.24.0**, YA-WAMF cannot count a calendar day, and the sensor shows as unavailable rather
+  than showing the last 24 hours as today.
+- **If YA-WAMF cannot be reached**, the sensor is unavailable, like the others. If the rolling
+  request succeeds and today's request times out or returns a server error, the other sensors keep
+  working. Rejected credentials prompt Home Assistant to ask you to sign in again.
+
+A markdown card that lists the day:
+
+```yaml
+type: markdown
+content: |
+  {% set s = 'sensor.ya_wamf_visits_today' %}
+  {% if states(s) not in ['unknown', 'unavailable'] %}
+    {{ states(s) }} visits today{% if state_attr(s, 'species_count') is not none %}, {{ state_attr(s, 'species_count') }} species{% endif %}
+    {% for bird in state_attr(s, 'species') or [] %}
+    - {{ bird.name }}: {{ bird.visits }} visits, {{ bird.captures }} captures
+    {% endfor %}
+    {% if state_attr(s, 'species_truncated') %}
+    _Showing the busiest species._
+    {% endif %}
+  {% else %}
+    _Today's visits are unavailable._
+  {% endif %}
+```
 
 ## Weather and light from your own sensors
 

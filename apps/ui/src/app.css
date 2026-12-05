@@ -187,6 +187,10 @@
   --color-series-2: rgb(var(--series-2));
   --color-series-3: rgb(var(--series-3));
   --color-series-4: rgb(var(--series-4));
+  /* Unknown bird on the Leaderboard charts: a quiet mid-tone neutral (never a species hue and
+     never louder than the named species), paired with a subtle diagonal hatch so it stays distinct
+     from the flat muted slate of "Other". Meets WCAG 1.4.11 (3:1) in every mode. */
+  --color-series-unknown: rgb(var(--series-unknown));
 
   /* Semantic success, deliberately NOT theme-driven. `accent` is a brand colour and the
      bluetit theme paints it amber, which is reserved for "needs a person"
@@ -382,6 +386,7 @@
   --series-2: 0 140 206;
   --series-3: 145 0 128;
   --series-4: 248 81 174;
+  --series-unknown: 100 116 139;
 }
 
 html.dark,
@@ -436,6 +441,7 @@ html[data-theme='dark'] {
   --series-2: 8 154 195;
   --series-3: 227 110 253;
   --series-4: 217 9 129;
+  --series-unknown: 123 140 162;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -1170,6 +1176,7 @@ html.high-contrast.high-contrast.high-contrast {
   --series-2: 33 210 250;
   --series-3: 201 33 206;
   --series-4: 255 113 214;
+  --series-unknown: 200 200 200;
 
   /* The inks. Each is 7:1 or better on black; meaning still never rests on the hue alone. */
   --hc-ink: #ffffff;
@@ -1215,7 +1222,7 @@ html.high-contrast.high-contrast.high-contrast {
     color: #ffffff !important;
   }
 
-  & button,
+  & button:where(:not([data-capture-wall-segment])),
   & a,
   & input,
   & select,
@@ -1223,6 +1230,20 @@ html.high-contrast.high-contrast.high-contrast {
     border: 2px solid #00ffff !important;
     color: #ffffff !important;
     background-color: #000000 !important;
+  }
+
+  /* Share-bar segments are data marks whose inline fill carries each species' colour; keep their
+     fills in high contrast with a cyan outline and a 21:1 black pill behind each percentage label. */
+  & button[data-capture-wall-segment] {
+    border: 2px solid #00ffff !important;
+  }
+
+  & button[data-capture-wall-segment] .segment-share {
+    background-color: #000000 !important;
+    color: #ffffff !important;
+    padding: 0.0625rem 0.375rem;
+    border-radius: 0.25rem;
+    width: fit-content;
   }
 
   /* Ink, by family. Neutral text is white at every step, muted or not: hierarchy is carried by

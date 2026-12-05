@@ -773,6 +773,24 @@
         return $_('jobs.errors_video_not_paused', { values: { queued: videoClassifierCard.pending.toLocaleString(), running: videoClassifierCard.active.toLocaleString() }, default: 'Video analysis is not paused: {queued} waiting, {running} running.' });
     }
 
+    const VIDEO_SETTLED_REASON_DEFAULTS: Record<string, string> = {
+        auto_video_off: 'Automatic video analysis turned off',
+        auto_video_backlog_expired: 'Waited longer than 24 hours',
+        stale_timeout: 'Stopped making progress'
+    };
+
+    function videoSettledReasonLabel(reason: string): string {
+        const fallback = VIDEO_SETTLED_REASON_DEFAULTS[reason];
+        if (fallback) {
+            return $_(`jobs.errors_video_settled_reason.${reason}`, {
+                default: fallback
+            });
+        }
+        return $_('jobs.errors_video_settled_reason.other', {
+            default: 'Cleared automatically'
+        });
+    }
+
     function mqttLoadSummary(): string {
         const mqtt = health?.mqtt ?? {};
         const pressure = asText(mqtt.pressure_level, 'unknown').toLowerCase();
@@ -1277,6 +1295,17 @@
                         { label: $_('jobs.errors_metric_running', { default: 'Running' }), value: videoClassifierCard.active.toLocaleString() },
                         { label: $_('jobs.errors_metric_failures_in_a_row', { default: 'Failures in a row' }), value: videoClassifierCard.failureCount.toLocaleString() }
                     ])}
+                    {#if videoClassifierCard.settledByReason.length > 0}
+                        <p class="mt-3 text-xs font-bold text-ink">{$_('jobs.errors_video_settled_title', { default: 'Automatically cleared' })}</p>
+                        <dl class="mt-1 grid grid-cols-1 gap-1 text-xs sm:max-w-md" data-health-video-settled>
+                            {#each videoClassifierCard.settledByReason as entry (entry.reason)}
+                                <div class="flex items-baseline justify-between gap-4">
+                                    <dt class="min-w-0 wrap-break-word text-ink">{videoSettledReasonLabel(entry.reason)}</dt>
+                                    <dd class="shrink-0 font-semibold tabular-nums text-strong">{entry.count.toLocaleString()}</dd>
+                                </div>
+                            {/each}
+                        </dl>
+                    {/if}
                 </li>
 
                 <li class="py-4" data-health-subsystem="background">

@@ -175,11 +175,46 @@ or when the first name was borrowed from Frigate's sub-label. The check runs whe
 result. Captures analysed before this check existed gain a comparison if a later clip run completes.
 
 **Notifications → Jobs** includes automatic and maintenance video work, delayed media retries and
-worker recovery. **Queued** means no worker has started yet. Unfinished automatic work is reclaimed
-after a container restart. Use its **Open Health** link, then **Diagnostics export**, to
+worker recovery. **Queued** means no worker has started yet. Use its **Open Health** link, then
+**Diagnostics export**, to
 [capture a fresh support bundle](../troubleshooting/diagnostics.md#capture-current-evidence-for-a-report).
 Missing recordings and temporary Frigate outages have bounded retries; they do not start endless
 recovery loops.
+
+### Waiting work and the backlog
+
+The Jobs banner shows queued work and work waiting to enter the queue as separate counts.
+The waiting count updates about once a minute. Under **Settings → Storage & upkeep → More
+options**, the daily analysis pauses while **Auto video analysis** is off. You can still start
+**Analyse all unknowns** yourself.
+
+Waiting video jobs are saved with the capture and record who started them: automatic analysis,
+your own **Score again** request, or **Analyse all unknowns**. On the first start after updating,
+waiting jobs created by an older version are treated as automatic. If you have a batch in
+progress, let it finish before updating or start it again for the remaining captures afterward.
+
+- **New captures go ahead of older automatic work.** Your individual requests get priority, and
+  automatic work runs newest capture first. The scheduler also gives long-waiting batch work a
+  turn. When memory is full, an older automatic job or a batch job can move back to the database.
+  If a notification was waiting on that job, it can use the photograph right away.
+- **The backlog comes back a page at a time.** At startup and about once a minute, YA-WAMF tops
+  up the memory queue to 200 from the database. Individual requests and batch jobs are restored
+  first, then automatic work newest first. When the queue is already at or above 200, a waiting
+  batch can take the place of one automatic job if no batch job is already scheduled.
+- **Turning automatic analysis off stops automatic starts.** Work already running can finish.
+  Waiting automatic jobs return to not analysed and can be started by hand or with
+  **Analyse all unknowns**. Individual requests and batches you started on this version still run.
+  Scheduled **Analyse all unknowns** runs require automatic video analysis to be on.
+- **Automatic work expires after 24 hours.** A waiting automatic job whose capture is more than
+  a day old goes back to not analysed. Older captures already waiting at upgrade follow the same
+  rule. You can still start analysis by hand while Frigate has the clip.
+- **Orphaned work is cleaned up while the queue is busy.** A waiting job on a hidden capture, or on
+  one with no camera, is marked failed (`stale_timeout`) once it has not changed for the stale
+  limit (15 minutes by default). Nothing a worker, the memory queue or a retry holds is touched.
+
+A capture settled this way keeps the reason in its video error field: `auto_video_off` or
+`auto_video_backlog_expired`. Health's **Backend warnings and errors** list records each cleanup
+pass as `video_backlog_settled`, with the count for each reason.
 
 ## Settings
 
@@ -192,7 +227,8 @@ unset), with one clip per worker. The legacy `video_classification_max_concurren
 ignored. See [Jobs at once](../setup/configuration.md#jobs-at-once).
 
 Live snapshot work takes priority over new video starts. The **Health** page reports queue
-counts, waiting ages and active phases. Queue relief and pressure counters describe scheduler
+counts, waiting ages and active phases. `pending` counts the memory queue; `durable_backlog` counts
+the jobs waiting in the database behind it. Queue relief and pressure counters describe scheduler
 observations, not accelerator utilization or proof that a job succeeded; check its stored result.
 
 ## Requirements

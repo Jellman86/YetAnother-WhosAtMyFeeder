@@ -59,18 +59,20 @@ ARG RUNTIME_FLAVOR=full
 ARG TARGETARCH
 
 COPY --chmod=0755 docker/runtime-flavor.sh /usr/local/bin/yawamf-runtime-flavor
+COPY docker/patches/ffmpeg-vaapi-defer-context-free.patch /tmp/ffmpeg-vaapi-defer-context-free.patch
 RUN set -eux; \
     mkdir -p /out; \
     if yawamf-runtime-flavor needs-vaapi "$RUNTIME_FLAVOR" "${TARGETARCH:-amd64}"; then \
         apt-get update; \
         apt-get install -y --no-install-recommends \
-            build-essential ca-certificates curl libdrm-dev libva-dev nasm pkg-config xz-utils; \
+            build-essential ca-certificates curl libdrm-dev libva-dev nasm patch pkg-config xz-utils; \
         FFMPEG_VER=8.1.3; \
         curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 \
             -o /tmp/ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VER}.tar.xz"; \
         echo "7138d28c96d9d3e3af4ee3d8cad72741f8ffb40da90c1112235dea3ecd3178a3  /tmp/ffmpeg.tar.xz" | sha256sum -c -; \
         tar -xJf /tmp/ffmpeg.tar.xz -C /tmp; \
         cd "/tmp/ffmpeg-${FFMPEG_VER}"; \
+        patch -p1 --fuzz=0 < /tmp/ffmpeg-vaapi-defer-context-free.patch; \
         ./configure \
             --disable-everything --disable-autodetect --disable-doc --disable-debug \
             --disable-ffplay --disable-ffprobe --disable-network --disable-avdevice --disable-swresample \

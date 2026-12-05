@@ -44,4 +44,18 @@ describe('formatSnapshotFallbackReason', () => {
         expect(formatSnapshotFallbackReason('', t)).toBe('Localized generic fallback');
         expect(formatSnapshotFallbackReason(null, t, 'Custom fallback')).toBe('Custom fallback');
     });
+
+    it('recognizes settled automatic video reasons instead of falling back to clip unavailable', () => {
+        const t = (key: string, options?: { default?: string }) =>
+            key.startsWith('detection.reclassification.snapshot_fallback_reason.')
+                ? `translated:${key}`
+                : options?.default ?? key;
+
+        expect(formatSnapshotFallbackReason('auto_video_off', t)).toBe(
+            'translated:detection.reclassification.snapshot_fallback_reason.auto_video_off'
+        );
+        expect(formatSnapshotFallbackReason('auto_video_backlog_expired', t)).toBe(
+            'translated:detection.reclassification.snapshot_fallback_reason.auto_video_backlog_expired'
+        );
+    });
 });

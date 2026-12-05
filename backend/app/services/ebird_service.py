@@ -27,6 +27,15 @@ LOCALE_CACHE_TTL = timedelta(hours=24)
 
 
 _SPECIES_CODE = re.compile(r"^[a-z0-9]{3,12}$")
+_CHECKLIST_ID = re.compile(r"^S[0-9]{1,20}$")
+_LOCATION_ID = re.compile(r"^L[0-9]{1,20}$")
+
+
+def _validated_id(value: Any, pattern: re.Pattern[str]) -> Optional[str]:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    return cleaned if pattern.fullmatch(cleaned) else None
 
 
 def _haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
@@ -278,10 +287,13 @@ class EbirdService:
             return []
 
         index: Dict[str, str] = {}
+        report_as: Dict[str, str] = {}
         for item in items:
             code = item.get("speciesCode")
             if not code:
                 continue
+            if item.get("reportAs"):
+                report_as[code] = str(item["reportAs"])
             com = item.get("comName") or ""
             sci = item.get("sciName") or ""
             if com:
@@ -293,8 +305,48 @@ class EbirdService:
                 if normalized:
                     index[normalized] = code
 
-        self._taxonomy_cache[effective_locale] = {"fetched_at": now, "items": items, "index": index}
+        self._taxonomy_cache[effective_locale] = {
+            "fetched_at": now,
+            "items": items,
+            "index": index,
+            "report_as": report_as,
+        }
         return items
+
+    async def species_level_code(self, code: str) -> str:
+        """The species a taxon is reported as: a subspecies group's species, or the code itself.
+
+        eBird's taxonomy names the species in `reportAs` for a subspecies group (ISSF) and other
+        forms below the species. Codes are the same in every locale, so any fresh taxonomy answers.
+        """
+        now = datetime.utcnow()
+        fresh_caches = [
+            cache
+            for cache in self._taxonomy_cache.values()
+            if cache.get("report_as") is not None
+            and cache.get("fetched_at")
+            and now - cache["fetched_at"] < TAXONOMY_CACHE_TTL
+        ]
+        if not fresh_caches:
+            await self.get_taxonomy()
+            refreshed_at = datetime.utcnow()
+            fresh_caches = [
+                cache
+                for cache in self._taxonomy_cache.values()
+                if cache.get("report_as") is not None
+                and cache.get("fetched_at")
+                and refreshed_at - cache["fetched_at"] < TAXONOMY_CACHE_TTL
+            ]
+        candidates = fresh_caches or sorted(
+            (cache for cache in self._taxonomy_cache.values() if cache.get("report_as") is not None),
+            key=lambda cache: cache.get("fetched_at") or datetime.min,
+            reverse=True,
+        )
+        for cache in candidates:
+            species = (cache.get("report_as") or {}).get(code)
+            if species:
+                return species
+        return code
 
     async def resolve_species_code(self, name: str, locale: Optional[str] = None) -> Optional[str]:
         if not name:
@@ -423,6 +475,8 @@ class EbirdService:
                     "scientific_name": item.get("sciName"),
                     "observed_at": item.get("obsDt"),
                     "location_name": item.get("locName"),
+                    "location_id": _validated_id(item.get("locId"), _LOCATION_ID),
+                    "checklist_id": _validated_id(item.get("subId"), _CHECKLIST_ID),
                     "how_many": item.get("howMany"),
                     "lat": item.get("lat"),
                     "lng": item.get("lng"),

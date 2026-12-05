@@ -149,6 +149,19 @@ def test_the_declared_label_format_is_read_from_the_registry():
     assert published_label_format("no_such_model_at_all") is None
 
 
+def test_a_classification_result_finds_its_models_declared_format_in_the_registry():
+    from app.services.catalogue_labels import published_model_sha256
+    from app.services.label_integrity import declared_label_format
+
+    assert declared_label_format("eva02_large_inat21") == "scientific_binomial"
+    assert declared_label_format("rope_vit_b14_inat21") == "scientific_hierarchy"
+    assert declared_label_format("mobilenet_v2_birds") == "scientific_paired_common"
+    # A regional family's parent declares nothing itself; each region does.
+    assert declared_label_format("small_birds") == "common_name"
+    eu_weights = published_model_sha256("small_birds", region="eu")
+    assert declared_label_format("small_birds", model_sha256=eu_weights) == "common_name"
+
+
 def test_the_check_carries_the_declared_format(model_dir):
     result = verify_model_labels("rope_vit_b14_inat21", model_dir, expected_sha256=_digest(model_dir / "labels.txt"))
 

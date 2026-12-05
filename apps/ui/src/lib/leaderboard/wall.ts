@@ -2,6 +2,7 @@ import { contrastRatio, type Rgb } from '../utils/contrast';
 import type { Detection } from '../api';
 import { groupDetectionsIntoVisits } from '../utils/visit-grouping';
 import type { ShowcaseRow } from './showcase';
+import { isUnknownBirdSpecies } from './species-palette';
 
 /** Fewer visits than this make a patch, not a wall. */
 export const WALL_MINIMUM = 8;
@@ -93,7 +94,7 @@ export function wallTiles(detections: readonly Detection[], rows: readonly Showc
         ];
     });
 
-    const leader = rows.find((row) => !row.flagged);
+    const leader = rows.find((row) => !row.flagged && !isUnknownBirdSpecies(row.key));
     if (!leader) return tiles;
     const strongest = tiles
         .filter((tile) => tile.speciesKey === leader.key)

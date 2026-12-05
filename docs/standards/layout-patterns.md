@@ -29,11 +29,12 @@ Six decisions carry most of the design. Apply them before reaching for a compone
 ### 1.1 One window per surface
 
 Every number on a screen describes the same slice of time. The dashboard offers two windows beside
-its heading, **Today** (from the viewer's local midnight) and **Last 24 hours** (the default, so an
-early morning is never empty), and each device remembers its choice (`utils/desk-window.ts`). Each
-load settles one window (`deskWindow()`) and gives it to every read: the day summary's `window`,
-the visits' and Garden's exact instants, the Heard summary's `start_date` and `end_date`, the review
-queue's `window` and the species checks' `span`. Live captures stay on the desk only inside it
+its heading, **Dashboard**, as one switch that alone names the period (#1184): **Today** (from the
+viewer's local midnight) and **Last 24 hours** (the default, so an early morning is never empty),
+and each device remembers its choice (`utils/desk-window.ts`). Each load settles one window
+(`deskWindow()`) and gives it to every read: the day summary's `window`, the visits' and Garden's
+exact instants, the Heard summary's `start_date` and `end_date`, the review queue's `window` and
+the species checks' `span`. Live captures stay on the desk only inside it
 (`withinDeskWindow()`), and an open Dashboard on Today reads the new day at local midnight.
 Midnight never splits a load: every read goes through `readOneDay()`, which settles the window for
 the day the desk is reading and checks each answer's `window_start` against it. A read that notices
@@ -48,17 +49,17 @@ visits today", and the review queue's, the log's and the cards' empty states, ne
 screen whose header says one thing and whose cards count another is broken even when every figure
 is individually correct.
 
-The heading names the window the figures on screen were read for, never the one being read. A new
-choice clears every reading and drops the reads in flight, so the figures stand as placeholders
-under the new name until its answers land, and a slower answer for the window just left cannot
-appear under it. "No visits yet today" is said only of a Today that was read and is empty; a read
-that failed says so instead, and an empty reading is dropped once a refresh of it fails, since
+The switch shows the window chosen, and every card names the window its figures were read for, never
+the one being read. A day bar offered no choice names its window in a quiet line beside the heading
+instead. A new choice clears every reading and drops the reads in flight, so the figures stand as
+placeholders under the new name until its answers land, and a slower answer for the window just left
+cannot appear under it. "No visits yet today" is said only of a Today that was read and is empty; a
+read that failed says so instead, and an empty reading is dropped once a refresh of it fails, since
 nothing then shows it is still empty. With Garden unread, an empty log says "No bird visits", and a
 Heard summary that could not be read says so rather than "No calls heard". Garden that could not be
 read shows none of its earlier rows, and the Heard card names a latest call only inside the window
-its summary counted. When a guest's shared history starts after their midnight, the server
-counts from its start and says so in `window_start`, and the heading says from what time Today is
-shown.
+its summary counted. When a guest's shared history starts after their midnight, the server counts
+from its start and says so in `window_start`, and the day bar says from what time Today is shown.
 
 A link that leaves the page says where it goes and points onward, not down: "9 earlier visits in
 the last 24 hours, open in Explorer" with a right chevron. It opens the Explorer on the same
@@ -358,7 +359,17 @@ What holds in every band:
 Explorer's filter rail orders filters by how often they change. Choices set once and
 left (**Visitors**, **Show**) are compact switches that explain only the chosen option
 beneath them. **Visitors** has three names of unequal length, so its options take a line each:
-equal segments with whole words in every language and text size. **When** follows, always open. The species list shows the eight most
+equal segments with whole words in every language and text size. **When** follows, always open.
+When the owner keeps a finite history duration and the chosen period reaches past it (All time,
+Last 30 days or Last 7 days when they hold more days than are kept, or a custom range starting
+earlier), a short note beneath it names the history duration and says that older days may be
+incomplete (#1133). A custom range is judged against the viewer's current day, so a rail left open
+over midnight shows the note once the range holds more days than are kept. A guest's history is
+bounded by what the owner shares, which that duration does not describe, so a guest sees no such
+line. When the owner's settings cannot be read, birds are still listed, without the note; a Garden-only
+view waits for the settings and says why, while an owner with Garden animals enabled in **Both**
+is told that Garden captures could not be loaded (with Retry, and a bird-only empty state when no
+bird visits were found) and reconciles once settings recover. The species list shows the eight most
 recorded species, plus any chosen one, then **Show all N species**. One search box
 (`ExplorerSearch`, a combobox) finds species, groups, cameras, days and record IDs. It is a page
 control, not a filter: on a desktop it starts the Explorer's header row, before the view switch,
@@ -429,7 +440,7 @@ thumbnail, a chip per species with its count and **Show species**, and no single
 ### Desk (Dashboard)
 
 ```
-day bar: eyebrow, the window as the page heading (the page's only h1), live indicator
+day bar: Dashboard as the page heading (the page's only h1), the window switch, live indicator
          then every figure for that window in one ruled band (label above figure, scope beneath)
 [ primary log, 1.55fr ]        [ context rail, 0.75fr ]
                                 Needs your call (the work), heading the rail
@@ -1109,10 +1120,11 @@ build something better."*
 - **Review overlay**: the queue pins the underlying page at its current scroll position while open and restores it on close. Its backdrop covers the viewport even when the page has scrollbars. Opening the full record releases the queue lock before the record takes its own lock; closing the record returns to the same page position.
 - **Page headings**: every route has exactly one h1, and it uses the label of the route's menu
   item, so the Explorer page is titled **Explorer** and the species page **Leaderboard**. The
-  sidebar wordmark is not a heading. On the Dashboard the day bar holds the h1, so the page header
-  above it keeps only the owner's controls. Public visitors get the page title without those
-  controls. The browser tab reads `<page> · YA-WAMF`. An address no page answers shows a
-  not-found card with its own h1 and a button back to the Dashboard, never an empty page.
+  sidebar wordmark is not a heading. On the Dashboard the day bar holds the h1, **Dashboard** beside
+  the period's switch, so the page header above it keeps only the owner's controls. Public visitors
+  get the page title without those controls. The browser tab reads `<page> · YA-WAMF`. An address
+  no page answers shows a not-found card with its own h1 and a button back to the Dashboard, never
+  an empty page.
   `browser-tests/app-header.spec.ts` holds the shell to this.
 - **Phone drawer**: closed, the sidebar is `inert`, so its controls take no tab stops behind the
   page. Open, it traps focus, starts on the current page's item, and closes on Escape with focus

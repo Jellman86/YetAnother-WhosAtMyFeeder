@@ -237,6 +237,8 @@
   "phase_waiting_for_frigate": "Frigate の応答を待機中",
   "lane_running_count": "{count} 件実行中",
   "lane_queued_count": "{count} 件待機中",
+  "lane_waiting_count": "{count, number} 件がキューへの追加待ち",
+  "lane_waiting_counted_age": "{age} 前に集計",
   "errors_reading": "最新の稼働状況を読み込み中…",
   "errors_read_failed": "稼働状況を読み込めなかったため、このページは状態を表示しません。",
   "errors_read_failed_next": "更新して再試行してください。失敗が続く場合は、YA-WAMF のバックエンドが動作していることを確認してください。",
@@ -247,6 +249,13 @@
   "errors_video_paused_until": "{count, plural, other {# 回}}連続で失敗したため、ビデオ解析は {at} まで一時停止しています。",
   "errors_video_paused": "{count, plural, other {# 回}}連続で失敗したため、ビデオ解析は一時停止しています。",
   "errors_video_not_paused": "ビデオ解析は停止していません。待機中 {queued} 件、実行中 {running} 件。",
+  "errors_video_settled_title": "自動で整理済み",
+  "errors_video_settled_reason": {
+    "auto_video_off": "自動動画解析がオフ",
+    "auto_video_backlog_expired": "24時間以上待機",
+    "stale_timeout": "進行が停止",
+    "other": "自動で整理"
+  },
   "errors_background_plain": "バックグラウンド処理: 待機中 {queued} 件、実行中 {running} 件。",
   "errors_summary_unknown": "この読み取りでは YA-WAMF が動作しているかどうか分からないため、状態は表示しません。",
   "errors_subsystems_unread": "稼働状況を読み込むまで表示する内容はありません。",
@@ -366,6 +375,10 @@
       "title": "訪問の動画解析が完了前にキャンセルされました。",
       "next": "通常は再起動やモデル再読み込み時に発生します。訪問画面から動画解析を再実行できます。"
     },
+    "video_backlog_settled": {
+      "title": "自動動画解析が無効になっていたか、24時間以上待機したため、古い自動動画ジョブが整理されました。",
+      "next": "これらの訪問で動画解析が不要であれば操作は必要ありません。必要に応じて訪問を開き、動画解析を手動で実行できます。"
+    },
     "video_exception": {
       "title": "訪問の動画クリップ解析が処理エラーで停止しました。",
       "next": "下の技術的な詳細を確認してください。繰り返す場合は診断バンドルを取得して報告してください。"
@@ -462,6 +475,7 @@
   "backfill_server_note": "サーバーからの補足:「{message}」",
   "state_idle": "アイドル",
   "state_queued": "待機中",
+  "state_waiting": "追加待ち",
   "state_running": "実行中",
   "work_lane_analyze_unknowns": "「不明な鳥」の訪問に名前を付ける",
   "health_dismiss": {

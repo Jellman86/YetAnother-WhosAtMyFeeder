@@ -15,6 +15,7 @@ from app.auth import create_access_token
 from app.config import settings
 from app.database import close_db, get_db, init_db
 from app.main import app
+from app.ratelimit import limiter
 from app.routers import stats as stats_router
 from app.utils.api_datetime import serialize_storage_datetime
 
@@ -162,3 +163,35 @@ async def test_last_seen_follows_latest_event_when_one_bird_arrives_under_two_id
         assert robin["count"] == 2
         assert robin["latest_event"] == "robin-taxon"
         assert robin["last_seen"] == "2034-03-10T14:05:00Z"
+
+
+@pytest.mark.asyncio
+async def test_today_summary_preserves_rolling_guest_rate_limit_budget(monkeypatch):
+    """A guest polling rolling and today at 2/min keeps both windows available while enforcing 2/min each."""
+    limiter._storage.reset()
+    monkeypatch.setattr(limiter, "enabled", True)
+    monkeypatch.setattr(settings.public_access, "rate_limit_per_minute", 2)
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            statuses = [
+                (await client.get("/api/stats/daily-summary")).status_code,
+                (await client.get("/api/stats/daily-summary?window=today")).status_code,
+                (await client.get("/api/stats/daily-summary")).status_code,
+                (await client.get("/api/stats/daily-summary?window=today")).status_code,
+            ]
+            assert statuses == [200, 200, 200, 200]
+
+            # Both windows still enforce the 2/min guest limit independently, omitted and explicit
+            # `rolling` share one bucket, and invalid windows are rejected before running.
+            assert (await client.get("/api/stats/daily-summary")).status_code == 429
+            assert (await client.get("/api/stats/daily-summary?window=rolling")).status_code == 429
+            assert (await client.get("/api/stats/daily-summary?window=today")).status_code == 429
+            assert (await client.get("/api/stats/daily-summary?window=bogus")).status_code == 422
+
+            # Owner requests stay on their own higher quota.
+            assert (await client.get("/api/stats/daily-summary", headers=_owner_headers())).status_code == 200
+            assert (
+                await client.get("/api/stats/daily-summary?window=today", headers=_owner_headers())
+            ).status_code == 200
+    finally:
+        limiter._storage.reset()

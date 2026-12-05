@@ -54,6 +54,81 @@ def test_build_lanes_keeps_distinct_video_and_media_work(monkeypatch):
     assert lanes["high_quality_snapshot"].blocker == "waiting_for_capacity"
 
 
+def test_build_lanes_exposes_durable_backlog_counted_at_only_on_video_lanes(monkeypatch):
+    counted_at = "2026-12-04T20:15:00+00:00"
+    monkeypatch.setattr(
+        "app.services.jobs_snapshot.auto_video_classifier.get_status",
+        lambda: {
+            "pending_capacity": 1000,
+            "max_concurrent_configured": 2,
+            "max_concurrent_effective": 2,
+            "durable_backlog_by_origin": {"auto": 4, "batch": 0, "manual": 0},
+            "durable_backlog_counted_at": counted_at,
+        },
+    )
+    monkeypatch.setattr("app.services.jobs_snapshot.high_quality_snapshot_service.get_status", lambda: {})
+    monkeypatch.setattr("app.services.jobs_snapshot.full_visit_clip_service.get_status", lambda: {})
+    items = [
+        JobSnapshotItem(
+            id="video:batch-1",
+            event_id="batch-1",
+            kind="video_analysis",
+            source="maintenance",
+            status="queued",
+            phase="waiting",
+        ),
+        JobSnapshotItem(
+            id="video:manual-1",
+            event_id="manual-1",
+            kind="reclassify",
+            source="owner",
+            status="running",
+            phase="processing",
+        ),
+        JobSnapshotItem(
+            id="hq:1",
+            event_id="1",
+            kind="high_quality_snapshot",
+            source="automatic",
+            status="queued",
+            phase="waiting",
+        ),
+        JobSnapshotItem(
+            id="backfill:detections:1",
+            kind="backfill",
+            source="owner",
+            status="running",
+            phase="processing",
+        ),
+    ]
+
+    lanes = {lane.kind: lane for lane in build_lanes(items)}
+
+    assert lanes["auto_video"].durable_backlog == 4
+    assert lanes["auto_video"].durable_backlog_counted_at == counted_at
+    assert lanes["video_analysis"].durable_backlog_counted_at == counted_at
+    assert lanes["reclassify"].durable_backlog_counted_at == counted_at
+    assert lanes["high_quality_snapshot"].durable_backlog_counted_at is None
+    assert lanes["backfill"].durable_backlog_counted_at is None
+
+
+def test_build_lanes_normalizes_blank_or_missing_durable_backlog_counted_at_to_none(monkeypatch):
+    monkeypatch.setattr(
+        "app.services.jobs_snapshot.auto_video_classifier.get_status",
+        lambda: {
+            "pending_capacity": 1000,
+            "durable_backlog_by_origin": {"auto": 2},
+            "durable_backlog_counted_at": "   ",
+        },
+    )
+    monkeypatch.setattr("app.services.jobs_snapshot.high_quality_snapshot_service.get_status", lambda: {})
+    monkeypatch.setattr("app.services.jobs_snapshot.full_visit_clip_service.get_status", lambda: {})
+
+    lanes = {lane.kind: lane for lane in build_lanes([])}
+
+    assert lanes["auto_video"].durable_backlog_counted_at is None
+
+
 @pytest.mark.asyncio
 async def test_jobs_snapshot_applies_item_limit_after_lane_totals(monkeypatch):
     monkeypatch.setattr(

@@ -1896,7 +1896,15 @@ return 422. It does not reclassify saved detections or wait indefinitely for an 
   maintenance video-analysis circuit breakers after a transient Frigate outage. Queued and running
   jobs are preserved, not discarded.
 - `POST /api/maintenance/analyze-unknowns` (owner)
-- `GET /api/maintenance/analysis/status` (owner)
+- `GET /api/maintenance/analysis/status` (owner) — the video analysis queue. `pending` is the
+  memory queue (at most `pending_capacity`). `durable_backlog` counts the jobs waiting in the
+  database behind it, and `durable_backlog_by_origin` splits them by who started them (`auto`,
+  `manual`, `batch`); both are as of `durable_backlog_counted_at`, refreshed about once a minute.
+  `restore_page_size` is how many waiting jobs are moved into memory at a time, and
+  `automatic_backlog_max_age_hours` how old an automatic job's capture may be before it is settled
+  as not analysed. `settled_jobs_by_reason` counts jobs settled without running since startup, by
+  the code kept on the capture: `auto_video_off`, `auto_video_backlog_expired` or `stale_timeout`.
+  `GET /health` reports the same fields under `video_classifier`.
 - `DELETE /api/maintenance/feedback/clear` (owner)
 - `GET /api/cache/measurement` (owner, `no-store`). Without `measurement_id`,
   starts a read-only storage measurement or joins the one already running.
@@ -2024,8 +2032,12 @@ only-missing weather pass when the maintenance lane becomes available.
 The response keeps each workload in its own lane: `auto_video`, `video_analysis`,
 `high_quality_snapshot`, `full_visit`, `backfill`, and `weather_backfill`. Each item includes its
 event ID when applicable, status, current phase, progress counters and unit, timestamps, and an
-application route. Lane summaries report queued/running/terminal counts, queue capacity, configured
-and effective worker concurrency, and a machine-readable blocker such as
+application route. Lane summaries report queued/running/terminal counts, queue capacity,
+`durable_backlog` (for the video lanes, the jobs waiting in the database behind the memory queue;
+a video lane with only waiting jobs is listed as `queued`), `durable_backlog_counted_at` (for the
+video lanes, when that database backlog count was last refreshed; `null` for non-video lanes),
+configured and effective worker
+concurrency, and a machine-readable blocker such as
 `paused_after_failures`, `waiting_for_live_detections`, or `waiting_for_capacity`. A video
 analysis that is waiting for Frigate to answer before it reads its event (as restored work does
 after a restart) reports the phase `waiting_for_frigate` until Frigate answers.
@@ -2134,10 +2146,19 @@ history, hidden-event, and camera-privacy restrictions as the paginated event li
 - eBird:
   - `GET /api/ebird/export` (owner only; guests receive `403`). Exports precise configured location, camera names and non-hidden history in the selected date range. Local CSV export does not require enabling eBird or configuring its API key. Supported legacy owner authentication and auth-disabled owner-equivalent access are preserved.
   - `GET /api/ebird/nearby`: recent eBird sightings around the feeder. A request with
-    `species_name` or `scientific_name` includes provisional sightings. If neither name can be
-    resolved to an eBird species code, the response contains general sightings and a warning.
-    Each sighting includes eBird's validity and review flags, `obs_valid` and `obs_reviewed`.
-  - `GET /api/ebird/notable`: recent rare or unusual reports around the feeder.
+    `species_code`, `species_name` or `scientific_name` includes provisional sightings.
+    `species_code` is an eBird code (3 to 12 lowercase letters and digits, as a Notable nearby
+    report carries it) and is used before the names; anything else is refused with `422`. A
+    subspecies group, such as Fox Sparrow (Red), is searched as its species, named by `reportAs`
+    in eBird's taxonomy, because eBird answers this read per species; `species_code` in the
+    response is the code searched. If no code is given and neither name can be resolved, the
+    response contains general sightings and a warning. Each sighting includes eBird's validity and
+    review flags (`obs_valid`, `obs_reviewed`) and, when valid, its `checklist_id` (`subId`,
+    matching `^S[0-9]{1,20}$`) and `location_id` (`locId`, matching `^L[0-9]{1,20}$`); missing or
+    malformed IDs serialize as `null`. The UI uses these IDs to group reports by place and link
+    directly to eBird checklists.
+  - `GET /api/ebird/notable`: recent rare or unusual reports around the feeder, using the same
+    sighting shape including `checklist_id` and `location_id`.
 
   Both are public reads when public access is on, held to the guest rate limit, because each one
   spends the owner's eBird key. A guest's search always centres on the location at the precision the

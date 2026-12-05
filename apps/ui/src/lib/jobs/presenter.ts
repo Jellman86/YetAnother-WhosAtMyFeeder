@@ -18,6 +18,8 @@ export interface PresentedWorkLane {
     stateLabel: string;
     runningLabel: string;
     queuedLabel: string;
+    waitingLabel: string | null;
+    waitingFreshnessLabel: string | null;
     capacityLabel: string | null;
     blockerLabel: string | null;
     batchLabel: string | null;
@@ -36,6 +38,7 @@ export interface PresentedGlobalProgressSummary {
 
 const DEFAULT_ANALYZE_UNKNOWN_BATCH_LIMIT = 50;
 const DEFAULT_ANALYZE_UNKNOWN_SCAN_LIMIT = 200;
+const WAITING_COUNT_STALE_MS = 2 * 60 * 1000;
 
 function formatRunningHeadline(count: number, t: JobsTranslateFn): string {
     if (count === 1) {
@@ -54,20 +57,27 @@ function formatActiveHeadline(activeJobs: JobProgressItem[], t: JobsTranslateFn)
     return formatCountsHeadline(activeJobs.length - queued - stale, queued, stale, t);
 }
 
-function formatCountsHeadline(running: number, queued: number, stale: number, t: JobsTranslateFn): string {
+function formatWaitingCount(count: number, t: JobsTranslateFn): string {
+    return t('jobs.lane_waiting_count', { count }, '{count, number} waiting to enter the queue');
+}
+
+function formatCountsHeadline(running: number, queued: number, stale: number, t: JobsTranslateFn, waiting = 0): string {
     const total = running + queued + stale;
-    if (queued === 0 && stale === 0) return formatRunningHeadline(running, t);
-    if (running === 0 && stale === 0) {
+    if (waiting === 0 && queued === 0 && stale === 0) return formatRunningHeadline(running, t);
+    if (waiting === 0 && running === 0 && stale === 0) {
         return t('jobs.global_queued_only', { count: queued }, '{count, plural, one {# job queued} other {# jobs queued}}');
     }
-    if (running === 0 && queued === 0) {
+    if (waiting === 0 && running === 0 && queued === 0) {
         return t('jobs.global_not_responding', { count: stale.toLocaleString() }, '{count} not responding');
     }
     const parts = [
         running > 0 ? t('jobs.lane_running_count', { count: running.toLocaleString() }, '{count} running') : null,
         queued > 0 ? t('jobs.lane_queued_count', { count: queued.toLocaleString() }, '{count} queued') : null,
+        waiting > 0 ? formatWaitingCount(waiting, t) : null,
         stale > 0 ? t('jobs.global_not_responding', { count: stale.toLocaleString() }, '{count} not responding') : null
     ].filter((part): part is string => part !== null);
+    // The backlog is read periodically, while queue counts are live. There is no common total.
+    if (waiting > 0) return parts.join(' · ');
     return t(
         'jobs.global_breakdown',
         { count: total, parts: parts.join(', ') },
@@ -260,6 +270,9 @@ function resolveLaneStateLabel(
     if (normalizeCount(row.queued) > 0 || !row.queueDepthKnown) {
         return t('jobs.state_queued', undefined, 'Queued');
     }
+    if (row.durableBacklog > 0) {
+        return t('jobs.state_waiting', undefined, 'Waiting');
+    }
     return t('jobs.state_idle', undefined, 'Idle');
 }
 
@@ -336,12 +349,20 @@ export function presentWorkLane(
     const age = row.queueUpdatedAt !== null
         ? formatAge(Math.max(0, nowTs - row.queueUpdatedAt))
         : null;
+    const waitingAgeMs = row.durableBacklog > 0 && row.durableBacklogCountedAt !== null
+        ? nowTs - row.durableBacklogCountedAt
+        : null;
+    const waitingFreshnessLabel = waitingAgeMs !== null && waitingAgeMs > WAITING_COUNT_STALE_MS
+        ? t('jobs.lane_waiting_counted_age', { age: formatAge(waitingAgeMs) }, 'counted {age} ago')
+        : null;
 
     return {
         title: resolveLaneTitle(row, t, kindLabel),
         stateLabel: resolveLaneStateLabel(row, analysisStatus, t),
         runningLabel: counts.runningLabel,
         queuedLabel: counts.queuedLabel,
+        waitingLabel: row.durableBacklog > 0 ? formatWaitingCount(row.durableBacklog, t) : null,
+        waitingFreshnessLabel,
         capacityLabel: resolveLaneCapacity(row, t),
         blockerLabel: resolveBlockerLabel(row, analysisStatus, t),
         batchLabel: queueStatusApplies ? resolveBatchLabel(analysisStatus, t) : null,
@@ -371,13 +392,36 @@ export function buildGlobalProgressSummary(
     kindLabel: (kind: string) => string,
     server?: ServerJobCounts
 ): PresentedGlobalProgressSummary {
+    const rankedRows = [...rowsByKind.values()].sort((a, b) => {
+        const diff = rankRow(b) - rankRow(a);
+        if (diff !== 0) return diff;
+        return a.kind.localeCompare(b.kind);
+    });
+    const waiting = rankedRows.reduce((count, row) => count + row.durableBacklog, 0);
+    if (waiting > 0) {
+        const local = server?.browserOnly ?? activeJobs;
+        const localQueued = local.filter((job) => job.status === 'queued').length;
+        const localStale = local.filter((job) => job.status === 'stale').length;
+        const localRunning = local.length - localQueued - localStale;
+        const running = server
+            ? server.running + localRunning
+            : Math.max(localRunning, rankedRows.reduce((sum, row) => sum + row.running, 0));
+        const queued = server
+            ? server.queued + localQueued
+            : Math.max(localQueued, rankedRows.reduce((sum, row) => sum + (row.queued ?? 0), 0));
+        const waitingLane = rankedRows.find((row) => row.durableBacklog > 0);
+        return {
+            headline: formatCountsHeadline(running, queued, localStale, t, waiting),
+            subline: waitingLane ? resolveLaneTitle(waitingLane, t, kindLabel) : '',
+            progressLabel: null,
+            determinate: false,
+            percent: null
+        };
+    }
+
     const serverTotal = server ? server.running + server.queued + server.browserOnly.length : activeJobs.length;
     if (activeJobs.length === 0 || serverTotal === 0) {
-        const dominantRow = [...rowsByKind.values()].sort((a, b) => {
-            const diff = rankRow(b) - rankRow(a);
-            if (diff !== 0) return diff;
-            return a.kind.localeCompare(b.kind);
-        })[0];
+        const dominantRow = rankedRows[0];
         if (dominantRow) {
             const lane = presentWorkLane(dominantRow, analysisStatus, _nowTs, t, kindLabel);
             return {
@@ -400,11 +444,6 @@ export function buildGlobalProgressSummary(
         };
     }
 
-    const rankedRows = [...rowsByKind.values()].sort((a, b) => {
-        const diff = rankRow(b) - rankRow(a);
-        if (diff !== 0) return diff;
-        return a.kind.localeCompare(b.kind);
-    });
     const dominantKind = rankedRows[0]?.kind ?? activeJobs[0].kind;
     const dominantJob = activeJobs.find((job) => job.kind === dominantKind) ?? activeJobs[0];
     const dominantRow = rowsByKind.get(dominantKind) ?? null;

@@ -467,7 +467,7 @@ def material_key(snapshot: SystemStatusSnapshot) -> str:
         "subsystems": [verdict.model_dump() for verdict in snapshot.subsystems],
         "jobs_summary": snapshot.jobs_summary.model_dump(),
         "jobs": [(item.id, item.status, item.phase, item.current, item.total) for item in snapshot.jobs.items],
-        "lanes": [lane.model_dump() for lane in snapshot.jobs.lanes],
+        "lanes": [lane.model_dump(exclude={"durable_backlog_counted_at"}) for lane in snapshot.jobs.lanes],
         "analysis": {name: analysis.get(name) for name in _ANALYSIS_MATERIAL_FIELDS},
         "model": snapshot.model.model_dump(),
         "mqtt": (connections.mqtt.state, connections.mqtt.last_error_cause),

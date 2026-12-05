@@ -25,6 +25,19 @@ const SNAPSHOT_FULL_SOURCES = new Set([
     'hq_candidate_full_frame'
 ]);
 const UPSTREAM_SOURCES = new Set(['frigate_sublabel']);
+const SETTLED_AUTO_VIDEO_REASONS = new Set(['auto_video_off', 'auto_video_backlog_expired']);
+
+export function isSettledAutoVideoReason(
+    error: string | null | undefined
+): error is 'auto_video_off' | 'auto_video_backlog_expired' {
+    return typeof error === 'string' && SETTLED_AUTO_VIDEO_REASONS.has(error.trim());
+}
+
+export function isVideoAnalysisSettledAuto(detection: Detection): boolean {
+    if (getDetectionClassificationSource(detection) === 'manual') return false;
+    if ((detection.video_classification_status ?? '').trim() !== '') return false;
+    return isSettledAutoVideoReason(detection.video_classification_error);
+}
 
 function normalizeSourceLabel(value: unknown): string {
     if (typeof value !== 'string') return '';
@@ -69,6 +82,7 @@ export function shouldShowVideoStatusNotice(
     const status = String(detection.video_classification_status ?? '').trim().toLowerCase();
     const error = String(detection.video_classification_error ?? '').trim();
     if (status === 'failed' && error) return true;
+    if (isVideoAnalysisSettledAuto(detection)) return true;
 
     return classificationSource === 'snapshot' && missingEventNoticeVisible;
 }

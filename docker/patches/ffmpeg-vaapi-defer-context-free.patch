@@ -1,0 +1,16 @@
+--- a/fftools/ffmpeg_dec.c
++++ b/fftools/ffmpeg_dec.c
+@@ -1023,7 +1023,12 @@
+ 
+ finish:
+     dec_thread_uninit(&dt);
+-    avcodec_free_context(&dp->dec_ctx);
++    /* Keep hardware decode contexts alive until dec_free() runs after all
++     * filter threads have joined. Freeing a VA-API decode context on EOF
++     * races hwdownload's vaSyncSurface in iHD_drv_video.so
++     * (intel/media-driver#2091). */
++    if (dp->hwaccel_pix_fmt == AV_PIX_FMT_NONE)
++        avcodec_free_context(&dp->dec_ctx);
+ 
+     return ret;
+ }

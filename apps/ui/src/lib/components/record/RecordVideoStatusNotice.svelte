@@ -21,9 +21,22 @@
         upstreamMissing: boolean;
         showTechnicalDetails: boolean;
         docsUrl: string;
+        actionLabel?: string | null;
+        onaction?: (() => void) | null;
     };
 
-    let { detection, tone, title, description, insight, upstreamMissing, showTechnicalDetails, docsUrl }: Props = $props();
+    let {
+        detection,
+        tone,
+        title,
+        description,
+        insight,
+        upstreamMissing,
+        showTechnicalDetails,
+        docsUrl,
+        actionLabel = null,
+        onaction = null
+    }: Props = $props();
 
     let detailsOpen = $state(false);
     const diagnostics = $derived(detection.video_classification_diagnostics ?? null);
@@ -61,6 +74,18 @@
                     {$_('detection.upstream_missing.learn_more', { default: 'Learn more' })}
                 </a>
             </span>
+        {/if}
+        {#if actionLabel && onaction}
+            <div class="mt-1">
+                <button
+                    type="button"
+                    onclick={onaction}
+                    class="btn btn-secondary min-h-11 px-3 text-xs"
+                    data-video-status-action
+                >
+                    {actionLabel}
+                </button>
+            </div>
         {/if}
         {#if showTechnicalDetails}
             <details class="mt-1" bind:open={detailsOpen}>
