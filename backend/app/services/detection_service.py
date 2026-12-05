@@ -1,3 +1,4 @@
+import aiosqlite
 import structlog
 from app.services.classification_input_provenance import classification_evidence
 import os
@@ -10,7 +11,8 @@ from app.config import settings
 from app.models.classification_evidence import ClassificationEvidence
 from app.repositories.detection_repository import INITIAL_LABEL_SOURCE_FRIGATE_SUBLABEL, Detection, DetectionRepository
 from app.services.classifier_service import ClassifierService
-from app.services.model_taxon_map import scientific_name_from_label
+from app.services.label_integrity import declared_label_format
+from app.services.model_taxon_map import capture_scientific_name
 from app.services.species_catalog_resolver import ShadowResolution, species_catalog_resolver
 from app.services.broadcaster import broadcaster
 from app.services.range_filter import RangeCandidate, RangeDecision, decide_range_admission
@@ -148,6 +150,25 @@ async def _compare_with_snapshot_reading(
 
 
 TAXONOMY_LOOKUP_TIMEOUT_SECONDS = max(0.5, float(os.getenv("TAXONOMY_LOOKUP_TIMEOUT_SECONDS", "3")))
+
+
+async def _lookup_capture_taxonomy(
+    label: str, *, operation: Literal["detection save", "video identification"], db: aiosqlite.Connection | None = None
+) -> dict:
+    try:
+        lookup = taxonomy_service.get_names(label) if db is None else taxonomy_service.get_names(label, db=db)
+        taxonomy = await asyncio.wait_for(lookup, timeout=TAXONOMY_LOOKUP_TIMEOUT_SECONDS)
+    except TimeoutError:
+        log.warning(
+            f"Taxonomy lookup timed out during {operation}",
+            label=label,
+            timeout_seconds=TAXONOMY_LOOKUP_TIMEOUT_SECONDS,
+        )
+        return {}
+    except Exception as exc:
+        log.warning(f"Taxonomy lookup failed during {operation}", label=label, error=type(exc).__name__)
+        return {}
+    return taxonomy if isinstance(taxonomy, dict) else {}
 
 
 def _reportable_species(scientific_name: str | None) -> bool:
@@ -700,28 +721,7 @@ class DetectionService:
 
         # 1. Normalize names (Bidirectional Scientific <-> Common)
         label = rewrite_label(classification["label"])
-        taxonomy: dict = {}
-        try:
-            taxonomy = await asyncio.wait_for(
-                taxonomy_service.get_names(label),
-                timeout=TAXONOMY_LOOKUP_TIMEOUT_SECONDS,
-            )
-        except asyncio.TimeoutError:
-            log.warning(
-                "Taxonomy lookup timed out during detection save",
-                label=label,
-                timeout_seconds=TAXONOMY_LOOKUP_TIMEOUT_SECONDS,
-            )
-        except Exception as e:
-            log.warning(
-                "Taxonomy lookup failed during detection save",
-                label=label,
-                error=str(e),
-            )
-        if not isinstance(taxonomy, dict):
-            taxonomy = {}
-
-        scientific_name = taxonomy.get("scientific_name")
+        taxonomy = await _lookup_capture_taxonomy(label, operation="detection save")
         common_name = taxonomy.get("common_name")
         taxa_id = taxonomy.get("taxa_id")
 
@@ -731,14 +731,14 @@ class DetectionService:
             scientific_name = None
             common_name = None
             taxa_id = None
-        elif taxonomy.get("is_not_found"):
-            # Only a scientific name encoded in the classifier's label is evidence here.
-            scientific_name = scientific_name_from_label(
-                classification["label"] if classification.get("source") != "frigate_fallback" else None,
-                label_format="scientific_hierarchy",
-            )
         else:
-            scientific_name = scientific_name or label
+            scientific_name = capture_scientific_name(
+                taxonomy,
+                classification["label"] if classification.get("source") != "frigate_fallback" else None,
+                label_format=declared_label_format(
+                    classification.get("model_id"), model_sha256=classification.get("model_sha256")
+                ),
+            )
 
         # Re-check blocked list against taxonomy-resolved canonical names so that
         # blocking by scientific name catches models that output common names and vice versa.
@@ -854,7 +854,7 @@ class DetectionService:
                 )
 
             if changed:
-                persisted = await repo.get_by_frigate_event(frigate_event)
+                persisted = await repo.get_by_frigate_event(frigate_event) or detection
                 log.info(
                     "Saved detection",
                     event_id=frigate_event,
@@ -867,11 +867,11 @@ class DetectionService:
                 )
 
                 public_species = user_facing_species_fields(
-                    display_name=display_name,
-                    category_name=category_name,
-                    scientific_name=scientific_name,
-                    common_name=common_name,
-                    taxa_id=taxa_id,
+                    display_name=persisted.display_name,
+                    category_name=persisted.category_name,
+                    scientific_name=persisted.scientific_name,
+                    common_name=persisted.common_name,
+                    taxa_id=persisted.taxa_id,
                 )
                 # NOTE: audio_species and common_name in this SSE payload are raw stored values
                 # (potentially non-English from BirdNET-Go). Per-client localization is not
@@ -890,15 +890,13 @@ class DetectionService:
                             "score": score,
                             "timestamp": serialize_api_datetime(timestamp),
                             "camera": camera,
-                            "is_favorite": persisted.is_favorite if persisted else detection.is_favorite,
+                            "is_favorite": persisted.is_favorite,
                             "frigate_score": frigate_score,
                             "sub_label": sub_label,
-                            "manual_tagged": persisted.manual_tagged if persisted else detection.manual_tagged,
+                            "manual_tagged": persisted.manual_tagged,
                             **{
                                 field: value.model_dump(mode="json")
-                                if isinstance(
-                                    value := getattr(persisted or detection, field, None), ClassificationEvidence
-                                )
+                                if isinstance(value := getattr(persisted, field, None), ClassificationEvidence)
                                 else None
                                 for field in ("classification_input", "initial_classification_input")
                             },
@@ -913,7 +911,7 @@ class DetectionService:
                             "weather_precipitation": weather_precipitation,
                             "weather_rain": weather_rain,
                             "weather_snowfall": weather_snowfall,
-                            "illuminance_lux": (persisted or detection).illuminance_lux,
+                            "illuminance_lux": persisted.illuminance_lux,
                         },
                     }
                 )
@@ -1223,9 +1221,7 @@ class DetectionService:
                     reason=override_reason,
                 )
 
-                # Get taxonomy for new label
-                taxonomy = await taxonomy_service.get_names(new_species, db=db)
-                scientific_name = taxonomy.get("scientific_name")
+                taxonomy = await _lookup_capture_taxonomy(new_species, operation="video identification", db=db)
                 common_name = taxonomy.get("common_name")
                 taxa_id = taxonomy.get("taxa_id")
 
@@ -1233,10 +1229,12 @@ class DetectionService:
                     scientific_name = None
                     common_name = None
                     taxa_id = None
-                elif taxonomy.get("is_not_found"):
-                    scientific_name = scientific_name_from_label(video_label, label_format="scientific_hierarchy")
                 else:
-                    scientific_name = scientific_name or new_species
+                    scientific_name = capture_scientific_name(
+                        taxonomy,
+                        video_label,
+                        label_format=declared_label_format(video_model_id, model_sha256=video_model_sha256),
+                    )
 
                 # Determine display name with localized lookup
                 localized_name = None
