@@ -114,12 +114,65 @@ describe('dismissed Health items', () => {
 
         // Measured offline: still live and listed.
         store.ingestWorkspacePayload(workspace([offline], { mqtt: { frigate_availability: { status: 'offline' } } }));
-        expect(store.currentIssues.map((incident) => [incident.live, incident.dismissed])).toEqual([[true, false]]);
+        expect(store.currentIssues.map((incident) => [incident.live, incident.liveReason, incident.dismissed])).toEqual([[true, 'check', false]]);
 
         // Measured online: a resolved blip, which the owner's dismissal may now hide.
         store.ingestWorkspacePayload(workspace([offline], { mqtt: { frigate_availability: { status: 'online' } } }));
         expect(store.currentIssues).toHaveLength(0);
-        expect(store.dismissedIncidents.map((incident) => [incident.status, incident.live, incident.dismissed])).toEqual([['resolved', false, true]]);
+        expect(store.dismissedIncidents.map((incident) => [incident.status, incident.live, incident.liveReason, incident.dismissed])).toEqual([['resolved', false, null, true]]);
+    });
+
+    it.each([
+        ['video analysis', 'auto_video_classifier', 'event_not_found', (common: boolean) => ({ video_classifier: { circuit_open: false, media_misses_common: common } })],
+        ['snapshots', 'event_processor', 'drop_classify_snapshot_unavailable', (common: boolean) => ({ event_pipeline: { snapshot_misses_common: common } })]
+    ])('shows a Frigate miss in %s dismissed as a notice again once misses become common (#1139)', (_area, component, reason, health) => {
+        const store = createIncidentWorkspaceStore();
+        const miss = entry({ component, reason_code: reason, severity: 'warning', dismissed: true });
+
+        store.ingestWorkspacePayload(workspace([miss], health(false)));
+        expect(store.notices).toHaveLength(0);
+        expect(store.dismissedIncidents.map((incident) => [incident.status, incident.liveReason, incident.dismissed])).toEqual([['notice', null, true]]);
+
+        // Misses became common without a new occurrence of this entry, so the backend still marks it dismissed.
+        store.ingestWorkspacePayload(workspace([miss], health(true)));
+        expect(store.currentIssues.map((incident) => [incident.status, incident.live, incident.liveReason, incident.dismissed])).toEqual([['open', true, 'common', false]]);
+        expect(store.dismissedIncidents).toHaveLength(0);
+
+        // Rare again: the owner's dismissal hides the notice once more.
+        store.ingestWorkspacePayload(workspace([miss], health(false)));
+        expect(store.dismissedIncidents.map((incident) => [incident.status, incident.liveReason, incident.dismissed])).toEqual([['notice', null, true]]);
+    });
+
+    describe('a Frigate media miss and a real fault on the same visit share its video key', () => {
+        const video = (overrides: Partial<BackendDiagnosticEvent> = {}) => entry({
+            source: 'video_classifier', component: 'auto_video_classifier', correlation_key: 'video:evt-one', ...overrides
+        });
+        const rare = { video_classifier: { circuit_open: false, media_misses_common: false } };
+        const common = { video_classifier: { circuit_open: false, media_misses_common: true } };
+
+        it.each(['clip_decode_failed', 'video_timeout', 'video_worker_unavailable', 'video_exception'])(
+            'keeps %s an open issue beside a rare miss, in either order', (reason) => {
+                const miss = video({ reason_code: 'event_not_found', severity: 'warning' });
+                const fault = video({ id: 'diag:1:2', reason_code: reason, severity: 'error', timestamp: '2026-11-18T07:01:00Z', last_seen: '2026-11-18T07:01:00Z' });
+                for (const events of [[fault, miss], [miss, fault]]) {
+                    const store = createIncidentWorkspaceStore();
+                    store.ingestWorkspacePayload(workspace(events, rare));
+                    expect(store.currentIssues.map((incident) => [incident.primaryReasonCode, incident.status])).toEqual([[reason, 'open']]);
+                    expect(store.notices.map((incident) => incident.primaryReasonCode)).toEqual(['event_not_found']);
+                }
+            }
+        );
+
+        it('reopens a miss dismissed while rare once common, beside a dismissed fault, in either order', () => {
+            const miss = video({ reason_code: 'event_not_found', severity: 'warning', dismissed: true, timestamp: '2026-11-18T07:01:00Z', last_seen: '2026-11-18T07:01:00Z' });
+            const fault = video({ id: 'diag:1:2', reason_code: 'video_timeout', severity: 'error', dismissed: true });
+            for (const events of [[miss, fault], [fault, miss]]) {
+                const store = createIncidentWorkspaceStore();
+                store.ingestWorkspacePayload(workspace(events, common));
+                expect(store.currentIssues.map((incident) => [incident.primaryReasonCode, incident.liveReason, incident.dismissed])).toEqual([['event_not_found', 'common', false]]);
+                expect(store.dismissedIncidents.map((incident) => incident.primaryReasonCode)).toEqual(['video_timeout']);
+            }
+        });
     });
 
     it('lets a stateful incident be dismissed once its live check has measured it closed', () => {

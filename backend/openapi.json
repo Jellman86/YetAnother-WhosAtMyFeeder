@@ -433,6 +433,42 @@
             ],
             "title": "Max Concurrent Effective"
           },
+          "media_attempts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Automatic video runs measured, the most recent 50 at most.",
+            "title": "Media Attempts"
+          },
+          "media_miss_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Recent automatic video runs, of `media_attempts`, for which Frigate had no event or clip.",
+            "title": "Media Miss Count"
+          },
+          "media_misses_common": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether Frigate had no event or clip in enough recent automatic video runs to need the owner: at least 5 of the last 15 to 50, and a quarter or more of them.",
+            "title": "Media Misses Common"
+          },
           "mqtt_in_flight": {
             "anyOf": [
               {
@@ -3436,6 +3472,50 @@
             "default": false,
             "title": "Manual Tagged",
             "type": "boolean"
+          },
+          "model_artifact_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Artifact Id"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "model_output_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Output Index"
           },
           "observation_latitude": {
             "anyOf": [
@@ -7491,6 +7571,50 @@
             "title": "Manual Tagged",
             "type": "boolean"
           },
+          "model_artifact_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Artifact Id"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "model_output_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Output Index"
+          },
           "observation_source": {
             "default": "frigate",
             "title": "Observation Source",
@@ -8328,6 +8452,50 @@
             "default": false,
             "title": "Manual Tagged",
             "type": "boolean"
+          },
+          "model_artifact_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Artifact Id"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "model_output_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Output Index"
           },
           "observation_latitude": {
             "anyOf": [
@@ -27660,7 +27828,7 @@
   },
   "info": {
     "title": "Yet Another WhosAtMyFeeder API",
-    "version": "2.26.3"
+    "version": "2.26.4"
   },
   "openapi": "3.1.0",
   "paths": {

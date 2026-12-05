@@ -1,11 +1,14 @@
+import { TONE_CHIP, type Tone } from '../components/ui/tone';
+
 interface MapMarkerLink {
     href: string;
     label: string;
 }
 
-interface MapMarkerPopupLine {
+export interface MapMarkerPopupLine {
     text: string;
     dataAttribute?: string;
+    chip?: Tone;
 }
 
 type MapPopupLine = string | MapMarkerPopupLine;
@@ -58,6 +61,24 @@ export function markerPopup(marker: MapMarker): HTMLElement | null {
         content.append(title);
     }
     for (const [index, line] of (marker.popupLines ?? []).entries()) {
+        if (typeof line !== 'string' && line.chip) {
+            const row = document.createElement('p');
+            row.className = 'mt-1';
+            const chip = document.createElement('span');
+            chip.className = `inline-flex max-w-full items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-semibold ${TONE_CHIP[line.chip]}`;
+            if (isSafeDataAttribute(line.dataAttribute)) {
+                chip.setAttribute(line.dataAttribute, '');
+            }
+            const mark = document.createElement('span');
+            mark.className = 'h-2 w-2 shrink-0 rounded-full bg-current';
+            mark.setAttribute('aria-hidden', 'true');
+            const label = document.createElement('span');
+            label.textContent = line.text;
+            chip.append(mark, label);
+            row.append(chip);
+            content.append(row);
+            continue;
+        }
         const row = document.createElement('p');
         row.className = index === 0 ? 'text-xs opacity-75' : 'text-xs font-bold mt-1';
         row.textContent = lineText(line);

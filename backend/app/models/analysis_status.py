@@ -2,7 +2,7 @@
 
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class AnalysisStatusResponse(BaseModel):
@@ -14,6 +14,19 @@ class AnalysisStatusResponse(BaseModel):
     circuit_open: bool
     open_until: Optional[str] = None
     failure_count: Optional[int] = None
+    media_misses_common: Optional[bool] = Field(
+        None,
+        description=(
+            "Whether Frigate had no event or clip in enough recent automatic video runs to need the owner: "
+            "at least 5 of the last 15 to 50, and a quarter or more of them."
+        ),
+    )
+    media_miss_count: Optional[int] = Field(
+        None, description="Recent automatic video runs, of `media_attempts`, for which Frigate had no event or clip."
+    )
+    media_attempts: Optional[int] = Field(
+        None, description="Automatic video runs measured, the most recent 50 at most."
+    )
     pending_capacity: Optional[int] = None
     pending_available: Optional[int] = None
     # `pending` counts the memory queue. These count the jobs waiting in the database behind it

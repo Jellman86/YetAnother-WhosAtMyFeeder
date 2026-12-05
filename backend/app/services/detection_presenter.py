@@ -9,6 +9,7 @@ connection it is given.
 """
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import aiosqlite
@@ -19,6 +20,7 @@ from app.repositories.audio_history_repository import AudioHistoryRepository
 from app.repositories.bird_observation_repository import BirdObservationRepository
 from app.repositories.detection_repository import Detection as StoredDetection
 from app.services.frigate_event_check import EventAvailability
+from app.services.species_catalog_resolver import species_catalog_resolver
 from app.services.bird_summary_names import (
     name_summaries,
     reading_names,
@@ -81,6 +83,34 @@ def video_classification_model_name(model_id: str | None) -> str | None:
             return f"{base} ({label})" if base and label else base or normalized
 
     return normalized
+
+
+def detection_model_provenance(
+    *,
+    classification_model_id: str | None,
+    model_artifact_id: int | None,
+    model_output_index: int | None,
+    resolve_artifact_model_id: Callable[[int], str | None] | None = None,
+) -> tuple[str | None, str | None, int | None, int | None]:
+    """Resolve the model that produced a detection's stored primary name (#1216).
+
+    Prefers the explicit ``classification_model_id`` stored at classification time so
+    custom or unregistered models keep their provenance, and falls back to the species
+    catalogue's ``model_artifacts.registry_id`` for historical rows that only hold
+    ``model_artifact_id``. Non-model rows (Frigate sublabel, audio, owner rename) carry
+    neither and return all ``None``.
+    """
+    artifact_id = model_artifact_id if type(model_artifact_id) is int else None
+    output_index = model_output_index if type(model_output_index) is int else None
+    raw_model_id = str(classification_model_id or "").strip() or None
+    if raw_model_id is None and artifact_id is not None:
+        resolver = resolve_artifact_model_id or species_catalog_resolver.model_id_for_artifact_id
+        resolved = resolver(artifact_id)
+        raw_model_id = str(resolved or "").strip() or None
+    if raw_model_id and raw_model_id.startswith("local:"):
+        raw_model_id = raw_model_id[len("local:") :].strip() or None
+    model_name = video_classification_model_name(raw_model_id) if raw_model_id else None
+    return raw_model_id, model_name, artifact_id, output_index
 
 
 @dataclass(frozen=True)
@@ -446,6 +476,15 @@ async def present_detections(
             ai_analysis_timestamp=event.ai_analysis_timestamp,
         )
         if scope.is_owner:
+            model_id, model_name, model_artifact_id, model_output_index = detection_model_provenance(
+                classification_model_id=getattr(event, "classification_model_id", None),
+                model_artifact_id=getattr(event, "model_artifact_id", None),
+                model_output_index=getattr(event, "model_output_index", None),
+            )
+            response_event.model_id = model_id
+            response_event.model_name = model_name
+            response_event.model_artifact_id = model_artifact_id
+            response_event.model_output_index = model_output_index
             summary = bird_summaries.get(event.frigate_event)
             response_event.bird_summary = DetectionBirdSummary.model_validate(summary) if summary else None
             if scope.include_reading_agreement:
@@ -459,6 +498,10 @@ async def present_detections(
             # SSE invalidation; producer diagnostics are owner information.
             for field in (
                 "frigate_last_error",
+                "model_id",
+                "model_name",
+                "model_artifact_id",
+                "model_output_index",
                 "video_classification_error",
                 "video_classification_diagnostics",
                 "video_classification_provider",

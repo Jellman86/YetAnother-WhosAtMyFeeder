@@ -21,7 +21,7 @@ import unicodedata
 import sqlite3
 import threading
 from pathlib import Path
-from typing import Iterable, Optional, Sequence
+from typing import Iterable, Mapping, Optional, Sequence
 
 import structlog
 
@@ -38,7 +38,8 @@ _PAIRED = re.compile(r"^\s*(?P<scientific>[^()]+?)\s*\((?P<common>.+)\)\s*$")
 #: statistical discriminator separated the files by only a factor of two.
 #: Neither is worth shipping when the alternative is to say so and resolve by
 #: lookup instead.
-_BINOMIAL = re.compile(r"^(?P<genus>[A-Z][a-z]+)\s+(?P<epithet>[a-z][a-z-]+)$")
+#: The multiplication sign marks a hybrid epithet, such as Malus ×domestica.
+_BINOMIAL = re.compile(r"^(?P<genus>[A-Z][a-z]+)\s+(?P<epithet>×?[a-z][a-z-]+)$")
 
 #: Every label grammar an artifact may declare. The registry declares one per
 #: artifact; the shape of a line is never trusted to reveal it. The NABirds
@@ -121,6 +122,36 @@ def scientific_name_from_label(label: Optional[str], *, label_format: Optional[s
         return None
 
     return None
+
+
+def capture_scientific_name(
+    taxonomy: Optional[Mapping[str, object]],
+    label: Optional[str],
+    *,
+    label_format: Optional[str],
+) -> Optional[str]:
+    """The scientific name a new capture may store, or None when none is known.
+
+    Known means the lookup resolved it, or the producing model's label encodes it.
+    A lookup that missed hands back the searched text, and one that timed out or
+    failed hands back nothing; neither makes a common name scientific. Storing
+    the label there instead would split the capture from its species' visits,
+    raise a catalogue mismatch, and stop the identity repair from ever filling
+    the real name in (#1166).
+
+    `label` is None when the name was borrowed from Frigate rather than read by
+    the model. A declared hierarchy model's labels reach a capture already
+    shortened to `Genus species` by the classifier, so that shape is read too.
+    """
+    if taxonomy and not taxonomy.get("is_not_found"):
+        resolved = str(taxonomy.get("scientific_name") or "").strip()
+        if resolved:
+            return resolved
+    if label_format == "scientific_hierarchy":
+        return scientific_name_from_label(label, label_format=label_format) or scientific_name_from_label(
+            label, label_format="scientific_binomial"
+        )
+    return scientific_name_from_label(label, label_format=label_format)
 
 
 def _hierarchy_scientific(text: str) -> Optional[str]:

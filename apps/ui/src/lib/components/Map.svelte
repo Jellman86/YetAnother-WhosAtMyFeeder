@@ -139,7 +139,12 @@
         }).addTo(mapInstance);
         
         const content = markerPopup(m);
-        if (content) marker.bindPopup(content);
+        if (content) {
+            marker.bindPopup(content, {
+                autoPanPaddingTopLeft: [48, 8],
+                autoPanPaddingBottomRight: [8, 8]
+            });
+        }
     });
   }
 </script>
@@ -151,12 +156,15 @@
 
 <style>
     /* Leaflet CSS overrides if needed */
-    :global(.leaflet-popup-content-wrapper) {
+    :global(.leaflet-container .leaflet-popup-content-wrapper) {
         border-radius: 0.5rem;
         font-family: inherit;
     }
-    :global(.leaflet-popup-content) {
-        margin: 0.8rem 1rem;
-        line-height: 1.4;
+    :global(.leaflet-container .leaflet-popup-content) {
+        margin: 0.65rem 0.85rem;
+        line-height: 1.35;
+    }
+    :global(.leaflet-container .leaflet-popup-content p) {
+        margin: 0.15rem 0;
     }
 </style>

@@ -70,6 +70,9 @@ export interface components {
     maintenance_status_message?: string | null;
     max_concurrent_configured?: number | null;
     max_concurrent_effective?: number | null;
+    media_attempts?: number | null;
+    media_miss_count?: number | null;
+    media_misses_common?: boolean | null;
     mqtt_in_flight?: number | null;
     mqtt_in_flight_capacity?: number | null;
     mqtt_pressure_level?: string | null;
@@ -501,6 +504,10 @@ export interface components {
     is_favorite?: boolean;
     is_hidden?: boolean;
     manual_tagged?: boolean;
+    model_artifact_id?: number | null;
+    model_id?: string | null;
+    model_name?: string | null;
+    model_output_index?: number | null;
     observation_latitude?: number | null;
     observation_location_source?: string | null;
     observation_longitude?: number | null;
@@ -1055,6 +1062,10 @@ export interface components {
     is_favorite?: boolean;
     is_hidden?: boolean;
     manual_tagged?: boolean;
+    model_artifact_id?: number | null;
+    model_id?: string | null;
+    model_name?: string | null;
+    model_output_index?: number | null;
     observation_source?: string;
     reading_agreement?: "agree" | "disagree" | "cannot_compare" | null;
     scientific_name?: string | null;
@@ -1152,6 +1163,10 @@ export interface components {
     is_favorite?: boolean;
     is_hidden?: boolean;
     manual_tagged?: boolean;
+    model_artifact_id?: number | null;
+    model_id?: string | null;
+    model_name?: string | null;
+    model_output_index?: number | null;
     observation_latitude?: number | null;
     observation_location_source?: string | null;
     observation_longitude?: number | null;

@@ -43,20 +43,34 @@ const VIDEO_READING_FIELDS = [
     'video_classification_diagnostics'
 ] as const satisfies readonly (keyof Detection)[];
 
+const MODEL_PROVENANCE_FIELDS = [
+    'model_id',
+    'model_name',
+    'model_artifact_id',
+    'model_output_index'
+] as const satisfies readonly (keyof Detection)[];
+
 /**
- * `current` with the video reading and its comparison from the detail read, a missing one cleared,
- * or `current` itself when they are what it already shows, or when the answer describes an older
- * video reading than the record already has. Nothing else is taken, so the read never undoes an
- * owner edit made while it was in flight.
+ * `current` with the video reading, its comparison, and model provenance from the detail read, a
+ * missing one cleared, or `current` itself when they are what it already shows, or when the answer
+ * describes an older video reading than the record already has. Nothing else is taken, so the read
+ * never undoes an owner edit made while it was in flight.
  */
 export function withReadings(current: Detection, detail: Detection): Detection {
     if (isOlderVideoReading(current, detail)) return current;
-    const pick = (source: Detection): Partial<Detection> => ({
+    const preserveOwnerRename = Boolean(current.manual_tagged && !detail.manual_tagged);
+    const pick = (source: Detection, includeProvenance: boolean): Partial<Detection> => ({
         ...Object.fromEntries(VIDEO_READING_FIELDS.map((field) => [field, source[field] ?? null])),
+        ...(includeProvenance
+            ? Object.fromEntries(MODEL_PROVENANCE_FIELDS.map((field) => [field, source[field] ?? null]))
+            : {}),
         reading_agreement: source.reading_agreement ?? null,
         snapshot_reading: source.snapshot_reading ?? null,
         video_reading: source.video_reading ?? null
     });
-    const taken = pick(detail);
-    return JSON.stringify(taken) === JSON.stringify(pick(current)) ? current : ({ ...current, ...taken } as Detection);
+    const includeProvenance = !preserveOwnerRename;
+    const taken = pick(detail, includeProvenance);
+    return JSON.stringify(taken) === JSON.stringify(pick(current, includeProvenance))
+        ? current
+        : ({ ...current, ...taken } as Detection);
 }

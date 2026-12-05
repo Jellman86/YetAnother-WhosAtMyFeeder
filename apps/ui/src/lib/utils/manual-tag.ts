@@ -13,6 +13,10 @@ export function applyManualTagResult(detection: Detection, result: UpdateDetecti
         // Both manual-tag API outcomes replace the current evidence on the server.
         // Keeping the old whole-view evidence here reopens the local review queue.
         classification_input: result.manual_tagged ? { source: 'owner_species_choice' } : detection.classification_input,
+        model_id: identificationChanged ? null : detection.model_id,
+        model_name: identificationChanged ? null : detection.model_name,
+        model_artifact_id: identificationChanged ? null : detection.model_artifact_id,
+        model_output_index: identificationChanged ? null : detection.model_output_index,
         ai_analysis: identificationChanged ? null : detection.ai_analysis,
         ai_analysis_timestamp: identificationChanged ? null : detection.ai_analysis_timestamp
     };

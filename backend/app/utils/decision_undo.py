@@ -28,6 +28,7 @@ DECISION_COLUMNS: tuple[str, ...] = (
     "detection_index",
     "model_artifact_id",
     "model_output_index",
+    "classification_model_id",
     "classification_input_json",
     "audio_confirmed",
     "audio_species",

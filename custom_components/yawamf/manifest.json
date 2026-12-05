@@ -11,8 +11,9 @@
   ],
   "documentation": "https://github.com/Jellman86/YetAnother-WhosAtMyFeeder",
   "integration_type": "service",
+  "issue_tracker": "https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues",
   "iot_class": "local_polling",
   "requirements": [],
-  "version": "1.1.0",
+  "version": "1.2.0",
   "icon": "mdi:bird"
 }

@@ -170,6 +170,16 @@ curl -N "http://localhost:9852/api/sse?ticket=$TICKET"
   once at least 20 events have started and missing or timed-out snapshots account for at least 5
   drops and 15% of started events since process startup. Health uses this flag to decide when an
   unavailable snapshot becomes an open issue. Timeouts count as faults from the first occurrence.
+  `video_classifier.media_misses_common` says the same for automatic video analysis: it is `true`
+  once at least 15 of the last 50 automatic runs (live and background, not ones the owner started)
+  are measured and Frigate had no event or clip (`event_not_found`, `clip_not_found`,
+  `clip_not_retained` or `clip_unavailable`) for at least 5 of them and a quarter or more.
+  `video_classifier.media_miss_count` and `video_classifier.media_attempts` give the figures.
+  Every automatic run that finishes counts once, whatever its result. The window forgets older
+  runs, so the flag turns `false` again once Frigate keeps clips. While automatic video analysis
+  is turned off, only background runs are judged. `GET /health` is not typed in the OpenAPI
+  document; the same three fields are typed on `AnalysisStatusResponse`, which
+  `GET /api/maintenance/analysis/status` returns.
 - `GET /ready`: startup readiness (returns `503` until ready, and while a startup warning stands).
   The `503` body is the same report, so `startup_started_at` is still readable from it. This exact
   public path is proxied through both monolithic and split frontend deployments and is not cacheable.
@@ -560,6 +570,21 @@ current behaviour.
 - `POST /api/events/{event_id}/archive/retry` (owner). Retries a failed archive now.
 - `POST /api/events/{event_id}/reclassify` (owner)
 - `POST /api/events/{event_id}/classify-wildlife` (owner)
+
+For owners, each full event row from `GET /api/events` (default, `fields=detail`, or a custom
+field list naming them) and each detection nested inside `GET /api/visits` and
+`GET /api/visits/{visit_id}/captures` carries model provenance for the current species name:
+`model_id`, `model_name`, `model_artifact_id`, and `model_output_index`. `model_id` is the
+classifier identifier (for example `bioclip25_inat9025` or `small_birds/eu`), `model_name` is its
+human-readable name (falling back to `model_id` for retired or custom models), `model_artifact_id`
+is the species catalogue artifact row id when the model was registered in the catalogue, and
+`model_output_index` is the raw class index. Historical detections written before this field was
+recorded still resolve `model_id` and `model_name` from `model_artifact_id` when present. All four
+fields are `null` when the species did not come from a YA-WAMF classifier (for example manual
+uploads, Frigate sub-label fallbacks, audio fallbacks, rejected species, or captures the owner
+renamed to a different species). Confirming the model's existing species preserves them, and
+undoing a rename restores them. Guests never receive these fields (`null` on full rows and stripped
+from custom `fields=` projections).
 
 For owners, each event row from `GET /api/events` (default, `fields=detail`, `fields=list`, or a
 custom field list naming it) carries `bird_summary`: the localized birds stored for that capture,

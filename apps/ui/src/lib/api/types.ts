@@ -51,6 +51,14 @@ export interface Detection {
     taxa_id?: number | null;
     /** The species catalogue's opaque identity, the one a visit is grouped by. */
     species_id?: number | null;
+    /** Owner-only: identifier of the model that produced the current species name (#1216). */
+    model_id?: string | null;
+    /** Owner-only: human-readable display name of the model that produced the current species name (#1216). */
+    model_name?: string | null;
+    /** Owner-only: species catalogue artifact row id for the producing model, when known (#1216). */
+    model_artifact_id?: number | null;
+    /** Owner-only: raw output index on the producing model, when known (#1216). */
+    model_output_index?: number | null;
     video_classification_score?: number;
     video_classification_label?: string;
     video_classification_timestamp?: string;

@@ -151,4 +151,39 @@ describe('the spotlight groups and share bar', () => {
     it('draws nothing for an empty window', () => {
         expect(shareSegments(ranked([['Dunnock', 0]]))).toEqual([]);
     });
+
+    it('keeps Unknown Bird outside the named spotlight slots so no named species is pushed into others', () => {
+        const withHeavyUnknown = ranked([
+            ['Great Tit', 420],
+            ['Unknown Bird', 357],
+            ['Blue Tit', 210],
+            ['European Robin', 150],
+            ['Dunnock', 110],
+            ['House Sparrow', 90],
+            ['Eurasian Wren', 65]
+        ]);
+        const groups = spotlightGroups(withHeavyUnknown, 6);
+        expect(groups.list.map((item) => item.key)).toEqual([
+            'Great Tit',
+            'Blue Tit',
+            'European Robin',
+            'Dunnock',
+            'House Sparrow',
+            'Eurasian Wren'
+        ]);
+        expect(groups.unknown?.key).toBe('Unknown Bird');
+        expect(groups.others).toMatchObject({ species: 0, count: 0 });
+
+        const segments = shareSegments(withHeavyUnknown, 6);
+        expect(segments.map((segment) => [segment.key, segment.kind, segment.count])).toEqual([
+            ['Great Tit', 'species', 420],
+            ['Blue Tit', 'species', 210],
+            ['European Robin', 'species', 150],
+            ['Dunnock', 'species', 110],
+            ['House Sparrow', 'species', 90],
+            ['Eurasian Wren', 'species', 65],
+            ['Unknown Bird', 'species', 357]
+        ]);
+        expect(segments.reduce((sum, segment) => sum + segment.percent, 0)).toBeCloseTo(100, 6);
+    });
 });

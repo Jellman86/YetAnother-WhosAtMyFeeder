@@ -702,7 +702,7 @@ test('Multi-checklist Notable nearby bird shows bird counts, expandable checklis
     await expect(dialog).toBeVisible({ timeout: 15_000 });
 
     // 9 notable + 1 additional nearby place = 10 reports across 8 places, with 6 places shown initially.
-    await expect(dialog.locator('[data-ebird-nearby-summary]')).toContainText('10 reports · 8 places');
+    await expect(dialog.locator('[data-ebird-nearby-summary]')).toContainText('10 reports · 9 notable · 8 places');
     const rows = dialog.locator('[data-ebird-nearby-row]');
     await expect(rows).toHaveCount(6, { timeout: 15_000 });
 
@@ -973,7 +973,7 @@ test('Unnamed places keep Dashboard and modal counts aligned, warnings match lis
     await notable.getByRole('button', { name: /Snow Goose/ }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible({ timeout: 15_000 });
-    await expect(dialog.locator('[data-ebird-nearby-summary]')).toContainText('3 reports · 2 places');
+    await expect(dialog.locator('[data-ebird-nearby-summary]')).toContainText('3 reports · 3 notable · 2 places');
 
     // Modal warning matches what is listed (Notable reports only), never claiming general sightings are returned.
     const notice = dialog.locator('[data-ebird-nearby-notice]');
@@ -1117,4 +1117,201 @@ test('late range and seasonality responses cannot replace the current species in
 
     await expect.soft(dialog.getByText('Snow Goose range')).toBeVisible();
     await expect.soft(globalSeasonality).toBeVisible();
+});
+
+test('Species card marks notable reports in list, expanded checklists, map popups, and summary, while unknown status claims nothing (#1173)', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+
+    await openDashboardWithNotable(page, 'owner');
+
+    const swampNotable = [
+        {
+            species_code: 'swaspa',
+            common_name: 'Swamp Sparrow',
+            scientific_name: 'Melospiza georgiana',
+            location_name: 'Muskegon State Game Area',
+            location_id: 'L701',
+            checklist_id: 'S701001',
+            observed_at: '2026-12-03 15:00',
+            how_many: 1,
+            lat: 43.26,
+            lng: -86.11,
+            obs_valid: false,
+            obs_reviewed: false,
+            thumbnail_url: null
+        },
+        {
+            species_code: 'swaspa',
+            common_name: 'Swamp Sparrow',
+            scientific_name: 'Melospiza georgiana',
+            location_name: 'Myers Lake Park',
+            location_id: 'L702',
+            checklist_id: 'S702002',
+            observed_at: '2026-12-02 09:00',
+            how_many: 2,
+            lat: 43.13,
+            lng: -85.49,
+            obs_valid: true,
+            obs_reviewed: true,
+            thumbnail_url: null
+        }
+    ];
+
+    const swampNearby = [
+        // Fresh version of notable S701001 with confirmed flags.
+        {
+            ...swampNotable[0],
+            obs_valid: true,
+            obs_reviewed: true
+        },
+        // Newer ordinary checklist at Myers Lake Park above older notable S702002.
+        {
+            species_code: 'swaspa',
+            common_name: 'Swamp Sparrow',
+            scientific_name: 'Melospiza georgiana',
+            location_name: 'Myers Lake Park',
+            location_id: 'L702',
+            checklist_id: 'S702001',
+            observed_at: '2026-12-03 12:00',
+            how_many: 1,
+            lat: 43.13,
+            lng: -85.49,
+            obs_valid: true,
+            obs_reviewed: true
+        },
+        {
+            species_code: 'swaspa',
+            common_name: 'Swamp Sparrow',
+            scientific_name: 'Melospiza georgiana',
+            location_name: 'Millennium Park',
+            location_id: 'L703',
+            checklist_id: 'S703001',
+            observed_at: '2026-12-02 14:00',
+            how_many: 3,
+            lat: 42.94,
+            lng: -85.74,
+            obs_valid: true,
+            obs_reviewed: true
+        },
+        {
+            species_code: 'swaspa',
+            common_name: 'Swamp Sparrow',
+            scientific_name: 'Melospiza georgiana',
+            location_name: 'Grand Ravines',
+            location_id: 'L704',
+            checklist_id: 'S704001',
+            observed_at: '2026-12-01 11:00',
+            how_many: 1,
+            lat: 42.99,
+            lng: -85.85,
+            obs_valid: true,
+            obs_reviewed: true
+        },
+        {
+            species_code: 'swaspa',
+            common_name: 'Swamp Sparrow',
+            scientific_name: 'Melospiza georgiana',
+            location_name: 'Reeds Lake',
+            location_id: 'L705',
+            checklist_id: 'S705001',
+            observed_at: '2026-11-30 08:30',
+            how_many: 2,
+            lat: 42.95,
+            lng: -85.61,
+            obs_valid: true,
+            obs_reviewed: true
+        }
+    ];
+
+    await page.route('**/api/ebird/notable*', (route) => route.fulfill({ json: { status: 'ok', results: swampNotable } }));
+    await page.route('**/api/ebird/nearby*', (route) => {
+        const url = new URL(route.request().url());
+        const name = url.searchParams.get('species_name');
+        if (name === 'Eurasian Blackbird') {
+            return route.fulfill({
+                json: { status: 'ok', species_name: name, species_code: 'eurbla', warning: null, results: BLACKBIRD_NEARBY }
+            });
+        }
+        return route.fulfill({
+            json: { status: 'ok', species_name: 'Swamp Sparrow', species_code: 'swaspa', warning: null, results: swampNearby }
+        });
+    });
+
+    await page.reload();
+    const notable = page.locator('[data-dashboard-notable-nearby]');
+    await expect(notable).toContainText('Swamp Sparrow', { timeout: 15_000 });
+    await expect(notable).toContainText('2 reports');
+    await expect(notable).toContainText('2 places');
+
+    await notable.getByRole('button', { name: /Swamp Sparrow/ }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible({ timeout: 15_000 });
+
+    // Summary names total reports, notable count matching Dashboard ("2 reports" -> "2 notable"), and places.
+    await expect(dialog.locator('[data-ebird-nearby-summary]')).toContainText('6 reports · 2 notable · 5 places');
+
+    const rows = dialog.locator('[data-ebird-nearby-row]');
+    await expect(rows).toHaveCount(5, { timeout: 15_000 });
+
+    // 1. Single notable place shows the Notable chip.
+    await expect(rows.nth(0)).toContainText('Muskegon State Game Area');
+    await expect(rows.nth(0).locator('[data-ebird-notable]')).toHaveCount(1);
+    await expect(rows.nth(0).locator('[data-ebird-notable]')).toHaveText('Notable');
+
+    // 2. Multi-checklist place where latest is ordinary and older is notable surfaces "1 notable" beside the toggle
+    //    without mislabelling the latest timestamp, and marks only the notable entry when expanded.
+    await expect(rows.nth(1)).toContainText('Myers Lake Park');
+    await expect(rows.nth(1).locator('[data-ebird-notable]')).toHaveCount(1);
+    await expect(rows.nth(1).locator('[data-ebird-notable]')).toHaveText('1 notable');
+    await rows.nth(1).locator('[data-ebird-location-toggle]').click();
+    const expandedEntries = rows.nth(1).locator('[data-ebird-location-checklists] > li');
+    await expect(expandedEntries).toHaveCount(2);
+    await expect(expandedEntries.nth(0).locator('[data-ebird-notable]')).toHaveCount(0);
+    await expect(expandedEntries.nth(1).locator('[data-ebird-notable]')).toHaveText('Notable');
+
+    // 3. Non-notable places carry no Notable chip.
+    for (const index of [2, 3, 4]) {
+        await expect(rows.nth(index).locator('[data-ebird-notable]')).toHaveCount(0);
+    }
+
+    // 4. Map popups mark notable places and leave ordinary places unmarked.
+    await dialog.locator('.leaflet-marker-icon[title="Muskegon State Game Area"]').dispatchEvent('click');
+    const notablePopup = dialog.locator('.leaflet-popup-content', { hasText: 'Muskegon State Game Area' });
+    await expect(notablePopup.locator('[data-ebird-notable]')).toHaveText('Notable');
+
+    await dialog.locator('.leaflet-marker-icon[title="Myers Lake Park"]').dispatchEvent('click');
+    const mixedPopup = dialog.locator('.leaflet-popup-content', { hasText: 'Myers Lake Park' });
+    await expect(mixedPopup.locator('[data-ebird-notable]')).toHaveText('1 notable');
+
+    await dialog.locator('.leaflet-marker-icon[title="Millennium Park"]').dispatchEvent('click');
+    const regularPopup = dialog.locator('.leaflet-popup-content', { hasText: 'Millennium Park' });
+    await expect(regularPopup.locator('[data-ebird-notable]')).toHaveCount(0);
+    await expect(regularPopup).not.toContainText('Notable');
+
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+
+    // 5. Opening a species card NOT from Notable nearby (from Field Log -> record -> species details)
+    //    has unknown notable status, so neither the record nor the card claims notable.
+    await page.locator('[data-field-log-row] [data-field-log-action]').first().click();
+    const recordDialog = page.locator('[data-detection-detail-modal]');
+    await expect(recordDialog).toBeVisible({ timeout: 15_000 });
+    await expect(recordDialog.locator('[data-detection-reference-sightings] [data-ebird-notable]')).toHaveCount(0);
+    await expect(recordDialog.locator('[data-detection-reference-sightings] [data-ebird-nearby-summary]')).not.toContainText('notable');
+    await recordDialog.locator('[data-detection-species-details]').click();
+
+    await expect(dialog).toBeVisible({ timeout: 15_000 });
+    await expect(dialog.locator('#modal-title')).toHaveText('Eurasian Blackbird');
+    await expect(dialog.locator('[data-ebird-nearby-row]')).toHaveCount(1, { timeout: 15_000 });
+    await expect(dialog.locator('[data-ebird-nearby-summary]')).toContainText('1 report · 1 place');
+    await expect(dialog.locator('[data-ebird-nearby-summary]')).not.toContainText('notable');
+    await expect(dialog.locator('[data-ebird-notable]')).toHaveCount(0);
+
+    await dialog.locator('.leaflet-marker-icon[title="Mill Meadow Reserve"]').dispatchEvent('click');
+    const unknownPopup = dialog.locator('.leaflet-popup-content', { hasText: 'Mill Meadow Reserve' });
+    await expect(unknownPopup.locator('[data-ebird-notable]')).toHaveCount(0);
+    await expect(unknownPopup).not.toContainText('Notable');
+
+    expect(pageErrors).toEqual([]);
 });

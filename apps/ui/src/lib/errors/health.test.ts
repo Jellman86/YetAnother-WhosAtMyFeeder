@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { getFrigateMediaAdvisory, getVideoClassifierCardState } from './health';
+import { getFrigateMediaAdvisory, getVideoClassifierCardState, getVideoMediaMissRate } from './health';
 
 describe('frigate media advisory', () => {
     const health = (started: number, dropReasons: Record<string, number>, common?: boolean) => ({
@@ -113,5 +113,28 @@ describe('video classifier health card state', () => {
         expect(getVideoClassifierCardState(null).settledByReason).toEqual([]);
         expect(getVideoClassifierCardState({ video_classifier: { settled_jobs_by_reason: null } }).settledByReason).toEqual([]);
         expect(getVideoClassifierCardState({ video_classifier: { settled_jobs_by_reason: [] } }).settledByReason).toEqual([]);
+    });
+});
+
+describe('video media miss rate', () => {
+    it('reports measured recent counts and percentage only when misses are common', () => {
+        expect(
+            getVideoMediaMissRate({
+                video_classifier: { media_misses_common: true, media_miss_count: 13, media_attempts: 50 }
+            })
+        ).toEqual({ misses: 13, attempts: 50, percent: 26 });
+
+        expect(
+            getVideoMediaMissRate({
+                video_classifier: { media_misses_common: false, media_miss_count: 2, media_attempts: 50 }
+            })
+        ).toBeNull();
+    });
+
+    it('returns null when counts are absent or zero rather than claiming an unmeasured rate', () => {
+        expect(getVideoMediaMissRate({ video_classifier: { media_misses_common: true } })).toBeNull();
+        expect(getVideoMediaMissRate({ video_classifier: { media_misses_common: true, media_miss_count: 0, media_attempts: 50 } })).toBeNull();
+        expect(getVideoMediaMissRate({ video_classifier: { media_misses_common: true, media_miss_count: 5, media_attempts: 0 } })).toBeNull();
+        expect(getVideoMediaMissRate(null)).toBeNull();
     });
 });

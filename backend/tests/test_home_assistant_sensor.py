@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import importlib.util
 from pathlib import Path
 import sys
@@ -1262,3 +1262,722 @@ async def test_reauth_shows_the_form_again_when_the_new_credentials_are_rejected
 
     assert result["type"] == "form"
     assert result["errors"] == {"base": "invalid_auth"}
+
+
+# ---------------------------------------------------------------------------
+# Visits Today: the calendar day in Home Assistant's own time zone (#1201)
+# ---------------------------------------------------------------------------
+
+DAILY_SUMMARY_PATH = "/api/stats/daily-summary"
+TODAY_SUMMARY_PATH = "/api/stats/daily-summary?window=today"
+
+
+def _today_payload(**overrides):
+    payload = {
+        "window": "today",
+        "window_start": "2026-12-03T00:00:00Z",
+        "window_end": "2026-12-03T14:05:00Z",
+        "visit_count": 9,
+        "capture_count": 31,
+        "species_count": 2,
+        "unknown_visit_count": 1,
+        "total_count": 31,
+        "top_species": [
+            {
+                "species": "Erithacus rubecula",
+                "common_name": "European Robin",
+                "scientific_name": "Erithacus rubecula",
+                "visit_count": 5,
+                "count": 18,
+                "latest_event": "evt-robin",
+                "last_seen": "2026-12-03T13:58:12Z",
+            },
+            {
+                "species": "Cyanistes caeruleus",
+                "common_name": "Eurasian Blue Tit",
+                "scientific_name": "Cyanistes caeruleus",
+                "visit_count": 3,
+                "count": 10,
+                "latest_event": "evt-tit",
+                "last_seen": "2026-12-03T11:40:00Z",
+            },
+            {
+                "species": "Unknown Bird",
+                "visit_count": 1,
+                "count": 3,
+                "latest_event": "evt-unknown",
+                "last_seen": "2026-12-03T09:02:00Z",
+            },
+        ],
+    }
+    payload.update(overrides)
+    return payload
+
+
+def _rolling_payload():
+    return {
+        "window": "rolling",
+        "latest_detection": {
+            "display_name": "European Robin",
+            "frigate_event": "evt-robin",
+            "detection_time": "2026-12-03T13:58:12Z",
+            "camera_name": "feeder",
+        },
+        "total_count": 44,
+        "top_species": [],
+    }
+
+
+def _hass_in(time_zone):
+    return types.SimpleNamespace(config=types.SimpleNamespace(time_zone=time_zone))
+
+
+def _summary_coordinator(coordinator_module, base_url, hass=None):
+    return coordinator_module.YAWAMFDataUpdateCoordinator(
+        hass=hass or _hass_in("Europe/London"),
+        logger=logging.getLogger("yawamf-test"),
+        config_entry=types.SimpleNamespace(entry_id="entry-1"),
+        session=sys.modules["aiohttp"].ClientSession(),
+        url=base_url,
+        username=None,
+        password=None,
+        api_key=None,
+        update_interval=coordinator_module.timedelta(seconds=30),
+    )
+
+
+def _today_coordinator(today):
+    coordinator = _Coordinator(None)
+    coordinator.data["today"] = today
+    coordinator.last_update_success = True
+    return coordinator
+
+
+@pytest.mark.asyncio
+async def test_visits_today_sensor_reads_todays_visits_captures_and_species_with_last_seen():
+    coordinator_module, sensor_module = _load_coordinator_and_sensor_modules()
+    routes = {
+        ("GET", DAILY_SUMMARY_PATH): lambda: (200, _rolling_payload()),
+        ("GET", TODAY_SUMMARY_PATH): lambda: (200, _today_payload()),
+    }
+
+    with _JsonServer(routes) as base_url:
+        coordinator = _summary_coordinator(coordinator_module, base_url)
+        await coordinator.async_config_entry_first_refresh()
+    coordinator.last_update_success = True
+
+    sensor = sensor_module.YAWAMFVisitsTodaySensor(coordinator)
+    attributes = sensor.extra_state_attributes
+
+    assert sensor.available is True
+    assert sensor.native_value == 9
+    assert sensor._attr_native_unit_of_measurement == "visits"
+    assert attributes["captures"] == 31
+    assert attributes["species_count"] == 2
+    assert attributes["unknown_bird_visits"] == 1
+    assert attributes["window_start"] == "2026-12-03T00:00:00Z"
+    assert attributes["species_truncated"] is False
+    assert attributes["species"] == [
+        {
+            "name": "European Robin",
+            "scientific_name": "Erithacus rubecula",
+            "visits": 5,
+            "captures": 18,
+            "last_seen": "2026-12-03T13:58:12Z",
+        },
+        {
+            "name": "Eurasian Blue Tit",
+            "scientific_name": "Cyanistes caeruleus",
+            "visits": 3,
+            "captures": 10,
+            "last_seen": "2026-12-03T11:40:00Z",
+        },
+        {
+            "name": "Unknown Bird",
+            "scientific_name": None,
+            "visits": 1,
+            "captures": 3,
+            "last_seen": "2026-12-03T09:02:00Z",
+        },
+    ]
+    # The rolling 24 hours still drive the older sensors.
+    assert coordinator.data["count_24h"] == 44
+    assert sensor_module.YAWAMFLastBirdSensor(coordinator).native_value == "European Robin"
+
+
+@pytest.mark.asyncio
+async def test_visits_today_asks_for_today_in_home_assistants_time_zone():
+    coordinator_module, _sensor_module = _load_coordinator_and_sensor_modules()
+    session = _RecordingSession({("GET", "daily-summary"): (200, _today_payload())})
+    coordinator = coordinator_module.YAWAMFDataUpdateCoordinator(
+        hass=_hass_in("America/New_York"),
+        logger=logging.getLogger("yawamf-test"),
+        config_entry=types.SimpleNamespace(entry_id="entry-1"),
+        session=session,
+        url="http://yawamf.local",
+        username=None,
+        password=None,
+        api_key="legacy",
+        update_interval=coordinator_module.timedelta(seconds=30),
+    )
+
+    await coordinator.async_config_entry_first_refresh()
+
+    today_calls = [call for call in session.calls if call["url"].endswith("?window=today")]
+    assert len(today_calls) == 1
+    assert today_calls[0]["headers"]["X-Timezone"] == "America/New_York"
+    assert today_calls[0]["headers"]["X-API-Key"] == "legacy"
+    assert today_calls[0]["timeout"] is coordinator_module.REQUEST_TIMEOUT
+    rolling_call = next(call for call in session.calls if call["url"].endswith(DAILY_SUMMARY_PATH))
+    assert "X-Timezone" not in rolling_call["headers"]
+
+
+@pytest.mark.asyncio
+async def test_visits_today_is_unavailable_on_a_yawamf_that_ignores_the_today_window():
+    # A YA-WAMF from before "today" existed answers the rolling 24 hours whatever it is asked,
+    # and that is not today: the sensor must not show it as if it were.
+    coordinator_module, sensor_module = _load_coordinator_and_sensor_modules()
+    old_answer = {"latest_detection": None, "total_count": 12, "top_species": []}
+    routes = {
+        ("GET", DAILY_SUMMARY_PATH): lambda: (200, old_answer),
+        ("GET", TODAY_SUMMARY_PATH): lambda: (200, old_answer),
+    }
+
+    with _JsonServer(routes) as base_url:
+        coordinator = _summary_coordinator(coordinator_module, base_url)
+        await coordinator.async_config_entry_first_refresh()
+    coordinator.last_update_success = True
+
+    sensor = sensor_module.YAWAMFVisitsTodaySensor(coordinator)
+
+    assert coordinator.data["today"] is None
+    assert sensor.available is False
+    assert sensor.native_value is None
+    assert sensor.extra_state_attributes == {}
+    assert coordinator.data["count_24h"] == 12
+
+
+@pytest.mark.asyncio
+async def test_a_failed_today_request_leaves_the_other_sensors_working():
+    coordinator_module, sensor_module = _load_coordinator_and_sensor_modules()
+    routes = {
+        ("GET", DAILY_SUMMARY_PATH): lambda: (200, _rolling_payload()),
+        ("GET", TODAY_SUMMARY_PATH): lambda: (500, {"detail": "boom"}),
+    }
+
+    with _JsonServer(routes) as base_url:
+        coordinator = _summary_coordinator(coordinator_module, base_url)
+        await coordinator.async_config_entry_first_refresh()
+    coordinator.last_update_success = True
+
+    assert coordinator.data["today"] is None
+    assert sensor_module.YAWAMFVisitsTodaySensor(coordinator).available is False
+    assert sensor_module.YAWAMFLastBirdSensor(coordinator).native_value == "European Robin"
+    assert coordinator.data["count_24h"] == 44
+
+
+@pytest.mark.asyncio
+async def test_a_rejected_today_request_starts_reauth():
+    coordinator_module, _sensor_module = _load_coordinator_and_sensor_modules()
+    auth_failed = sys.modules["homeassistant.exceptions"].ConfigEntryAuthFailed
+    routes = {
+        ("GET", DAILY_SUMMARY_PATH): lambda: (200, _rolling_payload()),
+        ("GET", TODAY_SUMMARY_PATH): lambda: (401, {"detail": "no"}),
+    }
+
+    with _JsonServer(routes) as base_url:
+        coordinator = _summary_coordinator(coordinator_module, base_url)
+        with pytest.raises(auth_failed):
+            await coordinator.async_config_entry_first_refresh()
+
+
+def test_visits_today_is_unavailable_when_yawamf_cannot_be_reached():
+    sensor_module = _load_sensor_module()
+    coordinator = _today_coordinator(_today_payload())
+    coordinator.last_update_success = False
+
+    assert sensor_module.YAWAMFVisitsTodaySensor(coordinator).available is False
+
+
+def test_visits_today_species_from_an_older_yawamf_have_no_last_seen():
+    sensor_module = _load_sensor_module()
+    today = _today_payload()
+    for row in today["top_species"]:
+        row.pop("last_seen")
+    today["top_species"].append("not-a-row")
+    today["top_species"].append({"species": "Columba palumbus", "visit_count": "two", "count": None})
+
+    species = sensor_module.YAWAMFVisitsTodaySensor(_today_coordinator(today)).extra_state_attributes["species"]
+
+    assert [row["last_seen"] for row in species] == [None, None, None, None]
+    assert species[-1] == {
+        "name": "Columba palumbus",
+        "scientific_name": None,
+        "visits": None,
+        "captures": None,
+        "last_seen": None,
+    }
+
+
+@pytest.mark.parametrize("name_character", ["x", "\U00020000", "\x01"])
+def test_visits_today_species_list_stays_within_the_recorder_attribute_limit(name_character):
+    sensor_module = _load_sensor_module()
+    long_name = name_character * 5000
+    today = _today_payload(
+        species_count=400,
+        top_species=[
+            {
+                "species": long_name,
+                "common_name": long_name,
+                "scientific_name": long_name,
+                "visit_count": 400 - index,
+                "count": 10_000,
+                "latest_event": f"evt-{index}",
+                "last_seen": "2026-12-03T13:58:12.123456+00:00",
+            }
+            for index in range(400)
+        ],
+    )
+
+    attributes = sensor_module.YAWAMFVisitsTodaySensor(_today_coordinator(today)).extra_state_attributes
+
+    assert 0 < len(attributes["species"]) <= 30
+    if name_character == "x":
+        assert len(attributes["species"]) == 30
+    assert attributes["species"][0]["visits"] == 400, "the busiest species are kept"
+    assert attributes["species_truncated"] is True
+    assert attributes["species_count"] == 400
+    # The live species list stays within the documented 15 KiB budget.
+    state_attributes = attributes | {"unit_of_measurement": "visits", "friendly_name": "YA-WAMF Visits Today"}
+    assert len(json.dumps(state_attributes, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) <= 15 * 1024
+
+
+def test_visits_today_attributes_stay_the_same_when_only_the_poll_time_changes():
+    sensor_module = _load_sensor_module()
+    today = _today_payload()
+    sensor = sensor_module.YAWAMFVisitsTodaySensor(_today_coordinator(today))
+    old_attributes = sensor.extra_state_attributes
+
+    today["window_end"] = "2026-12-03T14:05:30Z"
+
+    assert sensor.extra_state_attributes == old_attributes
+
+
+@pytest.mark.parametrize("visit_count", [None, True, "9", -1])
+def test_visits_today_with_an_invalid_total_is_unavailable(visit_count):
+    sensor_module = _load_sensor_module()
+    sensor = sensor_module.YAWAMFVisitsTodaySensor(_today_coordinator(_today_payload(visit_count=visit_count)))
+
+    assert sensor.available is False
+    assert sensor.native_value is None
+
+
+@pytest.mark.asyncio
+async def test_failed_today_request_does_not_log_upstream_error_details(caplog, monkeypatch):
+    coordinator_module, _ = _load_coordinator_and_sensor_modules()
+    coordinator = _summary_coordinator(coordinator_module, "http://yawamf.local")
+
+    async def fail_summary(*args, **kwargs):
+        raise RuntimeError("fake-secret-in-upstream-reason")
+
+    monkeypatch.setattr(coordinator, "_async_get_summary", fail_summary)
+    with caplog.at_level(logging.DEBUG, logger="yawamf-test"):
+        assert await coordinator._async_get_today() is None
+
+    assert "did not answer" in caplog.text
+    assert "fake-secret-in-upstream-reason" not in caplog.text
+
+
+def test_visits_today_sensor_has_its_own_name_and_unique_id():
+    sensor_module = _load_sensor_module()
+    sensor = sensor_module.YAWAMFVisitsTodaySensor(_today_coordinator(_today_payload()))
+
+    assert sensor._attr_name == "Visits Today"
+    assert sensor._attr_unique_id == "entry-1_visits_today"
+    assert sensor._attr_has_entity_name is True
+    assert getattr(sensor, "_attr_state_class", None) is None, "visits can fall when an Unknown bird is named"
+    assert sensor.device_info["identifiers"] == {("yawamf", "entry-1")}
+
+
+@pytest.mark.asyncio
+async def test_setup_registers_the_visits_today_sensor():
+    sensor_module = _load_sensor_module()
+    coordinator = _today_coordinator(_today_payload())
+    hass = types.SimpleNamespace(data={"yawamf": {"entry-1": coordinator}})
+    added = []
+
+    await sensor_module.async_setup_entry(hass, types.SimpleNamespace(entry_id="entry-1"), added.extend)
+
+    assert any(isinstance(entity, sensor_module.YAWAMFVisitsTodaySensor) for entity in added)
+
+
+def test_visits_today_excludes_species_list_from_recorder_while_keeping_it_live():
+    sensor_module = _load_sensor_module()
+    sensor = sensor_module.YAWAMFVisitsTodaySensor(_today_coordinator(_today_payload()))
+
+    # Home Assistant reads `_unrecorded_attributes` from the entity class, not an instance dict.
+    assert sensor_module.YAWAMFVisitsTodaySensor._unrecorded_attributes == frozenset({"species"})
+    assert "_unrecorded_attributes" not in sensor.__dict__
+    attrs = sensor.extra_state_attributes
+    assert isinstance(attrs["species"], list) and len(attrs["species"]) > 0
+    for recorded_key in ("window_start", "captures", "species_count", "unknown_bird_visits", "species_truncated"):
+        assert recorded_key not in sensor_module.YAWAMFVisitsTodaySensor._unrecorded_attributes
+
+
+@pytest.mark.asyncio
+async def test_coordinator_backs_off_today_requests_after_rate_limit():
+    """Against an older server with a tight shared guest limit, a 429 pauses today polls so rolling stays healthy."""
+    coordinator_module, _ = _load_coordinator_and_sensor_modules()
+    calls: list[str] = []
+
+    class _RateLimitedResponse:
+        def __init__(self, status: int, payload: dict, headers: dict | None = None):
+            self.status = status
+            self._payload = payload
+            self.headers = headers or {}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+        def raise_for_status(self):
+            if self.status >= 400:
+                raise RuntimeError(f"HTTP {self.status}")
+
+        async def json(self):
+            return self._payload
+
+    class _Session:
+        def get(self, url, **_kwargs):
+            calls.append(url)
+            if "window=today" in url:
+                return _RateLimitedResponse(429, {"detail": "rate limited"}, {"Retry-After": "120"})
+            return _RateLimitedResponse(200, {"total_count": 3, "top_species": []})
+
+    coordinator = coordinator_module.YAWAMFDataUpdateCoordinator(
+        hass=types.SimpleNamespace(config=types.SimpleNamespace(time_zone="UTC")),
+        logger=logging.getLogger("yawamf-test"),
+        config_entry=types.SimpleNamespace(entry_id="entry-1"),
+        session=_Session(),
+        url="http://yawamf.local",
+        username=None,
+        password=None,
+        api_key=None,
+        update_interval=timedelta(seconds=30),
+    )
+
+    first = await coordinator._async_update_data()
+    assert first["count_24h"] == 3
+    assert first["today"] is None
+
+    # Second poll skips the today request during backoff so rolling keeps its full quota.
+    second = await coordinator._async_update_data()
+    assert second["count_24h"] == 3
+    assert second["today"] is None
+    assert calls == [
+        "http://yawamf.local/api/stats/daily-summary",
+        "http://yawamf.local/api/stats/daily-summary?window=today",
+        "http://yawamf.local/api/stats/daily-summary",
+    ]
+
+    # A 429 on rolling itself also arms the today backoff so the next recovery poll does not compete.
+    calls.clear()
+    coordinator._today_backoff_until = None
+    rolling_attempts = {"count": 0}
+
+    class _RollingLimitedSession:
+        def get(self, url, **_kwargs):
+            calls.append(url)
+            if "window=today" not in url:
+                rolling_attempts["count"] += 1
+                if rolling_attempts["count"] == 1:
+                    return _RateLimitedResponse(429, {"detail": "rate limited"})
+            return _RateLimitedResponse(200, {"total_count": 4, "top_species": [], "window": "today"})
+
+    coordinator.session = _RollingLimitedSession()
+    with pytest.raises(coordinator_module.UpdateFailed):
+        await coordinator._async_update_data()
+
+    recovered = await coordinator._async_update_data()
+    assert recovered["count_24h"] == 4
+    assert recovered["today"] is None
+    assert calls == [
+        "http://yawamf.local/api/stats/daily-summary",
+        "http://yawamf.local/api/stats/daily-summary",
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("start_offset_seconds", [0, 15, 30, 45])
+async def test_coordinator_shared_fixed_window_keeps_rolling_healthy_across_backoff_expiry(
+    monkeypatch, start_offset_seconds
+):
+    """Simulate slowapi/limits first-request fixed window (2/min) across 2 hours at every phase offset."""
+    from email.utils import format_datetime
+
+    coordinator_module, _ = _load_coordinator_and_sensor_modules()
+    base = datetime(2034, 3, 10, 12, 0, 0, tzinfo=timezone.utc) + timedelta(seconds=start_offset_seconds)
+    clock = [base]
+    # Model limits.storage.MemoryStorage.incr: each 60s window opens on the first request after expiry.
+    window_state: dict[str, float | int | None] = {"expires_at": None, "used": 0}
+
+    class _Resp:
+        def __init__(self, status: int, payload: dict, headers: dict | None = None):
+            self.status = status
+            self._payload = payload
+            self.headers = headers or {}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+        def raise_for_status(self):
+            if self.status >= 400:
+                raise RuntimeError(f"HTTP {self.status}")
+
+        async def json(self):
+            return self._payload
+
+    class _LimitsFixedWindowSession:
+        def get(self, url, **_kwargs):
+            now_ts = clock[0].timestamp()
+            expires_at = window_state["expires_at"]
+            if expires_at is None or now_ts >= expires_at:
+                window_state["expires_at"] = now_ts + 60.0
+                window_state["used"] = 0
+            window_state["used"] = int(window_state["used"] or 0) + 1
+            if int(window_state["used"]) > 2:
+                return _Resp(429, {"detail": "rate limited"})
+            if "window=today" in url:
+                return _Resp(200, {"window": "today", "total_count": 2, "top_species": []})
+            return _Resp(200, {"total_count": 5, "top_species": []})
+
+    coordinator = coordinator_module.YAWAMFDataUpdateCoordinator(
+        hass=types.SimpleNamespace(config=types.SimpleNamespace(time_zone="UTC")),
+        logger=logging.getLogger("yawamf-test"),
+        config_entry=types.SimpleNamespace(entry_id="entry-1"),
+        session=_LimitsFixedWindowSession(),
+        url="http://yawamf.local",
+        username=None,
+        password=None,
+        api_key=None,
+        update_interval=timedelta(seconds=30),
+    )
+    monkeypatch.setattr(coordinator, "_now", lambda: clock[0])
+
+    # Poll every 30s for 2 hours (0..7200s): at 0s/15s only the initial collision at 30s fails;
+    # at 30s/45s one probe flips the half-minute slot and rolling never fails again for the rest of the 2 hours.
+    rolling_failures: list[int] = []
+    for elapsed in range(0, 7201, 30):
+        clock[0] = base + timedelta(seconds=elapsed)
+        try:
+            result = await coordinator._async_update_data()
+            assert result["count_24h"] == 5
+        except coordinator_module.UpdateFailed:
+            rolling_failures.append(elapsed)
+
+    if start_offset_seconds in (0, 15):
+        assert rolling_failures == [30]
+    else:
+        assert rolling_failures == [30, 210]
+
+    # Retry-After supports RFC 9110 integer delta-seconds and HTTP-date, rejecting floats/exponents/malformed values.
+    now = datetime(2034, 3, 10, 12, 0, 0, tzinfo=timezone.utc)
+    future_http_date = format_datetime(now + timedelta(seconds=300), usegmt=True)
+    assert coordinator._parse_retry_after_seconds(_Resp(429, {}, {"Retry-After": "180"}), now) == 180
+    assert coordinator._parse_retry_after_seconds(_Resp(429, {}, {"Retry-After": future_http_date}), now) == 300
+    for malformed in ("1e3", "300.5", "-60", "Infinity", "NaN", "not-a-date"):
+        assert coordinator._parse_retry_after_seconds(_Resp(429, {}, {"Retry-After": malformed}), now) == 120
+
+
+@pytest.mark.asyncio
+async def test_coordinator_split_quota_recovers_visits_today_after_transient_rolling_429(monkeypatch):
+    """A single transient rolling 429 on a split-quota guest server does not permanently disable Visits Today."""
+    coordinator_module, _ = _load_coordinator_and_sensor_modules()
+    clock = [datetime(2034, 3, 10, 12, 0, 0, tzinfo=timezone.utc)]
+    rolling_calls = {"count": 0}
+
+    class _Resp:
+        def __init__(self, status: int, payload: dict):
+            self.status = status
+            self._payload = payload
+            self.headers: dict[str, str] = {}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+        def raise_for_status(self):
+            if self.status >= 400:
+                raise RuntimeError(f"HTTP {self.status}")
+
+        async def json(self):
+            return self._payload
+
+    class _SplitQuotaTransientSession:
+        def get(self, url, **_kwargs):
+            if "window=today" in url:
+                return _Resp(200, {"window": "today", "total_count": 7, "top_species": []})
+            rolling_calls["count"] += 1
+            if rolling_calls["count"] == 2:
+                return _Resp(429, {"detail": "transient rolling spike"})
+            return _Resp(200, {"total_count": 9, "top_species": []})
+
+    coordinator = coordinator_module.YAWAMFDataUpdateCoordinator(
+        hass=types.SimpleNamespace(config=types.SimpleNamespace(time_zone="UTC")),
+        logger=logging.getLogger("yawamf-test"),
+        config_entry=types.SimpleNamespace(entry_id="entry-1"),
+        session=_SplitQuotaTransientSession(),
+        url="http://yawamf.local",
+        username=None,
+        password=None,
+        api_key=None,
+        update_interval=timedelta(seconds=30),
+    )
+    monkeypatch.setattr(coordinator, "_now", lambda: clock[0])
+
+    today_seen_after_recovery = []
+    for elapsed in range(0, 421, 30):
+        clock[0] = datetime(2034, 3, 10, 12, 0, 0, tzinfo=timezone.utc) + timedelta(seconds=elapsed)
+        try:
+            result = await coordinator._async_update_data()
+            if elapsed >= 150 and result["today"] is not None:
+                today_seen_after_recovery.append(elapsed)
+        except coordinator_module.UpdateFailed:
+            assert elapsed == 30
+
+    # Visits Today recovers automatically at 150s and continues working on every subsequent poll.
+    assert today_seen_after_recovery == [150, 180, 210, 240, 270, 300, 330, 360, 390, 420]
+
+
+# ---------------------------------------------------------------------------
+# The example dashboard's Today card, rendered as Home Assistant renders it
+# ---------------------------------------------------------------------------
+
+_NO_DEFAULT = object()
+
+
+def _today_card_template():
+    import yaml
+
+    dashboard = yaml.safe_load((PACKAGE_DIR / "dashboard_example.yaml").read_text(encoding="utf-8"))
+    cards = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            cards.append(node)
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(dashboard)
+    (card,) = [card for card in cards if card.get("type") == "markdown" and card.get("title") == "Today"]
+    return card["content"]
+
+
+def _render_today_card(state, attributes):
+    """Render the card with the Home Assistant helpers it uses, raising where Home Assistant raises.
+
+    `as_timestamp` and `timestamp_custom` fail the whole card on input they cannot read unless they
+    are given a default, which is the behaviour the card has to survive.
+    """
+    import jinja2
+
+    def as_timestamp(value, default=_NO_DEFAULT):
+        try:
+            return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            if default is _NO_DEFAULT:
+                raise
+            return default
+
+    def timestamp_custom(value, format_string="%Y-%m-%d %H:%M:%S", local=True, default=_NO_DEFAULT):
+        try:
+            return datetime.fromtimestamp(float(value), tz=timezone.utc).strftime(format_string)
+        except (TypeError, ValueError):
+            if default is _NO_DEFAULT:
+                raise
+            return default
+
+    environment = jinja2.Environment(undefined=jinja2.StrictUndefined)
+    environment.filters["timestamp_custom"] = timestamp_custom
+    template = environment.from_string(_today_card_template())
+    return template.render(
+        states=lambda entity_id: state,
+        state_attr=lambda entity_id, name: attributes.get(name),
+        as_timestamp=as_timestamp,
+    )
+
+
+def _today_card_attributes(**overrides):
+    attributes = {
+        "captures": 31,
+        "species_count": 2,
+        "unknown_bird_visits": 1,
+        "species": [
+            {
+                "name": "European Robin",
+                "scientific_name": "Erithacus rubecula",
+                "visits": 5,
+                "captures": 18,
+                "last_seen": "2026-12-03T13:58:12Z",
+            }
+        ],
+        "species_truncated": False,
+    }
+    attributes.update(overrides)
+    return attributes
+
+
+def test_example_today_card_shows_the_day_and_each_species_last_seen():
+    text = _render_today_card("9", _today_card_attributes())
+
+    assert "9 visits" in text
+    assert "31 captures" in text
+    assert "2 species" in text
+    assert "European Robin: 5 visits" in text
+    assert "13:58" in text
+
+
+def test_example_today_card_leaves_out_totals_an_older_yawamf_does_not_send():
+    text = _render_today_card("9", _today_card_attributes(captures=None, species_count=None))
+
+    assert "None" not in text
+    assert "9 visits" in text
+    assert "captures," not in text
+    assert "species\n" not in text.split("European Robin")[0]
+
+
+def test_example_today_card_keeps_a_real_zero():
+    text = _render_today_card("0", _today_card_attributes(captures=0, species_count=0, species=[]))
+
+    assert "0 visits" in text
+    assert "0 captures" in text
+    assert "0 species" in text
+
+
+def test_example_today_card_says_when_the_species_list_is_shortened():
+    assert "busiest" not in _render_today_card("9", _today_card_attributes())
+    assert "busiest" in _render_today_card("9", _today_card_attributes(species_truncated=True))
+
+
+@pytest.mark.parametrize("last_seen", ["not-a-time", "", None, 12345])
+def test_example_today_card_survives_a_last_seen_it_cannot_read(last_seen):
+    species = [{"name": "European Robin", "visits": 5, "captures": 18, "last_seen": last_seen}]
+
+    text = _render_today_card("9", _today_card_attributes(species=species))
+
+    assert "European Robin: 5 visits" in text
+    assert "last seen" not in text
+
+
+def test_example_today_card_says_when_today_is_unavailable():
+    assert "not available" in _render_today_card("unavailable", {})

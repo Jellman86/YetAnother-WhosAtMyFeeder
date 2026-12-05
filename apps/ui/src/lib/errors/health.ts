@@ -78,6 +78,31 @@ export function getFrigateMediaAdvisory(
     return { elevated, rate, dropped, started };
 }
 
+export interface VideoMediaMissRate {
+    misses: number;
+    attempts: number;
+    percent: number;
+}
+
+/**
+ * Measured share of recent automatic video runs that found no event or clip in Frigate, returned
+ * only when the backend judges misses common and supplies real counts.
+ */
+export function getVideoMediaMissRate(
+    health: Record<string, unknown> | null | undefined
+): VideoMediaMissRate | null {
+    const video = asRecord(health?.video_classifier);
+    if (video.media_misses_common !== true) return null;
+    const attempts = asNumber(video.media_attempts);
+    const misses = Math.min(attempts, asNumber(video.media_miss_count));
+    if (attempts <= 0 || misses <= 0) return null;
+    return {
+        misses,
+        attempts,
+        percent: Math.round((misses / attempts) * 100)
+    };
+}
+
 export function getVideoClassifierCardState(
     health: Record<string, unknown> | null | undefined
 ): VideoClassifierCardState {

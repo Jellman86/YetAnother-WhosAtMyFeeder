@@ -29,6 +29,8 @@
   "ebird_checklists_count": "{count, plural, other {#件のチェックリスト}}",
   "ebird_show_all_locations": "{count, plural, other {全#か所を表示}}",
   "ebird_show_fewer_locations": "表示を減らす",
+  "ebird_notable_label": "注目",
+  "ebird_notable_count": "{count, plural, other {注目#件}}",
   "ebird_fallback_notable_only": "eBird でこの種を特定できなかったため、周辺の注目記録のみを表示しています。",
   "inat_observations": "iNaturalistの観察",
   "time_of_day": "時間帯",

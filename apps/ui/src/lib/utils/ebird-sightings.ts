@@ -4,6 +4,7 @@
  */
 
 import { parseTimestampString } from './timestamp';
+import type { MapMarkerPopupLine } from './map-popup';
 
 export interface EbirdSightingLike {
     species_code?: string | null;
@@ -18,7 +19,13 @@ export interface EbirdSightingLike {
     lng?: number | null;
     obs_valid?: boolean | null;
     obs_reviewed?: boolean | null;
+    is_notable?: boolean | null;
 }
+
+type EbirdReconciledSighting<T extends EbirdSightingLike = EbirdSightingLike> = T & {
+    /** True when eBird's notable feed flagged this report, false when known non-notable, null when unknown. */
+    is_notable: boolean | null;
+};
 
 export interface EbirdLocationGroup<T extends EbirdSightingLike = EbirdSightingLike> {
     key: string;
@@ -26,13 +33,15 @@ export interface EbirdLocationGroup<T extends EbirdSightingLike = EbirdSightingL
     lat: number | null;
     lng: number | null;
     /** Newest observation at this place. */
-    latest: T;
+    latest: EbirdReconciledSighting<T>;
     /** Whether the group identifies a distinct place. */
     knownPlace: boolean;
     /** Every observation at this place, newest first. */
-    checklists: T[];
+    checklists: EbirdReconciledSighting<T>[];
     /** Distinct known eBird checklist IDs represented at this place (two taxa on one checklist count as 1; ID-less reports do not inflate this). */
     checklistCount: number;
+    /** Reports at this place flagged by eBird as notable (0 when none or notable status is unknown). */
+    notableCount: number;
 }
 
 export type EbirdTranslator = (
@@ -89,6 +98,60 @@ export function formatEbirdGroupCountLabel(group: EbirdLocationGroup, t: EbirdTr
 /** Count identified places, excluding reports that could belong to multiple places. */
 export function countKnownEbirdPlaces(groups: readonly EbirdLocationGroup[]): number {
     return groups.filter((group) => group.knownPlace).length;
+}
+
+/**
+ * Count reports flagged as notable across groups.
+ * Returns null when notable status is not known for any report so callers make no claim either way.
+ */
+export function countKnownNotableEbirdSightings(groups: readonly EbirdLocationGroup[]): number | null {
+    let known = false;
+    let count = 0;
+    for (const group of groups) {
+        for (const entry of group.checklists) {
+            if (entry.is_notable !== null) {
+                known = true;
+                if (entry.is_notable) count += 1;
+            }
+        }
+    }
+    return known ? count : null;
+}
+
+/** Label for an individual report flagged as notable by eBird. */
+export function formatEbirdNotableLabel(t: EbirdTranslator): string {
+    return t('species_detail.ebird_notable_label', { default: 'Notable' });
+}
+
+/** Count phrase for notable reports in a summary line or multi-report place disclosure. */
+export function formatEbirdNotableCount(count: number, t: EbirdTranslator): string {
+    return t('species_detail.ebird_notable_count', {
+        values: { count },
+        default: '{count, plural, one {# notable} other {# notable}}'
+    });
+}
+
+/**
+ * Shared map popup chip line for a place's notable status: "Notable" when the pin's latest
+ * report itself is notable, "{count} notable" when an older report at that place is notable,
+ * and null when none are notable or notable status is unknown.
+ */
+export function ebirdMapPopupNotableLine(group: EbirdLocationGroup, t: EbirdTranslator): MapMarkerPopupLine | null {
+    if (group.latest.is_notable === true) {
+        return {
+            text: formatEbirdNotableLabel(t),
+            dataAttribute: 'data-ebird-notable',
+            chip: 'info'
+        };
+    }
+    if (group.notableCount > 0) {
+        return {
+            text: formatEbirdNotableCount(group.notableCount, t),
+            dataAttribute: 'data-ebird-notable',
+            chip: 'info'
+        };
+    }
+    return null;
 }
 
 /** Stable, unique Svelte each-block key for an observation row inside a place disclosure. */
@@ -198,6 +261,9 @@ function mergeMatchedObservation<T extends EbirdSightingLike>(seed: T, fresh: T)
     }
     if (typeof fresh.obs_valid === 'boolean') merged.obs_valid = fresh.obs_valid;
     if (typeof fresh.obs_reviewed === 'boolean') merged.obs_reviewed = fresh.obs_reviewed;
+    if (seed.is_notable === true || fresh.is_notable === true) {
+        merged.is_notable = true;
+    }
     return merged as T;
 }
 
@@ -365,7 +431,25 @@ export function mergeAndGroupEbirdSightings<T extends EbirdSightingLike>(
         if (matchIndex !== undefined && !matchedSeedIndices.has(matchIndex)) mergeAt(matchIndex, freshIdx);
     }
 
-    const combined: T[] = [...seeds, ...freshItems.filter((_, idx) => !matchedFreshIndices.has(idx))];
+    const hasNotableSeed = seeds.length > 0;
+    const combined: EbirdReconciledSighting<T>[] = [
+        ...seeds.map((seed): EbirdReconciledSighting<T> => ({ ...seed, is_notable: true })),
+        ...freshItems
+            .filter((_, idx) => !matchedFreshIndices.has(idx))
+            .map(
+                (item): EbirdReconciledSighting<T> => ({
+                    ...item,
+                    is_notable:
+                        item.is_notable === true
+                            ? true
+                            : hasNotableSeed
+                              ? false
+                              : typeof item.is_notable === 'boolean'
+                                ? item.is_notable
+                                : null
+                })
+            )
+    ];
     if (combined.length === 0) return [];
 
     const { unique: nameToLocId, ambiguous: combinedAmbiguousNames } = buildLocationNameIndex(combined);
@@ -385,7 +469,8 @@ export function mergeAndGroupEbirdSightings<T extends EbirdSightingLike>(
                 latest: item,
                 knownPlace: !key.startsWith('obs:') && !(key.startsWith('name:') && ambiguousLocationNames.has(key.slice(5))),
                 checklists: [item],
-                checklistCount: 0
+                checklistCount: 0,
+                notableCount: 0
             });
             continue;
         }
@@ -400,6 +485,7 @@ export function mergeAndGroupEbirdSightings<T extends EbirdSightingLike>(
         group.checklists.sort(compareObservedDesc);
         group.latest = group.checklists[0];
         group.checklistCount = countDistinctChecklists(group.checklists);
+        group.notableCount = group.checklists.filter((entry) => entry.is_notable === true).length;
     }
     ordered.sort((a, b) => compareObservedDesc(a.latest, b.latest));
     return ordered;

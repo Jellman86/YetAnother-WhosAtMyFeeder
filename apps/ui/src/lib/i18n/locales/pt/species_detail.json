@@ -29,6 +29,8 @@
   "ebird_checklists_count": "{count, plural, one {# lista} other {# listas}}",
   "ebird_show_all_locations": "{count, plural, one {Mostrar # local} other {Mostrar todos os # locais}}",
   "ebird_show_fewer_locations": "Mostrar menos locais",
+  "ebird_notable_label": "Notável",
+  "ebird_notable_count": "{count, plural, one {# notável} other {# notáveis}}",
   "ebird_fallback_notable_only": "Não foi possível identificar esta espécie no eBird; exibindo apenas os registros de Registros notáveis próximos.",
   "inat_observations": "Observações do iNaturalist",
   "time_of_day": "Hora do dia",

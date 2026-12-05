@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import json
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -28,6 +29,11 @@ from .const import (
 )
 from .coordinator import YAWAMFDataUpdateCoordinator
 
+# Leave room for Home Assistant to add metadata before the recorder applies its 16 KiB limit.
+VISITS_TODAY_ATTRIBUTE_BUDGET = 15 * 1024
+VISITS_TODAY_SPECIES_LIMIT = 30
+VISITS_TODAY_NAME_LIMIT = 80
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -43,6 +49,7 @@ async def async_setup_entry(
             YAWAMFLastDetectionEventSensor(coordinator),
             YAWAMFLastDetectionTimestampSensor(coordinator),
             YAWAMFDailyCountSensor(coordinator),
+            YAWAMFVisitsTodaySensor(coordinator),
         ]
     )
 
@@ -241,6 +248,101 @@ class YAWAMFDailyCountSensor(CoordinatorEntity[YAWAMFDataUpdateCoordinator], Sen
         return {
             "window": "rolling_24h",
         }
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        return DeviceInfo(
+            identifiers={(DOMAIN, self.coordinator.entry_id)},
+            name="YA-WAMF",
+            manufacturer="YA-WAMF",
+            configuration_url=self.coordinator.url,
+        )
+
+
+def _today_summary(coordinator: YAWAMFDataUpdateCoordinator) -> dict[str, Any] | None:
+    today = coordinator.data.get("today")
+    return today if isinstance(today, dict) else None
+
+
+def _count_or_none(value: Any) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 2**63 - 1:
+        return value
+    return None
+
+
+def _short_text_or_none(value: Any) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()[:VISITS_TODAY_NAME_LIMIT]
+    return text.encode("utf-8", errors="replace").decode("utf-8")
+
+
+def _today_species_row(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "name": _short_text_or_none(row.get("common_name")) or _short_text_or_none(row.get("species")),
+        "scientific_name": _short_text_or_none(row.get("scientific_name")),
+        "visits": _count_or_none(row.get("visit_count")),
+        "captures": _count_or_none(row.get("count")),
+        # In the daily summary from YA-WAMF 2.26.3; older versions leave it out.
+        "last_seen": _short_text_or_none(row.get("last_seen")),
+    }
+
+
+class YAWAMFVisitsTodaySensor(CoordinatorEntity[YAWAMFDataUpdateCoordinator], SensorEntity):
+    """Visits since midnight in Home Assistant's time zone, with the day's species as attributes.
+
+    Visits are what YA-WAMF's dashboard counts: several captures of one bird make one visit. The
+    count can fall during the day when an Unknown bird is named and joins another visit, so it has
+    no state class that would read a fall as a reset.
+    """
+
+    _attr_name = "Visits Today"
+    _attr_icon = "mdi:calendar-today"
+    _attr_native_unit_of_measurement = "visits"
+    _attr_has_entity_name = True
+    # Keep the per-species list live for dashboards and templates without writing a fresh copy
+    # into Home Assistant's recorder on every visit.
+    _unrecorded_attributes = frozenset({"species"})
+
+    def __init__(self, coordinator: YAWAMFDataUpdateCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.entry_id}_visits_today"
+
+    @property
+    def available(self) -> bool:
+        return super().available and self.native_value is not None
+
+    @property
+    def native_value(self) -> int | None:
+        today = _today_summary(self.coordinator)
+        if today is None:
+            return None
+        return _count_or_none(today.get("visit_count"))
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        today = _today_summary(self.coordinator)
+        if today is None:
+            return {}
+        rows = today.get("top_species")
+        rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+        species = [_today_species_row(row) for row in rows[:VISITS_TODAY_SPECIES_LIMIT]]
+        # The end of the window changes on every poll, even when there is nothing new to record.
+        attributes = {
+            "window_start": _short_text_or_none(today.get("window_start")),
+            "captures": _count_or_none(today.get("capture_count")),
+            "species_count": _count_or_none(today.get("species_count")),
+            "unknown_bird_visits": _count_or_none(today.get("unknown_visit_count")),
+            "species": species,
+            "species_truncated": len(rows) > VISITS_TODAY_SPECIES_LIMIT,
+        }
+        while (
+            len(json.dumps(attributes, ensure_ascii=False, separators=(",", ":")).encode())
+            > VISITS_TODAY_ATTRIBUTE_BUDGET
+        ):
+            species.pop()
+            attributes["species_truncated"] = True
+        return attributes
 
     @property
     def device_info(self) -> DeviceInfo:

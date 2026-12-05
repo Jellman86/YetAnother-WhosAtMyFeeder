@@ -95,6 +95,8 @@ class SpeciesCatalogResolver:
         self._group_snapshot: Mapping[str, Mapping[int, _OutputEntry]] = MappingProxyType({})
         self._group_vectors: Mapping[str, _GroupVector] = MappingProxyType({})
         self._artifact_sha_by_id: dict[int, str] = {}
+        self._artifact_registry_id_by_id: dict[int, str] = {}
+        self._artifact_registry_id_by_sha: dict[str, str] = {}
         # species_id -> the one coarse group every mapped output agrees on;
         # a species whose outputs disagree is absent, which reads unknown.
         self._species_groups: dict[int, OutputGroup] = {}
@@ -125,13 +127,23 @@ class SpeciesCatalogResolver:
         try:
             artifact_ids: dict[str, int] = {}
             artifact_sha_by_id: dict[int, str] = {}
+            artifact_registry_id_by_id: dict[int, str] = {}
+            artifact_registry_id_by_sha: dict[str, str] = {}
             widths = {}
-            for row_id, model_sha256, width in connection.execute(
-                "SELECT id, model_sha256, output_width FROM model_artifacts"
+            artifact_columns = {row[1] for row in connection.execute("PRAGMA table_info(model_artifacts)")}
+            registry_column = "registry_id" if "registry_id" in artifact_columns else "NULL"
+            for row_id, model_sha256, width, registry_id in connection.execute(
+                f"SELECT id, model_sha256, output_width, {registry_column} FROM model_artifacts"
             ):
-                artifact_ids[str(model_sha256)] = int(row_id)
-                artifact_sha_by_id[int(row_id)] = str(model_sha256)
-                widths[str(model_sha256)] = int(width)
+                sha = str(model_sha256)
+                rid = int(row_id)
+                artifact_ids[sha] = rid
+                artifact_sha_by_id[rid] = sha
+                widths[sha] = int(width)
+                normalized_registry_id = str(registry_id or "").strip()
+                if normalized_registry_id:
+                    artifact_registry_id_by_id[rid] = normalized_registry_id
+                    artifact_registry_id_by_sha[sha.lower()] = normalized_registry_id
 
             outputs: dict[str, dict[int, _OutputEntry]] = {sha: {} for sha in artifact_ids}
             columns = {row[1] for row in connection.execute("PRAGMA table_info(model_output_taxa)")}
@@ -178,6 +190,8 @@ class SpeciesCatalogResolver:
 
         self._artifact_ids = artifact_ids
         self._artifact_sha_by_id = artifact_sha_by_id
+        self._artifact_registry_id_by_id = artifact_registry_id_by_id
+        self._artifact_registry_id_by_sha = artifact_registry_id_by_sha
         species_group_sets: dict[int, set[str]] = {}
         for entries in outputs.values():
             for entry in entries.values():
@@ -403,6 +417,28 @@ class SpeciesCatalogResolver:
         if type(artifact_id) is not int or not self._ensure_loaded():
             return None
         return self._artifact_sha_by_id.get(artifact_id)
+
+    @staticmethod
+    def _clean_registry_model_id(registry_id: Optional[str]) -> Optional[str]:
+        value = str(registry_id or "").strip()
+        if not value:
+            return None
+        if value.startswith("local:"):
+            value = value[len("local:") :].strip()
+        return value or None
+
+    def model_id_for_artifact_id(self, artifact_id: Optional[int]) -> Optional[str]:
+        """The model identifier a stored ``model_artifact_id`` refers to, if known."""
+        if type(artifact_id) is not int or not self._ensure_loaded():
+            return None
+        return self._clean_registry_model_id(self._artifact_registry_id_by_id.get(artifact_id))
+
+    def model_id_for_sha256(self, model_sha256: Optional[str]) -> Optional[str]:
+        """The registered model identifier for a loaded weights digest, if known."""
+        checksum = str(model_sha256 or "").strip().lower()
+        if not checksum or not self._ensure_loaded():
+            return None
+        return self._clean_registry_model_id(self._artifact_registry_id_by_sha.get(checksum))
 
     def cached_species_group(self, scientific_name: Optional[str]) -> OutputGroup:
         """Coarse group evidence for a scientific name itself.

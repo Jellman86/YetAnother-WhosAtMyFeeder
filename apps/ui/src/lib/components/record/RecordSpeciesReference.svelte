@@ -14,10 +14,15 @@
     import { ebirdSightingStatus, ebirdStatusLabel } from '../../utils/ebird-sighting-status';
     import { ebirdReportTaxonName, shouldShowEbirdReportTaxa } from '../../utils/ebird-sighting-taxon';
     import {
+        countKnownEbirdPlaces,
+        countKnownNotableEbirdSightings,
         ebirdChecklistUrl,
+        ebirdMapPopupNotableLine,
         ebirdObservationRowKey,
         formatEbirdBirdCount,
         formatEbirdGroupCountLabel,
+        formatEbirdNotableCount,
+        formatEbirdNotableLabel,
         mergeAndGroupEbirdSightings,
         type EbirdLocationGroup
     } from '../../utils/ebird-sightings';
@@ -34,11 +39,20 @@
         scientificName?: string | null;
         primaryName: string;
         unitSystem: WeatherUnitSystem;
+        /** Optional notable seed observations when known; omitted leaves notable status unclaimed. */
+        ebirdNotableObservations?: EbirdObservation[] | null;
         /** The fetched summary, for the reference photograph beside the identification. */
         info?: SpeciesInfo | null;
     };
 
-    let { speciesName, scientificName, primaryName, unitSystem, info = $bindable(null) }: Props = $props();
+    let {
+        speciesName,
+        scientificName,
+        primaryName,
+        unitSystem,
+        ebirdNotableObservations = null,
+        info = $bindable(null)
+    }: Props = $props();
 
     const mode = $derived(settingsStore.settings?.enrichment_mode ?? authStore.enrichmentMode ?? 'per_enrichment');
     const singleProvider = $derived(settingsStore.settings?.enrichment_single_provider ?? authStore.enrichmentSingleProvider ?? 'wikipedia');
@@ -71,8 +85,11 @@
     let showAllLocations = $state(false);
     let expandedLocations = $state<Record<string, boolean>>({});
     let sightingsListElement = $state<HTMLElement | null>(null);
-    const locationGroups = $derived(mergeAndGroupEbirdSightings(sightings?.results));
+    const locationGroups = $derived(mergeAndGroupEbirdSightings(sightings?.results, ebirdNotableObservations));
     const allSightings = $derived(locationGroups.flatMap((group) => group.checklists));
+    const totalReports = $derived(allSightings.length);
+    const notableCount = $derived(countKnownNotableEbirdSightings(locationGroups));
+    const placeCount = $derived(countKnownEbirdPlaces(locationGroups));
     const visibleGroups = $derived(
         showAllLocations ? locationGroups : locationGroups.slice(0, INITIAL_LOCATIONS)
     );
@@ -255,7 +272,9 @@
             <div class="space-y-3" data-detection-reference-sightings>
                 <div>
                     <p class="text-xs font-semibold text-strong">{$_('species_detail.recent_sightings')}</p>
-                    <p class="text-xs text-muted">eBird · {radiusLabel} · {ebirdDaysBack}d</p>
+                    <p class="text-xs text-muted" data-ebird-nearby-summary>
+                        eBird · {radiusLabel} · {ebirdDaysBack}d{#if !sightingsLoading && totalReports > 0}{` · ${$_('dashboard.notable_nearby.reports', { values: { count: totalReports }, default: '{count, plural, one {# report} other {# reports}}' })}`}{#if notableCount !== null && notableCount > 0}{` · ${formatEbirdNotableCount(notableCount, $_)}`}{/if}{#if placeCount > 0}{` · ${$_('dashboard.notable_nearby.places', { values: { count: placeCount }, default: '{count, plural, one {# place} other {# places}}' })}`}{/if}{/if}
+                    </p>
                 </div>
 
                 {#if !ebirdEnabled}
@@ -291,6 +310,7 @@
                                     const sighting = group.latest;
                                     const taxon = showReportTaxa ? ebirdReportTaxonName(sighting, showCommon, preferSci) : null;
                                     const checklistHref = ebirdChecklistUrl(sighting.checklist_id);
+                                    const notableLine = ebirdMapPopupNotableLine(group, $_);
                                     return {
                                         lat: group.lat,
                                         lng: group.lng,
@@ -299,7 +319,14 @@
                                             ...(taxon ? [{ text: taxon, dataAttribute: 'data-ebird-report-taxon' }] : []),
                                             observedLabel(sighting.observed_at),
                                             formatEbirdBirdCount(sighting.how_many, $_),
-                                            ...(group.checklists.length > 1 ? [formatEbirdGroupCountLabel(group, $_)] : []),
+                                            ...(group.checklists.length > 1
+                                                ? [
+                                                      sighting.is_notable === true && group.notableCount > 0
+                                                          ? `${formatEbirdGroupCountLabel(group, $_)} · ${formatEbirdNotableCount(group.notableCount, $_)}`
+                                                          : formatEbirdGroupCountLabel(group, $_)
+                                                  ]
+                                                : []),
+                                            ...(notableLine ? [notableLine] : []),
                                             ...[ebirdStatusLabel(ebirdSightingStatus(sighting), $_)].filter((line): line is string => line !== null)
                                         ],
                                         popupLink: checklistHref
@@ -336,23 +363,31 @@
                                             <p class="text-xs text-muted">
                                                 {observedLabel(sighting.observed_at)}{#if status === 'valid' && statusLabel}{` · ${statusLabel}`}{/if}
                                             </p>
+                                            {#if sighting.is_notable === true}
+                                                <StatusChip tone="info" label={formatEbirdNotableLabel($_)} data-ebird-notable />
+                                            {/if}
                                             {#if status !== 'valid' && statusLabel}
                                                 <StatusChip tone="neutral" label={statusLabel} />
                                             {/if}
                                         </div>
                                         {#if hasMultiple}
-                                            <button
-                                                type="button"
-                                                aria-expanded={expanded}
-                                                onclick={() => toggleLocation(group.key)}
-                                                class="mt-1 inline-flex min-h-6 items-center gap-1 rounded-sm text-xs font-semibold text-accent-ink hover:underline underline-offset-2 focus-ring"
-                                                data-ebird-location-toggle
-                                            >
-                                                {formatEbirdGroupCountLabel(group, $_)}
-                                                <svg class="h-3.5 w-3.5 transition-transform {expanded ? 'rotate-180' : ''}" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-                                                </svg>
-                                            </button>
+                                            <div class="mt-1 flex flex-wrap items-center gap-2">
+                                                <button
+                                                    type="button"
+                                                    aria-expanded={expanded}
+                                                    onclick={() => toggleLocation(group.key)}
+                                                    class="inline-flex min-h-6 items-center gap-1 rounded-sm text-xs font-semibold text-accent-ink hover:underline underline-offset-2 focus-ring"
+                                                    data-ebird-location-toggle
+                                                >
+                                                    {formatEbirdGroupCountLabel(group, $_)}{#if sighting.is_notable === true && group.notableCount > 0}{` · ${formatEbirdNotableCount(group.notableCount, $_)}`}{/if}
+                                                    <svg class="h-3.5 w-3.5 transition-transform {expanded ? 'rotate-180' : ''}" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+                                                    </svg>
+                                                </button>
+                                                {#if sighting.is_notable !== true && group.notableCount > 0}
+                                                    <StatusChip tone="info" label={formatEbirdNotableCount(group.notableCount, $_)} data-ebird-notable />
+                                                {/if}
+                                            </div>
                                         {:else if checklistHref}
                                             <a
                                                 href={checklistHref}
@@ -388,6 +423,9 @@
                                                         <p class="text-muted">
                                                             {observedLabel(entry.observed_at)}{#if entryStatus === 'valid' && entryStatusLabel}{` · ${entryStatusLabel}`}{/if}
                                                         </p>
+                                                        {#if entry.is_notable === true}
+                                                            <StatusChip tone="info" label={formatEbirdNotableLabel($_)} data-ebird-notable />
+                                                        {/if}
                                                         {#if entryStatus !== 'valid' && entryStatusLabel}
                                                             <StatusChip tone="neutral" label={entryStatusLabel} />
                                                         {/if}

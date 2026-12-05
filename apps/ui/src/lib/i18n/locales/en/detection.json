@@ -82,6 +82,7 @@
   "weather_light": "Light",
   "weather_icy": "Icy",
   "id": "Record ID",
+  "named_by_model": "Named by",
   "open_in_frigate": "Open in Frigate",
   "open_in_frigate_gone": "No longer in Frigate",
   "upstream_check": {

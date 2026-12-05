@@ -238,11 +238,105 @@ test('Frigate snapshot misses in 6 of 30 events mark Health Degraded with the ex
     await openHealth(page, snapshotMisses(30, 6, true));
 
     await expect(page.locator('[data-health-status-pill]')).toHaveText('Degraded');
-    await expect(page.locator('[data-health-open-incident]')).toHaveCount(1);
+    await expect(page.locator('[data-health-open-heading]')).toHaveText('Open issue');
+    const incident = page.locator('[data-health-open-incident]');
+    await expect(incident).toHaveCount(1);
+    await expect(incident.locator('[data-health-live-incident]')).toHaveText('Cannot be dismissed while misses are common. Clears by itself once misses are rare again.');
     await expect(page.locator('[data-health-notices]')).toHaveCount(0);
     await expect(page.getByText('Frigate often has no snapshot for an event')).toBeVisible();
     await page.locator('[data-subsystem-detail] > summary').click();
     await expect(page.locator('[data-health-subsystem="pipeline"]')).toContainText('6 Frigate events were dropped by a fault.');
+});
+
+function videoMediaMisses(misses: number, attempts: number, common: boolean) {
+    const payload = workspace({
+        mqtt: { state: 'connected', server: 'mqtt', port: 1883, connected_since: '2026-11-13T17:00:00Z' },
+        frigate: { state: 'reachable', url: 'http://frigate:5000', checked_at: '2026-11-13T18:19:00Z', availability: 'online' },
+        generated_at: '2026-11-13T18:20:00Z'
+    });
+    const health: Record<string, unknown> = payload.health;
+    health.video_classifier = {
+        status: 'idle', pending: 0, active: 0, circuit_open: false, failure_count: 0,
+        media_misses_common: common, media_miss_count: misses, media_attempts: attempts
+    };
+    payload.backend_diagnostics.events = [{
+        id: 'diag:test:video-miss', timestamp: '2026-11-13T08:19:00Z', source: 'video_classifier', component: 'auto_video_classifier',
+        stage: null, reason_code: 'event_not_found', message: 'Frigate event precheck failed during video classification and no cached clip was found.',
+        severity: 'warning', event_id: 'evt-flyby', context: { error: 'event_not_found' }, correlation_key: 'video:evt-flyby', count: misses,
+        first_seen: '2026-11-13T08:19:00Z', last_seen: '2026-11-13T08:19:00Z'
+    }] as never[];
+    return payload;
+}
+
+test('a video timeout on the same visit as a rare Frigate miss stays an open issue beside the notice (#1191)', async ({ page }) => {
+    const payload = videoMediaMisses(2, 50, false);
+    // The backend lists the newest first; both entries carry the visit's video key.
+    payload.backend_diagnostics.events = [{
+        id: 'diag:test:video-timeout', timestamp: '2026-11-13T08:20:00Z', source: 'video_classifier', component: 'auto_video_classifier',
+        stage: null, reason_code: 'video_timeout', message: 'Video classification timed out', severity: 'error', event_id: 'evt-flyby',
+        context: null, correlation_key: 'video:evt-flyby', count: 1, first_seen: '2026-11-13T08:20:00Z', last_seen: '2026-11-13T08:20:00Z'
+    }, ...payload.backend_diagnostics.events] as never[];
+    await openHealth(page, payload);
+
+    await expect(page.locator('[data-health-status-pill]')).not.toHaveText('Healthy');
+    await expect(page.locator('#app-sidebar')).toContainText('needs attention');
+    await expect(page.locator('[data-health-open-incident]')).toHaveCount(1);
+    await expect(page.locator('[data-health-open-incident]')).toContainText("Analysing a visit's video clip took too long and was stopped.");
+    await expect(page.locator('[data-health-notices]')).toContainText("Frigate had no event or clip for a visit's video analysis.");
+});
+
+test('Frigate missing a few clips for video analysis leaves Health healthy and is listed as a notice (#1191)', async ({ page }) => {
+    await openHealth(page, videoMediaMisses(2, 50, false));
+
+    await expect(page.locator('[data-health-status-pill]')).toHaveText('Healthy');
+    await expect(page.locator('#app-sidebar')).not.toContainText('needs attention');
+    await expect(page.locator('[data-health-open-incident]')).toHaveCount(0);
+    const notice = page.locator('[data-health-notices]');
+    await expect(notice).toContainText("Frigate had no event or clip for a visit's video analysis.");
+    await expect(notice).toContainText('Birds that fly past briefly often leave no clip in Frigate');
+    await expect(notice.locator('[data-health-incident-meta]')).toContainText('Happened 2 times');
+    await expect(notice.getByRole('button', { name: 'Dismiss' })).toBeVisible();
+});
+
+test('Frigate missing clips for a quarter of recent video runs is an open issue that explains why it cannot be dismissed (#1191)', async ({ page }) => {
+    await openHealth(page, videoMediaMisses(13, 50, true));
+
+    await expect(page.locator('[data-health-open-heading]')).toHaveText('Open issue');
+    const incident = page.locator('[data-health-open-incident]');
+    await expect(incident).toHaveCount(1);
+    await expect(incident).toContainText("Frigate had no event or clip for a visit's video analysis.");
+    await expect(incident).toContainText('13 of the last 50 automatic video runs (26%) had no event or clip in Frigate.');
+    await expect(incident).toContainText('The captures are still kept from their snapshots.');
+    await expect(incident).not.toContainText('If this happens often');
+    await expect(incident.getByRole('link', { name: /How to reduce this/ })).toHaveAttribute(
+        'href',
+        /frigate-event-not-found\.md#when-health-calls-it-an-open-issue$/
+    );
+    await expect(page.locator('[data-health-notices]')).toHaveCount(0);
+    // While misses are common the issue is measured live, so it explains why Dismiss is absent.
+    await expect(incident.locator('[data-health-live-incident]')).toHaveText('Cannot be dismissed while misses are common. Clears by itself once misses are rare again.');
+    await expect(incident.getByRole('button', { name: 'Dismiss' })).toHaveCount(0);
+});
+
+test('open issues and rare video-miss notices carry separate non-colour headings when shown together (#1191)', async ({ page }) => {
+    const payload = videoMediaMisses(2, 50, false);
+    payload.backend_diagnostics.events = [
+        {
+            id: 'diag:test:video-timeout', timestamp: '2026-11-13T08:19:30Z', source: 'video_classifier', component: 'auto_video_classifier',
+            stage: null, reason_code: 'video_timeout', message: 'Video analysis timed out.',
+            severity: 'error', event_id: 'evt-slow', context: { camera: 'feeder' }, correlation_key: 'video:evt-slow', count: 1,
+            first_seen: '2026-11-13T08:19:30Z', last_seen: '2026-11-13T08:19:30Z'
+        },
+        ...payload.backend_diagnostics.events
+    ] as never[];
+    await openHealth(page, payload);
+
+    await expect(page.locator('[data-health-status-pill]')).toHaveText('Degraded');
+    await expect(page.locator('[data-health-open-heading]')).toHaveText('Open issue');
+    await expect(page.locator('[data-health-open-incident]')).toHaveCount(1);
+    const notices = page.locator('[data-health-notices]');
+    await expect(notices).toContainText('Noted, not an open issue');
+    await expect(notices.locator('[data-health-notice]')).toHaveCount(1);
 });
 
 test('a rare snapshot miss beside a failed save counts only the save as a fault in the Pipeline summary', async ({ page }) => {

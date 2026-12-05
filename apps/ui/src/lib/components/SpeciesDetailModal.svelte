@@ -6,10 +6,14 @@
     import { ebirdReportTaxonName, shouldShowEbirdReportTaxa } from '../utils/ebird-sighting-taxon';
     import {
         countKnownEbirdPlaces,
+        countKnownNotableEbirdSightings,
         ebirdChecklistUrl,
+        ebirdMapPopupNotableLine,
         ebirdObservationRowKey,
         formatEbirdBirdCount,
         formatEbirdGroupCountLabel,
+        formatEbirdNotableCount,
+        formatEbirdNotableLabel,
         mergeAndGroupEbirdSightings,
         type EbirdLocationGroup
     } from '../utils/ebird-sightings';
@@ -203,6 +207,7 @@
         ebirdLocationGroups.flatMap((group) => group.checklists)
     );
     const ebirdTotalReports = $derived(ebirdAllSightings.length);
+    const ebirdNotableCount = $derived(countKnownNotableEbirdSightings(ebirdLocationGroups));
     const ebirdPlaceCount = $derived(countKnownEbirdPlaces(ebirdLocationGroups));
     const ebirdVisibleGroups = $derived(
         ebirdShowAllLocations ? ebirdLocationGroups : ebirdLocationGroups.slice(0, EBIRD_INITIAL_LOCATIONS)
@@ -940,7 +945,7 @@
                                             <h3 class="text-sm font-semibold text-strong">eBird · {showEbirdNearby ? $_('species_detail.recent_sightings') : $_('dashboard.notable_nearby.title')}</h3>
                                             <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5">
                                                 <span class="text-xs font-medium text-muted" data-ebird-nearby-summary>
-                                                    {ebirdRadiusLabel} · {ebirdDaysBack}d{#if !ebirdNearbyLoading && ebirdTotalReports > 0}{` · ${$_('dashboard.notable_nearby.reports', { values: { count: ebirdTotalReports }, default: '{count, plural, one {# report} other {# reports}}' })}`}{#if ebirdPlaceCount > 0}{` · ${$_('dashboard.notable_nearby.places', { values: { count: ebirdPlaceCount }, default: '{count, plural, one {# place} other {# places}}' })}`}{/if}{/if}
+                                                    {ebirdRadiusLabel} · {ebirdDaysBack}d{#if !ebirdNearbyLoading && ebirdTotalReports > 0}{` · ${$_('dashboard.notable_nearby.reports', { values: { count: ebirdTotalReports }, default: '{count, plural, one {# report} other {# reports}}' })}`}{#if ebirdNotableCount !== null && ebirdNotableCount > 0}{` · ${formatEbirdNotableCount(ebirdNotableCount, $_)}`}{/if}{#if ebirdPlaceCount > 0}{` · ${$_('dashboard.notable_nearby.places', { values: { count: ebirdPlaceCount }, default: '{count, plural, one {# place} other {# places}}' })}`}{/if}{/if}
                                                 </span>
                                             </div>
                                         </div>
@@ -988,11 +993,19 @@
                                                         const status = ebirdStatusLabel(ebirdSightingStatus(r), $_);
                                                         const taxon = ebirdShowReportTaxa ? ebirdReportTaxonName(r, showCommon, preferSci) : null;
                                                         const checklistHref = ebirdChecklistUrl(r.checklist_id);
+                                                        const notableLine = ebirdMapPopupNotableLine(group, $_);
                                                         const lines = [
                                                             ...(taxon ? [{ text: taxon, dataAttribute: 'data-ebird-report-taxon' }] : []),
                                                             formatEbirdDate(r.observed_at),
                                                             formatEbirdBirdCount(r.how_many, $_),
-                                                            ...(group.checklists.length > 1 ? [formatEbirdGroupCountLabel(group, $_)] : []),
+                                                            ...(group.checklists.length > 1
+                                                                ? [
+                                                                      r.is_notable === true && group.notableCount > 0
+                                                                          ? `${formatEbirdGroupCountLabel(group, $_)} · ${formatEbirdNotableCount(group.notableCount, $_)}`
+                                                                          : formatEbirdGroupCountLabel(group, $_)
+                                                                  ]
+                                                                : []),
+                                                            ...(notableLine ? [notableLine] : []),
                                                             ...(status ? [status] : [])
                                                         ];
                                                         return {
@@ -1035,23 +1048,31 @@
                                                                 <p class="text-xs font-medium text-muted">
                                                                     {formatEbirdDate(obs.observed_at)}{#if status === 'valid' && statusLabel}{` · ${statusLabel}`}{/if}
                                                                 </p>
+                                                                {#if obs.is_notable === true}
+                                                                    <StatusChip tone="info" label={formatEbirdNotableLabel($_)} data-ebird-notable />
+                                                                {/if}
                                                                 {#if status !== 'valid' && statusLabel}
                                                                     <StatusChip tone="neutral" label={statusLabel} />
                                                                 {/if}
                                                             </div>
                                                             {#if hasMultiple}
-                                                                <button
-                                                                    type="button"
-                                                                    aria-expanded={expanded}
-                                                                    onclick={() => toggleEbirdLocation(group.key)}
-                                                                    class="mt-1.5 inline-flex min-h-7 items-center gap-1 rounded-md text-xs font-semibold text-accent-ink hover:underline underline-offset-2 focus-ring"
-                                                                    data-ebird-location-toggle
-                                                                >
-                                                                    {formatEbirdGroupCountLabel(group, $_)}
-                                                                    <svg class="h-3.5 w-3.5 transition-transform {expanded ? 'rotate-180' : ''}" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                                                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-                                                                    </svg>
-                                                                </button>
+                                                                <div class="mt-1.5 flex flex-wrap items-center gap-2">
+                                                                    <button
+                                                                        type="button"
+                                                                        aria-expanded={expanded}
+                                                                        onclick={() => toggleEbirdLocation(group.key)}
+                                                                        class="inline-flex min-h-7 items-center gap-1 rounded-md text-xs font-semibold text-accent-ink hover:underline underline-offset-2 focus-ring"
+                                                                        data-ebird-location-toggle
+                                                                    >
+                                                                        {formatEbirdGroupCountLabel(group, $_)}{#if obs.is_notable === true && group.notableCount > 0}{` · ${formatEbirdNotableCount(group.notableCount, $_)}`}{/if}
+                                                                        <svg class="h-3.5 w-3.5 transition-transform {expanded ? 'rotate-180' : ''}" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+                                                                        </svg>
+                                                                    </button>
+                                                                    {#if obs.is_notable !== true && group.notableCount > 0}
+                                                                        <StatusChip tone="info" label={formatEbirdNotableCount(group.notableCount, $_)} data-ebird-notable />
+                                                                    {/if}
+                                                                </div>
                                                             {:else if checklistHref}
                                                                 <a
                                                                     href={checklistHref}
@@ -1087,6 +1108,9 @@
                                                                             <p class="text-muted">
                                                                                 {formatEbirdDate(entry.observed_at)}{#if entryStatus === 'valid' && entryStatusLabel}{` · ${entryStatusLabel}`}{/if}
                                                                             </p>
+                                                                            {#if entry.is_notable === true}
+                                                                                <StatusChip tone="info" label={formatEbirdNotableLabel($_)} data-ebird-notable />
+                                                                            {/if}
                                                                             {#if entryStatus !== 'valid' && entryStatusLabel}
                                                                                 <StatusChip tone="neutral" label={entryStatusLabel} />
                                                                             {/if}

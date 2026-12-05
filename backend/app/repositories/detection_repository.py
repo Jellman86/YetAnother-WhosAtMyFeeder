@@ -407,7 +407,8 @@ DETECTION_SELECT_COLUMNS = """d.id, d.detection_time, d.detection_index, d.score
                                              'scientific_name', i.scientific_name, 'common_name', i.common_name,
                                              'score', i.score, 'model_output_index', i.model_output_index)
                           FROM detection_initial_classifications i WHERE i.detection_id = d.id
-                      ) END"""
+                      ) END,
+                      d.classification_model_id"""
 
 
 @dataclass(frozen=True)
@@ -462,6 +463,7 @@ class Detection:
     species_id: Optional[int] = None
     model_artifact_id: Optional[int] = None
     model_output_index: Optional[int] = None
+    classification_model_id: Optional[str] = None
     notified_at: Optional[datetime] = None
     frigate_status: str = "present"
     frigate_missing_since: Optional[datetime] = None
@@ -681,6 +683,9 @@ def _row_to_detection(row: aiosqlite.Row) -> Detection:
     if len(row) > 55:
         d.reading_agreement = row[54]
         d.snapshot_reading = _parse_snapshot_reading(row[55])
+
+    if len(row) > 56:
+        d.classification_model_id = row[56]
 
     return d
 
@@ -1652,6 +1657,7 @@ class DetectionRepository:
         species_id: int | None = None,
         model_artifact_id: int | None = None,
         model_output_index: int | None = None,
+        classification_model_id: str | None = None,
         classification_input: ClassificationEvidence | None = None,
         whole_frame_correction_of: ClassificationEvidence | None = None,
         expected_category_name: str | None = None,
@@ -1674,52 +1680,67 @@ class DetectionRepository:
         expected_input = (
             _classification_input_json(whole_frame_correction_of) if whole_frame_correction_of is not None else None
         )
+        # A better reading of the same label can arrive while taxonomy is unavailable.
+        # Preserve the identity already recorded for that label at the time of the write.
+        unresolved = (
+            scientific_name is None
+            and common_name is None
+            and taxa_id is None
+            and not should_hide_species_label(category_name)
+        )
         await self.db.execute(
             """
             UPDATE detections
-            SET display_name = ?,
-                category_name = ?,
-                score = ?,
-                detection_index = ?,
-                scientific_name = ?,
-                common_name = ?,
-                taxa_id = ?,
-                species_id = ?,
-                model_artifact_id = ?,
-                model_output_index = ?,
-                classification_input_json = ?,
-                audio_confirmed = ?,
-                audio_species = ?,
-                audio_score = ?,
-                manual_tagged = CASE WHEN ? = 1 THEN 1 ELSE manual_tagged END
-            WHERE frigate_event = ?
-              AND (? = 1 OR COALESCE(manual_tagged, 0) = 0)
-              AND (? IS NULL OR (COALESCE(is_hidden, 0) = 0 AND classification_input_json IS ?))
-              AND (? IS NULL OR category_name IS ?)
+            SET display_name = CASE
+                    WHEN :unresolved AND category_name = :category_name AND scientific_name IS NOT NULL
+                    THEN display_name ELSE :display_name
+                END,
+                category_name = :category_name,
+                score = :score,
+                detection_index = :detection_index,
+                scientific_name = CASE WHEN :unresolved AND category_name = :category_name
+                    THEN scientific_name ELSE :scientific_name END,
+                common_name = CASE WHEN :unresolved AND category_name = :category_name
+                    THEN common_name ELSE :common_name END,
+                taxa_id = CASE WHEN :unresolved AND category_name = :category_name
+                    THEN taxa_id ELSE :taxa_id END,
+                species_id = CASE WHEN :unresolved AND category_name = :category_name
+                    THEN COALESCE(:species_id, species_id) ELSE :species_id END,
+                model_artifact_id = :model_artifact_id,
+                model_output_index = :model_output_index,
+                classification_model_id = :classification_model_id,
+                classification_input_json = :classification_input,
+                audio_confirmed = :audio_confirmed,
+                audio_species = :audio_species,
+                audio_score = :audio_score,
+                manual_tagged = CASE WHEN :manual_override THEN 1 ELSE manual_tagged END
+            WHERE frigate_event = :frigate_event
+              AND (:manual_override OR COALESCE(manual_tagged, 0) = 0)
+              AND (:expected_input IS NULL OR (COALESCE(is_hidden, 0) = 0 AND classification_input_json IS :expected_input))
+              AND (:expected_category IS NULL OR category_name IS :expected_category)
             """,
-            (
-                display_name,
-                category_name,
-                score,
-                detection_index,
-                scientific_name,
-                common_name,
-                taxa_id,
-                species_id,
-                model_artifact_id,
-                model_output_index,
-                _classification_input_json(classification_input),
-                1 if audio_confirmed else 0,
-                audio_species,
-                audio_score,
-                1 if manual_override else 0,
-                frigate_event,
-                1 if manual_override else 0,
-                expected_input,
-                expected_input,
-                expected_category_name,
-                expected_category_name,
-            ),
+            {
+                "display_name": display_name,
+                "category_name": category_name,
+                "score": score,
+                "detection_index": detection_index,
+                "scientific_name": scientific_name,
+                "common_name": common_name,
+                "taxa_id": taxa_id,
+                "species_id": species_id,
+                "model_artifact_id": model_artifact_id,
+                "model_output_index": model_output_index,
+                "classification_model_id": classification_model_id,
+                "classification_input": _classification_input_json(classification_input),
+                "audio_confirmed": 1 if audio_confirmed else 0,
+                "audio_species": audio_species,
+                "audio_score": audio_score,
+                "manual_override": 1 if manual_override else 0,
+                "frigate_event": frigate_event,
+                "expected_input": expected_input,
+                "expected_category": expected_category_name,
+                "unresolved": unresolved,
+            },
         )
         changed = await self._last_statement_changes() > 0
         await self.db.commit()
@@ -2377,7 +2398,7 @@ class DetectionRepository:
         candidates: list[tuple[Detection, int]] = []
         async with self.db.execute(query, params) as cursor:
             async for row in cursor:
-                detection = _row_to_detection(row)
+                detection = _row_to_detection(row[:-1])
                 if (blocked_labels or blocked_species) and await self.species_is_blocked(
                     detection, blocked_labels=blocked_labels, blocked_species=blocked_species
                 ):
@@ -2661,8 +2682,8 @@ class DetectionRepository:
         try:
             await self.db.execute(
                 """
-                INSERT INTO detections (detection_time, detection_index, score, display_name, category_name, frigate_event, camera_name, is_hidden, frigate_score, sub_label, audio_confirmed, audio_species, audio_score, temperature, weather_condition, weather_cloud_cover, weather_wind_speed, weather_wind_direction, weather_precipitation, weather_rain, weather_snowfall, scientific_name, common_name, taxa_id, species_id, model_artifact_id, model_output_index, manual_tagged, frigate_status, frigate_missing_since, frigate_last_checked_at, frigate_last_error, classification_input_json, illuminance_lux)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO detections (detection_time, detection_index, score, display_name, category_name, frigate_event, camera_name, is_hidden, frigate_score, sub_label, audio_confirmed, audio_species, audio_score, temperature, weather_condition, weather_cloud_cover, weather_wind_speed, weather_wind_direction, weather_precipitation, weather_rain, weather_snowfall, scientific_name, common_name, taxa_id, species_id, model_artifact_id, model_output_index, classification_model_id, manual_tagged, frigate_status, frigate_missing_since, frigate_last_checked_at, frigate_last_error, classification_input_json, illuminance_lux)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
                 (
                     detection.detection_time,
@@ -2692,6 +2713,7 @@ class DetectionRepository:
                     detection.species_id,
                     detection.model_artifact_id,
                     detection.model_output_index,
+                    detection.classification_model_id,
                     1 if detection.manual_tagged else 0,
                     "present",
                     None,
@@ -2871,6 +2893,7 @@ class DetectionRepository:
             detection.species_id,
             detection.model_artifact_id,
             detection.model_output_index,
+            detection.classification_model_id,
             1 if detection.manual_tagged else 0,
             "present",
             None,
@@ -2884,8 +2907,8 @@ class DetectionRepository:
         await self.db.execute(
             """
             INSERT OR IGNORE INTO detections
-            (detection_time, detection_index, score, display_name, category_name, frigate_event, camera_name, is_hidden, frigate_score, sub_label, audio_confirmed, audio_species, audio_score, temperature, weather_condition, weather_cloud_cover, weather_wind_speed, weather_wind_direction, weather_precipitation, weather_rain, weather_snowfall, scientific_name, common_name, taxa_id, species_id, model_artifact_id, model_output_index, manual_tagged, frigate_status, frigate_missing_since, frigate_last_checked_at, frigate_last_error, classification_input_json, illuminance_lux)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (detection_time, detection_index, score, display_name, category_name, frigate_event, camera_name, is_hidden, frigate_score, sub_label, audio_confirmed, audio_species, audio_score, temperature, weather_condition, weather_cloud_cover, weather_wind_speed, weather_wind_direction, weather_precipitation, weather_rain, weather_snowfall, scientific_name, common_name, taxa_id, species_id, model_artifact_id, model_output_index, classification_model_id, manual_tagged, frigate_status, frigate_missing_since, frigate_last_checked_at, frigate_last_error, classification_input_json, illuminance_lux)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
             insert_params,
         )
@@ -2961,6 +2984,7 @@ class DetectionRepository:
                 END,
                 model_artifact_id = :model_artifact_id,
                 model_output_index = :model_output_index,
+                classification_model_id = :classification_model_id,
                 classification_input_json = :classification_input_json,
                 manual_tagged = manual_tagged,
                 frigate_status = 'present',
@@ -3006,6 +3030,7 @@ class DetectionRepository:
                 "species_id": detection.species_id,
                 "model_artifact_id": detection.model_artifact_id,
                 "model_output_index": detection.model_output_index,
+                "classification_model_id": detection.classification_model_id,
                 "classification_input_json": _classification_input_json(detection.classification_input),
                 "checked_at": checked_at,
                 "frigate_event": detection.frigate_event,
@@ -3084,8 +3109,8 @@ class DetectionRepository:
         await self.db.execute(
             """
             INSERT OR IGNORE INTO detections
-            (detection_time, detection_index, score, display_name, category_name, frigate_event, camera_name, is_hidden, frigate_score, sub_label, audio_confirmed, audio_species, audio_score, temperature, weather_condition, weather_cloud_cover, weather_wind_speed, weather_wind_direction, weather_precipitation, weather_rain, weather_snowfall, scientific_name, common_name, taxa_id, species_id, model_artifact_id, model_output_index, manual_tagged, frigate_status, frigate_missing_since, frigate_last_checked_at, frigate_last_error, classification_input_json, illuminance_lux)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (detection_time, detection_index, score, display_name, category_name, frigate_event, camera_name, is_hidden, frigate_score, sub_label, audio_confirmed, audio_species, audio_score, temperature, weather_condition, weather_cloud_cover, weather_wind_speed, weather_wind_direction, weather_precipitation, weather_rain, weather_snowfall, scientific_name, common_name, taxa_id, species_id, model_artifact_id, model_output_index, classification_model_id, manual_tagged, frigate_status, frigate_missing_since, frigate_last_checked_at, frigate_last_error, classification_input_json, illuminance_lux)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
             (
                 detection.detection_time,
@@ -3115,6 +3140,7 @@ class DetectionRepository:
                 detection.species_id,
                 detection.model_artifact_id,
                 detection.model_output_index,
+                detection.classification_model_id,
                 1 if detection.manual_tagged else 0,
                 "present",
                 None,
@@ -3780,6 +3806,7 @@ class DetectionRepository:
                 'scientific_name', scientific_name, 'common_name', common_name,
                 'taxa_id', taxa_id, 'species_id', species_id, 'score', score, 'detection_index', detection_index,
                 'model_artifact_id', model_artifact_id, 'model_output_index', model_output_index,
+                'classification_model_id', classification_model_id,
                 'classification_input', CASE WHEN json_valid(classification_input_json)
                     THEN json(classification_input_json) ELSE classification_input_json END,
                 'audio_confirmed', audio_confirmed, 'audio_species', audio_species, 'audio_score', audio_score
@@ -3793,7 +3820,8 @@ class DetectionRepository:
             UPDATE detections
             SET display_name = ?, category_name = ?, score = 0, detection_index = 0,
                 scientific_name = NULL, common_name = NULL, taxa_id = NULL, species_id = NULL,
-                model_artifact_id = NULL, model_output_index = NULL, classification_input_json = ?,
+                model_artifact_id = NULL, model_output_index = NULL, classification_model_id = NULL,
+                classification_input_json = ?,
                 audio_confirmed = 0, audio_species = NULL, audio_score = NULL,
                 video_result_blocked = CASE WHEN ? THEN 1 ELSE video_result_blocked END
             WHERE id = ?
@@ -3922,6 +3950,19 @@ class DetectionRepository:
                     WHEN LOWER(TRIM(?)) = LOWER(TRIM(category_name)) THEN species_id
                     ELSE ?
                 END,
+                -- A bird renamed by the owner must not attribute the new name to the old model (#1216).
+                model_artifact_id = CASE
+                    WHEN LOWER(TRIM(?)) = LOWER(TRIM(category_name)) THEN model_artifact_id
+                    ELSE NULL
+                END,
+                model_output_index = CASE
+                    WHEN LOWER(TRIM(?)) = LOWER(TRIM(category_name)) THEN model_output_index
+                    ELSE NULL
+                END,
+                classification_model_id = CASE
+                    WHEN LOWER(TRIM(?)) = LOWER(TRIM(category_name)) THEN classification_model_id
+                    ELSE NULL
+                END,
                 audio_confirmed = ?, audio_species = ?, audio_score = ?,
                 manual_tagged = 1, classification_input_json = '{"source":"owner_species_choice"}'
             WHERE frigate_event = ?
@@ -3935,6 +3976,9 @@ class DetectionRepository:
                 taxa_id,
                 category_name,
                 species_id,
+                category_name,
+                category_name,
+                category_name,
                 int(audio_confirmed),
                 audio_species,
                 audio_score,

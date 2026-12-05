@@ -4049,9 +4049,18 @@ class ClassifierService:
                 # another model's identity.
                 model_sha256 = _instance_model_sha256(bird)
                 if model_sha256:
+                    from app.services.species_catalog_resolver import species_catalog_resolver
+
+                    resolved_model_id = species_catalog_resolver.model_id_for_sha256(model_sha256)
+                    if not resolved_model_id:
+                        candidate_model_id = self._resolve_active_model_id()
+                        if candidate_model_id and candidate_model_id != "unknown":
+                            resolved_model_id = candidate_model_id
                     for result in results:
                         if isinstance(result, dict):
                             result["model_sha256"] = model_sha256
+                            if resolved_model_id:
+                                result.setdefault("model_id", resolved_model_id)
                 return attach_classification_input_provenance(
                     results,
                     input_context=normalized_input_context,

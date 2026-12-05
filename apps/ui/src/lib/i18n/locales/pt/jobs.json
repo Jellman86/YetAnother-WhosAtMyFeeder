@@ -105,6 +105,7 @@
   "errors_pipeline_dropped": "{count, plural, one {# evento foi descartado por uma falha.} other {# eventos foram descartados por uma falha.}}",
   "errors_pipeline_snapshot_misses": "{count, plural, one {# evento do Frigate foi descartado porque o Frigate não tinha uma captura para ele. Isso costuma ser normal com aves que passam muito rápido.} other {# eventos do Frigate foram descartados porque o Frigate não tinha uma captura para eles. Isso costuma ser normal com aves que passam muito rápido.}}",
   "errors_notices_title": "Registrado, não é um problema em aberto",
+  "errors_open_issues_title": "{count, plural, one {Problema em aberto} other {Problemas em aberto}}",
   "errors_filtered_title": "Detecções filtradas",
   "errors_filtered_none": "Nada foi filtrado ainda.",
   "errors_filtered_summary": "{count, plural, one {# detecção não atendeu às suas configurações de detecção.} other {# detecções não atenderam às suas configurações de detecção.}} É o filtro funcionando, não uma falha.",
@@ -391,8 +392,9 @@
       "next": "Verifique o uso de recursos acima. Se reiniciar com frequência, escolha um modelo mais leve ou ajuste a aceleração de hardware."
     },
     "clip_unavailable": {
-      "title": "O Frigate não tinha mais a gravação ou o clipe necessário para a análise de vídeo.",
-      "next": "Aumente a retenção de clipes ou gravações no Frigate se quiser analisar visitas mais antigas."
+      "title": "O Frigate não tinha o evento nem o clipe para a análise de vídeo de uma visita.",
+      "next": "Aves que passam muito rápido costumam não deixar clipe no Frigate, e a captura é mantida mesmo assim. Se acontecer com frequência, verifique se as gravações estão ativas para a câmera no Frigate e são mantidas tempo suficiente para a análise de vídeo chegar a elas.",
+      "next_common": "{misses} das últimas {attempts} análises automáticas de vídeo ({percent}%) não tinham evento nem clipe no Frigate. As capturas continuam salvas a partir das instantâneas. Verifique se as gravações estão ativas para a câmera no Frigate e são mantidas tempo suficiente para a análise de vídeo chegar a elas."
     },
     "maintenance_held_back": {
       "title": "A análise em segundo plano pausou para dar prioridade às visitas ao vivo.",
@@ -480,7 +482,8 @@
     "dismiss": "Dispensar",
     "dismissing": "Dispensando…",
     "effect": "Oculta isto para todos nesta instalação. As verificações ao vivo continuam, e volta a aparecer se acontecer de novo.",
-    "live_note": "Some sozinho quando a verificação passar.",
+    "live_note": "Não pode ser descartado enquanto estiver ativo. Some sozinho quando a verificação passar.",
+    "live_common_note": "Não pode ser descartado enquanto as ausências forem frequentes. Some sozinho quando voltarem a ser raras.",
     "show_dismissed": "{count, plural, one {Mostrar # dispensado} other {Mostrar # dispensados}}",
     "hide_dismissed": "Ocultar dispensados",
     "dismissed_note": "Ocultos para todos nesta instalação. As verificações ao vivo continuam, e um item volta a aparecer se acontecer de novo. Limpar histórico de erros também os remove.",
