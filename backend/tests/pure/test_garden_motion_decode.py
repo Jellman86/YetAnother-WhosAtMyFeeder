@@ -422,3 +422,67 @@ def test_the_worst_case_gpu_scan_fits_well_inside_the_worker_deadline():
     # Listing, then a GPU decode that times out, then the CPU rescans the recording and runs
     # three detector samples: about 15 s of CPU work on a slow host.
     assert decode.LISTING_TIMEOUT_SECONDS + decode.FRAME_TIMEOUT_SECONDS + 15 <= MOTION_WORKER_TIMEOUT_SECONDS
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="RLIMIT_CORE hook is Linux-specific")
+def test_child_decoder_disables_core_dumps_on_linux():
+    import subprocess
+
+    # RLIMIT_CORE must survive execve so decoder children never write core dumps to SSD.
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import resource; print(resource.getrlimit(resource.RLIMIT_CORE))",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        preexec_fn=decode.owned_by_this_process(),
+    )
+    assert result.stdout.strip() == "(0, 0)"
+
+
+@pytest.mark.asyncio
+async def test_a_transient_signal_crash_during_startup_probe_is_retried_once(tmp_path, monkeypatch):
+    width, height = decode.PROBE_SIZE
+    marker = tmp_path / "attempt"
+    # First attempt crashes with SIGSEGV (returncode < 0); second attempt succeeds with a valid frame.
+    ffmpeg = _fake_ffmpeg(
+        tmp_path,
+        f'if [ ! -f "{marker}" ]; then touch "{marker}"; kill -SEGV $$; fi\n'
+        f"head -c {width * height * 3} /dev/zero; exit 0",
+    )
+    dri = _render_nodes(tmp_path, "renderD128")
+    monkeypatch.setattr(decode, "RENDER_NODE", __import__("re").compile(rf"{dri}/renderD[0-9]{{3}}"))
+    result = await decode.probe_motion_decoder(ffmpeg=ffmpeg, dri=dri, timeout=2.0)
+    assert result.state == "vaapi" and result.decoder == "vaapi"
+    assert result.device == str(dri / "renderD128")
+
+
+@pytest.mark.asyncio
+async def test_a_consistently_crashing_render_node_falls_back_to_probe_failed(tmp_path, monkeypatch):
+    counter = tmp_path / "count"
+    ffmpeg = _fake_ffmpeg(
+        tmp_path,
+        f'echo x >> "{counter}"; kill -SEGV $$',
+    )
+    dri = _render_nodes(tmp_path, "renderD128")
+    monkeypatch.setattr(decode, "RENDER_NODE", __import__("re").compile(rf"{dri}/renderD[0-9]{{3}}"))
+    result = await decode.probe_motion_decoder(ffmpeg=ffmpeg, dri=dri, timeout=2.0)
+    assert result.state == "probe_failed" and result.decoder == "software" and result.device is None
+    assert len(counter.read_text().splitlines()) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_deterministic_nonzero_probe_exit_is_not_retried(tmp_path, monkeypatch):
+    counter = tmp_path / "count"
+    ffmpeg = _fake_ffmpeg(
+        tmp_path,
+        f'echo x >> "{counter}"; exit 1',
+    )
+    dri = _render_nodes(tmp_path, "renderD128")
+    monkeypatch.setattr(decode, "RENDER_NODE", __import__("re").compile(rf"{dri}/renderD[0-9]{{3}}"))
+    result = await decode.probe_motion_decoder(ffmpeg=ffmpeg, dri=dri, timeout=2.0)
+    assert result.state == "probe_failed" and result.decoder == "software" and result.device is None
+    assert len(counter.read_text().splitlines()) == 1

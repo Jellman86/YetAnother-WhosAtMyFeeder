@@ -484,3 +484,10 @@ def test_only_the_intel_image_builds_a_pinned_minimal_vaapi_decoder() -> None:
         in flavors
     )
     assert 'expected_decode_state="no_render_node"' in smoke and 'expected_decode_state="not_packaged"' in smoke
+    # Defer VAAPI avcodec_free_context until dec_free() after filter threads join so vaDestroyContext
+    # cannot race hwdownload's vaSyncSurface in iHD_drv_video.so (intel/media-driver#2091).
+    patch_file = REPO_ROOT / "docker" / "patches" / "ffmpeg-vaapi-defer-context-free.patch"
+    assert patch_file.is_file()
+    patch_text = patch_file.read_text(encoding="utf-8")
+    assert "dp->hwaccel_pix_fmt == AV_PIX_FMT_NONE" in patch_text
+    assert "ffmpeg-vaapi-defer-context-free.patch" in dockerfile
