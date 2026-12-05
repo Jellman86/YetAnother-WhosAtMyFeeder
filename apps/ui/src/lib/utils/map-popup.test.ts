@@ -116,4 +116,27 @@ describe('markerPopup', () => {
         expect(paragraphs[2]?.textContent).toBe('2026-12-02 15:45');
         expect(paragraphs[2]?.attributes).toEqual({});
     });
+
+    it('renders a shared-tone chip with text and safe data attribute when a popup line sets chip', () => {
+        installFakeDocument();
+        const node = markerPopup({
+            lat: 43.13,
+            lng: -85.49,
+            title: 'Myers Lake Park',
+            popupLines: [
+                '2026-12-03 15:00',
+                { text: 'Notable', dataAttribute: 'data-ebird-notable', chip: 'info' }
+            ]
+        }) as unknown as FakeElement | null;
+        expect(node).not.toBeNull();
+        const chipRow = node?.children[2];
+        expect(chipRow?.tag).toBe('p');
+        const chip = chipRow?.children[0];
+        expect(chip?.tag).toBe('span');
+        expect(chip?.attributes).toEqual({ 'data-ebird-notable': '' });
+        expect(chip?.className).toContain('bg-status-info-soft');
+        expect(chip?.className).toContain('text-status-info');
+        expect(chip?.className).toContain('border-status-info-line');
+        expect(chip?.children.map((child) => child.textContent).join('')).toBe('Notable');
+    });
 });

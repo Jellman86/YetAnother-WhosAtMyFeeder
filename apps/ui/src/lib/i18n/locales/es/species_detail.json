@@ -29,6 +29,8 @@
   "ebird_checklists_count": "{count, plural, one {# lista} other {# listas}}",
   "ebird_show_all_locations": "{count, plural, one {Mostrar # lugar} other {Mostrar los # lugares}}",
   "ebird_show_fewer_locations": "Mostrar menos lugares",
+  "ebird_notable_label": "Destacable",
+  "ebird_notable_count": "{count, plural, one {# destacable} other {# destacables}}",
   "ebird_fallback_notable_only": "No se pudo encontrar esta especie en eBird; solo se muestran los registros de Destacables cercanos.",
   "inat_observations": "Observaciones de iNaturalist",
   "time_of_day": "Hora del día",
