@@ -2,5 +2,5 @@
 pytest==9.2.0
 pytest-asyncio==1.5.0
 pytest-timeout==2.4.0
-coverage==7.17.3
+coverage==7.17.5
 ruff==0.17.6

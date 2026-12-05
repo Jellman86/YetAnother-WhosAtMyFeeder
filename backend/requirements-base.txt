@@ -9,7 +9,7 @@ structlog==26.1.0
 aiosqlite==0.22.1
 aiofiles>=25.1.0
 pycountry==26.2.16
-httpx==0.28.1
+httpx==0.29.0
 python-multipart==0.0.34
 # Windows does not provide a system IANA timezone database.
 tzdata==2026.6  # zone data for TZ and X-Timezone on every image, whatever its base ships
@@ -51,6 +51,6 @@ bcrypt==5.0.0
 
 # SMTP and OAuth notifications
 aiosmtplib==5.1.3
-google-auth==2.62.2
+google-auth==2.63.1
 google-auth-oauthlib==1.5.0
 jinja2==3.1.6
