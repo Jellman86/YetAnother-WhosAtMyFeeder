@@ -205,9 +205,14 @@ test.describe('the Dashboard at 320px with enlarged text', () => {
                 expect(box?.width ?? 0).toBeGreaterThanOrEqual(44);
                 expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
             }
-            // The day's heading wraps between words, never inside one.
+            // The page's name stays whole inside the screen, and the period's switch beside or under it.
             const heading = page.getByRole('heading', { level: 1 });
+            await expect(heading).toHaveText('Dashboard');
             expect(await heading.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+            for (const option of await page.locator('[data-day-bar-window]').all()) {
+                const box = await option.boundingBox();
+                expect((box?.x ?? -1) >= 0 && (box?.x ?? 0) + (box?.width ?? 0) <= 320).toBe(true);
+            }
             await page.screenshot({ path: testInfo.outputPath('dashboard-320-enlarged.png'), fullPage: true });
         });
     }
@@ -269,7 +274,7 @@ for (const { scope, garden, visitors } of [
         await page.addInitScript(() => localStorage.setItem('yawamf:explorer-subjects', 'garden'));
         await openDashboard(page, { status: owner, garden });
         await settled(page);
-        await expect(page.getByRole('heading', { level: 1 })).toHaveText('Last 24 hours');
+        await expect(page.locator('[data-day-bar-window="rolling"]')).toHaveAttribute('aria-pressed', 'true');
         const more = page.locator('[data-field-log-more]');
         await expect(more).toHaveText('9 earlier visits in the last 24 hours, open in Explorer');
         // The Explorer's page of 24 visits, not the Dashboard's own read of 12.
@@ -569,7 +574,7 @@ function localMidnight(): string {
     return londonMidnight();
 }
 
-test('Today reads one window everywhere, names it only once it is read and is remembered on this device', async ({ page }) => {
+test('Today reads one window everywhere, shows nothing read for the last 24 hours while it is read, and is remembered on this device', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     const requests: URL[] = [];
     await openDashboard(page, {
@@ -578,9 +583,9 @@ test('Today reads one window everywhere, names it only once it is read and is re
         today: { summary: { visit_count: 14, unresolved_count: 0 }, visitTotal: 14, delayMs: 700 }
     });
     await settled(page);
-    const heading = page.getByRole('heading', { level: 1 });
+    // The page is named once; the switch alone names the period (#1184).
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Dashboard');
     const visits = page.locator('[data-day-bar-figure="visits"] .figure');
-    await expect(heading).toHaveText('Last 24 hours');
     await expect(visits).toHaveText('21');
     await expect(page.locator('[data-day-bar-window="rolling"]')).toHaveAttribute('aria-pressed', 'true');
 
@@ -588,7 +593,6 @@ test('Today reads one window everywhere, names it only once it is read and is re
     await page.locator('[data-day-bar-window="today"]').click();
     await expect(page.locator('[data-day-bar-window="today"]')).toHaveAttribute('aria-pressed', 'true');
     // While Today is read, nothing read for the last 24 hours stands under its name.
-    await expect(heading).toHaveText('Today');
     await expect(visits).not.toHaveText('21');
     await expect(visits).toHaveText('14');
 
@@ -612,7 +616,6 @@ test('Today reads one window everywhere, names it only once it is read and is re
 
     await page.reload();
     await expect(page.locator('[data-day-bar-window="today"]')).toHaveAttribute('aria-pressed', 'true');
-    await expect(heading).toHaveText('Today');
     await expect(visits).toHaveText('14');
 
     await more.click();
@@ -630,7 +633,7 @@ test('a slower answer for the last 24 hours never lands under Today', async ({ p
     await expect(visits).toHaveText('14');
     await page.waitForTimeout(2000);
     await expect(visits).toHaveText('14');
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Today');
+    await expect(page.locator('[data-day-bar-window="today"]')).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('an empty Today says no visits yet today, and a Today that failed does not', async ({ page }) => {

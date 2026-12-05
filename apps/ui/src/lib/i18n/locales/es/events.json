@@ -44,6 +44,8 @@
     "custom_range": "Del {start} al {end}",
     "custom_from": "Desde el {start}",
     "custom_until": "Hasta el {end}",
+    "history_hint": "La duración del historial es de {duration}, así que los días anteriores pueden estar incompletos.",
+    "history_days": "{days, plural, one {# día} other {# días}}",
     "no_species": "Aún no hay especies registradas."
   },
   "sort": {
@@ -52,6 +54,7 @@
     "confidence": "Confianza"
   },
   "empty_title": "Sin eventos todavía",
+  "empty_birds_title": "Todavía no hay visitas de aves",
   "empty_desc": "Las visitas aparecen aquí cuando tus cámaras identifican aves. Para traer eventos antiguos de Frigate, ejecuta una importación desde Ajustes → Almacenamiento y mantenimiento.",
   "load_failed": "No se pudieron cargar las visitas. Tu historial no ha cambiado.",
   "bulk_tag_partial": "{count, plural, one {# evento seleccionado no se actualizó.} other {# eventos seleccionados no se actualizaron.}}",
@@ -66,6 +69,7 @@
   "row_select": "Seleccionar {species}",
   "row_below_threshold": "Por debajo del umbral de identificación",
   "empty_filtered_title": "Ninguna visita coincide con estos filtros",
+  "empty_filtered_birds_title": "Ninguna visita de aves coincide con estos filtros",
   "empty_filtered_desc": "Tu historial sigue aquí. Amplía el rango de fechas o quita un filtro para verlo.",
   "empty_filtered_clear": "Quitar todos los filtros",
   "also_in_one_capture": "También en una captura: {species}",

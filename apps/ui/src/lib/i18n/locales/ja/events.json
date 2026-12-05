@@ -44,6 +44,8 @@
     "custom_range": "{start}～{end}",
     "custom_from": "{start} 以降",
     "custom_until": "{end} まで",
+    "history_hint": "履歴期間は{duration}のため、それより前の日は不完全な場合があります。",
+    "history_days": "{days, plural, other {# 日}}",
     "no_species": "記録された種はまだありません。"
   },
   "sort": {
@@ -52,6 +54,7 @@
     "confidence": "信頼度順"
   },
   "empty_title": "イベントはまだありません",
+  "empty_birds_title": "鳥の訪問はまだありません",
   "empty_desc": "カメラが鳥を識別すると、ここに訪問が表示されます。過去の Frigate イベントを取り込むには、設定 → ストレージとメンテナンスからバックフィルを実行してください。",
   "load_failed": "訪問を読み込めませんでした。履歴は変更されていません。",
   "bulk_tag_partial": "{count, plural, other {選択したイベント # 件は更新されませんでした。}}",
@@ -66,6 +69,7 @@
   "row_select": "{species} を選択",
   "row_below_threshold": "命名のしきい値未満",
   "empty_filtered_title": "このフィルターに一致する訪問はありません",
+  "empty_filtered_birds_title": "このフィルターに一致する鳥の訪問はありません",
   "empty_filtered_desc": "履歴は残っています。期間を広げるかフィルターを外すと表示されます。",
   "empty_filtered_clear": "すべてのフィルターを解除",
   "also_in_one_capture": "1 件の撮影に別の鳥も: {species}",
