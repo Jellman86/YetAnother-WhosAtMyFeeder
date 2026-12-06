@@ -24,11 +24,13 @@ describe('the app shell', () => {
         expect(appSource).toContain('document.title = documentTitle(');
     });
 
-    it('leaves the Dashboard h1 to its day bar and gives guests a named page', () => {
-        expect(appSource).toContain("routeId === 'dashboard' ? undefined : pageTitle");
+    it('leaves the Dashboard header to its day bar and gives guests a named page', () => {
+        expect(appSource).toContain("(routeId !== 'dashboard' || dashboardLoadFailed)");
+        expect(appSource).toContain('headerActions: authStore.showSettings ? dashboardHeaderActions : undefined');
         expect(appSource).toContain('showOwnerActions={!authStore.isGuest}');
         expect(pageHeaderSource).toContain('{#if title}');
-        expect(pageHeaderSource).toContain('{:else if showOwnerActions}');
+        expect(pageHeaderSource).toContain('{:else if actions || showOwnerActions}');
+        expect(pageHeaderSource).not.toContain('<header class="mb-2 flex justify-end">');
     });
 
     it('answers an unknown address with a way back instead of an empty page', () => {

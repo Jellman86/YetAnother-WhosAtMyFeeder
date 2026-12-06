@@ -12,6 +12,6 @@ describe('App dashboard navigation refresh', () => {
     it('keys the dashboard component by that refresh counter', () => {
         expect(appSource).toContain('{#key dashboardRefreshKey}');
         expect(appSource).toContain('loader={loadDashboardPage}');
-        expect(appSource).toContain('props={{ onnavigate: navigate }}');
+        expect(appSource).toMatch(/<LazyRoute[\s\S]*?loader=\{loadDashboardPage\}[\s\S]*?onnavigate: navigate[\s\S]*?\/>/);
     });
 });

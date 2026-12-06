@@ -1,7 +1,7 @@
 <script lang="ts">
     import { fetchVisits } from '../api/visits';
     import { settingsPartPath } from '../settings/settings-route';
-    import { onMount, untrack } from 'svelte';
+    import { onMount, untrack, type Snippet } from 'svelte';
     import LazyModal from '../components/LazyModal.svelte';
     import { loadGardenCaptureModal, loadReviewQueueModal, loadSpeciesDetailModal } from '../components/lazy-dialogs';
     import DailyHistogram from '../components/DailyHistogram.svelte';
@@ -71,9 +71,10 @@
 
     interface Props {
         onnavigate?: (path: string) => void;
+        headerActions?: Snippet;
     }
 
-    let { onnavigate }: Props = $props();
+    let { onnavigate, headerActions }: Props = $props();
 
     /** The dashboard shows the recent slice of the day; Explorer holds the full history. */
     const VISIT_ROW_LIMIT = 12;
@@ -951,6 +952,7 @@
         choice={windowChoice}
         onwindowchange={chooseWindow}
         {sharedFrom}
+        {headerActions}
     />
 
     <ProviderWarning {onnavigate} />
