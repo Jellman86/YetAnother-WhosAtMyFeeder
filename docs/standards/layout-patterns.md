@@ -440,7 +440,8 @@ thumbnail, a chip per species with its count and **Show species**, and no single
 ### Desk (Dashboard)
 
 ```
-day bar: Dashboard as the page heading (the page's only h1), the window switch, live indicator
+day bar: Dashboard as the page heading (the page's only h1), the window switch, live indicator,
+         and owner controls on the right end on desktop (wrapping below on narrower screens),
          then every figure for that window in one ruled band (label above figure, scope beneath)
 [ primary log, 1.55fr ]        [ context rail, 0.75fr ]
                                 Needs your call (the work), heading the rail
@@ -1120,8 +1121,9 @@ build something better."*
 - **Review overlay**: the queue pins the underlying page at its current scroll position while open and restores it on close. Its backdrop covers the viewport even when the page has scrollbars. Opening the full record releases the queue lock before the record takes its own lock; closing the record returns to the same page position.
 - **Page headings**: every route has exactly one h1, and it uses the label of the route's menu
   item, so the Explorer page is titled **Explorer** and the species page **Leaderboard**. The
-  sidebar wordmark is not a heading. On the Dashboard the day bar holds the h1, **Dashboard** beside
-  the period's switch, so the page header above it keeps only the owner's controls. Public visitors
+  sidebar wordmark is not a heading. On the Dashboard the day bar holds the header:
+  **Dashboard**, the period's switch, the live feed status right beside it, and the owner's
+  controls anchored to the right end on wide screens (wrapping cleanly on narrower screens, #1184). Public visitors
   get the page title without those controls. The browser tab reads `<page> · YA-WAMF`. An address
   no page answers shows a not-found card with its own h1 and a button back to the Dashboard, never
   an empty page.

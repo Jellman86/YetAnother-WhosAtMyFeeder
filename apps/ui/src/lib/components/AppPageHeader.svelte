@@ -44,7 +44,8 @@
 </script>
 
 <!-- The shell's header: the page's title from the shared PageHeader, and the owner's page controls
-     beside it. The Dashboard brings its own h1 (its day bar), so there the controls stand alone. -->
+     beside it. Where a page brings its own header (as the Dashboard's day bar does), omitting
+     `title` renders just the inline control cluster so everything shares one row. -->
 {#snippet controls()}
     {#if actions}
         {@render actions()}
@@ -93,10 +94,8 @@
 
 {#if title}
     <PageHeader {title} {subtitle} actions={controls} />
-{:else}
-    <header class="mb-2 flex justify-end">
-        <div class="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1">
-            {@render controls()}
-        </div>
-    </header>
+{:else if actions || showOwnerActions}
+    <div class="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1">
+        {@render controls()}
+    </div>
 {/if}

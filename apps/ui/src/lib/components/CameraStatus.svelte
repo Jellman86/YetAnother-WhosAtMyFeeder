@@ -29,6 +29,7 @@
     let healthLoading = $state(true);
     let healthUnavailable = $state(false);
     let popoverOpen = $state(false);
+    let mobileViewerTop = $state<number | null>(null);
     let selectedIndex = $state(0);
     let rootEl: HTMLDivElement | null = $state(null);
     let triggerEl: HTMLButtonElement | null = $state(null);
@@ -234,8 +235,20 @@
         frameController = null;
     }
 
+    function updateMobileViewerPosition(): void {
+        if (!triggerEl || typeof window === 'undefined') return;
+        const rect = triggerEl.getBoundingClientRect();
+        // Open below the trigger button (not at a hardcoded offset that can collide with taller
+        // multi-row headers like the Dashboard on a phone), while keeping room inside the viewport.
+        const gap = 8;
+        const minRoomBelow = 160;
+        const maxTop = Math.max(16, window.innerHeight - minRoomBelow);
+        mobileViewerTop = Math.round(Math.min(Math.max(16, rect.bottom + gap), maxTop));
+    }
+
     function open(): void {
         if (popoverOpen) return;
+        updateMobileViewerPosition();
         popoverOpen = true;
         void refreshHealth();
         startFrameRefresh();
@@ -311,6 +324,8 @@
     onkeydown={handleKeydown}
     onpointerdown={handleOutsidePointer}
     onvisibilitychange={handleVisibilityChange}
+    onresize={() => { if (popoverOpen) updateMobileViewerPosition(); }}
+    onscroll={() => { if (popoverOpen) updateMobileViewerPosition(); }}
 />
 
 <div class="relative" bind:this={rootEl}>
@@ -360,7 +375,8 @@
     {#if popoverOpen}
         <div
             bind:this={viewerEl}
-            class="group/viewer fixed inset-x-4 top-35 w-auto max-h-[calc(100dvh-9.75rem)] overflow-y-auto rounded-2xl border border-line bg-slate-950 shadow-2xl shadow-slate-950/25 z-60 animate-in fade-in zoom-in-95 md:absolute md:left-auto md:right-0 md:top-full md:mt-2 md:w-[min(34rem,calc(100vw-2rem))]"
+            style:--camera-viewer-top={mobileViewerTop !== null ? `${mobileViewerTop}px` : undefined}
+            class="camera-viewer-panel group/viewer fixed inset-x-4 w-auto overflow-y-auto rounded-2xl border border-line bg-slate-950 shadow-2xl shadow-slate-950/25 z-60 animate-in fade-in zoom-in-95 md:absolute md:left-auto md:right-0 md:top-full md:mt-2 md:max-h-[calc(100dvh-6rem)] md:w-[min(34rem,calc(100vw-2rem))]"
             id={menuId}
             role="dialog"
             aria-modal="false"
@@ -472,3 +488,12 @@
         </div>
     {/if}
 </div>
+
+<style>
+    @media (width < 48rem) {
+        .camera-viewer-panel {
+            top: var(--camera-viewer-top, 8.75rem);
+            max-height: calc(100dvh - var(--camera-viewer-top, 8.75rem) - 1rem);
+        }
+    }
+</style>

@@ -126,13 +126,37 @@ test('each owner page has one h1, named as its navigation item, and a tab title 
     await expect(page.locator('main > header').getByRole('button', { name: /^Notifications/ })).not.toHaveAttribute('aria-current', 'page');
     await expect(page.locator('aside').getByRole('button', { name: 'Explorer', exact: true })).toHaveAttribute('aria-current', 'page');
 
-    // The Dashboard's day bar names the page; the header above it keeps only the controls.
+    // The Dashboard's day bar owns the single header row: title, period switch, live status,
+    // and the owner's controls all sit together without a separate empty band above it (#1184).
     await page.goto('/');
     await expect(page.locator('[data-dashboard-day-bar]')).toBeVisible();
     expect(await headingOnes(page)).toEqual(['Dashboard']);
-    await expect(page.locator('main > header').getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
+    await expect(page.locator('main > header')).toHaveCount(0);
+    const dashboardHeader = page.locator('[data-dashboard-day-bar] header');
+    const settingsButton = dashboardHeader.getByRole('button', { name: 'Settings', exact: true });
+    await expect(settingsButton).toBeVisible();
     await expect(page).toHaveTitle('Dashboard · YA-WAMF');
     await expect(page.locator('[data-status-row="alerts"]')).toHaveCount(1);
+
+    const [headerBox, titleBox, rollingBox, feedBox, settingsBox] = await Promise.all([
+        dashboardHeader.boundingBox(),
+        dashboardHeader.getByRole('heading', { level: 1, name: 'Dashboard', exact: true }).boundingBox(),
+        dashboardHeader.locator('[data-day-bar-window="rolling"]').boundingBox(),
+        dashboardHeader.locator('[data-day-bar-feed]').boundingBox(),
+        settingsButton.boundingBox(),
+    ]);
+    expect(headerBox && titleBox && rollingBox && feedBox && settingsBox).toBeTruthy();
+    if (headerBox && titleBox && rollingBox && feedBox && settingsBox) {
+        // Everything shares one compact horizontal row on desktop.
+        expect(headerBox.height).toBeLessThanOrEqual(64);
+        const titleMidY = titleBox.y + titleBox.height / 2;
+        expect(Math.abs(feedBox.y + feedBox.height / 2 - titleMidY)).toBeLessThanOrEqual(12);
+        expect(Math.abs(settingsBox.y + settingsBox.height / 2 - titleMidY)).toBeLessThanOrEqual(12);
+        // The live status sits beside the period switch rather than drifting to the far right edge.
+        expect(feedBox.x - (rollingBox.x + rollingBox.width)).toBeGreaterThanOrEqual(0);
+        expect(feedBox.x - (rollingBox.x + rollingBox.width)).toBeLessThanOrEqual(48);
+        expect(settingsBox.x).toBeGreaterThan(feedBox.x + feedBox.width);
+    }
 });
 
 test('a visitor gets one named h1 per page and no guess about notifications', async ({ page }) => {
@@ -149,6 +173,18 @@ test('a visitor gets one named h1 per page and no guess about notifications', as
     await page.goto('/');
     await expect(page.locator('[data-dashboard-day-bar]')).toBeVisible();
     expect(await headingOnes(page)).toEqual(['Dashboard']);
+    await expect(page.locator('main > header')).toHaveCount(0);
+    const guestDashboardHeader = page.locator('[data-dashboard-day-bar] header');
+    await expect(guestDashboardHeader.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(0);
+    const [rollingBox, feedBox] = await Promise.all([
+        guestDashboardHeader.locator('[data-day-bar-window="rolling"]').boundingBox(),
+        guestDashboardHeader.locator('[data-day-bar-feed]').boundingBox(),
+    ]);
+    expect(rollingBox && feedBox).toBeTruthy();
+    if (rollingBox && feedBox) {
+        expect(feedBox.x - (rollingBox.x + rollingBox.width)).toBeGreaterThanOrEqual(0);
+        expect(feedBox.x - (rollingBox.x + rollingBox.width)).toBeLessThanOrEqual(48);
+    }
 });
 
 test('an unknown address says so and offers the way back', async ({ page }) => {
@@ -300,4 +336,133 @@ test('at a zoomed width of 767.5 px the places are still reachable', async ({ pa
     const menu = app.getByRole('button', { name: 'Menu', exact: true });
     if (await menu.count()) await menu.click();
     await expect.poll(placeInView).toBe(true);
+});
+
+test('Dashboard header holds its row height across feed state changes on desktop and tablet (#1184)', async ({ page }) => {
+    await mockShell(page, 'owner');
+    await page.addInitScript(() => {
+        class MockEventSource {
+            static instances: MockEventSource[] = [];
+            onopen: (() => void) | null = null;
+            onmessage: ((ev: { data: string }) => void) | null = null;
+            onerror: ((ev: { type: string }) => void) | null = null;
+            readyState = 1;
+            constructor() {
+                MockEventSource.instances.push(this);
+                setTimeout(() => {
+                    this.onopen?.();
+                    this.emit({ type: 'connected' });
+                }, 0);
+            }
+            close() { this.readyState = 2; }
+            emit(payload: unknown) {
+                this.onmessage?.({ data: JSON.stringify(payload) });
+            }
+        }
+        (window as unknown as { EventSource: typeof MockEventSource; __emitSse?: (p: unknown) => void; __sseCount?: () => number }).EventSource = MockEventSource;
+        (window as unknown as { __emitSse: (p: unknown) => void }).__emitSse = (payload: unknown) => {
+            for (const inst of MockEventSource.instances) inst.emit(payload);
+        };
+        (window as unknown as { __sseCount: () => number }).__sseCount = () => MockEventSource.instances.length;
+    });
+
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/');
+    const header = page.locator('[data-dashboard-day-bar] header');
+    const feed = header.locator('[data-day-bar-feed]');
+    await expect(header).toBeVisible({ timeout: 15_000 });
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __sseCount: () => number }).__sseCount())).toBeGreaterThan(0);
+    await expect(feed).not.toHaveAttribute('data-day-bar-feed', 'reconnecting');
+
+    let revision = 1;
+    const setFeedState = async (mqtt: string, frigate: string, expected: string) => {
+        revision += 1;
+        await page.evaluate(({ rev, mqttState, frigateState }) => {
+            (window as unknown as { __emitSse: (p: unknown) => void }).__emitSse({
+                type: 'status',
+                data: {
+                    revision: rev,
+                    generated_at: '2026-12-06T12:00:00Z',
+                    startup_instance_id: 'test-instance',
+                    version: '',
+                    overall: { state: 'ok', cause: 'ok', subsystem: null },
+                    subsystems: [],
+                    jobs_summary: { running: 0, queued: 0, progress: null },
+                    jobs: { captured_at: '2026-12-06T12:00:00Z', items: [], lanes: [] },
+                    analysis: { pending: 0, active: 0, circuit_open: false },
+                    model: { state: 'ok', cause: 'ready', revision: 'abc' },
+                    connections: {
+                        mqtt: { state: mqttState, server: 'mqtt', port: 1883 },
+                        frigate: { state: frigateState, url: 'http://frigate:5000' },
+                        generated_at: '2026-12-06T12:00:00Z'
+                    },
+                    cameras: null,
+                    telemetry: null,
+                    diagnostics_revision: 0,
+                    incident_revision: 'i1',
+                    health_revision: 'h1'
+                }
+            });
+        }, { rev: revision, mqttState: mqtt, frigateState: frigate });
+        await expect(feed).toHaveAttribute('data-day-bar-feed', expected);
+    };
+
+    const measureHeight = async () => {
+        const box = await header.boundingBox();
+        if (!box) throw new Error('Dashboard header missing');
+        return Math.round(box.height);
+    };
+
+    // Connecting -> Live must not shift the Dashboard down at 1024, 1100, 1180, or 1280px.
+    for (const width of [1024, 1100, 1180, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        await setFeedState('connecting', 'reachable', 'connecting');
+        const connectingHeight = await measureHeight();
+        await setFeedState('connected', 'reachable', 'live');
+        const liveHeight = await measureHeight();
+        expect(liveHeight, `width ${width} connecting->live height shift`).toBe(connectingHeight);
+    }
+
+    // At 1280px desktop even long degraded messages wrap inside the feed slot without knocking
+    // the owner controls onto a second row.
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await setFeedState('connected', 'unreachable', 'frigate_down');
+    expect(await measureHeight()).toBeLessThanOrEqual(64);
+    await setFeedState('disconnected', 'reachable', 'broker_down');
+    expect(await measureHeight()).toBeLessThanOrEqual(64);
+});
+
+test('Dashboard camera viewer opens clear of its trigger on desktop and phone, and Add observation follows 768px (#1184)', async ({ page }) => {
+    await mockShell(page, 'owner');
+    for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
+        await page.setViewportSize(viewport);
+        await page.goto('/');
+        const header = page.locator('[data-dashboard-day-bar] header');
+        const camera = header.locator('button[aria-haspopup="dialog"]');
+        await expect(camera).toBeVisible({ timeout: 15_000 });
+        const triggerBox = await camera.boundingBox();
+        await camera.click();
+        const viewer = page.getByRole('dialog', { name: 'Live camera viewer', exact: true });
+        await expect(viewer).toBeVisible();
+        const viewerBox = await viewer.boundingBox();
+        expect(triggerBox && viewerBox).toBeTruthy();
+        if (triggerBox && viewerBox) {
+            expect(viewerBox.y, `viewport ${viewport.width} viewer below trigger`).toBeGreaterThanOrEqual(triggerBox.y + triggerBox.height);
+            expect(viewerBox.y + viewerBox.height, `viewport ${viewport.width} viewer inside viewport`).toBeLessThanOrEqual(viewport.height);
+        }
+        await page.keyboard.press('Escape');
+        await expect(viewer).toHaveCount(0);
+        await expect(camera).toBeFocused();
+    }
+
+    // Resizing across the 768px boundary reactively moves Add observation between the Dashboard
+    // header snippet and the phone drawer without remounting the page.
+    await page.setViewportSize({ width: 768, height: 900 });
+    await page.goto('/');
+    const headerAdd = page.locator('[data-dashboard-day-bar] header').getByRole('link', { name: 'Add observation', exact: true });
+    await expect(headerAdd).toBeVisible({ timeout: 15_000 });
+    await page.setViewportSize({ width: 767, height: 900 });
+    await expect(headerAdd).toHaveCount(0);
+    await page.locator('button[aria-controls="app-sidebar"]').click();
+    await expect(page.locator('#app-sidebar nav [data-nav-path="/observations/new"]')).toBeVisible();
 });
