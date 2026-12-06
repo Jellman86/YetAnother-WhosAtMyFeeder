@@ -122,6 +122,7 @@ describe('Explorer page layout', () => {
         expect(eventsSource).toContain("fields: 'detail'");
         expect(eventsSource).toContain('EVENTS_PAGE_REQUEST_KEYS.availability');
         expect(eventsSource).toContain('events = mergeMediaAvailability(events, refreshed)');
+        expect(eventsSource).toContain('selectedEvent = mergeMediaAvailability([selectedEvent], refreshed)[0] ?? selectedEvent');
     });
 
     it('refreshes filter metadata after delete and hide mutations', () => {

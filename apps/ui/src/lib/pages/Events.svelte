@@ -480,7 +480,11 @@
             shownWindow.publish(range);
             events = newEvents;
             void availabilityRead?.then((refreshed) => {
-                if (load.isCurrent()) events = mergeMediaAvailability(events, refreshed);
+                if (!load.isCurrent()) return;
+                events = mergeMediaAvailability(events, refreshed);
+                if (selectedEvent) {
+                    selectedEvent = mergeMediaAvailability([selectedEvent], refreshed)[0] ?? selectedEvent;
+                }
             }).catch((readError: unknown) => {
                 if (!(readError instanceof Error && readError.name === 'AbortError')) {
                     console.debug('Event media availability refresh did not complete', readError);
