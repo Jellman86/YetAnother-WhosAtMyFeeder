@@ -215,6 +215,27 @@
     let reclassifyCompletionRefreshTimeout: number | null = null;
     let eventMetadataRefreshTimeout: number | null = null;
     const eventsLoad = createLatestRequest();
+
+    const mediaAvailabilityFields = [
+        'has_clip',
+        'has_snapshot',
+        'has_frigate_event',
+        'frigate_event_check'
+    ] as const;
+
+    function mergeMediaAvailability(current: Detection[], refreshed: Detection[]): Detection[] {
+        const byId = new Map(refreshed.map((event) => [event.frigate_event, event]));
+        return current.map((event) => {
+            const update = byId.get(event.frigate_event);
+            if (!update) return event;
+            const merged = { ...event };
+            for (const field of mediaAvailabilityFields) {
+                if (field in update) Object.assign(merged, { [field]: update[field] });
+            }
+            return merged;
+        });
+    }
+
     // Only the newest species read fills the bulk picker: a typed search that answers after the
     // field was cleared would otherwise sit under "Seen at this feeder" (#1175).
     const bulkSpeciesSearch = createLatestRequest();
@@ -321,6 +342,7 @@
             let nextOther: number | null = null;
             let nextUnit: 'visits' | 'captures' = 'captures';
             let pairRead: Promise<EventsCountResponse | null> | null = null;
+            let availabilityRead: Promise<Detection[]> | null = null;
             let nextVisits: DetectionVisit[] = [];
             let nextPrevious: DetectionVisit | null = null;
             if (gardenOnly) {
@@ -387,13 +409,7 @@
                         multipleSpeciesOnly,
                         ownerConfirmedOnly
                     };
-                    // Counting the visits groups the whole period, seconds on a long history, so the list
-                    // never waits for it: the plain count it pages by comes first, and the pair, both
-                    // figures from one reading, replaces it when it lands. A failed pair leaves the count.
-                    pairRead = fetchEventsCount({ ...counted, withVisitCount: true, requestKey: EVENTS_PAGE_REQUEST_KEYS.pair })
-                        .then((pair) => pair, () => null);
-                    const [captures, countRes] = await Promise.all([
-                    fetchEvents({
+                    const listOptions = {
                         limit: pageSize,
                         offset: (currentPage - 1) * pageSize,
                         ...range.request,
@@ -405,7 +421,16 @@
                         favoritesOnly,
                         audioConfirmedOnly,
                         multipleSpeciesOnly,
-                        ownerConfirmedOnly,
+                        ownerConfirmedOnly
+                    } as const;
+                    // Counting the visits groups the whole period, seconds on a long history, so the list
+                    // never waits for it: the plain count it pages by comes first, and the pair, both
+                    // figures from one reading, replaces it when it lands. A failed pair leaves the count.
+                    pairRead = fetchEventsCount({ ...counted, withVisitCount: true, requestKey: EVENTS_PAGE_REQUEST_KEYS.pair })
+                        .then((pair) => pair, () => null);
+                    const [captures, countRes] = await Promise.all([
+                    fetchEvents({
+                        ...listOptions,
                         fields: 'list',
                         requestKey: EVENTS_PAGE_REQUEST_KEYS.list
                     }),
@@ -413,6 +438,15 @@
                     ]);
                     newEvents = captures;
                     nextTotal = countRes.count;
+                    if (captures.some((event) => event.frigate_event_check === 'not_checked')) {
+                        // The list paints before Frigate answers. This read joins the same
+                        // single-flight checks, then updates only media flags after first paint.
+                        availabilityRead = fetchEvents({
+                            ...listOptions,
+                            fields: 'detail',
+                            requestKey: EVENTS_PAGE_REQUEST_KEYS.availability
+                        });
+                    }
                 }
             } finally {
                 // A read replaced meanwhile, by another read or by Garden animals alone, asks for no counts.
@@ -445,6 +479,13 @@
             }
             shownWindow.publish(range);
             events = newEvents;
+            void availabilityRead?.then((refreshed) => {
+                if (load.isCurrent()) events = mergeMediaAvailability(events, refreshed);
+            }).catch((readError: unknown) => {
+                if (!(readError instanceof Error && readError.name === 'AbortError')) {
+                    console.debug('Event media availability refresh did not complete', readError);
+                }
+            });
             pageVisits = nextVisits;
             unnamedSinceVisitRead = new Set();
             previousVisit = nextPrevious;

@@ -117,6 +117,13 @@ describe('Explorer page layout', () => {
         expect(detectionSyncSource).toContain('asText(d.ai_analysis_timestamp)');
     });
 
+    it('revalidates provisional Frigate media without blocking the first paint', () => {
+        expect(eventsSource).toContain("event.frigate_event_check === 'not_checked'");
+        expect(eventsSource).toContain("fields: 'detail'");
+        expect(eventsSource).toContain('EVENTS_PAGE_REQUEST_KEYS.availability');
+        expect(eventsSource).toContain('events = mergeMediaAvailability(events, refreshed)');
+    });
+
     it('refreshes filter metadata after delete and hide mutations', () => {
         expect(eventsSource).toContain('await refreshEventMetadata(true);');
     });

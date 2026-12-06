@@ -111,9 +111,10 @@ class FrigateEventAvailability:
         now = self._clock()
         self._cache.pop(event_id, None)
         self._cache[event_id] = _CachedAvailability(answer.copy(), now + self._ttl)
-        expired = [key for key, entry in self._cache.items() if entry.expires_at <= now and key != event_id]
-        for key in expired:
-            self._cache.pop(key, None)
+        # Expired answers remain useful as stale-while-revalidate fallbacks. In
+        # particular, refreshing one event must not discard another event's last
+        # successful answer while that event is still in flight (or if its refresh
+        # fails). The entry bound below is the cache's eviction policy.
         while len(self._cache) > self._max_entries:
             self._cache.pop(next(iter(self._cache)))
 

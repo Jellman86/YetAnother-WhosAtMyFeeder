@@ -81,3 +81,36 @@ async def test_stale_answer_is_served_while_one_refresh_runs():
     release.set()
     await coordinator.wait_for_refreshes()
     assert coordinator.cached("evt") == refreshed
+
+
+@pytest.mark.asyncio
+async def test_refreshing_one_event_keeps_another_stale_answer_until_replaced():
+    now = 10.0
+    coordinator = FrigateEventAvailability(ttl_seconds=60, clock=lambda: now)
+
+    async def initial(_event_id):
+        return ANSWER
+
+    await coordinator.resolve_many(["evt-a", "evt-b"], initial)
+    now = 71.0
+
+    b_started = asyncio.Event()
+    b_release = asyncio.Event()
+
+    async def refresh_b(_event_id):
+        b_started.set()
+        await b_release.wait()
+        return {**ANSWER, "has_snapshot": False}
+
+    coordinator.refresh(["evt-b"], refresh_b)
+    await b_started.wait()
+
+    async def refresh_a(_event_id):
+        return {**ANSWER, "has_clip": False}
+
+    await coordinator.resolve("evt-a", refresh_a)
+    assert coordinator.cached("evt-b", allow_stale=True) == ANSWER
+
+    b_release.set()
+    await coordinator.wait_for_refreshes()
+    assert coordinator.cached("evt-b") == {**ANSWER, "has_snapshot": False}

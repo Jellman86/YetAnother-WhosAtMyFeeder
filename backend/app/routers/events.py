@@ -443,10 +443,17 @@ async def list_clip_availability(events: list[StoredDetection]) -> dict[str, Eve
             answers[event_id] = await _check_clip_availability(event_id)
             continue
         cached = frigate_event_availability.cached(event_id, allow_stale=True)
+        local = await cached_media_flags(event_id)
         if cached is not None:
-            answers[event_id] = cached
+            # Frigate answers are cached briefly, but local archives can appear at
+            # any time. Merge them on every list read so a newly saved clip or
+            # snapshot is never hidden behind an older upstream answer.
+            answers[event_id] = {
+                **cached,
+                "has_clip": cached["has_clip"] or local["has_clip"],
+                "has_snapshot": cached["has_snapshot"] or local["has_snapshot"],
+            }
         else:
-            local = await cached_media_flags(event_id)
             status = getattr(event, "frigate_status", None)
             known_missing = status in {"missing", "not_retained"}
             answers[event_id] = {

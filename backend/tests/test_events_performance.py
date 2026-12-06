@@ -143,3 +143,40 @@ async def test_list_availability_returns_local_state_before_background_frigate_r
     finally:
         release.set()
         await events_router.frigate_event_availability.clear()
+
+
+@pytest.mark.asyncio
+async def test_list_availability_merges_current_local_media_into_cached_frigate_answer(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.routers import events as events_router
+
+    await events_router.frigate_event_availability.clear()
+    upstream = {
+        "has_frigate_event": True,
+        "frigate_event_check": "found",
+        "has_clip": False,
+        "has_snapshot": False,
+    }
+
+    async def check(_event_id):
+        return upstream
+
+    async def local(_event_id):
+        return {"has_clip": True, "has_snapshot": True}
+
+    try:
+        await events_router.frigate_event_availability.resolve("evt-local", check)
+        monkeypatch.setattr(events_router, "cached_media_flags", local)
+        event = SimpleNamespace(frigate_event="evt-local", frigate_status="present")
+
+        result = await events_router.list_clip_availability([event])
+
+        assert result["evt-local"] == {
+            "has_frigate_event": True,
+            "frigate_event_check": "found",
+            "has_clip": True,
+            "has_snapshot": True,
+        }
+    finally:
+        await events_router.frigate_event_availability.clear()
