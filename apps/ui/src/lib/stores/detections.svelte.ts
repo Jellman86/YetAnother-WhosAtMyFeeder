@@ -344,6 +344,7 @@ export class DetectionsStore {
             fetchEvents({
                 limit: this.MAX_ITEMS,
                 startDate,
+                fields: 'list',
                 requestKey: DETECTIONS_STORE_REQUEST_KEYS.list
             }),
             fetchEventsCount({

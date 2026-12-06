@@ -1,6 +1,7 @@
 import type { Detection } from '../api';
 import { buildReviewQueue } from '../utils/review-queue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import detectionsSource from './detections.svelte.ts?raw';
 
 const fetchEvents = vi.fn();
 const fetchEventsCount = vi.fn();
@@ -557,5 +558,16 @@ describe('a narrowing of what a visitor may see', () => {
         store.markPublicHistoryNarrowed();
         expect(store.publicNarrowingEpoch).not.toBe(requestedAt);
         expect(store.publicNarrowingEpoch).toBeGreaterThan(requestedAt);
+    });
+});
+
+
+describe('recent dashboard history request', () => {
+    it('uses the non-blocking event-list availability path', () => {
+        const read = detectionsSource.slice(
+            detectionsSource.indexOf('private async readRecentHistory()'),
+            detectionsSource.indexOf('addDetection(', detectionsSource.indexOf('private async readRecentHistory()'))
+        );
+        expect(read).toContain("fields: 'list'");
     });
 });

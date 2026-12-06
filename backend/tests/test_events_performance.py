@@ -95,3 +95,88 @@ async def test_clip_checks_use_a_short_explicit_frigate_timeout():
     }
     assert get_event.await_count == 2
     assert all(call.kwargs["timeout"] == CLIP_CHECK_TIMEOUT_SECONDS for call in get_event.await_args_list)
+
+
+@pytest.mark.asyncio
+async def test_list_availability_returns_local_state_before_background_frigate_refresh(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from app.routers import events as events_router
+
+    await events_router.frigate_event_availability.clear()
+    started = asyncio.Event()
+    release = asyncio.Event()
+    upstream = {
+        "has_frigate_event": True,
+        "frigate_event_check": "found",
+        "has_clip": True,
+        "has_snapshot": True,
+    }
+
+    async def check(_event_id):
+        started.set()
+        await release.wait()
+        return upstream
+
+    async def local(_event_id):
+        return {"has_clip": False, "has_snapshot": False}
+
+    monkeypatch.setattr(events_router, "_check_clip_availability", check)
+    monkeypatch.setattr(events_router, "cached_media_flags", local)
+    event = SimpleNamespace(frigate_event="evt-background", frigate_status="present")
+
+    try:
+        first = await asyncio.wait_for(events_router.list_clip_availability([event]), timeout=0.1)
+        assert first["evt-background"] == {
+            "has_frigate_event": True,
+            "frigate_event_check": "not_checked",
+            "has_clip": False,
+            "has_snapshot": False,
+        }
+        await started.wait()
+        release.set()
+        await events_router.frigate_event_availability.wait_for_refreshes()
+
+        second = await events_router.list_clip_availability([event])
+        assert second["evt-background"] == upstream
+    finally:
+        release.set()
+        await events_router.frigate_event_availability.clear()
+
+
+@pytest.mark.asyncio
+async def test_list_availability_merges_current_local_media_into_cached_frigate_answer(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.routers import events as events_router
+
+    await events_router.frigate_event_availability.clear()
+    upstream = {
+        "has_frigate_event": True,
+        "frigate_event_check": "found",
+        "has_clip": False,
+        "has_snapshot": False,
+    }
+
+    async def check(_event_id):
+        return upstream
+
+    async def local(_event_id):
+        return {"has_clip": True, "has_snapshot": True}
+
+    try:
+        await events_router.frigate_event_availability.resolve("evt-local", check)
+        monkeypatch.setattr(events_router, "cached_media_flags", local)
+        event = SimpleNamespace(frigate_event="evt-local", frigate_status="present")
+
+        result = await events_router.list_clip_availability([event])
+
+        assert result["evt-local"] == {
+            "has_frigate_event": True,
+            "frigate_event_check": "found",
+            "has_clip": True,
+            "has_snapshot": True,
+        }
+    finally:
+        await events_router.frigate_event_availability.clear()

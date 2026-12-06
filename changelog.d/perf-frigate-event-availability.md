@@ -1,0 +1,1 @@
+- Event pages now load from YA-WAMF's own media state and briefly cached Frigate answers while stale checks refresh in the background. Concurrent page loads share each event check and use at most six Frigate requests at once, preventing misleading timeout storms during navigation.
