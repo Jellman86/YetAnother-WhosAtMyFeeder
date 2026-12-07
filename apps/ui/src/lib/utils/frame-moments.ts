@@ -248,6 +248,24 @@ export function isProtectedChoice(moment: FrameMoment, protectedIds: ReadonlySet
     return momentCandidateIds(moment).some((candidateId) => protectedIds.has(candidateId));
 }
 
+export type PhotoChoiceRemovalBlockReason = 'current' | 'as_recorded_protected' | 'protected';
+
+/**
+ * Why a photo choice cannot be removed right now, or null when it can be removed immediately (#1233).
+ *
+ * The active photograph, a protected original camera frame, and another server-protected choice
+ * each stay disabled to match the server's data-integrity invariant, but carry distinct reasons.
+ */
+export function photoChoiceRemovalBlockReason(
+    moment: FrameMoment,
+    current: FrameMoment | null,
+    protectedIds: ReadonlySet<string>
+): PhotoChoiceRemovalBlockReason | null {
+    if (current?.key === moment.key) return 'current';
+    if (!isProtectedChoice(moment, protectedIds)) return null;
+    return moment.asRecorded ? 'as_recorded_protected' : 'protected';
+}
+
 /** The candidate a moment stands for: close on the bird when it can be, the whole scene otherwise. */
 export function preferredCandidate(moment: FrameMoment): SnapshotCandidate | null {
     if (moment.choice === 'previous') return moment.previous;

@@ -15,6 +15,8 @@
   "multiple_species_hint": "Mindestens zwei benannte Arten in einer analysierten Aufnahme.",
   "remove_photo": "Fotoauswahl entfernen",
   "choose_first": "Wählen Sie ein anderes Foto, bevor Sie dieses entfernen.",
+  "original_photo_protected": "Das Originalbild bleibt bei dieser Aufnahme.",
+  "protected_photo_choice": "Wird behalten, da dies noch das gespeicherte Foto sein könnte. Wählen Sie ein Foto für diese Aufnahme, bevor Sie es entfernen.",
   "photo_removed": "Foto aus der Auswahl entfernt.",
   "remove_failed": "Diese Fotoauswahl konnte nicht geändert werden. Versuchen Sie es erneut.",
   "open_capture_at": "Aufnahme von {species} um {time} öffnen",
