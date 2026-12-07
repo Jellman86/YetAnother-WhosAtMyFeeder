@@ -258,9 +258,19 @@ describe('removing a photo choice removes the thumbnail, not one framing of it (
     });
 
     it('protects a choice when the server protects any of its framings, the original included (#1131)', () => {
-        expect(stripSource).toContain('return isCurrent(moment) || isProtectedChoice(moment, protectedChoiceIds);');
+        expect(stripSource).toContain('return photoChoiceRemovalBlockReason(moment, current, protectedChoiceIds);');
         expect(modalSource).toContain('protectedChoiceIds={protectedPhotoChoiceIds}');
         expect(modalSource).toContain('protectedPhotoChoiceIds = new Set(response.protected_photo_choice_ids ?? []);');
+    });
+
+    it('explains why removal is blocked separately for the active photo, protected original frame, and other protected choices (#1233)', () => {
+        expect(stripSource).toContain("if (reason === 'current')");
+        expect(stripSource).toContain("$_('visits.choose_first'");
+        expect(stripSource).toContain("if (reason === 'as_recorded_protected')");
+        expect(stripSource).toContain("$_('visits.original_photo_protected'");
+        expect(stripSource).toContain("$_('visits.protected_photo_choice'");
+        expect(stripSource).toContain('disabled={busy || blockReason !== null}');
+        expect(stripSource).toContain('data-frame-strip-remove-reason={blockReason}');
     });
 
     it('keeps the strip, and its Undo, while the last removal can be undone even when no choice is left', () => {
