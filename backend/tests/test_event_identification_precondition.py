@@ -270,3 +270,52 @@ def test_the_conflict_is_part_of_the_api_contract():
         "common_name",
         "manual_tagged",
     }
+
+
+@pytest.mark.asyncio
+async def test_a_stale_confirm_returns_localized_current_common_name_for_non_english_reader(client: httpx.AsyncClient):
+    event_id = f"precondition-{uuid.uuid4().hex[:10]}"
+    chaffinch_taxa_id = 918000 + int(uuid.uuid4().hex[:4], 16)
+    await _seed(event_id)
+    try:
+        async with get_db() as db:
+            await db.execute(
+                "INSERT OR REPLACE INTO taxonomy_cache (scientific_name, common_name, taxa_id) VALUES (?, ?, ?)",
+                ("Fringilla coelebs", "Common Chaffinch", chaffinch_taxa_id),
+            )
+            await db.execute(
+                "INSERT OR REPLACE INTO taxonomy_translations (taxa_id, language_code, common_name) VALUES (?, ?, ?)",
+                (chaffinch_taxa_id, "de", "Buchfink"),
+            )
+            await db.execute(
+                """UPDATE detections SET display_name = ?, category_name = ?, scientific_name = ?,
+                   common_name = ?, taxa_id = ?, manual_tagged = 1 WHERE frigate_event = ?""",
+                (
+                    "Common Chaffinch",
+                    "Fringilla coelebs",
+                    "Fringilla coelebs",
+                    "Common Chaffinch",
+                    chaffinch_taxa_id,
+                    event_id,
+                ),
+            )
+            await db.commit()
+
+        names, audio, broadcast = _quiet_services()
+        with names, audio, broadcast:
+            response = await client.patch(
+                f"/api/events/{event_id}",
+                json={"display_name": "Eurasian Bullfinch", "expected_category_name": "Pyrrhula pyrrhula"},
+                headers={"Accept-Language": "de"},
+            )
+
+        assert response.status_code == 409, response.text
+        detail = response.json()["detail"]
+        assert detail["current"]["common_name"] == "Buchfink"
+        assert "Buchfink" in detail["message"]
+    finally:
+        async with get_db() as db:
+            await db.execute("DELETE FROM taxonomy_translations WHERE taxa_id = ?", (chaffinch_taxa_id,))
+            await db.execute("DELETE FROM taxonomy_cache WHERE taxa_id = ?", (chaffinch_taxa_id,))
+            await db.commit()
+        await _cleanup(event_id)

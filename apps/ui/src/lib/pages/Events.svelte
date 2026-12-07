@@ -1393,6 +1393,9 @@
                         ...event,
                         display_name: appliedSpecies,
                         category_name: selection.scientific_name ?? selection.display_name ?? selection.id,
+                        scientific_name: selection.scientific_name ?? null,
+                        common_name: selection.common_name ?? null,
+                        taxa_id: selection.taxa_id ?? null,
                         manual_tagged: true
                     }
                     : event
@@ -1407,6 +1410,9 @@
                         ...existing,
                         display_name: appliedSpecies,
                         category_name: selection.scientific_name ?? selection.display_name ?? selection.id,
+                        scientific_name: selection.scientific_name ?? null,
+                        common_name: selection.common_name ?? null,
+                        taxa_id: selection.taxa_id ?? null,
                         manual_tagged: true
                     });
                 }

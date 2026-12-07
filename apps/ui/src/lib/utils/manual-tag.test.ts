@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Detection, UpdateDetectionResult } from '../api';
+import { getBirdNames } from '../naming';
 import { applyManualTagResult } from './manual-tag';
 import { buildReviewQueue } from './review-queue';
 
@@ -130,5 +131,74 @@ describe('applyManualTagResult', () => {
         expect(renamed.model_name).toBeNull();
         expect(renamed.model_artifact_id).toBeNull();
         expect(renamed.model_output_index).toBeNull();
+    });
+
+    it('displays localized common names immediately across naming preferences without reload', () => {
+        const result = {
+            status: 'updated',
+            event_id: 'event-1',
+            new_species: 'Great Tit',
+            old_species: 'Blue Tit',
+            category_name: 'Parus major',
+            scientific_name: 'Parus major',
+            common_name: 'Большая синица',
+            taxa_id: 145252,
+            manual_tagged: true
+        } satisfies UpdateDetectionResult;
+
+        const updated = applyManualTagResult(detection, result);
+
+        expect(updated).toMatchObject({
+            display_name: 'Great Tit',
+            category_name: 'Parus major',
+            scientific_name: 'Parus major',
+            common_name: 'Большая синица',
+            taxa_id: 145252,
+            manual_tagged: true
+        });
+        expect(getBirdNames(updated, true, false)).toEqual({
+            primary: 'Большая синица',
+            secondary: 'Parus major'
+        });
+        expect(getBirdNames(updated, true, true)).toEqual({
+            primary: 'Parus major',
+            secondary: 'Большая синица'
+        });
+        expect(getBirdNames(updated, false, false)).toEqual({
+            primary: 'Parus major',
+            secondary: null
+        });
+    });
+
+    it('preserves existing localized common name on an unchanged confirmation if omitted, and clears it on update to Unknown Bird', () => {
+        const localizedDetection: Detection = {
+            ...detection,
+            common_name: 'Обыкновенная лазоревка'
+        };
+
+        const confirmed = applyManualTagResult(localizedDetection, {
+            status: 'unchanged',
+            event_id: 'event-1',
+            new_species: 'Blue Tit',
+            manual_tagged: true
+        });
+        expect(confirmed.common_name).toBe('Обыкновенная лазоревка');
+        expect(confirmed.scientific_name).toBe('Cyanistes caeruleus');
+        expect(confirmed.taxa_id).toBe(144028);
+
+        const unknown = applyManualTagResult(localizedDetection, {
+            status: 'updated',
+            event_id: 'event-1',
+            new_species: 'Unknown Bird',
+            category_name: 'Unknown Bird',
+            scientific_name: null,
+            common_name: null,
+            taxa_id: null,
+            manual_tagged: true
+        });
+        expect(unknown.display_name).toBe('Unknown Bird');
+        expect(unknown.common_name).toBeNull();
+        expect(unknown.scientific_name).toBeNull();
+        expect(unknown.taxa_id).toBeNull();
     });
 });

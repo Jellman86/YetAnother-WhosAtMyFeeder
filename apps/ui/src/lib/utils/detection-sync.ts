@@ -11,6 +11,10 @@ function detectionSyncSignature(d: Detection): string {
     return [
         asText(d.frigate_event),
         asText(d.display_name),
+        asText(d.category_name),
+        asText(d.scientific_name),
+        asText(d.common_name),
+        asNumber(d.taxa_id),
         asNumber(d.score),
         asFlag(d.manual_tagged),
         asFlag(d.is_hidden),

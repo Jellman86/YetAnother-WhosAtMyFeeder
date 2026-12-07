@@ -91,7 +91,7 @@ interface NotificationCenterLike {
 interface DetectionsStoreLike {
     setConnected(value: boolean): void;
     addDetection(detection: Detection): void;
-    updateDetection(detection: Detection): void;
+    updateDetection(detection: Detection, options?: { fromSse?: boolean }): void;
     removeDetection(eventId: string, timestamp?: string): void;
     startReclassification(eventId: string, totalFrames: number, strategy: string | null): void;
     updateReclassificationProgress(
@@ -491,7 +491,7 @@ export class LiveUpdateCoordinator {
                     this.deps.logger.error('SSE Invalid detection_updated data', undefined, { payload });
                     return;
                 }
-                this.deps.detectionsStore.updateDetection(toDetection(payload.data));
+                this.deps.detectionsStore.updateDetection(toDetection(payload.data), { fromSse: true });
                 this.reconcileReclassifyFromDetectionUpdate(payload.data);
                 return;
             }
