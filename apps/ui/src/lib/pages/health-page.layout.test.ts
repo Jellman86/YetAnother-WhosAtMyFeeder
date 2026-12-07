@@ -4,6 +4,7 @@ import appSource from '../../App.svelte?raw';
 import tabsSource from '../components/settings/SettingsTabs.svelte?raw';
 import panelSource from '../components/settings/SystemHealthPanel.svelte?raw';
 import errorsSource from './Errors.svelte?raw';
+import dismissedItemsSource from '../components/HealthDismissedItems.svelte?raw';
 import sidebarSource from '../components/Sidebar.svelte?raw';
 import enSettings from '../i18n/locales/en/settings.json';
 import enStatus from '../i18n/locales/en/status.json';
@@ -170,6 +171,14 @@ describe('Health page', () => {
         expect(errorsSource.indexOf('data-diagnostics-export')).toBeGreaterThan(side);
         // The two history lists sit side by side at 1024px and stack in the side column from 1280px.
         expect(errorsSource).toContain('<div class="grid grid-cols-1 gap-6 lg:grid-cols-2 xl:grid-cols-1">');
+    });
+
+    it('moves focus after dismiss and restore without scrolling the viewport (#1229)', () => {
+        expect(dismissedItemsSource).toContain('toggle.focus({ preventScroll: true })');
+        expect(dismissedItemsSource).not.toMatch(/\.focus\(\s*\)/);
+        expect(errorsSource).toContain('button?.focus({ preventScroll: true })');
+        expect(errorsSource).toContain('dismissNoticeLines[card]?.focus({ preventScroll: true })');
+        expect(errorsSource).not.toMatch(/\.focus\(\s*\)/);
     });
 });
 

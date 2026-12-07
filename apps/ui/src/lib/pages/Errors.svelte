@@ -208,12 +208,16 @@
         const other: DismissedCard = card === 'earlier' ? 'backend' : 'earlier';
         if (dismissedLists[card]?.focusToggle()) return;
         if (dismissedLists[other]?.focusToggle()) return;
-        dismissNoticeLines[card]?.focus();
+        focusDismissNotice(card);
+    }
+
+    function focusDismissNotice(card: DismissedCard): void {
+        dismissNoticeLines[card]?.focus({ preventScroll: true });
     }
 
     function focusDismissButton(key: string): boolean {
         const button = document.querySelector<HTMLButtonElement>(`[data-health-dismiss-key="${CSS.escape(key)}"]`);
-        button?.focus();
+        button?.focus({ preventScroll: true });
         return button !== null;
     }
     let startupWarnings = $derived(workspacePayload?.startup_warnings ?? []);
@@ -365,11 +369,11 @@
             } else if (outcome === 'happened_again') {
                 dismissNotice = { card, tone: 'info', message: $_('jobs.health_dismiss.happened_again', { default: 'It happened again while this page was open, so it is still listed. Dismiss it again to hide the newer occurrence too.' }) };
                 await tick();
-                if (!focusDismissButton(key)) dismissNoticeLines[card]?.focus();
+                if (!focusDismissButton(key)) focusDismissNotice(card);
             } else {
                 dismissNotice = { card, tone: 'info', message: $_('jobs.health_dismiss.already_cleared', { default: 'This had already left the error history, for example after Clear error history or a restart, so there was nothing to dismiss.' }) };
                 await tick();
-                dismissNoticeLines[card]?.focus();
+                focusDismissNotice(card);
             }
         } catch (error) {
             dismissNotice = { card, tone: 'error', message: $_('jobs.health_dismiss.dismiss_failed', { default: 'That could not be dismissed. Try again; if it keeps failing, check that YA-WAMF is running.' }) };
@@ -404,7 +408,7 @@
             } else {
                 dismissNotice = { card, tone: 'info', message: restoredText };
                 await tick();
-                dismissNoticeLines[card]?.focus();
+                focusDismissNotice(card);
             }
         } catch (error) {
             dismissNotice = { card, tone: 'error', message: $_('jobs.health_dismiss.restore_failed', { default: 'That could not be restored. Try again; if it keeps failing, check that YA-WAMF is running.' }) };
