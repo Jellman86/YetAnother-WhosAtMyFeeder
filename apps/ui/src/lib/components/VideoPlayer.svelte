@@ -17,6 +17,7 @@
         type VideoShareLinkItem
     } from '../api';
     import { authStore } from '../stores/auth.svelte';
+    import { lockDocumentScroll } from '../utils/document-scroll-lock';
     import { canDownloadRecordClip } from '../utils/record-access';
     import { toastStore } from '../stores/toast.svelte';
     import { logger } from '../utils/logger';
@@ -129,13 +130,7 @@
     });
     let activeMediaElement: HTMLVideoElement | null = null;
     let detachMediaListeners: (() => void) | null = null;
-    let previousBodyPosition = '';
-    let previousBodyTop = '';
-    let previousBodyWidth = '';
-    let previousBodyOverflow = '';
-    let previousHtmlOverflow = '';
-    let scrollLockY = 0;
-    let scrollLocked = false;
+    let releaseScrollLock: (() => void) | null = null;
 
     const maxRetries = 2;
     const SHARE_EXPIRY_PRESETS = [
@@ -152,37 +147,6 @@
             return fallback;
         }
         return parsed;
-    }
-
-    function lockDocumentScroll(): void {
-        if (scrollLocked || typeof document === 'undefined' || typeof window === 'undefined') return;
-        const body = document.body;
-        const html = document.documentElement;
-        scrollLockY = window.scrollY;
-        previousBodyPosition = body.style.position;
-        previousBodyTop = body.style.top;
-        previousBodyWidth = body.style.width;
-        previousBodyOverflow = body.style.overflow;
-        previousHtmlOverflow = html.style.overflow;
-        body.style.position = 'fixed';
-        body.style.top = `-${scrollLockY}px`;
-        body.style.width = '100%';
-        body.style.overflow = 'hidden';
-        html.style.overflow = 'hidden';
-        scrollLocked = true;
-    }
-
-    function unlockDocumentScroll(): void {
-        if (!scrollLocked || typeof document === 'undefined' || typeof window === 'undefined') return;
-        const body = document.body;
-        const html = document.documentElement;
-        body.style.position = previousBodyPosition;
-        body.style.top = previousBodyTop;
-        body.style.width = previousBodyWidth;
-        body.style.overflow = previousBodyOverflow;
-        html.style.overflow = previousHtmlOverflow;
-        window.scrollTo(0, scrollLockY);
-        scrollLocked = false;
     }
 
     function formatRemaining(seconds: number): string {
@@ -760,7 +724,7 @@
     onMount(() => {
         mounted = true;
         recordingClipState = initialFullVisitPromoted ? 'complete' : 'none';
-        lockDocumentScroll();
+        releaseScrollLock = lockDocumentScroll();
         logger.info('video_player_modal_open', { frigateEvent });
         if (shareToken) {
             void fetchVideoShareInfo(frigateEvent, shareToken)
@@ -815,7 +779,8 @@
         destroyHlsInstance();
         if (videoElement) resetMediaSource(videoElement);
         activeMediaElement = null;
-        unlockDocumentScroll();
+        releaseScrollLock?.();
+        releaseScrollLock = null;
         logger.info('video_player_modal_close', { frigateEvent });
         restoreFocusElement?.focus?.();
     });
