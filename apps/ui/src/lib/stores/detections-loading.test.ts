@@ -559,3 +559,53 @@ describe('a narrowing of what a visitor may see', () => {
         expect(store.publicNarrowingEpoch).toBeGreaterThan(requestedAt);
     });
 });
+
+it('keeps localized common_name when an unlocalized SSE detection_updated arrives for the same species in a non-English UI', async () => {
+    const { activateApiLanguage } = await import('../i18n/api-language.svelte');
+    const { DetectionsStore } = await import('./detections.svelte');
+    activateApiLanguage('ru');
+    try {
+        const store = new DetectionsStore();
+        const localized = {
+            frigate_event: 'sse-ru-1',
+            display_name: 'Great Tit',
+            category_name: 'Parus major',
+            scientific_name: 'Parus major',
+            common_name: 'Большая синица',
+            taxa_id: 145252,
+            manual_tagged: true,
+            score: 0.9,
+            detection_time: '2026-08-12T08:00:00Z',
+            camera_name: 'front'
+        } as Detection;
+        store.detections = [localized];
+        store.updateDetection(localized);
+
+        // SSE broadcasts raw stored English common_name for the same species.
+        store.updateDetection(
+            { ...localized, common_name: 'Great Tit', is_favorite: true },
+            { fromSse: true }
+        );
+
+        expect(store.detections[0].common_name).toBe('Большая синица');
+        expect(store.detections[0].is_favorite).toBe(true);
+        expect(store.getDetectionPatch('sse-ru-1')?.common_name).toBe('Большая синица');
+
+        // When SSE reports a genuinely different species, it replaces the old name.
+        store.updateDetection(
+            {
+                ...localized,
+                display_name: 'Blue Tit',
+                category_name: 'Cyanistes caeruleus',
+                scientific_name: 'Cyanistes caeruleus',
+                common_name: 'Blue Tit',
+                taxa_id: 144028
+            },
+            { fromSse: true }
+        );
+        expect(store.detections[0].common_name).toBe('Blue Tit');
+        expect(store.detections[0].taxa_id).toBe(144028);
+    } finally {
+        activateApiLanguage('en');
+    }
+});

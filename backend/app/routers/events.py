@@ -31,6 +31,7 @@ from app.services.detection_presenter import (
     PresentationScope,
     detection_model_provenance,
     present_detections,
+    present_names,
     video_classification_model_name,
 )
 from app.services.explorer_search import bird_taxon_members
@@ -1841,15 +1842,24 @@ async def _identification_changed(repo: DetectionRepository, event_id: str, lang
     current = await repo.get_by_frigate_event(event_id)
     if current is None:
         return HTTPException(status_code=404, detail=i18n_service.translate("errors.detection_not_found", lang))
-    species = current.display_name or current.category_name or ""
+    names = await present_names(current, lang, repo.db)
+    species = (
+        (
+            names.common_name
+            if settings.classification.display_common_names and names.common_name
+            else names.display_name
+        )
+        or names.category_name
+        or ""
+    )
     detail = IdentificationChangedDetail(
         code="identification_changed",
         message=i18n_service.translate("errors.events.identification_changed", lang, species=species),
         current=CurrentIdentification(
-            display_name=current.display_name,
-            category_name=current.category_name,
-            scientific_name=current.scientific_name,
-            common_name=current.common_name,
+            display_name=names.display_name,
+            category_name=names.category_name,
+            scientific_name=names.scientific_name,
+            common_name=names.common_name,
             manual_tagged=bool(current.manual_tagged),
         ),
     )
@@ -2194,6 +2204,48 @@ async def _apply_manual_tag_update(
         "manual_tagged": True,
         "undo_token": undo_token,
     }
+
+
+def _resolve_catalogue_language_name(scientific_name: str, lang: str) -> str | None:
+    """Offline fallback to the bundled species catalogue when no iNaturalist translation is available."""
+    from app.services.species_catalog_resolver import species_catalog_resolver
+    from app.services.species_names import species_name_lookup
+
+    species_id, status = species_catalog_resolver.resolve_scientific_name(scientific_name)
+    if status != "resolved" or species_id is None:
+        return None
+    entry = species_name_lookup.language_names([species_id], language=lang).get(species_id)
+    return entry.in_language if entry and entry.in_language else None
+
+
+async def _localize_manual_tag_result(result: dict, lang: str) -> dict:
+    """Localize `common_name` for the request language without holding a pooled DB connection."""
+    taxa_id = result.get("taxa_id")
+    scientific_name = result.get("scientific_name")
+    if not taxa_id and not scientific_name:
+        return result
+
+    resolved_common: str | None = None
+    if taxa_id:
+        if lang != "en":
+            resolved_common = await taxonomy_service.get_localized_common_name(int(taxa_id), lang)
+        else:
+            resolved_common = await taxonomy_service.get_canonical_english_name(int(taxa_id))
+
+    if not resolved_common and lang != "en" and scientific_name:
+        try:
+            resolved_common = await asyncio.to_thread(_resolve_catalogue_language_name, str(scientific_name), lang)
+        except Exception as exc:  # pragma: no cover - catalogue is optional
+            log.debug(
+                "Species catalogue localization fallback failed",
+                scientific_name=scientific_name,
+                lang=lang,
+                error=safe_error_message(exc),
+            )
+
+    if resolved_common:
+        result["common_name"] = resolved_common
+    return result
 
 
 async def _photo_follows_species(result: dict, requested_species: str) -> bool:
@@ -2646,6 +2698,7 @@ async def update_event(
             record_undo=True,
         )
     result["photo_changed"] = await _photo_follows_species(result, update_request.display_name)
+    result = await _localize_manual_tag_result(result, lang)
     if result["photo_changed"]:
         # Undo cannot put the uploaded video's photo back, so it does not offer to.
         decision_undo_ledger.discard(result["undo_token"])
