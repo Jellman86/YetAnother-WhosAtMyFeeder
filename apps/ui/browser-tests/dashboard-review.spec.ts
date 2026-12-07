@@ -201,9 +201,8 @@ test('finishing a walkthrough that could not hold everything says more are waiti
     await expect(card.locator('[data-review-queue-count]')).toHaveText('3');
     await card.getByRole('button', { name: 'Work through the queue' }).click();
     const modal = page.locator('[data-review-queue-modal]');
-    // A skipped capture comes round once more at the end (#1183); a second skip leaves it for next time.
-    await modal.getByRole('button', { name: 'Skip for now' }).click();
-    await expect(modal.locator('[data-review-position]')).toHaveText('2 of 2');
+    // Skipping advances past the capture once and defers it on the server (#1183, #1234).
+    await expect(modal.locator('[data-review-position]')).toHaveText('1 of 1');
     await modal.getByRole('button', { name: 'Skip for now' }).click();
     await expect(modal.locator('[data-review-more-waiting]')).toContainText('2 more are waiting');
     await expect(modal.getByRole('heading', { name: 'Queue clear' })).toHaveCount(0);
@@ -482,18 +481,128 @@ for (const ageHours of [72]) {
             await expect(modal.getByRole('link', { name: 'Open this record in Explorer' })).toHaveAttribute('href', '/events?event=blocked-starling');
         }
 
-        const later = () => modal.getByRole('button', { name: 'Skip for now' }).click();
-        await later();
-        await modal.getByRole('button', { name: 'Not a bird, hide it' }).click();
-        await expect(modal.getByRole('link', { name: 'Open this record in Explorer' })).toBeVisible();
+        await modal.getByRole('button', { name: 'Skip for now' }).click();
+        await expect(modal.locator('[data-review-position]')).toHaveText('2 of 2');
         const postWalkthrough = page.waitForResponse(async response => {
             const url = new URL(response.url());
             if (url.pathname !== '/api/events/review-queue' || url.searchParams.get('limit') !== '500') return false;
             return (await response.json()).total === 0;
         });
-        await later();
+        await modal.getByRole('button', { name: 'Not a bird, hide it' }).click();
         await postWalkthrough;
         await expect(modal.getByText('Checking what is still waiting.')).toHaveCount(0);
         await expect(modal).not.toContainText('It stays in the queue.');
     });
 }
+
+test('a background update to another species refreshes an Unknown Bird visit with a one-click Confirm button (#1232)', async ({ page }) => {
+    const unknown = {
+        frigate_event: 'review-bg-race', display_name: 'Unknown Bird', common_name: null, category_name: 'Unknown Bird',
+        scientific_name: null, taxa_id: null, camera_name: 'birdcam',
+        detection_time: new Date(Date.now() - 180000).toISOString(), score: 0.31, manual_tagged: false,
+        classification_input: { source: 'recording_frame', is_cropped: false }
+    };
+    const blueTit = { id: 'Cyanistes caeruleus', display_name: 'Cyanistes caeruleus', scientific_name: 'Cyanistes caeruleus', common_name: 'Blue Tit' };
+    const greatTit = { id: 'Parus major', display_name: 'Parus major', scientific_name: 'Parus major', common_name: 'Great Tit' };
+    // Background worker identified the visit as Blue Tit after the queue opened.
+    const stored = {
+        ...unknown, display_name: 'Blue Tit', common_name: 'Blue Tit', category_name: 'Cyanistes caeruleus',
+        scientific_name: 'Cyanistes caeruleus', taxa_id: 144851, score: 0.55, manual_tagged: false
+    };
+    const writes: Array<{ display_name: string; expected: unknown; status: number }> = [];
+    await page.route(url => url.pathname.startsWith('/api/'), route => {
+        const request = route.request();
+        const path = new URL(request.url()).pathname;
+        if (request.method() === 'PATCH' && path === '/api/events/review-bg-race') {
+            const body = request.postDataJSON() as { display_name: string; expected_category_name?: string };
+            if (body.expected_category_name !== undefined && body.expected_category_name.toLowerCase() !== stored.category_name.toLowerCase()) {
+                writes.push({ display_name: body.display_name, expected: body.expected_category_name, status: 409 });
+                return route.fulfill({ status: 409, json: { detail: {
+                    code: 'identification_changed',
+                    message: `This visit was changed elsewhere. It now reads ${stored.display_name}.`,
+                    current: {
+                        display_name: stored.display_name, category_name: stored.category_name,
+                        scientific_name: stored.scientific_name, common_name: stored.common_name,
+                        manual_tagged: stored.manual_tagged
+                    }
+                } } });
+            }
+            stored.manual_tagged = true;
+            writes.push({ display_name: body.display_name, expected: body.expected_category_name, status: 200 });
+            return route.fulfill({ json: {
+                status: 'unchanged', event_id: unknown.frigate_event, new_species: stored.display_name,
+                category_name: stored.category_name, scientific_name: stored.scientific_name,
+                common_name: stored.common_name, taxa_id: stored.taxa_id, manual_tagged: true
+            } });
+        }
+        if (path === '/api/events') return route.fulfill({ json: [unknown] });
+        if (path === '/api/events/review-queue') {
+            const waiting = stored.manual_tagged ? [] : [{ event: unknown, reason: 'unknown_species' }];
+            return route.fulfill({ json: { items: waiting, total: waiting.length } });
+        }
+        if (path === '/api/species/search') return route.fulfill({ json: [blueTit, greatTit] });
+        if (path.endsWith('/snapshot/candidates')) return route.fulfill({ json: { candidates: [], birds: [] } });
+        if (/\/(?:snapshot|thumbnail)(?:\.jpg)?$/.test(path)) return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"/>' });
+        if (path === '/api/leaderboard/species') return route.fulfill({ json: noSpeciesChecks });
+        return route.fulfill({ status: 503, json: { detail: 'Supporting fixture reading unavailable.' } });
+    });
+
+    await openDashboard(page);
+    await page.locator('[data-dashboard-review-queue]').getByRole('button', { name: 'Work through the queue' }).click();
+    const modal = page.locator('[data-review-queue-modal]');
+    await expect(modal.getByRole('button', { name: /^Confirm / })).toHaveCount(0);
+
+    // Owner picks Great Tit while the background worker already named it Blue Tit -> 409 conflict.
+    await modal.getByRole('button', { name: /^Great Tit .*Identify$/ }).click();
+    await expect.poll(() => writes).toEqual([{ display_name: 'Parus major', expected: 'Unknown Bird', status: 409 }]);
+    await expect(modal.locator('[data-review-reason]')).toContainText('This visit was changed elsewhere. It now reads Blue Tit.');
+
+    // The owner is not trapped: Confirm Blue Tit is offered cleanly in one click.
+    const confirmBlueTit = modal.getByRole('button', { name: 'Confirm Blue Tit', exact: true });
+    await expect(confirmBlueTit).toBeVisible();
+    await confirmBlueTit.click();
+    await expect.poll(() => writes.at(-1)).toEqual({ display_name: 'Blue Tit', expected: 'Cyanistes caeruleus', status: 200 });
+    await expect(modal.getByRole('heading', { name: 'Queue clear' })).toBeVisible();
+});
+
+test('skipping through a two-capture queue keeps the total fixed and never duplicates items (#1234)', async ({ page }) => {
+    const at = (minutes: number): string => new Date(Date.now() - minutes * 60000).toISOString();
+    const items = [
+        { frigate_event: 'skip-one', display_name: 'Unknown Bird', common_name: null, category_name: 'Unknown Bird', camera_name: 'birdcam', detection_time: at(20), score: 0.3, manual_tagged: false },
+        { frigate_event: 'skip-two', display_name: 'Unknown Bird', common_name: null, category_name: 'Unknown Bird', camera_name: 'birdcam', detection_time: at(10), score: 0.3, manual_tagged: false }
+    ];
+    const deferred: string[] = [];
+    await page.route(url => url.pathname.startsWith('/api/'), route => {
+        const request = route.request();
+        const path = new URL(request.url()).pathname;
+        if (request.method() === 'POST' && path.endsWith('/defer-review')) {
+            const id = path.split('/')[3] ?? '';
+            deferred.push(id);
+            return route.fulfill({ json: { event_id: id, deferred: true } });
+        }
+        if (path === '/api/events') return route.fulfill({ json: items });
+        if (path === '/api/events/review-queue') {
+            return route.fulfill({ json: { items: items.map(event => ({ event, reason: 'unknown_species' })), total: items.length } });
+        }
+        if (path === '/api/species/search') return route.fulfill({ json: [] });
+        if (path.endsWith('/snapshot/candidates')) return route.fulfill({ json: { candidates: [], birds: [] } });
+        if (/\/(?:snapshot|thumbnail)(?:\.jpg)?$/.test(path)) return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"/>' });
+        if (path === '/api/leaderboard/species') return route.fulfill({ json: noSpeciesChecks });
+        return route.fulfill({ status: 503, json: { detail: 'Supporting fixture reading unavailable.' } });
+    });
+
+    await openDashboard(page);
+    await page.locator('[data-dashboard-review-queue]').getByRole('button', { name: 'Work through the queue' }).click();
+    const modal = page.locator('[data-review-queue-modal]');
+    await expect(modal.locator('[data-review-position]')).toHaveText('1 of 2');
+    await expect(modal.locator('img[src*="skip-one"]').first()).toBeVisible();
+
+    await modal.getByRole('button', { name: 'Skip for now' }).click();
+    await expect(modal.locator('[data-review-position]')).toHaveText('2 of 2');
+    await expect(modal.locator('img[src*="skip-two"]').first()).toBeVisible();
+
+    await modal.getByRole('button', { name: 'Skip for now' }).click();
+    await expect(modal.getByRole('heading', { name: 'Queue worked through' })).toBeVisible();
+    await expect(modal.locator('[data-review-position]')).toHaveText('0 decided, 2 skipped');
+    await expect.poll(() => deferred).toEqual(['skip-one', 'skip-two']);
+});

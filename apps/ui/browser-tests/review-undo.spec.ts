@@ -188,7 +188,6 @@ test('a capture whose block was undone leaves once another tab decides it', asyn
     await expect(modal.locator('img[src*="review-unknown"]').first()).toBeVisible();
     await expect(modal.getByRole('button', { name: "Confirm Tristram's Starling", exact: true })).toHaveCount(0);
     await modal.getByRole('button', { name: 'Skip for now' }).click();
-    await modal.getByRole('button', { name: 'Skip for now' }).click();
     await expect(modal.locator('[data-review-position]')).toHaveText('0 decided, 1 skipped, 1 no longer waiting');
 });
 
