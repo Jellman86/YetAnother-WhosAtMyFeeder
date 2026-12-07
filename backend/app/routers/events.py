@@ -317,13 +317,16 @@ def _manual_update_is_alias_noop(detection, requested_species: str, resolved_ali
     if requested_norm and requested_norm in existing_names:
         return True
 
+    resolved_scientific = _normalize_species_name(resolved_aliases.get("scientific_name"))
+    existing_scientific = _normalize_species_name(getattr(detection, "scientific_name", None))
+    if resolved_scientific and existing_scientific and resolved_scientific != existing_scientific:
+        return False
+
     existing_taxa_id = getattr(detection, "taxa_id", None)
     resolved_taxa_id = resolved_aliases.get("taxa_id")
     if existing_taxa_id is not None and resolved_taxa_id is not None and existing_taxa_id == resolved_taxa_id:
         return True
 
-    resolved_scientific = _normalize_species_name(resolved_aliases.get("scientific_name"))
-    existing_scientific = _normalize_species_name(getattr(detection, "scientific_name", None))
     if resolved_scientific and (
         (existing_scientific and resolved_scientific == existing_scientific) or resolved_scientific in existing_names
     ):
