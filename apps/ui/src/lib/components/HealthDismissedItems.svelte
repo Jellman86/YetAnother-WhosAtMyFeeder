@@ -36,7 +36,7 @@
      */
     export function focusToggle(): boolean {
         if (!toggle || items.length === 0) return false;
-        toggle.focus();
+        toggle.focus({ preventScroll: true });
         return true;
     }
 </script>
