@@ -324,7 +324,9 @@ def _manual_update_is_alias_noop(detection, requested_species: str, resolved_ali
 
     resolved_scientific = _normalize_species_name(resolved_aliases.get("scientific_name"))
     existing_scientific = _normalize_species_name(getattr(detection, "scientific_name", None))
-    if resolved_scientific and existing_scientific and resolved_scientific == existing_scientific:
+    if resolved_scientific and (
+        (existing_scientific and resolved_scientific == existing_scientific) or resolved_scientific in existing_names
+    ):
         return True
 
     alias_match_names = {_normalize_species_name(name) for name in (resolved_aliases.get("match_names") or [])}
@@ -1832,6 +1834,27 @@ def _shown_identification_stands(detection, expected_category_name: str | None) 
     return (detection.category_name or "").strip().lower() == expected_category_name.strip().lower()
 
 
+def _merge_species_aliases(resolved_aliases: dict, extra: dict) -> dict:
+    """Combine local alias lookup with resolved taxonomy fields for same-species matching."""
+    if not extra:
+        return resolved_aliases
+    merged = dict(resolved_aliases or {})
+    if not merged.get("scientific_name") and extra.get("scientific_name"):
+        merged["scientific_name"] = extra["scientific_name"]
+    if not merged.get("common_name") and extra.get("common_name"):
+        merged["common_name"] = extra["common_name"]
+    if merged.get("taxa_id") is None and extra.get("taxa_id") is not None:
+        merged["taxa_id"] = extra["taxa_id"]
+    match_names = list(merged.get("match_names") or [])
+    for key in ("scientific_name", "common_name"):
+        value = extra.get(key)
+        if value and value not in match_names:
+            match_names.append(value)
+    if match_names:
+        merged["match_names"] = match_names
+    return merged
+
+
 async def _identification_changed(repo: DetectionRepository, event_id: str, lang: str) -> HTTPException:
     """409 for a decision taken on an identification that has since changed elsewhere.
 
@@ -1972,11 +1995,14 @@ async def _apply_manual_tag_update(
         frigate_event=detection.frigate_event,
     )
 
-    async def confirm_existing_species() -> dict:
+    async def confirm_existing_species(
+        *,
+        target=detection,
+        confirm_expected: str | None = expected_category_name,
+    ) -> dict:
+        target_species = target.display_name
         before = await read_before_decision(db, repo, event_id) if record_undo else None
-        if not await repo.confirm_manual_species_tag(
-            frigate_event=event_id, expected_category_name=expected_category_name
-        ):
+        if not await repo.confirm_manual_species_tag(frigate_event=event_id, expected_category_name=confirm_expected):
             await db.rollback()
             raise await _identification_changed(repo, event_id, lang)
         after = await repo.read_decision_state(event_id) if record_undo else None
@@ -1984,7 +2010,7 @@ async def _apply_manual_tag_update(
         undo_token = record_decision(event_id=event_id, kind="confirm", before=before, after=after)
 
         refreshed_detection = await repo.get_by_frigate_event(event_id)
-        payload_source = refreshed_detection or detection
+        payload_source = refreshed_detection or target
         await broadcaster.broadcast(
             {
                 "type": "detection_updated",
@@ -1997,42 +2023,61 @@ async def _apply_manual_tag_update(
         return {
             "status": "unchanged",
             "event_id": event_id,
-            "species": old_species or new_species,
-            "old_species": old_species,
-            "new_species": old_species or new_species,
-            "category_name": detection.category_name,
-            "scientific_name": detection.scientific_name,
-            "common_name": detection.common_name,
-            "taxa_id": detection.taxa_id,
+            "species": target_species or new_species,
+            "old_species": target_species,
+            "new_species": target_species or new_species,
+            "category_name": target.category_name,
+            "scientific_name": target.scientific_name,
+            "common_name": target.common_name,
+            "taxa_id": target.taxa_id,
             "manual_tagged": True,
             "undo_token": undo_token,
         }
 
-    if _normalize_species_name(old_species) == _normalize_species_name(new_species):
-        return await confirm_existing_species()
-
+    shown_stands = _shown_identification_stands(detection, expected_category_name)
     unknown_labels = {
         *(label.lower() for label in settings.classification.unknown_bird_labels),
         "unknown bird",
     }
     normalized_label = "Unknown Bird" if new_species.lower() in unknown_labels else new_species
+    is_unknown_or_hidden = normalized_label == "Unknown Bird" or should_hide_species_label(normalized_label)
+
+    if _normalize_species_name(old_species) == _normalize_species_name(new_species):
+        if not shown_stands and is_unknown_or_hidden:
+            raise await _identification_changed(repo, event_id, lang)
+        return await confirm_existing_species(
+            confirm_expected=expected_category_name if shown_stands else detection.category_name
+        )
+
     if normalized_label != "Unknown Bird" and should_hide_species_label(normalized_label):
+        if not shown_stands:
+            raise await _identification_changed(repo, event_id, lang)
         raise HTTPException(
             status_code=400,
             detail="Manual tags must target a specific species name",
         )
 
     resolved_aliases = await repo.resolve_species_aliases(new_species, language=lang)
-    if _manual_update_is_alias_noop(detection, new_species, resolved_aliases):
+    merged_aliases = _merge_species_aliases(resolved_aliases, prefetched_taxonomy)
+    if _manual_update_is_alias_noop(detection, new_species, merged_aliases):
+        if not shown_stands and is_unknown_or_hidden:
+            raise await _identification_changed(repo, event_id, lang)
         log.info(
             "Manual tag request resolved to existing species alias",
             event_id=event_id,
             old_species=old_species,
             requested_species=new_species,
-            scientific_name=resolved_aliases.get("scientific_name"),
-            taxa_id=resolved_aliases.get("taxa_id"),
+            scientific_name=merged_aliases.get("scientific_name"),
+            taxa_id=merged_aliases.get("taxa_id"),
         )
-        return await confirm_existing_species()
+        return await confirm_existing_species(
+            confirm_expected=expected_category_name if shown_stands else detection.category_name
+        )
+
+    # Refuse stale updates before audio correlation or DB writes unless the owner picked the
+    # same species the detection now holds (#1232).
+    if not shown_stands:
+        raise await _identification_changed(repo, event_id, lang)
 
     taxonomy = prefetched_taxonomy if normalized_label != "Unknown Bird" else {}
 
@@ -2126,6 +2171,20 @@ async def _apply_manual_tag_update(
     )
     if not written:
         await db.rollback()
+        current = await repo.get_by_frigate_event(event_id)
+        resolved_target = _merge_species_aliases(
+            merged_aliases,
+            {"scientific_name": sci_name, "common_name": com_name, "taxa_id": t_id},
+        )
+        if (
+            current is not None
+            and not is_unknown_or_hidden
+            and (
+                _normalize_species_name(current.display_name) == _normalize_species_name(new_species)
+                or _manual_update_is_alias_noop(current, new_species, resolved_target)
+            )
+        ):
+            return await confirm_existing_species(target=current, confirm_expected=current.category_name)
         raise await _identification_changed(repo, event_id, lang)
 
     model_id = _get_active_model_id_for_feedback()
@@ -2630,10 +2689,6 @@ async def update_event(
 
         if not detection:
             raise HTTPException(status_code=404, detail=i18n_service.translate("errors.detection_not_found", lang))
-        # A quick refusal before any taxonomy or audio work; the conditional write in the
-        # repository closes the window between this read and the write.
-        if not _shown_identification_stands(detection, update_request.expected_category_name):
-            raise await _identification_changed(repo, event_id, lang)
 
         result = await _apply_manual_tag_update(
             db=db,
