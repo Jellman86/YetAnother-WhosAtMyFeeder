@@ -106,6 +106,8 @@
     "garden_model_desc": "Wenn eine automatische Gartenprüfung ansteht und ihre Modelldatei fehlt oder beschädigt ist, wird die Datei von GitHub abgerufen, ohne dass jemand eine Schaltfläche drückt. Sendet nichts über diese Installation.",
     "model_repair": "Reparatur der Modellkonfiguration",
     "model_repair_desc": "Bei jedem Start wird für ein installiertes Modell ohne Konfigurationsdatei diese von GitHub geladen. Fehlt keine, wird nichts angefragt.",
+    "cuda_library": "GPU-Bibliothek für ältere NVIDIA-Karten",
+    "cuda_library_desc": "Läuft das CUDA-Image auf einer NVIDIA-Karte der GTX-10-Serie oder älter, wird die cuDNN-Bibliothek, die diese Karte braucht (etwa 700 MB), einmalig von PyPI geladen und mit einer festen Prüfsumme geprüft. Es wird nichts über diese Installation gesendet. Bei neueren Karten oder ohne NVIDIA-Karte wird nichts angefragt.",
     "fonts": "Google Fonts",
     "fonts_desc": "Die Schriften der App. Google sieht die IP-Adresse und den Browser des Betrachters.",
     "photos": "Referenzfotos",

@@ -800,6 +800,7 @@ export interface components {
     cuda_available?: boolean;
     cuda_enabled?: boolean;
     cuda_hardware_available?: boolean;
+    cuda_library?: components['schemas']['CudaLibraryStatus'] | null;
     cuda_probe_error?: string | null;
     cuda_provider_installed?: boolean;
     dev_accel_present?: boolean;
@@ -951,6 +952,11 @@ export interface components {
     enabled?: boolean;
     input_context?: components['schemas']['ClassificationInputContext'] | null;
     source_preference?: string;
+};
+    CudaLibraryStatus: {
+    choice: "bundled" | "legacy" | "unsupported";
+    legacy: components['schemas']['LegacyCudnnInstallStatus'];
+    unavailable_reason?: "legacy_cudnn_missing" | "card_unsupported" | null;
 };
     CurrentIdentification: {
     category_name: string;
@@ -2039,6 +2045,13 @@ export interface components {
     window_end: string;
     window_shortened?: boolean;
     window_start: string;
+};
+    LegacyCudnnInstallStatus: {
+    bytes_done?: number;
+    bytes_total?: number;
+    error?: "unsupported_platform" | "not_enough_space" | "download_failed" | "checksum_mismatch" | "unpack_failed" | null;
+    state: "missing" | "downloading" | "installing" | "ready" | "failed";
+    version: string;
 };
     LlmTestRequest: {
     llm_api_key?: string | null;
