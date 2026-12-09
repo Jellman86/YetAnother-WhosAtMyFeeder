@@ -38,7 +38,7 @@
   "errors_clear": "Очистить журнал ошибок",
   "errors_backend_empty": "С момента последней очистки журнала ошибок бэкенд не записал ни предупреждений, ни ошибок.",
   "errors_export_failed": "Не удалось получить текущие данные диагностики. Повторите попытку.",
-  "phase_waiting_for_clip": "Ожидание записанного клипа",
+  "phase_waiting_for_clip": "Ожидание клипа от Frigate",
   "phase_waiting_for_worker": "Ожидание восстановления обработчика",
   "errors_export_title": "Экспорт диагностики",
   "errors_export_count": "Сохранено: {count}",
