@@ -1,4 +1,6 @@
 {
   "last_reading": "Последнее значение",
-  "cpu": "ЦП"
+  "cpu": "ЦП",
+  "disk": "Диск",
+  "disk_free_of": "{free} свободно из {total}"
 }

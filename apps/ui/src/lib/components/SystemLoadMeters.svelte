@@ -1,11 +1,11 @@
 <script lang="ts">
     import { onMount } from 'svelte';
     import { _ } from 'svelte-i18n';
-    import { fetchSystemTelemetry } from '../api/system';
+    import { fetchSystemDisk, fetchSystemTelemetry } from '../api/system';
     import { telemetrySampleDelayMs } from '../app/public-refresh-budget';
     import { authStore } from '../stores/auth.svelte';
     import { systemStatusStore, telemetrySampleFrom } from '../stores/system_status.svelte';
-    import { appendTelemetrySample, loadMeters, type TelemetryPoint } from './systemLoadMeters';
+    import { appendTelemetrySample, diskTone, diskUsedPercent, loadMeters, type TelemetryPoint } from './systemLoadMeters';
 
     let { watchFrom }: {
         /**
@@ -26,10 +26,42 @@
     let inViewport = false;
     let nextSample: number | null = null;
     let container: HTMLDivElement;
+    let disk = $state<{ total: number; free: number } | null>(null);
+    let lastDiskAt = 0;
 
     const meters = $derived(
         loadMeters(history, $_('system_telemetry.cpu', { default: 'CPU' }), $_('ui.state.not_measured', { default: 'Not measured' }))
     );
+
+    const diskMeter = $derived.by(() => {
+        if (!disk) return null;
+        const percent = diskUsedPercent(disk.total, disk.free);
+        const size = (bytes: number) => `${(bytes / (1024 ** 3)).toFixed(1)} GB`;
+        const tone = diskTone(disk.free);
+        return {
+            label: $_('system_telemetry.disk', { default: 'Disk' }),
+            percent,
+            shown: `${Math.round(percent)}%`,
+            title: $_('system_telemetry.disk_free_of', {
+                values: { free: size(disk.free), total: size(disk.total) },
+                default: '{free} free of {total}'
+            }),
+            fill: tone === 'fail' ? 'bg-status-fail' : tone === 'attention' ? 'bg-status-attention' : 'bg-ink',
+            toneClass: tone === 'fail' ? 'text-status-fail' : tone === 'attention' ? 'text-status-attention' : 'text-ink'
+        };
+    });
+
+    async function maybeDiskSample(): Promise<void> {
+        if (!authStore.showSettings || !watched() || Date.now() - lastDiskAt < 60_000) return;
+        lastDiskAt = Date.now();
+        try {
+            const info = await fetchSystemDisk();
+            const [total, , free] = info.disk_usage;
+            disk = total > 0 ? { total, free } : null;
+        } catch {
+            // Keep the last reading; a failed disk sample is not a fault indicator.
+        }
+    }
 
     function watched(): boolean {
         return inViewport && !document.hidden;
@@ -65,6 +97,7 @@
         lastPushedAt = telemetry.sampled_at;
         history = appendTelemetrySample(history, telemetrySampleFrom(telemetry));
         stale = false;
+        void maybeDiskSample();
     }
 
     async function takeSample(): Promise<void> {
@@ -96,6 +129,8 @@
         history = [];
         stale = false;
         lastPushedAt = null;
+        disk = null;
+        lastDiskAt = 0;
     }
 
     onMount(() => {
@@ -159,6 +194,17 @@
                     </dd>
                 </div>
             {/each}
+            {#if diskMeter}
+                <div class="contents" data-telemetry-meter="disk" title={diskMeter.title}>
+                    <dt class="text-muted">{diskMeter.label}</dt>
+                    <dd class="col-span-2 grid grid-cols-subgrid items-center">
+                        <span class="block h-1.5 overflow-hidden rounded-full bg-track" aria-hidden="true">
+                            <span class="block h-full rounded-full {diskMeter.fill}" style="width: {diskMeter.percent}%"></span>
+                        </span>
+                        <span class="text-right {diskMeter.toneClass}" data-telemetry-figure>{diskMeter.shown}</span>
+                    </dd>
+                </div>
+            {/if}
         </dl>
     {/if}
 </div>

@@ -1,4 +1,6 @@
 {
   "last_reading": "Dernière mesure",
-  "cpu": "CPU"
+  "cpu": "CPU",
+  "disk": "Disque",
+  "disk_free_of": "{free} libres sur {total}"
 }

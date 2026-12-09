@@ -152,6 +152,18 @@ export function fetchSystemTelemetry(): Guarded<SystemTelemetry> {
     });
 }
 
+/** Free/total bytes of the partition that holds the data and media cache (owner only). */
+export interface SystemDiskUsage {
+    disk_usage: [number, number, number];
+}
+
+export function fetchSystemDisk(): Guarded<SystemDiskUsage> {
+    return apiFetchJson<SystemDiskUsage>(`${API_BASE}/debug/system`, {
+        cache: 'no-store',
+        timeoutMs: 2_500
+    });
+}
+
 export interface UpdateStatus {
     current_version: string;
     channel: 'dev' | 'stable' | 'main' | string;

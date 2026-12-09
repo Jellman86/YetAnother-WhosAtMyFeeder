@@ -1448,6 +1448,8 @@
     "cpu_now": "CPU сейчас",
     "accelerator_now": "{label} сейчас",
     "memory_now": "Это приложение в памяти",
+    "disk_free": "Свободно на диске",
+    "disk_of": "из {total}",
     "memory_of": "из {total}",
     "cores": "{count, plural, one {# ядро} few {# ядра} many {# ядер} other {# ядра}}, без ограничения CPU для контейнера",
     "cores_limited": "{count, plural, one {# ядро} few {# ядра} many {# ядер} other {# ядра}}, ограничено до {quota}",

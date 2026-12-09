@@ -5,6 +5,7 @@
     import ChartFigure from '../ui/ChartFigure.svelte';
     import Stat from '../ui/Stat.svelte';
     import { fetchSystemTelemetryHistory, type SystemTelemetryHistory } from '../../api';
+    import { fetchSystemDisk } from '../../api/system';
     import { REFRESH_CADENCE_MS } from '../../app/refresh-cadence';
     import { startVisiblePoll } from '../../app/visible-poll';
     import { formatTime } from '../../utils/datetime';
@@ -64,6 +65,8 @@
     let loading = $state(true);
     let failed = $state(false);
     let inspectedIndex = $state<number | null>(null);
+    let disk = $state<{ total: number; free: number } | null>(null);
+    let lastDiskAt = 0;
 
     async function refresh(signal: AbortSignal): Promise<void> {
         try {
@@ -71,12 +74,26 @@
             if (signal.aborted) return;
             history = next;
             failed = false;
+            void refreshDisk(signal);
         } catch (error) {
             if (signal.aborted) return;
             failed = true;
             logger.warn('System load history unavailable', { message: String(error) });
         } finally {
             if (!signal.aborted) loading = false;
+        }
+    }
+
+    async function refreshDisk(signal: AbortSignal): Promise<void> {
+        if (Date.now() - lastDiskAt < 60_000) return;
+        lastDiskAt = Date.now();
+        try {
+            const info = await fetchSystemDisk();
+            if (signal.aborted) return;
+            const [total, , free] = info.disk_usage;
+            disk = total > 0 ? { total, free } : null;
+        } catch {
+            // Keep the last reading; a failed disk sample is not a chart failure.
         }
     }
 
@@ -465,6 +482,13 @@
                                 ? $_('settings.system_health.memory_of', { values: { total: formatBytes(history.host.memory_total_bytes) }, default: 'of {total}' })
                                 : undefined}
                         />
+                        {#if disk}
+                            <Stat
+                                label={$_('settings.system_health.disk_free', { default: 'Disk free' })}
+                                value={formatBytes(disk.free)}
+                                unit={$_('settings.system_health.disk_of', { values: { total: formatBytes(disk.total) }, default: 'of {total}' })}
+                            />
+                        {/if}
                     </dl>
                     <!-- About the host, not one of the readings, so it follows the list rather than sitting in it. -->
                     <p class="mt-4 text-xs text-muted md:mt-5" data-system-health-host>

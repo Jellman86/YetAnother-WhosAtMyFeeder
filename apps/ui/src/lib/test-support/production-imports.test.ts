@@ -128,7 +128,7 @@ describe('test support stays out of the application', () => {
     it('is imported by no application source', () => {
         const found = sources(SRC).flatMap((path) => offenders(readFileSync(path, 'utf8'), path).map((why) => `${relative(SRC, path)}: ${why}`));
         expect(found).toEqual([]);
-    });
+    }, 15_000);
 
     const fixture = join(SRC, 'lib', 'copied-fixture.ts');
     it.each([

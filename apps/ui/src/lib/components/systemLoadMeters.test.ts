@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { appendTelemetrySample, loadMeters, type TelemetryPoint } from './systemLoadMeters';
+import { appendTelemetrySample, diskTone, diskUsedPercent, loadMeters, type TelemetryPoint } from './systemLoadMeters';
 import { CPU_STYLE, PRIMARY_ACCELERATOR_STYLE } from '../utils/system-history';
 
 describe('the sidebar load meters', () => {
@@ -91,5 +91,23 @@ describe('the sidebar load meters', () => {
 
         const removed = loadMeters([...sequence, { cpu: 25, accelerator: null, acceleratorLabel: null }], 'CPU', 'Not measured');
         expect(removed.map((meter) => meter.id)).toEqual(['cpu']);
+    });
+});
+
+
+describe('disk free meter', () => {
+    it('warns below 5 GiB and fails below 1 GiB', () => {
+        expect(diskTone(0.5 * 1024 ** 3)).toBe('fail');
+        expect(diskTone(1024 ** 3)).toBe('attention');
+        expect(diskTone(4 * 1024 ** 3)).toBe('attention');
+        expect(diskTone(5 * 1024 ** 3)).toBe('normal');
+        expect(diskTone(30 * 1024 ** 3)).toBe('normal');
+    });
+
+    it('reports the rounded used share and clamps impossible values', () => {
+        expect(diskUsedPercent(100, 30)).toBe(70);
+        expect(diskUsedPercent(100, 0)).toBe(100);
+        expect(diskUsedPercent(100, 200)).toBe(0);
+        expect(diskUsedPercent(0, 0)).toBe(0);
     });
 });
