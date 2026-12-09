@@ -179,9 +179,17 @@
 
     // The walk-through flow: a captured queue worked one at a time.
     let reviewSessionOpen = $state(false);
+    // A record opened from the walkthrough sets it aside rather than closing it, so closing that record,
+    // and any video played from it, returns to the same capture (#1241).
+    let reviewOpenedRecord = $state(false);
+    let reviewSetAside = $derived(reviewOpenedRecord && (selectedEvent !== null || video !== null));
+    function closeReviewSession(): void {
+        reviewSessionOpen = false;
+        reviewOpenedRecord = false;
+    }
 
     $effect(() => {
-        if (!canReview) reviewSessionOpen = false;
+        if (!canReview) closeReviewSession();
     });
 
     async function identifyFromQueue(detection: Detection, species: string): Promise<string | null> {
@@ -457,7 +465,7 @@
             acceptReading(readingFrom(reading, readingCount));
             reviewSessionKey += 1;
         } catch {
-            if (request === reviewSessionRequest) reviewSessionOpen = false;
+            if (request === reviewSessionRequest) closeReviewSession();
         }
     }
 
@@ -1072,7 +1080,7 @@
         knownDetections: detectionsStore.detections,
         localChoices: detectionsStore.patchMap
     })}
-    <LazyModal loader={loadReviewQueueModal} onclose={() => (reviewSessionOpen = false)}>
+    <LazyModal loader={loadReviewQueueModal} onclose={closeReviewSession}>
         {#snippet children(ReviewQueueModal)}
             <ReviewQueueModal
                 onbirdschanged={handleBirdsChanged}
@@ -1096,8 +1104,9 @@
                 onretry={() => fullReader.request()}
                 windowKind={deskKind}
                 ondelete={(detection) => whileWriting(detection, () => deleteFromQueue(detection))}
-                onopen={(detection) => { reviewSessionOpen = false; openRecord(detection); }}
-                onclose={() => (reviewSessionOpen = false)}
+                onopen={(detection) => { reviewOpenedRecord = true; openRecord(detection); }}
+                setAside={reviewSetAside}
+                onclose={closeReviewSession}
             />
         {/snippet}
     </LazyModal>

@@ -163,7 +163,7 @@ describe('the Dashboard\'s Today (#1097)', () => {
         expect(between(dashboardSource, 'function rereadDesk(): void {', '\n    }')).toContain('if (reviewSessionOpen) void refreshReviewSession();');
         const refresh = between(dashboardSource, 'async function refreshReviewSession(): Promise<void> {', '\n    }\n');
         expect(refresh).toContain('reviewSessionKey += 1;');
-        expect(refresh).toContain('if (request === reviewSessionRequest) reviewSessionOpen = false;');
+        expect(refresh).toContain('if (request === reviewSessionRequest) closeReviewSession();');
         expect(dashboardSource).toContain('{#key reviewSessionKey}');
     });
 
