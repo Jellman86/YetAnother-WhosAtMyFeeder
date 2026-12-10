@@ -145,6 +145,8 @@
     "up_to_date": "Актуальная версия",
     "update_available": "Доступна v{version}",
     "checked": "проверено {when}",
+    "update_check_failed": "Не удалось проверить обновления",
+    "last_checked": "последняя проверка {when}",
     "availability": "{percent}% в строю",
     "window_start": "{hours} ч назад",
     "window_now": "сейчас",

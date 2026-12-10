@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { fetchUpdateStatus, shouldShowUpdateBanner, type UpdateStatus } from './system';
+import { fetchUpdateStatus, shouldShowUpdateBanner, updateCheckState, type UpdateStatus } from './system';
 
 afterEach(() => {
     vi.unstubAllGlobals();
@@ -52,5 +52,19 @@ describe('shouldShowUpdateBanner', () => {
             expect.stringContaining('/api/update-status'),
             expect.objectContaining({ cache: 'no-store' })
         );
+    });
+});
+
+describe('updateCheckState (#1248)', () => {
+    it('reports a failed check instead of up to date', () => {
+        expect(updateCheckState(status({ update_available: false, latest_version: null, error: 'fetch_failed' }))).toBe('failed');
+    });
+
+    it('still reports an update the last successful check found', () => {
+        expect(updateCheckState(status({ error: 'fetch_failed' }))).toBe('available');
+    });
+
+    it('reports up to date only after a check that succeeded', () => {
+        expect(updateCheckState(status({ update_available: false }))).toBe('current');
     });
 });

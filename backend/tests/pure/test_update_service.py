@@ -1,4 +1,6 @@
+import httpx
 import pytest
+from structlog.testing import capture_logs
 from unittest.mock import AsyncMock, patch
 
 from app.config import settings
@@ -138,3 +140,51 @@ async def test_fetch_failure_degrades_gracefully():
     assert status["update_available"] is False
     assert status["error"] == "fetch_failed"
     assert status["latest_version"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_failed_check_keeps_the_last_result_and_the_time_it_was_checked():
+    svc = UpdateService()
+    svc._fetch_channels = AsyncMock(side_effect=[CHANNELS, RuntimeError("version_http_502")])
+    with patch.object(settings.system, "update_check_enabled", True):
+        good = await svc.get_status("2.10.0", branch="stable", git_hash="x")
+        svc._fetched_at -= SUCCESS_TTL_SECONDS + 1
+        failed = await svc.get_status("2.10.0", branch="stable", git_hash="x")
+
+    assert failed["error"] == "fetch_failed"
+    assert failed["latest_version"] == "v2.12.0"
+    assert failed["update_available"] is True
+    assert failed["checked_at"] == good["checked_at"]
+
+
+@pytest.mark.asyncio
+async def test_a_check_that_never_succeeded_has_no_checked_time():
+    svc = UpdateService()
+    svc._fetch_channels = AsyncMock(side_effect=RuntimeError("version_http_502"))
+    with patch.object(settings.system, "update_check_enabled", True):
+        status = await svc.get_status("2.10.0", branch="stable", git_hash="x")
+
+    assert status["error"] == "fetch_failed"
+    assert status["checked_at"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (httpx.ConnectTimeout(""), "timeout"),
+        (httpx.ConnectError(""), "ConnectError"),
+        (RuntimeError("version_http_502"), "version_http_502"),
+    ],
+)
+async def test_a_failed_check_logs_a_reason_once_until_it_recovers(failure, reason):
+    svc = UpdateService()
+    svc._fetch_channels = AsyncMock(side_effect=[failure, failure, CHANNELS, failure])
+    with patch.object(settings.system, "update_check_enabled", True), capture_logs() as logs:
+        for _ in range(4):
+            await svc.get_status("2.10.0", branch="stable", git_hash="x")
+            svc._fetched_at -= SUCCESS_TTL_SECONDS + 1
+
+    failures = [entry for entry in logs if entry["event"] == "Update check failed"]
+    assert [entry["log_level"] for entry in failures] == ["warning", "debug", "warning"]
+    assert all(entry["reason"] == reason for entry in failures)

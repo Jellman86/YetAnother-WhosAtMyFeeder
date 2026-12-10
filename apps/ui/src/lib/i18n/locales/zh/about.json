@@ -145,6 +145,8 @@
     "up_to_date": "已是最新",
     "update_available": "v{version} 可用",
     "checked": "检查于 {when}",
+    "update_check_failed": "无法检查更新",
+    "last_checked": "上次检查于 {when}",
     "availability": "在线 {percent}%",
     "window_start": "{hours} 小时前",
     "window_now": "现在",

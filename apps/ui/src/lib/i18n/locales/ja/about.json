@@ -145,6 +145,8 @@
     "up_to_date": "最新です",
     "update_available": "v{version} が利用できます",
     "checked": "{when} に確認",
+    "update_check_failed": "更新を確認できませんでした",
+    "last_checked": "最終確認 {when}",
     "availability": "稼働 {percent}%",
     "window_start": "{hours} 時間前",
     "window_now": "現在",

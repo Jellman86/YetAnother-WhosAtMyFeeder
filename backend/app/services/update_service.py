@@ -2,8 +2,9 @@
 
 The latest version comes from the telemetry worker's D1-backed ``/version`` endpoint (a
 plain GET with no telemetry payload), so the check works even when telemetry is disabled.
-The local lookup is cached briefly and refreshed lazily on request, never blocks, and
-degrades to the last known result — or to "no update" — on any failure. Honours the
+The local lookup is cached briefly and refreshed lazily on request and never blocks. On a
+failure it reports ``error`` with the last successful result and the time of that check, so
+the UI can say the check failed rather than "Up to date". Honours the
 ``system.update_check_enabled`` privacy opt-out.
 """
 
@@ -32,7 +33,9 @@ class UpdateService:
     def __init__(self) -> None:
         self._channels: dict | None = None
         self._fetched_at: float | None = None
+        self._succeeded_at: float | None = None
         self._last_error: str | None = None
+        self._last_failure_reason: str | None = None
         self._lock = asyncio.Lock()
 
     async def get_status(self, current_version: str, branch: str, git_hash: str) -> dict:
@@ -59,8 +62,8 @@ class UpdateService:
 
         await self._refresh_if_stale()
         status["error"] = self._last_error
-        if self._fetched_at is not None:
-            status["checked_at"] = datetime.fromtimestamp(self._fetched_at, tz=timezone.utc).isoformat()
+        if self._succeeded_at is not None:
+            status["checked_at"] = datetime.fromtimestamp(self._succeeded_at, tz=timezone.utc).isoformat()
 
         channels = self._channels or {}
         branch_versions = channels.get("branches") if isinstance(channels.get("branches"), dict) else {}
@@ -98,10 +101,16 @@ class UpdateService:
                 return
             try:
                 self._channels = await self._fetch_channels()
+                self._succeeded_at = time.time()
                 self._last_error = None
+                self._last_failure_reason = None
             except Exception as exc:  # keep the last known good result; only bound the retry
+                reason = self._failure_reason(exc)
+                # A blocked network fails every few minutes: warn when it starts or changes, not each time.
+                level = log.debug if reason == self._last_failure_reason else log.warning
+                level("Update check failed", reason=reason, url=settings.telemetry.version_url)
                 self._last_error = "fetch_failed"
-                log.debug("Update check failed", error=str(exc))
+                self._last_failure_reason = reason
             finally:
                 self._fetched_at = time.time()
 
@@ -116,6 +125,13 @@ class UpdateService:
             raise RuntimeError(f"version_http_{response.status_code}")
         data = response.json()
         return data if isinstance(data, dict) else {}
+
+    @staticmethod
+    def _failure_reason(exc: Exception) -> str:
+        """A reason that is never empty: an httpx timeout carries no message."""
+        if isinstance(exc, httpx.TimeoutException):
+            return "timeout"
+        return str(exc).strip() or type(exc).__name__
 
     @staticmethod
     def _channel_for_branch(branch: str | None) -> str:
