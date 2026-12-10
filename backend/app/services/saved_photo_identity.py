@@ -4,7 +4,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-_AS_RECORDED_SOURCES = frozenset(
+AS_RECORDED_SOURCES = frozenset(
     {
         "frigate_snapshot",
         "frigate_snapshot_cropped",
@@ -46,7 +46,7 @@ def resolve_saved_photo(
     owner_choice = bool(sidecar.get("manual_selection"))
     named = sidecar.get("manual_candidate_id") if owner_choice else None
     matches = {identity for identity, row in rows.items() if row.get("content_sha256") == saved_digest}
-    camera_source = source in _AS_RECORDED_SOURCES
+    camera_source = source in AS_RECORDED_SOURCES
 
     def candidate(identity: str) -> SavedPhoto:
         return SavedPhoto(identity, False, frozenset(protected | {identity}))
@@ -65,7 +65,9 @@ def resolve_saved_photo(
             and sidecar.get("image_sha256") == saved_digest
         )
     ):
-        return SavedPhoto(None, True, frozenset(protected))
+        # A marked row holding the saved pixels is a stale copy of the photo on show. The saved file
+        # keeps those pixels, so removing the copy cannot remove the photo in use (#1233).
+        return SavedPhoto(None, True, frozenset(protected - matches))
 
     marked_matches = selected & matches
     if len(marked_matches) == 1:
