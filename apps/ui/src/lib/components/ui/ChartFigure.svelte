@@ -78,8 +78,9 @@
                 {$_('ui.chart.show_data', { default: 'Show the data as a table' })}
             </summary>
             <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-            <!-- A long record scrolls in its own box, which a keyboard has to be able to reach. -->
-            <div class="mt-2 max-h-80 overflow-auto rounded-lg focus-ring" tabindex="0" role="region" aria-label={title}>
+            <!-- A long record scrolls in its own box, which a keyboard has to be able to reach. Positioned so
+                 the box clips its own spoken caption rather than letting it escape (#1228). -->
+            <div class="relative mt-2 max-h-80 overflow-auto rounded-lg focus-ring" tabindex="0" role="region" aria-label={title}>
                 <table class="w-full text-left text-xs">
                     <caption class="sr-only">{title}</caption>
                     <thead class="sticky top-0 bg-surface">
