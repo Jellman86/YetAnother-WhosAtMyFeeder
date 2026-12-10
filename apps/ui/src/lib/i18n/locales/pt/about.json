@@ -106,6 +106,8 @@
     "garden_model_desc": "Quando uma verificação automática do jardim está prevista e o arquivo do modelo está ausente ou danificado, o arquivo é obtido do GitHub sem que ninguém pressione um botão. Não envia nada sobre esta instalação.",
     "model_repair": "Reparo da configuração do modelo",
     "model_repair_desc": "A cada inicialização, um modelo instalado sem arquivo de configuração tem o arquivo baixado do GitHub. Se nenhum estiver faltando, nada é solicitado.",
+    "cuda_library": "Biblioteca de GPU para placas NVIDIA antigas",
+    "cuda_library_desc": "Quando a imagem CUDA roda em uma placa NVIDIA GTX série 10 ou anterior, a biblioteca cuDNN de que essa placa precisa (cerca de 700 MB) é baixada uma única vez do PyPI e verificada com uma soma de verificação fixa. Nada sobre esta instalação é enviado. Com placas mais novas ou sem placa NVIDIA, nada é solicitado.",
     "fonts": "Google Fonts",
     "fonts_desc": "As fontes do aplicativo. O Google vê o endereço IP e o navegador do visitante.",
     "photos": "Fotos de referência",

@@ -652,6 +652,10 @@ async def lifespan(app: FastAPI):
             startup_progress=72,
         )
         create_background_task(model_manager.ensure_installed_model_configs(), name="model_config_refresh")
+        from app.services.legacy_cudnn import fetch_for_this_card_if_needed
+
+        # A GTX 10-series or older card needs an older cuDNN than the image carries (#1242).
+        create_background_task(fetch_for_this_card_if_needed(), name="legacy_cudnn_fetch")
         from app.services.species_catalog_compatibility import start_background_local_mapping_import
 
         create_background_task(start_background_local_mapping_import(), name="local_model_mapping_import")
