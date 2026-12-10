@@ -979,6 +979,7 @@ class DetectionRepository:
         *,
         expected_content_identities: Mapping[str, str] | None = None,
         verified_digests: Mapping[str, str] | None = None,
+        stale_selection: Collection[str] = frozenset(),
     ) -> list[dict[str, str]] | None:
         """Remove or restore the candidates of one photo choice together, in one transaction.
 
@@ -990,16 +991,27 @@ class DetectionRepository:
         expected identity map leaves a dismissal bound to other pixels — or any member missing
         from a supplied map — in place. Returns None when a candidate is gone or its pixels
         changed while the removal was written.
+
+        ``stale_selection`` names marked members the caller has proved are not the photo in use;
+        their marks are cleared in the same transaction so they can be removed.
         """
         by_id = {item["candidate_id"]: item for item in await self.list_snapshot_candidates(event_id)}
         members = [by_id.get(candidate_id) for candidate_id in candidate_ids]
         if any(member is None for member in members):
             return None
         found = [member for member in members if member is not None]
-        if dismissed and any(member["selected"] for member in found):
+        if dismissed and any(member["selected"] and member["candidate_id"] not in stale_selection for member in found):
             raise ValueError(CHOOSE_ANOTHER_PHOTOGRAPH_FIRST)
         changed: list[dict[str, str]] = []
         try:
+            if dismissed:
+                for member in found:
+                    if member["selected"]:
+                        await self.db.execute(
+                            """UPDATE snapshot_candidates SET selected = 0, updated_at = CURRENT_TIMESTAMP
+                            WHERE frigate_event = ? AND candidate_id = ?""",
+                            (event_id, member["candidate_id"]),
+                        )
             for member in found:
                 candidate_id = member["candidate_id"]
                 if dismissed:

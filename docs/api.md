@@ -1053,6 +1053,8 @@ Guest responses and list projections omit all three.
   - `protected_photo_choice_ids` contains every choice that the server will refuse to remove as
     the photo in use. It includes `as-recorded` when the original is current or cannot be ruled
     out. An ambiguous choice has no definite current ID, and every possible match stays protected.
+    While the camera's own photo is current, an earlier copy holding exactly the same image is not
+    protected: the saved photo keeps those pixels, so the copy can be removed.
   - The listing checks the named owner choice against the saved image. Older records use a
     selected row verified against the image, then matching image content, then a single plausible
     candidate with the saved source. When only an archived photo is available, it can still

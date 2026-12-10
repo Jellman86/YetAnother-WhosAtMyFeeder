@@ -38,6 +38,7 @@ from app.services.hq_classification_refinement import (
 )
 from app.services.media_cache import media_cache, validate_film_alignment
 from app.services.photo_choice_actions import photo_choice_lock
+from app.services.saved_photo_identity import AS_RECORDED_SOURCES
 from app.services.snapshot_evidence_commit import SnapshotEvidenceCommitPlan, build_snapshot_evidence_commit_plan
 from app.services.video_scene_cache import VideoSceneCache
 from app.services.classification_input_provenance import cached_snapshot_input_provenance
@@ -2366,7 +2367,18 @@ class HighQualitySnapshotService:
         )
         if retained is not None:
             candidates = list(candidates) + [retained]
-        if not manual_choice and not any(row.get("selected") for row in candidates) and displayed_photo:
+        # The camera's own photo on show is the as-recorded choice, not a copy of it: a marked copy
+        # could never be removed (#1233).
+        shows_as_recorded = metadata.get("source") in AS_RECORDED_SOURCES and metadata.get("image_sha256") in (
+            None,
+            displayed_photo_sha256,
+        )
+        if (
+            not manual_choice
+            and not shows_as_recorded
+            and not any(row.get("selected") for row in candidates)
+            and displayed_photo
+        ):
             current = next((row for row in existing if row.get("selected")), None)
             if current is not None:
                 digest = current.get("content_sha256")
