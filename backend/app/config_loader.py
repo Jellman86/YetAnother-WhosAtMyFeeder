@@ -36,8 +36,10 @@ from .config_models import (
     NotificationSettings,
     PublicAccessSettings,
     SystemSettings,
+    TELEMETRY_SERVICE,
     TelemetrySettings,
     VisitSettings,
+    telemetry_service_url,
     _expand_trusted_hosts,
 )
 
@@ -503,12 +505,10 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
     # Telemetry settings
     telemetry_data = {
         "enabled": os.environ.get("TELEMETRY__ENABLED", "false").lower() == "true",
-        "url": os.environ.get("TELEMETRY__URL", "https://yawamf-telemetry.ya-wamf.workers.dev/heartbeat"),
+        "url": os.environ.get("TELEMETRY__URL", f"{TELEMETRY_SERVICE}/heartbeat"),
         "installation_id": os.environ.get("TELEMETRY__INSTALLATION_ID", None),
         "health_enabled": os.environ.get("TELEMETRY__HEALTH_ENABLED", "false").lower() == "true",
-        "health_url": os.environ.get(
-            "TELEMETRY__HEALTH_URL", "https://yawamf-telemetry.ya-wamf.workers.dev/health-issues"
-        ),
+        "health_url": os.environ.get("TELEMETRY__HEALTH_URL", f"{TELEMETRY_SERVICE}/health-issues"),
     }
 
     # Notification settings
@@ -986,7 +986,12 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
         inaturalist=InaturalistSettings(**inaturalist_data),
         enrichment=EnrichmentSettings(**enrichment_data),
         llm=LLMSettings(**llm_data),
-        telemetry=TelemetrySettings(**telemetry_data),
+        telemetry=TelemetrySettings(
+            **{
+                key: telemetry_service_url(value) if key.endswith("url") else value
+                for key, value in telemetry_data.items()
+            }
+        ),
         notifications=NotificationSettings(**notifications_data),
         accessibility=AccessibilitySettings(**accessibility_data),
         appearance=AppearanceSettings(**appearance_data),

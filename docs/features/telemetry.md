@@ -80,7 +80,7 @@ You can toggle this feature off at any time, and the background reporting servic
 ## Public dashboard
 
 The aggregated, anonymised results are published at
-**[yawamf-telemetry.ya-wamf.workers.dev/dashboard](https://yawamf-telemetry.ya-wamf.workers.dev/dashboard)**
+**[yawamf-telemetry.pownet.uk/dashboard](https://yawamf-telemetry.pownet.uk/dashboard)**
 (also linked from the Transparency list in **Settings → Access & privacy → Telemetry**).
 It shows only fleet-wide aggregates — install counts, versions, accelerators, and
 health-issue reason codes grouped by component/severity — with no per-install data,

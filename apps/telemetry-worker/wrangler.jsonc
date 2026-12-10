@@ -3,6 +3,10 @@
   "name": "yawamf-telemetry",
   "main": "src/index.ts",
   "compatibility_date": "2026-08-13",
+  // Installs from before the move to pownet.uk still use the workers.dev address. It stays on: with any route set,
+  // Wrangler would otherwise switch it off. The yawamf-telemetry.pownet.uk custom domain is attached
+  // to this Worker in Cloudflare, not here, so a deploy leaves it alone (see README).
+  "workers_dev": true,
   "d1_databases": [
     {
       "binding": "DB",
