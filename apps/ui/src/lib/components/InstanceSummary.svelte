@@ -1,13 +1,13 @@
 <script lang="ts">
     import { onMount } from 'svelte';
-    import { checkHealth, fetchReadiness, readClassifierStatus, readUpdateStatus } from '../api';
+    import { checkHealth, fetchReadiness, readClassifierStatus, readUpdateStatus, updateCheckState } from '../api';
     import type { UpdateStatus } from '../api';
     import { fetchUptimeWindow, type UptimeWindowResponse } from '../api/leaderboard';
     import type { ClassifierStatus, VersionInfo } from '../api';
     import { authStore } from '../stores/auth.svelte';
     import { getErrorMessage, isTransientRequestError } from '../utils/error-handling';
     import { logger } from '../utils/logger';
-    import { formatDate, formatTime } from '../utils/datetime';
+    import { formatDate, formatDateTime, formatTime } from '../utils/datetime';
     import { describeRuntime, startedAtFrom } from '../utils/instance-facts';
     import IdentificationStatusLine from './IdentificationStatusLine.svelte';
     import { uptimeCoverage } from '../utils/uptime-coverage';
@@ -31,6 +31,7 @@
     let copyFailed = $state(false);
 
     const isOwner = $derived(authStore.showSettings);
+    const updateCheck = $derived(updateStatus ? updateCheckState(updateStatus) : null);
 
     onMount(() => {
         void (async () => {
@@ -145,31 +146,43 @@
 
             {#if updateStatus?.enabled}
                 <span
-                    class="ml-auto inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-2xs font-semibold {updateStatus.update_available
+                    class="ml-auto inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-2xs font-semibold {updateCheck === 'available'
                         ? 'border-accent-line text-accent-ink'
                         : 'border-line text-muted'}"
-                    data-instance-update
+                    data-instance-update={updateCheck}
                 >
                     <span
-                        class="h-1.5 w-1.5 rounded-full {updateStatus.update_available
+                        class="h-1.5 w-1.5 rounded-full {updateCheck === 'available'
                             ? 'bg-accent'
-                            : 'bg-status-ok'}"
+                            : updateCheck === 'failed'
+                              ? 'bg-line-strong'
+                              : 'bg-status-ok'}"
                         aria-hidden="true"
                     ></span>
-                    {#if updateStatus.update_available}
+                    {#if updateCheck === 'available'}
                         {$_('about.instance.update_available', {
                             values: { version: updateStatus.latest_version ?? '' },
                             default: 'v{version} is available'
                         })}
+                    {:else if updateCheck === 'failed'}
+                        {$_('about.instance.update_check_failed', { default: 'Could not check for updates' })}
                     {:else}
                         {$_('about.instance.up_to_date', { default: 'Up to date' })}
                     {/if}
                     {#if updateStatus.checked_at}
                         <span class="font-normal text-muted">
-                            {$_('about.instance.checked', {
-                                values: { when: formatTime(updateStatus.checked_at) },
-                                default: 'checked {when}'
-                            })}
+                            {#if updateStatus.error}
+                                <!-- The last check that succeeded, which can be days old on a blocked network. -->
+                                {$_('about.instance.last_checked', {
+                                    values: { when: formatDateTime(updateStatus.checked_at) },
+                                    default: 'last checked {when}'
+                                })}
+                            {:else}
+                                {$_('about.instance.checked', {
+                                    values: { when: formatTime(updateStatus.checked_at) },
+                                    default: 'checked {when}'
+                                })}
+                            {/if}
                         </span>
                     {/if}
                 </span>

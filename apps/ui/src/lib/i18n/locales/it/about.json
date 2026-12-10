@@ -145,6 +145,8 @@
     "up_to_date": "Aggiornato",
     "update_available": "v{version} è disponibile",
     "checked": "controllato {when}",
+    "update_check_failed": "Impossibile controllare gli aggiornamenti",
+    "last_checked": "ultimo controllo {when}",
     "availability": "{percent}% attivo",
     "window_start": "{hours} h fa",
     "window_now": "adesso",

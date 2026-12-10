@@ -186,6 +186,10 @@ curl -N "http://localhost:9852/api/sse?ticket=$TICKET"
 - `GET /api/version`: app version metadata.
 - `GET /api/update-status`: whether a newer YA-WAMF release exists. A notification only —
   YA-WAMF never updates itself, and the check honours the `system.update_check_enabled` opt-out.
+  `checked_at` is the time of the last check that succeeded, or null when none has since the app
+  started. When the latest check failed, `error` is `fetch_failed` and `latest_version` and
+  `update_available` still come from that last successful check; the app logs the reason (for
+  example `timeout`) when the failures start or the reason changes.
 - `GET /api/system-telemetry`: one live host-utilization sample (the sidebar's rolling CPU/NPU
   graph). Guest rate limits apply; the response is not cacheable. A visitor's UI samples it at a
   fifth of the public rate limit and never faster than every 15 s (every 15 s at the default 30 a

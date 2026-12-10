@@ -145,6 +145,8 @@
     "up_to_date": "Up to date",
     "update_available": "v{version} is available",
     "checked": "checked {when}",
+    "update_check_failed": "Could not check for updates",
+    "last_checked": "last checked {when}",
     "availability": "{percent}% up",
     "window_start": "{hours} h ago",
     "window_now": "now",
