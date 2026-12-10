@@ -715,10 +715,13 @@
             </button>
     {/snippet}
 
+    <!-- The rail's list is positioned so it, not the sticky rail, holds each count's absolutely positioned
+         spoken words: otherwise they escape the scrolling list, hang below the rail and stretch the page
+         past its footer (#1228). -->
     {#if rail}
         <div
             id="explorer-facets"
-            class="mt-2 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain"
+            class="relative mt-2 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain"
             data-explorer-facets
         >
             {@render facets()}
