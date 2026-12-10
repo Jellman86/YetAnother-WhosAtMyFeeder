@@ -87,11 +87,16 @@
         /** Delete outright, for when Frigate caught a rock rather than a bird (#375). */
         ondelete?: (detection: Detection) => Promise<void> | void;
         onopen?: (detection: Detection) => void;
+        /**
+         * Hidden while a record it opened is on screen, so closing that record comes back to the same
+         * capture with its position, decisions and Undo intact (#1241).
+         */
+        setAside?: boolean;
         onclose: () => void;
         onbirdschanged?: () => void;
     }
 
-    let { queue, moreWaiting = 0, reasons, onidentify, onhide, onblock, onundo, onskip, skipStatuses, reading = null, writes = [], readFailed = false, onfinish, onretry, windowKind = 'rolling', ondelete, onopen, onclose, onbirdschanged }: Props = $props();
+    let { queue, moreWaiting = 0, reasons, onidentify, onhide, onblock, onundo, onskip, skipStatuses, reading = null, writes = [], readFailed = false, onfinish, onretry, windowKind = 'rolling', ondelete, onopen, setAside = false, onclose, onbirdschanged }: Props = $props();
 
     let walkState = $state<ReviewSession>(untrack(() => createReviewSession(queue)));
     // A capture the server's reading no longer lists leaves the walkthrough, so nothing is offered on
@@ -590,6 +595,20 @@
         return trapFocus(dialogEl);
     });
 
+    // Back from a record it opened, focus returns to the control that opened it: the record's own
+    // focus return could not reach it while the walkthrough was hidden.
+    let openRecordButton = $state<HTMLButtonElement | null>(null);
+    let wasSetAside = false;
+    $effect(() => {
+        if (setAside) {
+            wasSetAside = true;
+            return;
+        }
+        if (!wasSetAside) return;
+        wasSetAside = false;
+        (untrack(() => openRecordButton) ?? dialogEl)?.focus();
+    });
+
     // The last decision stays undoable until the next one is made or the dialog closes (#1179).
     // It is never timed out: someone may still be reading it.
     interface LastDecision {
@@ -841,7 +860,8 @@
 
 <div
     use:portal
-    class="fixed inset-0 z-70 flex items-center justify-center bg-slate-950/70 p-0 backdrop-blur-xs sm:p-4"
+    class="fixed inset-0 z-70 {setAside ? 'hidden' : 'flex'} items-center justify-center bg-slate-950/70 p-0 backdrop-blur-xs sm:p-4"
+    inert={setAside}
     data-review-queue-modal
 >
     <div
@@ -1180,6 +1200,7 @@
                         {#if onopen}
                             <button
                                 type="button"
+                                bind:this={openRecordButton}
                                 class="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full border border-white/20 bg-white/5 text-xs font-semibold text-white/90 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white sm:px-3.5"
                                 onclick={() => onopen?.(current)}
                             >
