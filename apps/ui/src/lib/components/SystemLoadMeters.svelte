@@ -1,10 +1,12 @@
 <script lang="ts">
     import { onMount } from 'svelte';
-    import { _ } from 'svelte-i18n';
-    import { fetchSystemDisk, fetchSystemTelemetry } from '../api/system';
+    import { _, locale } from 'svelte-i18n';
+    import { fetchSystemTelemetry } from '../api/system';
+    import { readDisk, resetDiskReading } from '../api/system-disk';
     import { telemetrySampleDelayMs } from '../app/public-refresh-budget';
     import { authStore } from '../stores/auth.svelte';
     import { systemStatusStore, telemetrySampleFrom } from '../stores/system_status.svelte';
+    import { formatBytes } from '../utils/system-history';
     import { appendTelemetrySample, diskTone, diskUsedPercent, loadMeters, type TelemetryPoint } from './systemLoadMeters';
 
     let { watchFrom }: {
@@ -27,7 +29,6 @@
     let nextSample: number | null = null;
     let container: HTMLDivElement;
     let disk = $state<{ total: number; free: number } | null>(null);
-    let lastDiskAt = 0;
 
     const meters = $derived(
         loadMeters(history, $_('system_telemetry.cpu', { default: 'CPU' }), $_('ui.state.not_measured', { default: 'Not measured' }))
@@ -36,31 +37,32 @@
     const diskMeter = $derived.by(() => {
         if (!disk) return null;
         const percent = diskUsedPercent(disk.total, disk.free);
-        const size = (bytes: number) => `${(bytes / (1024 ** 3)).toFixed(1)} GB`;
+        // The same formatter and language as System health, so one disk reads the same in both places.
+        const size = (bytes: number) => formatBytes(bytes, $locale ?? undefined) ?? '';
         const tone = diskTone(disk.free);
+        const freeOf = $_('system_telemetry.disk_free_of', {
+            values: { free: size(disk.free), total: size(disk.total) },
+            default: '{free} free of {total}'
+        });
         return {
             label: $_('system_telemetry.disk', { default: 'Disk' }),
             percent,
-            shown: `${Math.round(percent)}%`,
-            title: $_('system_telemetry.disk_free_of', {
-                values: { free: size(disk.free), total: size(disk.total) },
-                default: '{free} free of {total}'
-            }),
+            // Colour alone cannot carry the warning: from the warning tone on, the figure itself
+            // says how much is left, and the sizes are always read out below.
+            shown: tone === 'normal'
+                ? `${Math.round(percent)}%`
+                : $_('system_telemetry.disk_free', { values: { free: size(disk.free) }, default: '{free} free' }),
+            freeOf,
             fill: tone === 'fail' ? 'bg-status-fail' : tone === 'attention' ? 'bg-status-attention' : 'bg-ink',
             toneClass: tone === 'fail' ? 'text-status-fail' : tone === 'attention' ? 'text-status-attention' : 'text-ink'
         };
     });
 
     async function maybeDiskSample(): Promise<void> {
-        if (!authStore.showSettings || !watched() || Date.now() - lastDiskAt < 60_000) return;
-        lastDiskAt = Date.now();
-        try {
-            const info = await fetchSystemDisk();
-            const [total, , free] = info.disk_usage;
-            disk = total > 0 ? { total, free } : null;
-        } catch {
-            // Keep the last reading; a failed disk sample is not a fault indicator.
-        }
+        if (!authStore.showSettings || !watched()) return;
+        // The shared reader keeps the minute's throttle and the last reading, so System health
+        // showing the same figures costs no second request.
+        disk = await readDisk();
     }
 
     function watched(): boolean {
@@ -130,7 +132,7 @@
         stale = false;
         lastPushedAt = null;
         disk = null;
-        lastDiskAt = 0;
+        resetDiskReading();
     }
 
     onMount(() => {
@@ -195,13 +197,17 @@
                 </div>
             {/each}
             {#if diskMeter}
-                <div class="contents" data-telemetry-meter="disk" title={diskMeter.title}>
+                <div class="contents" data-telemetry-meter="disk">
                     <dt class="text-muted">{diskMeter.label}</dt>
                     <dd class="col-span-2 grid grid-cols-subgrid items-center">
                         <span class="block h-1.5 overflow-hidden rounded-full bg-track" aria-hidden="true">
                             <span class="block h-full rounded-full {diskMeter.fill}" style="width: {diskMeter.percent}%"></span>
                         </span>
-                        <span class="text-right {diskMeter.toneClass}" data-telemetry-figure>{diskMeter.shown}</span>
+                        <!-- Hovering is not the only route to the sizes: the free and total are also read out. -->
+                        <span class="text-right {diskMeter.toneClass}" data-telemetry-figure title={diskMeter.freeOf}>
+                            {diskMeter.shown}
+                            <span class="sr-only">{diskMeter.freeOf}</span>
+                        </span>
                     </dd>
                 </div>
             {/if}

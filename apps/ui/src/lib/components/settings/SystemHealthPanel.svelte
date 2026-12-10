@@ -1,11 +1,11 @@
 <script lang="ts">
     import { onMount, type Snippet } from 'svelte';
-    import { _ } from 'svelte-i18n';
+    import { _, locale } from 'svelte-i18n';
     import SettingsCard from './_primitives/SettingsCard.svelte';
     import ChartFigure from '../ui/ChartFigure.svelte';
     import Stat from '../ui/Stat.svelte';
     import { fetchSystemTelemetryHistory, type SystemTelemetryHistory } from '../../api';
-    import { fetchSystemDisk } from '../../api/system';
+    import { readDisk } from '../../api/system-disk';
     import { REFRESH_CADENCE_MS } from '../../app/refresh-cadence';
     import { startVisiblePoll } from '../../app/visible-poll';
     import { formatTime } from '../../utils/datetime';
@@ -66,7 +66,6 @@
     let failed = $state(false);
     let inspectedIndex = $state<number | null>(null);
     let disk = $state<{ total: number; free: number } | null>(null);
-    let lastDiskAt = 0;
 
     async function refresh(signal: AbortSignal): Promise<void> {
         try {
@@ -74,7 +73,6 @@
             if (signal.aborted) return;
             history = next;
             failed = false;
-            void refreshDisk(signal);
         } catch (error) {
             if (signal.aborted) return;
             failed = true;
@@ -84,22 +82,19 @@
         }
     }
 
+    /** The disk reading is its own request: a failed load history does not take it away. */
     async function refreshDisk(signal: AbortSignal): Promise<void> {
-        if (Date.now() - lastDiskAt < 60_000) return;
-        lastDiskAt = Date.now();
-        try {
-            const info = await fetchSystemDisk();
-            if (signal.aborted) return;
-            const [total, , free] = info.disk_usage;
-            disk = total > 0 ? { total, free } : null;
-        } catch {
-            // Keep the last reading; a failed disk sample is not a chart failure.
-        }
+        const reading = await readDisk();
+        if (signal.aborted) return;
+        disk = reading;
     }
 
     onMount(() => {
         const controller = new AbortController();
-        const stop = startVisiblePoll({ read: () => refresh(controller.signal), delayMs: () => POLL_MS });
+        const read = async () => {
+            await Promise.all([refresh(controller.signal), refreshDisk(controller.signal)]);
+        };
+        const stop = startVisiblePoll({ read, delayMs: () => POLL_MS });
         return () => {
             controller.abort();
             stop();
@@ -477,16 +472,16 @@
                         {/each}
                         <Stat
                             label={$_('settings.system_health.memory_now', { default: 'This app in memory' })}
-                            value={formatBytes(history.app_rss_bytes)}
+                            value={formatBytes(history.app_rss_bytes, $locale ?? undefined)}
                             unit={history.host.memory_total_bytes
-                                ? $_('settings.system_health.memory_of', { values: { total: formatBytes(history.host.memory_total_bytes) }, default: 'of {total}' })
+                                ? $_('settings.system_health.memory_of', { values: { total: formatBytes(history.host.memory_total_bytes, $locale ?? undefined) }, default: 'of {total}' })
                                 : undefined}
                         />
                         {#if disk}
                             <Stat
                                 label={$_('settings.system_health.disk_free', { default: 'Disk free' })}
-                                value={formatBytes(disk.free)}
-                                unit={$_('settings.system_health.disk_of', { values: { total: formatBytes(disk.total) }, default: 'of {total}' })}
+                                value={formatBytes(disk.free, $locale ?? undefined)}
+                                unit={$_('settings.system_health.disk_of', { values: { total: formatBytes(disk.total, $locale ?? undefined) }, default: 'of {total}' })}
                             />
                         {/if}
                     </dl>
@@ -557,7 +552,7 @@
                                         </div>
                                         <div class="min-w-0">
                                             <dt class="text-muted">{$_('settings.system_health.col_memory', { default: 'Memory' })}</dt>
-                                            <dd class="font-semibold tabular-nums text-strong">{formatBytes(row.rssBytes) ?? '—'}</dd>
+                                            <dd class="font-semibold tabular-nums text-strong">{formatBytes(row.rssBytes, $locale ?? undefined) ?? '—'}</dd>
                                         </div>
                                     </dl>
                                 </li>
@@ -605,7 +600,7 @@
                                                 —
                                             {/if}
                                         </td>
-                                        <td class="py-2 pl-2 text-right tabular-nums text-muted">{formatBytes(row.rssBytes) ?? '—'}</td>
+                                        <td class="py-2 pl-2 text-right tabular-nums text-muted">{formatBytes(row.rssBytes, $locale ?? undefined) ?? '—'}</td>
                                     </tr>
                                 {/if}
                             {/each}

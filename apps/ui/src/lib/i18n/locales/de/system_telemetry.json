@@ -2,5 +2,6 @@
   "last_reading": "Letzter Messwert",
   "cpu": "CPU",
   "disk": "Datenträger",
+  "disk_free": "{free} frei",
   "disk_free_of": "{free} frei von {total}"
 }

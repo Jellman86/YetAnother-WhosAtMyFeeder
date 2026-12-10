@@ -2,5 +2,6 @@
   "last_reading": "Ultima lettura",
   "cpu": "CPU",
   "disk": "Disco",
+  "disk_free": "{free} liberi",
   "disk_free_of": "{free} liberi di {total}"
 }
