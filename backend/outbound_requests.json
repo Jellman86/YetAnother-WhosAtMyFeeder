@@ -169,7 +169,7 @@
         "app/services/telemetry_service.py"
       ],
       "hosts": [
-        "yawamf-telemetry.ya-wamf.workers.dev"
+        "yawamf-telemetry.pownet.uk"
       ]
     },
     {
@@ -180,7 +180,7 @@
         "app/services/telemetry_service.py"
       ],
       "hosts": [
-        "yawamf-telemetry.ya-wamf.workers.dev"
+        "yawamf-telemetry.pownet.uk"
       ]
     },
     {
@@ -192,7 +192,7 @@
         "app/services/telemetry_service.py"
       ],
       "hosts": [
-        "yawamf-telemetry.ya-wamf.workers.dev"
+        "yawamf-telemetry.pownet.uk"
       ]
     },
     {
@@ -205,7 +205,7 @@
       ],
       "hosts": [
         "github.com",
-        "yawamf-telemetry.ya-wamf.workers.dev"
+        "yawamf-telemetry.pownet.uk"
       ]
     },
     {
@@ -441,6 +441,10 @@
     {
       "host": "static.cloudflareinsights.com",
       "reason": "As above"
+    },
+    {
+      "host": "yawamf-telemetry.ya-wamf.workers.dev",
+      "reason": "The telemetry and update service's earlier address, named only so a saved address on it moves to yawamf-telemetry.pownet.uk when settings load"
     }
   ],
   "dependencies": {
