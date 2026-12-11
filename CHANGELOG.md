@@ -6,6 +6,92 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [2.26.5] - 2026-12-11
+
+- The Dashboard header now keeps the **Dashboard** title, the period switch,
+  the live status indicator, and the owner action controls on one compact row
+  instead of leaving an empty top band above the title and pushing the live
+  status to the far right edge (#1184, reported by @darkslen1).
+
+- The Explorer footer stays at the foot of the page. With a filter that matches
+  few or no visits, the page used to scroll on past the footer into an empty
+  screen: the spoken counts in the filter list escaped its scrolling box and
+  stretched the page. The filter list now holds them, as does the data table
+  under each chart, and a browser test checks that nothing on the main pages
+  escapes a scrolling box this way. Separately, all overlays that pin page
+  scroll now share one scroll lock, so closing overlapping overlays (such as a
+  clip opened from a record) restores the page cleanly (#1228, reported and
+  diagnosed by @darkslen1).
+
+- Dismissing or restoring a warning or incident on the **Health** page now
+  keeps your scroll position steady instead of jumping the page down to the
+  dismissed items toggle (#1229, reported by @darkslen1).
+
+- Manually naming or confirming a bird now shows its common name in your
+  chosen language right away on the Dashboard and in Explorer instead of
+  showing the English name until you reload the page (#1230, reported by
+  @darkslen1).
+
+- Picking a species in **Needs your call** after background analysis already
+  identified that visit as the same species now confirms the species cleanly
+  instead of returning a conflict and leaving the modal unable to confirm it;
+  when background analysis named a different species, the modal refreshes to
+  that species with a one-click **Confirm** button (#1232, reported by
+  @darkslen1).
+- Clicking **Skip for now** in **Needs your call** now moves past each capture
+  once while keeping the queue total fixed instead of re-showing skipped
+  captures in the same walkthrough and inflating the counter (#1234, reported by
+  @darkslen1).
+
+- A Record whose camera photo is in use no longer keeps an identical earlier copy of that photo
+  that could not be removed. Remove now works on such a copy, and a photo scan that keeps the
+  camera photo no longer marks a copy of it as the photo in use (#1233, reported by @darkslen1).
+
+- Photo options in the record frame strip now explain why a non-active photo
+  cannot be removed instead of showing "Choose another photograph before
+  removing this one." for every protected option: a protected original frame
+  says it stays with the capture, other server-protected options explain why
+  they are kept, and non-protected options stay removable right away (#1233,
+  reported and traced by @darkslen1).
+
+- Watching a capture's video no longer loses your place. Closing the video
+  returns to the record it was played from, and a record opened from "Needs
+  your call" returns to the walkthrough at the same capture when you close it,
+  with its position and Undo intact, so a species seen in the video can be
+  applied straight away (#1241, reported and traced by @darkslen1).
+
+- The CUDA image works on older NVIDIA cards again. A GTX 10-series card (or
+  any Maxwell, Pascal or Volta card) quietly identified birds on the CPU,
+  because the cuDNN in the image no longer supports it. YA-WAMF now checks the
+  card at startup and, on one of these cards only, downloads once the last cuDNN
+  that supports it (about 700 MB, checked against a fixed checksum), then
+  switches to the GPU without a restart. Settings shows the download's progress
+  and, if it fails, why. The CUDA check now runs a real convolution, so a GPU
+  that cannot run the model is reported instead of passing (#1242, reported by
+  @twig123, who also found the working cuDNN version).
+
+- Automatic video analysis no longer gives up on a visit because it asked Frigate
+  too early. It now waits the video analysis delay before looking up the event,
+  and when Frigate still has no event it asks again a minute later whether or
+  not full clips are enabled. Before, a visit analysed while the bird was still
+  at the feeder fell back to its photo with "Frigate had no event or clip", even
+  though Frigate wrote the clip moments later (#1243, reported and traced by
+  @darkslen1).
+
+- The update check, the install count, telemetry and health reports now go to
+  `yawamf-telemetry.pownet.uk` instead of a `workers.dev` address, which some networks block
+  by name. That block made the update check fail on every attempt. A saved address on the old
+  host moves to the new one when settings load, and the old address keeps working for installs
+  that have not updated yet (#1248, reported by @darkslen1).
+
+- About no longer says "Up to date" when the update check could not reach the update service.
+  It says "Could not check for updates", with the time of the last check that succeeded, and an
+  update that check found is still shown. The log now names the reason, such as `timeout`, when
+  the failures start (#1248, reported by @darkslen1).
+
+- YA-WAMF starts even if a saved custom update address is malformed. About shows the failed
+  check and the log gives the server and a reason while keeping credentials and raw error text private.
+
 ## [2.26.4] - 2026-12-05
 
 - **Explorer says when a period reaches past the history you keep.** With a history duration
