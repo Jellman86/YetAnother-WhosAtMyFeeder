@@ -2,6 +2,7 @@ import ipaddress
 import secrets as secrets_lib
 import socket
 from typing import Any, Literal, Optional
+from urllib.parse import urlsplit
 
 import structlog
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -981,26 +982,44 @@ class LLMSettings(BaseModel):
     )
 
 
+# The telemetry and update service. It moved off workers.dev, which some networks block by name
+# (#1248); the old address still reaches the same worker, so a saved one moves on load.
+TELEMETRY_SERVICE = "https://yawamf-telemetry.pownet.uk"
+_RETIRED_TELEMETRY_SERVICE = "https://yawamf-telemetry.ya-wamf.workers.dev"
+
+
+def telemetry_service_url(address: str | None) -> str | None:
+    """The same path on the current service when the address is on the retired host, else unchanged."""
+    if not address:
+        return address
+    try:
+        parts = urlsplit(address)
+    except ValueError:
+        # A saved address can be malformed. Leave it for the request to handle so startup can continue.
+        return address
+    if f"{parts.scheme}://{parts.netloc}" != _RETIRED_TELEMETRY_SERVICE:
+        return address
+    return TELEMETRY_SERVICE + address[len(_RETIRED_TELEMETRY_SERVICE) :]
+
+
 class TelemetrySettings(BaseModel):
     enabled: bool = Field(default=False, description="Enable anonymous usage statistics")
-    url: Optional[str] = Field(
-        default="https://yawamf-telemetry.ya-wamf.workers.dev/heartbeat", description="Telemetry endpoint URL"
-    )
+    url: Optional[str] = Field(default=f"{TELEMETRY_SERVICE}/heartbeat", description="Telemetry endpoint URL")
     installation_id: Optional[str] = Field(default=None, description="Unique anonymous installation ID")
     health_enabled: bool = Field(default=False, description="Enable anonymous health issue diagnostics")
     health_url: Optional[str] = Field(
-        default="https://yawamf-telemetry.ya-wamf.workers.dev/health-issues",
+        default=f"{TELEMETRY_SERVICE}/health-issues",
         description="Health issue diagnostics endpoint URL",
     )
     stats_url: Optional[str] = Field(
-        default="https://yawamf-telemetry.ya-wamf.workers.dev/stats/summary",
+        default=f"{TELEMETRY_SERVICE}/stats/summary",
         description=(
             "Endpoint returning anonymous aggregate install counts for the About page. "
             "A plain GET with no payload; honours the same opt-out as the update check."
         ),
     )
     version_url: Optional[str] = Field(
-        default="https://yawamf-telemetry.ya-wamf.workers.dev/version",
+        default=f"{TELEMETRY_SERVICE}/version",
         description=(
             "Endpoint returning the latest published YA-WAMF version for the in-app update prompt. "
             "A plain GET with no telemetry payload; the worker fetches and edge-caches it from GitHub."

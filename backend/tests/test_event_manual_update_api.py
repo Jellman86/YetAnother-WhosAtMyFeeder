@@ -757,3 +757,238 @@ async def test_bulk_manual_tag_keeps_provider_calls_outside_connection_holds(cli
         async with get_db() as db:
             await db.execute("DELETE FROM taxonomy_cache WHERE taxa_id = 1990999")
             await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_manual_update_returns_localized_common_name_for_request_language(client: httpx.AsyncClient):
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+
+    event_id = f"manual-{uuid.uuid4().hex[:10]}"
+    taxa_id = 911000 + int(uuid.uuid4().hex[:4], 16)
+    replacement_taxa_id = 145252
+    await _seed_detection_and_taxonomy(event_id=event_id, taxa_id=taxa_id)
+
+    try:
+        async with get_db() as db:
+            await db.execute(
+                "INSERT OR REPLACE INTO taxonomy_cache (scientific_name, common_name, taxa_id) VALUES (?, ?, ?)",
+                ("Parus major", "Great Tit", replacement_taxa_id),
+            )
+            await db.execute(
+                "INSERT OR REPLACE INTO taxonomy_translations (taxa_id, language_code, common_name) VALUES (?, ?, ?)",
+                (replacement_taxa_id, "ru", "Большая синица"),
+            )
+            await db.commit()
+
+        with (
+            patch(
+                "app.routers.events.taxonomy_service.get_names",
+                new=AsyncMock(
+                    return_value={
+                        "scientific_name": "Parus major",
+                        "common_name": "Great Tit",
+                        "taxa_id": replacement_taxa_id,
+                    }
+                ),
+            ),
+            patch(
+                "app.routers.events.audio_service.correlate_species",
+                new=AsyncMock(return_value=(False, None, None)),
+            ),
+            patch("app.routers.events.broadcaster.broadcast", new=AsyncMock()),
+        ):
+            response = await client.patch(
+                f"/api/events/{event_id}",
+                json={"display_name": "Parus major"},
+                headers={"Accept-Language": "ru"},
+            )
+
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        assert payload["status"] == "updated"
+        assert payload["new_species"] == "Great Tit"
+        assert payload["category_name"] == "Parus major"
+        assert payload["scientific_name"] == "Parus major"
+        assert payload["common_name"] == "Большая синица"
+        assert payload["taxa_id"] == replacement_taxa_id
+        assert payload["manual_tagged"] is True
+
+        # Database keeps canonical English common_name while the HTTP response is localized.
+        async with get_db() as db:
+            async with db.execute(
+                "SELECT display_name, category_name, scientific_name, common_name, taxa_id FROM detections WHERE frigate_event = ?",
+                (event_id,),
+            ) as cursor:
+                row = await cursor.fetchone()
+        assert row == ("Great Tit", "Parus major", "Parus major", "Great Tit", replacement_taxa_id)
+    finally:
+        async with get_db() as db:
+            await db.execute("DELETE FROM taxonomy_translations WHERE taxa_id = ?", (replacement_taxa_id,))
+            await db.execute("DELETE FROM taxonomy_cache WHERE taxa_id = ?", (replacement_taxa_id,))
+            await db.commit()
+        await _cleanup_detection_and_taxonomy(event_id=event_id, taxa_id=taxa_id)
+
+
+@pytest.mark.asyncio
+async def test_manual_update_confirmation_returns_localized_common_name_for_request_language(client: httpx.AsyncClient):
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+
+    event_id = f"manual-{uuid.uuid4().hex[:10]}"
+    taxa_id = 912000 + int(uuid.uuid4().hex[:4], 16)
+    await _seed_detection_and_taxonomy(event_id=event_id, taxa_id=taxa_id)
+
+    try:
+        async with get_db() as db:
+            await db.execute(
+                "INSERT OR REPLACE INTO taxonomy_translations (taxa_id, language_code, common_name) VALUES (?, ?, ?)",
+                (taxa_id, "ru", "Обыкновенная лазоревка"),
+            )
+            await db.commit()
+
+        with (
+            patch("app.routers.events.taxonomy_service.get_names", new=AsyncMock()) as mock_get_names,
+            patch("app.routers.events.audio_service.correlate_species", new=AsyncMock()),
+            patch("app.routers.events.broadcaster.broadcast", new=AsyncMock()),
+        ):
+            response = await client.patch(
+                f"/api/events/{event_id}",
+                json={"display_name": "Blue Tit"},
+                headers={"Accept-Language": "ru"},
+            )
+
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        assert payload["status"] == "unchanged"
+        assert payload["new_species"] == "Blue Tit"
+        assert payload["scientific_name"] == "Cyanistes caeruleus"
+        assert payload["common_name"] == "Обыкновенная лазоревка"
+        assert payload["taxa_id"] == taxa_id
+        assert payload["manual_tagged"] is True
+        mock_get_names.assert_not_awaited()
+    finally:
+        await _cleanup_detection_and_taxonomy(event_id=event_id, taxa_id=taxa_id)
+
+
+@pytest.mark.asyncio
+async def test_manual_update_fetches_uncached_localized_name_without_holding_db_connection(client: httpx.AsyncClient):
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+
+    event_id = f"manual-{uuid.uuid4().hex[:10]}"
+    taxa_id = 913000 + int(uuid.uuid4().hex[:4], 16)
+    replacement_taxa_id = taxa_id + 200000
+    await _seed_detection_and_taxonomy(event_id=event_id, taxa_id=taxa_id)
+    held_during_localized_lookup = []
+
+    async def fake_localized_lookup(lookup_taxa_id, lang):
+        held_during_localized_lookup.append((lookup_taxa_id, lang, get_db_pool_status()["checked_out"]))
+        return "Сорока"
+
+    try:
+        with (
+            patch(
+                "app.routers.events.taxonomy_service.get_names",
+                new=AsyncMock(
+                    return_value={
+                        "scientific_name": "Pica pica",
+                        "common_name": "Eurasian Magpie",
+                        "taxa_id": replacement_taxa_id,
+                    }
+                ),
+            ),
+            patch(
+                "app.services.taxonomy.taxonomy_service.taxonomy_service._lookup_localized_inaturalist",
+                new=fake_localized_lookup,
+            ),
+            patch(
+                "app.routers.events.audio_service.correlate_species",
+                new=AsyncMock(return_value=(False, None, None)),
+            ),
+            patch("app.routers.events.broadcaster.broadcast", new=AsyncMock()),
+        ):
+            before = get_db_pool_status()["nested_acquires"]
+            response = await client.patch(
+                f"/api/events/{event_id}",
+                json={"display_name": "Pica pica"},
+                headers={"Accept-Language": "ru"},
+            )
+            after = get_db_pool_status()["nested_acquires"]
+
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        assert payload["status"] == "updated"
+        assert payload["new_species"] == "Eurasian Magpie"
+        assert payload["common_name"] == "Сорока"
+        assert after == before
+        assert held_during_localized_lookup == [(replacement_taxa_id, "ru", 0)]
+    finally:
+        async with get_db() as db:
+            await db.execute("DELETE FROM taxonomy_translations WHERE taxa_id = ?", (replacement_taxa_id,))
+            await db.execute("DELETE FROM taxonomy_cache WHERE taxa_id = ?", (replacement_taxa_id,))
+            await db.commit()
+        await _cleanup_detection_and_taxonomy(event_id=event_id, taxa_id=taxa_id)
+
+
+@pytest.mark.asyncio
+async def test_manual_update_with_scientific_display_preference_keeps_localized_common_name(client: httpx.AsyncClient):
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+    original_display_common = settings.classification.display_common_names
+    settings.classification.display_common_names = False
+
+    event_id = f"manual-{uuid.uuid4().hex[:10]}"
+    taxa_id = 914000 + int(uuid.uuid4().hex[:4], 16)
+    replacement_taxa_id = 145252
+    await _seed_detection_and_taxonomy(event_id=event_id, taxa_id=taxa_id)
+
+    try:
+        async with get_db() as db:
+            await db.execute(
+                "INSERT OR REPLACE INTO taxonomy_cache (scientific_name, common_name, taxa_id) VALUES (?, ?, ?)",
+                ("Parus major", "Great Tit", replacement_taxa_id),
+            )
+            await db.execute(
+                "INSERT OR REPLACE INTO taxonomy_translations (taxa_id, language_code, common_name) VALUES (?, ?, ?)",
+                (replacement_taxa_id, "de", "Kohlmeise"),
+            )
+            await db.commit()
+
+        with (
+            patch(
+                "app.routers.events.taxonomy_service.get_names",
+                new=AsyncMock(
+                    return_value={
+                        "scientific_name": "Parus major",
+                        "common_name": "Great Tit",
+                        "taxa_id": replacement_taxa_id,
+                    }
+                ),
+            ),
+            patch(
+                "app.routers.events.audio_service.correlate_species",
+                new=AsyncMock(return_value=(False, None, None)),
+            ),
+            patch("app.routers.events.broadcaster.broadcast", new=AsyncMock()),
+        ):
+            response = await client.patch(
+                f"/api/events/{event_id}",
+                json={"display_name": "Parus major"},
+                headers={"Accept-Language": "de"},
+            )
+
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        assert payload["status"] == "updated"
+        assert payload["new_species"] == "Parus major"
+        assert payload["category_name"] == "Parus major"
+        assert payload["scientific_name"] == "Parus major"
+        assert payload["common_name"] == "Kohlmeise"
+    finally:
+        settings.classification.display_common_names = original_display_common
+        async with get_db() as db:
+            await db.execute("DELETE FROM taxonomy_translations WHERE taxa_id = ?", (replacement_taxa_id,))
+            await db.execute("DELETE FROM taxonomy_cache WHERE taxa_id = ?", (replacement_taxa_id,))
+            await db.commit()
+        await _cleanup_detection_and_taxonomy(event_id=event_id, taxa_id=taxa_id)

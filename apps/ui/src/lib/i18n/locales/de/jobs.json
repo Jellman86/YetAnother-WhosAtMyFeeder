@@ -38,7 +38,7 @@
   "errors_clear": "Fehlerverlauf löschen",
   "errors_backend_empty": "Das Backend hat seit dem letzten Leeren des Fehlerverlaufs keine Warnungen oder Fehler aufgezeichnet. Verbindungsprobleme stehen oben auf dieser Seite, nicht hier.",
   "errors_export_failed": "Die Diagnose konnte nicht gelesen werden. Versuchen Sie es erneut; schlägt es weiter fehl, prüfen Sie, ob YA-WAMF läuft.",
-  "phase_waiting_for_clip": "Warten auf Aufnahmeclip",
+  "phase_waiting_for_clip": "Warten auf den Clip von Frigate",
   "phase_waiting_for_worker": "Warten auf Wiederherstellung des Workers",
   "errors_export_title": "Diagnose-Export",
   "errors_export_count": "{count} gespeichert",

@@ -67,8 +67,13 @@ def test_a_new_service_reports_no_media_misses():
 @pytest.mark.asyncio
 async def test_a_visit_frigate_never_kept_is_measured_as_a_media_miss(service, monkeypatch):
     _frigate_has_no_event(monkeypatch)
+    monkeypatch.setattr(service, "_schedule_precheck_retry", lambda **kwargs: None)
 
     await service._process_event("evt-brief-visit", "cam1", skip_delay=True, source="live")
+    # The first run hands the visit to its delayed retry (#1243); only the retry's answer counts.
+    assert _media(service) == (0, 0, False)
+
+    await service._process_event("evt-brief-visit", "cam1", skip_delay=True, source="live", precheck_retry_attempt=1)
 
     assert _media(service) == (1, 1, False)
 

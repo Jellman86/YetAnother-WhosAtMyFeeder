@@ -169,7 +169,7 @@
         "app/services/telemetry_service.py"
       ],
       "hosts": [
-        "yawamf-telemetry.ya-wamf.workers.dev"
+        "yawamf-telemetry.pownet.uk"
       ]
     },
     {
@@ -180,7 +180,7 @@
         "app/services/telemetry_service.py"
       ],
       "hosts": [
-        "yawamf-telemetry.ya-wamf.workers.dev"
+        "yawamf-telemetry.pownet.uk"
       ]
     },
     {
@@ -192,7 +192,7 @@
         "app/services/telemetry_service.py"
       ],
       "hosts": [
-        "yawamf-telemetry.ya-wamf.workers.dev"
+        "yawamf-telemetry.pownet.uk"
       ]
     },
     {
@@ -205,7 +205,7 @@
       ],
       "hosts": [
         "github.com",
-        "yawamf-telemetry.ya-wamf.workers.dev"
+        "yawamf-telemetry.pownet.uk"
       ]
     },
     {
@@ -252,6 +252,17 @@
       "hosts": [
         "github.com",
         "raw.githubusercontent.com"
+      ]
+    },
+    {
+      "key": "cuda_library",
+      "group": "server",
+      "what": "The cuDNN library an older NVIDIA card needs, fetched once by the CUDA image on a GTX 10-series or older card",
+      "modules": [
+        "app/services/legacy_cudnn.py"
+      ],
+      "hosts": [
+        "files.pythonhosted.org"
       ]
     },
     {
@@ -430,6 +441,10 @@
     {
       "host": "static.cloudflareinsights.com",
       "reason": "As above"
+    },
+    {
+      "host": "yawamf-telemetry.ya-wamf.workers.dev",
+      "reason": "The telemetry and update service's earlier address, named only so a saved address on it moves to yawamf-telemetry.pownet.uk when settings load"
     }
   ],
   "dependencies": {
@@ -645,6 +660,7 @@
         "app/services/garden_automatic_review.py",
         "app/services/garden_identification.py",
         "app/services/garden_motion.py",
+        "app/services/legacy_cudnn.py",
         "app/services/model_manager.py",
         "app/services/mqtt_service.py",
         "app/services/telemetry_service.py"
@@ -732,6 +748,7 @@
         "app/services/frigate_client.py"
       ],
       "app/services/classifier_service.py": [
+        "app/services/legacy_cudnn.py",
         "app/services/model_manager.py"
       ],
       "app/services/detection_presenter.py": [
@@ -862,6 +879,9 @@
       ],
       "app/utils/audio_localization.py": [
         "app/services/taxonomy/taxonomy_service.py"
+      ],
+      "app/utils/cuda_runtime.py": [
+        "app/services/legacy_cudnn.py"
       ]
     }
   },

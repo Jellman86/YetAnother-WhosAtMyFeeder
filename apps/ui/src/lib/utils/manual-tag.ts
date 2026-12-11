@@ -6,9 +6,15 @@ export function applyManualTagResult(detection: Detection, result: UpdateDetecti
         ...detection,
         display_name: result.new_species,
         category_name: result.category_name ?? result.scientific_name ?? result.new_species,
-        scientific_name: result.scientific_name,
-        common_name: result.common_name,
-        taxa_id: result.taxa_id,
+        scientific_name: result.scientific_name !== undefined
+            ? result.scientific_name
+            : (identificationChanged ? null : detection.scientific_name),
+        common_name: result.common_name !== undefined
+            ? result.common_name
+            : (identificationChanged ? null : detection.common_name),
+        taxa_id: result.taxa_id !== undefined
+            ? result.taxa_id
+            : (identificationChanged ? null : detection.taxa_id),
         manual_tagged: result.manual_tagged,
         // Both manual-tag API outcomes replace the current evidence on the server.
         // Keeping the old whole-view evidence here reopens the local review queue.

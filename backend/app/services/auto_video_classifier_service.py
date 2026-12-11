@@ -170,9 +170,10 @@ _HQ_WHOLE_FRAME_SNAPSHOT_SOURCES = frozenset({"hq_candidate_full_frame", "high_q
 SNAPSHOT_FALLBACK_BACKGROUND_IMAGE_ADMISSION_TIMEOUT_SECONDS = 3.0
 _VIDEO_TOP_FRAMES_LIMIT = 8
 # When the precheck aborts because Frigate has no event yet AND no clip is
-# cached locally, give the recording-clip auto-fetch a chance to complete and
-# then retry once. 60 seconds covers the common Frigate clip-finalisation lag
-# without piling up retries during a real outage.
+# cached locally, retry once. Frigate answers 404 for a visit it has not yet
+# written, and a full clip auto-fetch may still be running (#1243). 60 seconds
+# covers the common Frigate clip-finalisation lag without piling up retries
+# during a real outage.
 _PRECHECK_NO_CLIP_RETRY_DELAY_SECONDS = 60
 
 # A classifier worker restarted mid-analysis says nothing about the visit, so
@@ -2100,6 +2101,12 @@ class AutoVideoClassifierService:
                 )
             )
 
+            # A live job is queued while the visit is still running, and Frigate has
+            # often not written the event yet (#1243). Spend the finalization delay
+            # before asking; the clip download below reuses the same window.
+            if not skip_delay:
+                await self._wait_for_finalization_grace(frigate_event)
+
             # Retry precheck on event_not_found to handle the Frigate race condition
             # where the MQTT `end` event fires before the event is queryable via API.
             # Only retry for 404 (transient); fail fast on timeouts, 5xx, etc.
@@ -2179,33 +2186,31 @@ class AutoVideoClassifierService:
                 else:
                     if event_error in VIDEO_MEDIA_MISS_REASONS:
                         media_miss = event_error
-                    # If the user has full-visit recording clips enabled, the
-                    # auto-fetch of the recording clip is asynchronous and may
-                    # not have completed by the time we got here (the precheck
-                    # only waited ~6 s in total). Schedule one delayed retry
-                    # so the recording-clip cache has a chance to populate
-                    # before we permanently mark the detection failed.
-                    can_retry_for_recording_clip = (
+                    # A live visit may not be written by Frigate yet (#1243), and a full
+                    # clip auto-fetch may still be running. Schedule one delayed retry
+                    # before marking the visit failed. A maintenance run over an old
+                    # visit gains nothing from waiting unless a full clip may arrive.
+                    can_retry_event_not_found = (
                         event_error == "event_not_found"
                         and precheck_retry_attempt < _PRECHECK_NO_CLIP_MAX_RETRIES
-                        and bool(getattr(settings.frigate, "recording_clip_enabled", False))
+                        and (source == "live" or bool(getattr(settings.frigate, "recording_clip_enabled", False)))
                         and not self._is_circuit_open(self._job_breaker_source(frigate_event, source))
                         and self._running
                         and frigate_event not in self._precheck_retry_tasks
                     )
-                    if can_retry_for_recording_clip:
+                    if can_retry_event_not_found:
                         log.info(
-                            "Frigate event_not_found and no cached clip yet; scheduling retry to wait for recording clip",
+                            "Frigate event_not_found and no cached clip yet; scheduling precheck retry",
                             event_id=frigate_event,
                             attempts=_precheck_attempts,
                             retry_in_seconds=_PRECHECK_NO_CLIP_RETRY_DELAY_SECONDS,
                         )
                         self._record_diagnostic(
                             frigate_event,
-                            reason_code="precheck_retry_pending_recording_clip",
+                            reason_code="precheck_retry_pending_clip",
                             message=(
-                                "Frigate event not found and no cached clip yet; waiting for the full-visit recording clip "
-                                f"auto-fetch to complete and retrying in {_PRECHECK_NO_CLIP_RETRY_DELAY_SECONDS} seconds."
+                                "Frigate has no event or clip for this visit yet; "
+                                f"asking again in {_PRECHECK_NO_CLIP_RETRY_DELAY_SECONDS} seconds."
                             ),
                             severity="info",
                             context={
@@ -2967,20 +2972,26 @@ class AutoVideoClassifierService:
         finally:
             cap.release()
 
+    async def _wait_for_finalization_grace(self, frigate_event: str) -> None:
+        """Wait out what is left of the configured delay that lets Frigate finish a visit.
+
+        The grace starts when the visit is queued, not when a busy worker reaches it,
+        so a backlog does not spend another full delay, and a second call for the same
+        job waits only for what remains.
+        """
+        delay = float(settings.classification.video_classification_delay)
+        queued_at = self._active_metadata.get(frigate_event, {}).get("queued_at")
+        if isinstance(queued_at, (int, float)):
+            delay -= max(0.0, time.monotonic() - queued_at)
+        if delay > 0.0:
+            await asyncio.sleep(delay)
+
     async def _wait_for_clip(
         self, frigate_event: str, dest_path: str, skip_delay: bool = False
     ) -> tuple[bool, Optional[str]]:
         """Poll Frigate for clip availability with retries, streaming into dest_path."""
-        # Frigate's finalization grace starts when the visit is queued, not when
-        # a busy worker finally reaches it. Keep that grace for fresh visits and
-        # direct callers, but do not spend another full delay on an old backlog.
         if not skip_delay:
-            delay = float(settings.classification.video_classification_delay)
-            queued_at = self._active_metadata.get(frigate_event, {}).get("queued_at")
-            if isinstance(queued_at, (int, float)):
-                delay -= max(0.0, time.monotonic() - queued_at)
-            if delay > 0.0:
-                await asyncio.sleep(delay)
+            await self._wait_for_finalization_grace(frigate_event)
 
         max_retries = settings.classification.video_classification_max_retries
         retry_interval = settings.classification.video_classification_retry_interval

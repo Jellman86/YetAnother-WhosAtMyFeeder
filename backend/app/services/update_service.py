@@ -2,8 +2,9 @@
 
 The latest version comes from the telemetry worker's D1-backed ``/version`` endpoint (a
 plain GET with no telemetry payload), so the check works even when telemetry is disabled.
-The local lookup is cached briefly and refreshed lazily on request, never blocks, and
-degrades to the last known result — or to "no update" — on any failure. Honours the
+The local lookup is cached briefly and refreshed lazily on request and never blocks. On a
+failure it reports ``error`` with the last successful result and the time of that check, so
+the UI can say the check failed rather than "Up to date". Honours the
 ``system.update_check_enabled`` privacy opt-out.
 """
 
@@ -15,6 +16,7 @@ import httpx
 import structlog
 
 from app.config import settings
+from app.utils.diagnostic_redaction import configured_secrets, redact_address
 from app.utils.version import is_update_available
 
 log = structlog.get_logger()
@@ -28,11 +30,17 @@ FAILURE_RETRY_SECONDS = 5 * 60
 FETCH_TIMEOUT_SECONDS = 8.0
 
 
+class _UpdateCheckFailure(Exception):
+    """An update-check reason generated locally from a fixed label or HTTP status."""
+
+
 class UpdateService:
     def __init__(self) -> None:
         self._channels: dict | None = None
         self._fetched_at: float | None = None
+        self._succeeded_at: float | None = None
         self._last_error: str | None = None
+        self._last_failure_reason: str | None = None
         self._lock = asyncio.Lock()
 
     async def get_status(self, current_version: str, branch: str, git_hash: str) -> dict:
@@ -59,8 +67,8 @@ class UpdateService:
 
         await self._refresh_if_stale()
         status["error"] = self._last_error
-        if self._fetched_at is not None:
-            status["checked_at"] = datetime.fromtimestamp(self._fetched_at, tz=timezone.utc).isoformat()
+        if self._succeeded_at is not None:
+            status["checked_at"] = datetime.fromtimestamp(self._succeeded_at, tz=timezone.utc).isoformat()
 
         channels = self._channels or {}
         branch_versions = channels.get("branches") if isinstance(channels.get("branches"), dict) else {}
@@ -98,10 +106,17 @@ class UpdateService:
                 return
             try:
                 self._channels = await self._fetch_channels()
+                self._succeeded_at = time.time()
                 self._last_error = None
+                self._last_failure_reason = None
             except Exception as exc:  # keep the last known good result; only bound the retry
+                reason = self._failure_reason(exc)
+                # A blocked network fails every few minutes: warn when it starts or changes, not each time.
+                level = log.debug if reason == self._last_failure_reason else log.warning
+                endpoint = redact_address(settings.telemetry.version_url or "", configured_secrets())
+                level("Update check failed", reason=reason, url=endpoint)
                 self._last_error = "fetch_failed"
-                log.debug("Update check failed", error=str(exc))
+                self._last_failure_reason = reason
             finally:
                 self._fetched_at = time.time()
 
@@ -109,13 +124,22 @@ class UpdateService:
         """Fetch the D1-backed version channels from the worker (the patchable I/O boundary)."""
         version_url = settings.telemetry.version_url
         if not version_url:
-            raise RuntimeError("version_url_not_configured")
+            raise _UpdateCheckFailure("version_url_not_configured")
         async with httpx.AsyncClient(timeout=FETCH_TIMEOUT_SECONDS) as client:
             response = await client.get(version_url, headers={"User-Agent": "YA-WAMF"})
         if response.status_code != 200:
-            raise RuntimeError(f"version_http_{response.status_code}")
+            raise _UpdateCheckFailure(f"version_http_{response.status_code}")
         data = response.json()
         return data if isinstance(data, dict) else {}
+
+    @staticmethod
+    def _failure_reason(exc: Exception) -> str:
+        """Report a safe reason without copying text from client exceptions."""
+        if isinstance(exc, _UpdateCheckFailure):
+            return str(exc)
+        if isinstance(exc, httpx.TimeoutException):
+            return "timeout"
+        return type(exc).__name__
 
     @staticmethod
     def _channel_for_branch(branch: str | None) -> str:

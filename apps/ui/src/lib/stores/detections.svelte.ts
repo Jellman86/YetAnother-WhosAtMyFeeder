@@ -25,6 +25,28 @@ function withoutLanguageBearingNames(patch: Partial<Detection>): Partial<Detecti
     return kept;
 }
 
+function normalizedSpeciesToken(value: string | null | undefined): string {
+    return typeof value === 'string' ? value.trim().toLowerCase() : '';
+}
+
+function isSameSpecies(existing: Partial<Detection> | undefined, incoming: Partial<Detection>): boolean {
+    if (!existing) return false;
+    if (existing.taxa_id != null && incoming.taxa_id != null) {
+        return existing.taxa_id === incoming.taxa_id;
+    }
+    const existingSci = normalizedSpeciesToken(existing.scientific_name);
+    const incomingSci = normalizedSpeciesToken(incoming.scientific_name);
+    if (existingSci && incomingSci) {
+        return existingSci === incomingSci;
+    }
+    const existingCat = normalizedSpeciesToken(existing.category_name);
+    const incomingCat = normalizedSpeciesToken(incoming.category_name);
+    if (existingCat && incomingCat) {
+        return existingCat === incomingCat;
+    }
+    return false;
+}
+
 function liveDetectionEntries(detection: Partial<Detection>): [string, unknown][] {
     return Object.entries(detection).filter(([key, value]) => !detailEvidenceFields.has(key) && value !== undefined);
 }
@@ -373,15 +395,35 @@ export class DetectionsStore {
         void this.refreshAfterOwnerEdit();
     }
 
-    updateDetection(updated: Detection) {
-        this.rememberPatch(updated);
-        if (updated.is_hidden) {
-            this.removeDetection(updated.frigate_event, updated.detection_time);
+    updateDetection(updated: Detection, options?: { fromSse?: boolean }) {
+        let effectiveUpdate = updated;
+        const activeLanguage = requestLanguage();
+        if (options?.fromSse && activeLanguage && activeLanguage !== 'en') {
+            const listRow = this.detections.find(d => d.frigate_event === updated.frigate_event);
+            const patchRow = this.patchMap.get(updated.frigate_event);
+            const existing = patchRow ? { ...listRow, ...patchRow } : listRow;
+            // SSE broadcasts raw stored DB names rather than per-viewer localized names.
+            // Keep our localized name when SSE describes the same species so a late broadcast
+            // after a manual tag or favorite does not flip the UI back to English.
+            if (isSameSpecies(existing, updated)) {
+                const preserved: Partial<Detection> = {};
+                if (existing?.common_name) preserved.common_name = existing.common_name;
+                if (existing?.audio_confirmed && updated.audio_confirmed && existing.audio_species) {
+                    preserved.audio_species = existing.audio_species;
+                }
+                if (Object.keys(preserved).length > 0) {
+                    effectiveUpdate = { ...updated, ...preserved };
+                }
+            }
+        }
+        this.rememberPatch(effectiveUpdate);
+        if (effectiveUpdate.is_hidden) {
+            this.removeDetection(effectiveUpdate.frigate_event, effectiveUpdate.detection_time);
             return;
         }
 
-        const index = this.detections.findIndex(d => d.frigate_event === updated.frigate_event);
-        const definedEntries = liveDetectionEntries(updated);
+        const index = this.detections.findIndex(d => d.frigate_event === effectiveUpdate.frigate_event);
+        const definedEntries = liveDetectionEntries(effectiveUpdate);
         if (definedEntries.length === 0) return;
         const definedPatch = Object.fromEntries(definedEntries) as Partial<Detection>;
         if (index !== -1) {
@@ -393,7 +435,7 @@ export class DetectionsStore {
             if (!changed) return;
             this.detections[index] = { ...existing, ...definedPatch };
             this.markMutated();
-        } else if (!updated.is_hidden) {
+        } else if (!effectiveUpdate.is_hidden) {
             this.addDetection(definedPatch as Detection);
         }
     }

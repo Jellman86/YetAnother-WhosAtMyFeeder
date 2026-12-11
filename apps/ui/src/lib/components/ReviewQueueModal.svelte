@@ -87,11 +87,16 @@
         /** Delete outright, for when Frigate caught a rock rather than a bird (#375). */
         ondelete?: (detection: Detection) => Promise<void> | void;
         onopen?: (detection: Detection) => void;
+        /**
+         * Hidden while a record it opened is on screen, so closing that record comes back to the same
+         * capture with its position, decisions and Undo intact (#1241).
+         */
+        setAside?: boolean;
         onclose: () => void;
         onbirdschanged?: () => void;
     }
 
-    let { queue, moreWaiting = 0, reasons, onidentify, onhide, onblock, onundo, onskip, skipStatuses, reading = null, writes = [], readFailed = false, onfinish, onretry, windowKind = 'rolling', ondelete, onopen, onclose, onbirdschanged }: Props = $props();
+    let { queue, moreWaiting = 0, reasons, onidentify, onhide, onblock, onundo, onskip, skipStatuses, reading = null, writes = [], readFailed = false, onfinish, onretry, windowKind = 'rolling', ondelete, onopen, setAside = false, onclose, onbirdschanged }: Props = $props();
 
     let walkState = $state<ReviewSession>(untrack(() => createReviewSession(queue)));
     // A capture the server's reading no longer lists leaves the walkthrough, so nothing is offered on
@@ -102,6 +107,10 @@
     // one older than the window that the queue no longer lists (it links to Explorer instead). Once
     // the walkthrough is done, the summary says what the reading says about it.
     let blockedHere = $state.raw<ReadonlySet<string>>(new Set());
+    // A capture refreshed after a 409 conflict (#1232) now carries a newer identification than the
+    // opening snapshot: ignore its stale opening reason so a newly named species can be confirmed
+    // in one click, and show the server's update message in place of the stale reason note.
+    let refreshedHere = $state.raw<ReadonlyMap<string, string>>(new Map());
     const session = $derived.by((): ReviewSession => {
         const open = retire(walkState, withoutBlocked(absent, blockedHere));
         return open.done && blockedHere.size > 0 ? retire(walkState, absent) : open;
@@ -133,6 +142,13 @@
     function withoutBlocked(eventIds: ReadonlySet<string>, blocked: ReadonlySet<string>): ReadonlySet<string> {
         if (eventIds.size === 0 || blocked.size === 0) return eventIds;
         return new Set([...eventIds].filter((id) => !blocked.has(id)));
+    }
+
+    function withoutRefreshed(entries: ReadonlyMap<string, string>, eventId: string): ReadonlyMap<string, string> {
+        if (!entries.has(eventId)) return entries;
+        const next = new Map(entries);
+        next.delete(eventId);
+        return next;
     }
     const rejectedSpecies = $derived(speciesWasRejected(session.current));
     const rejectedOutsideWindow = $derived(rejectedSpecies && session.current !== null
@@ -579,6 +595,20 @@
         return trapFocus(dialogEl);
     });
 
+    // Back from a record it opened, focus returns to the control that opened it: the record's own
+    // focus return could not reach it while the walkthrough was hidden.
+    let openRecordButton = $state<HTMLButtonElement | null>(null);
+    let wasSetAside = false;
+    $effect(() => {
+        if (setAside) {
+            wasSetAside = true;
+            return;
+        }
+        if (!wasSetAside) return;
+        wasSetAside = false;
+        (untrack(() => openRecordButton) ?? dialogEl)?.focus();
+    });
+
     // The last decision stays undoable until the next one is made or the dialog closes (#1179).
     // It is never timed out: someone may still be reading it.
     interface LastDecision {
@@ -688,6 +718,12 @@
         if (session.current?.frigate_event === eventId) walkState = refreshCurrent(session, changes);
     }
 
+    function refreshFromConflict(eventId: string, changes: Partial<Detection>, message: string): void {
+        if (session.current?.frigate_event !== eventId) return;
+        walkState = refreshCurrent(session, changes);
+        refreshedHere = new Map([...refreshedHere, [eventId, message]]);
+    }
+
     async function identify(species: string, savedAs: string): Promise<void> {
         const current = session.current;
         if (!current || busy) return;
@@ -719,7 +755,7 @@
             walkState = advancePast(session, current.frigate_event, 'resolved');
         } catch (error) {
             // Someone else decided first: stay on the visit and show what it says now.
-            if (error instanceof IdentificationChangedError) refreshShown(current.frigate_event, error.current);
+            if (error instanceof IdentificationChangedError) refreshFromConflict(current.frigate_event, error.current, error.message);
             else throw error;
         } finally {
             busy = false;
@@ -750,12 +786,13 @@
         try {
             const { capture, undoToken } = await onblock(current);
             blockedHere = new Set([...blockedHere, current.frigate_event]);
+            refreshedHere = withoutRefreshed(refreshedHere, current.frigate_event);
             refreshShown(current.frigate_event, capture);
             decided({ eventId: current.frigate_event, kind: 'blocked', species: blockedName, undoToken, before });
             await tick();
             reasonElement?.focus({ preventScroll: true });
         } catch (error) {
-            if (error instanceof IdentificationChangedError) refreshShown(current.frigate_event, error.current);
+            if (error instanceof IdentificationChangedError) refreshFromConflict(current.frigate_event, error.current, error.message);
         } finally {
             busy = false;
         }
@@ -823,7 +860,8 @@
 
 <div
     use:portal
-    class="fixed inset-0 z-70 flex items-center justify-center bg-slate-950/70 p-0 backdrop-blur-xs sm:p-4"
+    class="fixed inset-0 z-70 {setAside ? 'hidden' : 'flex'} items-center justify-center bg-slate-950/70 p-0 backdrop-blur-xs sm:p-4"
+    inert={setAside}
     data-review-queue-modal
 >
     <div
@@ -961,7 +999,8 @@
         {:else if session.current}
             {@const current = session.current}
             {@const naming = $birdNames(current, settingsStore.displayCommonNames, settingsStore.scientificNamePrimary)}
-            {@const reason = reviewReasonFor(current, reasons)}
+            {@const refreshedMessage = refreshedHere.get(current.frigate_event) ?? null}
+            {@const reason = refreshedHere.has(current.frigate_event) ? reviewReasonFor(current, undefined) : reviewReasonFor(current, reasons)}
             {@const reasonNote = reviewReasonNote(reason, naming.primary)}
             {@const isNewSpecies = reason === 'new_species'}
             {@const suggestion = reviewSuggestion(current, reason)}
@@ -1161,6 +1200,7 @@
                         {#if onopen}
                             <button
                                 type="button"
+                                bind:this={openRecordButton}
                                 class="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full border border-white/20 bg-white/5 text-xs font-semibold text-white/90 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white sm:px-3.5"
                                 onclick={() => onopen?.(current)}
                             >
@@ -1247,6 +1287,8 @@
                                         </a>
                                     </span>
                                 {/if}
+                            {:else if refreshedMessage}
+                                {refreshedMessage}
                             {:else}
                                 {$_(reasonNote.key, { values: reasonNote.values, default: reasonNote.default })}
                             {/if}

@@ -70,6 +70,7 @@
     import { birdNames } from '../naming';
     import { _ } from 'svelte-i18n';
     import { onDestroy, onMount, untrack } from 'svelte';
+    import { lockDocumentScroll } from '../utils/document-scroll-lock';
     import { trapFocus } from '../utils/focus-trap';
     import { FRIGATE_LOGO_URL } from '../assets';
     import { getErrorMessage } from '../utils/error-handling';
@@ -226,13 +227,6 @@
     let modalElement = $state<HTMLElement | null>(null);
     let manualTagViewportStyle = $state<string | undefined>(undefined);
     let viewportAnimationFrame: number | undefined;
-    let previousBodyPosition = '';
-    let previousBodyTop = '';
-    let previousBodyWidth = '';
-    let previousBodyOverflow = '';
-    let previousHtmlOverflow = '';
-    let scrollLockY = 0;
-    let scrollLocked = false;
     let audioContextLoading = $state(false);
     let audioContextLoaded = $state(false);
     let audioContext = $state<AudioContextDetection[]>([]);
@@ -253,37 +247,6 @@
             return trapFocus(modalElement);
         }
     });
-
-    function lockDocumentScroll() {
-        if (scrollLocked || typeof document === 'undefined' || typeof window === 'undefined') return;
-        const body = document.body;
-        const html = document.documentElement;
-        scrollLockY = window.scrollY;
-        previousBodyPosition = body.style.position;
-        previousBodyTop = body.style.top;
-        previousBodyWidth = body.style.width;
-        previousBodyOverflow = body.style.overflow;
-        previousHtmlOverflow = html.style.overflow;
-        body.style.position = 'fixed';
-        body.style.top = `-${scrollLockY}px`;
-        body.style.width = '100%';
-        body.style.overflow = 'hidden';
-        html.style.overflow = 'hidden';
-        scrollLocked = true;
-    }
-
-    function unlockDocumentScroll() {
-        if (!scrollLocked || typeof document === 'undefined' || typeof window === 'undefined') return;
-        const body = document.body;
-        const html = document.documentElement;
-        body.style.position = previousBodyPosition;
-        body.style.top = previousBodyTop;
-        body.style.width = previousBodyWidth;
-        body.style.overflow = previousBodyOverflow;
-        html.style.overflow = previousHtmlOverflow;
-        window.scrollTo(0, scrollLockY);
-        scrollLocked = false;
-    }
 
     function syncManualTagViewport(): void {
         if (typeof window === 'undefined' || !modalElement || !window.visualViewport) {
@@ -393,12 +356,7 @@
         };
     });
 
-    onMount(() => {
-        lockDocumentScroll();
-        return () => {
-            unlockDocumentScroll();
-        };
-    });
+    onMount(() => lockDocumentScroll());
 
     onMount(() => {
         if (typeof window === 'undefined') return;

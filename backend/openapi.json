@@ -5657,6 +5657,16 @@
             "title": "Cuda Hardware Available",
             "type": "boolean"
           },
+          "cuda_library": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CudaLibraryStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "cuda_probe_error": {
             "anyOf": [
               {
@@ -6717,6 +6727,44 @@
           }
         },
         "title": "CropGeneratorConfig",
+        "type": "object"
+      },
+      "CudaLibraryStatus": {
+        "description": "Which cuDNN the visible NVIDIA cards need, and why CUDA waits when it is not in place.",
+        "properties": {
+          "choice": {
+            "enum": [
+              "bundled",
+              "legacy",
+              "unsupported"
+            ],
+            "title": "Choice",
+            "type": "string"
+          },
+          "legacy": {
+            "$ref": "#/components/schemas/LegacyCudnnInstallStatus"
+          },
+          "unavailable_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "legacy_cudnn_missing",
+                  "card_unsupported"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable Reason"
+          }
+        },
+        "required": [
+          "choice",
+          "legacy"
+        ],
+        "title": "CudaLibraryStatus",
         "type": "object"
       },
       "CurrentIdentification": {
@@ -14724,6 +14772,60 @@
           "species"
         ],
         "title": "LeaderboardSpeciesResponse",
+        "type": "object"
+      },
+      "LegacyCudnnInstallStatus": {
+        "description": "Fetching the cuDNN an older NVIDIA card needs (#1242).",
+        "properties": {
+          "bytes_done": {
+            "default": 0,
+            "title": "Bytes Done",
+            "type": "integer"
+          },
+          "bytes_total": {
+            "default": 0,
+            "title": "Bytes Total",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "enum": [
+                  "unsupported_platform",
+                  "not_enough_space",
+                  "download_failed",
+                  "checksum_mismatch",
+                  "unpack_failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "state": {
+            "enum": [
+              "missing",
+              "downloading",
+              "installing",
+              "ready",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "state"
+        ],
+        "title": "LegacyCudnnInstallStatus",
         "type": "object"
       },
       "LlmTestRequest": {
@@ -27828,7 +27930,7 @@
   },
   "info": {
     "title": "Yet Another WhosAtMyFeeder API",
-    "version": "2.26.4"
+    "version": "2.26.5"
   },
   "openapi": "3.1.0",
   "paths": {

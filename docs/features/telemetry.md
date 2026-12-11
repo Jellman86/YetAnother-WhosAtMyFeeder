@@ -58,6 +58,11 @@ update-check opt-out (`SYSTEM__UPDATE_CHECK_ENABLED=false`): an install that has
 worker for this either, and the count is simply absent. It is listed under "What leaves your
 network" on the About page.
 
+A malformed custom update address leaves the app running. About shows **Could not check for
+updates** if the request fails. The failure log gives the server and a reason such as a timeout,
+an invalid address, or an HTTP status. It omits URL credentials, paths, query strings and the
+HTTP client's raw error text.
+
 ## What the anonymous reports never collect
 
 These limits describe usage telemetry and anonymous health reports. Separately enabled image AI,
@@ -80,7 +85,7 @@ You can toggle this feature off at any time, and the background reporting servic
 ## Public dashboard
 
 The aggregated, anonymised results are published at
-**[yawamf-telemetry.ya-wamf.workers.dev/dashboard](https://yawamf-telemetry.ya-wamf.workers.dev/dashboard)**
+**[yawamf-telemetry.pownet.uk/dashboard](https://yawamf-telemetry.pownet.uk/dashboard)**
 (also linked from the Transparency list in **Settings → Access & privacy → Telemetry**).
 It shows only fleet-wide aggregates — install counts, versions, accelerators, and
 health-issue reason codes grouped by component/severity — with no per-install data,

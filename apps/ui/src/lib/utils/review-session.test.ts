@@ -36,56 +36,58 @@ describe('review session', () => {
         const session = advance(createReviewSession(queue), 'skipped');
 
         expect(session.current?.frigate_event).toBe('b');
+        expect(session.position).toBe(2);
+        expect(session.total).toBe(3);
         expect(session.resolved).toBe(0);
         expect(session.skipped).toBe(1);
     });
 
-    it('sends a skipped capture to the end of the walkthrough, one step longer (#1183)', () => {
-        const session = advance(createReviewSession(queue), 'skipped');
-
-        expect(session.items.map((item) => item.frigate_event)).toEqual(['b', 'c', 'a']);
-        expect(session.position).toBe(2);
-        expect(session.total).toBe(4);
-        expect(session.done).toBe(false);
-    });
-
-    it('moves on from a capture skipped a second time, so the walkthrough ends', () => {
-        let session = advance(createReviewSession(queue), 'skipped');
-        session = advance(advance(session, 'resolved'), 'resolved');
-        expect(session.current?.frigate_event).toBe('a');
-        expect(session.position).toBe(4);
+    it('keeps the total fixed and advances past a skipped capture without duplicating it (#1234)', () => {
+        let session = createReviewSession([detection('a'), detection('b')]);
+        expect(session.position).toBe(1);
+        expect(session.total).toBe(2);
 
         session = advance(session, 'skipped');
-
-        expect(session.done).toBe(true);
-        expect(session.resolved).toBe(2);
+        expect(session.current?.frigate_event).toBe('b');
+        expect(session.position).toBe(2);
+        expect(session.total).toBe(2);
+        expect(session.handled).toBe(1);
         expect(session.skipped).toBe(1);
+        expect(session.done).toBe(false);
+
+        session = advance(session, 'skipped');
+        expect(session.current).toBeNull();
+        expect(session.position).toBe(2);
+        expect(session.total).toBe(2);
+        expect(session.handled).toBe(2);
+        expect(session.skipped).toBe(2);
+        expect(session.done).toBe(true);
     });
 
-    it('ends after every capture is skipped twice', () => {
+    it('ends after every capture is skipped once (#1234)', () => {
         let session = createReviewSession(queue);
         const seen: string[] = [];
-        for (let step = 0; step < 6; step += 1) {
+        while (!session.done) {
             seen.push(session.current?.frigate_event ?? '');
             session = advance(session, 'skipped');
         }
 
-        expect(seen).toEqual(['a', 'b', 'c', 'a', 'b', 'c']);
+        expect(seen).toEqual(['a', 'b', 'c']);
         expect(session.done).toBe(true);
         expect(session.skipped).toBe(3);
-        expect(session.position).toBe(6);
-        expect(session.total).toBe(6);
+        expect(session.position).toBe(3);
+        expect(session.total).toBe(3);
     });
 
-    it('no longer counts a capture as skipped once it is decided on the way round', () => {
+    it('does not re-show a skipped capture after resolving the remaining captures (#1234)', () => {
         let session = advance(createReviewSession(queue), 'skipped');
         session = advance(advance(session, 'resolved'), 'resolved');
 
-        session = advance(session, 'resolved');
-
         expect(session.done).toBe(true);
-        expect(session.resolved).toBe(3);
-        expect(session.skipped).toBe(0);
+        expect(session.current).toBeNull();
+        expect(session.resolved).toBe(2);
+        expect(session.skipped).toBe(1);
+        expect(session.total).toBe(3);
     });
 
     it('finishes after the last item rather than wrapping around', () => {
@@ -119,7 +121,7 @@ describe('review session', () => {
     it('knows how many are still ahead', () => {
         expect(remaining(createReviewSession(queue))).toBe(3);
         expect(remaining(advance(createReviewSession(queue), 'resolved'))).toBe(2);
-        expect(remaining(advance(createReviewSession(queue), 'skipped'))).toBe(3);
+        expect(remaining(advance(createReviewSession(queue), 'skipped'))).toBe(2);
     });
 });
 
@@ -162,7 +164,9 @@ describe('returnTo', () => {
     it('takes back the skips made after the undone decision, since those captures come round again', () => {
         const before = createReviewSession(queue);
         const skippedSince = advance(advance(before, 'resolved'), 'skipped');
-        expect(skippedSince.items.map((item) => item.frigate_event)).toEqual(['a', 'c', 'b']);
+        expect(skippedSince.current?.frigate_event).toBe('c');
+        expect(skippedSince.position).toBe(3);
+        expect(skippedSince.total).toBe(3);
 
         const back = returnTo(before, 'a', queue[0]);
 
@@ -179,9 +183,10 @@ describe('returnTo', () => {
         const back = returnTo(before, 'b', queue[1]);
 
         expect(back.current?.frigate_event).toBe('b');
-        expect(back.items.map((item) => item.frigate_event)).toEqual(['b', 'c', 'a']);
         expect(back.skipped).toBe(1);
+        expect(stillSkipped(back)).toEqual(['a']);
         expect(back.position).toBe(2);
+        expect(back.total).toBe(3);
     });
 
     it('reopens a finished queue when its last decision is undone', () => {
@@ -200,7 +205,7 @@ describe('returnTo', () => {
 
     it('stays on a blocked capture, which never moved the session on', () => {
         const before = createReviewSession(queue);
-        const restored = { ...queue[0], display_name: 'Tristram\'s Starling' } as Detection;
+        const restored = { ...queue[0], display_name: "Tristram's Starling" } as Detection;
 
         const back = returnTo(before, 'a', restored);
 
@@ -216,7 +221,7 @@ describe('returnTo', () => {
 });
 
 describe('retire (#1183)', () => {
-    it('drops a skipped capture the server says was already decided, before it comes round again', () => {
+    it('drops a skipped capture the server says was already decided and clears it from stillSkipped', () => {
         let session = advance(createReviewSession(queue), 'skipped');
         expect(session.current?.frigate_event).toBe('b');
 
@@ -224,37 +229,36 @@ describe('retire (#1183)', () => {
 
         expect(session.items.map((item) => item.frigate_event)).toEqual(['b', 'c']);
         expect(session.current?.frigate_event).toBe('b');
+        expect(session.position).toBe(1);
+        expect(session.total).toBe(2);
         expect(session.skipped).toBe(0);
         expect(stillSkipped(session)).toEqual([]);
         session = advance(advance(session, 'skipped'), 'skipped');
-        // Only b and c come round again; a never does.
-        expect(session.items.map((item) => item.frigate_event)).toEqual(['b', 'c']);
-        expect(session.current?.frigate_event).toBe('b');
+        expect(session.done).toBe(true);
+        expect(session.skipped).toBe(2);
+        expect(stillSkipped(session)).toEqual(['b', 'c']);
     });
 
     it('moves on from the capture in hand when it is the one retired, so no decision is offered on it', () => {
-        let session = advance(createReviewSession([detection('a')].concat(queue.slice(1, 2))), 'skipped');
-        session = advance(session, 'skipped');
-        expect(session.current?.frigate_event).toBe('a');
-
-        session = retire(session, new Set(['a']));
+        const session = retire(createReviewSession([detection('a'), detection('b')]), new Set(['a']));
 
         expect(session.current?.frigate_event).toBe('b');
-        expect(session.skipped).toBe(1);
+        expect(session.position).toBe(1);
+        expect(session.total).toBe(1);
+        expect(session.leftElsewhere).toBe(1);
     });
 
     it('leaves alone a capture decided in this walkthrough', () => {
-        let session = advance(createReviewSession(queue), 'skipped');
+        let session = createReviewSession(queue);
         session = advance(advance(advance(session, 'resolved'), 'resolved'), 'resolved');
         expect(session.done).toBe(true);
 
         expect(retire(session, new Set(['a']))).toBe(session);
     });
 
-    it('keeps the steps already taken when a capture leaves after its second visit', () => {
+    it('clears the skipped count when a skipped capture leaves after the walkthrough finishes', () => {
         let session = advance(createReviewSession(queue), 'skipped');
         session = advance(advance(session, 'resolved'), 'resolved');
-        session = advance(session, 'skipped');
         expect(session.done).toBe(true);
 
         session = retire(session, new Set(['a']));
@@ -262,6 +266,8 @@ describe('retire (#1183)', () => {
         expect(session.done).toBe(true);
         expect(session.resolved).toBe(2);
         expect(session.skipped).toBe(0);
+        expect(session.leftElsewhere).toBe(1);
+        expect(stillSkipped(session)).toEqual([]);
     });
 
     it('is the same session when nothing it holds was retired', () => {
@@ -279,20 +285,19 @@ describe('advancePast', () => {
     });
 
     it('stays put when that capture already left while the decision was saving', () => {
-        const session = retire(advance(createReviewSession(queue), 'skipped'), new Set(['a']));
+        const session = retire(createReviewSession(queue), new Set(['a']));
         expect(advancePast(session, 'a', 'resolved')).toBe(session);
     });
 });
 
 describe('stillSkipped', () => {
-    it('lists the captures skipped and not decided since, in the order they were skipped', () => {
+    it('lists the captures skipped and not retired, in the order they were skipped', () => {
         let session = advance(createReviewSession(queue), 'skipped');
         session = advance(session, 'skipped');
         session = advance(session, 'resolved');
-        session = advance(session, 'resolved');
 
-        expect(stillSkipped(session)).toEqual(['b']);
-        expect(session.skipped).toBe(1);
+        expect(stillSkipped(session)).toEqual(['a', 'b']);
+        expect(session.skipped).toBe(2);
     });
 });
 
@@ -303,9 +308,10 @@ describe('leftElsewhere', () => {
         expect(session.leftElsewhere).toBe(1);
 
         session = advance(advance(session, 'resolved'), 'skipped');
-        session = advance(session, 'skipped');
 
         expect(session.done).toBe(true);
+        expect(session.resolved).toBe(1);
+        expect(session.skipped).toBe(1);
         expect(session.leftElsewhere).toBe(1);
         expect(retire(session, new Set(['a']))).toBe(session);
     });

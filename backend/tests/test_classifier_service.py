@@ -7041,3 +7041,57 @@ async def test_a_video_result_carries_the_checksum_of_the_model_that_produced_it
         result = service.classify_video("/tmp/clip.mp4", max_frames=5)[0]
 
     assert result["model_sha256"] == "c" * 64
+
+
+def test_detect_acceleration_capabilities_reports_an_older_card_waiting_for_its_cudnn():
+    """A GTX 10-series card (#1242) is detected, but CUDA stays off, with the reason, until the
+    cuDNN it needs is in place; the bundled cuDNN probe would pass on it and then fail every
+    convolution."""
+    from app.utils.cuda_runtime import CudnnUnavailableError
+
+    with (
+        patch("app.services.inference.runtimes.ONNX_AVAILABLE", True),
+        patch(
+            "app.services.inference.runtimes.preload_onnxruntime_cuda_runtime_libraries",
+            side_effect=CudnnUnavailableError("legacy_cudnn_missing", "needs an older cuDNN"),
+        ),
+        patch("app.services.inference.runtimes.ort") as mock_ort,
+        patch("app.services.classifier_service._detect_cuda_hardware_available", return_value=True),
+        patch("app.services.classifier_service.host_cudnn_choice", return_value="legacy"),
+        patch("app.services.classifier_service._probe_onnxruntime_cuda_provider_safe") as probe,
+    ):
+        mock_ort.get_available_providers.return_value = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+
+        caps = _detect_acceleration_capabilities()
+
+    assert caps["cuda_provider_installed"] is True
+    assert caps["cuda_hardware_available"] is True
+    assert caps["cuda_available"] is False
+    assert caps["cuda_probe_error"] == "needs an older cuDNN"
+    assert caps["cuda_library"]["choice"] == "legacy"
+    assert caps["cuda_library"]["unavailable_reason"] == "legacy_cudnn_missing"
+    assert caps["cuda_library"]["legacy"]["version"] == "9.10.2.21"
+    probe.assert_not_called()
+
+
+def test_cuda_probe_runs_a_convolution_on_the_cudnn_chosen_for_the_card(tmp_path):
+    observed: dict[str, object] = {}
+
+    def _fake_run(args, **kwargs):
+        observed["args"] = list(args)
+        observed["env"] = kwargs.get("env")
+        return types.SimpleNamespace(returncode=0, stdout='{"ok": true, "error": null}\n', stderr="")
+
+    with (
+        patch("app.services.classifier_service.subprocess.run", side_effect=_fake_run),
+        patch("app.services.classifier_service.host_cudnn_choice", return_value="legacy"),
+        patch("app.services.classifier_service.installed_legacy_cudnn_dir", return_value=tmp_path),
+    ):
+        result = _probe_onnxruntime_cuda_provider_safe()
+
+    script = str((observed.get("args") or [None, None, ""])[2])
+    # An Identity probe never touches cuDNN, so it passed on cards whose convolutions all failed.
+    assert "CONV_PROBE_MODEL" in script
+    assert "YAWAMF_CUDNN_DIRECTORY" in script
+    assert (observed["env"] or {}).get("YAWAMF_CUDNN_DIRECTORY") == str(tmp_path)
+    assert result["ok"] is True

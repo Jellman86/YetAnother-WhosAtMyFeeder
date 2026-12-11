@@ -186,6 +186,10 @@ curl -N "http://localhost:9852/api/sse?ticket=$TICKET"
 - `GET /api/version`: app version metadata.
 - `GET /api/update-status`: whether a newer YA-WAMF release exists. A notification only —
   YA-WAMF never updates itself, and the check honours the `system.update_check_enabled` opt-out.
+  `checked_at` is the time of the last check that succeeded, or null when none has since the app
+  started. When the latest check failed, `error` is `fetch_failed` and `latest_version` and
+  `update_available` still come from that last successful check; the app logs the reason (for
+  example `timeout`) when the failures start or the reason changes.
 - `GET /api/system-telemetry`: one live host-utilization sample (the sidebar's rolling CPU/NPU
   graph). Guest rate limits apply; the response is not cacheable. A visitor's UI samples it at a
   fifth of the public rate limit and never faster than every 15 s (every 15 s at the default 30 a
@@ -610,12 +614,15 @@ canonical taxonomy and manual tag have been committed.
 A request may also carry `expected_category_name`: the stored identification (`category_name`) the
 owner was shown, as the review queue sends it. The change then applies only while the detection
 still carries that identification, checked in the same conditional `UPDATE`, so a correction made
-elsewhere in the meantime is never overwritten. Otherwise the answer is `409` with
-`detail: {"code": "identification_changed", "message": "This visit was changed elsewhere. It now
-reads …", "current": {"display_name", "category_name", "scientific_name", "common_name",
-"manual_tagged"}}` and nothing is written. The OpenAPI schema declares this body as
-`IdentificationChangedResponse`, so generated clients type it. Without the field, the last write wins as before; the
-record's own species picker and `PATCH /api/events/bulk/manual-tag` do not send it.
+elsewhere in the meantime is never overwritten. If the detection already moved to the same species
+the owner picked (for example, after background classification finished), YA-WAMF confirms that
+identification (`status: "unchanged"`, `manual_tagged: true`) instead of refusing it. Otherwise the
+answer is `409` with `detail: {"code": "identification_changed", "message": "This visit was changed
+elsewhere. It now reads …", "current": {"display_name", "category_name", "scientific_name",
+"common_name", "manual_tagged"}}` and nothing is written. The OpenAPI schema declares this body as
+`IdentificationChangedResponse`, so generated clients type it. Without the field, the last write
+wins as before; the record's own species picker and `PATCH /api/events/bulk/manual-tag` do not send
+it.
 
 Event rows and `GET /api/events/{event_id}/classification-status` expose
 `video_classification_input_source` when YA-WAMF knows which representation produced the retained
@@ -1050,6 +1057,8 @@ Guest responses and list projections omit all three.
   - `protected_photo_choice_ids` contains every choice that the server will refuse to remove as
     the photo in use. It includes `as-recorded` when the original is current or cannot be ruled
     out. An ambiguous choice has no definite current ID, and every possible match stays protected.
+    While the camera's own photo is current, an earlier copy holding exactly the same image is not
+    protected: the saved photo keeps those pixels, so the copy can be removed.
   - The listing checks the named owner choice against the saved image. Older records use a
     selected row verified against the image, then matching image content, then a single plausible
     candidate with the saved source. When only an archived photo is available, it can still

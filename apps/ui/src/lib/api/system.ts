@@ -185,6 +185,17 @@ export function shouldShowUpdateBanner(status: UpdateStatus | null | undefined, 
     return dismissedVersion !== status.latest_version;
 }
 
+export type UpdateCheckState = 'available' | 'failed' | 'current';
+
+/**
+ * What the update check can honestly say. A failed check is never "Up to date" (#1248), but an
+ * update the last successful check found is still worth showing.
+ */
+export function updateCheckState(status: UpdateStatus): UpdateCheckState {
+    if (status.update_available) return 'available';
+    return status.error ? 'failed' : 'current';
+}
+
 export async function testFrigateConnection(url?: string): Promise<FrigateTestResult> {
     const query = url?.trim() ? `?${new URLSearchParams({ url: url.trim() }).toString()}` : '';
     const response = await apiFetch(`${API_BASE}/frigate/test${query}`);

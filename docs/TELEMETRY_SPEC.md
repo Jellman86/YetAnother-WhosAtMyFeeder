@@ -33,7 +33,7 @@ The heartbeat payload is strictly limited to metadata about the installation and
 ## Technical Details
 
 ### Endpoint
-- **URL**: `https://yawamf-telemetry.ya-wamf.workers.dev/heartbeat`
+- **URL**: `https://yawamf-telemetry.pownet.uk/heartbeat`
 - **Frequency**: Once every 24 hours while the application is running.
 
 ### Heartbeat contract

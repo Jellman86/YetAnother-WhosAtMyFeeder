@@ -1,9 +1,8 @@
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 
 /**
- * Skip for now sends a capture to the back of Needs your call (#1183). In the walkthrough it comes
- * round once more at the end; a second skip leaves it for next time. The server remembers the skip,
- * so the next reading, on any device, lists it after the captures nobody has looked at.
+ * Skip for now advances past a capture in the walkthrough (#1234) and defers it on the server
+ * (#1183), so the next reading, on any device, lists it after the captures nobody has looked at.
  */
 
 const at = (minutes: number): string => new Date(Date.now() - minutes * 60000).toISOString();
@@ -165,7 +164,7 @@ const skip = (modal: Locator) => modal.getByRole('button', { name: 'Skip for now
 const pickSparrow = (modal: Locator) => modal.getByRole('button', { name: /^Eurasian Tree Sparrow .*Identify$/ }).click();
 const showing = (modal: Locator, id: string) => expect(modal.locator(`img[src*="${id}"]`).first()).toBeVisible();
 
-test('a skipped capture comes round once more at the end, and a second skip leaves it for next time', async ({ page }) => {
+test('a skipped capture leaves the walkthrough without inflating the total and is deferred for next time (#1234)', async ({ page }) => {
     const server: Server = { deferred: [], deferAnswer: 'saved', undoes: [] };
     await serve(page, [capture('cap-alpha', 30), capture('cap-bravo', 20)], server);
     const modal = await openQueue(page);
@@ -174,21 +173,16 @@ test('a skipped capture comes round once more at the end, and a second skip leav
 
     await skip(modal);
 
-    await expect(position(modal)).toHaveText('2 of 3');
+    await expect(position(modal)).toHaveText('2 of 2');
     await showing(modal, 'cap-bravo');
     await expect.poll(() => server.deferred).toEqual(['cap-alpha']);
     await pickSparrow(modal);
-    // Back to the skipped capture, after the one nobody had looked at.
-    await expect(position(modal)).toHaveText('3 of 3');
-    await showing(modal, 'cap-alpha');
-
-    await skip(modal);
 
     await expect(position(modal)).toHaveText('1 decided, 1 skipped');
     await expect(modal.locator('[data-review-skipped-note]')).toHaveText(
         '1 left for later. It stays in the queue. It comes after the others next time.'
     );
-    await expect.poll(() => server.deferred).toEqual(['cap-alpha', 'cap-alpha']);
+    await expect.poll(() => server.deferred).toEqual(['cap-alpha']);
 });
 
 test('the card lists a skipped capture after the others once the server has it', async ({ page }) => {
@@ -217,7 +211,7 @@ test('a skip the server could not save says so, and the walkthrough still moves 
 
     await skip(modal);
 
-    await expect(position(modal)).toHaveText('2 of 3');
+    await expect(position(modal)).toHaveText('2 of 2');
     await expect(page.locator('[data-toast-container]')).toContainText(
         "Couldn't save the skip, so this capture may come first again next time."
     );
@@ -232,7 +226,7 @@ test('Undo after skipping goes back to the decided capture, and the skips made s
     await pickSparrow(modal);
     await expect(position(modal)).toHaveText('2 of 3');
     await skip(modal);
-    await expect(position(modal)).toHaveText('3 of 4');
+    await expect(position(modal)).toHaveText('3 of 3');
     await expect(modal.locator('[data-review-decision]')).toContainText('Saved as Eurasian Tree Sparrow.');
 
     await modal.locator('[data-review-decision]').getByRole('button', { name: 'Undo' }).click();
@@ -243,8 +237,8 @@ test('Undo after skipping goes back to the decided capture, and the skips made s
     await skip(modal);
     await skip(modal);
     await skip(modal);
-    // Each capture comes round once more, then the walkthrough ends.
-    await expect(position(modal)).toHaveText('4 of 6');
+    // Skipping every capture once ends the walkthrough cleanly.
+    await expect(position(modal)).toHaveText('0 decided, 3 skipped');
 });
 
 const queueOfThree = () => [capture('cap-alpha', 30), capture('cap-bravo', 20), capture('cap-charlie', 10)];
@@ -300,12 +294,12 @@ test('a skip that was not saved does not hold up the next one, and the summary d
     await serve(page, [capture('cap-alpha', 30), capture('cap-bravo', 20)], server);
     const modal = await openQueue(page);
 
-    for (let step = 0; step < 4; step += 1) await skip(modal);
+    for (let step = 0; step < 2; step += 1) await skip(modal);
 
     await expect(position(modal)).toHaveText('0 decided, 2 skipped');
-    // Each skip is sent, the second of a capture too; Alpha's failures do not stop Bravo's.
-    await expect.poll(() => server.started).toEqual(['cap-alpha', 'cap-bravo', 'cap-alpha', 'cap-bravo']);
-    expect(server.deferred).toEqual(['cap-bravo', 'cap-bravo']);
+    // Each skip is sent in click order; Alpha's failure does not stop Bravo's.
+    await expect.poll(() => server.started).toEqual(['cap-alpha', 'cap-bravo']);
+    expect(server.deferred).toEqual(['cap-bravo']);
     const note = modal.locator('[data-review-skipped-note]');
     await expect(note).toContainText('2 left for later. They stay in the queue.');
     await expect(note).toContainText('1 skip was not saved, so that capture may come first again next time.');
@@ -319,7 +313,7 @@ test('the summary says where skipped captures go only once every skip is saved',
     await serve(page, [capture('cap-alpha', 30), capture('cap-bravo', 20)], server);
     const modal = await openQueue(page);
 
-    for (let step = 0; step < 4; step += 1) await skip(modal);
+    for (let step = 0; step < 2; step += 1) await skip(modal);
 
     const note = modal.locator('[data-review-skipped-note]');
     await expect(note).toContainText('Saving the skips.');
@@ -340,36 +334,34 @@ test('a capture decided elsewhere leaves the walkthrough when its skip comes bac
     await showing(modal, 'cap-bravo');
 
     alpha.release();
-    await expect(position(modal)).toHaveText('2 of 3');
+    await expect(position(modal)).toHaveText('1 of 2');
     await skip(modal);
     await skip(modal);
 
-    // Bravo comes round again; Alpha, decided elsewhere, does not.
-    await showing(modal, 'cap-bravo');
     await expect(modal.locator('img[src*="cap-alpha"]')).toHaveCount(0);
-    await skip(modal);
-    await skip(modal);
     await expect(position(modal)).toHaveText('0 decided, 2 skipped, 1 no longer waiting');
 });
 
 test('a capture decided elsewhere leaves while it is on screen, taking its decision buttons with it', async ({ page }) => {
     const alpha = gate();
+    const externallyDecided = new Set<string>();
     const server: Server = {
-        deferred: [], deferAnswer: 'saved', undoes: [], started: [],
+        deferred: [], deferAnswer: 'saved', undoes: [], started: [], externallyDecided,
         answers: { 'cap-alpha': 'decided' }, holds: new Map([['cap-alpha', alpha.promise]])
     };
-    await serve(page, [capture('cap-alpha', 30), capture('cap-bravo', 20)], server);
+    await serve(page, queueOfThree(), server);
     const modal = await openQueue(page);
     await skip(modal);
-    await skip(modal);
-    await showing(modal, 'cap-alpha');
+    await showing(modal, 'cap-bravo');
 
+    // Bravo is decided elsewhere while it is on screen; Alpha's refused skip triggers the full read.
+    externallyDecided.add('cap-bravo');
     alpha.release();
 
-    await showing(modal, 'cap-bravo');
-    await expect(modal.locator('img[src*="cap-alpha"]')).toHaveCount(0);
+    await showing(modal, 'cap-charlie');
+    await expect(modal.locator('img[src*="cap-bravo"]')).toHaveCount(0);
     await skip(modal);
-    await expect(position(modal)).toHaveText('0 decided, 1 skipped, 1 no longer waiting');
+    await expect(position(modal)).toHaveText('0 decided, 1 skipped, 2 no longer waiting');
 });
 
 test('a capture decided elsewhere also leaves a walkthrough opened again before its skip came back', async ({ page }) => {
@@ -391,8 +383,8 @@ test('a capture decided elsewhere also leaves a walkthrough opened again before 
     await skip(modal);
     await skip(modal);
 
-    await showing(modal, 'cap-bravo');
     await expect(modal.locator('img[src*="cap-alpha"]')).toHaveCount(0);
+    await expect(position(modal)).toHaveText('0 decided, 2 skipped, 1 no longer waiting');
 });
 
 for (const order of ['the skip', 'the decision'] as const) {
@@ -404,8 +396,12 @@ for (const order of ['the skip', 'the decision'] as const) {
             holds: new Map([['cap-alpha', alphaSkip.promise]]), decisionHolds: new Map([['cap-alpha', alphaDecision.promise]])
         };
         await serve(page, [capture('cap-alpha', 30), capture('cap-bravo', 20)], server);
-        const modal = await openQueue(page);
+        let modal = await openQueue(page);
         await skip(modal);
+        await close(modal);
+        await page.locator('[data-dashboard-review-queue]').getByRole('button', { name: 'Work through the queue' }).click();
+        modal = page.locator('[data-review-queue-modal]');
+        await showing(modal, 'cap-bravo');
         await skip(modal);
         await showing(modal, 'cap-alpha');
         // The server saves the pick before it reaches Alpha's skip, so that skip is refused.
@@ -422,7 +418,7 @@ for (const order of ['the skip', 'the decision'] as const) {
             await expect.poll(() => server.started).toEqual(['cap-alpha', 'cap-bravo']);
         }
         await expect(modal.locator('[data-review-decision]')).toContainText('Saved as Eurasian Tree Sparrow.');
-        await showing(modal, 'cap-bravo');
+        await expect(position(modal)).toHaveText('1 decided, 1 skipped');
 
         await modal.locator('[data-review-decision]').getByRole('button', { name: 'Undo' }).click();
 
@@ -432,9 +428,8 @@ for (const order of ['the skip', 'the decision'] as const) {
         await expect(modal.locator('img[src*="cap-bravo"]')).toHaveCount(0);
         // Alpha waits again: skipping it now is saved, and both come round after the others next time.
         await skip(modal);
-        await skip(modal);
         await expect(position(modal)).toHaveText('0 decided, 2 skipped');
-        await expect.poll(() => server.deferred).toEqual(['cap-bravo', 'cap-alpha', 'cap-bravo']);
+        await expect.poll(() => server.deferred).toEqual(['cap-bravo', 'cap-alpha']);
         await expect(modal.locator('[data-review-skipped-note]')).toContainText('They come after the others next time.');
     });
 }
@@ -465,8 +460,11 @@ test('a same-decision refusal delivered after Undo cannot overtake a new skip', 
         holds: new Map([['cap-alpha', beforeEvaluation.promise]]), refusalHold: beforeReply.promise
     };
     await serve(page, [capture('cap-alpha', 30)], server);
-    const modal = await openQueue(page);
+    let modal = await openQueue(page);
     await skip(modal);
+    await close(modal);
+    await page.locator('[data-dashboard-review-queue]').getByRole('button', { name: 'Work through the queue' }).click();
+    modal = page.locator('[data-review-queue-modal]');
     await pickSparrow(modal);
     await saved(modal);
     beforeEvaluation.release();
@@ -489,8 +487,12 @@ test('a pre-Undo skip processed after a new external decision still retires the 
         holds: new Map([['cap-alpha', skipEvaluation.promise]])
     };
     await serve(page, queueOfTwo(), server);
-    const modal = await openQueue(page);
+    let modal = await openQueue(page);
     await skip(modal);
+    await close(modal);
+    await page.locator('[data-dashboard-review-queue]').getByRole('button', { name: 'Work through the queue' }).click();
+    modal = page.locator('[data-review-queue-modal]');
+    await showing(modal, 'cap-bravo');
     await skip(modal);
     await showing(modal, 'cap-alpha');
     await pickSparrow(modal);
@@ -505,8 +507,6 @@ test('a pre-Undo skip processed after a new external decision still retires the 
     skipEvaluation.release();
     expect(await (await refused).json()).toEqual({ event_id: 'cap-alpha', deferred: false });
     await expect.poll(() => server.deferred).toEqual(['cap-bravo']);
-    await showing(modal, 'cap-bravo');
-    await skip(modal);
     await expect(position(modal)).toHaveText('0 decided, 1 skipped, 1 no longer waiting');
 });
 
@@ -517,8 +517,11 @@ test('a first skip refusal still retires a capture when its queued second skip c
         holds: new Map([['cap-alpha', skipEvaluation.promise]]), failOnAttempt: 2
     };
     await serve(page, [capture('cap-alpha', 30)], server);
-    const modal = await openQueue(page);
+    let modal = await openQueue(page);
     await skip(modal);
+    await close(modal);
+    await page.locator('[data-dashboard-review-queue]').getByRole('button', { name: 'Work through the queue' }).click();
+    modal = page.locator('[data-review-queue-modal]');
     await skip(modal);
     const firstRefusal = page.waitForResponse(response => new URL(response.url()).pathname === '/api/events/cap-alpha/defer-review' && response.ok());
     skipEvaluation.release();
@@ -566,8 +569,12 @@ test('a same-decision refusal arriving after Undo leaves the capture visible bef
         holds: new Map([['cap-alpha', beforeEvaluation.promise]]), refusalHold: beforeReply.promise
     };
     await serve(page, queueOfTwo(), server);
-    const modal = await openQueue(page);
+    let modal = await openQueue(page);
     await skip(modal);
+    await close(modal);
+    await page.locator('[data-dashboard-review-queue]').getByRole('button', { name: 'Work through the queue' }).click();
+    modal = page.locator('[data-review-queue-modal]');
+    await showing(modal, 'cap-bravo');
     await skip(modal);
     await pickSparrow(modal);
     await saved(modal);
@@ -592,10 +599,13 @@ test('a walkthrough reopened during a decision removes the newly decided capture
         decisionBeforeSave: decision.promise
     };
     await serve(page, queueOfTwo(), server);
-    const modal = await openQueue(page);
+    let modal = await openQueue(page);
     await skip(modal);
     await skip(modal);
     await expect.poll(() => server.deferred).toEqual(['cap-alpha', 'cap-bravo']);
+    await close(modal);
+    await page.locator('[data-dashboard-review-queue]').getByRole('button', { name: 'Work through the queue' }).click();
+    modal = page.locator('[data-review-queue-modal]');
     await showing(modal, 'cap-alpha');
     await pickSparrow(modal);
     await expect.poll(() => server.decisionsStarted).toEqual(['cap-alpha']);
@@ -692,9 +702,8 @@ test('deciding the next capture keeps a known-absent capture retired and counts 
     const modal = await openQueue(page);
     await skip(modal);
     await showing(modal, 'cap-bravo');
-    await skip(modal);
-    await showing(modal, 'cap-alpha');
     firstSkip.release();
+    await expect(position(modal)).toHaveText('1 of 1');
     await showing(modal, 'cap-bravo');
     await pickSparrow(modal);
     await expect.poll(() => server.decisionsStarted).toEqual(['cap-bravo']);
@@ -916,18 +925,12 @@ test('a final read that never answers ends in Retry, not in checking for ever', 
 });
 
 test('a refused skip of a capture that still waits says it was not saved, never that it is saving', async ({ page }) => {
-    const answers: NonNullable<Server['answers']> = {};
-    const server: Server = { deferred: [], deferAnswer: 'saved', undoes: [], started: [], answers, externallyRestored: new Set() };
+    const answers: NonNullable<Server['answers']> = { 'cap-alpha': 'decided' };
+    const server: Server = { deferred: [], deferAnswer: 'saved', undoes: [], started: [], answers, externallyRestored: new Set(['cap-alpha']) };
     await serve(page, [capture('cap-alpha', 30)], server);
     const modal = await openQueue(page);
-    const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/events/cap-alpha/defer-review');
-    await skip(modal);
-    expect(await (await saved).json()).toEqual({ event_id: 'cap-alpha', deferred: true });
-    await showing(modal, 'cap-alpha');
 
-    // Hidden in another tab, so the server refuses the second skip, then shown again before the queue is read.
-    answers['cap-alpha'] = 'decided';
-    server.externallyRestored?.add('cap-alpha');
+    // Hidden in another tab, so the server refuses the skip, then shown again before the queue is read.
     const refused = page.waitForResponse(response => new URL(response.url()).pathname === '/api/events/cap-alpha/defer-review');
     await skip(modal);
     expect(await (await refused).json()).toEqual({ event_id: 'cap-alpha', deferred: false });

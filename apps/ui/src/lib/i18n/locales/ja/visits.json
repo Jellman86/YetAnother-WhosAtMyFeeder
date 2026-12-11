@@ -15,6 +15,8 @@
   "multiple_species_hint": "解析した1件の撮影に、識別済みの鳥種が2種以上。",
   "remove_photo": "写真の選択肢を削除",
   "choose_first": "この写真を削除する前に、別の写真を選んでください。",
+  "original_photo_protected": "元のフレームはこの撮影に残ります。",
+  "protected_photo_choice": "保存済みの写真である可能性があるため残しています。削除する前に、この撮影の写真を選んでください。",
   "photo_removed": "写真を選択肢から削除しました。",
   "remove_failed": "この写真の選択肢を変更できませんでした。もう一度お試しください。",
   "open_capture_at": "{time} の {species} の撮影を開く",

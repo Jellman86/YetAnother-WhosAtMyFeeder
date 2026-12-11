@@ -121,6 +121,15 @@ test.describe('the record opened from About', () => {
         await expect(page.locator('#video-player-title')).toBeVisible(READY);
         await expect(record(page)).toHaveCount(0);
         await expect(page.getByRole('dialog').getByRole('button', { name: 'Share link' })).toBeVisible(READY);
+        await expect.poll(() => page.evaluate(() => document.body.style.position)).toBe('fixed');
+        // Closing the handed-off player must release the shared scroll lock cleanly (#1228).
+        await page.getByRole('button', { name: 'Close video' }).click();
+        await expect(page.locator('#video-player-title')).toHaveCount(0);
+        await expect.poll(() => page.evaluate(() => ({
+            position: document.body.style.position,
+            top: document.body.style.top,
+            overflow: document.body.style.overflow
+        }))).toEqual({ position: '', top: '', overflow: '' });
     });
 
     test('states no visit: About opens one capture, not a visit of several', async ({ page }) => {
