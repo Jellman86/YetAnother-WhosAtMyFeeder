@@ -75,3 +75,13 @@ def test_a_saved_custom_address_is_kept(tmp_path: Path):
     loaded = load_settings_instance(Settings, config_path)
 
     assert loaded.telemetry.version_url == "https://telemetry.example.org/version"
+
+
+def test_a_malformed_saved_update_address_does_not_prevent_settings_loading(tmp_path: Path):
+    address = "https://[broken-ipv6/version"
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps({"telemetry": {"version_url": address}}))
+
+    loaded = load_settings_instance(Settings, config_path)
+
+    assert loaded.telemetry.version_url == address

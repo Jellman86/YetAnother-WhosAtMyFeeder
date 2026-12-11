@@ -992,7 +992,11 @@ def telemetry_service_url(address: str | None) -> str | None:
     """The same path on the current service when the address is on the retired host, else unchanged."""
     if not address:
         return address
-    parts = urlsplit(address)
+    try:
+        parts = urlsplit(address)
+    except ValueError:
+        # A saved address can be malformed. Leave it for the request to handle so startup can continue.
+        return address
     if f"{parts.scheme}://{parts.netloc}" != _RETIRED_TELEMETRY_SERVICE:
         return address
     return TELEMETRY_SERVICE + address[len(_RETIRED_TELEMETRY_SERVICE) :]
