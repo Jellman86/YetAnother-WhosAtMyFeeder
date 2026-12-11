@@ -174,7 +174,7 @@ async def test_a_check_that_never_succeeded_has_no_checked_time():
     [
         (httpx.ConnectTimeout(""), "timeout"),
         (httpx.ConnectError(""), "ConnectError"),
-        (RuntimeError("version_http_502"), "version_http_502"),
+        (httpx.InvalidURL("Invalid IPv6 address"), "InvalidURL"),
     ],
 )
 async def test_a_failed_check_logs_a_reason_once_until_it_recovers(failure, reason):
@@ -188,3 +188,50 @@ async def test_a_failed_check_logs_a_reason_once_until_it_recovers(failure, reas
     failures = [entry for entry in logs if entry["event"] == "Update check failed"]
     assert [entry["log_level"] for entry in failures] == ["warning", "debug", "warning"]
     assert all(entry["reason"] == reason for entry in failures)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_check_keeps_endpoint_credentials_and_exception_details_out_of_logs():
+    address = "https://user:fake-password@example.test:9443/fake-path/version?access_token=fake-query#fake-fragment"
+    svc = UpdateService()
+    svc._fetch_channels = AsyncMock(side_effect=httpx.ConnectError(f"Could not reach {address}; fake-error-detail"))
+    with (
+        patch.object(settings.telemetry, "version_url", address),
+        patch.object(settings.system, "update_check_enabled", True),
+        capture_logs() as logs,
+    ):
+        status = await svc.get_status("2.26.4", branch="stable", git_hash="x")
+
+    assert status["error"] == "fetch_failed"
+    assert logs == [
+        {
+            "event": "Update check failed",
+            "log_level": "warning",
+            "reason": "ConnectError",
+            "url": "https://example.test:9443",
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_an_update_server_http_error_logs_only_its_status_and_host():
+    address = "https://example.test/fake-path/version?access_token=fake-query"
+    transport = httpx.MockTransport(lambda _: httpx.Response(502, text="fake upstream response"))
+    client = httpx.AsyncClient(transport=transport)
+    with (
+        patch.object(settings.telemetry, "version_url", address),
+        patch.object(settings.system, "update_check_enabled", True),
+        patch("app.services.update_service.httpx.AsyncClient", return_value=client),
+        capture_logs() as logs,
+    ):
+        status = await UpdateService().get_status("2.26.4", branch="stable", git_hash="x")
+
+    assert status["error"] == "fetch_failed"
+    assert logs == [
+        {
+            "event": "Update check failed",
+            "log_level": "warning",
+            "reason": "version_http_502",
+            "url": "https://example.test",
+        }
+    ]

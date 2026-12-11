@@ -16,6 +16,7 @@ import httpx
 import structlog
 
 from app.config import settings
+from app.utils.diagnostic_redaction import configured_secrets, redact_address
 from app.utils.version import is_update_available
 
 log = structlog.get_logger()
@@ -27,6 +28,10 @@ RELEASES_PAGE_URL = "https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/rele
 SUCCESS_TTL_SECONDS = 15 * 60
 FAILURE_RETRY_SECONDS = 5 * 60
 FETCH_TIMEOUT_SECONDS = 8.0
+
+
+class _UpdateCheckFailure(Exception):
+    """An update-check reason generated locally from a fixed label or HTTP status."""
 
 
 class UpdateService:
@@ -108,7 +113,8 @@ class UpdateService:
                 reason = self._failure_reason(exc)
                 # A blocked network fails every few minutes: warn when it starts or changes, not each time.
                 level = log.debug if reason == self._last_failure_reason else log.warning
-                level("Update check failed", reason=reason, url=settings.telemetry.version_url)
+                endpoint = redact_address(settings.telemetry.version_url or "", configured_secrets())
+                level("Update check failed", reason=reason, url=endpoint)
                 self._last_error = "fetch_failed"
                 self._last_failure_reason = reason
             finally:
@@ -118,20 +124,22 @@ class UpdateService:
         """Fetch the D1-backed version channels from the worker (the patchable I/O boundary)."""
         version_url = settings.telemetry.version_url
         if not version_url:
-            raise RuntimeError("version_url_not_configured")
+            raise _UpdateCheckFailure("version_url_not_configured")
         async with httpx.AsyncClient(timeout=FETCH_TIMEOUT_SECONDS) as client:
             response = await client.get(version_url, headers={"User-Agent": "YA-WAMF"})
         if response.status_code != 200:
-            raise RuntimeError(f"version_http_{response.status_code}")
+            raise _UpdateCheckFailure(f"version_http_{response.status_code}")
         data = response.json()
         return data if isinstance(data, dict) else {}
 
     @staticmethod
     def _failure_reason(exc: Exception) -> str:
-        """A reason that is never empty: an httpx timeout carries no message."""
+        """Report a safe reason without copying text from client exceptions."""
+        if isinstance(exc, _UpdateCheckFailure):
+            return str(exc)
         if isinstance(exc, httpx.TimeoutException):
             return "timeout"
-        return str(exc).strip() or type(exc).__name__
+        return type(exc).__name__
 
     @staticmethod
     def _channel_for_branch(branch: str | None) -> str:

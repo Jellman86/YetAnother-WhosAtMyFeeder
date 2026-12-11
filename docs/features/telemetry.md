@@ -58,6 +58,11 @@ update-check opt-out (`SYSTEM__UPDATE_CHECK_ENABLED=false`): an install that has
 worker for this either, and the count is simply absent. It is listed under "What leaves your
 network" on the About page.
 
+A malformed custom update address leaves the app running. About shows **Could not check for
+updates** if the request fails. The failure log gives the server and a reason such as a timeout,
+an invalid address, or an HTTP status. It omits URL credentials, paths, query strings and the
+HTTP client's raw error text.
+
 ## What the anonymous reports never collect
 
 These limits describe usage telemetry and anonymous health reports. Separately enabled image AI,
