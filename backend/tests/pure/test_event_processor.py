@@ -2380,3 +2380,20 @@ async def test_a_snapshot_frigate_discarded_with_no_fallback_left_is_still_repor
         processor._record_drop("evt-lost", "classify_snapshot_unavailable", camera="birdcam")
     assert mock_history.record.call_args.kwargs["severity"] == "error"
     assert mock_history.record.call_args.kwargs["context"]["camera"] == "birdcam"
+
+
+@pytest.mark.asyncio
+async def test_a_slow_snapshot_keeps_its_deadline_during_unrelated_worker_recovery():
+    classifier = MagicMock()
+    classifier.live_worker_recovery_budget.return_value = 0.5
+    processor = EventProcessor(classifier)
+
+    async def fetch_snapshot():
+        await asyncio.sleep(0.2)
+        return ["late snapshot"]
+
+    ok, _ = await processor._run_stage(
+        event_id="slow-snapshot", stage="classify_snapshot", timeout_seconds=0.01, coro=fetch_snapshot()
+    )
+    assert not ok
+    assert processor.get_status()["stage_timeouts"] == {"classify_snapshot": 1}

@@ -2091,3 +2091,167 @@ async def test_supervisor_records_completed_finder_execution_from_the_current_le
         assert supervisor.get_metrics()["live"]["crop_execution"]["devices"] == ["NPU"]
     finally:
         await supervisor.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_live_burst_waits_for_replacement_without_spending_inference_lease(monkeypatch):
+    from PIL import Image
+
+    from app.services import classification_admission, classifier_service
+    from app.services.classification_admission import ClassificationLeaseExpiredError
+
+    gate = asyncio.Event()
+    spawned = asyncio.Event()
+    created = []
+    clock = [time.monotonic()]
+    monkeypatch.setattr(
+        classification_admission, "time", type("Clock", (), {"monotonic": lambda: clock[0], "time": time.time})
+    )
+    monkeypatch.setattr(classifier_service.settings.classification, "image_execution_mode", "subprocess")
+    monkeypatch.setattr(classifier_service, "CLASSIFIER_LIVE_IMAGE_LEASE_TIMEOUT_SECONDS", 1.0)
+
+    class Replacement(_GateReadyWorker):
+        async def send(self, message):
+            await super().send(message)
+            await self.events.put(
+                {
+                    "type": "result",
+                    "worker_generation": self.worker_generation,
+                    **{key: message[key] for key in ("request_id", "work_id", "lease_token")},
+                    "results": [{"label": "Robin", "score": 0.9}],
+                }
+            )
+
+    async def factory(*, worker_name, worker_generation, **kwargs):
+        if worker_generation == 1:
+            worker = _ExitOnKillWorker(worker_name, worker_generation)
+        else:
+            worker = Replacement(worker_name, worker_generation, gate=gate)
+            spawned.set()
+        created.append(worker)
+        return worker
+
+    supervisor = ClassifierSupervisor(
+        live_worker_count=1,
+        background_worker_count=1,
+        heartbeat_timeout_seconds=60,
+        hard_deadline_seconds=60,
+        worker_factory=factory,
+    )
+    service = classifier_service.ClassifierService(supervisor=supervisor)
+    image = Image.new("RGB", (32, 32))
+    tasks = []
+
+    async def classify():
+        return await service.classify_async_live(image, queue_timeout_seconds=0.02)
+
+    try:
+        tasks.append(asyncio.create_task(classify()))
+        await _wait_for_sent(created)
+        clock[0] += 2
+        with pytest.raises(ClassificationLeaseExpiredError):
+            await asyncio.wait_for(tasks[0], 1)
+        await asyncio.wait_for(spawned.wait(), 1)
+        tasks.extend(asyncio.create_task(classify()) for _ in range(4))
+        # Wait on the admission timers, independently of the clock driving leases.
+        done, _ = await asyncio.wait(tasks[1:], timeout=0.08)
+        assert not done
+        clock[0] += 2
+        gate.set()
+        assert await asyncio.wait_for(asyncio.gather(*tasks[1:]), 1) == [[{"label": "Robin", "score": 0.9}]] * 4
+        assert created[0].killed
+        assert supervisor.get_metrics()["live"]["restarts"] == 1
+        assert service.get_admission_status()["live"]["abandoned"] == 1
+    finally:
+        gate.set()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await service.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("replacement_ready", [True, False])
+async def test_mqtt_bounds_classification_recovery_and_keeps_a_result_when_ready(monkeypatch, replacement_ready):
+    from PIL import Image
+
+    from app.services import classifier_service, mqtt_service
+    from app.services.event_processor import EventProcessor
+
+    ready = asyncio.Event()
+    spawned = asyncio.Event()
+    assigned = asyncio.Event()
+    release_result = asyncio.Event()
+    results = []
+
+    class Replacement(_GateReadyWorker):
+        async def send(self, message):
+            await super().send(message)
+            assigned.set()
+            await release_result.wait()
+            await self.events.put(
+                {
+                    "type": "result",
+                    "worker_generation": self.worker_generation,
+                    **{key: message[key] for key in ("request_id", "work_id", "lease_token")},
+                    "results": [{"label": "Robin", "score": 0.9}],
+                }
+            )
+
+    async def factory(*, worker_name, worker_generation, **kwargs):
+        if worker_generation == 1:
+            return _FakeWorker(worker_name, worker_generation)
+        spawned.set()
+        return Replacement(worker_name, worker_generation, gate=ready)
+
+    supervisor = ClassifierSupervisor(
+        live_worker_count=1,
+        background_worker_count=1,
+        heartbeat_timeout_seconds=60,
+        hard_deadline_seconds=60,
+        worker_factory=factory,
+    )
+    monkeypatch.setattr(classifier_service.settings.classification, "image_execution_mode", "subprocess")
+    monkeypatch.setattr(mqtt_service, "MQTT_FRIGATE_HANDLER_TIMEOUT_SECONDS", 0.25)
+    monkeypatch.setattr(supervisor, "live_worker_wait_budget", lambda: 0.25)
+    service = classifier_service.ClassifierService(supervisor=supervisor)
+    processor = EventProcessor(service)
+    classify = processor._run_stage
+
+    async def process(_payload):
+        result = await classify(
+            event_id="recovered",
+            stage="classify_snapshot",
+            timeout_seconds=0.15,
+            coro=service.classify_async_live(Image.new("RGB", (32, 32))),
+        )
+        results.append(result)
+
+    monkeypatch.setattr(processor, "process_mqtt_message", process)
+    dispatch = replacement = None
+    try:
+        await supervisor.start("live")
+        replacement = asyncio.create_task(
+            supervisor._replace_worker(
+                "live", 0, reason="worker_exited", assignment_error=ClassifierWorkerExitedError("test exit"), kill=False
+            )
+        )
+        await asyncio.wait_for(spawned.wait(), 1)
+        dispatch = asyncio.create_task(mqtt_service.MQTTService()._dispatch_frigate_message(processor, b"{}"))
+        if replacement_ready:
+            await asyncio.sleep(0.03)
+            ready.set()
+            await asyncio.wait_for(assigned.wait(), 0.1)
+            await asyncio.sleep(0.27)
+            release_result.set()
+        await asyncio.wait_for(dispatch, 1)
+        if replacement_ready:
+            assert results == [(True, [{"label": "Robin", "score": 0.9}])]
+            assert not processor.get_status()["stage_timeouts"]
+        else:
+            assert len(results) == 1 and results[0][0] is False
+            assert not assigned.is_set()
+            assert service.get_admission_status()["live"]["running"] == 0
+    finally:
+        ready.set()
+        release_result.set()
+        await asyncio.gather(*(task for task in (dispatch, replacement) if task is not None), return_exceptions=True)
+        await service.shutdown()
