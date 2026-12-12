@@ -2,6 +2,7 @@
     import { onMount } from 'svelte';
     import { readCameraStatuses, readClassifierStatus } from '../api';
     import type { CameraStatusResponse, ClassifierStatus } from '../api';
+    import { fetchSystemDebug, type SystemDebugResponse } from '../api/system';
     import { detectionsStore } from '../stores/detections.svelte';
     import { settingsStore } from '../stores/settings.svelte';
     import { authStore } from '../stores/auth.svelte';
@@ -39,7 +40,10 @@
     let cameraFailed = $state(false);
     let classifier = $state<ClassifierStatus | null>(null);
     let classifierFailed = $state(false);
+    let dbStatus = $state<SystemDebugResponse['db'] | null>(null);
+    let dbFailed = $state(false);
     let cameraRequested = false;
+    let dbRequested = false;
 
     // Camera status is an owner reading: guests would only collect a 403, so the
     // request waits for owner access instead of firing and failing on every visit.
@@ -58,6 +62,32 @@
                     logger.warn('Camera status unavailable', { message: getErrorMessage(error) });
                 } else {
                     logger.error('Failed to fetch camera status', error);
+                }
+            }
+        })();
+
+        return () => controller.abort();
+    });
+
+    // The database probe is owner-only too: guests see Owner only without triggering a 403.
+    $effect(() => {
+        if (!authStore.hasOwnerAccess || dbRequested) return;
+        dbRequested = true;
+        const controller = new AbortController();
+
+        void (async () => {
+            try {
+                const info = await fetchSystemDebug(controller.signal);
+                if (controller.signal.aborted) return;
+                dbStatus = info.db ?? null;
+                if (!info.db) dbFailed = true;
+            } catch (error) {
+                if (controller.signal.aborted) return;
+                dbFailed = true;
+                if (isTransientRequestError(error)) {
+                    logger.warn('Database probe unavailable', { message: getErrorMessage(error) });
+                } else {
+                    logger.error('Failed to fetch database probe', error);
                 }
             }
         })();
@@ -184,6 +214,17 @@
         return { state: notChecked, tone: 'unknown' };
     });
 
+    const storeSummary = $derived.by((): { detail: string; state: string | null; tone: Tone } => {
+        const detail = $_('about.pipeline.store_detail', { default: 'one file in your data folder' });
+        if (isGuestView) return { detail, state: ownerOnly, tone: 'off' };
+        if (dbFailed) return { detail, state: unknown, tone: 'unknown' };
+        if (!dbStatus) return { detail, state: null, tone: 'unknown' };
+        if (dbStatus.ok) {
+            return { detail, state: $_('status.state_connected', { default: 'Connected' }), tone: 'ok' };
+        }
+        return { detail, state: $_('about.pipeline.degraded', { default: 'Check' }), tone: 'off' };
+    });
+
     const steps = $derived<Step[]>([
         {
             key: 'frigate',
@@ -218,9 +259,9 @@
         },
         {
             key: 'store',
-            detail: $_('about.pipeline.store_detail', { default: 'one file in your data folder' }),
-            state: notChecked,
-            tone: 'unknown'
+            detail: storeSummary.detail,
+            state: storeSummary.state,
+            tone: storeSummary.tone
         },
         {
             key: 'notify',

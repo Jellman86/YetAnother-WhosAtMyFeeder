@@ -153,16 +153,21 @@ export function fetchSystemTelemetry(): Guarded<SystemTelemetry> {
 }
 
 /**
- * The owner-only `/api/debug/system` response: the disk figures of the partition that holds the
- * data and media cache, typed from the generated contract.
+ * The owner-only `/api/debug/system` response: host platform, data-partition disk figures,
+ * and a bounded SQLite database health probe, typed from the generated contract.
  */
 export type SystemDebugResponse = components['schemas']['SystemDebugResponse'];
 
-export function fetchSystemDisk(): Guarded<SystemDebugResponse> {
+export function fetchSystemDebug(signal?: AbortSignal): Guarded<SystemDebugResponse> {
     return apiFetchJson<SystemDebugResponse>(`${API_BASE}/debug/system`, {
         cache: 'no-store',
-        timeoutMs: 2_500
+        timeoutMs: 2_500,
+        signal
     });
+}
+
+export function fetchSystemDisk(): Guarded<SystemDebugResponse> {
+    return fetchSystemDebug();
 }
 
 export interface UpdateStatus {

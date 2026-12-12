@@ -7343,6 +7343,41 @@
         "title": "DailyWeatherSummary",
         "type": "object"
       },
+      "DatabaseProbeResult": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "DatabaseProbeResult",
+        "type": "object"
+      },
       "DatabaseStatsResponse": {
         "properties": {
           "detections": {
@@ -25831,6 +25866,9 @@
       },
       "SystemDebugResponse": {
         "properties": {
+          "db": {
+            "$ref": "#/components/schemas/DatabaseProbeResult"
+          },
           "disk_usage": {
             "maxItems": 3,
             "minItems": 3,
@@ -25860,7 +25898,8 @@
         "required": [
           "platform",
           "python",
-          "disk_usage"
+          "disk_usage",
+          "db"
         ],
         "title": "SystemDebugResponse",
         "type": "object"
@@ -31192,7 +31231,7 @@
     },
     "/api/debug/system": {
       "get": {
-        "description": "Get system info. Owner only.",
+        "description": "Get system info and a bounded database health probe. Owner only.",
         "operationId": "debug_system_api_debug_system_get",
         "responses": {
           "200": {
