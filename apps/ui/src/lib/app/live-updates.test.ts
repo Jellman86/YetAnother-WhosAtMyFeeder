@@ -686,6 +686,69 @@ describe('LiveUpdateCoordinator reclassify fallback', () => {
         expect(calls.markCompleted[0].message).toBe('notifications.reclassify_no_result');
     });
 
+    it('uses localized display_name in reclassification notifications instead of raw model label (#1256)', () => {
+        const notificationItems: any[] = [];
+        const upserts: any[] = [];
+        const coordinator = new LiveUpdateCoordinator({
+            t: (key: string, values?: Record<string, unknown>) =>
+                key === 'notifications.event_reclassify_desc' ? String(values?.species ?? '') : key,
+            shouldNotify: () => true,
+            hasOwnerAccess: () => true,
+            applyNotificationPolicy: () => true,
+            notificationCenter: {
+                items: notificationItems,
+                add: () => undefined,
+                upsert: (item: any) => {
+                    upserts.push(item);
+                },
+                remove: () => undefined
+            },
+            jobProgress: {
+                activeJobs: [],
+                upsertRunning: () => undefined,
+                markCompleted: () => undefined,
+                markFailed: () => undefined,
+                markStale: () => undefined,
+                remove: () => undefined
+            },
+            detectionsStore: {
+                setConnected: () => undefined,
+                addDetection: () => undefined,
+                updateDetection: () => undefined,
+                removeDetection: () => undefined,
+                startReclassification: () => undefined,
+                updateReclassificationProgress: () => undefined,
+                completeReclassification: () => undefined,
+                failReclassification: () => undefined,
+                markReclassificationStrategyChanged: () => undefined
+            },
+            announcer: { announce: () => undefined },
+            accessibility: { liveAnnouncements: false },
+            logger: { sseEvent: () => undefined, warn: () => undefined, error: () => undefined }
+        });
+
+        coordinator.handlePayload({
+            type: 'reclassification_completed',
+            data: {
+                event_id: 'evt-ru-1',
+                results: [{ label: 'Great tit', score: 0.94 }],
+                outcome: 'success',
+                display_name: 'Большая синица'
+            }
+        });
+        expect(upserts.at(-1)?.message).toBe('Большая синица');
+
+        coordinator.handlePayload({
+            type: 'reclassification_completed',
+            data: {
+                event_id: 'evt-fallback-1',
+                results: [{ label: 'Eurasian nuthatch', score: 0.91 }],
+                outcome: 'success'
+            }
+        });
+        expect(upserts.at(-1)?.message).toBe('Eurasian nuthatch');
+    });
+
     it('keeps a terminal technical failure visible with its reason', () => {
         const { coordinator, calls } = buildCoordinator();
 

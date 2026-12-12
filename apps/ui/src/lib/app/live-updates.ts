@@ -659,13 +659,16 @@ export class LiveUpdateCoordinator {
                     payload.data.reason ?? null,
                     payload.data.diagnostics ?? null
                 );
+                const displayName = typeof payload.data.display_name === 'string' && payload.data.display_name.trim().length > 0
+                    ? payload.data.display_name.trim()
+                    : null;
                 const topLabel = results.length > 0
                     ? results[0]?.label ?? null
                     : null;
                 if (outcome !== 'failed') {
                     this.addReclassifyNotification(
                         payload.data.event_id,
-                        topLabel,
+                        displayName ?? topLabel,
                         outcome === 'no_result'
                     );
                 }
