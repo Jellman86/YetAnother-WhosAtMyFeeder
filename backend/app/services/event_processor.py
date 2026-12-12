@@ -7,7 +7,7 @@ import structlog
 from collections import Counter, deque
 from datetime import datetime, timezone
 from collections.abc import Awaitable, Callable, Mapping
-from typing import Optional, Dict, Any, Tuple
+from typing import Coroutine, Optional, Dict, Any, Tuple
 from types import SimpleNamespace
 from io import BytesIO
 from PIL import Image
@@ -486,6 +486,22 @@ class EventProcessor:
             "recording_frame_waits": len(self._recording_waits),
         }
 
+    async def _run_classification_stage(self, coro: Coroutine[Any, Any, Any], timeout_seconds: float) -> Any:
+        task = asyncio.create_task(coro)
+        try:
+            done, _ = await asyncio.wait({task}, timeout=timeout_seconds)
+            if task in done:
+                return task.result()
+
+            grace = self.classifier.live_worker_recovery_budget()
+            if isinstance(grace, (int, float)) and grace > 0:
+                return await asyncio.wait_for(task, timeout=grace)
+            raise TimeoutError
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
     async def _run_stage(
         self,
         *,
@@ -504,6 +520,8 @@ class EventProcessor:
                     timeout_seconds, self._record_slow_save, event_id, timeout_seconds
                 )
                 return True, await coro
+            if stage == "classify_snapshot":
+                return True, await self._run_classification_stage(coro, timeout_seconds)
             return True, await asyncio.wait_for(coro, timeout=timeout_seconds)
         except asyncio.TimeoutError:
             self._record_stage_timeout(stage, event_id, timeout_seconds)

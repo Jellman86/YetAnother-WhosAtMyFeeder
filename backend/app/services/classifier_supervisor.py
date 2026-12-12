@@ -332,6 +332,40 @@ class ClassifierSupervisor:
         """Include native cleanup after an admission lease has been reclaimed."""
         return bool(self._assignments or self._cleanup_pending or self._replacing)
 
+    def live_worker_wait_budget(self) -> float:
+        return self._ready_timeout_seconds("live") + self._cleanup_barrier_timeout_seconds
+
+    def _ready_live_workers(self) -> list[_WorkerSlot]:
+        return [
+            slot for slot in self._slots["live"] if slot.worker is not None and slot.worker_name not in self._replacing
+        ]
+
+    def live_worker_recovery_budget(self) -> float:
+        starting = self._pool_tasks["live"]
+        recovering = (starting is not None and not starting.done()) or any(
+            slot.worker_name in self._replacing for slot in self._slots["live"]
+        )
+        return self.live_worker_wait_budget() if recovering and not self._ready_live_workers() else 0.0
+
+    def live_recovery_queue_grace(self, lease_seconds: float) -> float:
+        ready = self._ready_live_workers()
+        if not ready:
+            return self.live_worker_recovery_budget()
+
+        # A silent worker can still be within its first-request grace period.
+        # Let the current lease and one replacement resolve before dropping its queue.
+        now = time.monotonic()
+        remaining_lease = 0.0
+        for slot in ready:
+            assignment = self._assignments.get(slot.worker_name)
+            if assignment is None:
+                return 0.0
+            active_at = self._last_assignment_activity(assignment, slot.worker.get_status())
+            if now - active_at < self._heartbeat_timeout_seconds["live"]:
+                return 0.0
+            remaining_lease = max(remaining_lease, lease_seconds - (now - assignment.started_at))
+        return remaining_lease + self.live_worker_wait_budget()
+
     async def classify(
         self,
         *,
@@ -343,11 +377,13 @@ class ClassifierSupervisor:
         model_id: str | None,
         input_context: dict[str, Any] | None = None,
         model_kind: str = "bird",
+        on_assigned: Callable[[], None] | None = None,
     ) -> list[dict[str, Any]]:
         return await self._submit_request(
             priority=priority,
             work_id=str(work_id),
             lease_token=int(lease_token),
+            on_assigned=on_assigned,
             build_message=lambda slot, request_id: build_classify_request(
                 worker_generation=slot.worker_generation,
                 request_id=request_id,
@@ -397,6 +433,7 @@ class ClassifierSupervisor:
         lease_token: int,
         build_message: Callable[[_WorkerSlot, str], dict[str, Any]],
         progress_callback: Callable[..., Awaitable[None] | None] | None = None,
+        on_assigned: Callable[[], None] | None = None,
     ) -> list[dict[str, Any]]:
         await self._guard_native_crash_quarantine(priority)
         await self.start(priority)
@@ -435,6 +472,8 @@ class ClassifierSupervisor:
                 progress_callback=progress_callback,
             )
             self._assignments[slot.worker_name] = assignment
+            if on_assigned is not None:
+                on_assigned()
 
         try:
             await slot.worker.send(build_message(slot, request_id))
@@ -948,6 +987,17 @@ class ClassifierSupervisor:
             already_claimed=True,
         )
 
+    @staticmethod
+    def _last_assignment_activity(assignment: _Assignment, status: dict[str, Any]) -> float:
+        last_activity = status.get("last_activity_monotonic")
+        if not isinstance(last_activity, (int, float)):
+            last_activity = status.get("last_heartbeat_monotonic")
+        # A worker printing to stderr is alive even if imports starve the heartbeat.
+        last_stderr = status.get("last_stderr_monotonic")
+        candidates = [assignment.started_at]
+        candidates.extend(float(value) for value in (last_activity, last_stderr) if isinstance(value, (int, float)))
+        return max(candidates)
+
     async def _watchdog_loop(self) -> None:
         while True:
             await asyncio.sleep(self._watchdog_interval_seconds)
@@ -994,18 +1044,7 @@ class ClassifierSupervisor:
                     if assignment is None:
                         continue
                     now = time.monotonic()
-                    last_activity = status.get("last_activity_monotonic")
-                    if not isinstance(last_activity, (int, float)):
-                        last_activity = status.get("last_heartbeat_monotonic")
-                    liveness_candidates = [assignment.started_at]
-                    if isinstance(last_activity, (int, float)):
-                        liveness_candidates.append(float(last_activity))
-                    # A worker printing to stderr is demonstrably alive: heavy
-                    # imports chatter there while starving the heartbeat task.
-                    last_stderr = status.get("last_stderr_monotonic")
-                    if isinstance(last_stderr, (int, float)):
-                        liveness_candidates.append(float(last_stderr))
-                    liveness_reference = max(liveness_candidates)
+                    liveness_reference = self._last_assignment_activity(assignment, status)
                     warming_up = (
                         self._warmup_liveness_timeout_seconds is not None
                         and (slot.worker_name, slot.worker_generation) not in self._completed_once

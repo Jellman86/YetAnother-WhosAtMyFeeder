@@ -2380,3 +2380,28 @@ async def test_a_snapshot_frigate_discarded_with_no_fallback_left_is_still_repor
         processor._record_drop("evt-lost", "classify_snapshot_unavailable", camera="birdcam")
     assert mock_history.record.call_args.kwargs["severity"] == "error"
     assert mock_history.record.call_args.kwargs["context"]["camera"] == "birdcam"
+
+
+@pytest.mark.asyncio
+async def test_classification_stage_can_finish_after_worker_recovery():
+    classifier = MagicMock()
+    replacement_ready = asyncio.Event()
+    processor = EventProcessor(classifier)
+
+    def recovery_budget():
+        replacement_ready.set()
+        return 0.5
+
+    classifier.live_worker_recovery_budget.side_effect = recovery_budget
+
+    async def classify():
+        await replacement_ready.wait()
+        return ["prediction"]
+
+    assert await processor._run_stage(
+        event_id="waiting-for-replacement",
+        stage="classify_snapshot",
+        timeout_seconds=0.01,
+        coro=classify(),
+    ) == (True, ["prediction"])
+    assert not processor.get_status()["stage_timeouts"]
