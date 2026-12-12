@@ -4,9 +4,9 @@ import modalSource from '../components/SpeciesDetailModal.svelte?raw';
 import en from '../i18n/locales/en/leaderboard.json';
 
 describe('the Leaderboard Today period', () => {
-    it('offers Today first and keeps the month as the default window', () => {
+    it('offers Today first and honours a linked period before the browser preference', () => {
         expect(speciesSource).toContain("{ value: 'today', label: $_('leaderboard.sort_by_today', { default: 'Today' }) }");
-        expect(speciesSource).toContain("let span = $state<LeaderboardSpan>(pageLink.span ?? 'month');");
+        expect(speciesSource).toContain("let span = $state<NonNullable<LeaderboardSpan>>(pageLink.span ?? readLeaderboardSpan());");
     });
 
     it('words every period as the rest of the app does', () => {
