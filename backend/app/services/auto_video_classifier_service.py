@@ -2743,11 +2743,13 @@ class AutoVideoClassifierService:
                     )
 
                     # Broadcast completion
+                    display_name = await self._resolve_notification_display_name(frigate_event)
                     await self._broadcast_reclassification_completed(
                         frigate_event,
                         results,
                         outcome="success",
                         photo_outcome=photo_outcome,
+                        display_name=display_name,
                     )
 
                     log.info(
@@ -3484,6 +3486,26 @@ class AutoVideoClassifierService:
             log.error("Failed to apply missing clip policy", event_id=frigate_event, error=str(e))
 
     @staticmethod
+    async def _resolve_notification_display_name(frigate_event: str) -> str | None:
+        """Read the saved, notification-localized display name for a completed reclassification."""
+        try:
+            async with get_db() as db:
+                detection = await DetectionRepository(db).get_by_frigate_event(frigate_event)
+        except Exception:
+            return None
+        if detection is None:
+            return None
+        public_species = user_facing_species_fields(
+            display_name=detection.display_name,
+            category_name=detection.category_name,
+            scientific_name=detection.scientific_name,
+            common_name=detection.common_name,
+            taxa_id=detection.taxa_id,
+        )
+        name = public_species.get("display_name")
+        return name.strip() or None if isinstance(name, str) else None
+
+    @staticmethod
     async def _broadcast_reclassification_completed(
         frigate_event: str,
         results: list,
@@ -3492,6 +3514,7 @@ class AutoVideoClassifierService:
         reason: str | None = None,
         diagnostics: dict | None = None,
         photo_outcome: str | None = None,
+        display_name: str | None = None,
     ) -> None:
         """Publish an explicit terminal result for progress and notification clients."""
         data: dict = {
@@ -3505,6 +3528,8 @@ class AutoVideoClassifierService:
             data["reason"] = reason
         if diagnostics:
             data["diagnostics"] = diagnostics
+        if display_name:
+            data["display_name"] = display_name
         await broadcaster.broadcast({"type": "reclassification_completed", "data": data})
 
     async def _update_status(
@@ -3856,11 +3881,13 @@ class AutoVideoClassifierService:
             score=top.get("score") if usable_result else None,
             error=None,
         )
+        display_name = await self._resolve_notification_display_name(frigate_event)
         await self._broadcast_reclassification_completed(
             frigate_event,
             results,
             outcome="success",
             photo_outcome=photo_outcome,
+            display_name=display_name,
         )
         log.info(
             "Snapshot fallback classification completed",

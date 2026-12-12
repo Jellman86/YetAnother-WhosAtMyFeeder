@@ -2416,14 +2416,17 @@ async def reclassify_event(
         results_payload: list,
         outcome: Literal["success", "no_result"],
         reason: str | None = None,
+        display_name: str | None = None,
     ) -> None:
         nonlocal completion_broadcasted
         if completion_broadcasted:
             return
         completion_broadcasted = True
-        data = {"event_id": event_id, "results": results_payload, "outcome": outcome}
+        data: dict = {"event_id": event_id, "results": results_payload, "outcome": outcome}
         if reason:
             data["reason"] = reason
+        if display_name:
+            data["display_name"] = display_name
         await broadcaster.broadcast({"type": "reclassification_completed", "data": data})
 
     async def broadcast_reclassification_failed(error: str) -> None:
@@ -2559,7 +2562,18 @@ async def reclassify_event(
         if not updated_detection:
             updated_detection = detection  # Fallback
 
-        await broadcast_reclassification_completed(results, "success")
+        public_species = user_facing_species_fields(
+            display_name=updated_detection.display_name,
+            category_name=updated_detection.category_name,
+            scientific_name=updated_detection.scientific_name,
+            common_name=updated_detection.common_name,
+            taxa_id=updated_detection.taxa_id,
+        )
+        await broadcast_reclassification_completed(
+            results,
+            "success",
+            display_name=public_species["display_name"],
+        )
         return ReclassifyResponse(
             status="success",
             event_id=event_id,
