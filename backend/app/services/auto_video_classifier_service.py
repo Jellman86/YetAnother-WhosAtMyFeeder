@@ -3495,12 +3495,16 @@ class AutoVideoClassifierService:
             return None
         if detection is None:
             return None
+        display_name = getattr(detection, "display_name", None)
+        category_name = getattr(detection, "category_name", None)
+        if not isinstance(display_name, str) and not isinstance(category_name, str):
+            return None
         public_species = user_facing_species_fields(
-            display_name=detection.display_name,
-            category_name=detection.category_name,
-            scientific_name=detection.scientific_name,
-            common_name=detection.common_name,
-            taxa_id=detection.taxa_id,
+            display_name=display_name if isinstance(display_name, str) else None,
+            category_name=category_name if isinstance(category_name, str) else None,
+            scientific_name=getattr(detection, "scientific_name", None),
+            common_name=getattr(detection, "common_name", None),
+            taxa_id=getattr(detection, "taxa_id", None),
         )
         name = public_species.get("display_name")
         return name.strip() or None if isinstance(name, str) else None
