@@ -341,11 +341,10 @@ class ClassifierSupervisor:
         ]
 
     def live_worker_recovery_budget(self) -> float:
-        starting = self._pool_tasks["live"]
-        recovering = (starting is not None and not starting.done()) or any(
-            slot.worker_name in self._replacing for slot in self._slots["live"]
+        preparing = not self._pool_started["live"] or any(
+            slot.worker is None or slot.worker_name in self._replacing for slot in self._slots["live"]
         )
-        return self.live_worker_wait_budget() if recovering and not self._ready_live_workers() else 0.0
+        return self.live_worker_wait_budget() if preparing and not self._ready_live_workers() else 0.0
 
     def live_recovery_queue_grace(self, lease_seconds: float) -> float:
         ready = self._ready_live_workers()

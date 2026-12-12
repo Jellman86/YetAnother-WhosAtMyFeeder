@@ -7,7 +7,7 @@ import structlog
 from collections import Counter, deque
 from datetime import datetime, timezone
 from collections.abc import Awaitable, Callable, Mapping
-from typing import Coroutine, Optional, Dict, Any, Tuple
+from typing import Optional, Dict, Any, Tuple
 from types import SimpleNamespace
 from io import BytesIO
 from PIL import Image
@@ -26,6 +26,7 @@ from app.services.classifier_service import (  # type: ignore[attr-defined]
     resolve_live_classifier,
 )
 from app.services.high_quality_snapshot_service import high_quality_snapshot_service
+from app.services.live_classification_deadlines import live_classification_timeout
 from app.services.media_cache import media_cache
 from app.services.frigate_client import frigate_client
 from app.services.detection_service import DetectionService, NonBirdSaveRejection
@@ -486,22 +487,6 @@ class EventProcessor:
             "recording_frame_waits": len(self._recording_waits),
         }
 
-    async def _run_classification_stage(self, coro: Coroutine[Any, Any, Any], timeout_seconds: float) -> Any:
-        task = asyncio.create_task(coro)
-        try:
-            done, _ = await asyncio.wait({task}, timeout=timeout_seconds)
-            if task in done:
-                return task.result()
-
-            grace = self.classifier.live_worker_recovery_budget()
-            if isinstance(grace, (int, float)) and grace > 0:
-                return await asyncio.wait_for(task, timeout=grace)
-            raise TimeoutError
-        finally:
-            if not task.done():
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
-
     async def _run_stage(
         self,
         *,
@@ -521,7 +506,8 @@ class EventProcessor:
                 )
                 return True, await coro
             if stage == "classify_snapshot":
-                return True, await self._run_classification_stage(coro, timeout_seconds)
+                async with live_classification_timeout(timeout_seconds):
+                    return True, await coro
             return True, await asyncio.wait_for(coro, timeout=timeout_seconds)
         except asyncio.TimeoutError:
             self._record_stage_timeout(stage, event_id, timeout_seconds)

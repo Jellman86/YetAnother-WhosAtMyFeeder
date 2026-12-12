@@ -531,7 +531,9 @@ Wildlife reclassification also uses isolated workers when subprocess execution i
 In subprocess mode, the live classifier starts the inference timeout when a
 worker takes the request. If the live pool is loading or replacing workers, or
 its assigned workers have stopped reporting activity, waiting snapshots can
-get a bounded recovery window. An unresponsive inference still expires and
+get a bounded recovery window. The event and classification stages keep that
+allowance after the replacement is ready. A snapshot still being fetched keeps
+its usual timeout. An unresponsive inference still expires and
 the supervisor can replace its worker. Sustained queue pressure and a worker
 that cannot become ready can still cause drops. Time spent waiting for a worker
 is excluded from inference health measurements.

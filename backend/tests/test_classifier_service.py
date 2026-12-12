@@ -3815,6 +3815,46 @@ async def test_coordinated_inference_records_inference_health_without_changing_r
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error", "outcome"),
+    [
+        (ClassificationLeaseExpiredError("live", "live_image_inference", 2), "lease_expired"),
+        (ClassifierWorkerExitedError("worker exited after assignment"), "exception"),
+    ],
+)
+async def test_coordinated_inference_excludes_worker_wait_from_failure_latency(
+    mock_tflite, mock_os_path_exists, monkeypatch, error, outcome
+):
+    with patch.object(ClassifierService, "_init_bird_model", _stub_init_bird_model):
+        service = ClassifierService()
+    now = 100.0
+    assigned_at = None
+    monkeypatch.setattr(
+        classifier_service_module,
+        "time",
+        types.SimpleNamespace(monotonic=lambda: now, time=classifier_service_module.time.time),
+    )
+
+    async def run():
+        nonlocal now, assigned_at
+        now += 30
+        assigned_at = now
+        now += 2
+        raise error
+
+    try:
+        with pytest.raises(type(error)):
+            await service._run_coordinated_inference(
+                "live", "live_image_inference", run, inference_started_at=lambda: assigned_at
+            )
+        [runtime] = service._inference_health.snapshot()["runtimes"].values()
+        assert runtime["last_outcome"] == outcome
+        assert runtime["latency_health_seconds"]["p95"] == 2
+    finally:
+        await service.shutdown()
+
+
+@pytest.mark.asyncio
 async def test_classifier_service_restores_gpu_after_live_lease_fallback_from_onnx_cpu(
     mock_tflite, mock_os_path_exists
 ):

@@ -27,6 +27,7 @@ from PIL import Image
 from typing import Optional, Any, Awaitable, Callable, Iterable, Iterator, Literal, NoReturn, NamedTuple
 
 from app.services.inference_health import InferenceHealth, Outcome, RuntimeKey
+from app.services.live_classification_deadlines import capture_live_recovery_allowance
 from app.services.openvino_cache import resolve_openvino_cache_dir
 from app.services.photo_presence import has_localized_bird
 from app.services.video_scene_cache import VideoSceneCache
@@ -4476,9 +4477,25 @@ class ClassifierService:
         started_wall_time = time.time()
         runtime_key = self._inference_runtime_key_from_context(context)
         runner_latency_seconds: float | None = None
+        allow_recovery = capture_live_recovery_allowance()
+
+        def record_failure(outcome: Outcome) -> None:
+            inference_start = started_at if inference_started_at is None else inference_started_at()
+            if inference_start is not None:
+                self._inference_health.record(
+                    runtime_key, outcome=outcome, latency_seconds=time.monotonic() - inference_start
+                )
+
+        def recovery_queue_grace() -> float:
+            assert live_supervisor is not None
+            grace = live_supervisor.live_recovery_queue_grace(lease_timeout_seconds)
+            allow_recovery(grace)
+            return grace
 
         async def _timed_runner(*runner_args: Any) -> list[dict]:
             nonlocal runner_latency_seconds
+            if live_supervisor is not None:
+                allow_recovery(live_supervisor.live_worker_recovery_budget())
             runner_started_at = time.monotonic()
             try:
                 return await runner(*runner_args)
@@ -4493,11 +4510,7 @@ class ClassifierService:
                 queue_timeout_seconds=queue_timeout_seconds,
                 lease_timeout_seconds=lease_timeout_seconds,
                 preparation_timeout_seconds=live_supervisor.live_worker_wait_budget() if live_supervisor else None,
-                recovery_queue_grace=(
-                    (lambda: live_supervisor.live_recovery_queue_grace(lease_timeout_seconds))
-                    if live_supervisor
-                    else None
-                ),
+                recovery_queue_grace=recovery_queue_grace if live_supervisor is not None else None,
                 runner_accepts_work_metadata=runner_accepts_work_metadata,
                 on_lease_expired=on_lease_expired,
                 context=context,
@@ -4553,11 +4566,7 @@ class ClassifierService:
             )
             raise BackgroundImageClassificationUnavailableError("background_image_overloaded") from None
         except ClassificationLeaseExpiredError as exc:
-            self._inference_health.record(
-                runtime_key,
-                outcome="lease_expired",
-                latency_seconds=time.monotonic() - started_at,
-            )
+            record_failure("lease_expired")
             if priority == "live":
                 if self._worker_process_mode:
                     self._record_live_lease_expiry_and_maybe_fallback(exc, runtime_key=runtime_key)
@@ -4574,12 +4583,7 @@ class ClassifierService:
             )
             raise BackgroundImageClassificationUnavailableError("background_image_lease_expired") from None
         except Exception:
-            if inference_started_at is None or inference_started_at() is not None:
-                self._inference_health.record(
-                    runtime_key,
-                    outcome="exception",
-                    latency_seconds=time.monotonic() - started_at,
-                )
+            record_failure("exception")
             raise
 
     async def _run_coordinated_executor_inference(
@@ -4835,10 +4839,6 @@ class ClassifierService:
                 error=str(exc),
             )
             return base_results
-
-    def live_worker_recovery_budget(self) -> float:
-        supervisor = self._classifier_supervisor
-        return supervisor.live_worker_recovery_budget() if isinstance(supervisor, ClassifierSupervisor) else 0.0
 
     async def classify_async_live(
         self,

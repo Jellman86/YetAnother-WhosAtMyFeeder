@@ -2383,25 +2383,17 @@ async def test_a_snapshot_frigate_discarded_with_no_fallback_left_is_still_repor
 
 
 @pytest.mark.asyncio
-async def test_classification_stage_can_finish_after_worker_recovery():
+async def test_a_slow_snapshot_keeps_its_deadline_during_unrelated_worker_recovery():
     classifier = MagicMock()
-    replacement_ready = asyncio.Event()
+    classifier.live_worker_recovery_budget.return_value = 0.5
     processor = EventProcessor(classifier)
 
-    def recovery_budget():
-        replacement_ready.set()
-        return 0.5
+    async def fetch_snapshot():
+        await asyncio.sleep(0.2)
+        return ["late snapshot"]
 
-    classifier.live_worker_recovery_budget.side_effect = recovery_budget
-
-    async def classify():
-        await replacement_ready.wait()
-        return ["prediction"]
-
-    assert await processor._run_stage(
-        event_id="waiting-for-replacement",
-        stage="classify_snapshot",
-        timeout_seconds=0.01,
-        coro=classify(),
-    ) == (True, ["prediction"])
-    assert not processor.get_status()["stage_timeouts"]
+    ok, _ = await processor._run_stage(
+        event_id="slow-snapshot", stage="classify_snapshot", timeout_seconds=0.01, coro=fetch_snapshot()
+    )
+    assert not ok
+    assert processor.get_status()["stage_timeouts"] == {"classify_snapshot": 1}
