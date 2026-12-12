@@ -19,12 +19,12 @@ test('the Explorer page ends at its footer however far its facets are scrolled',
     await facets.evaluate((list) => list.scrollTo(0, list.scrollHeight));
 
     for (let attempt = 0; attempt < 3; attempt++) {
-        const room = await page.evaluate(() => {
+        const room = await page.locator('footer').evaluate((footer) => {
             window.scrollTo(0, document.documentElement.scrollHeight);
-            const footer = document.querySelector('footer')?.getBoundingClientRect();
-            return footer ? Math.round(document.documentElement.clientHeight - footer.bottom) : null;
+            return Math.abs(document.documentElement.clientHeight - footer.getBoundingClientRect().bottom);
         });
-        expect(room, 'empty page below the footer, in px').toBe(0);
+        // The viewport height is integral, but the footer can end on a fractional CSS pixel.
+        expect(room, 'distance from the footer to the viewport bottom, in px').toBeLessThan(1);
     }
 
     // Every count's spoken words are positioned by the list, so the list clips them.
