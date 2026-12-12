@@ -895,7 +895,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
                   staleSince={systemStatusStore.stale ? systemStatusStore.receivedAt : null}
                   {summary}
               />
-              {#if !summary}
+              {#if !summary && authStore.showSettings}
                   <UpdateIndicator {collapsed} />
               {/if}
           {/snippet}
@@ -916,7 +916,9 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
           ></div>
           <!-- Banners live inside the content wrapper so they align to the main column and
                respect the sidebar offset (like the footer), instead of spanning under it. -->
-          <UpdateBanner />
+          {#if authStore.showSettings}
+              <UpdateBanner />
+          {/if}
 
           {#if !isNotificationRoute(currentRoute) && !authStore.isGuest}
               <div data-jobs-strip class={globalProgressHasScrolled

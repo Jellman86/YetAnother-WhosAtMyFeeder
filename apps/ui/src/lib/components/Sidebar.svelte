@@ -3,12 +3,10 @@
     import { pointerMayPrefetch } from '../app/route-prefetch';
     import { ADD_OBSERVATION_ICON, ADD_OBSERVATION_PATH, addObservationEntry } from '../app/add-observation';
     import { avatarStore } from '../stores/avatar.svelte';
-    import { onMount } from 'svelte';
     import { themeStore } from '../stores/theme.svelte';
     import { layoutStore } from '../stores/layout.svelte';
     import { authStore } from '../stores/auth.svelte';
     import { settingsStore } from '../stores/settings.svelte';
-    import { updateStatusStore } from '../stores/update_status.svelte';
     import { _ } from 'svelte-i18n';
     import BrandMark from './BrandMark.svelte';
     import LanguageSelector from './LanguageSelector.svelte';
@@ -18,10 +16,6 @@
     import { systemStatusStore } from '../stores/system_status.svelte';
     import { healthAttention, healthPlaceName, openHealthItems } from '../utils/system-status';
     import type { StatusTier } from '../utils/whole-lines';
-
-    onMount(() => {
-        updateStatusStore.load();
-    });
 
     let { currentRoute, onNavigate, onPrefetch, isMobile = false, mobileSidebarOpen = false, onMobileClose, status }: {
         currentRoute: string;

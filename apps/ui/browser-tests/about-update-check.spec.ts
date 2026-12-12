@@ -49,3 +49,34 @@ for (const { name, status, chip, words, absent } of [
         await page.locator('[data-about-instance]').screenshot({ path: testInfo.outputPath('update-check.png') });
     });
 }
+
+test('a public guest never requests update status or sees the owner update banner (#1257)', async ({ page }) => {
+    let updateStatusCalls = 0;
+    await replayFeeder(page, 'light', {
+        '/api/auth/status': {
+            auth_required: true,
+            is_authenticated: false,
+            public_access_enabled: true,
+            needs_initial_setup: false
+        },
+        '/api/update-status': {
+            ...STATUS,
+            latest_version: '2.26.5-dev+abcdef0',
+            update_available: true,
+            checked_at: new Date().toISOString()
+        }
+    });
+    page.on('request', (request) => {
+        if (new URL(request.url()).pathname === '/api/update-status') updateStatusCalls += 1;
+    });
+
+    await page.goto('/');
+    await settled(page);
+    await expect(page.getByText(/Pull the new image from your container manager/i)).toHaveCount(0);
+    await expect(page.locator('[data-update-indicator]')).toHaveCount(0);
+
+    await page.goto('/about');
+    await settled(page);
+    await expect(page.locator('[data-instance-update]')).toHaveCount(0);
+    expect(updateStatusCalls).toBe(0);
+});
