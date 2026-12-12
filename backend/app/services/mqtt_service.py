@@ -14,6 +14,7 @@ from app.utils.frigate import is_ingest_label
 from app.services.connection_failure import ConnectionFailure, classify_connection_failure
 from app.services.connection_tracking import MqttConnectionTracker
 from app.services.error_diagnostics import error_diagnostics_history
+from app.services.live_classification_deadlines import live_classification_timeout
 from app.services.refill_mqtt import normalize_refill_topic, record_refill_message, reserved_mqtt_topics
 from app.services.service_connections import announce_service_connections_changed
 from app.utils.diagnostic_redaction import configured_secrets, redact_connection_error
@@ -563,10 +564,8 @@ class MQTTService:
     async def _dispatch_frigate_message(self, event_processor, payload: bytes):
         async with self._handler_semaphore:
             try:
-                await asyncio.wait_for(
-                    event_processor.process_mqtt_message(payload),
-                    timeout=MQTT_FRIGATE_HANDLER_TIMEOUT_SECONDS,
-                )
+                async with live_classification_timeout(MQTT_FRIGATE_HANDLER_TIMEOUT_SECONDS):
+                    await event_processor.process_mqtt_message(payload)
             except asyncio.TimeoutError:
                 meta = self._parse_frigate_payload_meta(payload)
                 log.warning(

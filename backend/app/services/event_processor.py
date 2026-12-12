@@ -26,6 +26,7 @@ from app.services.classifier_service import (  # type: ignore[attr-defined]
     resolve_live_classifier,
 )
 from app.services.high_quality_snapshot_service import high_quality_snapshot_service
+from app.services.live_classification_deadlines import live_classification_timeout
 from app.services.media_cache import media_cache
 from app.services.frigate_client import frigate_client
 from app.services.detection_service import DetectionService, NonBirdSaveRejection
@@ -504,6 +505,9 @@ class EventProcessor:
                     timeout_seconds, self._record_slow_save, event_id, timeout_seconds
                 )
                 return True, await coro
+            if stage == "classify_snapshot":
+                async with live_classification_timeout(timeout_seconds):
+                    return True, await coro
             return True, await asyncio.wait_for(coro, timeout=timeout_seconds)
         except asyncio.TimeoutError:
             self._record_stage_timeout(stage, event_id, timeout_seconds)

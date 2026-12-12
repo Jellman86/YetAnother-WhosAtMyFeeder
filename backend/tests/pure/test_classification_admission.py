@@ -567,3 +567,51 @@ async def test_cancelled_admitted_caller_does_not_leave_unclaimed_failures_or_ca
         release.set()
         await coordinator.shutdown()
         loop.set_exception_handler(previous_handler)
+
+
+@pytest.mark.asyncio
+async def test_worker_preparation_timeout_releases_capacity_without_abandoning_inference(monkeypatch):
+    from app.services.classification_admission import ClassificationAdmissionTimeoutError
+
+    coordinator = ClassificationAdmissionCoordinator(
+        live_capacity=1,
+        background_capacity=1,
+        live_lease_timeout_seconds=1,
+        background_lease_timeout_seconds=1,
+    )
+    now = [0.0]
+    from types import SimpleNamespace
+    import time
+
+    monkeypatch.setattr(
+        classification_admission_module, "time", SimpleNamespace(monotonic=lambda: now[0], time=time.time)
+    )
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def stalled_preparation():
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    task = asyncio.create_task(
+        coordinator.submit(
+            priority="live",
+            kind="snapshot",
+            runner=stalled_preparation,
+            preparation_timeout_seconds=10,
+        )
+    )
+    try:
+        await started.wait()
+        now[0] = 11
+        with pytest.raises(ClassificationAdmissionTimeoutError):
+            await task
+        assert cancelled.is_set()
+        metrics = coordinator.get_metrics()["live"]
+        assert metrics["abandoned"] == metrics["failed"] == metrics["running"] == 0
+        assert metrics["rejected"] == 1
+    finally:
+        await coordinator.shutdown()
