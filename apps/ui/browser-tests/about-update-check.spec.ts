@@ -80,3 +80,48 @@ test('a public guest never requests update status or sees the owner update banne
     await expect(page.locator('[data-instance-update]')).toHaveCount(0);
     expect(updateStatusCalls).toBe(0);
 });
+
+test('About measures the Database pipeline step for owners and marks it Owner only for guests (#1252)', async ({ page }) => {
+    await replayFeeder(page, 'light', {
+        '/api/debug/system': {
+            platform: 'Linux',
+            python: '3.13.0',
+            disk_usage: [100_000_000_000, 40_000_000_000, 60_000_000_000],
+            db: { ok: true, latency_ms: 1.2, error: null }
+        }
+    });
+    await page.goto('/about');
+    await settled(page);
+    const storeStep = page.locator('[data-pipeline-step="store"]');
+    await expect(storeStep).toContainText('Connected');
+    await expect(storeStep).not.toContainText('Not checked');
+
+    await replayFeeder(page, 'light', {
+        '/api/debug/system': {
+            platform: 'Linux',
+            python: '3.13.0',
+            disk_usage: [100_000_000_000, 40_000_000_000, 60_000_000_000],
+            db: { ok: false, latency_ms: null, error: 'timeout' }
+        }
+    });
+    await page.goto('/about');
+    await settled(page);
+    await expect(page.locator('[data-pipeline-step="store"]')).toContainText('Check');
+
+    let debugSystemCalls = 0;
+    await replayFeeder(page, 'light', {
+        '/api/auth/status': {
+            auth_required: true,
+            is_authenticated: false,
+            public_access_enabled: true,
+            needs_initial_setup: false
+        }
+    });
+    page.on('request', (request) => {
+        if (new URL(request.url()).pathname === '/api/debug/system') debugSystemCalls += 1;
+    });
+    await page.goto('/about');
+    await settled(page);
+    await expect(page.locator('[data-pipeline-step="store"]')).toContainText('Owner only');
+    expect(debugSystemCalls).toBe(0);
+});

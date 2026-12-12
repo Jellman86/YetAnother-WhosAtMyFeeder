@@ -21,6 +21,12 @@ const FIXTURE_GAPS: Record<string, unknown> = {
         taxonomy_repair: {}, maintenance_coordinator: {}, startup_warnings: []
     },
     '/api/frigate/cameras/status': { cameras: [] },
+    '/api/debug/system': {
+        platform: 'Linux',
+        python: '3.13.0',
+        disk_usage: [100_000_000_000, 40_000_000_000, 60_000_000_000],
+        db: { ok: true, latency_ms: 0.8, error: null }
+    },
     '/api/frigate/config': { cameras: {} },
     '/api/models/available': [],
     '/api/models/installed': [],

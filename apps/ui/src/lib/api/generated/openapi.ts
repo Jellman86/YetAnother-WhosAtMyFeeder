@@ -1033,6 +1033,11 @@ export interface components {
     wind_avg?: number | null;
     wind_max?: number | null;
 };
+    DatabaseProbeResult: {
+    error?: string | null;
+    latency_ms?: number | null;
+    ok: boolean;
+};
     DatabaseStatsResponse: {
     detections: number | string;
     taxonomy_cache: number | string;
@@ -3367,6 +3372,7 @@ export interface components {
     utilization_percent?: number | null;
 };
     SystemDebugResponse: {
+    db: components['schemas']['DatabaseProbeResult'];
     disk_usage: [number, number, number];
     platform: string;
     python: string;

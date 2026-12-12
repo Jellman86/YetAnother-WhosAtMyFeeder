@@ -2228,7 +2228,8 @@ The callback exception grants no owner role and does not expand cookie authentic
 - `GET /api/debug/db/stats`
 - `GET /api/debug/connectivity`
 - `GET /api/debug/fs/models`
-- `GET /api/debug/system`
+- `GET /api/debug/system`: host platform, Python version, `/data` disk usage, and a bounded
+  SQLite `db` probe (`ok`, `latency_ms`, `error`) used by the About pipeline Database step.
 - `GET /api/diagnostics/errors`
   Diagnostic entries redact credential-shaped fields, known configured secret values
   and common credential URLs at collection and export. Context is copied and bounded
