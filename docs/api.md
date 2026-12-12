@@ -184,7 +184,7 @@ curl -N "http://localhost:9852/api/sse?ticket=$TICKET"
   The `503` body is the same report, so `startup_started_at` is still readable from it. This exact
   public path is proxied through both monolithic and split frontend deployments and is not cacheable.
 - `GET /api/version`: app version metadata.
-- `GET /api/update-status`: whether a newer YA-WAMF release exists. A notification only —
+- `GET /api/update-status` (owner): whether a newer YA-WAMF release exists. A notification only;
   YA-WAMF never updates itself, and the check honours the `system.update_check_enabled` opt-out.
   `checked_at` is the time of the last check that succeeded, or null when none has since the app
   started. When the latest check failed, `error` is `fetch_failed` and `latest_version` and

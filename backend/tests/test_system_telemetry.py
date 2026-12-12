@@ -242,6 +242,46 @@ async def test_update_status_endpoint_is_never_browser_cached(monkeypatch: pytes
     assert response.json()["update_available"] is True
 
 
+@pytest.mark.asyncio
+async def test_update_status_endpoint_requires_owner_access(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Public guests must not see the owner's update check or upgrade banner data (#1257)."""
+    from app.auth import AuthContext, AuthLevel, require_owner
+    from app.config import settings
+    from app.main import app
+    from app.services.update_service import update_service
+
+    async def stub_status(current_version: str, *, branch: str, git_hash: str) -> dict:
+        return {
+            "current_version": current_version,
+            "channel": branch,
+            "latest_version": f"2.17.0-{branch}+abcdef0",
+            "update_available": True,
+            "release_url": "https://example.test/tree/dev",
+            "checked_at": "2026-08-13T00:00:00+00:00",
+            "enabled": True,
+            "error": None,
+        }
+
+    monkeypatch.setattr(update_service, "get_status", stub_status)
+    monkeypatch.setattr(settings.auth, "enabled", True)
+    monkeypatch.setattr(settings.auth, "initial_setup_complete", True)
+    monkeypatch.setattr(settings.public_access, "enabled", True)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        denied = await client.get("/api/update-status")
+        assert denied.status_code in (401, 403)
+
+        app.dependency_overrides[require_owner] = lambda: AuthContext(AuthLevel.OWNER, "owner")
+        try:
+            allowed = await client.get("/api/update-status")
+        finally:
+            app.dependency_overrides.pop(require_owner, None)
+
+    assert allowed.status_code == 200
+    assert allowed.json()["update_available"] is True
+
+
 def _write_process(
     proc: Path, pid: int, *, ppid: int, comm: str, ticks: int, rss_pages: int, cmdline: list[str]
 ) -> None:
