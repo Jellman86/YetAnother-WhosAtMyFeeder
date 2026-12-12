@@ -128,8 +128,9 @@ describe('who is using the host', () => {
     });
 
     it('formats bytes and percentages, and says nothing for an unmeasured value', () => {
-        expect(formatBytes(1_358_540_800)).toBe('1.27 GB');
-        expect(formatBytes(62 * 1024 * 1024)).toBe('62 MB');
+        expect(formatBytes(1_358_540_800)).toBe('1.27\u00a0GB');
+        expect(formatBytes(62 * 1024 * 1024)).toBe('62\u00a0MB');
+        expect(formatBytes(1_358_540_800, 'de')).toBe('1,27\u00a0GB');
         expect(formatBytes(null)).toBeNull();
         expect(formatPercent(16.3)).toBe('16.3%');
         expect(formatPercent(undefined)).toBeNull();

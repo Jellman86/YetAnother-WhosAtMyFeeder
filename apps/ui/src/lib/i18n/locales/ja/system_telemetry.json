@@ -1,4 +1,7 @@
 {
   "last_reading": "最後の測定値",
-  "cpu": "CPU"
+  "cpu": "CPU",
+  "disk": "ディスク",
+  "disk_free": "{free} 空き",
+  "disk_free_of": "{total} 中 {free} 空き"
 }

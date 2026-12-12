@@ -118,7 +118,15 @@ describe('Sidebar hybrid refresh', () => {
         expect(loadMetersSource).toContain('<dt class="text-muted">{meter.label}</dt>');
         expect(loadMetersSource).toContain('{meter.shown}');
         expect(loadMetersSource).toContain('{meter.fill}');
-        expect(loadMetersSource).not.toMatch(/text-(?:brand|indigo|accent|status|series)-|bg-status-/);
+        // The CPU and accelerator meters still wear no status colour: only the disk block, whose
+        // warning is a disk fact rather than a load, is allowed one.
+        const withoutDisk = loadMetersSource
+            .replace(/const diskMeter = [$]derived\.by\(\(\) => \{[\s\S]*?\n    \}\);/, '')
+            .replace(/\{#if diskMeter\}[\s\S]*?\{\/if\}/, '');
+        expect(withoutDisk).not.toMatch(/text-(?:brand|indigo|accent|status|series)-|bg-status-/);
+        expect(loadMetersSource).toContain('diskTone(disk.free)');
+        expect(loadMetersSource).toContain('bg-status-attention');
+        expect(loadMetersSource).toContain('bg-status-fail');
         const card = sidebarSource.slice(sidebarSource.search(/data-sidebar-status\s+class/));
         expect(card).not.toMatch(/bg-gradient|bg-linear|from-|overflow-hidden/);
     });

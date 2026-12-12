@@ -1,4 +1,7 @@
 {
   "last_reading": "Last reading",
-  "cpu": "CPU"
+  "cpu": "CPU",
+  "disk": "Disk",
+  "disk_free": "{free} free",
+  "disk_free_of": "{free} free of {total}"
 }
