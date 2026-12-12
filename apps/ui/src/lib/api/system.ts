@@ -1,5 +1,5 @@
 import { API_BASE, apiFetch, apiFetchJson, handleResponse, requestScope, type Guarded } from './core';
-import type { paths } from './generated/openapi';
+import type { components, paths } from './generated/openapi';
 import { createSharedRead, STATUS_SHARE_MS } from './shared-read';
 
 export type VersionInfo = paths['/api/version']['get']['response'] & {
@@ -147,6 +147,19 @@ export function fetchSystemTelemetryHistory(signal?: AbortSignal): Guarded<Syste
 
 export function fetchSystemTelemetry(): Guarded<SystemTelemetry> {
     return apiFetchJson<SystemTelemetry>(`${API_BASE}/system-telemetry`, {
+        cache: 'no-store',
+        timeoutMs: 2_500
+    });
+}
+
+/**
+ * The owner-only `/api/debug/system` response: the disk figures of the partition that holds the
+ * data and media cache, typed from the generated contract.
+ */
+export type SystemDebugResponse = components['schemas']['SystemDebugResponse'];
+
+export function fetchSystemDisk(): Guarded<SystemDebugResponse> {
+    return apiFetchJson<SystemDebugResponse>(`${API_BASE}/debug/system`, {
         cache: 'no-store',
         timeoutMs: 2_500
     });

@@ -1448,6 +1448,8 @@
     "cpu_now": "CPU maintenant",
     "accelerator_now": "{label} maintenant",
     "memory_now": "Cette application en mémoire",
+    "disk_of": "sur {total}",
+    "disk_free": "Espace disque libre",
     "memory_of": "sur {total}",
     "cores": "{count, plural, one {# cœur} other {# cœurs}}, aucune limite de CPU sur le conteneur",
     "cores_limited": "{count, plural, one {# cœur} other {# cœurs}}, limité à {quota}",

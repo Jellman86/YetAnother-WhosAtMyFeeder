@@ -1448,6 +1448,8 @@
     "cpu_now": "当前 CPU",
     "accelerator_now": "当前 {label}",
     "memory_now": "此应用占用内存",
+    "disk_of": "{total} 中",
+    "disk_free": "磁盘可用空间",
     "memory_of": "/ {total}",
     "cores": "{count, plural, other {# 核，容器无 CPU 限制}}",
     "cores_limited": "{count, plural, other {# 核，限制为 {quota}}}",

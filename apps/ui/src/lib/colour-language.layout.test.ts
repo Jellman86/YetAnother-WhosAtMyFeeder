@@ -206,7 +206,8 @@ const ATTENTION_COMPONENTS: Record<string, string> = {
     'components/setup/WizardShell.svelte': 'skipping setup',
     'components/setup/CamerasStep.svelte': 'a camera Frigate does not know',
     'components/setup/ModelStep.svelte': 'a model or device that cannot run as chosen',
-    'components/setup/ReviewStep.svelte': 'a setup step that still needs attention'
+    'components/setup/ReviewStep.svelte': 'a setup step that still needs attention',
+    'components/SystemLoadMeters.svelte': 'a nearly full disk needs the owner to free space'
 };
 
 /** Amber, as a step of its scale or as the semantic status token. */

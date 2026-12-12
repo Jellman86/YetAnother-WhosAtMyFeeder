@@ -9,6 +9,22 @@ export interface TelemetryPoint {
 
 const HISTORY_LIMIT = 25;
 
+export type DiskTone = 'normal' | 'attention' | 'fail';
+
+/** Free-space warning: red below 1 GiB, orange below 5 GiB. */
+export function diskTone(freeBytes: number): DiskTone {
+    if (freeBytes < 1024 ** 3) return 'fail';
+    if (freeBytes < 5 * 1024 ** 3) return 'attention';
+    return 'normal';
+}
+
+/** The used share of the filesystem, rounded and clamped for the meter. */
+export function diskUsedPercent(totalBytes: number, freeBytes: number): number {
+    if (!(totalBytes > 0)) return 0;
+    return Math.max(0, Math.min(100, Math.round(((totalBytes - freeBytes) / totalBytes) * 100)));
+}
+
+
 function finitePercent(value: number | null | undefined): number | null {
     return typeof value === 'number' && Number.isFinite(value)
         ? Math.max(0, Math.min(100, value))

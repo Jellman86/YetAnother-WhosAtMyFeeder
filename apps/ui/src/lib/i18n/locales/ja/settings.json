@@ -1448,6 +1448,8 @@
     "cpu_now": "現在のCPU",
     "accelerator_now": "現在の{label}",
     "memory_now": "このアプリのメモリ",
+    "disk_of": "{total} 中",
+    "disk_free": "ディスクの空き",
     "memory_of": "/ {total}",
     "cores": "{count, plural, other {#コア、コンテナにCPU制限なし}}",
     "cores_limited": "{count, plural, other {#コア、{quota}に制限}}",
