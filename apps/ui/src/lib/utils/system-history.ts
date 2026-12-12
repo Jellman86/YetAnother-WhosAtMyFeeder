@@ -243,6 +243,17 @@ export function formatPercent(value: number | null | undefined): string | null {
     return `${value.toFixed(1)}%`;
 }
 
+/** Collapse repeated process names in a grouped row ("crop worker ×3") while keeping first-seen order. */
+export function formatMemberNames(members: readonly string[]): string {
+    const counts = new Map<string, number>();
+    for (const name of members) {
+        counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+        .map(([name, count]) => (count > 1 ? `${name} \u00d7${count}` : name))
+        .join(', ');
+}
+
 /** What a series' number actually covers, which is not the same for every device. */
 export type SeriesScope = 'host' | 'device' | 'app';
 
