@@ -200,11 +200,11 @@ are separate outcomes; several agreeing frames still do not prove the species is
 
 ## Second-opinion model
 
-When you have more than one bird model installed, you can pick an optional **Second-opinion model** under **Settings → Identifying birds** (`classification.secondary_model_id`).
+You can configure an optional **Second-opinion model** under **Settings → Identifying birds** (`classification.secondary_model_id`), or download a second bird model directly inside that row without changing your active identification model.
 
-- **Zero idle memory cost:** The second-opinion model does not load when YA-WAMF starts and never touches the active live, background, or video worker pools. It starts a single isolated worker process only when you press **Check with {model}** on a record or inside **Needs your call**, keeps it warm briefly (90 seconds by default) while you check captures in a row, and unloads it automatically once idle or when the setting changes.
-- **Read-only until you decide:** Asking for a second opinion never renames a capture automatically. YA-WAMF shows whether the second model agrees or suggests a different species alongside its top three candidates and scores. Click **Use {species}** on any suggestion to apply it through the normal species-update flow.
-- **Distinct from the active model:** The selector lists ready, installed bird models other than the currently active model. Selecting the same model as the active one is refused, and choosing **Off** turns the button off.
+- **Zero idle memory cost:** The second-opinion model does not load when YA-WAMF starts and never touches the active live, background, or video worker pools. It starts a single isolated worker process only when you press **Check with {model}** on a record or inside **Needs your call**, streams live progress stages (`Load model`, `Check photo`, `Compare`), keeps the worker warm briefly (90 seconds by default) while you check captures in a row, and unloads it automatically once idle or when the setting changes.
+- **Read-only until you decide:** Asking for a second opinion never renames a capture automatically. YA-WAMF compares the current record and second-opinion result side by side alongside its top three candidates and scores. Click **Use {species}** on any suggestion to apply it through the normal species-update flow.
+- **Distinct from the active model:** The selector lists ready, installed bird models other than the currently active model and stays disabled until a second model is installed. Selecting the same model as the active one is refused, choosing **Off** turns the button off, and you can re-download or delete the selected second-opinion model's files right from the same row.
 
 ## Frigate sublabel fallback
 

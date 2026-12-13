@@ -2688,6 +2688,7 @@ export interface components {
     SecondOpinionResponse: {
     agrees: boolean;
     candidates: Array<components['schemas']['SecondOpinionCandidate']>;
+    cold_start?: boolean;
     current_species: string;
     event_id: string;
     latency_ms: number;

@@ -1,9 +1,12 @@
 import asyncio
+import json
 import time
 import unicodedata
-from collections.abc import Collection
+from collections.abc import AsyncIterator, Callable, Collection
+from contextlib import suppress
 from dataclasses import dataclass
 from fastapi import APIRouter, Body, HTTPException, Query, Request, Response, Depends
+from fastapi.responses import StreamingResponse
 from typing import List, Optional, Literal
 from datetime import datetime, date, timedelta, timezone, tzinfo
 from pydantic import BaseModel, Field
@@ -2642,6 +2645,7 @@ class SecondOpinionResponse(BaseModel):
     runtime: Optional[str] = None
     provider: Optional[str] = None
     latency_ms: int
+    cold_start: bool = False
     agrees: bool
     current_species: str
     candidates: list[SecondOpinionCandidate]
@@ -2777,35 +2781,28 @@ async def _localized_current_species_label(detection, *, lang: str) -> str:
     return str(public_fields["display_name"] or detection.display_name)
 
 
-@router.post(
-    "/events/{event_id}/second-opinion",
-    response_model=SecondOpinionResponse,
-)
-async def second_opinion_event(
+def _emit_second_opinion_stage(
+    on_stage: Callable[[str, bool | None], None] | None,
+    stage: str,
+    warm: bool | None = None,
+) -> None:
+    if on_stage is None:
+        return
+    try:
+        on_stage(stage, warm)
+    except Exception:
+        pass
+
+
+async def _execute_second_opinion(
+    detection,
+    *,
     event_id: str,
-    request: Request,
-    model_id: Optional[str] = Query(
-        default=None,
-        max_length=128,
-        description="Optional installed bird model id override",
-    ),
-    body: Optional[SecondOpinionRequest] = Body(default=None),
-    auth: AuthContext = Depends(require_owner),
+    requested_model_id: str | None,
+    lang: str,
+    on_stage: Callable[[str, bool | None], None] | None = None,
 ) -> SecondOpinionResponse:
-    """Run an on-demand second-opinion bird model on a capture's snapshot without mutating it. Owner only."""
-    lang = get_user_language(request)
-
-    async with get_db() as db:
-        detection = await DetectionRepository(db).get_by_frigate_event(event_id)
-        if not detection:
-            raise HTTPException(status_code=404, detail=i18n_service.translate("errors.detection_not_found", lang=lang))
-
-    requested_model_id = (body.model_id if body and body.model_id is not None else None) or model_id
-    if not requested_model_id and not (settings.classification.secondary_model_id or "").strip():
-        raise HTTPException(
-            status_code=400,
-            detail="No second-opinion model is configured. Choose one in Settings under Models.",
-        )
+    _emit_second_opinion_stage(on_stage, "preparing", None)
 
     is_frigate = getattr(detection, "observation_source", "frigate") == "frigate"
     if is_frigate:
@@ -2840,12 +2837,16 @@ async def second_opinion_event(
         snapshot_data=snapshot_data,
     )
 
+    def _on_service_stage(stage: str, warm: bool) -> None:
+        _emit_second_opinion_stage(on_stage, stage, warm)
+
     try:
         run_result = await second_opinion_service.classify(
             image,
             model_id=requested_model_id,
             camera_name=detection.camera_name,
             input_context=input_context,
+            on_stage=_on_service_stage if on_stage is not None else None,
         )
     except SecondOpinionConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -2853,6 +2854,8 @@ async def second_opinion_event(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except SecondOpinionInferenceError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    _emit_second_opinion_stage(on_stage, "comparing", None)
 
     from app.utils.canonical_species import rewrite_label
 
@@ -2916,9 +2919,116 @@ async def second_opinion_event(
         runtime=run_result.runtime,
         provider=run_result.provider,
         latency_ms=run_result.latency_ms,
+        cold_start=run_result.cold_start,
         agrees=agrees,
         current_species=current_species,
         candidates=candidates,
+    )
+
+
+@router.post(
+    "/events/{event_id}/second-opinion",
+    response_model=SecondOpinionResponse,
+)
+async def second_opinion_event(
+    event_id: str,
+    request: Request,
+    model_id: Optional[str] = Query(
+        default=None,
+        max_length=128,
+        description="Optional installed bird model id override",
+    ),
+    body: Optional[SecondOpinionRequest] = Body(default=None),
+    auth: AuthContext = Depends(require_owner),
+) -> SecondOpinionResponse | StreamingResponse:
+    """Run an on-demand second-opinion bird model on a capture's snapshot without mutating it. Owner only."""
+    lang = get_user_language(request)
+
+    async with get_db() as db:
+        detection = await DetectionRepository(db).get_by_frigate_event(event_id)
+        if not detection:
+            raise HTTPException(status_code=404, detail=i18n_service.translate("errors.detection_not_found", lang=lang))
+
+    requested_model_id = (body.model_id if body and body.model_id is not None else None) or model_id
+    if not requested_model_id and not (settings.classification.secondary_model_id or "").strip():
+        raise HTTPException(
+            status_code=400,
+            detail="No second-opinion model is configured. Choose one in Settings under Models.",
+        )
+
+    accept_header = (request.headers.get("accept") or "").lower()
+    if "application/x-ndjson" not in accept_header:
+        return await _execute_second_opinion(
+            detection,
+            event_id=event_id,
+            requested_model_id=requested_model_id,
+            lang=lang,
+        )
+
+    queue: asyncio.Queue[str | None] = asyncio.Queue()
+
+    def _push_frame(payload: dict[str, object]) -> None:
+        queue.put_nowait(json.dumps(payload, separators=(",", ":")) + "\n")
+
+    def _on_stage(stage: str, warm: bool | None) -> None:
+        frame: dict[str, object] = {"type": "stage", "stage": stage}
+        if warm is not None:
+            frame["warm"] = warm
+        _push_frame(frame)
+
+    async def _run() -> None:
+        try:
+            response = await _execute_second_opinion(
+                detection,
+                event_id=event_id,
+                requested_model_id=requested_model_id,
+                lang=lang,
+                on_stage=_on_stage,
+            )
+            _push_frame({"type": "result", "data": response.model_dump(mode="json")})
+        except HTTPException as exc:
+            _push_frame({"type": "error", "status": exc.status_code, "detail": exc.detail})
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning(
+                "Second-opinion streaming run failed unexpectedly",
+                event_id=event_id,
+                error=safe_error_message(exc),
+            )
+            _push_frame(
+                {
+                    "type": "error",
+                    "status": 503,
+                    "detail": "The second-opinion model could not finish checking this photograph. Try again in a moment.",
+                }
+            )
+        finally:
+            queue.put_nowait(None)
+
+    async def _stream() -> AsyncIterator[str]:
+        task = asyncio.create_task(_run())
+        try:
+            while True:
+                try:
+                    line = await asyncio.wait_for(queue.get(), timeout=0.25)
+                except TimeoutError:
+                    if await request.is_disconnected():
+                        break
+                    continue
+                if line is None:
+                    break
+                yield line
+        finally:
+            if not task.done():
+                task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+    return StreamingResponse(
+        _stream(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 

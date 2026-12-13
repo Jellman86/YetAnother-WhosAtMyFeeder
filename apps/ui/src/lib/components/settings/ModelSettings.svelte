@@ -5,10 +5,9 @@
     import { settingsMoreId } from '../../settings/settings-more';
     import { _ } from 'svelte-i18n';
     import ModelManager from '../../pages/models/ModelManager.svelte';
-    import type { ClassifierStatus, InstalledModel } from '../../api';
+    import type { ClassifierStatus, DownloadProgress, InstalledModel, ModelMetadata } from '../../api';
     import { BIRD_MODEL_REGION_OVERRIDE_VALUES, type BirdModelRegionOverride } from '../../settings/bird-model-region-override';
-    import { identificationModelLabel } from '../../settings/identification-models';
-    import { canonicalModelId, eligibleSecondOpinionModels } from '../../utils/second-opinion';
+    import { canonicalModelId } from '../../utils/second-opinion';
     import type { BirdFinder, BirdFinderProvider } from '../../settings/bird-finder';
     import type { DeviceCheck } from '../../settings/device-check.svelte';
     import SettingsCard from './_primitives/SettingsCard.svelte';
@@ -18,6 +17,7 @@
     import SettingsRow from './_primitives/SettingsRow.svelte';
     import SettingsSelect from './_primitives/SettingsSelect.svelte';
     import NativeProfileRevalidation from './NativeProfileRevalidation.svelte';
+    import SecondOpinionSettings from './SecondOpinionSettings.svelte';
 
     // What names birds now and the models that do it. Hardware, with the runtime report, is under
     // the section's More options; the device check both start is shared through `deviceCheck`.
@@ -52,22 +52,45 @@
         onopenmodelevaluation?: () => void;
     } = $props();
 
+    let modelManagerRef = $state<ModelManager | null>(null);
+    let secondOpinionSettingsRef = $state<SecondOpinionSettings | null>(null);
+    let availableModels = $state<ModelMetadata[]>([]);
     let installedModels = $state<InstalledModel[]>([]);
+    let downloadStatuses = $state<Record<string, DownloadProgress>>({});
     const activeModelId = $derived(
         classifierStatus?.effective_model_id
             ?? classifierStatus?.active_model_id
             ?? installedModels.find((model) => model.is_active)?.id
             ?? null
     );
-    const secondOpinionOptions = $derived(eligibleSecondOpinionModels(installedModels, activeModelId));
-    const secondaryMatchesActive = $derived(
-        Boolean(secondaryModelId) && canonicalModelId(secondaryModelId) === canonicalModelId(activeModelId)
-    );
-    const secondaryMissingFromInstalled = $derived(
-        Boolean(secondaryModelId)
-            && !secondaryMatchesActive
-            && !secondOpinionOptions.some((model) => canonicalModelId(model.id) === canonicalModelId(secondaryModelId))
-    );
+
+    async function downloadSecondOpinionModel(model: ModelMetadata): Promise<void> {
+        await modelManagerRef?.downloadModelFiles(model);
+    }
+
+    async function deleteSecondOpinionModel(model: InstalledModel | ModelMetadata): Promise<boolean> {
+        return (await modelManagerRef?.deleteModelFiles(model)) ?? false;
+    }
+
+    function handleModelDownloadComplete(modelId: string): void {
+        secondOpinionSettingsRef?.notifyDownloadCompleted(modelId);
+    }
+
+    function handleModelDeleted(modelId: string): void {
+        secondOpinionSettingsRef?.clearAutoSelectedNotice(modelId);
+        if (!secondaryModelId) return;
+        const deletedCanonical = canonicalModelId(modelId);
+        const deletedBase = canonicalModelId(modelId.split('/')[0]);
+        const currentSecondary = canonicalModelId(secondaryModelId);
+        const matchesDeleted = currentSecondary === deletedCanonical || currentSecondary === deletedBase;
+        if (!matchesDeleted) return;
+        const stillInstalled = installedModels.some(
+            (model) => model.ready !== false && canonicalModelId(model.id) === currentSecondary
+        );
+        if (!stillInstalled) {
+            secondaryModelId = null;
+        }
+    }
 
     const RUNTIME_REPORT_ID = 'detection-runtime-report';
     const RUNTIME_REPORT_SECTION_ID = RUNTIME_DISCLOSURES[0];
@@ -166,6 +189,7 @@
         </div>
         <div class="scroll-mt-24">
             <ModelManager
+                bind:this={modelManagerRef}
                 executionMode={imageExecutionMode}
                 autoVideoEnabled={autoVideoClassification}
                 bind:birdFinder
@@ -174,8 +198,12 @@
                 deviceCheckRunning={deviceCheck.running}
                 onruntimechange={onrefreshclassifierstatus}
                 oncheckfinderdevices={checkFinderDevices}
+                ondownloadcomplete={handleModelDownloadComplete}
+                onmodeldeleted={handleModelDeleted}
                 bind:firstLoadSettled={modelsListed}
+                bind:availableModels
                 bind:installedModels
+                bind:downloadStatuses
                 {onopenlocationsettings}
             />
         </div>
@@ -186,48 +214,16 @@
                 description={$_('settings.models.second_opinion_desc', { default: 'Check any capture on demand with a second installed bird model. Uses no memory until you press Check, and unloads automatically when idle.' })}
                 layout="stacked"
             >
-                <div class="space-y-2" data-second-opinion-setting>
-                    <select
-                        id="secondary-model-id"
-                        class="select-base w-full"
-                        aria-labelledby="setting-secondary-model"
-                        aria-describedby={secondOpinionOptions.length === 0 || secondaryMatchesActive || secondaryMissingFromInstalled ? 'secondary-model-id-note' : undefined}
-                        value={secondaryModelId ?? ''}
-                        onchange={(event) => {
-                            const next = event.currentTarget.value.trim();
-                            secondaryModelId = next || null;
-                        }}
-                    >
-                        <option value="">{$_('settings.models.second_opinion_off', { default: 'Off' })}</option>
-                        {#if secondaryMatchesActive && secondaryModelId}
-                            <option value={secondaryModelId} disabled>
-                                {identificationModelLabel({ id: secondaryModelId }, $_)}
-                            </option>
-                        {:else if secondaryMissingFromInstalled && secondaryModelId}
-                            <option value={secondaryModelId} disabled>
-                                {identificationModelLabel({ id: secondaryModelId }, $_)}
-                            </option>
-                        {/if}
-                        {#each secondOpinionOptions as model (model.id)}
-                            <option value={model.id}>
-                                {identificationModelLabel({ id: model.id, name: model.metadata?.name }, $_)}
-                            </option>
-                        {/each}
-                    </select>
-                    {#if secondaryMatchesActive}
-                        <p id="secondary-model-id-note" class="text-xs text-muted" role="status">
-                            {$_('settings.models.second_opinion_same_as_active', { default: 'This matches your active model. Choose a different installed model or turn second opinions off.' })}
-                        </p>
-                    {:else if secondaryMissingFromInstalled}
-                        <p id="secondary-model-id-note" class="text-xs text-muted" role="status">
-                            {$_('settings.models.second_opinion_not_installed', { default: 'This saved model is not installed. Install it above or pick another model.' })}
-                        </p>
-                    {:else if secondOpinionOptions.length === 0}
-                        <p id="secondary-model-id-note" class="text-xs text-muted">
-                            {$_('settings.models.second_opinion_install_second', { default: 'Install a second bird model above to enable second opinions.' })}
-                        </p>
-                    {/if}
-                </div>
+                <SecondOpinionSettings
+                    bind:this={secondOpinionSettingsRef}
+                    bind:secondaryModelId
+                    {activeModelId}
+                    {availableModels}
+                    {installedModels}
+                    {downloadStatuses}
+                    onDownloadModel={downloadSecondOpinionModel}
+                    onDeleteModel={deleteSecondOpinionModel}
+                />
             </SettingsRow>
         {/if}
         {#if onopenmodelevaluation && modelsListed}

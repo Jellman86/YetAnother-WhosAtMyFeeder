@@ -381,3 +381,60 @@ async def test_second_opinion_service_rejects_unknown_and_traversal_model_ids():
     service = SecondOpinionService(model_manager_instance=_StrictManager())
     with pytest.raises(SecondOpinionConfigError):
         await service.classify(_sample_image(), model_id="../../etc/passwd")
+
+
+@pytest.mark.asyncio
+async def test_second_opinion_service_emits_stage_callbacks_and_tracks_cold_start():
+    spawned: list[_FakeWorkerClient] = []
+
+    def factory(*, worker_name: str, worker_generation: int, model_id_override: str, heartbeat_timeout_seconds: float):
+        worker = _FakeWorkerClient(model_id_override=model_id_override)
+        spawned.append(worker)
+        return worker
+
+    service = SecondOpinionService(
+        idle_ttl_seconds=30.0,
+        worker_client_factory=factory,
+        model_manager_instance=_FakeModelManager(),
+    )
+
+    try:
+        cold_stages: list[tuple[str, bool]] = []
+        cold_result = await service.classify(
+            _sample_image(),
+            model_id="convnext_large_inat21",
+            on_stage=lambda stage, warm: cold_stages.append((stage, warm)),
+        )
+        assert cold_result.cold_start is True
+        assert cold_stages == [("loading_model", False), ("classifying", False)]
+
+        warm_stages: list[tuple[str, bool]] = []
+        warm_result = await service.classify(
+            _sample_image(),
+            model_id="convnext_large_inat21",
+            on_stage=lambda stage, warm: warm_stages.append((stage, warm)),
+        )
+        assert warm_result.cold_start is False
+        assert warm_stages == [("classifying", True)]
+
+        switch_stages: list[tuple[str, bool]] = []
+        switch_result = await service.classify(
+            _sample_image(),
+            model_id="rope_vit_b14_inat21",
+            on_stage=lambda stage, warm: switch_stages.append((stage, warm)),
+        )
+        assert switch_result.cold_start is True
+        assert switch_stages == [("loading_model", False), ("classifying", False)]
+
+        def _failing_callback(_stage: str, _warm: bool) -> None:
+            raise RuntimeError("callback failure must not abort inference")
+
+        resilient_result = await service.classify(
+            _sample_image(),
+            model_id="rope_vit_b14_inat21",
+            on_stage=_failing_callback,
+        )
+        assert resilient_result.cold_start is False
+        assert resilient_result.model_id == "rope_vit_b14_inat21"
+    finally:
+        await service.shutdown()

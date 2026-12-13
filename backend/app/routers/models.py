@@ -276,9 +276,47 @@ async def delete_model(model_id: str, auth: AuthContext = Depends(require_owner)
         message = str(error)
         status_code = 404 if "not installed" in message else 409
         raise HTTPException(status_code=status_code, detail=message) from error
+    from app.services.second_opinion_policy import models_are_same
     from app.services.second_opinion_service import second_opinion_service
 
     await second_opinion_service.invalidate(model_id)
+
+    base_model_id = str(model_id).split("/", 1)[0]
+    configured_secondary = settings.classification.secondary_model_id
+    should_clear_secondary = models_are_same(configured_secondary, model_id)
+    if not should_clear_secondary and models_are_same(configured_secondary, base_model_id):
+        still_installed = await asyncio.to_thread(model_manager.is_classifier_installed, base_model_id)
+        should_clear_secondary = not still_installed
+
+    if should_clear_secondary:
+        secondary_cleared = False
+
+        def clear_deleted_secondary_model(candidate: AppSettings) -> None:
+            nonlocal secondary_cleared
+            if models_are_same(candidate.classification.secondary_model_id, model_id) or models_are_same(
+                candidate.classification.secondary_model_id, base_model_id
+            ):
+                candidate.classification.secondary_model_id = None
+                secondary_cleared = True
+
+        await commit_settings_change(clear_deleted_secondary_model)
+
+        if secondary_cleared:
+            try:
+                from app.services.broadcaster import broadcaster
+
+                await broadcaster.broadcast(
+                    {
+                        "type": "settings_updated",
+                        "data": {
+                            "changed_fields": ["secondary_model_id"],
+                            "updated_by": auth.username,
+                        },
+                    }
+                )
+            except Exception:
+                pass
+
     return {
         "status": "deleted",
         "message": f"Deleted {model_id}. Download it again to restore it.",

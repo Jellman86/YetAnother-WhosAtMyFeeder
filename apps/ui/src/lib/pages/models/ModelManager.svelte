@@ -22,7 +22,23 @@
     import type { DiagnosticStage, DiagnosticResult } from '../../utils/diagnostic-runner';
     // The live runtime is owned by the Settings page, so the band, the runtime
     // report and this card always show the same, freshest provider.
-    let { executionMode = 'subprocess', autoVideoEnabled = false, birdFinder = $bindable<BirdFinder>('yolox_tiny'), birdFinderProvider = $bindable<BirdFinderProvider>('auto'), classifierStatus, deviceCheckRunning = false, onruntimechange, onopenlocationsettings, oncheckfinderdevices, firstLoadSettled = $bindable(false), installedModels = $bindable<InstalledModel[]>([]) }: {
+    let {
+        executionMode = 'subprocess',
+        autoVideoEnabled = false,
+        birdFinder = $bindable<BirdFinder>('yolox_tiny'),
+        birdFinderProvider = $bindable<BirdFinderProvider>('auto'),
+        classifierStatus,
+        deviceCheckRunning = false,
+        onruntimechange,
+        onopenlocationsettings,
+        oncheckfinderdevices,
+        ondownloadcomplete,
+        onmodeldeleted,
+        firstLoadSettled = $bindable(false),
+        availableModels = $bindable<ModelMetadata[]>([]),
+        installedModels = $bindable<InstalledModel[]>([]),
+        downloadStatuses = $bindable<Record<string, DownloadProgress>>({})
+    }: {
         executionMode?: string;
         autoVideoEnabled?: boolean;
         /** The finder staged in the settings form; it is saved by Save changes with everything else. */
@@ -35,12 +51,18 @@
         onopenlocationsettings?: () => void;
         /** Runs the shared device check for one finder and settles when it finishes. */
         oncheckfinderdevices?: (modelId: string) => Promise<void>;
+        /** Fired once a polled download finishes and the installed model list has refreshed. */
+        ondownloadcomplete?: (modelId: string) => void;
+        /** Fired after an installed model's files are deleted and installedModels has refreshed. */
+        onmodeldeleted?: (modelId: string) => void;
         /**
          * True once the first read of the models has settled, and it stays true. How tall the list
          * is depends on what is installed, so the tab shows what follows it only from then on.
          */
         firstLoadSettled?: boolean;
+        availableModels?: ModelMetadata[];
         installedModels?: InstalledModel[];
+        downloadStatuses?: Record<string, DownloadProgress>;
     } = $props();
 
     // Switching tabs in place keeps unsaved settings edits; a full page load
@@ -60,15 +82,13 @@
         onopenlocationsettings();
     }
 
-    let availableModels = $state<ModelMetadata[]>([]);
     let health = $state<HealthStatus | null>(null);
     let loading = $state(true);
     let error = $state<string | null>(null);
-    let downloadStatuses = $state<Record<string, DownloadProgress>>({});
     // A download is work on a model that its own report does not show, so it is recorded where the
     // wizard's review, About and Garden records read it too.
     function setDownload(modelId: string, status: DownloadProgress): void {
-        downloadStatuses[modelId] = status;
+        downloadStatuses = { ...downloadStatuses, [modelId]: status };
         modelActivityStore.hint(modelId, status.status === 'downloading' || status.status === 'pending' ? 'downloading' : null);
     }
     let activating = $state<string | null>(null);
@@ -211,6 +231,7 @@
         try {
             for (const id of activeIds) {
                 try {
+                    const wasCompleted = downloadStatuses[id]?.status === 'completed';
                     const status = await fetchDownloadStatus(id);
                     const model = availableModels.find((entry) => entry.id === id);
                     if (status) {
@@ -218,9 +239,10 @@
                         if (model) {
                             syncModelDownloadProgress(jobProgressStore, model, status);
                         }
-                        if (status.status === 'completed') {
+                        if (status.status === 'completed' && !wasCompleted) {
                             // Refresh installed list
                             installedModels = await fetchInstalledModels();
+                            ondownloadcomplete?.(id);
                         }
                     } else {
                         const errorStatus = {
@@ -390,6 +412,10 @@
         }
     }
 
+    export async function downloadModelFiles(model: ModelMetadata): Promise<void> {
+        await handleDownload(model);
+    }
+
     let deleting = $state<string | null>(null);
 
     function formatBytes(bytes: number): string {
@@ -399,9 +425,11 @@
         return `${Math.round(bytes / 1_000_000)} MB`;
     }
 
-    async function handleDelete(model: InstalledModel | ModelMetadata) {
-        if (deleting) return;
-        const name = 'name' in model && model.name ? model.name : model.id;
+    async function handleDelete(model: InstalledModel | ModelMetadata): Promise<boolean> {
+        if (deleting) return false;
+        const name = 'name' in model && model.name
+            ? model.name
+            : ('metadata' in model && model.metadata?.name ? model.metadata.name : model.id);
         // Irreversible and large, so the confirmation names the model and says
         // what getting it back costs.
         const confirmed = await confirmAction({
@@ -412,22 +440,31 @@
             ).replace('{name}', String(name)),
             confirmLabel: t('settings.detection.model_manager_delete', 'Delete files')
         });
-        if (!confirmed) return;
+        if (!confirmed) return false;
         deleting = model.id;
         try {
             const result = await deleteModel(model.id);
             installedModels = await fetchInstalledModels();
+            await settingsStore.load().catch(() => undefined);
+            await onruntimechange?.();
+            onmodeldeleted?.(model.id);
             const freed = formatBytes(result.bytes_freed ?? 0);
             if (freed) {
                 deleteNotice = t('settings.detection.model_manager_delete_done', 'Deleted. {size} reclaimed.').replace('{size}', freed);
             }
+            return true;
         } catch (e) {
             console.error(e);
             const detail = e instanceof Error ? e.message : '';
             toastStore.error(detail || t('settings.detection.model_manager_delete_error', 'Failed to delete model'));
+            return false;
         } finally {
             deleting = null;
         }
+    }
+
+    export async function deleteModelFiles(model: InstalledModel | ModelMetadata): Promise<boolean> {
+        return handleDelete(model);
     }
 
     let deleteNotice = $state<string | null>(null);

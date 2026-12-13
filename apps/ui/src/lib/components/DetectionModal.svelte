@@ -2007,7 +2007,7 @@
                 <p class={scanStandingText ? 'text-xs text-muted' : 'sr-only'} role="status" aria-live="polite" data-detection-scan-standing>{#if scanStandingText}<span class="font-semibold text-ink">{$_('detection.bird_scan.action', { default: 'Find more birds' })}:</span> {scanStandingText}{/if}</p>
                 <SecondOpinionPanel
                     {detection}
-                    busy={updatingTag}
+                    busy={updatingTag || snapshotApplyPending || Boolean(reclassifyProgress)}
                     onusecandidate={(candidate) => handleManualTag({
                         id: candidateRequestSpecies(candidate)
                     })}

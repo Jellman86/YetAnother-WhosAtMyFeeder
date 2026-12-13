@@ -2998,8 +2998,30 @@
         showBlockedLists(next);
     }
 
+    let secondaryModelReads = 0;
+
+    async function reconcileExternalSecondaryModelChange(): Promise<void> {
+        if (saving || settingsFormLoads === 0 || formReadsInFlight > 0) return;
+        const read = ++secondaryModelReads;
+        const formLoad = settingsFormLoads;
+        let saved: SettingsPayload;
+        try {
+            saved = await fetchSettings();
+        } catch {
+            return;
+        }
+        if (read !== secondaryModelReads || formLoad !== settingsFormLoads || saving || formReadsInFlight > 0) return;
+        adoptSavedSecondaryModel(
+            saved.secondary_model_id,
+            saved.active_model_id ?? classifierStatus?.effective_model_id ?? classifierStatus?.active_model_id ?? null
+        );
+    }
+
     onMount(() => subscribeSettingsChanged((changedFields) => {
         if (blockedListsMayHaveChanged(changedFields)) noticeBlockedListsChanged();
+        if (changedFields === null || changedFields.includes('secondary_model_id')) {
+            void reconcileExternalSecondaryModelChange();
+        }
     }));
 
     // A notice kept while the lists held edits is followed once they no longer do: after Discard
@@ -3408,7 +3430,10 @@
         // region that is merely named by the same words.
         const labelled = [...document.querySelectorAll<HTMLElement>(`[aria-labelledby~="${CSS.escape(anchor.id)}"]`)].filter((element) => element.checkVisibility());
         const named = labelled.find((element) => element.matches(FOCUSABLE)) ?? labelled[0];
-        if (named) return named.matches(FOCUSABLE) ? named : (firstControlIn(named) ?? named);
+        if (named) {
+            const target = named.matches(FOCUSABLE) ? named : firstControlIn(named);
+            if (target) return target;
+        }
         const row = anchor.closest<HTMLElement>('[data-settings-row]');
         return (row ? firstControlIn(row) : firstControlIn(anchor)) ?? anchor;
     }
