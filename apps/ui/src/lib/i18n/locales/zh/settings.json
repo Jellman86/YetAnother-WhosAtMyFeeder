@@ -1064,6 +1064,18 @@
       "delay_video": "等待视频检查",
       "delay_video_desc": "在视频检查确认名称之前暂缓提醒；如果一直没有结果，则等待下方的秒数。需要在“{section}”中开启视频检查。"
     },
+    "camera_offline": {
+      "title": "摄像头连接提醒",
+      "desc": "当 Frigate 停止接收某台摄像头的画面时，通过已启用的通知渠道发送提醒。",
+      "grace_label": "发送提醒前等待",
+      "grace_60": "1 分钟",
+      "grace_120": "2 分钟（默认）",
+      "grace_300": "5 分钟",
+      "grace_900": "15 分钟",
+      "grace_custom": "{seconds} 秒",
+      "recovery_label": "摄像头恢复在线时也发送通知",
+      "no_channels": "请在下方至少启用一个通知渠道以接收摄像头提醒。"
+    },
     "garden_off": "在“{section}”的测试版功能中开启花园动物后，可在此设置花园动物提醒。"
   },
   "discord": {

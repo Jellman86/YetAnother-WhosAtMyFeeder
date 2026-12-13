@@ -1,5 +1,6 @@
 <script lang="ts">
     interface Props {
+        id?: string;
         checked: boolean;
         // ID of the element whose text should announce the toggle (usually the
         // SettingsRow label container).  Required for screen-reader correctness.
@@ -11,7 +12,7 @@
         onchange: (next: boolean) => void;
     }
 
-    let { checked, labelledBy, srLabel, disabled = false, describedBy, onchange }: Props = $props();
+    let { id, checked, labelledBy, srLabel, disabled = false, describedBy, onchange }: Props = $props();
 
     function toggle() {
         if (disabled) return;
@@ -20,6 +21,7 @@
 </script>
 
 <button
+    {id}
     type="button"
     role="switch"
     aria-checked={checked}

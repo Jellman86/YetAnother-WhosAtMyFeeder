@@ -38,6 +38,9 @@
         notifyDelayUntilVideo = $bindable(false),
         notifyVideoFallbackTimeout = $bindable(45),
         notifyCooldownMinutes = $bindable(0),
+        cameraOfflineEnabled = $bindable(false),
+        cameraOfflineGraceSeconds = $bindable(120),
+        cameraOfflineNotifyRecovery = $bindable(true),
         notificationLanguage = $bindable('en'),
         instanceUrl = $bindable(''),
         linkTarget = $bindable<NotificationLinkTarget>('yawamf'),
@@ -57,6 +60,9 @@
         notifyDelayUntilVideo: boolean;
         notifyVideoFallbackTimeout: number;
         notifyCooldownMinutes: number;
+        cameraOfflineEnabled?: boolean;
+        cameraOfflineGraceSeconds?: number;
+        cameraOfflineNotifyRecovery?: boolean;
         notificationLanguage: string;
         instanceUrl: string;
         linkTarget: NotificationLinkTarget;
@@ -71,6 +77,13 @@
 
     const fieldErrors = settingsFieldErrorLookup();
     const instanceUrlRefusal = $derived(fieldErrors?.errorFor('notifications_instance_url'));
+    const cameraOfflineGraceRefusal = $derived(fieldErrors?.errorFor('notifications_camera_offline_grace_seconds'));
+
+    const CAMERA_OFFLINE_GRACE_PRESETS = [60, 120, 300, 900] as const;
+    const isCustomCameraOfflineGrace = $derived(
+        !CAMERA_OFFLINE_GRACE_PRESETS.includes(cameraOfflineGraceSeconds as (typeof CAMERA_OFFLINE_GRACE_PRESETS)[number])
+    );
+    const hasEnabledChannel = $derived(channels.some((channel) => channel.enabled && channel.configured));
 
     const linkPreview = $derived(notificationLinkPreview(linkTarget, instanceUrl, frigateExternalUrl));
     const frigateUrlMissing = $derived(linkTarget === 'frigate' && frigateExternalUrl.trim() === '');
@@ -328,6 +341,77 @@
                 />
             </SettingsRow>
         </AdvancedSection>
+
+        <SettingsRow
+            labelId="setting-camera-offline-alerts"
+            label={$_('settings.notifications.camera_offline.title', { default: 'Offline camera alerts' })}
+            description={$_('settings.notifications.camera_offline.desc', { default: 'Send an alert through your enabled channels when Frigate stops receiving frames from a camera.' })}
+        >
+            {#snippet below()}
+                {#if cameraOfflineEnabled}
+                    <div class="mt-2 space-y-3 rounded-xl border border-line-soft bg-surface-raised p-3" data-camera-offline-options>
+                        <div class="space-y-1.5">
+                            <label for="camera-offline-grace-seconds" class="block text-xs font-medium text-strong">
+                                {$_('settings.notifications.camera_offline.grace_label', { default: 'Wait before alerting' })}
+                            </label>
+                            <select
+                                id="camera-offline-grace-seconds"
+                                class="select-base min-h-11 w-full sm:w-auto"
+                                value={String(cameraOfflineGraceSeconds)}
+                                aria-describedby={cameraOfflineGraceRefusal ? 'camera-offline-grace-seconds-error' : undefined}
+                                aria-invalid={cameraOfflineGraceRefusal && !cameraOfflineGraceRefusal.conflict ? 'true' : undefined}
+                                onchange={(event) => {
+                                    const parsed = Number.parseInt(event.currentTarget.value, 10);
+                                    if (Number.isFinite(parsed)) {
+                                        cameraOfflineGraceSeconds = parsed;
+                                    }
+                                }}
+                            >
+                                <option value="60">{$_('settings.notifications.camera_offline.grace_60', { default: '1 minute' })}</option>
+                                <option value="120">{$_('settings.notifications.camera_offline.grace_120', { default: '2 minutes (default)' })}</option>
+                                <option value="300">{$_('settings.notifications.camera_offline.grace_300', { default: '5 minutes' })}</option>
+                                <option value="900">{$_('settings.notifications.camera_offline.grace_900', { default: '15 minutes' })}</option>
+                                {#if isCustomCameraOfflineGrace}
+                                    <option value={String(cameraOfflineGraceSeconds)}>
+                                        {$_('settings.notifications.camera_offline.grace_custom', {
+                                            values: { seconds: cameraOfflineGraceSeconds },
+                                            default: '{seconds} seconds'
+                                        })}
+                                    </option>
+                                {/if}
+                            </select>
+                            <FieldRefusal id="camera-offline-grace-seconds-error" refusal={cameraOfflineGraceRefusal} />
+                        </div>
+
+                        <div class="flex min-h-11 items-center justify-between gap-3">
+                            <span id="camera-offline-notify-recovery-label" class="text-sm text-ink">
+                                {$_('settings.notifications.camera_offline.recovery_label', { default: 'Also notify when the camera comes back online' })}
+                            </span>
+                            <SettingsToggle
+                                id="camera-offline-notify-recovery"
+                                checked={cameraOfflineNotifyRecovery}
+                                labelledBy="camera-offline-notify-recovery-label"
+                                srLabel={$_('settings.notifications.camera_offline.recovery_label', { default: 'Also notify when the camera comes back online' })}
+                                onchange={(on) => (cameraOfflineNotifyRecovery = on)}
+                            />
+                        </div>
+
+                        {#if !hasEnabledChannel}
+                            <p class="text-xs text-muted" data-camera-offline-no-channels>
+                                {$_('settings.notifications.camera_offline.no_channels', { default: 'Turn on at least one notification channel below to receive camera alerts.' })}
+                            </p>
+                        {/if}
+                    </div>
+                {/if}
+            {/snippet}
+            <SettingsToggle
+                id="camera-offline-enabled"
+                checked={cameraOfflineEnabled}
+                labelledBy="setting-camera-offline-alerts"
+                srLabel={$_('settings.notifications.camera_offline.title', { default: 'Offline camera alerts' })}
+                onchange={(on) => (cameraOfflineEnabled = on)}
+            />
+        </SettingsRow>
 </SettingsCard>
 {:else}
 <SettingsCard id="settings-group-notifications-details" nested title={$_('settings.notifications.details_title', { default: 'Cooldown, language, links and species' })}>

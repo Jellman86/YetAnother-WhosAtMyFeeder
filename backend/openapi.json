@@ -20835,6 +20835,39 @@
             "default": "en",
             "title": "Notification Language"
           },
+          "notifications_camera_offline_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notifications Camera Offline Enabled"
+          },
+          "notifications_camera_offline_grace_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notifications Camera Offline Grace Seconds"
+          },
+          "notifications_camera_offline_notify_recovery": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notifications Camera Offline Notify Recovery"
+          },
           "notifications_delay_until_video": {
             "anyOf": [
               {
@@ -23354,6 +23387,42 @@
             ],
             "default": "en",
             "title": "Notification Language"
+          },
+          "notifications_camera_offline_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notifications Camera Offline Enabled"
+          },
+          "notifications_camera_offline_grace_seconds": {
+            "anyOf": [
+              {
+                "maximum": 3600.0,
+                "minimum": 30.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Seconds a camera must stay offline continuously before sending an alert",
+            "title": "Notifications Camera Offline Grace Seconds"
+          },
+          "notifications_camera_offline_notify_recovery": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notifications Camera Offline Notify Recovery"
           },
           "notifications_delay_until_video": {
             "anyOf": [

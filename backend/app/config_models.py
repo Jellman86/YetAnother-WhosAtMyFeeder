@@ -1142,6 +1142,21 @@ class NotificationSettings(BaseModel):
     notification_cooldown_minutes: int = Field(
         default=0, description="Global cooldown between notifications in minutes (0 = disabled)"
     )
+    camera_offline_enabled: bool = Field(
+        default=False,
+        description="Notify through enabled channels when Frigate stops receiving frames from a camera",
+    )
+    camera_offline_grace_seconds: int = Field(
+        default=120,
+        ge=30,
+        le=3600,
+        strict=True,
+        description="Seconds a camera must stay offline continuously before sending an alert",
+    )
+    camera_offline_notify_recovery: bool = Field(
+        default=True,
+        description="Also send a notification when a previously offline camera comes back online",
+    )
 
 
 class VisitSettings(BaseModel):

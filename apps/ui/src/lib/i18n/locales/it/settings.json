@@ -1064,6 +1064,18 @@
       "delay_video": "Attendi il controllo video",
       "delay_video_desc": "Trattiene l’avviso finché il controllo video non conferma il nome, o per i secondi qui sotto se non risponde mai. Richiede i controlli video attivi in {section}."
     },
+    "camera_offline": {
+      "title": "Avvisi connessione fotocamera",
+      "desc": "Invia un avviso sui canali attivi quando Frigate smette di ricevere fotogrammi da una fotocamera.",
+      "grace_label": "Attesa prima dell’avviso",
+      "grace_60": "1 minuto",
+      "grace_120": "2 minuti (predefinito)",
+      "grace_300": "5 minuti",
+      "grace_900": "15 minuti",
+      "grace_custom": "{seconds} secondi",
+      "recovery_label": "Avvisa anche quando la fotocamera torna online",
+      "no_channels": "Attiva almeno un canale di notifica qui sotto per ricevere gli avvisi della fotocamera."
+    },
     "garden_off": "Gli avvisi sugli animali del giardino si impostano qui dopo aver attivato Animali del giardino, tra le funzioni beta in {section}."
   },
   "discord": {

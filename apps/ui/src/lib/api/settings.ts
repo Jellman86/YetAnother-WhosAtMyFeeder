@@ -229,6 +229,9 @@ export interface Settings {
     notifications_delay_until_video: boolean;
     notifications_video_fallback_timeout: number;
     notifications_notification_cooldown_minutes: number;
+    notifications_camera_offline_enabled?: boolean;
+    notifications_camera_offline_grace_seconds?: number;
+    notifications_camera_offline_notify_recovery?: boolean;
     notifications?: {
         discord?: { enabled: boolean };
         pushover?: { enabled: boolean };
