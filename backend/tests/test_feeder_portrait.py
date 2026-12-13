@@ -68,8 +68,8 @@ def test_the_busiest_day_has_the_most_visits_and_a_tie_goes_to_the_latest():
     assert busiest_day({"2026-09-10": 3, "2026-09-11": 3, "2026-09-07": 1}) == ("2026-09-11", 3)
 
 
-def _species(name, first_seen, detections, confirmed=False):
-    return {
+def _species(name, first_seen, detections, confirmed=False, *, days_seen=None):
+    row = {
         "species": name,
         "common_name": name,
         "scientific_name": None,
@@ -79,6 +79,9 @@ def _species(name, first_seen, detections, confirmed=False):
         "detections": detections,
         "confirmed": confirmed,
     }
+    if days_seen is not None:
+        row["days_seen"] = days_seen
+    return row
 
 
 def test_the_newest_arrival_is_a_species_seen_often_enough_or_confirmed():
@@ -92,6 +95,33 @@ def test_the_newest_arrival_is_a_species_seen_often_enough_or_confirmed():
     history.append(_species("Goldcrest", "2026-09-14", 1, confirmed=True))
     assert newest_arrival(history, ["background"])["species"] == "Goldcrest"
     assert newest_arrival([], []) is None
+
+
+def test_newest_arrival_withholds_recent_unconfirmed_burst_until_confirmed_or_multi_day():
+    cutoff = datetime(2026, 11, 29, 0, 0, 0)
+    older = _species("Robin", "2026-11-10T10:00:00", 4, days_seen=2)
+    single_day_burst = _species("Pine Siskin", "2026-12-12T10:00:00", 6, confirmed=False, days_seen=1)
+    three_day_unconfirmed = _species("Red Crossbill", "2026-12-10T10:00:00", 9, confirmed=False, days_seen=3)
+
+    # Unconfirmed species within the 14-day window with <= 3 days seen stay withheld.
+    result = newest_arrival([older, single_day_burst, three_day_unconfirmed], [], unconfirmed_cutoff=cutoff)
+    assert result is not None and result["species"] == "Robin"
+
+    # Seeing an unconfirmed recent species on a 4th distinct day trusts it.
+    four_day_unconfirmed = _species("Evening Grosbeak", "2026-12-09T10:00:00", 4, confirmed=False, days_seen=4)
+    result = newest_arrival([older, single_day_burst, four_day_unconfirmed], [], unconfirmed_cutoff=cutoff)
+    assert result is not None and result["species"] == "Evening Grosbeak"
+
+    # Confirming a single-day arrival trusts it immediately.
+    confirmed_newcomer = _species("Snowy Owl", "2026-12-13T08:00:00", 1, confirmed=True, days_seen=1)
+    result = newest_arrival([older, single_day_burst, confirmed_newcomer], [], unconfirmed_cutoff=cutoff)
+    assert result is not None and result["species"] == "Snowy Owl"
+
+    # Synthetic dicts lacking days_seen fall back to detections.
+    synthetic_three = _species("Brambling", "2026-12-11T10:00:00", 3, confirmed=False)
+    synthetic_four = _species("Waxwing", "2026-12-10T10:00:00", 4, confirmed=False)
+    assert newest_arrival([older, synthetic_three], [], unconfirmed_cutoff=cutoff)["species"] == "Robin"
+    assert newest_arrival([older, synthetic_four], [], unconfirmed_cutoff=cutoff)["species"] == "Waxwing"
 
 
 @pytest.mark.asyncio
@@ -155,3 +185,100 @@ async def test_a_guest_is_told_the_portrait_covers_only_the_shared_window(seeded
     # Everything seeded is older than the shared window.
     assert body["visits"] == 0 and body["species"] == 0 and body["started_at"] is None
     assert body["latest_visit"] is None and body["newest_arrival"] is None
+
+
+@pytest.mark.asyncio
+async def test_portrait_withholds_recent_single_day_unconfirmed_burst_until_confirmed(
+    seeded_db, media_cache_on, monkeypatch
+):
+    monkeypatch.setattr(films.visit_film_service, "request", AsyncMock(return_value="pending"))
+    async with get_db() as db:
+        for index in range(5):
+            await db.execute(
+                """
+                INSERT INTO detections (
+                    frigate_event, camera_name, detection_time, detection_index, score,
+                    display_name, category_name, scientific_name, is_hidden, manual_tagged
+                )
+                VALUES (
+                    ?, 'cam1', datetime('now', ?), 1, 0.88,
+                    'Pine Siskin', 'Pine Siskin', 'Spinus pinus', 0, 0
+                )
+                """,
+                (f"siskin_burst_{index}", f"-{50 - index * 5} minutes"),
+            )
+        await db.commit()
+
+    with patch("app.services.media_cache.media_cache.get_snapshot_metadata", new=AsyncMock(side_effect=_meta)):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            res = await client.get("/api/about/portrait")
+    assert res.status_code == 200, res.text
+    assert res.json()["newest_arrival"]["species"] == "Robin"
+
+    # Confirming one sighting promotes the species immediately.
+    async with get_db() as db:
+        await db.execute("UPDATE detections SET manual_tagged = 1 WHERE frigate_event = 'siskin_burst_4'")
+        await db.commit()
+
+    with patch("app.services.media_cache.media_cache.get_snapshot_metadata", new=AsyncMock(side_effect=_meta)):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            res = await client.get("/api/about/portrait")
+    assert res.status_code == 200, res.text
+    assert res.json()["newest_arrival"]["species"] == "Pine Siskin"
+
+
+@pytest.mark.asyncio
+async def test_portrait_announces_recent_unconfirmed_species_seen_on_four_distinct_days(
+    seeded_db, media_cache_on, monkeypatch
+):
+    monkeypatch.setattr(films.visit_film_service, "request", AsyncMock(return_value="pending"))
+    async with get_db() as db:
+        for day_offset in (4, 3, 2, 1):
+            await db.execute(
+                """
+                INSERT INTO detections (
+                    frigate_event, camera_name, detection_time, detection_index, score,
+                    display_name, category_name, scientific_name, is_hidden, manual_tagged
+                )
+                VALUES (
+                    ?, 'cam1', datetime('now', 'start of day', ?, '+12 hours'), 1, 0.88,
+                    'Pine Siskin', 'Pine Siskin', 'Spinus pinus', 0, 0
+                )
+                """,
+                (f"siskin_day_{day_offset}", f"-{day_offset} days"),
+            )
+        await db.commit()
+
+    with patch("app.services.media_cache.media_cache.get_snapshot_metadata", new=AsyncMock(side_effect=_meta)):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            res = await client.get("/api/about/portrait")
+    assert res.status_code == 200, res.text
+    assert res.json()["newest_arrival"]["species"] == "Pine Siskin"
+
+
+@pytest.mark.asyncio
+async def test_feeder_species_history_counts_days_seen_in_instance_timezone(seeded_db, monkeypatch):
+    from app.repositories.detection_repository import DetectionRepository
+
+    monkeypatch.setenv("TZ", "America/New_York")
+    # 2026-12-12 23:00 UTC (18:00 EST) and 2026-12-13 01:00 UTC (20:00 EST) are both 2026-12-12 in New York.
+    async with get_db() as db:
+        await db.execute(
+            """
+            INSERT INTO detections (
+                frigate_event, camera_name, detection_time, detection_index, score,
+                display_name, category_name, scientific_name, is_hidden, manual_tagged
+            )
+            VALUES
+            ('ny_1', 'cam1', '2026-12-12 23:00:00', 1, 0.9, 'Evening Grosbeak', 'Evening Grosbeak', 'Coccothraustes vespertinus', 0, 0),
+            ('ny_2', 'cam1', '2026-12-13 01:00:00', 1, 0.9, 'Evening Grosbeak', 'Evening Grosbeak', 'Coccothraustes vespertinus', 0, 0),
+            ('ny_3', 'cam1', '2026-12-13 15:00:00', 1, 0.9, 'Evening Grosbeak', 'Evening Grosbeak', 'Coccothraustes vespertinus', 0, 0)
+            """
+        )
+        await db.commit()
+
+        history = await DetectionRepository(db).get_feeder_species_history()
+
+    grosbeak = next(row for row in history if row["species"] == "Evening Grosbeak")
+    assert grosbeak["detections"] == 3
+    assert grosbeak["days_seen"] == 2

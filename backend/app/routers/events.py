@@ -66,6 +66,7 @@ from app.utils.timezone import calendar_timezone
 from app.utils.api_datetime import ExactInstant, serialize_api_datetime, utc_naive_datetime, utc_naive_now
 from app.utils.canonical_species import (
     UNKNOWN_BIRD_DISPLAY_LABEL as CANONICAL_UNKNOWN_BIRD_DISPLAY_LABEL,
+    hidden_species_exact_labels,
     should_hide_species_label,
     unknown_species_labels,
     user_facing_species_fields,
@@ -1172,7 +1173,9 @@ class NewSpeciesQueueResponse(BaseModel):
 
 @router.get("/events/new-species", response_model=NewSpeciesQueueResponse)
 async def get_new_species_queue(
-    max_sightings: int = Query(default=3, ge=1, le=50, description="A species with more sightings is established"),
+    max_sightings: int = Query(
+        default=3, ge=1, le=50, description="A species seen on more distinct days is established"
+    ),
     window_days: int = Query(
         default=14, ge=1, le=REVIEW_QUEUE_MAX_NEW_SPECIES_DAYS, description="Only species first seen this recently"
     ),
@@ -1182,16 +1185,16 @@ async def get_new_species_queue(
 
     Each item is the species' latest sighting, so the review queue can ask
     the one question a first record deserves: is this bird real here, a
-    misidentification to correct, or a label to block? Owner only —
+    misidentification to correct, or a label to block? Owner only;
     confirmation is a curator's job.
     """
-    cutoff = datetime.now() - timedelta(days=window_days)
+    cutoff = utc_naive_now() - timedelta(days=window_days)
     async with get_db() as db:
         repo = DetectionRepository(db)
         candidates = await repo.get_new_species_candidates(
             max_sightings=max_sightings,
             first_seen_cutoff=cutoff,
-            excluded_labels=[*settings.classification.unknown_bird_labels, "Unknown Bird"],
+            excluded_labels=hidden_species_exact_labels(),
             blocked_labels=settings.classification.blocked_labels,
             blocked_species=settings.classification.blocked_species,
         )
@@ -1252,7 +1255,9 @@ async def get_review_queue(
     window_hours: int = Query(
         default=24, ge=1, le=168, description="How far back a detection can still be waiting, for the rolling window"
     ),
-    max_sightings: int = Query(default=3, ge=1, le=50, description="A species with more sightings is established"),
+    max_sightings: int = Query(
+        default=3, ge=1, le=50, description="A species seen on more distinct days is established"
+    ),
     window_days: int = Query(
         default=14, ge=1, le=REVIEW_QUEUE_MAX_NEW_SPECIES_DAYS, description="Only species first seen this recently"
     ),

@@ -504,8 +504,11 @@ current behaviour.
   answer are kept for up to a minute too. `force_refresh=true` reads both again.
 - `GET /api/events/hidden-count` (owner)
 - `GET /api/events/new-species` (owner) — species that appeared recently with no confirmed
-  history, each represented by its latest sighting. Blocked species are excluded.
-  `max_sightings` (default 3) and `window_days` (default 14) bound what still counts as new.
+  history, each represented by its latest sighting. Blocked species and species recorded before
+  `window_days` in sealed daily totals or lost captures are excluded.
+  `max_sightings` (default 3, counting distinct calendar days) and `window_days` (default 14)
+  bound what still counts as new, so a single-day burst of misidentifications stays queued as
+  one item until reviewed.
 - `GET /api/events/review-queue` (owner) — everything waiting on a person, for the dashboard's
   **Needs your call**: visible, undecided detections with no species or a score below the naming
   threshold in the window, plus each new species' latest sighting. `window=rolling` (the default) is
