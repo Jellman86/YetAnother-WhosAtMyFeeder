@@ -169,6 +169,7 @@ CLASSIFICATION_ENV_OVERRIDES: dict[str, tuple[str, ...]] = {
     "strict_non_finite_output": ("CLASSIFICATION__STRICT_NON_FINITE_OUTPUT", "CLASSIFIER_STRICT_NON_FINITE_OUTPUT"),
     "inference_provider": ("CLASSIFICATION__INFERENCE_PROVIDER", "CLASSIFICATION__USE_CUDA"),
     "secondary_model_id": ("CLASSIFICATION__SECONDARY_MODEL_ID",),
+    "secondary_model_idle_unload_seconds": ("CLASSIFICATION__SECONDARY_MODEL_IDLE_UNLOAD_SECONDS",),
     "image_execution_mode": ("CLASSIFICATION__IMAGE_EXECUTION_MODE",),
     "live_worker_count": ("CLASSIFICATION__LIVE_WORKER_COUNT",),
     "background_worker_count": ("CLASSIFICATION__BACKGROUND_WORKER_COUNT",),
@@ -200,6 +201,69 @@ def _visit_settings(data: dict[str, Any]) -> VisitSettings:
     except ValidationError as error:
         log.warning("visit_gap_invalid_using_default", error=str(error), default=VisitSettings().gap_seconds)
         return VisitSettings()
+
+
+def _parse_secondary_model_idle_unload_seconds(raw: Any, *, source: str) -> int:
+    """Parse secondary_model_idle_unload_seconds defensively so a mistyped value never blocks boot."""
+    default = 90
+    if isinstance(raw, bool):
+        log.warning(
+            "secondary_model_idle_unload_invalid_using_default",
+            source=source,
+            value=raw,
+            default=default,
+        )
+        return default
+    if isinstance(raw, float):
+        if not raw.is_integer():
+            log.warning(
+                "secondary_model_idle_unload_invalid_using_default",
+                source=source,
+                value=raw,
+                default=default,
+            )
+            return default
+        parsed = int(raw)
+    elif isinstance(raw, int):
+        parsed = raw
+    elif isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            log.warning(
+                "secondary_model_idle_unload_invalid_using_default",
+                source=source,
+                value=raw,
+                default=default,
+            )
+            return default
+        try:
+            parsed = int(text)
+        except ValueError:
+            log.warning(
+                "secondary_model_idle_unload_invalid_using_default",
+                source=source,
+                value=raw,
+                default=default,
+            )
+            return default
+    else:
+        log.warning(
+            "secondary_model_idle_unload_invalid_using_default",
+            source=source,
+            value=raw,
+            default=default,
+        )
+        return default
+
+    if parsed < -1 or parsed > 86400:
+        log.warning(
+            "secondary_model_idle_unload_out_of_range_using_default",
+            source=source,
+            value=parsed,
+            default=default,
+        )
+        return default
+    return parsed
 
 
 def _classification_overridden_by_env(key: str) -> bool:
@@ -406,6 +470,14 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
         "max_classification_results": int(os.environ.get("CLASSIFICATION__MAX_CLASSIFICATION_RESULTS", "5")),
         "bird_crop_source_priority": os.environ.get("CLASSIFICATION__BIRD_CROP_SOURCE_PRIORITY", "frigate_hints_first"),
         "secondary_model_id": (os.environ.get("CLASSIFICATION__SECONDARY_MODEL_ID") or "").strip() or None,
+        "secondary_model_idle_unload_seconds": (
+            _parse_secondary_model_idle_unload_seconds(
+                os.environ["CLASSIFICATION__SECONDARY_MODEL_IDLE_UNLOAD_SECONDS"],
+                source="env",
+            )
+            if "CLASSIFICATION__SECONDARY_MODEL_IDLE_UNLOAD_SECONDS" in os.environ
+            else 90
+        ),
     }
 
     # Media cache settings
@@ -673,6 +745,8 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
                     # Keep env vars authoritative for explicitly supported classification overrides.
                     if _classification_overridden_by_env(key):
                         continue
+                    if key == "secondary_model_idle_unload_seconds":
+                        value = _parse_secondary_model_idle_unload_seconds(value, source="config.json")
                     classification_data[key] = value
 
             if "media_cache" in file_data:

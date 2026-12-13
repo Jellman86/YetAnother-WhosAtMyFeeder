@@ -411,6 +411,8 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
                 )
             normalized_secondary = canonical_secondary
         candidate.classification.secondary_model_id = normalized_secondary
+    if "secondary_model_idle_unload_seconds" in fields_set and update.secondary_model_idle_unload_seconds is not None:
+        candidate.classification.secondary_model_idle_unload_seconds = int(update.secondary_model_idle_unload_seconds)
     if "crop_model_overrides" in fields_set:
         candidate.classification.crop_model_overrides = normalize_crop_override_map(
             update.crop_model_overrides,

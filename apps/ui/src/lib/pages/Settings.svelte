@@ -239,6 +239,7 @@
     let videoClassificationFrames = $state(15);
     let birdModelRegionOverride = $state<'auto' | 'eu' | 'na'>('auto');
     let secondaryModelId = $state<string | null>(null);
+    let secondaryModelIdleUnloadSeconds = $state(90);
     let birdFinder = $state<BirdFinder>('yolox_tiny');
     let birdFinderProvider = $state<BirdFinderProvider>('auto');
     let imageExecutionMode = $state<'in_process' | 'subprocess' | string>('subprocess');
@@ -942,6 +943,7 @@
 
             { field: 'bird_model_region_override', draft: birdModelRegionOverride, saved: resolveBirdModelRegionOverrideFromSettings(s.bird_model_region_override) },
             { field: 'secondary_model_id', draft: secondaryModelId ?? null, saved: s.secondary_model_id ?? null },
+            { field: 'secondary_model_idle_unload_seconds', draft: secondaryModelIdleUnloadSeconds, saved: s.secondary_model_idle_unload_seconds ?? 90 },
             { field: 'bird_crop_inference_provider', draft: birdFinderProvider, saved: s.bird_crop_inference_provider ?? 'auto' },
             { field: 'bird_crop_accurate_detector', draft: birdFinder, saved: parseBirdFinder(s.bird_crop_accurate_detector) }
         ];
@@ -2690,6 +2692,7 @@
         videoClassificationFrames = settings.video_classification_frames ?? 15;
         birdModelRegionOverride = resolveBirdModelRegionOverrideFromSettings(settings.bird_model_region_override);
         secondaryModelId = settings.secondary_model_id ?? null;
+        secondaryModelIdleUnloadSeconds = settings.secondary_model_idle_unload_seconds ?? 90;
         birdFinder = parseBirdFinder(settings.bird_crop_accurate_detector);
         birdFinderProvider = settings.bird_crop_inference_provider ?? 'auto';
         imageExecutionMode = settings.image_execution_mode ?? 'subprocess';
@@ -3140,6 +3143,7 @@
             video_classification_frames: videoClassificationFrames,
             ...buildBirdModelRegionOverrideSettings(birdModelRegionOverride),
             secondary_model_id: secondaryModelId ?? null,
+            secondary_model_idle_unload_seconds: secondaryModelIdleUnloadSeconds,
             bird_crop_accurate_detector: birdFinder,
             bird_crop_inference_provider: birdFinderProvider,
             image_execution_mode: imageExecutionMode,
@@ -3718,6 +3722,7 @@
                 bind:backgroundWorkerCount
                 bind:birdModelRegionOverride
                 bind:secondaryModelId
+                bind:secondaryModelIdleUnloadSeconds
                 bind:birdFinder
                 bind:birdFinderProvider
                 bind:imageExecutionMode

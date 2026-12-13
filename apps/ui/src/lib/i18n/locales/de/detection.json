@@ -602,6 +602,8 @@
     "stage_classifying": "Dieses Foto wird mit {model} geprüft…",
     "stage_comparing": "Arten und Werte werden verglichen…",
     "cold_start_hint": "Die erste Prüfung lädt das Modell bei Bedarf. Weitere Prüfungen sind schneller.",
+    "cold_start_hint_immediate": "Wird bei Bedarf geladen und direkt nach dieser Prüfung wieder entladen, um Speicher freizugeben.",
+    "cold_start_hint_keep": "Wird bei Bedarf geladen und bleibt für schnellere Folgeprüfungen im Speicher.",
     "step_load": "Modell laden",
     "step_check": "Foto prüfen",
     "step_compare": "Vergleichen",

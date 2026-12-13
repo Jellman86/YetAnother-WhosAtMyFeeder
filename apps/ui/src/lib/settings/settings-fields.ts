@@ -48,6 +48,7 @@ const EXACT_FIELD_PARTS: Readonly<Record<string, SettingsPart>> = {
     image_execution_mode: 'models',
     inference_provider: 'models',
     secondary_model_id: 'models',
+    secondary_model_idle_unload_seconds: 'models',
     blocked_labels: 'detection',
     blocked_species: 'detection',
     camera_audio_mapping: 'birdnet',
@@ -209,6 +210,7 @@ const FIELD_PLACES: Readonly<Record<string, SettingsFieldPlace>> = {
     notifications_instance_url: { labelKey: 'settings.notifications.instance_url', inputId: 'notification-instance-url', disclosures: [NOTIFICATIONS_MORE] },
     inference_provider: { labelKey: 'settings.detection.inference_provider', inputId: 'inference-provider', disclosures: [IDENTIFICATION_MORE] },
     secondary_model_id: { labelKey: 'settings.models.second_opinion_title', inputId: 'secondary-model-id' },
+    secondary_model_idle_unload_seconds: { labelKey: 'settings.models.second_opinion_unload_title', inputId: 'secondary-model-idle-unload' },
     image_execution_mode: { labelKey: 'settings.detection.execution_mode', inputId: 'image-execution-mode', disclosures: [IDENTIFICATION_MORE, 'detection-memory-advanced'] },
     live_worker_count: { labelKey: 'settings.detection.worker_counts_live', inputId: 'live-worker-count', disclosures: [IDENTIFICATION_MORE, 'detection-memory-advanced'] },
     background_worker_count: { labelKey: 'settings.detection.worker_counts_background', inputId: 'background-worker-count', disclosures: [IDENTIFICATION_MORE, 'detection-memory-advanced'] }

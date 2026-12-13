@@ -319,6 +319,13 @@ CLASSIFICATION_ENV_PRECEDENCE_CASES = [
         "rope_vit_b14_inat21",
         "convnext_large_inat21",
     ),
+    (
+        "secondary_model_idle_unload_seconds",
+        "CLASSIFICATION__SECONDARY_MODEL_IDLE_UNLOAD_SECONDS",
+        "3600",
+        90,
+        3600,
+    ),
 ]
 
 
@@ -822,3 +829,21 @@ def test_an_unusable_visit_gap_falls_back_to_one_minute_instead_of_stopping_star
     monkeypatch.setattr(config_module, "CONFIG_PATH", path)
     monkeypatch.setenv("VISITS__GAP_SECONDS", value)
     assert Settings.load().visits.gap_seconds == 60
+
+
+@pytest.mark.parametrize("value", ["", "  ", "soon", "90s", "1.5", "-2", "86401"])
+def test_unusable_secondary_model_idle_unload_env_falls_back_to_default(monkeypatch, tmp_path, value):
+    path = tmp_path / "config.json"
+    path.write_text("{}")
+    monkeypatch.setattr(config_module, "CONFIG_PATH", path)
+    monkeypatch.setenv("CLASSIFICATION__SECONDARY_MODEL_IDLE_UNLOAD_SECONDS", value)
+    assert Settings.load().classification.secondary_model_idle_unload_seconds == 90
+
+
+@pytest.mark.parametrize("value", ["", "soon", True, 1.5, -2, 86401])
+def test_unusable_secondary_model_idle_unload_config_falls_back_to_default(monkeypatch, tmp_path, value):
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"classification": {"secondary_model_idle_unload_seconds": value}}))
+    monkeypatch.setattr(config_module, "CONFIG_PATH", path)
+    monkeypatch.delenv("CLASSIFICATION__SECONDARY_MODEL_IDLE_UNLOAD_SECONDS", raising=False)
+    assert Settings.load().classification.secondary_model_idle_unload_seconds == 90

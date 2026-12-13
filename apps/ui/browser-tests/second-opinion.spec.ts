@@ -96,11 +96,20 @@ test('Settings → Identifying birds selects and saves a second-opinion model ex
     expect(optionValues).toEqual(['', 'convnext_large_inat21']);
 
     await select.selectOption('convnext_large_inat21');
+    const unloadSelect = page.locator('#secondary-model-idle-unload');
+    await expect(unloadSelect).toBeVisible();
+    await expect(unloadSelect).toHaveValue('90');
+    await unloadSelect.selectOption('3600');
+    await expect(page.locator('[data-second-opinion-selected-summary]')).toContainText('1 hour');
+    await unloadSelect.selectOption('-1');
+    await expect(page.locator('[data-second-opinion-unload-note]')).toBeVisible();
+
     await expect(saveBar(page)).toBeVisible();
     await saveButton(page).click();
 
     await expect.poll(() => harness.writes.length).toBe(1);
     expect(harness.writes[0].secondary_model_id).toBe('convnext_large_inat21');
+    expect(harness.writes[0].secondary_model_idle_unload_seconds).toBe(-1);
     await expect(saveBar(page)).toHaveCount(0);
 });
 

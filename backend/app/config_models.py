@@ -407,6 +407,13 @@ class ClassificationSettings(BaseModel):
         default=None,
         description="Optional second-opinion bird model id loaded on demand when requested on a capture",
     )
+    secondary_model_idle_unload_seconds: int = Field(
+        default=90,
+        ge=-1,
+        le=86400,
+        strict=True,
+        description="Seconds to keep the second-opinion worker loaded after a check (0 unloads immediately; -1 keeps it loaded)",
+    )
     threshold: float = 0.7
     min_confidence: float = Field(
         default=0.4, ge=0.0, le=1.0, description="Minimum confidence floor (reject below this)"

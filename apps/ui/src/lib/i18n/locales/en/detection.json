@@ -602,6 +602,8 @@
     "stage_classifying": "Checking this photograph with {model}…",
     "stage_comparing": "Comparing species and scores…",
     "cold_start_hint": "The first check loads the model on demand. Following checks are faster.",
+    "cold_start_hint_immediate": "Loads on demand and unloads right after this check to free memory.",
+    "cold_start_hint_keep": "Loads on demand and stays loaded for faster follow-up checks.",
     "step_load": "Load model",
     "step_check": "Check photo",
     "step_compare": "Compare",

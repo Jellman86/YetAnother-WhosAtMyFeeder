@@ -602,6 +602,8 @@
     "stage_classifying": "{model}でこの写真を確認しています…",
     "stage_comparing": "種名とスコアを比較しています…",
     "cold_start_hint": "初回の確認ではモデルをオンデマンドで読み込みます。次回以降は速くなります。",
+    "cold_start_hint_immediate": "必要なときだけ読み込み、確認が終わるとすぐメモリを解放します。",
+    "cold_start_hint_keep": "必要なときに読み込み、そのまま保持して次の確認を高速にします。",
     "step_load": "モデル読込",
     "step_check": "写真を確認",
     "step_compare": "比較",

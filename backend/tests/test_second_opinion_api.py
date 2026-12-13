@@ -38,10 +38,12 @@ def reset_second_opinion_settings():
     original_auth = settings.auth.enabled
     original_public = settings.public_access.enabled
     original_secondary = settings.classification.secondary_model_id
+    original_idle_unload = settings.classification.secondary_model_idle_unload_seconds
     yield
     settings.auth.enabled = original_auth
     settings.public_access.enabled = original_public
     settings.classification.secondary_model_id = original_secondary
+    settings.classification.secondary_model_idle_unload_seconds = original_idle_unload
 
 
 async def _insert_detection(
@@ -122,6 +124,95 @@ async def test_settings_round_trip_and_validation_for_secondary_model_id(client:
         # Setting secondary_model_id to match active model is rejected cleanly
         same = await client.post("/api/settings", json={"secondary_model_id": "small_birds"})
         assert same.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_settings_round_trip_and_validation_for_secondary_model_idle_unload(client: httpx.AsyncClient):
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+
+    with (
+        patch(
+            "app.services.second_opinion_service.second_opinion_service.apply_idle_policy",
+            new=AsyncMock(),
+        ) as apply_idle_policy,
+        patch(
+            "app.services.second_opinion_service.second_opinion_service.invalidate",
+            new=AsyncMock(),
+        ) as invalidate,
+    ):
+        assert (await client.get("/api/settings")).json()["secondary_model_idle_unload_seconds"] == 90
+
+        for value in (3600, -1, 0, 600):
+            resp = await client.post("/api/settings", json={"secondary_model_idle_unload_seconds": value})
+            assert resp.status_code == 200, resp.text
+            assert (await client.get("/api/settings")).json()["secondary_model_idle_unload_seconds"] == value
+
+        assert apply_idle_policy.await_count == 4
+        invalidate.assert_not_awaited()
+
+        # Invalid out-of-range and boolean values are refused with 422.
+        for bad in (-2, 86401, True):
+            rejected = await client.post("/api/settings", json={"secondary_model_idle_unload_seconds": bad})
+            assert rejected.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_settings_import_applies_second_opinion_idle_policy_and_invalidation(client: httpx.AsyncClient):
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+    settings.classification.secondary_model_id = "convnext_large_inat21"
+    settings.classification.secondary_model_idle_unload_seconds = -1
+
+    base_payload = settings.model_dump(mode="json")
+
+    with (
+        patch(
+            "app.services.second_opinion_service.second_opinion_service.apply_idle_policy",
+            new=AsyncMock(),
+        ) as apply_idle_policy,
+        patch(
+            "app.services.second_opinion_service.second_opinion_service.invalidate",
+            new=AsyncMock(),
+        ) as invalidate,
+    ):
+        # Changing only secondary_model_idle_unload_seconds via backup import runs apply_idle_policy().
+        ttl_payload = {
+            **base_payload,
+            "classification": {
+                **base_payload["classification"],
+                "secondary_model_idle_unload_seconds": 0,
+            },
+        }
+        resp = await client.post("/api/settings/import", json=ttl_payload)
+        assert resp.status_code == 200, resp.text
+        assert settings.classification.secondary_model_idle_unload_seconds == 0
+        apply_idle_policy.assert_awaited_once()
+        invalidate.assert_not_awaited()
+
+        # Clearing secondary_model_id via backup import invalidates the worker.
+        clear_payload = {
+            **ttl_payload,
+            "classification": {
+                **ttl_payload["classification"],
+                "secondary_model_id": None,
+            },
+        }
+        resp2 = await client.post("/api/settings/import", json=clear_payload)
+        assert resp2.status_code == 200, resp2.text
+        assert settings.classification.secondary_model_id is None
+        invalidate.assert_awaited_once()
+
+        # Boolean idle unload value in imported JSON is rejected with 422.
+        bad_payload = {
+            **clear_payload,
+            "classification": {
+                **clear_payload["classification"],
+                "secondary_model_idle_unload_seconds": True,
+            },
+        }
+        bad_resp = await client.post("/api/settings/import", json=bad_payload)
+        assert bad_resp.status_code == 422
 
 
 @pytest.mark.asyncio

@@ -103,6 +103,7 @@ export interface Settings {
     bird_crop_source_priority?: 'frigate_hints_first' | 'crop_model_first' | 'crop_model_only' | 'frigate_hints_only' | string;
     bird_model_region_override?: BirdModelRegionOverride;
     secondary_model_id?: string | null;
+    secondary_model_idle_unload_seconds?: number;
     active_model_id?: string | null;
     crop_model_overrides?: Record<string, CropModelOverride>;
     crop_source_overrides?: Record<string, CropSourceOverride>;
