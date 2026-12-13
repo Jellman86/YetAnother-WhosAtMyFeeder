@@ -64,6 +64,7 @@
     import { analysisQueueStatusStore } from '../stores/analysis_queue_status.svelte';
     import { pageRefreshAction } from '../stores/page_refresh_action.svelte';
     import { toAppPath } from '../app/url-base';
+    import { applyRouteNavigation } from '../utils/modal-history';
     import { authStore } from '../stores/auth.svelte';
     import { systemStatusStore } from '../stores/system_status.svelte';
     import { mapGuarded, type Guarded } from '../api/core';
@@ -1411,7 +1412,7 @@
     function openSection(section: SettingsSection): void {
         const path = settingsSectionPath(section);
         if (onNavigate) onNavigate(path);
-        else window.history.pushState(null, '', toAppPath(path));
+        else applyRouteNavigation(toAppPath(path));
     }
 
     // A section's code arrives after the section is chosen, so a link that lands on one of its fields
@@ -1439,7 +1440,7 @@
     function openPart(part: SettingsPart): void {
         const path = settingsPartPath(part);
         if (onNavigate) onNavigate(path);
-        else window.history.pushState(null, '', toAppPath(path));
+        else applyRouteNavigation(toAppPath(path));
         void revealPart(part);
     }
 
@@ -1651,7 +1652,7 @@
         if (canonical && canonical !== currentRoute) {
             untrack(() => {
                 if (onNavigate) onNavigate(canonical, { replace: true });
-                else window.history.replaceState(null, '', toAppPath(canonical));
+                else applyRouteNavigation(toAppPath(canonical), { replace: true });
             });
         }
     });

@@ -6,6 +6,7 @@
     import { onMount } from 'svelte';
     import { _ } from 'svelte-i18n';
     import { trapFocus } from '../utils/focus-trap';
+    import { registerModalHistory } from '../utils/modal-history';
     import { portal } from '../utils/portal';
     import { diagnosticHeadline, type DiagnosticStage, type DiagnosticStageState, type DiagnosticResult } from '../utils/diagnostic-runner';
 
@@ -115,7 +116,9 @@
         // trapFocus returns focus to the opener on release; a second restore here would
         // override a deliberate move to another control.
         const releaseFocus = modalElement ? trapFocus(modalElement) : () => {};
+        const releaseHistory = registerModalHistory(() => onClose());
         return () => {
+            releaseHistory();
             releaseFocus();
             document.body.style.overflow = previousOverflow;
         };

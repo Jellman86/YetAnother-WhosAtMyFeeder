@@ -3,7 +3,7 @@
     import Separator from './Separator.svelte';
     import DialogCloseButton from './DialogCloseButton.svelte';
     import ClassificationSource from './ClassificationSource.svelte';
-    import { onDestroy, tick, untrack } from 'svelte';
+    import { onDestroy, onMount, tick, untrack } from 'svelte';
     import { fetchFeederSpecies, fetchSnapshotCandidates, getSnapshotUrl, getThumbnailUrl, searchSpecies, updateCountedBird } from '../api';
     import type { BirdObservation, Detection, SearchResult, SnapshotCandidate } from '../api';
     import FrameStrip from './FrameStrip.svelte';
@@ -41,6 +41,7 @@
     import { formatDate, formatTime } from '../utils/datetime';
     import { trapFocus } from '../utils/focus-trap';
     import { lockDocumentScroll } from '../utils/document-scroll-lock';
+    import { registerModalHistory } from '../utils/modal-history';
     import { portal } from '../utils/portal';
     import { SCORE_TEXT_ON_MEDIA, scoreBand } from '../utils/score-tone';
     import { findMatchingFullFrameCandidate, sameFrameCropCandidates } from '../utils/detection-evidence';
@@ -587,8 +588,10 @@
     });
     onDestroy(wholeScene.destroy);
 
+    // Register modal history before locking scroll so pushState snapshots the page's real scrollY.
+    onMount(() => registerModalHistory(() => onclose()));
     // The page behind holds still, and its scrollbars go, while the queue covers it.
-    $effect(() => lockDocumentScroll());
+    onMount(() => lockDocumentScroll());
 
     $effect(() => {
         if (!dialogEl) return;

@@ -71,6 +71,7 @@
     import { _ } from 'svelte-i18n';
     import { onDestroy, onMount, untrack } from 'svelte';
     import { lockDocumentScroll } from '../utils/document-scroll-lock';
+    import { registerModalHistory } from '../utils/modal-history';
     import { trapFocus } from '../utils/focus-trap';
     import { FRIGATE_LOGO_URL } from '../assets';
     import { getErrorMessage } from '../utils/error-handling';
@@ -356,7 +357,17 @@
         };
     });
 
+    onMount(() => registerModalHistory(() => onClose()));
     onMount(() => lockDocumentScroll());
+
+    $effect(() => {
+        if (!hasOwnerDetectionActions || !showTagDropdown) return;
+        return registerModalHistory(() => {
+            if (updatingTag) return false;
+            showTagDropdown = false;
+            return true;
+        });
+    });
 
     onMount(() => {
         if (typeof window === 'undefined') return;
