@@ -178,3 +178,41 @@ def test_history_matching_handles_scientific_name_ids_and_unenriched_display_nam
         scientific_name="Haemorhous mexicanus",
     )
     assert history_row_matches_candidate(unenriched_live, enriched_sealed) is True
+
+    localized_sealed = SpeciesIdentity(
+        species_key=normalize_species_key("Haemorhous mexicanus", "Hausgimpel"),
+        display_name="Hausgimpel",
+        common_name="House Finch",
+        scientific_name="Haemorhous mexicanus",
+    )
+    assert history_row_matches_candidate(unenriched_live, localized_sealed) is True
+
+
+def test_explicit_local_cutoff_day_respects_non_utc_sealed_day():
+    """A sealed day on the same local date as cutoff stays inside the window."""
+    # Cutoff at 2026-11-29 02:00 UTC is 2026-11-28 18:00 in America/Los_Angeles (UTC-8).
+    cutoff = datetime(2026, 11, 29, 2, 0, 0)
+    assert (
+        is_new_species_candidate(
+            confirmed=False,
+            first_seen=datetime(2026, 11, 29, 4, 0, 0),
+            first_seen_cutoff=cutoff,
+            live_days={date(2026, 11, 28)},
+            sealed_days={date(2026, 11, 28)},
+            cutoff_day=date(2026, 11, 28),
+            max_days=3,
+        )
+        is True
+    )
+    assert (
+        is_new_species_candidate(
+            confirmed=False,
+            first_seen=datetime(2026, 11, 29, 4, 0, 0),
+            first_seen_cutoff=cutoff,
+            live_days={date(2026, 11, 28)},
+            sealed_days={date(2026, 11, 27)},
+            cutoff_day=date(2026, 11, 28),
+            max_days=3,
+        )
+        is False
+    )

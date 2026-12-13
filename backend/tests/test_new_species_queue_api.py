@@ -341,3 +341,160 @@ async def test_prior_sealed_daily_totals_matches_by_species_id_after_scientific_
         assert res.status_code == 200
         names = {item["display_name"] for item in res.json()["items"]}
         assert "Eurasian Jackdaw" not in names
+
+
+@pytest.mark.asyncio
+async def test_live_renamed_scientific_name_sharing_species_id_is_not_requeued():
+    """A confirmed live detection under an older scientific name with the same species_id suppresses new sightings."""
+    async with get_db() as db:
+        await db.execute(
+            """
+            INSERT INTO detections (
+                frigate_event, camera_name, detection_time, detection_index, score,
+                display_name, category_name, scientific_name, species_id, is_hidden, manual_tagged
+            )
+            VALUES
+            (
+                'jackdaw_confirmed', 'cam1', datetime('now', '-5 days'), 1, 0.94,
+                'Western Jackdaw', 'Western Jackdaw', 'Corvus monedula', 7056, 0, 1
+            ),
+            (
+                'jackdaw_renamed', 'cam1', datetime('now', '-1 hour'), 1, 0.91,
+                'Eurasian Jackdaw', 'Eurasian Jackdaw', 'Coloeus monedula', 7056, 0, 0
+            )
+            """
+        )
+        await db.commit()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.get("/api/events/new-species")
+        assert res.status_code == 200
+        names = {item["display_name"] for item in res.json()["items"]}
+        assert "Eurasian Jackdaw" not in names
+        assert "Western Jackdaw" not in names
+
+
+@pytest.mark.asyncio
+async def test_live_unenriched_detection_merges_with_confirmed_enriched_species():
+    """An unenriched live row (NULL scientific_name) does not split away from a confirmed live species."""
+    async with get_db() as db:
+        await db.execute(
+            """
+            INSERT INTO detections (
+                frigate_event, camera_name, detection_time, detection_index, score,
+                display_name, category_name, scientific_name, common_name, is_hidden, manual_tagged
+            )
+            VALUES
+            (
+                'finch_confirmed', 'cam1', datetime('now', '-4 days'), 1, 0.92,
+                'Hausgimpel', 'House Finch', 'Haemorhous mexicanus', 'House Finch', 0, 1
+            ),
+            (
+                'finch_unenriched', 'cam1', datetime('now', '-30 minutes'), 1, 0.85,
+                'House Finch', 'House Finch', NULL, NULL, 0, 0
+            )
+            """
+        )
+        await db.commit()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.get("/api/events/new-species")
+        assert res.status_code == 200
+        names = {item["display_name"] for item in res.json()["items"]}
+        assert "House Finch" not in names
+        assert "Hausgimpel" not in names
+
+
+@pytest.mark.asyncio
+async def test_non_utc_instance_timezone_does_not_double_count_preserved_sealed_evening_capture(monkeypatch):
+    """An evening capture crossing UTC midnight counts as one local day across live + sealed tables."""
+    from datetime import datetime
+    from app.repositories.detection_repository import DetectionRepository
+
+    monkeypatch.setenv("TZ", "America/New_York")
+    # 2026-12-04 20:00 EST == 2026-12-05 01:00 UTC.
+    # Sealed daily total stores local date 2026-12-04; preserved live row stores 2026-12-05 01:00:00 UTC.
+    # With max_sightings=1, this single capture must remain a 1-day candidate rather than counting as 2 days.
+    async with get_db() as db:
+        await db.execute(
+            """
+            INSERT INTO detections (
+                frigate_event, camera_name, detection_time, detection_index, score,
+                display_name, category_name, scientific_name, species_id, is_hidden, manual_tagged
+            )
+            VALUES (
+                'ny_evening_1', 'cam1', '2026-12-05 01:00:00', 1, 0.90,
+                'Evening Grosbeak', 'Evening Grosbeak', 'Coccothraustes vespertinus', 6100, 0, 0
+            )
+            """
+        )
+        await db.execute(
+            """
+            INSERT INTO daily_totals_days (day, sealed_at, complete)
+            VALUES ('2026-12-04', '2026-12-06 06:00:00', 1)
+            """
+        )
+        await db.execute(
+            """
+            INSERT INTO species_daily_totals (
+                day, species_key, species_id, taxa_id, scientific_name, common_name,
+                display_name, capture_count, visit_count
+            )
+            VALUES (
+                '2026-12-04', 'species:6100', 6100, NULL, 'Coccothraustes vespertinus',
+                'Evening Grosbeak', 'Evening Grosbeak', 1, 1
+            )
+            """
+        )
+        await db.commit()
+
+        repo = DetectionRepository(db)
+        candidates = await repo.get_new_species_candidates(
+            max_sightings=1,
+            first_seen_cutoff=datetime(2026, 12, 1, 0, 0, 0),
+            before=datetime(2026, 12, 6, 0, 0, 0),
+        )
+        assert [det.display_name for det, _ in candidates] == ["Evening Grosbeak"]
+
+        # Positive UTC offset boundary check (Pacific/Auckland, UTC+13):
+        # 2026-12-05 15:00 UTC is local 2026-12-06 04:00 NZDT. A sealed day on 2026-12-06
+        # must still be visible when before=2026-12-05 15:00 UTC.
+        monkeypatch.setenv("TZ", "Pacific/Auckland")
+        await db.execute(
+            """
+            INSERT INTO detections (
+                frigate_event, camera_name, detection_time, detection_index, score,
+                display_name, category_name, scientific_name, species_id, is_hidden, manual_tagged
+            )
+            VALUES (
+                'nz_morning_1', 'cam1', '2026-12-05 13:00:00', 1, 0.90,
+                'Kereru', 'Kereru', 'Hemiphaga novaeseelandiae', 6200, 0, 0
+            )
+            """
+        )
+        for day_str in ("2026-12-04", "2026-12-05", "2026-12-06"):
+            await db.execute(
+                "INSERT OR IGNORE INTO daily_totals_days (day, sealed_at, complete) VALUES (?, '2026-12-07 00:00:00', 1)",
+                (day_str,),
+            )
+            await db.execute(
+                """
+                INSERT INTO species_daily_totals (
+                    day, species_key, species_id, taxa_id, scientific_name, common_name,
+                    display_name, capture_count, visit_count
+                )
+                VALUES (
+                    ?, 'species:6200', 6200, NULL, 'Hemiphaga novaeseelandiae',
+                    'Kereru', 'Kereru', 1, 1
+                )
+                """,
+                (day_str,),
+            )
+        await db.commit()
+
+        nz_candidates = await repo.get_new_species_candidates(
+            max_sightings=2,
+            first_seen_cutoff=datetime(2026, 12, 1, 0, 0, 0),
+            before=datetime(2026, 12, 5, 15, 0, 0),
+        )
+        assert "Kereru" not in [det.display_name for det, _ in nz_candidates]

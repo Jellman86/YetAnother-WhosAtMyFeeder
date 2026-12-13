@@ -21,8 +21,10 @@ class SpeciesIdentity:
     """Identity fields used to match a candidate species to durable history."""
 
     species_key: str
+    canonical_key: str | None = None
     display_name: str | None = None
     scientific_name: str | None = None
+    common_name: str | None = None
     species_id: int | None = None
     taxa_id: int | None = None
 
@@ -35,15 +37,27 @@ def normalize_species_key(scientific_name: str | None, display_name: str | None)
     return (display_name or "").strip().lower()
 
 
-def history_row_matches_candidate(candidate: SpeciesIdentity, history: SpeciesIdentity) -> bool:
-    """Whether a durable-history row belongs to the same species as ``candidate``.
+def _name_tokens(identity: SpeciesIdentity) -> set[str]:
+    tokens: set[str] = set()
+    for raw in (identity.species_key, identity.display_name, identity.common_name):
+        cleaned = (raw or "").strip().lower()
+        if cleaned:
+            tokens.add(cleaned)
+    return tokens
 
-    Matches on normalized species key, catalogue ``species_id``, or iNaturalist
-    ``taxa_id``. When one side lacks a scientific name, falls back to matching
-    its key against the other side's display name so taxonomy enrichment on
-    sealed rows still links back to unenriched live detections without colliding
-    two species that carry different scientific names.
+
+def history_row_matches_candidate(candidate: SpeciesIdentity, history: SpeciesIdentity) -> bool:
+    """Whether a live or durable-history row belongs to the same species as ``candidate``.
+
+    Matches on canonical key, normalized species key, catalogue ``species_id``,
+    or iNaturalist ``taxa_id``. When one side lacks a scientific name, falls back
+    to matching its display/common name against the other side's display/common
+    name so taxonomy enrichment or localization on one side still links back to
+    unenriched detections without colliding two species that carry different
+    scientific names.
     """
+    if candidate.canonical_key and history.canonical_key == candidate.canonical_key:
+        return True
     if candidate.species_key and history.species_key == candidate.species_key:
         return True
     if candidate.species_id is not None and history.species_id == candidate.species_id:
@@ -53,10 +67,9 @@ def history_row_matches_candidate(candidate: SpeciesIdentity, history: SpeciesId
 
     candidate_sci = (candidate.scientific_name or "").strip()
     history_sci = (history.scientific_name or "").strip()
-    if not candidate_sci and history.display_name and history.display_name.strip().lower() == candidate.species_key:
-        return True
-    if not history_sci and candidate.display_name and candidate.display_name.strip().lower() == history.species_key:
-        return True
+    if not candidate_sci or not history_sci:
+        if _name_tokens(candidate) & _name_tokens(history):
+            return True
     return False
 
 
@@ -70,6 +83,7 @@ def is_new_species_candidate(
     sealed_days: Collection[date] = (),
     lost_days: Collection[date] = (),
     lost_earliest_seen: datetime | None = None,
+    cutoff_day: date | None = None,
 ) -> bool:
     """Decide whether an unconfirmed species still belongs in the new-species queue."""
     if confirmed:
@@ -79,8 +93,8 @@ def is_new_species_candidate(
     if lost_earliest_seen is not None and lost_earliest_seen < first_seen_cutoff:
         return False
 
-    cutoff_day = first_seen_cutoff.date()
-    if any(day < cutoff_day for day in sealed_days):
+    effective_cutoff_day = cutoff_day if cutoff_day is not None else first_seen_cutoff.date()
+    if any(day < effective_cutoff_day for day in sealed_days):
         return False
 
     distinct_days = set(live_days) | set(sealed_days) | set(lost_days)
