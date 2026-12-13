@@ -368,3 +368,23 @@ async def test_review_queue_excludes_short_retention_regular_backed_by_daily_tot
 
     assert data["total"] == 0
     assert data["items"] == []
+
+
+@pytest.mark.asyncio
+async def test_noncanonical_substring_label_is_queued_as_unknown_not_new_species():
+    """Non-canonical labels like 'Finches and allies' never enter the new-species queue."""
+    await seed_established_species()
+    await seed("sub-1", name="Finches and allies", category="Finches and allies", score=0.95, scientific=None)
+    await seed("sub-2", name="Rare Finch", category="Finches and allies", score=0.95, scientific=None)
+
+    data = await read_queue()
+
+    assert data["total"] == 2
+    assert data["unresolved_count"] == 2
+    assert data["additional_new_species_count"] == 0
+    assert {item["reason"] for item in data["items"]} == {"unknown_species"}
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        new_species_res = await client.get("/api/events/new-species")
+    assert new_species_res.status_code == 200
+    assert new_species_res.json()["items"] == []

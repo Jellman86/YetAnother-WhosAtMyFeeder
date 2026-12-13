@@ -66,6 +66,7 @@ from app.utils.timezone import calendar_timezone
 from app.utils.api_datetime import ExactInstant, serialize_api_datetime, utc_naive_datetime, utc_naive_now
 from app.utils.canonical_species import (
     UNKNOWN_BIRD_DISPLAY_LABEL as CANONICAL_UNKNOWN_BIRD_DISPLAY_LABEL,
+    hidden_species_exact_labels,
     should_hide_species_label,
     unknown_species_labels,
     user_facing_species_fields,
@@ -1193,7 +1194,7 @@ async def get_new_species_queue(
         candidates = await repo.get_new_species_candidates(
             max_sightings=max_sightings,
             first_seen_cutoff=cutoff,
-            excluded_labels=[*settings.classification.unknown_bird_labels, "Unknown Bird"],
+            excluded_labels=hidden_species_exact_labels(),
             blocked_labels=settings.classification.blocked_labels,
             blocked_species=settings.classification.blocked_species,
         )

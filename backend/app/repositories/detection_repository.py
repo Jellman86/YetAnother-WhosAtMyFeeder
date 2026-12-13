@@ -24,9 +24,10 @@ from app.utils.canonical_species import (
 from app.repositories.audio_history_repository import public_audio_evidence_sql
 from app.repositories.catalogue_identity import species_ids_condition
 from app.repositories.utc_window import stored_second_sql, stored_utc_sql, utc_outside_ranges_sql, utc_window_conditions
-from app.utils.owner_confirmation import owner_confirmed_sql
+from app.utils.owner_confirmation import OWNER_NAMED_SPECIES_SQL_FUNCTION, owner_confirmed_sql
 from app.utils.new_species import (
     SpeciesIdentity,
+    canonical_keys_for_identity,
     history_row_matches_candidate,
     is_new_species_candidate,
     normalize_species_key,
@@ -2388,7 +2389,7 @@ class DetectionRepository:
 
         for start in range(0, len(identities), chunk_size):
             chunk = identities[start : start + chunk_size]
-            canonical_keys = sorted({item.canonical_key for item in chunk if item.canonical_key})
+            canonical_keys = sorted({key for item in chunk for key in canonical_keys_for_identity(item)})
             keys = sorted(
                 {
                     value
@@ -2608,10 +2609,13 @@ class DetectionRepository:
             "COALESCE(d.common_name, tc.manual_common_name, tc.common_name)" if has_taxonomy_cache else "d.common_name"
         )
 
+        confirmed_sql = await owner_confirmed_sql(self.db, "d")
+        named_species_clause = f"AND {OWNER_NAMED_SPECIES_SQL_FUNCTION}(d.display_name, d.category_name) = 1"
+
         summary_query = f"""
             SELECT {canonical_key_sql} AS canonical_key,
                    COUNT(DISTINCT d.id) AS sightings,
-                   MAX(CASE WHEN d.manual_tagged = 1 THEN 1 ELSE 0 END) AS confirmed,
+                   MAX(CASE WHEN {confirmed_sql} THEN 1 ELSE 0 END) AS confirmed,
                    MIN({det_utc}) AS first_seen,
                    MAX(d.id) AS latest_id,
                    MAX(d.species_id) AS species_id,
@@ -2623,6 +2627,7 @@ class DetectionRepository:
             {taxonomy_join_sql}
             WHERE (d.is_hidden = 0 OR d.is_hidden IS NULL)
               AND d.display_name IS NOT NULL
+              {named_species_clause}
               {exclusion_clause}
             GROUP BY canonical_key
             ORDER BY first_seen DESC
@@ -2659,6 +2664,8 @@ class DetectionRepository:
             sci = str(scientific_name_group) if scientific_name_group is not None else None
             disp = str(display_name_group) if display_name_group is not None else None
             comm = str(common_name_group) if common_name_group is not None else None
+            if not disp or should_hide_species_label(disp, extra_unknown_labels=excluded_labels):
+                continue
             canonical_key = str(canonical_key_raw or "")
             live_groups.append(
                 _LiveSpeciesGroup(
@@ -2755,6 +2762,7 @@ class DetectionRepository:
                 {taxonomy_join_sql}
                 WHERE (d.is_hidden = 0 OR d.is_hidden IS NULL)
                   AND d.display_name IS NOT NULL
+                  {named_species_clause}
                   {exclusion_clause}
                   AND {canonical_key_sql} IN ({key_placeholders})
             """
@@ -2831,6 +2839,11 @@ class DetectionRepository:
         for cluster in eligible_clusters:
             detection = detections_by_id.get(cluster.latest_id)
             if detection is None:
+                continue
+            if should_hide_species_label(detection.display_name, extra_unknown_labels=excluded_labels) or (
+                detection.category_name
+                and should_hide_species_label(detection.category_name, extra_unknown_labels=excluded_labels)
+            ):
                 continue
             if (blocked_labels or blocked_species) and await self.species_is_blocked(
                 detection, blocked_labels=blocked_labels, blocked_species=blocked_species
@@ -5068,10 +5081,21 @@ class DetectionRepository:
         """Every species the feeder has seen: when first and last, how often, and whether a person confirmed it."""
         canonical_key = self._canonical_key_sql(taxonomy_alias=None)
         bounds_sql, bounds_params = _history_bounds_sql(start_date, end_date, "d.detection_time")
+        confirmed_sql = await owner_confirmed_sql(self.db, "d")
+        zone = instance_timezone()
+
+        def _local_day_iso(raw: object) -> str | None:
+            if not raw:
+                return None
+            day = local_date(utc_naive_datetime(_parse_datetime(raw)), zone=zone)
+            return day.isoformat() if day is not None else None
+
+        await self.db.create_function("yawamf_local_day", 1, _local_day_iso)
         query = f"""
             WITH keyed AS (
                 SELECT d.id, d.detection_time, d.display_name, d.common_name, d.scientific_name, d.taxa_id,
-                       d.manual_tagged, {canonical_key} AS species_key
+                       CASE WHEN {confirmed_sql} THEN 1 ELSE 0 END AS is_confirmed,
+                       {canonical_key} AS species_key
                 FROM detections d
                 WHERE (d.is_hidden = 0 OR d.is_hidden IS NULL) AND d.display_name IS NOT NULL{bounds_sql}
             ),
@@ -5081,7 +5105,8 @@ class DetectionRepository:
                 FROM keyed
             )
             SELECT keyed.species_key, MIN(keyed.detection_time), MAX(keyed.detection_time), COUNT(*),
-                   MAX(CASE WHEN keyed.manual_tagged = 1 THEN 1 ELSE 0 END),
+                   MAX(keyed.is_confirmed),
+                   COUNT(DISTINCT yawamf_local_day(keyed.detection_time)),
                    latest.display_name, latest.common_name, latest.scientific_name, latest.taxa_id
             FROM keyed
             JOIN latest ON latest.species_key = keyed.species_key AND latest.row_num = 1
@@ -5091,14 +5116,15 @@ class DetectionRepository:
             rows = await cursor.fetchall()
         return [
             {
-                "species": row[5],
-                "common_name": row[6],
-                "scientific_name": row[7],
-                "taxa_id": row[8],
+                "species": row[6],
+                "common_name": row[7],
+                "scientific_name": row[8],
+                "taxa_id": row[9],
                 "first_seen": _parse_datetime(row[1]),
                 "last_seen": _parse_datetime(row[2]),
                 "detections": int(row[3]),
                 "confirmed": bool(row[4]),
+                "days_seen": int(row[5]),
             }
             for row in rows
             if row[1] and row[2]

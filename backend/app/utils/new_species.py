@@ -37,6 +37,39 @@ def normalize_species_key(scientific_name: str | None, display_name: str | None)
     return (display_name or "").strip().lower()
 
 
+def canonical_keys_for_identity(identity: SpeciesIdentity) -> set[str]:
+    """Synthesize every canonical key tier this identity can match in durable history."""
+    keys: set[str] = set()
+    if identity.canonical_key:
+        keys.add(identity.canonical_key)
+    if identity.species_id is not None:
+        keys.add(f"species:{identity.species_id}")
+    if identity.taxa_id is not None:
+        keys.add(f"taxon:{identity.taxa_id}")
+    sci = (identity.scientific_name or "").strip().lower()
+    if sci:
+        keys.add(f"name:{sci}")
+    disp = (identity.display_name or "").strip().lower()
+    if disp:
+        keys.add(f"label:{disp}")
+    return keys
+
+
+def _strong_canonical_keys(identity: SpeciesIdentity) -> set[str]:
+    """Non-label canonical keys that identify a taxon without colliding shared common names."""
+    keys: set[str] = set()
+    if identity.canonical_key and not identity.canonical_key.startswith("label:"):
+        keys.add(identity.canonical_key)
+    if identity.species_id is not None:
+        keys.add(f"species:{identity.species_id}")
+    if identity.taxa_id is not None:
+        keys.add(f"taxon:{identity.taxa_id}")
+    sci = (identity.scientific_name or "").strip().lower()
+    if sci:
+        keys.add(f"name:{sci}")
+    return keys
+
+
 def _name_tokens(identity: SpeciesIdentity) -> set[str]:
     tokens: set[str] = set()
     for raw in (identity.species_key, identity.display_name, identity.common_name):
@@ -49,14 +82,17 @@ def _name_tokens(identity: SpeciesIdentity) -> set[str]:
 def history_row_matches_candidate(candidate: SpeciesIdentity, history: SpeciesIdentity) -> bool:
     """Whether a live or durable-history row belongs to the same species as ``candidate``.
 
-    Matches on canonical key, normalized species key, catalogue ``species_id``,
-    or iNaturalist ``taxa_id``. When one side lacks a scientific name, falls back
-    to matching its display/common name against the other side's display/common
-    name so taxonomy enrichment or localization on one side still links back to
-    unenriched detections without colliding two species that carry different
-    scientific names.
+    Matches on canonical key (including cross-tier synthesized species/taxon/name
+    keys), normalized species key, catalogue ``species_id``, or iNaturalist
+    ``taxa_id``. When one side lacks a scientific name, falls back to matching
+    its display/common name or label key against the other side so taxonomy
+    enrichment or localization on one side still links back to unenriched
+    detections without colliding two species that carry different scientific
+    names.
     """
     if candidate.canonical_key and history.canonical_key == candidate.canonical_key:
+        return True
+    if _strong_canonical_keys(candidate) & _strong_canonical_keys(history):
         return True
     if candidate.species_key and history.species_key == candidate.species_key:
         return True
@@ -69,6 +105,8 @@ def history_row_matches_candidate(candidate: SpeciesIdentity, history: SpeciesId
     history_sci = (history.scientific_name or "").strip()
     if not candidate_sci or not history_sci:
         if _name_tokens(candidate) & _name_tokens(history):
+            return True
+        if canonical_keys_for_identity(candidate) & canonical_keys_for_identity(history):
             return True
     return False
 

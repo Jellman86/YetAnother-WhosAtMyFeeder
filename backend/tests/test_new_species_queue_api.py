@@ -498,3 +498,130 @@ async def test_non_utc_instance_timezone_does_not_double_count_preserved_sealed_
             before=datetime(2026, 12, 5, 15, 0, 0),
         )
         assert "Kereru" not in [det.display_name for det, _ in nz_candidates]
+
+
+@pytest.mark.asyncio
+async def test_new_species_queue_excludes_abstention_and_noncanonical_labels():
+    """Abstention and non-canonical labels must never enter /api/events/new-species."""
+    async with get_db() as db:
+        rows = [
+            ("abs_unknown", "Unknown", "Unknown", None),
+            ("abs_not_bird", "Not a bird", "Not a bird", None),
+            ("abs_no_bird", "No bird", "No bird", None),
+            ("abs_unidentified", "Unidentified", "Unidentified", None),
+            ("abs_life", "life", "life", None),
+            ("noncanon_sub", "Finches and allies", "Finches and allies", None),
+            ("noncanon_cat", "Greenfinch", "Finches and allies", None),
+        ]
+        for event_id, display_name, category_name, sci in rows:
+            await db.execute(
+                """
+                INSERT INTO detections (
+                    frigate_event, camera_name, detection_time, detection_index, score,
+                    display_name, category_name, scientific_name, is_hidden, manual_tagged
+                )
+                VALUES (?, 'cam1', datetime('now', '-1 hour'), 1, 0.92, ?, ?, ?, 0, 0)
+                """,
+                (event_id, display_name, category_name, sci),
+            )
+        await db.commit()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.get("/api/events/new-species")
+        assert res.status_code == 200
+        names = {item["display_name"] for item in res.json()["items"]}
+        assert names == {"Hadeda Ibis", "Painted Bunting"}
+
+
+@pytest.mark.asyncio
+async def test_manual_tagged_unknown_label_does_not_confirm_species():
+    """Tagging an ambiguous capture as an unknown label must not confirm a species."""
+    async with get_db() as db:
+        await db.execute(
+            """
+            INSERT INTO detections (
+                frigate_event, camera_name, detection_time, detection_index, score,
+                display_name, category_name, scientific_name, species_id, is_hidden, manual_tagged
+            )
+            VALUES
+            (
+                'rb_nuthatch_real', 'cam1', datetime('now', '-2 hours'), 1, 0.84,
+                'Red-breasted Nuthatch', 'Red-breasted Nuthatch', 'Sitta canadensis', 7100, 0, 0
+            ),
+            (
+                'rb_nuthatch_ambiguous', 'cam1', datetime('now', '-1 hour'), 1, 0.40,
+                'Red-breasted Nuthatch', 'Unknown Bird', 'Sitta canadensis', 7100, 0, 1
+            )
+            """
+        )
+        await db.commit()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.get("/api/events/new-species")
+        assert res.status_code == 200
+        by_species = {item["display_name"]: item for item in res.json()["items"]}
+        assert "Red-breasted Nuthatch" in by_species
+        assert by_species["Red-breasted Nuthatch"]["frigate_event"] == "rb_nuthatch_real"
+
+
+@pytest.mark.asyncio
+async def test_durable_history_matches_cross_tier_species_keys():
+    """Synthesized canonical keys match sealed daily totals and lost captures across key tiers."""
+    async with get_db() as db:
+        await db.execute(
+            """
+            INSERT INTO detections (
+                frigate_event, camera_name, detection_time, detection_index, score,
+                display_name, category_name, scientific_name, species_id, taxa_id, is_hidden, manual_tagged
+            )
+            VALUES
+            (
+                'goldfinch_now', 'cam1', datetime('now', '-2 hours'), 1, 0.91,
+                'European Goldfinch', 'European Goldfinch', 'Carduelis carduelis', 7200, 4200, 0, 0
+            ),
+            (
+                'bullfinch_now', 'cam1', datetime('now', '-2 hours'), 1, 0.91,
+                'Eurasian Bullfinch', 'Eurasian Bullfinch', 'Pyrrhula pyrrhula', 7201, 4201, 0, 0
+            )
+            """
+        )
+        await db.execute(
+            """
+            INSERT INTO daily_totals_days (day, sealed_at, complete)
+            VALUES (date('now', '-22 days'), datetime('now', '-15 days'), 1)
+            """
+        )
+        # Sealed row keyed only by taxon:<taxa_id> with localized display_name and NULL ids/scientific_name.
+        await db.execute(
+            """
+            INSERT INTO species_daily_totals (
+                day, species_key, species_id, taxa_id, scientific_name, common_name,
+                display_name, capture_count, visit_count
+            )
+            VALUES (
+                date('now', '-22 days'), 'taxon:4200', NULL, NULL, NULL,
+                NULL, 'Stieglitz', 6, 2
+            )
+            """
+        )
+        # Lost capture keyed only by name:<scientific_name> with localized display_name and NULL ids/scientific_name.
+        await db.execute(
+            """
+            INSERT INTO lost_captures (
+                frigate_event, detection_time, species_key, species_id, taxa_id,
+                scientific_name, common_name, display_name, lost_at
+            )
+            VALUES (
+                'bullfinch_old', datetime('now', '-22 days'), 'name:pyrrhula pyrrhula', NULL, NULL,
+                NULL, NULL, 'Gimpel', datetime('now', '-21 days')
+            )
+            """
+        )
+        await db.commit()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.get("/api/events/new-species")
+        assert res.status_code == 200
+        names = {item["display_name"] for item in res.json()["items"]}
+        assert "European Goldfinch" not in names
+        assert "Eurasian Bullfinch" not in names

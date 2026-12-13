@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta
 
 from app.utils.new_species import (
     SpeciesIdentity,
+    canonical_keys_for_identity,
     history_row_matches_candidate,
     is_new_species_candidate,
     normalize_species_key,
@@ -216,3 +217,64 @@ def test_explicit_local_cutoff_day_respects_non_utc_sealed_day():
         )
         is False
     )
+
+
+def test_canonical_keys_for_identity_synthesizes_all_tiers():
+    identity = SpeciesIdentity(
+        species_key="coloeus monedula",
+        canonical_key="species:7056",
+        display_name="Eurasian Jackdaw",
+        scientific_name="Coloeus monedula",
+        species_id=7056,
+        taxa_id=144815,
+    )
+    assert canonical_keys_for_identity(identity) == {
+        "species:7056",
+        "taxon:144815",
+        "name:coloeus monedula",
+        "label:eurasian jackdaw",
+    }
+
+
+def test_history_matching_supports_cross_tier_canonical_keys_without_label_collision():
+    candidate = SpeciesIdentity(
+        species_key="carduelis carduelis",
+        canonical_key="species:7200",
+        display_name="European Goldfinch",
+        scientific_name="Carduelis carduelis",
+        species_id=7200,
+        taxa_id=4200,
+    )
+    taxon_only_sealed = SpeciesIdentity(
+        species_key="stieglitz",
+        canonical_key="taxon:4200",
+        display_name="Stieglitz",
+        scientific_name=None,
+    )
+    name_only_sealed = SpeciesIdentity(
+        species_key="stieglitz",
+        canonical_key="name:carduelis carduelis",
+        display_name="Stieglitz",
+        scientific_name=None,
+    )
+    assert history_row_matches_candidate(candidate, taxon_only_sealed) is True
+    assert history_row_matches_candidate(candidate, name_only_sealed) is True
+
+    # Two distinct scientific species with the same display name still must not collide.
+    tree_sparrow = SpeciesIdentity(
+        species_key="passer montanus",
+        canonical_key="species:100",
+        display_name="Sparrow",
+        scientific_name="Passer montanus",
+        species_id=100,
+        taxa_id=200,
+    )
+    house_sparrow = SpeciesIdentity(
+        species_key="passer domesticus",
+        canonical_key="species:101",
+        display_name="Sparrow",
+        scientific_name="Passer domesticus",
+        species_id=101,
+        taxa_id=201,
+    )
+    assert history_row_matches_candidate(house_sparrow, tree_sparrow) is False
