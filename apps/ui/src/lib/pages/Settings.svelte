@@ -72,6 +72,7 @@
     import { toastStore } from '../stores/toast.svelte';
     import { confirmAction, type ConfirmWording } from '../stores/confirm_dialog.svelte';
     import { measuredCount } from '../settings/measured-count';
+    import { reconcileSavedSecondaryModel } from '../utils/second-opinion';
     import { resetWithConfirmedCount } from '../settings/reset-history';
     import { jobProgressStore } from '../stores/job_progress.svelte';
     import { jobDiagnosticsStore } from '../stores/job_diagnostics.svelte';
@@ -2458,6 +2459,7 @@
     // store can be refreshed independently, so it cannot tell whether the form
     // still shows the loaded provider or one the owner has picked since.
     let loadedInferenceProvider: unknown = undefined;
+    let loadedSecondaryModelId: string | null = null;
     let loadedSetupSettings: SettingsPayload | null = null;
     let settingsFormLoads = 0;
 
@@ -2475,7 +2477,13 @@
                     reportRuntimeProblem();
                     // A status read that started before the form was last loaded, or
                     // that lands mid-save, may report a preference older than the form's.
-                    if (formLoad === settingsFormLoads && !saving) adoptSavedInferenceProvider(status.selected_provider);
+                    if (formLoad === settingsFormLoads && !saving) {
+                        adoptSavedInferenceProvider(status.selected_provider);
+                        adoptSavedSecondaryModel(
+                            settingsStore.settings?.secondary_model_id ?? null,
+                            settingsStore.settings?.active_model_id ?? null
+                        );
+                    }
                 }
                 return true;
             },
@@ -2496,6 +2504,20 @@
         loadedInferenceProvider = update.saved;
         inferenceProvider = update.form;
         settingsStore.patch({ inference_provider: update.saved });
+    }
+
+    // Activating the configured second-opinion model as primary clears secondary_model_id
+    // on the server. Reconcile the local draft so Settings does not show a false unsaved
+    // change or resubmit the promoted model and fail with HTTP 422.
+    function adoptSavedSecondaryModel(reportedSaved: string | null, activeModelId: string | null): void {
+        const update = reconcileSavedSecondaryModel(
+            reportedSaved,
+            activeModelId,
+            loadedSecondaryModelId,
+            secondaryModelId
+        );
+        loadedSecondaryModelId = update.saved;
+        secondaryModelId = update.form;
     }
 
     // A re-run overlays this form. Adopt confirmed wizard writes only for fields
@@ -2985,6 +3007,7 @@
             applySavedSettings(settings);
             reportRuntimeProblem();
             loadedInferenceProvider = settings.inference_provider;
+            loadedSecondaryModelId = settings.secondary_model_id ?? null;
             settingsFormLoads += 1;
             accessibilityFormFilled = true;
             const read = await readBlockedLists(settings);

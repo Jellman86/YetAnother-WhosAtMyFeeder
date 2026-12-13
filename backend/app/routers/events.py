@@ -2802,7 +2802,8 @@ async def second_opinion_event(
             detail="No second-opinion model is configured. Choose one in Settings under Models.",
         )
 
-    if getattr(detection, "observation_source", "frigate") == "frigate":
+    is_frigate = getattr(detection, "observation_source", "frigate") == "frigate"
+    if is_frigate:
         event_data, _event_error = await frigate_client.get_event_with_error(event_id, timeout=8.0)
     else:
         event_data = None
@@ -2811,6 +2812,7 @@ async def second_opinion_event(
         event_data=event_data,
         media_cache_service=media_cache,
         frigate_client_service=frigate_client,
+        allow_frigate_fallback=is_frigate,
     )
     if not snapshot_data:
         raise HTTPException(

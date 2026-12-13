@@ -90,3 +90,29 @@ export function candidateRequestSpecies(candidate: SecondOpinionCandidate): stri
         candidate.label.trim()
     );
 }
+
+/**
+ * Reconciles the Settings form's `secondary_model_id` after an out-of-band model activation
+ * clears or updates it on the server. Adopts the saved server value when the owner has not
+ * edited the selector (or when an unsaved draft now collides with the newly active model),
+ * while preserving unrelated unsaved edits.
+ */
+export function reconcileSavedSecondaryModel(
+    reportedSaved: string | null | undefined,
+    activeModelId: string | null | undefined,
+    loadedInForm: string | null,
+    currentInForm: string | null
+): { saved: string | null; form: string | null } {
+    const saved = canonicalModelId(reportedSaved) || null;
+    const active = canonicalModelId(activeModelId) || null;
+    const current = canonicalModelId(currentInForm) || null;
+    const loaded = canonicalModelId(loadedInForm) || null;
+
+    if (current === loaded) {
+        return { saved, form: saved };
+    }
+    if (active && current === active) {
+        return { saved, form: saved };
+    }
+    return { saved, form: currentInForm };
+}

@@ -7,6 +7,7 @@ import {
     candidateRequestSpecies,
     canonicalModelId,
     eligibleSecondOpinionModels,
+    reconcileSavedSecondaryModel,
     secondOpinionModelConfigured
 } from './second-opinion';
 
@@ -155,5 +156,22 @@ describe('second-opinion frontend helpers', () => {
                 score: 0.91
             })
         ).toBe(true);
+    });
+
+    it('reconciles secondary_model_id in Settings after activating a model without creating false dirty state', () => {
+        // Saved secondary promoted to active -> server clears secondary_model_id to null; form adopts null.
+        expect(
+            reconcileSavedSecondaryModel(null, 'convnext_large_inat21', 'convnext_large_inat21', 'convnext_large_inat21')
+        ).toEqual({ saved: null, form: null });
+
+        // Unsaved draft now collides with newly activated model -> form clears to avoid HTTP 422.
+        expect(
+            reconcileSavedSecondaryModel(null, 'convnext_large_inat21', null, 'convnext_large_inat21')
+        ).toEqual({ saved: null, form: null });
+
+        // Unrelated unsaved draft stays intact.
+        expect(
+            reconcileSavedSecondaryModel(null, 'convnext_large_inat21', null, 'eva02_large_inat21')
+        ).toEqual({ saved: null, form: 'eva02_large_inat21' });
     });
 });
