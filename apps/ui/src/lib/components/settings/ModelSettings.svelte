@@ -193,7 +193,6 @@
                         aria-labelledby="setting-secondary-model"
                         aria-describedby={secondOpinionOptions.length === 0 || secondaryMatchesActive || secondaryMissingFromInstalled ? 'secondary-model-id-note' : undefined}
                         value={secondaryModelId ?? ''}
-                        disabled={secondOpinionOptions.length === 0 && !secondaryModelId}
                         onchange={(event) => {
                             const next = event.currentTarget.value.trim();
                             secondaryModelId = next || null;
