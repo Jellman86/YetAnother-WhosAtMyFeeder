@@ -740,3 +740,136 @@ async def test_delete_model_clears_configured_secondary_model_and_invalidates_wo
         event = broadcast.await_args.args[0]
         assert event["type"] == "settings_updated"
         assert event["data"]["changed_fields"] == ["secondary_model_id"]
+
+
+@pytest.mark.asyncio
+async def test_delete_regional_variant_clears_family_secondary_model_only_when_no_variant_remains(
+    client: httpx.AsyncClient,
+):
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+    settings.classification.secondary_model_id = "small_birds"
+
+    with (
+        patch.object(model_manager, "delete_installed_model", return_value=2048),
+        patch(
+            "app.services.second_opinion_service.second_opinion_service.invalidate",
+            new=AsyncMock(),
+        ) as invalidate,
+        patch(
+            "app.services.broadcaster.broadcaster.broadcast",
+            new=AsyncMock(),
+        ) as broadcast,
+    ):
+        # When another regional variant is still installed, keep secondary_model_id set to the family id.
+        with patch.object(model_manager, "is_classifier_installed", return_value=True):
+            kept = await client.delete("/api/models/small_birds/na")
+            assert kept.status_code == 200, kept.text
+            invalidate.assert_awaited_with("small_birds/na")
+            assert settings.classification.secondary_model_id == "small_birds"
+            broadcast.assert_not_awaited()
+
+        # Deleting the last installed regional variant clears the family secondary_model_id.
+        with patch.object(model_manager, "is_classifier_installed", return_value=False):
+            cleared = await client.delete("/api/models/small_birds/eu")
+            assert cleared.status_code == 200, cleared.text
+            invalidate.assert_awaited_with("small_birds/eu")
+            assert settings.classification.secondary_model_id is None
+            broadcast.assert_awaited_once()
+            event = broadcast.await_args.args[0]
+            assert event["type"] == "settings_updated"
+            assert event["data"]["changed_fields"] == ["secondary_model_id"]
+
+
+@pytest.mark.asyncio
+async def test_second_opinion_ndjson_client_disconnect_cancels_worker_classify():
+    import asyncio
+
+    settings.auth.enabled = False
+    settings.classification.secondary_model_id = "convnext_large_inat21"
+    event_id = "evt-second-opinion-disconnect"
+    await _insert_detection(
+        event_id,
+        display_name="House Sparrow",
+        category_name="House Sparrow",
+        scientific_name="Passer domesticus",
+        common_name="House Sparrow",
+        taxa_id=13858,
+    )
+
+    classify_started = asyncio.Event()
+    classify_cancelled = asyncio.Event()
+
+    async def slow_classify(*_args, on_stage=None, **_kwargs):
+        if on_stage is not None:
+            on_stage("loading_model", False)
+        classify_started.set()
+        try:
+            await asyncio.sleep(30.0)
+        except asyncio.CancelledError:
+            classify_cancelled.set()
+            raise
+
+    sent_messages: list[dict] = []
+    disconnect_now = asyncio.Event()
+    receive_calls = 0
+
+    async def receive():
+        nonlocal receive_calls
+        receive_calls += 1
+        if receive_calls == 1:
+            return {"type": "http.request", "body": b"{}", "more_body": False}
+        await disconnect_now.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        sent_messages.append(message)
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": f"/api/events/{event_id}/second-opinion",
+        "raw_path": f"/api/events/{event_id}/second-opinion".encode(),
+        "query_string": b"",
+        "headers": [
+            (b"accept", b"application/x-ndjson"),
+            (b"content-type", b"application/json"),
+            (b"host", b"test"),
+        ],
+        "client": ("127.0.0.1", 12345),
+        "server": ("test", 80),
+    }
+
+    try:
+        with (
+            patch(
+                "app.routers.events.frigate_client.get_event_with_error",
+                new=AsyncMock(return_value=(None, None)),
+            ),
+            patch(
+                "app.routers.events.load_snapshot_classification_input",
+                new=AsyncMock(
+                    return_value=(
+                        _sample_jpeg_bytes(),
+                        ClassificationInputProvenance(input_source="cached_snapshot", is_cropped=False),
+                    )
+                ),
+            ),
+            patch(
+                "app.routers.events.second_opinion_service.classify",
+                side_effect=slow_classify,
+            ),
+        ):
+            asgi_task = asyncio.create_task(app(scope, receive, send))
+            await asyncio.wait_for(classify_started.wait(), timeout=5.0)
+            disconnect_now.set()
+            await asyncio.wait_for(classify_cancelled.wait(), timeout=5.0)
+            await asyncio.wait_for(asgi_task, timeout=5.0)
+
+        assert classify_cancelled.is_set()
+        assert any(msg.get("type") == "http.response.start" and msg.get("status") == 200 for msg in sent_messages)
+    finally:
+        await _delete_detection(event_id)

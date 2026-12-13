@@ -33,6 +33,7 @@
         onopenlocationsettings,
         oncheckfinderdevices,
         ondownloadcomplete,
+        onmodeldeleted,
         firstLoadSettled = $bindable(false),
         availableModels = $bindable<ModelMetadata[]>([]),
         installedModels = $bindable<InstalledModel[]>([]),
@@ -52,6 +53,8 @@
         oncheckfinderdevices?: (modelId: string) => Promise<void>;
         /** Fired once a polled download finishes and the installed model list has refreshed. */
         ondownloadcomplete?: (modelId: string) => void;
+        /** Fired after an installed model's files are deleted and installedModels has refreshed. */
+        onmodeldeleted?: (modelId: string) => void;
         /**
          * True once the first read of the models has settled, and it stays true. How tall the list
          * is depends on what is installed, so the tab shows what follows it only from then on.
@@ -443,6 +446,8 @@
             const result = await deleteModel(model.id);
             installedModels = await fetchInstalledModels();
             await settingsStore.load().catch(() => undefined);
+            await onruntimechange?.();
+            onmodeldeleted?.(model.id);
             const freed = formatBytes(result.bytes_freed ?? 0);
             if (freed) {
                 deleteNotice = t('settings.detection.model_manager_delete_done', 'Deleted. {size} reclaimed.').replace('{size}', freed);

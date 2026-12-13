@@ -331,6 +331,15 @@ test('Settings disables second-opinion selection when only one model is installe
     await expect.poll(() => deletedModelId).toBe('rope_vit_b14_inat21');
     await expect(select).toBeDisabled();
     await expect(saveBar(page)).toHaveCount(0);
+
+    // Re-downloading and refreshing must not silently wipe the newly auto-selected draft.
+    downloadPolls = 0;
+    await page.locator('[data-second-opinion-download-button]').click();
+    await expect(select).toBeEnabled({ timeout: 10_000 });
+    await expect(select).toHaveValue('rope_vit_b14_inat21');
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(select).toHaveValue('rope_vit_b14_inat21');
+    await expect(saveBar(page)).toBeVisible();
 });
 
 test('Record second-opinion flow shows real model name, staged progress, Cancel, side-by-side comparison, and one-click apply', async ({ page }) => {
@@ -496,8 +505,13 @@ test('Record second-opinion flow shows real model name, staged progress, Cancel,
     await expect.poll(() => patchPayloads.length).toBe(1);
     expect(patchPayloads[0].display_name).toBe('Corvus corone');
     await expect(page.getByRole('heading', { name: 'Carrion Crow', exact: true })).toBeVisible();
-    // Once applied, the top candidate now matches the record.
-    await expect(page.locator('[data-second-opinion-result="agrees"]')).toBeVisible();
+    // Once applied, the top candidate now matches the record and Current record honestly reflects the owner's choice.
+    const agreedPanel = page.locator('[data-second-opinion-result="agrees"]');
+    await expect(agreedPanel).toBeVisible();
+    const currentRecordCard = agreedPanel.locator('[data-second-opinion-comparison] > div').first();
+    await expect(currentRecordCard).toContainText('Identified by you');
+    await expect(currentRecordCard).not.toContainText('Small Birds');
+    await expect(currentRecordCard).not.toContainText('%');
 
     // Closing collapses back to the idle row cleanly.
     await page.locator('[data-second-opinion-close]').click();

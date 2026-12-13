@@ -7,6 +7,7 @@
     import ModelManager from '../../pages/models/ModelManager.svelte';
     import type { ClassifierStatus, DownloadProgress, InstalledModel, ModelMetadata } from '../../api';
     import { BIRD_MODEL_REGION_OVERRIDE_VALUES, type BirdModelRegionOverride } from '../../settings/bird-model-region-override';
+    import { canonicalModelId } from '../../utils/second-opinion';
     import type { BirdFinder, BirdFinderProvider } from '../../settings/bird-finder';
     import type { DeviceCheck } from '../../settings/device-check.svelte';
     import SettingsCard from './_primitives/SettingsCard.svelte';
@@ -52,10 +53,10 @@
     } = $props();
 
     let modelManagerRef = $state<ModelManager | null>(null);
+    let secondOpinionSettingsRef = $state<SecondOpinionSettings | null>(null);
     let availableModels = $state<ModelMetadata[]>([]);
     let installedModels = $state<InstalledModel[]>([]);
     let downloadStatuses = $state<Record<string, DownloadProgress>>({});
-    let lastCompletedDownloadId = $state<string | null>(null);
     const activeModelId = $derived(
         classifierStatus?.effective_model_id
             ?? classifierStatus?.active_model_id
@@ -72,7 +73,23 @@
     }
 
     function handleModelDownloadComplete(modelId: string): void {
-        lastCompletedDownloadId = modelId;
+        secondOpinionSettingsRef?.notifyDownloadCompleted(modelId);
+    }
+
+    function handleModelDeleted(modelId: string): void {
+        if (!secondaryModelId) return;
+        const deletedCanonical = canonicalModelId(modelId);
+        const deletedBase = canonicalModelId(modelId.split('/')[0]);
+        const currentSecondary = canonicalModelId(secondaryModelId);
+        const matchesDeleted = currentSecondary === deletedCanonical || currentSecondary === deletedBase;
+        if (!matchesDeleted) return;
+        const stillInstalled = installedModels.some(
+            (model) => model.ready !== false && canonicalModelId(model.id) === currentSecondary
+        );
+        if (!stillInstalled) {
+            secondaryModelId = null;
+            secondOpinionSettingsRef?.clearAutoSelectedNotice();
+        }
     }
 
     const RUNTIME_REPORT_ID = 'detection-runtime-report';
@@ -182,6 +199,7 @@
                 onruntimechange={onrefreshclassifierstatus}
                 oncheckfinderdevices={checkFinderDevices}
                 ondownloadcomplete={handleModelDownloadComplete}
+                onmodeldeleted={handleModelDeleted}
                 bind:firstLoadSettled={modelsListed}
                 bind:availableModels
                 bind:installedModels
@@ -197,12 +215,12 @@
                 layout="stacked"
             >
                 <SecondOpinionSettings
+                    bind:this={secondOpinionSettingsRef}
                     bind:secondaryModelId
                     {activeModelId}
                     {availableModels}
                     {installedModels}
                     {downloadStatuses}
-                    {lastCompletedDownloadId}
                     onDownloadModel={downloadSecondOpinionModel}
                     onDeleteModel={deleteSecondOpinionModel}
                 />

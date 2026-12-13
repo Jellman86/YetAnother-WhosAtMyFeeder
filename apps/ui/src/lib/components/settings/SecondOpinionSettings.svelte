@@ -21,8 +21,7 @@
         installedModels,
         downloadStatuses,
         onDownloadModel,
-        onDeleteModel,
-        lastCompletedDownloadId = null
+        onDeleteModel
     }: {
         secondaryModelId?: string | null;
         activeModelId: string | null;
@@ -31,7 +30,6 @@
         downloadStatuses: Record<string, DownloadProgress>;
         onDownloadModel: (model: ModelMetadata) => Promise<void>;
         onDeleteModel: (model: InstalledModel | ModelMetadata) => Promise<boolean>;
-        lastCompletedDownloadId?: string | null;
     } = $props();
 
     let downloadDisclosureOpen = $state(false);
@@ -160,20 +158,14 @@
         downloadableOptions.length > 0 && (downloadPanelForcedOpen || downloadDisclosureOpen)
     );
 
-    $effect(() => {
-        const targetId = pendingAutoSelectId;
-        if (!targetId) return;
-        const completedId = lastCompletedDownloadId;
+    export function notifyDownloadCompleted(modelId: string): void {
+        if (!pendingAutoSelectId) return;
+        if (canonicalModelId(modelId) !== canonicalModelId(pendingAutoSelectId)) return;
         const readyMatch = installedOptions.find(
-            (model) => canonicalModelId(model.id) === canonicalModelId(targetId)
+            (model) => canonicalModelId(model.id) === canonicalModelId(modelId)
         );
         if (!readyMatch) {
-            if (downloadStatuses[targetId]?.status === 'error') {
-                pendingAutoSelectId = null;
-            }
-            return;
-        }
-        if (isDownloading(targetId) && canonicalModelId(completedId) !== canonicalModelId(targetId)) {
+            pendingAutoSelectId = null;
             return;
         }
         const catalogEntry = availableModels.find(
@@ -186,12 +178,19 @@
         });
         pendingAutoSelectId = null;
         downloadDisclosureOpen = false;
-    });
+    }
+
+    export function clearAutoSelectedNotice(): void {
+        autoSelectedModelName = null;
+    }
 
     async function handleDownloadForSecondOpinion(model: ModelMetadata): Promise<void> {
         autoSelectedModelName = null;
         pendingAutoSelectId = model.id;
         await onDownloadModel(model);
+        if (downloadStatuses[model.id]?.status === 'error') {
+            pendingAutoSelectId = null;
+        }
     }
 
     async function handleDeleteSelected(): Promise<void> {

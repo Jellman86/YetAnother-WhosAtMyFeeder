@@ -160,8 +160,11 @@ describe('identificationModelShortName', () => {
         expect(identificationModelShortName({ id: 'model.tflite' })).toBe('MobileNet V2');
     });
 
-    it('strips bracketed marketing suffixes when a catalogue name is provided', () => {
+    it('keeps short names invariant whether catalogue metadata is supplied or omitted', () => {
         expect(identificationModelShortName({ id: 'eva02_large_inat21', name: 'EVA-02 Large (Elite Accuracy)' })).toBe('EVA-02 Large');
+        expect(identificationModelShortName({ id: 'dinov2_b14_inat21_metadata_336', name: 'DINOv2 B/14 with location' })).toBe('DINOv2 B/14');
+        expect(identificationModelShortName({ id: 'bioclip25_inat9025', name: 'BioCLIP 2.5 Wildlife (9,025-class head)' })).toBe('BioCLIP 2.5');
+        expect(identificationModelShortName({ id: 'custom_net', name: 'Custom Net (Fast)' })).toBe('Custom Net');
     });
 
     it('falls back cleanly for custom ids', () => {

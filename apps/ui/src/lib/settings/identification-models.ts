@@ -119,12 +119,13 @@ function stripCatalogueSuffix(name: string): string {
 export function identificationModelShortName(model: { id: string; name?: string | null }): string {
     const id = familyId(model.id);
     const known = MODEL_SHORT_NAMES[id];
+    if (known) return known;
     const supplied = (model.name ?? '').trim();
     if (supplied) {
         const stripped = stripCatalogueSuffix(supplied);
         if (stripped) return stripped;
     }
-    return known || model.id;
+    return model.id;
 }
 
 export function identificationModelName(

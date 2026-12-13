@@ -2998,8 +2998,26 @@
         showBlockedLists(next);
     }
 
+    async function reconcileExternalSecondaryModelChange(): Promise<void> {
+        if (saving || settingsFormLoads === 0) return;
+        let saved: SettingsPayload;
+        try {
+            saved = await fetchSettings();
+        } catch {
+            return;
+        }
+        if (saving) return;
+        adoptSavedSecondaryModel(
+            saved.secondary_model_id,
+            saved.active_model_id ?? classifierStatus?.effective_model_id ?? classifierStatus?.active_model_id ?? null
+        );
+    }
+
     onMount(() => subscribeSettingsChanged((changedFields) => {
         if (blockedListsMayHaveChanged(changedFields)) noticeBlockedListsChanged();
+        if (changedFields === null || changedFields.includes('secondary_model_id')) {
+            void reconcileExternalSecondaryModelChange();
+        }
     }));
 
     // A notice kept while the lists held edits is followed once they no longer do: after Discard

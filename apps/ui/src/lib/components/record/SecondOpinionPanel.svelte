@@ -12,6 +12,7 @@
     import { authStore } from '../../stores/auth.svelte';
     import { settingsStore } from '../../stores/settings.svelte';
     import { birdNames } from '../../naming';
+    import { getDetectionClassificationSource } from '../../detection-classification-source';
     import { identificationModelShortName } from '../../settings/identification-models';
     import { deviceName } from '../../utils/instance-facts';
     import {
@@ -100,15 +101,16 @@
             ? identificationModelShortName({ id: result.model_id, name: result.model_name })
             : configuredModelName
     );
-    const currentModelName = $derived.by(() => {
-        const id = detection.model_id ?? settingsStore.settings?.active_model_id ?? null;
-        if (!id) return null;
-        return identificationModelShortName({
-            id,
-            name: detection.model_id ? detection.model_name : null
-        });
-    });
-    const usedVideoAnalysis = $derived(detection.video_classification_status === 'completed');
+    const currentSource = $derived(getDetectionClassificationSource(detection));
+    const currentModelName = $derived(
+        currentSource !== 'manual' && detection.model_id
+            ? identificationModelShortName({
+                  id: detection.model_id,
+                  name: detection.model_name
+              })
+            : null
+    );
+    const usedVideoAnalysis = $derived(currentSource === 'video');
     const resultDevice = $derived(deviceName(result?.provider));
     const currentNaming = $derived(
         $birdNames(
@@ -121,7 +123,7 @@
             preferSci
         )
     );
-    const currentScore = $derived(formatScore(detection.score));
+    const currentScore = $derived(currentSource === 'manual' ? '' : formatScore(detection.score));
     const topCandidates = $derived(result ? result.candidates.slice(0, 3) : []);
     const topAgreesNow = $derived(
         result && result.candidates.length > 0
@@ -315,7 +317,7 @@
                 </p>
                 <button
                     type="button"
-                    class="btn btn-secondary min-h-11 shrink-0 px-3.5 text-sm"
+                    class="btn btn-secondary min-h-11 max-w-full shrink-0 px-3.5 text-sm"
                     disabled={busy}
                     onclick={runCheck}
                     data-second-opinion-trigger
@@ -473,9 +475,11 @@
                                             {$_('detection.second_opinion.current_record', { default: 'Current record' })}
                                         </span>
                                         <span>
-                                            {usedVideoAnalysis
-                                                ? $_('detection.second_opinion.source_video', { default: 'Video analysis' })
-                                                : $_('detection.second_opinion.source_snapshot', { default: 'Snapshot' })}
+                                            {currentSource === 'manual'
+                                                ? $_('detection.identified_by_you', { default: 'Identified by you' })
+                                                : usedVideoAnalysis
+                                                    ? $_('detection.second_opinion.source_video', { default: 'Video analysis' })
+                                                    : $_('detection.second_opinion.source_snapshot', { default: 'Snapshot' })}
                                         </span>
                                     </div>
                                     <p class="mt-1 text-sm font-semibold text-strong wrap-break-word">
@@ -487,12 +491,14 @@
                                         </p>
                                     {/if}
                                 </div>
-                                <div class="flex items-center justify-between gap-2 text-xs text-muted">
-                                    <span class="min-w-0 truncate">{currentModelName ?? ''}</span>
-                                    {#if currentScore}
-                                        <span class="shrink-0 font-semibold tabular-nums text-ink">{currentScore}</span>
-                                    {/if}
-                                </div>
+                                {#if currentModelName || currentScore}
+                                    <div class="flex items-center justify-between gap-2 text-xs text-muted">
+                                        <span class="min-w-0 truncate">{currentModelName ?? ''}</span>
+                                        {#if currentScore}
+                                            <span class="shrink-0 font-semibold tabular-nums text-ink">{currentScore}</span>
+                                        {/if}
+                                    </div>
+                                {/if}
                             </div>
 
                             <div class="flex flex-col justify-between gap-2 rounded-lg border border-line-soft bg-surface-raised p-2.5">
@@ -548,14 +554,14 @@
                                                 </p>
                                             {/if}
                                         </div>
-                                        <div class="flex shrink-0 items-center gap-2">
+                                        <div class="flex max-w-full shrink-0 flex-wrap items-center gap-2">
                                             <span class="text-xs font-semibold tabular-nums text-ink">
                                                 {formatScore(candidate.score)}
                                             </span>
                                             {#if !matchesCurrent && candidateCanBeApplied(candidate)}
                                                 <button
                                                     type="button"
-                                                    class="btn btn-secondary min-h-11 px-3 text-xs"
+                                                    class="btn btn-secondary min-h-11 max-w-full px-3 text-xs"
                                                     disabled={busy || applyingLabel !== null}
                                                     onclick={() => void handleUseCandidate(candidate)}
                                                     data-second-opinion-use={candidate.label}

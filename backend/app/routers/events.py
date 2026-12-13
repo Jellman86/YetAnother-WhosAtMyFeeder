@@ -3010,7 +3010,12 @@ async def second_opinion_event(
         task = asyncio.create_task(_run())
         try:
             while True:
-                line = await queue.get()
+                try:
+                    line = await asyncio.wait_for(queue.get(), timeout=0.25)
+                except TimeoutError:
+                    if await request.is_disconnected():
+                        break
+                    continue
                 if line is None:
                     break
                 yield line
