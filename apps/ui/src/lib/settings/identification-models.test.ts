@@ -5,6 +5,7 @@ import type { ClassifierStatus, ModelMetadata } from '../api/classifier';
 import {
     identificationModelLabel,
     identificationModelName,
+    identificationModelShortName,
     identificationStatus,
     modelFactsLine,
     recommendIdentificationModel,
@@ -148,6 +149,23 @@ describe('identificationModelLabel', () => {
 
     it('is the identifier when the catalogue has not been read, so a row is never unnamed', () => {
         expect(identificationModelLabel({ id: 'brand_new' }, translate)).toBe('brand_new');
+    });
+});
+
+describe('identificationModelShortName', () => {
+    it('returns compact model names for known registry ids even without catalogue metadata', () => {
+        expect(identificationModelShortName({ id: 'rope_vit_b14_inat21' })).toBe('RoPE ViT-B14');
+        expect(identificationModelShortName({ id: 'convnext_large_inat21' })).toBe('ConvNeXt Large');
+        expect(identificationModelShortName({ id: 'dinov2_b14_inat21_metadata_336' })).toBe('DINOv2 B/14');
+        expect(identificationModelShortName({ id: 'model.tflite' })).toBe('MobileNet V2');
+    });
+
+    it('strips bracketed marketing suffixes when a catalogue name is provided', () => {
+        expect(identificationModelShortName({ id: 'eva02_large_inat21', name: 'EVA-02 Large (Elite Accuracy)' })).toBe('EVA-02 Large');
+    });
+
+    it('falls back cleanly for custom ids', () => {
+        expect(identificationModelShortName({ id: 'custom_net' })).toBe('custom_net');
     });
 });
 

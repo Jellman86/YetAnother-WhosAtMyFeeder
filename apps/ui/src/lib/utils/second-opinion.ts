@@ -1,7 +1,14 @@
-import type { InstalledModel } from '../api/classifier';
+import type { InstalledModel, ModelMetadata } from '../api/classifier';
 import type { SecondOpinionCandidate } from '../api/events';
 import type { Detection } from '../api/types';
 import { isUnknownBirdLabel } from './count-scene';
+
+export type SecondOpinionStage = 'preparing' | 'loading_model' | 'classifying' | 'comparing';
+
+export interface SecondOpinionProgressState {
+    step: 1 | 2 | 3;
+    segments: readonly [number, number, number];
+}
 
 const BUNDLED_MODEL_ID = 'mobilenet_v2_birds';
 
@@ -42,6 +49,54 @@ export function eligibleSecondOpinionModels(
         const id = canonicalModelId(model.id);
         return Boolean(id) && id !== active;
     });
+}
+
+/**
+ * Classifier models from the catalogue that can be downloaded for second opinions without
+ * duplicating the active model or models already installed and ready on disk.
+ */
+export function downloadableSecondOpinionModels(
+    available: readonly ModelMetadata[],
+    installed: readonly InstalledModel[],
+    activeModelId: string | null | undefined
+): ModelMetadata[] {
+    const active = canonicalModelId(activeModelId);
+    const readyIds = new Set(
+        installed
+            .filter((model) => model.ready !== false)
+            .map((model) => canonicalModelId(model.id))
+            .filter(Boolean)
+    );
+    return available
+        .filter((model) => {
+            const artifactKind = (model.artifact_kind ?? 'classifier').toLowerCase();
+            if (artifactKind !== 'classifier') return false;
+            const id = canonicalModelId(model.id);
+            if (!id || id === active) return false;
+            return !readyIds.has(id);
+        })
+        .sort((a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999));
+}
+
+export function secondOpinionProgress(stage: SecondOpinionStage): SecondOpinionProgressState {
+    switch (stage) {
+        case 'preparing':
+            return { step: 1, segments: [25, 0, 0] };
+        case 'loading_model':
+            return { step: 1, segments: [60, 0, 0] };
+        case 'classifying':
+            return { step: 2, segments: [100, 60, 0] };
+        case 'comparing':
+            return { step: 3, segments: [100, 100, 70] };
+    }
+}
+
+export function formatSecondOpinionDuration(latencyMs: number): string {
+    if (!Number.isFinite(latencyMs) || latencyMs <= 0) return '0\u00a0ms';
+    if (latencyMs < 1000) return `${Math.round(latencyMs)}\u00a0ms`;
+    const seconds = latencyMs / 1000;
+    if (seconds >= 60) return `${Math.round(seconds)}\u00a0s`;
+    return `${(Math.round(latencyMs / 100) / 10).toFixed(1)}\u00a0s`;
 }
 
 function normalizeSecondaryModel(value: string | null | undefined): string | null {

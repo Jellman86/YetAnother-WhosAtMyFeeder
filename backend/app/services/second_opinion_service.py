@@ -67,6 +67,20 @@ class SecondOpinionRunResult:
     latency_ms: int
     model_sha256: str | None
     results: list[dict[str, Any]]
+    cold_start: bool = False
+
+
+def _notify_stage(
+    on_stage: Callable[[str, bool], None] | None,
+    stage: str,
+    warm: bool,
+) -> None:
+    if on_stage is None:
+        return
+    try:
+        on_stage(stage, warm)
+    except Exception:
+        pass
 
 
 def _encode_image_png_b64(image: Image.Image) -> str:
@@ -167,6 +181,13 @@ class SecondOpinionService:
         spec_runtime = str(spec.get("runtime") or "").strip() or None
         return target_model_id, model_name, spec_runtime
 
+    def _is_worker_warm_locked(self, target_model_id: str) -> bool:
+        if self._worker is None:
+            return False
+        status = self._worker.get_status()
+        healthy = bool(isinstance(status, dict) and status.get("ready") and not status.get("transport_closed"))
+        return healthy and models_are_same(self._warm_model_id, target_model_id)
+
     async def classify(
         self,
         image: Image.Image,
@@ -174,6 +195,7 @@ class SecondOpinionService:
         model_id: str | None = None,
         camera_name: str | None = None,
         input_context: dict[str, Any] | None = None,
+        on_stage: Callable[[str, bool], None] | None = None,
     ) -> SecondOpinionRunResult:
         """Run one image through the isolated second-opinion worker."""
         target_model_id, model_name, spec_runtime = self._resolve_and_validate_target(model_id)
@@ -182,7 +204,11 @@ class SecondOpinionService:
         async with self._lock:
             self._cancel_idle_timer()
             started = time.monotonic()
+            is_warm = self._is_worker_warm_locked(target_model_id)
+            if not is_warm:
+                _notify_stage(on_stage, "loading_model", False)
             worker = await self._ensure_worker_locked(target_model_id)
+            _notify_stage(on_stage, "classifying", is_warm)
 
             self._lease_counter += 1
             request_id = f"second-opinion-{uuid4().hex}"
@@ -267,13 +293,12 @@ class SecondOpinionService:
                 latency_ms=elapsed_ms,
                 model_sha256=model_sha256,
                 results=results,
+                cold_start=not is_warm,
             )
 
     async def _ensure_worker_locked(self, target_model_id: str) -> Any:
         if self._worker is not None:
-            status = self._worker.get_status()
-            healthy = bool(status.get("ready") and not status.get("transport_closed"))
-            if healthy and models_are_same(self._warm_model_id, target_model_id):
+            if self._is_worker_warm_locked(target_model_id):
                 return self._worker
             await self._terminate_worker_locked(kill=False)
 

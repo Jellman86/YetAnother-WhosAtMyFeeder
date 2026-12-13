@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import type { InstalledModel } from '../api/classifier';
+import type { InstalledModel, ModelMetadata } from '../api/classifier';
 import type { SecondOpinionCandidate } from '../api/events';
 import {
     candidateCanBeApplied,
     candidateMatchesDetection,
     candidateRequestSpecies,
     canonicalModelId,
+    downloadableSecondOpinionModels,
     eligibleSecondOpinionModels,
+    formatSecondOpinionDuration,
     reconcileSavedSecondaryModel,
-    secondOpinionModelConfigured
+    secondOpinionModelConfigured,
+    secondOpinionProgress
 } from './second-opinion';
 
 function installedModel(overrides: Partial<InstalledModel> & { id: string }): InstalledModel {
@@ -305,5 +308,57 @@ describe('second-opinion frontend helpers', () => {
         expect(
             reconcileSavedSecondaryModel('convnext_large_inat21', 'convnext_large_inat21', 'convnext_large_inat21', 'small_birds')
         ).toBeNull();
+    });
+
+    it('maps second-opinion stages to ordered 3-segment progress states', () => {
+        expect(secondOpinionProgress('preparing')).toEqual({ step: 1, segments: [25, 0, 0] });
+        expect(secondOpinionProgress('loading_model')).toEqual({ step: 1, segments: [60, 0, 0] });
+        expect(secondOpinionProgress('classifying')).toEqual({ step: 2, segments: [100, 60, 0] });
+        expect(secondOpinionProgress('comparing')).toEqual({ step: 3, segments: [100, 100, 70] });
+    });
+
+    it('formats second-opinion durations in ms under one second and seconds above', () => {
+        expect(formatSecondOpinionDuration(0)).toBe('0\u00a0ms');
+        expect(formatSecondOpinionDuration(420)).toBe('420\u00a0ms');
+        expect(formatSecondOpinionDuration(1450)).toBe('1.5\u00a0s');
+        expect(formatSecondOpinionDuration(20_340)).toBe('20.3\u00a0s');
+        expect(formatSecondOpinionDuration(65_400)).toBe('65\u00a0s');
+    });
+
+    it('filters downloadable second-opinion models to non-active, not-ready classifiers sorted by sort_order', () => {
+        const makeMeta = (id: string, overrides: Partial<ModelMetadata> = {}): ModelMetadata => ({
+            id,
+            name: id,
+            description: '',
+            architecture: 'test',
+            file_size_mb: 100,
+            accuracy_tier: 'High',
+            inference_speed: 'Medium',
+            runtime: 'onnx',
+            download_url: '',
+            labels_url: '',
+            input_size: 224,
+            artifact_kind: 'classifier',
+            tier: 'medium',
+            taxonomy_scope: 'birds_only',
+            recommended_for: '',
+            ...overrides
+        });
+
+        const available: ModelMetadata[] = [
+            makeMeta('small_birds', { sort_order: 1 }),
+            makeMeta('eva02_large_inat21', { sort_order: 5 }),
+            makeMeta('rope_vit_b14_inat21', { sort_order: 2 }),
+            makeMeta('convnext_large_inat21', { sort_order: 3 }),
+            makeMeta('rfdetr_nano', { artifact_kind: 'crop_detector', sort_order: 0 })
+        ];
+        const installed: InstalledModel[] = [
+            { id: 'small_birds', path: '/a', labels_path: '/a.txt', is_active: true, ready: true },
+            { id: 'convnext_large_inat21', path: '/b', labels_path: '/b.txt', is_active: false, ready: true },
+            { id: 'eva02_large_inat21', path: '/c', labels_path: '/c.txt', is_active: false, ready: false }
+        ];
+
+        const downloadable = downloadableSecondOpinionModels(available, installed, 'small_birds');
+        expect(downloadable.map((m) => m.id)).toEqual(['rope_vit_b14_inat21', 'eva02_large_inat21']);
     });
 });

@@ -73,6 +73,11 @@ const CONTROLS_OUTSIDE_ROWS: Record<string, { controls: Record<string, number>; 
         controls: { SettingsToggle: 1, input: 8, select: 1 },
         why: 'the cooldown, language, address, link and species filter, each a hand-built block with an entry of its own',
         foundBy: ['notification-cooldown-label', 'notification-language', 'notification-instance-url', 'notification-link-opens', 'notification-species-filter-section']
+    },
+    'SecondOpinionSettings.svelte': {
+        controls: { select: 3 },
+        why: 'the installed-model selector and inline download picker rendered inside the Second-opinion model SettingsRow',
+        foundBy: ['setting-secondary-model']
     }
 };
 

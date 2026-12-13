@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { openSettings, saveBar, saveButton } from './settings-page-mock';
 
@@ -194,11 +195,154 @@ test('Activating the configured second-opinion model clears it cleanly without d
     await expect(saveBar(page)).toHaveCount(0);
 });
 
-test('Record second-opinion flow compares candidates and applies a suggestion with one click', async ({ page }) => {
+test('Settings disables second-opinion selection when only one model is installed, downloads a second model with progress, and deletes it cleanly', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const ROPE_MODEL = {
+        id: 'rope_vit_b14_inat21',
+        name: 'RoPE ViT-B14 (Medium Accuracy)',
+        description: 'Balanced wildlife classifier.',
+        architecture: 'RoPE-ViT-B14',
+        file_size_mb: 340,
+        accuracy_tier: 'High',
+        inference_speed: 'Medium',
+        runtime: 'onnx',
+        download_url: '',
+        labels_url: '',
+        input_size: 224,
+        artifact_kind: 'classifier',
+        tier: 'medium',
+        taxonomy_scope: 'wildlife_wide',
+        recommended_for: 'Balanced wildlife',
+        sort_order: 2
+    };
+    let installedList = [INSTALLED_MODELS[0]];
+    let downloadPolls = 0;
+    let downloadStarted = false;
+    let deletedModelId: string | null = null;
+    let harnessRef: Awaited<ReturnType<typeof openSettings>> | undefined;
+
+    const harness = await openSettings(
+        page,
+        { secondary_model_id: null, active_model_id: 'small_birds' },
+        {
+            route: '/settings/models',
+            respond: (path, method) => {
+                if (path === '/api/models/installed') return { json: installedList };
+                if (path === '/api/models/available') {
+                    return { json: [INSTALLED_MODELS[0].metadata, ROPE_MODEL] };
+                }
+                if (path === '/api/models/activity') return { json: { activity: {} } };
+                if (path === '/api/models/rope_vit_b14_inat21/download' && method === 'POST') {
+                    downloadStarted = true;
+                    return { json: { status: 'pending', message: 'Download started' } };
+                }
+                if (path === '/api/models/download-status/rope_vit_b14_inat21') {
+                    downloadPolls += 1;
+                    if (downloadPolls === 1) {
+                        return {
+                            json: {
+                                model_id: 'rope_vit_b14_inat21',
+                                status: 'downloading',
+                                progress: 45
+                            }
+                        };
+                    }
+                    installedList = [
+                        INSTALLED_MODELS[0],
+                        {
+                            id: 'rope_vit_b14_inat21',
+                            path: '/data/models/rope_vit_b14_inat21/model.onnx',
+                            labels_path: '/data/models/rope_vit_b14_inat21/labels.txt',
+                            is_active: false,
+                            ready: true,
+                            validated: false,
+                            metadata: ROPE_MODEL
+                        }
+                    ];
+                    return {
+                        json: {
+                            model_id: 'rope_vit_b14_inat21',
+                            status: 'completed',
+                            progress: 100
+                        }
+                    };
+                }
+                if (path === '/api/models/rope_vit_b14_inat21' && method === 'DELETE') {
+                    deletedModelId = 'rope_vit_b14_inat21';
+                    installedList = [INSTALLED_MODELS[0]];
+                    harnessRef?.changeSaved({ secondary_model_id: null });
+                    return {
+                        json: {
+                            status: 'deleted',
+                            message: 'Deleted rope_vit_b14_inat21.',
+                            bytes_freed: 356_000_000
+                        }
+                    };
+                }
+                if (path === '/api/classifier/status') {
+                    return {
+                        json: {
+                            loaded: true,
+                            active_model_id: 'small_birds',
+                            effective_model_id: 'small_birds',
+                            effective_model_name: 'Small Birds',
+                            active_model_installed: true,
+                            active_provider: 'cpu',
+                            runtime_source: 'worker',
+                            labels_count: 707
+                        }
+                    };
+                }
+                return undefined;
+            }
+        }
+    );
+    harnessRef = harness;
+
+    // With only the active model installed, the selector is disabled and the inline downloader is open.
+    const select = page.locator('#secondary-model-id');
+    await expect(select).toBeVisible({ timeout: 15_000 });
+    await expect(select).toBeDisabled();
+    await expect(page.locator('[data-second-opinion-download-select]')).toBeVisible();
+    await expect(page.locator('[data-second-opinion-download-select]')).toContainText('RoPE ViT-B14');
+
+    // Start download for second opinion; progress bar appears and active model is never switched.
+    await page.locator('[data-second-opinion-download-button]').click();
+    await expect.poll(() => downloadStarted).toBe(true);
+    await expect(page.locator('[data-second-opinion-download-progress]')).toBeVisible();
+
+    const settingsAxe = await new AxeBuilder({ page }).include('[data-second-opinion-setting]').analyze();
+    expect(settingsAxe.violations).toEqual([]);
+
+    // Once complete, the selector enables and auto-selects RoPE ViT-B14 ready for Save.
+    await expect(select).toBeEnabled({ timeout: 10_000 });
+    await expect(select).toHaveValue('rope_vit_b14_inat21');
+    await expect(page.locator('[data-second-opinion-download-ready]')).toContainText('RoPE ViT-B14');
+    await expect(page.locator('[data-second-opinion-selected-card]')).toContainText('RoPE ViT-B14');
+
+    await saveButton(page).click();
+    await expect.poll(() => harness.writes.length).toBe(1);
+    expect(harness.writes[0].secondary_model_id).toBe('rope_vit_b14_inat21');
+    await expect(saveBar(page)).toHaveCount(0);
+
+    // Deleting the selected second-opinion model removes it and disables the selector again.
+    await page.locator('[data-second-opinion-delete]').click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete files' }).click();
+    await expect.poll(() => deletedModelId).toBe('rope_vit_b14_inat21');
+    await expect(select).toBeDisabled();
+    await expect(saveBar(page)).toHaveCount(0);
+});
+
+test('Record second-opinion flow shows real model name, staged progress, Cancel, side-by-side comparison, and one-click apply', async ({ page }) => {
     const patchPayloads: Array<Record<string, unknown>> = [];
-    let releaseSecondOpinion!: () => void;
-    const secondOpinionGate = new Promise<void>((resolve) => {
-        releaseSecondOpinion = resolve;
+    let requestCount = 0;
+    let releaseFirstRequest!: () => void;
+    const firstRequestGate = new Promise<void>((resolve) => {
+        releaseFirstRequest = resolve;
+    });
+    let releaseSecondRequest!: () => void;
+    const secondRequestGate = new Promise<void>((resolve) => {
+        releaseSecondRequest = resolve;
     });
 
     await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
@@ -209,36 +353,55 @@ test('Record second-opinion flow compares candidates and applies a suggestion wi
         const path = url.pathname;
 
         if (path === '/api/events/record-layout-long/second-opinion' && request.method() === 'POST') {
-            await secondOpinionGate;
+            requestCount += 1;
+            const currentCall = requestCount;
+            if (currentCall === 1) {
+                await firstRequestGate;
+                return route.abort();
+            }
+            await secondRequestGate;
+            const ndjson = [
+                JSON.stringify({ type: 'stage', stage: 'preparing' }),
+                JSON.stringify({ type: 'stage', stage: 'loading_model', warm: false }),
+                JSON.stringify({ type: 'stage', stage: 'classifying', warm: false }),
+                JSON.stringify({ type: 'stage', stage: 'comparing' }),
+                JSON.stringify({
+                    type: 'result',
+                    data: {
+                        event_id: 'record-layout-long',
+                        model_id: 'convnext_large_inat21',
+                        model_name: 'ConvNeXt Large (High Accuracy)',
+                        runtime: 'onnxruntime',
+                        provider: 'intel_npu',
+                        latency_ms: 4200,
+                        cold_start: true,
+                        agrees: false,
+                        current_species: 'Eurasian Magpie',
+                        candidates: [
+                            {
+                                label: 'Corvus corone',
+                                display_name: 'Carrion Crow',
+                                scientific_name: 'Corvus corone',
+                                common_name: 'Carrion Crow',
+                                taxa_id: 8001,
+                                score: 0.93
+                            },
+                            {
+                                label: 'Pica pica',
+                                display_name: 'Eurasian Magpie',
+                                scientific_name: 'Pica pica',
+                                common_name: 'Eurasian Magpie',
+                                taxa_id: 8002,
+                                score: 0.05
+                            }
+                        ]
+                    }
+                })
+            ].join('\n') + '\n';
             return route.fulfill({
-                json: {
-                    event_id: 'record-layout-long',
-                    model_id: 'convnext_large_inat21',
-                    model_name: 'ConvNeXt Large (High Accuracy)',
-                    runtime: 'onnxruntime',
-                    provider: 'cpu',
-                    latency_ms: 148,
-                    agrees: false,
-                    current_species: 'Eurasian Magpie',
-                    candidates: [
-                        {
-                            label: 'Corvus corone',
-                            display_name: 'Carrion Crow',
-                            scientific_name: 'Corvus corone',
-                            common_name: 'Carrion Crow',
-                            taxa_id: 8001,
-                            score: 0.93
-                        },
-                        {
-                            label: 'Pica pica',
-                            display_name: 'Eurasian Magpie',
-                            scientific_name: 'Pica pica',
-                            common_name: 'Eurasian Magpie',
-                            taxa_id: 8002,
-                            score: 0.05
-                        }
-                    ]
-                }
+                status: 200,
+                contentType: 'application/x-ndjson',
+                body: ndjson
             });
         }
 
@@ -278,21 +441,49 @@ test('Record second-opinion flow compares candidates and applies a suggestion wi
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/browser-tests/record-layout.html?secondaryModel=convnext_large_inat21');
 
+    // Button uses the real model short name, never the Settings purpose phrase.
     const trigger = page.locator('[data-second-opinion-trigger]');
     await expect(trigger).toBeVisible({ timeout: 15_000 });
-    await expect(trigger).toContainText('Check with Birds and wildlife, high accuracy');
+    await expect(trigger).toContainText('Check with ConvNeXt Large');
+    await expect(trigger).not.toContainText('Birds and wildlife');
 
+    // Pressing Check transforms the slot into the progress card; Cancel returns cleanly to idle.
     await trigger.click();
-    await expect(page.locator('[data-second-opinion-loading]')).toBeVisible();
-    await expect(page.locator('[data-second-opinion-loading]')).toContainText('Loading Birds and wildlife, high accuracy');
+    const loadingPanel = page.locator('[data-second-opinion-loading]');
+    await expect(loadingPanel).toBeVisible();
+    await expect(loadingPanel).toContainText('ConvNeXt Large');
+    await expect(loadingPanel.getByRole('progressbar')).toBeVisible();
 
-    releaseSecondOpinion();
+    const loadingAxe = await new AxeBuilder({ page }).include('[data-second-opinion-section]').analyze();
+    expect(loadingAxe.violations).toEqual([]);
+
+    await loadingPanel.locator('[data-second-opinion-cancel]').click();
+    releaseFirstRequest();
+    await expect(trigger).toBeVisible();
+
+    // Run again and let the NDJSON stream finish into the side-by-side comparison card.
+    await trigger.click();
+    await expect(loadingPanel).toBeVisible();
+    releaseSecondRequest();
 
     const resultPanel = page.locator('[data-second-opinion-result="differs"]');
     await expect(resultPanel).toBeVisible();
-    await expect(resultPanel.locator('[data-status-chip="info"]')).toContainText('suggests a different species');
+    await expect(resultPanel.locator('[data-status-chip="info"]')).toContainText('ConvNeXt Large suggests a different species');
+    await expect(resultPanel.locator('[data-second-opinion-comparison]')).toContainText('Current record');
+    await expect(resultPanel.locator('[data-second-opinion-comparison]')).toContainText('Eurasian Magpie');
+    await expect(resultPanel.locator('[data-second-opinion-comparison]')).toContainText('Carrion Crow');
+    await expect(resultPanel).toContainText('Loaded and checked in 4.2');
+    await expect(resultPanel).toContainText('Intel NPU');
     await expect(resultPanel.locator('[data-second-opinion-candidate="Corvus corone"]')).toContainText('Carrion Crow');
     await expect(resultPanel.locator('[data-second-opinion-candidate="Corvus corone"]')).toContainText('93%');
+
+    const resultAxeLight = await new AxeBuilder({ page }).include('[data-second-opinion-section]').analyze();
+    expect(resultAxeLight.violations).toEqual([]);
+
+    await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
+    await page.evaluate(() => document.documentElement.classList.add('dark'));
+    const resultAxeDark = await new AxeBuilder({ page }).include('[data-second-opinion-section]').analyze();
+    expect(resultAxeDark.violations).toEqual([]);
 
     // Only the non-matching candidate offers a one-click Use button.
     const useButton = resultPanel.locator('[data-second-opinion-use="Corvus corone"]');
@@ -307,6 +498,10 @@ test('Record second-opinion flow compares candidates and applies a suggestion wi
     await expect(page.getByRole('heading', { name: 'Carrion Crow', exact: true })).toBeVisible();
     // Once applied, the top candidate now matches the record.
     await expect(page.locator('[data-second-opinion-result="agrees"]')).toBeVisible();
+
+    // Closing collapses back to the idle row cleanly.
+    await page.locator('[data-second-opinion-close]').click();
+    await expect(trigger).toBeVisible();
 });
 
 test('guests never see the second-opinion control on a record', async ({ page }) => {
@@ -329,6 +524,6 @@ for (const activeModel of ['small_birds', 'unset'] as const) {
         await expect(page.getByRole('heading', { name: 'Eurasian Magpie', exact: true })).toBeVisible({ timeout: 15_000 });
         const trigger = page.locator('[data-second-opinion-trigger]');
         await expect(trigger).toBeVisible();
-        await expect(trigger).toContainText('Check with Birds and wildlife, high accuracy');
+        await expect(trigger).toContainText('Check with ConvNeXt Large');
     });
 }

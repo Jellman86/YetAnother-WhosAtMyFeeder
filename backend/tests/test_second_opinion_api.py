@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 import io
+import json
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -17,6 +18,7 @@ from app.services.classification_input_provenance import ClassificationInputProv
 from app.services.model_manager import model_manager
 from app.services.second_opinion_service import (
     SecondOpinionConfigError,
+    SecondOpinionInferenceError,
     SecondOpinionModelNotInstalledError,
     SecondOpinionRunResult,
 )
@@ -238,6 +240,7 @@ async def test_second_opinion_enriches_candidates_localizes_and_never_mutates_de
             {"label": "Erithacus rubecula", "score": 0.01, "index": 13},
             {"label": "Cyanistes caeruleus", "score": 0.005, "index": 14},
         ],
+        cold_start=True,
     )
 
     async def fake_get_names(name: str, **_kwargs):
@@ -303,6 +306,7 @@ async def test_second_opinion_enriches_candidates_localizes_and_never_mutates_de
         assert data["runtime"] == "onnxruntime"
         assert data["provider"] == "cpu"
         assert data["latency_ms"] == 142
+        assert data["cold_start"] is True
         assert data["agrees"] is False
         assert data["current_species"] == "Haussperling"
         assert len(data["candidates"]) == 3
@@ -505,3 +509,234 @@ async def test_second_opinion_returns_502_on_corrupt_snapshot_bytes(client: http
         assert response.status_code == 502
     finally:
         await _delete_detection(event_id)
+
+
+@pytest.mark.asyncio
+async def test_second_opinion_ndjson_streams_ordered_stage_frames_and_result(client: httpx.AsyncClient):
+    settings.auth.enabled = False
+    settings.classification.secondary_model_id = "convnext_large_inat21"
+    event_id = "evt-second-opinion-ndjson"
+    await _insert_detection(
+        event_id,
+        display_name="Eurasian Blue Tit",
+        category_name="Eurasian Blue Tit",
+        scientific_name="Cyanistes caeruleus",
+        common_name="Eurasian Blue Tit",
+        taxa_id=144854,
+        score=0.81,
+    )
+
+    async def fake_cold_classify(_image, *, on_stage=None, **_kwargs):
+        if on_stage is not None:
+            on_stage("loading_model", False)
+            on_stage("classifying", False)
+        return SecondOpinionRunResult(
+            model_id="convnext_large_inat21",
+            model_name="ConvNeXt Large (High Accuracy)",
+            runtime="onnxruntime",
+            provider="cpu",
+            latency_ms=310,
+            model_sha256="deadbeef",
+            results=[{"label": "Cyanistes caeruleus", "score": 0.96, "index": 4}],
+            cold_start=True,
+        )
+
+    async def fake_warm_classify(_image, *, on_stage=None, **_kwargs):
+        if on_stage is not None:
+            on_stage("classifying", True)
+        return SecondOpinionRunResult(
+            model_id="convnext_large_inat21",
+            model_name="ConvNeXt Large (High Accuracy)",
+            runtime="onnxruntime",
+            provider="cpu",
+            latency_ms=65,
+            model_sha256="deadbeef",
+            results=[{"label": "Cyanistes caeruleus", "score": 0.97, "index": 4}],
+            cold_start=False,
+        )
+
+    try:
+        with (
+            patch(
+                "app.routers.events.frigate_client.get_event_with_error",
+                new=AsyncMock(return_value=(None, None)),
+            ),
+            patch(
+                "app.routers.events.load_snapshot_classification_input",
+                new=AsyncMock(
+                    return_value=(
+                        _sample_jpeg_bytes(),
+                        ClassificationInputProvenance(input_source="cached_snapshot", is_cropped=False),
+                    )
+                ),
+            ),
+            patch(
+                "app.routers.events.taxonomy_service.get_names",
+                new=AsyncMock(
+                    return_value={
+                        "scientific_name": "Cyanistes caeruleus",
+                        "common_name": "Eurasian Blue Tit",
+                        "taxa_id": 144854,
+                    }
+                ),
+            ),
+            patch(
+                "app.routers.events.taxonomy_service.get_canonical_english_name",
+                new=AsyncMock(return_value="Eurasian Blue Tit"),
+            ),
+        ):
+            with patch("app.routers.events.second_opinion_service.classify", side_effect=fake_cold_classify):
+                cold_resp = await client.post(
+                    f"/api/events/{event_id}/second-opinion",
+                    headers={"Accept": "application/x-ndjson"},
+                )
+
+            assert cold_resp.status_code == 200, cold_resp.text
+            assert cold_resp.headers["content-type"].startswith("application/x-ndjson")
+            assert cold_resp.headers["cache-control"] == "no-cache"
+            assert cold_resp.headers["x-accel-buffering"] == "no"
+
+            cold_frames = [json.loads(line) for line in cold_resp.text.splitlines() if line.strip()]
+            assert cold_frames[:-1] == [
+                {"type": "stage", "stage": "preparing"},
+                {"type": "stage", "stage": "loading_model", "warm": False},
+                {"type": "stage", "stage": "classifying", "warm": False},
+                {"type": "stage", "stage": "comparing"},
+            ]
+            assert cold_frames[-1]["type"] == "result"
+            cold_data = cold_frames[-1]["data"]
+            assert cold_data["event_id"] == event_id
+            assert cold_data["cold_start"] is True
+            assert cold_data["agrees"] is True
+            assert cold_data["latency_ms"] == 310
+            assert cold_data["candidates"][0]["display_name"] == "Eurasian Blue Tit"
+
+            with patch("app.routers.events.second_opinion_service.classify", side_effect=fake_warm_classify):
+                warm_resp = await client.post(
+                    f"/api/events/{event_id}/second-opinion",
+                    headers={"Accept": "application/x-ndjson"},
+                )
+
+            assert warm_resp.status_code == 200, warm_resp.text
+            warm_frames = [json.loads(line) for line in warm_resp.text.splitlines() if line.strip()]
+            assert warm_frames[:-1] == [
+                {"type": "stage", "stage": "preparing"},
+                {"type": "stage", "stage": "classifying", "warm": True},
+                {"type": "stage", "stage": "comparing"},
+            ]
+            assert warm_frames[-1]["type"] == "result"
+            assert warm_frames[-1]["data"]["cold_start"] is False
+            assert warm_frames[-1]["data"]["latency_ms"] == 65
+    finally:
+        await _delete_detection(event_id)
+
+
+@pytest.mark.asyncio
+async def test_second_opinion_ndjson_streams_error_frames_and_keeps_upfront_http_errors(client: httpx.AsyncClient):
+    settings.auth.enabled = False
+    settings.classification.secondary_model_id = None
+    event_id = "evt-second-opinion-ndjson-errors"
+    await _insert_detection(
+        event_id,
+        display_name="European Robin",
+        category_name="European Robin",
+    )
+
+    try:
+        # Upfront 404 and 400 checks still return HTTP errors before streaming begins.
+        missing_event = await client.post(
+            "/api/events/evt-missing-ndjson/second-opinion",
+            headers={"Accept": "application/x-ndjson"},
+        )
+        assert missing_event.status_code == 404
+
+        unconfigured = await client.post(
+            f"/api/events/{event_id}/second-opinion",
+            headers={"Accept": "application/x-ndjson"},
+        )
+        assert unconfigured.status_code == 400
+
+        with (
+            patch(
+                "app.routers.events.frigate_client.get_event_with_error",
+                new=AsyncMock(return_value=(None, None)),
+            ),
+            patch(
+                "app.routers.events.load_snapshot_classification_input",
+                new=AsyncMock(
+                    return_value=(
+                        _sample_jpeg_bytes(),
+                        ClassificationInputProvenance(input_source="cached_snapshot", is_cropped=False),
+                    )
+                ),
+            ),
+        ):
+            with patch(
+                "app.routers.events.second_opinion_service.classify",
+                new=AsyncMock(side_effect=SecondOpinionModelNotInstalledError("Model is not installed")),
+            ):
+                not_installed_resp = await client.post(
+                    f"/api/events/{event_id}/second-opinion",
+                    json={"model_id": "eva02_large_inat21"},
+                    headers={"Accept": "application/x-ndjson"},
+                )
+            assert not_installed_resp.status_code == 200
+            frames_409 = [json.loads(line) for line in not_installed_resp.text.splitlines() if line.strip()]
+            assert frames_409 == [
+                {"type": "stage", "stage": "preparing"},
+                {"type": "error", "status": 409, "detail": "Model is not installed"},
+            ]
+
+            with patch(
+                "app.routers.events.second_opinion_service.classify",
+                new=AsyncMock(side_effect=SecondOpinionInferenceError("Worker timed out")),
+            ):
+                inference_err_resp = await client.post(
+                    f"/api/events/{event_id}/second-opinion",
+                    json={"model_id": "convnext_large_inat21"},
+                    headers={"Accept": "application/x-ndjson"},
+                )
+            assert inference_err_resp.status_code == 200
+            frames_503 = [json.loads(line) for line in inference_err_resp.text.splitlines() if line.strip()]
+            assert frames_503 == [
+                {"type": "stage", "stage": "preparing"},
+                {"type": "error", "status": 503, "detail": "Worker timed out"},
+            ]
+    finally:
+        await _delete_detection(event_id)
+
+
+@pytest.mark.asyncio
+async def test_delete_model_clears_configured_secondary_model_and_invalidates_worker(client: httpx.AsyncClient):
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+    settings.classification.secondary_model_id = "convnext_large_inat21"
+
+    with (
+        patch.object(model_manager, "delete_installed_model", return_value=4096) as delete_installed,
+        patch(
+            "app.services.second_opinion_service.second_opinion_service.invalidate",
+            new=AsyncMock(),
+        ) as invalidate,
+        patch(
+            "app.services.broadcaster.broadcaster.broadcast",
+            new=AsyncMock(),
+        ) as broadcast,
+    ):
+        # Deleting an unrelated model leaves secondary_model_id intact.
+        unrelated = await client.delete("/api/models/rope_vit_b14_inat21")
+        assert unrelated.status_code == 200, unrelated.text
+        delete_installed.assert_called_with("rope_vit_b14_inat21")
+        invalidate.assert_awaited_with("rope_vit_b14_inat21")
+        assert settings.classification.secondary_model_id == "convnext_large_inat21"
+        broadcast.assert_not_awaited()
+
+        # Deleting the configured secondary model clears it and broadcasts settings_updated.
+        deleted = await client.delete("/api/models/convnext_large_inat21")
+        assert deleted.status_code == 200, deleted.text
+        invalidate.assert_awaited_with("convnext_large_inat21")
+        assert settings.classification.secondary_model_id is None
+        broadcast.assert_awaited_once()
+        event = broadcast.await_args.args[0]
+        assert event["type"] == "settings_updated"
+        assert event["data"]["changed_fields"] == ["secondary_model_id"]

@@ -19414,6 +19414,11 @@
             "title": "Candidates",
             "type": "array"
           },
+          "cold_start": {
+            "default": false,
+            "title": "Cold Start",
+            "type": "boolean"
+          },
           "current_species": {
             "title": "Current Species",
             "type": "string"
