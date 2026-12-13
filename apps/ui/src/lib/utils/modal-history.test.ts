@@ -779,11 +779,30 @@ describe('modal-history controller', () => {
         );
         expect(dualFiles.length).toBeGreaterThanOrEqual(7);
 
+        const extractInstanceScript = (source: string): string => {
+            const chunks: string[] = [];
+            const lower = source.toLowerCase();
+            let pos = 0;
+            while (pos < source.length) {
+                const start = lower.indexOf('<script', pos);
+                if (start === -1) break;
+                const openEnd = source.indexOf('>', start);
+                if (openEnd === -1) break;
+                const closeStart = lower.indexOf('</script', openEnd + 1);
+                if (closeStart === -1) break;
+                const closeEnd = source.indexOf('>', closeStart);
+                if (closeEnd === -1) break;
+                const attrs = source.slice(start + 7, openEnd);
+                if (!/\bmodule\b/.test(attrs)) {
+                    chunks.push(source.slice(openEnd + 1, closeStart));
+                }
+                pos = closeEnd + 1;
+            }
+            return chunks.join('\n');
+        };
+
         for (const [path, source] of dualFiles) {
-            const script = [...source.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)]
-                .filter((match) => !/\bmodule\b/.test(match[1]))
-                .map((match) => match[2])
-                .join('\n');
+            const script = extractInstanceScript(source);
             const registerCallIndex = script.search(/\bregisterModalHistory\s*\(/);
             const lockCallIndex = script.search(/\blockDocumentScroll\s*\(/);
 
