@@ -15,6 +15,7 @@
         chartSeries,
         cpuLoad,
         formatBytes,
+        formatMemberNames,
         formatPercent,
         isolatedMarkers,
         markerFor,
@@ -209,7 +210,7 @@
     const acceleratorSeries = $derived(series.filter((line) => line.id !== 'cpu'));
     const memberNote = (row: ShareRow): string | null =>
         row.members.length > 1 || (row.members.length === 1 && row.role !== 'main' && row.role !== 'ffmpeg')
-            ? row.members.join(', ')
+            ? formatMemberNames(row.members)
             : null;
 </script>
 

@@ -282,6 +282,47 @@ async def test_update_status_endpoint_requires_owner_access(monkeypatch: pytest.
     assert allowed.json()["update_available"] is True
 
 
+def test_process_sampler_names_crop_and_garden_workers_instead_of_python(tmp_path: Path) -> None:
+    """Known Python child worker modules are given readable labels instead of python3.13 (#1253)."""
+    from app.services.system_telemetry import ProcessLoadSampler
+
+    proc = tmp_path / "proc"
+    _write_process(proc, 100, ppid=1, comm="uvicorn", ticks=0, rss_pages=100, cmdline=["python3.13", "-m", "uvicorn"])
+    _write_process(
+        proc,
+        101,
+        ppid=100,
+        comm="python3.13",
+        ticks=0,
+        rss_pages=40,
+        cmdline=["/usr/local/bin/python3.13", "-m", "app.services.crop_process_worker"],
+    )
+    _write_process(
+        proc,
+        102,
+        ppid=100,
+        comm="python3.13",
+        ticks=0,
+        rss_pages=30,
+        cmdline=["/usr/local/bin/python3.13", "-m", "app.services.garden_motion_worker"],
+    )
+    _write_process(
+        proc,
+        103,
+        ppid=100,
+        comm="python3.13",
+        ticks=0,
+        rss_pages=20,
+        cmdline=["/usr/local/bin/python3.13", "-m", "app.services.garden_worker"],
+    )
+    sampler = ProcessLoadSampler(proc_root=proc, pid=100, cpu_count=4, clock_ticks_per_second=100, page_size=4096)
+    by_pid = {load.pid: load for load in sampler.sample()}
+
+    assert (by_pid[101].role, by_pid[101].label) == ("other_child", "crop worker")
+    assert (by_pid[102].role, by_pid[102].label) == ("other_child", "garden motion worker")
+    assert (by_pid[103].role, by_pid[103].label) == ("other_child", "garden worker")
+
+
 def _write_process(
     proc: Path, pid: int, *, ppid: int, comm: str, ticks: int, rss_pages: int, cmdline: list[str]
 ) -> None:

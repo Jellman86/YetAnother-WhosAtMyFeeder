@@ -4,6 +4,7 @@ import {
     chartSeries,
     cpuLoad,
     formatBytes,
+    formatMemberNames,
     formatPercent,
     isolatedMarkers,
     markerFor,
@@ -134,6 +135,16 @@ describe('who is using the host', () => {
         expect(formatBytes(null)).toBeNull();
         expect(formatPercent(16.3)).toBe('16.3%');
         expect(formatPercent(undefined)).toBeNull();
+    });
+
+    it('collapses repeated member process names with counts in first-seen order (#1253)', () => {
+        expect(formatMemberNames(['crop worker', 'crop worker', 'crop worker'])).toBe('crop worker \u00d73');
+        expect(formatMemberNames(['crop worker', 'garden motion worker', 'crop worker'])).toBe(
+            'crop worker \u00d72, garden motion worker'
+        );
+        expect(formatMemberNames(['live-0', 'live-1'])).toBe('live-0, live-1');
+        expect(formatMemberNames(['python3.13'])).toBe('python3.13');
+        expect(formatMemberNames([])).toBe('');
     });
 });
 
