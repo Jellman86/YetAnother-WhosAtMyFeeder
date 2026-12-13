@@ -21,6 +21,9 @@ async def setup_test_db():
     try:
         async with get_db() as db:
             await db.execute("DELETE FROM detections")
+            await db.execute("DELETE FROM species_daily_totals")
+            await db.execute("DELETE FROM daily_totals_days")
+            await db.execute("DELETE FROM lost_captures")
             await db.execute("""
                 INSERT INTO detections (frigate_event, camera_name, detection_time, detection_index, score, display_name, category_name, scientific_name, is_hidden, manual_tagged)
                 VALUES
@@ -98,3 +101,243 @@ async def test_new_species_times_are_explicit_utc():
         for value in times:
             assert value.endswith("Z"), value
             assert "T" in value, value
+
+
+@pytest.mark.asyncio
+async def test_single_day_burst_of_unconfirmed_sightings_stays_in_queue():
+    """Six misidentifications in one afternoon must stay queued as one item (#1270)."""
+    async with get_db() as db:
+        for index in range(6):
+            await db.execute(
+                """
+                INSERT INTO detections (
+                    frigate_event, camera_name, detection_time, detection_index, score,
+                    display_name, category_name, scientific_name, is_hidden, manual_tagged
+                )
+                VALUES (?, 'cam1', datetime('now', ?), 1, 0.72, 'Pine Siskin', 'Pine Siskin', 'Spinus pinus', 0, 0)
+                """,
+                (f"siskin_{index}", f"-{60 - index * 5} minutes"),
+            )
+        await db.commit()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.get("/api/events/new-species")
+        assert res.status_code == 200
+        by_species = {item["display_name"]: item for item in res.json()["items"]}
+        assert "Pine Siskin" in by_species
+        assert by_species["Pine Siskin"]["frigate_event"] == "siskin_5"
+        assert by_species["Pine Siskin"]["species_sightings"] == 6
+
+
+@pytest.mark.asyncio
+async def test_multi_day_burst_up_to_three_days_stays_in_queue_until_fourth_day():
+    """Unconfirmed bursts over 3 distinct days remain queued; a 4th distinct day establishes."""
+    async with get_db() as db:
+        for day_offset in (3, 2, 1):
+            for burst in range(4):
+                await db.execute(
+                    """
+                    INSERT INTO detections (
+                        frigate_event, camera_name, detection_time, detection_index, score,
+                        display_name, category_name, scientific_name, is_hidden, manual_tagged
+                    )
+                    VALUES (
+                        ?, 'cam1',
+                        datetime('now', 'start of day', ?, ?),
+                        1, 0.75, 'Pine Siskin', 'Pine Siskin', 'Spinus pinus', 0, 0
+                    )
+                    """,
+                    (f"siskin_d{day_offset}_{burst}", f"-{day_offset} days", f"+{12 * 60 + burst * 5} minutes"),
+                )
+        await db.commit()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.get("/api/events/new-species")
+        assert res.status_code == 200
+        by_species = {item["display_name"]: item for item in res.json()["items"]}
+        assert "Pine Siskin" in by_species
+        assert by_species["Pine Siskin"]["species_sightings"] == 12
+
+    async with get_db() as db:
+        await db.execute(
+            """
+            INSERT INTO detections (
+                frigate_event, camera_name, detection_time, detection_index, score,
+                display_name, category_name, scientific_name, is_hidden, manual_tagged
+            )
+            VALUES (
+                'siskin_d4', 'cam1',
+                datetime('now', 'start of day', '-4 days', '+12 hours'),
+                1, 0.75, 'Pine Siskin', 'Pine Siskin', 'Spinus pinus', 0, 0
+            )
+            """
+        )
+        await db.commit()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.get("/api/events/new-species")
+        assert res.status_code == 200
+        names = {item["display_name"] for item in res.json()["items"]}
+        assert "Pine Siskin" not in names
+
+
+@pytest.mark.asyncio
+async def test_short_retention_regular_with_prior_sealed_daily_totals_is_excluded():
+    """A species seen before window_days in sealed daily totals is not flagged as new."""
+    async with get_db() as db:
+        await db.execute(
+            """
+            INSERT INTO detections (
+                frigate_event, camera_name, detection_time, detection_index, score,
+                display_name, category_name, scientific_name, is_hidden, manual_tagged
+            )
+            VALUES ('finch_recent', 'cam1', datetime('now', '-2 hours'), 1, 0.91, 'House Finch', 'House Finch', 'Haemorhous mexicanus', 0, 0)
+            """
+        )
+        await db.execute(
+            """
+            INSERT INTO daily_totals_days (day, sealed_at, complete)
+            VALUES (date('now', '-20 days'), datetime('now', '-13 days'), 1)
+            """
+        )
+        await db.execute(
+            """
+            INSERT INTO species_daily_totals (
+                day, species_key, species_id, taxa_id, scientific_name, common_name,
+                display_name, capture_count, visit_count
+            )
+            VALUES (
+                date('now', '-20 days'), 'species:999', 999, 1001, 'Haemorhous mexicanus',
+                'House Finch', 'House Finch', 14, 5
+            )
+            """
+        )
+        await db.commit()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.get("/api/events/new-species")
+        assert res.status_code == 200
+        names = {item["display_name"] for item in res.json()["items"]}
+        assert "House Finch" not in names
+
+
+@pytest.mark.asyncio
+async def test_sealed_days_inside_window_combine_with_live_days_to_establish_species():
+    """Sealed days within retention still count toward distinct days seen."""
+    async with get_db() as db:
+        await db.execute(
+            """
+            INSERT INTO detections (
+                frigate_event, camera_name, detection_time, detection_index, score,
+                display_name, category_name, scientific_name, is_hidden, manual_tagged
+            )
+            VALUES
+            ('jay_1', 'cam1', datetime('now', '-1 day'), 1, 0.88, 'Blue Jay', 'Blue Jay', 'Cyanocitta cristata', 0, 0),
+            ('jay_2', 'cam1', datetime('now', '-2 days'), 1, 0.88, 'Blue Jay', 'Blue Jay', 'Cyanocitta cristata', 0, 0)
+            """
+        )
+        for offset in (9, 10):
+            await db.execute(
+                """
+                INSERT INTO daily_totals_days (day, sealed_at, complete)
+                VALUES (date('now', ?), datetime('now', '-2 days'), 1)
+                """,
+                (f"-{offset} days",),
+            )
+            await db.execute(
+                """
+                INSERT INTO species_daily_totals (
+                    day, species_key, species_id, taxa_id, scientific_name, common_name,
+                    display_name, capture_count, visit_count
+                )
+                VALUES (
+                    date('now', ?), 'species:888', 888, 2002, 'Cyanocitta cristata',
+                    'Blue Jay', 'Blue Jay', 4, 2
+                )
+                """,
+                (f"-{offset} days",),
+            )
+        await db.commit()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.get("/api/events/new-species")
+        assert res.status_code == 200
+        names = {item["display_name"] for item in res.json()["items"]}
+        assert "Blue Jay" not in names
+
+
+@pytest.mark.asyncio
+async def test_prior_lost_capture_before_window_excludes_species():
+    """A species recorded in lost_captures before window_days is already known."""
+    async with get_db() as db:
+        await db.execute(
+            """
+            INSERT INTO detections (
+                frigate_event, camera_name, detection_time, detection_index, score,
+                display_name, category_name, scientific_name, is_hidden, manual_tagged
+            )
+            VALUES ('nuthatch_now', 'cam1', datetime('now', '-3 hours'), 1, 0.85, 'White-breasted Nuthatch', 'White-breasted Nuthatch', 'Sitta carolinensis', 0, 0)
+            """
+        )
+        await db.execute(
+            """
+            INSERT INTO lost_captures (
+                frigate_event, detection_time, species_key, species_id, taxa_id,
+                scientific_name, common_name, display_name, lost_at
+            )
+            VALUES (
+                'nuthatch_old', datetime('now', '-20 days'), 'species:777', 777, 3003,
+                'Sitta carolinensis', 'White-breasted Nuthatch', 'White-breasted Nuthatch', datetime('now', '-19 days')
+            )
+            """
+        )
+        await db.commit()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.get("/api/events/new-species")
+        assert res.status_code == 200
+        names = {item["display_name"] for item in res.json()["items"]}
+        assert "White-breasted Nuthatch" not in names
+
+
+@pytest.mark.asyncio
+async def test_prior_sealed_daily_totals_matches_by_species_id_after_scientific_rename():
+    """A taxonomy rename in detections still matches prior sealed history via species_id."""
+    async with get_db() as db:
+        await db.execute(
+            """
+            INSERT INTO detections (
+                frigate_event, camera_name, detection_time, detection_index, score,
+                display_name, category_name, scientific_name, species_id, is_hidden, manual_tagged
+            )
+            VALUES (
+                'jackdaw_now', 'cam1', datetime('now', '-2 hours'), 1, 0.9,
+                'Eurasian Jackdaw', 'Eurasian Jackdaw', 'Coloeus monedula', 7056, 0, 0
+            )
+            """
+        )
+        await db.execute(
+            """
+            INSERT INTO daily_totals_days (day, sealed_at, complete)
+            VALUES (date('now', '-25 days'), datetime('now', '-18 days'), 1)
+            """
+        )
+        await db.execute(
+            """
+            INSERT INTO species_daily_totals (
+                day, species_key, species_id, taxa_id, scientific_name, common_name,
+                display_name, capture_count, visit_count
+            )
+            VALUES (
+                date('now', '-25 days'), 'species:7056', 7056, NULL, 'Corvus monedula',
+                'Western Jackdaw', 'Western Jackdaw', 8, 3
+            )
+            """
+        )
+        await db.commit()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.get("/api/events/new-species")
+        assert res.status_code == 200
+        names = {item["display_name"] for item in res.json()["items"]}
+        assert "Eurasian Jackdaw" not in names

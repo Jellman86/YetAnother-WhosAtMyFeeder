@@ -1,0 +1,180 @@
+"""Pure unit tests for new-species review queue eligibility (#1270)."""
+
+from datetime import date, datetime, timedelta
+
+from app.utils.new_species import (
+    SpeciesIdentity,
+    history_row_matches_candidate,
+    is_new_species_candidate,
+    normalize_species_key,
+)
+
+NOW = datetime(2026, 12, 13, 15, 0, 0)
+CUTOFF = NOW - timedelta(days=14)
+
+
+def test_single_day_burst_stays_eligible_regardless_of_detection_count():
+    assert (
+        is_new_species_candidate(
+            confirmed=False,
+            first_seen=NOW - timedelta(hours=2),
+            first_seen_cutoff=CUTOFF,
+            live_days={date(2026, 12, 13)},
+            max_days=3,
+        )
+        is True
+    )
+
+
+def test_three_distinct_days_stays_eligible_and_fourth_day_establishes():
+    three_days = {date(2026, 12, 11), date(2026, 12, 12), date(2026, 12, 13)}
+    four_days = three_days | {date(2026, 12, 10)}
+
+    assert (
+        is_new_species_candidate(
+            confirmed=False,
+            first_seen=NOW - timedelta(days=2),
+            first_seen_cutoff=CUTOFF,
+            live_days=three_days,
+            max_days=3,
+        )
+        is True
+    )
+    assert (
+        is_new_species_candidate(
+            confirmed=False,
+            first_seen=NOW - timedelta(days=3),
+            first_seen_cutoff=CUTOFF,
+            live_days=four_days,
+            max_days=3,
+        )
+        is False
+    )
+
+
+def test_confirmed_species_is_never_eligible():
+    assert (
+        is_new_species_candidate(
+            confirmed=True,
+            first_seen=NOW - timedelta(hours=1),
+            first_seen_cutoff=CUTOFF,
+            live_days={date(2026, 12, 13)},
+            max_days=3,
+        )
+        is False
+    )
+
+
+def test_live_first_seen_before_cutoff_is_excluded():
+    assert (
+        is_new_species_candidate(
+            confirmed=False,
+            first_seen=CUTOFF - timedelta(seconds=1),
+            first_seen_cutoff=CUTOFF,
+            live_days={date(2026, 11, 28)},
+            max_days=3,
+        )
+        is False
+    )
+
+
+def test_sealed_day_before_cutoff_excludes_short_retention_regular():
+    assert (
+        is_new_species_candidate(
+            confirmed=False,
+            first_seen=NOW - timedelta(hours=3),
+            first_seen_cutoff=CUTOFF,
+            live_days={date(2026, 12, 13)},
+            sealed_days={date(2026, 11, 20)},
+            max_days=3,
+        )
+        is False
+    )
+
+
+def test_sealed_days_within_window_combine_with_live_days_without_double_counting_overlap():
+    # Two live days + two sealed days with one overlapping boundary day = 3 distinct days.
+    assert (
+        is_new_species_candidate(
+            confirmed=False,
+            first_seen=NOW - timedelta(days=2),
+            first_seen_cutoff=CUTOFF,
+            live_days={date(2026, 12, 11), date(2026, 12, 12)},
+            sealed_days={date(2026, 12, 10), date(2026, 12, 11)},
+            max_days=3,
+        )
+        is True
+    )
+    # Adding one more non-overlapping sealed day pushes total to 4 distinct days.
+    assert (
+        is_new_species_candidate(
+            confirmed=False,
+            first_seen=NOW - timedelta(days=2),
+            first_seen_cutoff=CUTOFF,
+            live_days={date(2026, 12, 11), date(2026, 12, 12)},
+            sealed_days={date(2026, 12, 9), date(2026, 12, 10)},
+            max_days=3,
+        )
+        is False
+    )
+
+
+def test_lost_capture_before_cutoff_excludes_species():
+    assert (
+        is_new_species_candidate(
+            confirmed=False,
+            first_seen=NOW - timedelta(hours=2),
+            first_seen_cutoff=CUTOFF,
+            live_days={date(2026, 12, 13)},
+            lost_days={date(2026, 11, 15)},
+            lost_earliest_seen=NOW - timedelta(days=28),
+            max_days=3,
+        )
+        is False
+    )
+
+
+def test_history_matching_handles_scientific_name_ids_and_unenriched_display_names():
+    candidate = SpeciesIdentity(
+        species_key=normalize_species_key("Coloeus monedula", "Eurasian Jackdaw"),
+        display_name="Eurasian Jackdaw",
+        scientific_name="Coloeus monedula",
+        species_id=7056,
+        taxa_id=144815,
+    )
+    renamed_same_species = SpeciesIdentity(
+        species_key="corvus monedula",
+        display_name="Eurasian Jackdaw",
+        scientific_name="Corvus monedula",
+        species_id=7056,
+        taxa_id=None,
+    )
+    assert history_row_matches_candidate(candidate, renamed_same_species) is True
+
+    different_species_same_common = SpeciesIdentity(
+        species_key="passer montanus",
+        display_name="Sparrow",
+        scientific_name="Passer montanus",
+        species_id=100,
+        taxa_id=200,
+    )
+    house_sparrow = SpeciesIdentity(
+        species_key="passer domesticus",
+        display_name="Sparrow",
+        scientific_name="Passer domesticus",
+        species_id=101,
+        taxa_id=201,
+    )
+    assert history_row_matches_candidate(house_sparrow, different_species_same_common) is False
+
+    unenriched_live = SpeciesIdentity(
+        species_key=normalize_species_key(None, "House Finch"),
+        display_name="House Finch",
+        scientific_name=None,
+    )
+    enriched_sealed = SpeciesIdentity(
+        species_key=normalize_species_key("Haemorhous mexicanus", "House Finch"),
+        display_name="House Finch",
+        scientific_name="Haemorhous mexicanus",
+    )
+    assert history_row_matches_candidate(unenriched_live, enriched_sealed) is True

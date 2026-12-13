@@ -33739,17 +33739,17 @@
     },
     "/api/events/new-species": {
       "get": {
-        "description": "Species that appeared recently and no person has confirmed (#310).\n\nEach item is the species' latest sighting, so the review queue can ask\nthe one question a first record deserves: is this bird real here, a\nmisidentification to correct, or a label to block? Owner only \u2014\nconfirmation is a curator's job.",
+        "description": "Species that appeared recently and no person has confirmed (#310).\n\nEach item is the species' latest sighting, so the review queue can ask\nthe one question a first record deserves: is this bird real here, a\nmisidentification to correct, or a label to block? Owner only;\nconfirmation is a curator's job.",
         "operationId": "get_new_species_queue_api_events_new_species_get",
         "parameters": [
           {
-            "description": "A species with more sightings is established",
+            "description": "A species seen on more distinct days is established",
             "in": "query",
             "name": "max_sightings",
             "required": false,
             "schema": {
               "default": 3,
-              "description": "A species with more sightings is established",
+              "description": "A species seen on more distinct days is established",
               "maximum": 50,
               "minimum": 1,
               "title": "Max Sightings",
@@ -33857,13 +33857,13 @@
             }
           },
           {
-            "description": "A species with more sightings is established",
+            "description": "A species seen on more distinct days is established",
             "in": "query",
             "name": "max_sightings",
             "required": false,
             "schema": {
               "default": 3,
-              "description": "A species with more sightings is established",
+              "description": "A species seen on more distinct days is established",
               "maximum": 50,
               "minimum": 1,
               "title": "Max Sightings",
