@@ -129,8 +129,19 @@ class SecondOpinionService:
             raise SecondOpinionConfigError("That model has been retired and cannot be used for second opinions.")
 
         meta = self._model_manager._get_registry_model_meta(target_model_id)
-        if meta is not None and str(meta.get("artifact_kind") or "classifier") != "classifier":
+        if meta is None:
+            raise SecondOpinionConfigError(
+                f"Unknown model '{target_model_id}'. Choose an installed bird identification model in Settings."
+            )
+        if str(meta.get("artifact_kind") or "classifier") != "classifier":
             raise SecondOpinionConfigError("Only bird identification models can be used for second opinions.")
+
+        # Use the canonical identifier from the static registry so downstream path lookups
+        # never depend on raw user-supplied strings.
+        registry_model_id = str(meta.get("id") or "").strip()
+        if not registry_model_id:
+            raise SecondOpinionConfigError("That model is not available for second opinions.")
+        target_model_id = registry_model_id
 
         active_model_id = str(getattr(self._model_manager, "active_model_id", "") or "").strip()
         if models_are_same(target_model_id, active_model_id):
@@ -195,6 +206,13 @@ class SecondOpinionService:
                     self._await_result_event(worker, request_id=request_id),
                     timeout=self._request_timeout_seconds,
                 )
+            except asyncio.CancelledError:
+                log.info(
+                    "Second-opinion request cancelled; terminating isolated process",
+                    model_id=target_model_id,
+                )
+                await self._terminate_worker_locked(kill=True)
+                raise
             except TimeoutError as exc:
                 log.warning(
                     "Second-opinion worker timed out; terminating isolated process",
@@ -269,6 +287,16 @@ class SecondOpinionService:
         try:
             await worker.start()
             await worker.wait_until_ready(timeout_seconds=self._ready_timeout_seconds)
+        except asyncio.CancelledError:
+            log.info(
+                "Second-opinion worker startup cancelled; terminating isolated process",
+                model_id=target_model_id,
+            )
+            try:
+                await worker.kill()
+            except Exception:
+                pass
+            raise
         except Exception as exc:
             log.warning(
                 "Second-opinion worker failed to start",
@@ -353,8 +381,13 @@ class SecondOpinionService:
             if self._worker is None:
                 self._cancel_idle_timer()
                 return
-            if model_id is not None and not models_are_same(self._warm_model_id, model_id):
-                return
+            if model_id is not None:
+                # Regional variant deletions arrive as "family/region" while the warm worker tracks "family".
+                base_id = str(model_id).split("/", 1)[0]
+                if not models_are_same(self._warm_model_id, model_id) and not models_are_same(
+                    self._warm_model_id, base_id
+                ):
+                    return
             self._cancel_idle_timer()
             await self._terminate_worker_locked(kill=False)
 

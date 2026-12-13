@@ -13,6 +13,7 @@
     import { birdNames } from '../../naming';
     import { identificationModelName } from '../../settings/identification-models';
     import {
+        candidateCanBeApplied,
         candidateMatchesDetection,
         secondOpinionModelConfigured
     } from '../../utils/second-opinion';
@@ -287,7 +288,7 @@
                                         <span class="text-xs font-semibold tabular-nums text-ink">
                                             {formatScore(candidate.score)}
                                         </span>
-                                        {#if !matchesCurrent}
+                                        {#if !matchesCurrent && candidateCanBeApplied(candidate)}
                                             <button
                                                 type="button"
                                                 class="btn btn-secondary min-h-11 px-3 text-xs"

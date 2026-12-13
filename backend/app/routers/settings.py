@@ -1921,6 +1921,7 @@ async def _update_settings(
 ) -> SettingsUpdateResponse:
     previous_classifier_location = (settings.location.latitude, settings.location.longitude)
     previous_secondary_model_id = settings.classification.secondary_model_id
+    previous_region_override = settings.classification.bird_model_region_override
     previous_finder = (
         settings.classification.bird_crop_accurate_detector,
         settings.classification.bird_crop_inference_provider,
@@ -1956,7 +1957,16 @@ async def _update_settings(
 
     background_tasks.add_task(range_filter_service.settings_changed)
 
-    if previous_secondary_model_id != settings.classification.secondary_model_id:
+    runtime_settings_changed = (
+        prepared.inference_provider_changed
+        or execution_mode_changed
+        or previous_finder
+        != (settings.classification.bird_crop_accurate_detector, settings.classification.bird_crop_inference_provider)
+        or previous_classifier_location != (settings.location.latitude, settings.location.longitude)
+        or previous_region_override != settings.classification.bird_model_region_override
+    )
+
+    if previous_secondary_model_id != settings.classification.secondary_model_id or runtime_settings_changed:
         from app.services.second_opinion_service import second_opinion_service
 
         background_tasks.add_task(second_opinion_service.invalidate)

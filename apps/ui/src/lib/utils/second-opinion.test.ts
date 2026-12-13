@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { InstalledModel } from '../api/classifier';
 import type { SecondOpinionCandidate } from '../api/events';
 import {
+    candidateCanBeApplied,
     candidateMatchesDetection,
     candidateRequestSpecies,
     canonicalModelId,
@@ -131,5 +132,28 @@ describe('second-opinion frontend helpers', () => {
                 score: 0.88
             })
         ).toBe('Eurasian Blue Tit');
+    });
+
+    it('blocks non-species or unknown-bird candidates from offering a Use action', () => {
+        expect(
+            candidateCanBeApplied({
+                label: 'Background',
+                display_name: 'Unknown Bird',
+                scientific_name: null,
+                common_name: null,
+                taxa_id: null,
+                score: 0.91
+            })
+        ).toBe(false);
+        expect(
+            candidateCanBeApplied({
+                label: 'Passer montanus',
+                display_name: 'Eurasian Tree Sparrow',
+                scientific_name: 'Passer montanus',
+                common_name: 'Eurasian Tree Sparrow',
+                taxa_id: 13859,
+                score: 0.91
+            })
+        ).toBe(true);
     });
 });

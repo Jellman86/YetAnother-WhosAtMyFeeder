@@ -874,6 +874,20 @@ class ModelManager:
     async def restore_active_model(self, model_id: str) -> None:
         await asyncio.to_thread(self._restore_active_model_sync, model_id)
 
+    def _safe_registry_model_dir(self, model_meta: dict[str, Any]) -> Optional[str]:
+        """Resolve an on-disk directory for a trusted registry model, bounded under MODELS_DIR."""
+        registry_id = str(model_meta.get("id") or "").strip()
+        if not registry_id or "/" in registry_id or "\\" in registry_id or registry_id in {".", ".."}:
+            return None
+        models_root = os.path.realpath(MODELS_DIR)
+        target_dir = os.path.realpath(os.path.join(models_root, registry_id))
+        try:
+            if target_dir == models_root or os.path.commonpath([models_root, target_dir]) != models_root:
+                return None
+        except ValueError:
+            return None
+        return target_dir
+
     def is_classifier_installed(self, model_id: str) -> bool:
         """Return whether a current classifier has a complete runnable artifact on disk."""
         return self._is_classifier_installed(model_id)
@@ -885,8 +899,10 @@ class ModelManager:
         model_meta = self._get_registry_model_meta(model_id)
         if not model_meta or str(model_meta.get("artifact_kind") or "classifier") != "classifier":
             return False
-
-        target_dir = os.path.join(MODELS_DIR, model_id)
+        canonical_id = str(model_meta.get("id") or "").strip()
+        target_dir = self._safe_registry_model_dir(model_meta)
+        if target_dir is None:
+            return False
         if os.path.isdir(target_dir):
             if self._is_family_model(model_meta):
                 resolved = self._resolve_installed_family_variant(target_dir, model_meta)
@@ -908,7 +924,7 @@ class ModelManager:
                     os.path.join(target_dir, f"{model_filename}.data")
                 )
 
-        if model_id != "mobilenet_v2_birds":
+        if canonical_id != "mobilenet_v2_birds":
             return False
         return any(
             os.path.exists(os.path.join(base_dir, "model.tflite"))
@@ -1557,7 +1573,10 @@ class ModelManager:
         if str(model_meta.get("artifact_kind") or "classifier") != "classifier":
             return None
 
-        target_dir = os.path.join(MODELS_DIR, normalized_id)
+        canonical_id = str(model_meta.get("id") or "").strip()
+        target_dir = self._safe_registry_model_dir(model_meta)
+        if target_dir is None:
+            return None
 
         if self._is_family_model(model_meta):
             resolved = self._resolve_installed_family_variant(
@@ -1567,7 +1586,7 @@ class ModelManager:
                 override=override,
             )
             if resolved:
-                resolved["model_id"] = normalized_id
+                resolved["model_id"] = canonical_id
                 return resolved
             return None
 
@@ -1577,7 +1596,7 @@ class ModelManager:
         complete, _reason = self._model_install_status(model_meta, target_dir)
         if complete:
             spec = {
-                "model_id": normalized_id,
+                "model_id": canonical_id,
                 "model_path": model_path,
                 "labels_path": labels_path,
                 "input_size": int(model_meta.get("input_size", 224) or 224),
@@ -1598,7 +1617,7 @@ class ModelManager:
             }
             return self._apply_crop_overrides(self._apply_installed_model_config(spec, model_dir=target_dir))
 
-        if normalized_id == "mobilenet_v2_birds":
+        if canonical_id == "mobilenet_v2_birds":
             for base_dir in (MODELS_DIR, BUNDLED_MODELS_DIR):
                 bundled_model_path = os.path.join(base_dir, "model.tflite")
                 bundled_labels_path = os.path.join(base_dir, "labels.txt")

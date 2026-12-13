@@ -438,6 +438,7 @@
         try {
             await activateModel(modelId);
             installedModels = await fetchInstalledModels();
+            await settingsStore.load().catch(() => undefined);
             await onruntimechange?.();
         } catch (e) {
             console.error(e);
@@ -555,6 +556,7 @@
         wizardBusy = false;
         modelActivityStore.hint(model.id, null);
         installedModels = await fetchInstalledModels();
+        await settingsStore.load().catch(() => undefined);
         await onruntimechange?.();
     }
 

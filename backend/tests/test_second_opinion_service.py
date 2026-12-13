@@ -269,3 +269,115 @@ async def test_second_opinion_service_terminates_worker_on_timeout():
     assert len(spawned) == 1
     assert spawned[0].killed is True
     assert service.get_status()["warm"] is False
+
+
+@pytest.mark.asyncio
+async def test_second_opinion_service_kills_worker_on_cancellation_during_startup_and_inference():
+    startup_entered = asyncio.Event()
+    startup_release = asyncio.Event()
+
+    class _SlowStartWorker(_FakeWorkerClient):
+        async def wait_until_ready(self, timeout_seconds: float = 5.0) -> None:
+            startup_entered.set()
+            await startup_release.wait()
+
+    spawned_startup: list[_FakeWorkerClient] = []
+
+    def slow_start_factory(
+        *, worker_name: str, worker_generation: int, model_id_override: str, heartbeat_timeout_seconds: float
+    ):
+        worker = _SlowStartWorker(model_id_override=model_id_override)
+        spawned_startup.append(worker)
+        return worker
+
+    service = SecondOpinionService(
+        idle_ttl_seconds=30.0,
+        ready_timeout_seconds=10.0,
+        request_timeout_seconds=10.0,
+        worker_client_factory=slow_start_factory,
+        model_manager_instance=_FakeModelManager(),
+    )
+
+    startup_task = asyncio.create_task(service.classify(_sample_image(), model_id="convnext_large_inat21"))
+    await asyncio.wait_for(startup_entered.wait(), timeout=2.0)
+    startup_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await startup_task
+
+    assert len(spawned_startup) == 1
+    assert spawned_startup[0].killed is True
+    assert service.get_status()["warm"] is False
+
+    # Now cancel mid-inference on a ready worker and ensure it is killed and not leaked warm.
+    spawned_infer: list[_FakeWorkerClient] = []
+
+    def slow_infer_factory(
+        *, worker_name: str, worker_generation: int, model_id_override: str, heartbeat_timeout_seconds: float
+    ):
+        worker = _FakeWorkerClient(model_id_override=model_id_override, delay_seconds=5.0)
+        spawned_infer.append(worker)
+        return worker
+
+    infer_service = SecondOpinionService(
+        idle_ttl_seconds=30.0,
+        ready_timeout_seconds=10.0,
+        request_timeout_seconds=10.0,
+        worker_client_factory=slow_infer_factory,
+        model_manager_instance=_FakeModelManager(),
+    )
+    infer_task = asyncio.create_task(infer_service.classify(_sample_image(), model_id="convnext_large_inat21"))
+    await asyncio.sleep(0.05)
+    infer_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await infer_task
+
+    assert len(spawned_infer) == 1
+    assert spawned_infer[0].killed is True
+    assert infer_service.get_status()["warm"] is False
+
+
+@pytest.mark.asyncio
+async def test_second_opinion_service_invalidates_family_worker_on_regional_variant_delete():
+    spawned: list[_FakeWorkerClient] = []
+    manager = _FakeModelManager(
+        active_model_id="convnext_large_inat21",
+        installed={
+            "small_birds": {
+                "model_id": "small_birds",
+                "name": "Small Birds",
+                "runtime": "onnx",
+                "model_path": "/data/models/small_birds/eu/model.onnx",
+                "labels_path": "/data/models/small_birds/eu/labels.txt",
+            }
+        },
+    )
+
+    def factory(*, worker_name: str, worker_generation: int, model_id_override: str, heartbeat_timeout_seconds: float):
+        worker = _FakeWorkerClient(model_id_override=model_id_override)
+        spawned.append(worker)
+        return worker
+
+    service = SecondOpinionService(
+        idle_ttl_seconds=30.0,
+        worker_client_factory=factory,
+        model_manager_instance=manager,
+    )
+    await service.classify(_sample_image(), model_id="small_birds")
+    assert service.get_status()["warm"] is True
+
+    await service.invalidate("small_birds/eu")
+    assert spawned[0].terminated is True
+    assert service.get_status()["warm"] is False
+
+
+@pytest.mark.asyncio
+async def test_second_opinion_service_rejects_unknown_and_traversal_model_ids():
+    class _StrictManager(_FakeModelManager):
+        def _get_registry_model_meta(self, model_id: str) -> dict[str, Any] | None:
+            if model_id in self._installed:
+                return {"id": model_id, "name": self._installed[model_id]["name"], "artifact_kind": "classifier"}
+            return None
+
+    service = SecondOpinionService(model_manager_instance=_StrictManager())
+    with pytest.raises(SecondOpinionConfigError):
+        await service.classify(_sample_image(), model_id="../../etc/passwd")

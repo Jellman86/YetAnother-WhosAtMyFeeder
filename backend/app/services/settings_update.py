@@ -389,13 +389,26 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
     if "secondary_model_id" in fields_set:
         normalized_secondary = normalize_secondary_model_id(update.secondary_model_id)
         if normalized_secondary is not None and normalized_secondary != candidate.classification.secondary_model_id:
-            from app.services.model_manager import model_manager
+            from app.services.model_manager import is_retired_model, model_manager
 
-            if models_are_same(normalized_secondary, model_manager.active_model_id):
+            if is_retired_model(normalized_secondary):
+                raise field_rejected(
+                    "secondary_model_id",
+                    "That model has been retired and cannot be used for second opinions.",
+                )
+            model_meta = model_manager._get_registry_model_meta(normalized_secondary)
+            if not model_meta or str(model_meta.get("artifact_kind") or "classifier") != "classifier":
+                raise field_rejected(
+                    "secondary_model_id",
+                    "Choose a supported bird identification model for second opinions.",
+                )
+            canonical_secondary = str(model_meta.get("id") or normalized_secondary).strip()
+            if models_are_same(canonical_secondary, model_manager.active_model_id):
                 raise field_rejected(
                     "secondary_model_id",
                     "The second-opinion model must be different from your active identification model.",
                 )
+            normalized_secondary = canonical_secondary
         candidate.classification.secondary_model_id = normalized_secondary
     if "crop_model_overrides" in fields_set:
         candidate.classification.crop_model_overrides = normalize_crop_override_map(

@@ -1336,7 +1336,7 @@
         // line never splits "Cloud cover" from its percentage or starts with "·".
         return parts.join('\u00a0· ');
     });
-    async function handleManualTag(selection: SearchResult) {
+    async function handleManualTag(selection: Pick<SearchResult, 'id'>) {
         if (!authStore.hasOwnerAccess) return;
         if (!detection) return;
         if (updatingTag) return;
@@ -1998,11 +1998,8 @@
                     {detection}
                     busy={updatingTag}
                     onusecandidate={(candidate) => handleManualTag({
-                        id: candidateRequestSpecies(candidate),
-                        display_name: candidate.display_name,
-                        scientific_name: candidate.scientific_name ?? null,
-                        common_name: candidate.common_name ?? null
-                    } as SearchResult)}
+                        id: candidateRequestSpecies(candidate)
+                    })}
                 />
             {/if}
                 <!-- On a phone or tablet held upright the visit's frames come after the identification, so

@@ -396,3 +396,112 @@ async def test_second_opinion_agrees_when_top_candidate_matches_by_taxa_across_l
         assert data["candidates"][0]["display_name"] == "Blaumeise"
     finally:
         await _delete_detection(event_id)
+
+
+@pytest.mark.asyncio
+async def test_second_opinion_filters_abstention_labels_and_deduplicates_species(client: httpx.AsyncClient):
+    settings.auth.enabled = False
+    settings.classification.secondary_model_id = "convnext_large_inat21"
+    event_id = "evt-second-opinion-abstention"
+    await _insert_detection(
+        event_id,
+        display_name="House Sparrow",
+        category_name="House Sparrow",
+        scientific_name="Passer domesticus",
+        common_name="House Sparrow",
+        taxa_id=13858,
+        score=0.72,
+    )
+
+    fake_run = SecondOpinionRunResult(
+        model_id="convnext_large_inat21",
+        model_name="ConvNeXt Large (High Accuracy)",
+        runtime="onnxruntime",
+        provider="cpu",
+        latency_ms=80,
+        model_sha256="deadbeef",
+        results=[
+            {"label": "Background", "score": 0.99, "index": 0},
+            {"label": "Not a bird", "score": 0.92, "index": 1},
+            {"label": "Passer montanus", "score": 0.85, "index": 2},
+            {"label": "Eurasian Tree Sparrow", "score": 0.40, "index": 3},
+        ],
+    )
+
+    async def fake_get_names(name: str):
+        if name in {"Passer montanus", "Eurasian Tree Sparrow"}:
+            return {
+                "scientific_name": "Passer montanus",
+                "common_name": "Eurasian Tree Sparrow",
+                "taxa_id": 13859,
+            }
+        return {}
+
+    try:
+        with (
+            patch(
+                "app.routers.events.frigate_client.get_event_with_error",
+                new=AsyncMock(return_value=(None, None)),
+            ),
+            patch(
+                "app.routers.events.load_snapshot_classification_input",
+                new=AsyncMock(
+                    return_value=(
+                        _sample_jpeg_bytes(),
+                        ClassificationInputProvenance(input_source="cached_snapshot", is_cropped=False),
+                    )
+                ),
+            ),
+            patch(
+                "app.routers.events.second_opinion_service.classify",
+                new=AsyncMock(return_value=fake_run),
+            ),
+            patch("app.routers.events.taxonomy_service.get_names", side_effect=fake_get_names),
+            patch(
+                "app.routers.events.taxonomy_service.get_canonical_english_name",
+                new=AsyncMock(return_value="Eurasian Tree Sparrow"),
+            ),
+        ):
+            response = await client.post(f"/api/events/{event_id}/second-opinion")
+
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert len(data["candidates"]) == 1
+        assert data["candidates"][0]["scientific_name"] == "Passer montanus"
+        assert data["candidates"][0]["display_name"] == "Eurasian Tree Sparrow"
+    finally:
+        await _delete_detection(event_id)
+
+
+@pytest.mark.asyncio
+async def test_second_opinion_returns_502_on_corrupt_snapshot_bytes(client: httpx.AsyncClient):
+    settings.auth.enabled = False
+    settings.classification.secondary_model_id = "convnext_large_inat21"
+    event_id = "evt-second-opinion-corrupt"
+    await _insert_detection(
+        event_id,
+        display_name="House Sparrow",
+        category_name="House Sparrow",
+    )
+
+    try:
+        with (
+            patch(
+                "app.routers.events.frigate_client.get_event_with_error",
+                new=AsyncMock(return_value=(None, None)),
+            ),
+            patch(
+                "app.routers.events.load_snapshot_classification_input",
+                new=AsyncMock(
+                    return_value=(
+                        b"not-a-valid-image",
+                        ClassificationInputProvenance(input_source="cached_snapshot", is_cropped=False),
+                    )
+                ),
+            ),
+        ):
+            response = await client.post(f"/api/events/{event_id}/second-opinion")
+
+        assert response.status_code == 502
+    finally:
+        await _delete_detection(event_id)

@@ -2802,7 +2802,10 @@ async def second_opinion_event(
             detail="No second-opinion model is configured. Choose one in Settings under Models.",
         )
 
-    event_data, _event_error = await frigate_client.get_event_with_error(event_id, timeout=8.0)
+    if getattr(detection, "observation_source", "frigate") == "frigate":
+        event_data, _event_error = await frigate_client.get_event_with_error(event_id, timeout=8.0)
+    else:
+        event_data = None
     snapshot_data, snapshot_provenance = await load_snapshot_classification_input(
         event_id,
         event_data=event_data,
@@ -2815,7 +2818,14 @@ async def second_opinion_event(
             detail=i18n_service.translate("errors.events.snapshot_fetch_failed", lang),
         )
 
-    image = await asyncio.to_thread(decode_image_bytes, snapshot_data)
+    try:
+        image = await asyncio.to_thread(decode_image_bytes, snapshot_data)
+    except Exception as exc:
+        log.warning("Second-opinion snapshot decode failed", event_id=event_id, error=safe_error_message(exc))
+        raise HTTPException(
+            status_code=502,
+            detail=i18n_service.translate("errors.events.snapshot_fetch_failed", lang),
+        ) from exc
     input_context = build_snapshot_classification_input_context(
         event_id=event_id,
         event_data=event_data,
@@ -2837,20 +2847,47 @@ async def second_opinion_event(
     except SecondOpinionInferenceError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
+    from app.utils.canonical_species import rewrite_label
+
     sorted_raw = sorted(
-        (item for item in run_result.results if isinstance(item, dict) and item.get("label")),
+        (
+            item
+            for item in run_result.results
+            if isinstance(item, dict)
+            and item.get("label")
+            and not should_hide_species_label(str(item.get("label") or ""))
+            and not should_hide_species_label(
+                rewrite_label(str(item.get("label") or "")) or str(item.get("label") or "")
+            )
+        ),
         key=lambda item: float(item.get("score") or 0.0),
         reverse=True,
-    )[:3]
+    )
 
     candidates: list[SecondOpinionCandidate] = []
     candidate_identities: list[SecondOpinionCandidateIdentity] = []
+    seen_species_keys: set[str] = set()
     for raw_item in sorted_raw:
+        if len(candidates) >= 3:
+            break
         candidate, identity = await _enrich_second_opinion_candidate(
             str(raw_item.get("label") or ""),
             float(raw_item.get("score") or 0.0),
             lang=lang,
         )
+        if should_hide_species_label(candidate.display_name):
+            continue
+        if identity.species_id is not None:
+            dedupe_key = f"species:{identity.species_id}"
+        elif identity.taxa_id is not None:
+            dedupe_key = f"taxon:{identity.taxa_id}"
+        elif identity.scientific_name:
+            dedupe_key = f"sci:{identity.scientific_name.strip().lower()}"
+        else:
+            dedupe_key = f"disp:{candidate.display_name.strip().lower()}"
+        if dedupe_key in seen_species_keys:
+            continue
+        seen_species_keys.add(dedupe_key)
         candidates.append(candidate)
         candidate_identities.append(identity)
 

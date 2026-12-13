@@ -63,6 +63,25 @@ export function candidateMatchesDetection(
     return candidateNames.some((name) => detectionNames.has(name));
 }
 
+const NON_SPECIES_CANDIDATE_LABELS = new Set([
+    'unknown',
+    'unknown bird',
+    'background',
+    'not a bird',
+    'no bird',
+    'life'
+]);
+
+export function candidateCanBeApplied(candidate: SecondOpinionCandidate): boolean {
+    if (candidate.taxa_id != null || normalizeName(candidate.scientific_name)) {
+        return true;
+    }
+    const labels = [candidate.display_name, candidate.common_name, candidate.label]
+        .map(normalizeName)
+        .filter(Boolean);
+    return labels.length > 0 && labels.every((label) => !NON_SPECIES_CANDIDATE_LABELS.has(label));
+}
+
 export function candidateRequestSpecies(candidate: SecondOpinionCandidate): string {
     return (
         candidate.scientific_name?.trim() ||
