@@ -96,13 +96,15 @@ class SecondOpinionService:
     def __init__(
         self,
         *,
-        idle_ttl_seconds: float = DEFAULT_SECOND_OPINION_IDLE_TTL_SECONDS,
+        idle_ttl_seconds: float | None = None,
         ready_timeout_seconds: float = DEFAULT_SECOND_OPINION_READY_TIMEOUT_SECONDS,
         request_timeout_seconds: float = DEFAULT_SECOND_OPINION_REQUEST_TIMEOUT_SECONDS,
         worker_client_factory: Callable[..., Any] | None = None,
         model_manager_instance: Any | None = None,
     ) -> None:
-        self._idle_ttl_seconds = max(0.01, float(idle_ttl_seconds))
+        self._idle_ttl_seconds_override: float | None = (
+            float(idle_ttl_seconds) if idle_ttl_seconds is not None else None
+        )
         self._ready_timeout_seconds = max(0.05, float(ready_timeout_seconds))
         self._request_timeout_seconds = max(0.05, float(request_timeout_seconds))
         self._worker_client_factory = worker_client_factory or ClassifierWorkerClient
@@ -115,6 +117,26 @@ class SecondOpinionService:
         self._idle_task: asyncio.Task[None] | None = None
         self._last_used_monotonic: float = 0.0
 
+    def _effective_idle_ttl_seconds(self) -> float | None:
+        """Resolve the active idle-unload delay in seconds (0 = immediate, None = keep loaded)."""
+        if self._idle_ttl_seconds_override is not None:
+            raw: float = self._idle_ttl_seconds_override
+        else:
+            configured = getattr(
+                settings.classification,
+                "secondary_model_idle_unload_seconds",
+                int(DEFAULT_SECOND_OPINION_IDLE_TTL_SECONDS),
+            )
+            try:
+                raw = float(configured)
+            except (TypeError, ValueError):
+                raw = DEFAULT_SECOND_OPINION_IDLE_TTL_SECONDS
+        if raw < 0:
+            return None
+        if raw == 0:
+            return 0.0
+        return raw
+
     def get_status(self) -> dict[str, Any]:
         worker_status = self._worker.get_status() if self._worker is not None else None
         warm = bool(
@@ -126,7 +148,7 @@ class SecondOpinionService:
         return {
             "warm": warm,
             "model_id": self._warm_model_id if warm else None,
-            "idle_ttl_seconds": self._idle_ttl_seconds,
+            "idle_ttl_seconds": self._effective_idle_ttl_seconds(),
         }
 
     def _resolve_and_validate_target(self, requested_model_id: str | None) -> tuple[str, str, str | None]:
@@ -283,7 +305,15 @@ class SecondOpinionService:
             )
 
             self._last_used_monotonic = time.monotonic()
-            self._schedule_idle_unload()
+            ttl = self._effective_idle_ttl_seconds()
+            if ttl == 0.0:
+                self._cancel_idle_timer()
+                await self._terminate_worker_locked(kill=False)
+                log.info("Unloaded second-opinion worker immediately after check", model_id=target_model_id)
+            elif ttl is None:
+                self._cancel_idle_timer()
+            else:
+                self._schedule_idle_unload(delay_seconds=ttl)
 
             return SecondOpinionRunResult(
                 model_id=target_model_id,
@@ -366,13 +396,14 @@ class SecondOpinionService:
             self._idle_task.cancel()
         self._idle_task = None
 
-    def _schedule_idle_unload(self) -> None:
+    def _schedule_idle_unload(self, *, delay_seconds: float) -> None:
         self._cancel_idle_timer()
         scheduled_at = self._last_used_monotonic
+        sleep_seconds = max(0.0, float(delay_seconds))
 
         async def _unload_when_idle() -> None:
             try:
-                await asyncio.sleep(self._idle_ttl_seconds)
+                await asyncio.sleep(sleep_seconds)
                 async with self._lock:
                     if self._worker is None:
                         return
@@ -385,6 +416,32 @@ class SecondOpinionService:
                 return
 
         self._idle_task = asyncio.create_task(_unload_when_idle())
+
+    async def apply_idle_policy(self) -> None:
+        """Apply updated idle-unload policy immediately to any currently warm worker."""
+        async with self._lock:
+            if self._worker is None:
+                self._cancel_idle_timer()
+                return
+            ttl = self._effective_idle_ttl_seconds()
+            if ttl is None:
+                self._cancel_idle_timer()
+                return
+            if ttl == 0.0:
+                model_id = self._warm_model_id
+                self._cancel_idle_timer()
+                await self._terminate_worker_locked(kill=False)
+                log.info("Unloaded second-opinion worker after idle policy change", model_id=model_id)
+                return
+            elapsed = max(0.0, time.monotonic() - self._last_used_monotonic)
+            remaining = ttl - elapsed
+            if remaining <= 0.0:
+                model_id = self._warm_model_id
+                self._cancel_idle_timer()
+                await self._terminate_worker_locked(kill=False)
+                log.info("Unloaded idle second-opinion worker after idle policy change", model_id=model_id)
+                return
+            self._schedule_idle_unload(delay_seconds=remaining)
 
     async def _terminate_worker_locked(self, *, kill: bool) -> None:
         worker = self._worker

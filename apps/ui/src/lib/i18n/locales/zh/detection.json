@@ -602,6 +602,8 @@
     "stage_classifying": "正在用 {model} 复核这张照片…",
     "stage_comparing": "正在对比物种和分数…",
     "cold_start_hint": "首次复核会按需加载模型。后续复核会更快。",
+    "cold_start_hint_immediate": "按需加载，并在本次复核完成后立即卸载以释放内存。",
+    "cold_start_hint_keep": "按需加载并保持在内存中，以便后续复核更快。",
     "step_load": "加载模型",
     "step_check": "复核照片",
     "step_compare": "对比",

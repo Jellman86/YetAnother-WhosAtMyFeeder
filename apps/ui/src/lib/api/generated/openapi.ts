@@ -2914,6 +2914,7 @@ export interface components {
     retention_days?: number;
     scientific_name_primary?: boolean;
     secondary_model_id?: string | null;
+    secondary_model_idle_unload_seconds?: number | null;
     species_info_source?: string | null;
     strict_non_finite_output?: boolean | null;
     telemetry_enabled?: boolean | null;
@@ -3142,6 +3143,7 @@ export interface components {
     retention_days?: number;
     scientific_name_primary?: boolean;
     secondary_model_id?: string | null;
+    secondary_model_idle_unload_seconds?: number | null;
     species_info_source?: string | null;
     strict_non_finite_output?: boolean | null;
     telemetry_enabled?: boolean | null;

@@ -75,8 +75,8 @@ const CONTROLS_OUTSIDE_ROWS: Record<string, { controls: Record<string, number>; 
         foundBy: ['notification-cooldown-label', 'notification-language', 'notification-instance-url', 'notification-link-opens', 'notification-species-filter-section']
     },
     'SecondOpinionSettings.svelte': {
-        controls: { select: 3 },
-        why: 'the installed-model selector and inline download picker rendered inside the Second-opinion model SettingsRow',
+        controls: { select: 4 },
+        why: 'the installed-model selector, idle-unload selector, and inline download picker rendered inside the Second-opinion model SettingsRow',
         foundBy: ['setting-secondary-model']
     }
 };

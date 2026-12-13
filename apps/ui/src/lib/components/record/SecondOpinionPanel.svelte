@@ -112,6 +112,22 @@
     );
     const usedVideoAnalysis = $derived(currentSource === 'video');
     const resultDevice = $derived(deviceName(result?.provider));
+    const idleUnloadSeconds = $derived(settingsStore.settings?.secondary_model_idle_unload_seconds ?? 90);
+    const coldStartHint = $derived.by(() => {
+        if (idleUnloadSeconds === 0) {
+            return $_('detection.second_opinion.cold_start_hint_immediate', {
+                default: 'Loads on demand and unloads right after this check to free memory.'
+            });
+        }
+        if (idleUnloadSeconds < 0) {
+            return $_('detection.second_opinion.cold_start_hint_keep', {
+                default: 'Loads on demand and stays loaded for faster follow-up checks.'
+            });
+        }
+        return $_('detection.second_opinion.cold_start_hint', {
+            default: 'The first check loads the model on demand. Following checks are faster.'
+        });
+    });
     const currentNaming = $derived(
         $birdNames(
             {
@@ -358,9 +374,7 @@
                         <p class="text-sm text-ink">{stageText}</p>
                         {#if stage === 'loading_model'}
                             <p class="text-xs leading-relaxed text-muted">
-                                {$_('detection.second_opinion.cold_start_hint', {
-                                    default: 'The first check loads the model on demand. Following checks are faster.'
-                                })}
+                                {coldStartHint}
                             </p>
                         {/if}
                     </div>

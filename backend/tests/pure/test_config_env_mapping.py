@@ -319,6 +319,13 @@ CLASSIFICATION_ENV_PRECEDENCE_CASES = [
         "rope_vit_b14_inat21",
         "convnext_large_inat21",
     ),
+    (
+        "secondary_model_idle_unload_seconds",
+        "CLASSIFICATION__SECONDARY_MODEL_IDLE_UNLOAD_SECONDS",
+        "3600",
+        90,
+        3600,
+    ),
 ]
 
 

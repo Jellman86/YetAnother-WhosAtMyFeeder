@@ -438,3 +438,69 @@ async def test_second_opinion_service_emits_stage_callbacks_and_tracks_cold_star
         assert resilient_result.model_id == "rope_vit_b14_inat21"
     finally:
         await service.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_second_opinion_service_idle_unload_policies_immediate_keep_loaded_and_live_update():
+    from app.config import settings
+
+    original_ttl = settings.classification.secondary_model_idle_unload_seconds
+    spawned: list[_FakeWorkerClient] = []
+
+    def factory(*, worker_name: str, worker_generation: int, model_id_override: str, heartbeat_timeout_seconds: float):
+        worker = _FakeWorkerClient(model_id_override=model_id_override)
+        spawned.append(worker)
+        return worker
+
+    service = SecondOpinionService(
+        worker_client_factory=factory,
+        model_manager_instance=_FakeModelManager(),
+    )
+
+    try:
+        # 0 = unload immediately after each check.
+        settings.classification.secondary_model_idle_unload_seconds = 0
+        await service.classify(_sample_image(), model_id="convnext_large_inat21")
+        assert len(spawned) == 1
+        assert spawned[0].terminated is True
+        assert service.get_status() == {"warm": False, "model_id": None, "idle_ttl_seconds": 0.0}
+
+        # -1 = keep loaded (no idle unload timer).
+        settings.classification.secondary_model_idle_unload_seconds = -1
+        await service.classify(_sample_image(), model_id="convnext_large_inat21")
+        assert len(spawned) == 2
+        assert spawned[1].terminated is False
+        assert service.get_status() == {
+            "warm": True,
+            "model_id": "convnext_large_inat21",
+            "idle_ttl_seconds": None,
+        }
+        assert service._idle_task is None
+
+        # Switching policy to 0 while warm unloads immediately via apply_idle_policy().
+        settings.classification.secondary_model_idle_unload_seconds = 0
+        await service.apply_idle_policy()
+        assert spawned[1].terminated is True
+        assert service.get_status()["warm"] is False
+
+        # Switching from keep-loaded to a positive TTL schedules unload cleanly.
+        settings.classification.secondary_model_idle_unload_seconds = -1
+        await service.classify(_sample_image(), model_id="convnext_large_inat21")
+        assert service.get_status()["warm"] is True
+        settings.classification.secondary_model_idle_unload_seconds = 3600
+        await service.apply_idle_policy()
+        assert service.get_status() == {
+            "warm": True,
+            "model_id": "convnext_large_inat21",
+            "idle_ttl_seconds": 3600.0,
+        }
+        assert service._idle_task is not None and not service._idle_task.done()
+
+        # Switching back to keep-loaded cancels the pending timer while keeping worker warm.
+        settings.classification.secondary_model_idle_unload_seconds = -1
+        await service.apply_idle_policy()
+        assert service._idle_task is None
+        assert service.get_status()["warm"] is True
+    finally:
+        settings.classification.secondary_model_idle_unload_seconds = original_ttl
+        await service.shutdown()

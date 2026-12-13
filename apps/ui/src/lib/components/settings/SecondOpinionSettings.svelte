@@ -17,6 +17,7 @@
 
     let {
         secondaryModelId = $bindable<string | null>(null),
+        idleUnloadSeconds = $bindable<number>(90),
         activeModelId,
         availableModels,
         installedModels,
@@ -25,6 +26,7 @@
         onDeleteModel
     }: {
         secondaryModelId?: string | null;
+        idleUnloadSeconds?: number;
         activeModelId: string | null;
         availableModels: ModelMetadata[];
         installedModels: InstalledModel[];
@@ -32,6 +34,42 @@
         onDownloadModel: (model: ModelMetadata) => Promise<void>;
         onDeleteModel: (model: InstalledModel | ModelMetadata) => Promise<boolean>;
     } = $props();
+
+    const IDLE_UNLOAD_PRESETS = [0, 90, 600, 3600, -1] as const;
+    const isCustomIdleUnload = $derived(
+        !(IDLE_UNLOAD_PRESETS as readonly number[]).includes(idleUnloadSeconds)
+    );
+    const idleUnloadSummary = $derived.by(() => {
+        if (idleUnloadSeconds < 0) {
+            return $_('settings.models.second_opinion_unload_summary_never', {
+                default: 'stays loaded after first check until changed or restarted'
+            });
+        }
+        if (idleUnloadSeconds === 0) {
+            return $_('settings.models.second_opinion_unload_summary_immediate', {
+                default: 'unloads right after each check'
+            });
+        }
+        if (idleUnloadSeconds === 90) {
+            return $_('settings.models.second_opinion_unload_summary_90s', {
+                default: 'unloads after 90 seconds idle'
+            });
+        }
+        if (idleUnloadSeconds === 600) {
+            return $_('settings.models.second_opinion_unload_summary_10m', {
+                default: 'unloads after 10 minutes idle'
+            });
+        }
+        if (idleUnloadSeconds === 3600) {
+            return $_('settings.models.second_opinion_unload_summary_1h', {
+                default: 'unloads after 1 hour idle'
+            });
+        }
+        return $_('settings.models.second_opinion_unload_summary_custom', {
+            values: { seconds: idleUnloadSeconds },
+            default: 'unloads after {seconds} seconds idle'
+        });
+    });
 
     let downloadDisclosureOpen = $state(false);
     let pickedDownloadId = $state('');
@@ -376,21 +414,81 @@
                         <span class="text-xs text-muted">{selectedPurposeName}</span>
                     {/if}
                 </div>
-                <p class="text-xs text-muted">
+                <p class="text-xs text-muted" data-second-opinion-selected-summary>
                     {#if selectedCatalogueModel}
                         {modelFactsLine(
                             selectedCatalogueModel,
                             { installed: true, bundled: selectedInstalled.bundled === true },
                             $_
-                        )}{' · '}{$_('settings.models.second_opinion_idle_unload', {
-                            default: 'unloads automatically when idle'
-                        })}
+                        )}{' · '}{idleUnloadSummary}
                     {:else}
-                        {$_('settings.models.second_opinion_idle_unload_standalone', {
-                            default: 'Unloads automatically when idle.'
-                        })}
+                        {idleUnloadSummary}
                     {/if}
                 </p>
+            </div>
+
+            <div class="space-y-1.5 border-t border-line-soft pt-2.5">
+                <label
+                    for="secondary-model-idle-unload"
+                    class="block text-xs font-medium text-strong"
+                >
+                    {$_('settings.models.second_opinion_unload_title', {
+                        default: 'Unload from memory'
+                    })}
+                </label>
+                <select
+                    id="secondary-model-idle-unload"
+                    class="select-base w-full"
+                    data-second-opinion-unload-select
+                    value={String(idleUnloadSeconds)}
+                    onchange={(event) => {
+                        const parsed = Number.parseInt(event.currentTarget.value, 10);
+                        if (Number.isFinite(parsed)) {
+                            idleUnloadSeconds = parsed;
+                        }
+                    }}
+                >
+                    <option value="0">
+                        {$_('settings.models.second_opinion_unload_immediate', {
+                            default: 'Right after each check (lowest memory)'
+                        })}
+                    </option>
+                    <option value="90">
+                        {$_('settings.models.second_opinion_unload_90s', {
+                            default: 'After 90 seconds idle (default)'
+                        })}
+                    </option>
+                    <option value="600">
+                        {$_('settings.models.second_opinion_unload_10m', {
+                            default: 'After 10 minutes idle'
+                        })}
+                    </option>
+                    <option value="3600">
+                        {$_('settings.models.second_opinion_unload_1h', {
+                            default: 'After 1 hour idle'
+                        })}
+                    </option>
+                    <option value="-1">
+                        {$_('settings.models.second_opinion_unload_never', {
+                            default: 'Keep loaded (do not unload)'
+                        })}
+                    </option>
+                    {#if isCustomIdleUnload}
+                        <option value={String(idleUnloadSeconds)}>
+                            {$_('settings.models.second_opinion_unload_custom', {
+                                values: { seconds: idleUnloadSeconds },
+                                default: 'After {seconds} seconds idle'
+                            })}
+                        </option>
+                    {/if}
+                </select>
+                {#if idleUnloadSeconds < 0}
+                    <p class="text-xs text-muted" data-second-opinion-unload-note>
+                        {$_('settings.models.second_opinion_unload_never_note', {
+                            default: 'Keeps the second-opinion worker in memory after the first check so repeat checks stay fast.'
+                        })}
+                    </p>
+                {/if}
             </div>
 
             {#if selectedDownloading}

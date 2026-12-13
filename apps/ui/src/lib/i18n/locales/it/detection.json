@@ -602,6 +602,8 @@
     "stage_classifying": "Verifica di questa fotografia con {model}…",
     "stage_comparing": "Confronto di specie e punteggi…",
     "cold_start_hint": "La prima verifica carica il modello su richiesta. Le verifiche successive sono più rapide.",
+    "cold_start_hint_immediate": "Viene caricato su richiesta e scaricato subito dopo questa verifica per liberare memoria.",
+    "cold_start_hint_keep": "Viene caricato su richiesta e resta caricato per verifiche successive più rapide.",
     "step_load": "Carica modello",
     "step_check": "Verifica foto",
     "step_compare": "Confronta",

@@ -25,6 +25,7 @@
         autoVideoClassification = false,
         birdModelRegionOverride = $bindable<BirdModelRegionOverride>('auto'),
         secondaryModelId = $bindable<string | null>(null),
+        secondaryModelIdleUnloadSeconds = $bindable<number>(90),
         birdFinder = $bindable<BirdFinder>('yolox_tiny'),
         birdFinderProvider = $bindable<BirdFinderProvider>('auto'),
         imageExecutionMode = 'subprocess',
@@ -39,6 +40,7 @@
         autoVideoClassification?: boolean;
         birdModelRegionOverride: BirdModelRegionOverride;
         secondaryModelId?: string | null;
+        secondaryModelIdleUnloadSeconds?: number;
         birdFinder: BirdFinder;
         birdFinderProvider?: BirdFinderProvider;
         imageExecutionMode?: 'in_process' | 'subprocess' | string;
@@ -211,12 +213,13 @@
             <SettingsRow
                 labelId="setting-secondary-model"
                 label={$_('settings.models.second_opinion_title', { default: 'Second-opinion model' })}
-                description={$_('settings.models.second_opinion_desc', { default: 'Check any capture on demand with a second installed bird model. Uses no memory until you press Check, and unloads automatically when idle.' })}
+                description={$_('settings.models.second_opinion_desc', { default: 'Check any capture on demand with a second installed bird model. Loads only when you press Check.' })}
                 layout="stacked"
             >
                 <SecondOpinionSettings
                     bind:this={secondOpinionSettingsRef}
                     bind:secondaryModelId
+                    bind:idleUnloadSeconds={secondaryModelIdleUnloadSeconds}
                     {activeModelId}
                     {availableModels}
                     {installedModels}
