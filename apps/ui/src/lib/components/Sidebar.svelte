@@ -492,7 +492,10 @@
                         </div>
                         <button
                             class="btn btn-ghost min-h-11 min-w-11 focus-ring rounded-lg p-2 text-muted transition hover:bg-accent-soft hover:text-accent-ink"
-                            onclick={() => authStore.requestLogin()}
+                            onclick={() => {
+                                onMobileClose?.();
+                                authStore.requestLogin();
+                            }}
                             title={$_('auth.login')}
                             aria-label={$_('auth.login')}
                         >

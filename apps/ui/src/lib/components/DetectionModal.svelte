@@ -357,8 +357,8 @@
         };
     });
 
-    onMount(() => lockDocumentScroll());
     onMount(() => registerModalHistory(() => onClose()));
+    onMount(() => lockDocumentScroll());
 
     $effect(() => {
         if (!hasOwnerDetectionActions || !showTagDropdown) return;

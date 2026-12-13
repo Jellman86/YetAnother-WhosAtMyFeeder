@@ -248,12 +248,12 @@
         return { text: entry.state, tone: 'neutral' };
     });
     onMount(() => {
-        const release = lockDocumentScroll();
         const releaseHistory = registerModalHistory(() => {
             if (saving) return false;
             onclose();
             return true;
         });
+        const release = lockDocumentScroll();
         const controller = new AbortController();
         readStatus = () => {
             identificationRead = 'loading';

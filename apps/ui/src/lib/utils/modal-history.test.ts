@@ -68,6 +68,7 @@ function createFakeBrowser(initialUrls: string[] = ['/'], initialStates?: unknow
 
     const host: ModalHistoryHost = {
         history: {
+            scrollRestoration: 'auto',
             get state(): unknown {
                 return stack[cursor].state;
             },
@@ -618,8 +619,95 @@ describe('modal-history controller', () => {
         browser.browserGo(1);
         browser.flushAll();
 
+        expect(browser.index()).toBe(1);
         expect(browser.currentUrl()).toBe('/events');
         expect(routeNavigations).toEqual([]);
+    });
+
+    it('bounces back out of a stale forward modal entry even after base query filters changed', () => {
+        const browser = createFakeBrowser(['/', '/events']);
+        const controller = createModalHistoryController(browser.host, 'session-14b');
+
+        const routeNavigations: string[] = [];
+        browser.onPopState((event) => {
+            if (controller.handlePopState(event)) return;
+            routeNavigations.push(browser.currentUrl());
+        });
+
+        let release: (() => void) | null = null;
+        release = controller.register(() => {
+            release?.();
+        });
+
+        // FilterSheet updates URL while open, then closes via Back (base entry carries ?date=week).
+        browser.host.history.replaceState(browser.host.history.state, '', '/events?date=week');
+        controller.noteUrlReplaced('/events?date=week');
+        browser.browserGo(-1);
+        browser.flushAll();
+        expect(browser.currentUrl()).toBe('/events?date=week');
+
+        // User clears filters on Explorer, updating base entry to /events.
+        browser.host.history.replaceState(browser.host.history.state, '', '/events');
+
+        // Forward into the stale depth-1 entry (/events?date=week) must bounce right back to /events.
+        browser.browserGo(1);
+        browser.flushAll();
+
+        expect(browser.index()).toBe(1);
+        expect(browser.currentUrl()).toBe('/events');
+        expect(routeNavigations).toEqual([]);
+    });
+
+    it('keeps history.scrollRestoration manual while modals are active or unwinding, then restores it', () => {
+        const browser = createFakeBrowser(['/', '/events']);
+        const controller = createModalHistoryController(browser.host, 'session-scroll');
+
+        expect(browser.host.history.scrollRestoration).toBe('auto');
+
+        const release = controller.register(() => {});
+        expect(browser.host.history.scrollRestoration).toBe('manual');
+
+        // Programmatic close starts a deferred unwind: scrollRestoration must stay manual
+        // until the async history.go(-1) popstate settles.
+        release();
+        expect(browser.host.history.scrollRestoration).toBe('manual');
+        browser.flushTimers();
+        expect(browser.host.history.scrollRestoration).toBe('manual');
+
+        browser.flushAll();
+        expect(browser.host.history.scrollRestoration).toBe('auto');
+    });
+
+    it('preserves open overlays that remain mounted across replaceState canonicalization', () => {
+        const browser = createFakeBrowser(['/', '/settings']);
+        const controller = createModalHistoryController(browser.host, 'session-canonical');
+
+        let wizardOpen = true;
+        let releaseWizard: (() => void) | null = null;
+        releaseWizard = controller.register(() => {
+            wizardOpen = false;
+            releaseWizard?.();
+        });
+
+        // Settings canonicalizes the hash with replace: true while WizardShell remains mounted.
+        controller.applyNavigation('/settings#identification', { replace: true });
+        browser.flushAll();
+
+        expect(wizardOpen).toBe(true);
+        expect(browser.currentUrl()).toBe('/settings#identification');
+        expect(browser.index()).toBe(2);
+
+        // Pressing Back still closes WizardShell instead of leaving Settings.
+        browser.browserGo(-1);
+        browser.flushAll();
+        expect(wizardOpen).toBe(false);
+        expect(browser.currentUrl()).toBe('/settings#identification');
+        expect(browser.index()).toBe(1);
+
+        // Next Back leaves Settings for /.
+        browser.browserGo(-1);
+        browser.flushAll();
+        expect(browser.currentUrl()).toBe('/');
     });
 
     it('runs route navigation cleanly after an in-flight unwind finishes', () => {

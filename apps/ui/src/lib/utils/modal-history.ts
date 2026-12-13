@@ -17,6 +17,7 @@ interface PendingNavigation {
 export interface ModalHistoryHost {
     readonly history: {
         readonly state: unknown;
+        scrollRestoration?: ScrollRestoration;
         pushState(data: unknown, unused: string, url?: string | URL | null): void;
         replaceState(data: unknown, unused: string, url?: string | URL | null): void;
         go(delta?: number): void;
@@ -60,18 +61,6 @@ function withDepthMarker(state: unknown, session: string, depth: number): Record
     return { [MODAL_STATE_KEY]: marker };
 }
 
-function withoutDepthMarker(state: unknown): unknown {
-    if (!isPlainObject(state) || !(MODAL_STATE_KEY in state)) return state;
-    const rest: Record<string, unknown> = {};
-    let hasKeys = false;
-    for (const [key, value] of Object.entries(state)) {
-        if (key === MODAL_STATE_KEY) continue;
-        rest[key] = value;
-        hasKeys = true;
-    }
-    return hasKeys ? rest : null;
-}
-
 function generateSessionId(): string {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
         return crypto.randomUUID();
@@ -101,12 +90,34 @@ export function createModalHistoryController(
     let inFlightUnwinds = 0;
     let baseUrl: string | null = null;
     let updatedUrl: string | null = null;
+    let savedScrollRestoration: ScrollRestoration | null = null;
     let reconcileTimer: ReturnType<typeof setTimeout> | null = null;
     let pendingNavigation: PendingNavigation | null = null;
     let listenerAttached = false;
 
     const currentUrl = (): string =>
         `${host.location.pathname}${host.location.search}${host.location.hash}`;
+
+    const lockScrollRestoration = (): void => {
+        if (savedScrollRestoration !== null) return;
+        const current = host.history.scrollRestoration;
+        if (current === 'auto' || current === 'manual') {
+            savedScrollRestoration = current;
+            if (current !== 'manual') {
+                host.history.scrollRestoration = 'manual';
+            }
+        }
+    };
+
+    const restoreScrollRestoration = (): void => {
+        if (savedScrollRestoration === null) return;
+        if (historyDepth > 0 || inFlightUnwinds > 0 || stack.length > 0) return;
+        const previous = savedScrollRestoration;
+        savedScrollRestoration = null;
+        if (host.history.scrollRestoration !== previous) {
+            host.history.scrollRestoration = previous;
+        }
+    };
 
     const clearReconcileTimer = (): void => {
         if (reconcileTimer !== null) {
@@ -138,18 +149,29 @@ export function createModalHistoryController(
                 historyDepth = 0;
                 baseUrl = null;
                 pendingNavigation = { url: nav.url, replace: true };
+                lockScrollRestoration();
                 inFlightUnwinds += 1;
                 host.history.go(-delta);
                 return;
             }
             baseUrl = null;
             host.history.replaceState(null, '', nav.url);
+            if (stack.length > 0) {
+                scheduleReconcile();
+            } else {
+                restoreScrollRestoration();
+            }
             return;
         }
 
         if (historyDepth === 0) {
             baseUrl = null;
             host.history.pushState(null, '', nav.url);
+            if (stack.length > 0) {
+                scheduleReconcile();
+            } else {
+                restoreScrollRestoration();
+            }
             return;
         }
 
@@ -158,6 +180,11 @@ export function createModalHistoryController(
             historyDepth = 0;
             baseUrl = null;
             host.history.replaceState(null, '', nav.url);
+            if (stack.length > 0) {
+                scheduleReconcile();
+            } else {
+                restoreScrollRestoration();
+            }
             return;
         }
 
@@ -165,6 +192,7 @@ export function createModalHistoryController(
         historyDepth = 0;
         baseUrl = null;
         pendingNavigation = { url: nav.url, replace: true };
+        lockScrollRestoration();
         inFlightUnwinds += 1;
         host.history.go(-delta);
     };
@@ -181,6 +209,7 @@ export function createModalHistoryController(
         }
 
         while (historyDepth < stack.length) {
+            lockScrollRestoration();
             if (historyDepth === 0 && baseUrl === null) {
                 baseUrl = currentUrl();
                 updatedUrl = null;
@@ -196,6 +225,7 @@ export function createModalHistoryController(
         if (historyDepth > stack.length) {
             const delta = historyDepth - stack.length;
             historyDepth -= delta;
+            lockScrollRestoration();
             inFlightUnwinds += 1;
             host.history.go(-delta);
             return;
@@ -203,6 +233,7 @@ export function createModalHistoryController(
 
         if (stack.length === 0 && historyDepth === 0) {
             restoreUpdatedUrlOnBase();
+            restoreScrollRestoration();
         }
     };
 
@@ -221,6 +252,7 @@ export function createModalHistoryController(
 
         if (inFlightUnwinds === 0) {
             if (historyDepth < stack.length) {
+                lockScrollRestoration();
                 if (historyDepth === 0 && baseUrl === null) {
                     baseUrl = currentUrl();
                     updatedUrl = null;
@@ -246,6 +278,9 @@ export function createModalHistoryController(
             stack.splice(index, 1);
             if (historyDepth > stack.length) {
                 scheduleReconcile();
+            } else if (stack.length === 0 && historyDepth === 0 && inFlightUnwinds === 0) {
+                clearReconcileTimer();
+                restoreScrollRestoration();
             }
         };
     };
@@ -290,8 +325,10 @@ export function createModalHistoryController(
                 baseUrl = null;
                 updatedUrl = null;
                 if (targetDepth === 0 && savedBaseUrl !== null && landedUrl !== savedBaseUrl) {
+                    restoreScrollRestoration();
                     return finish(false);
                 }
+                restoreScrollRestoration();
                 host.history.go(-(targetDepth + 1));
                 return finish(true);
             }
@@ -326,6 +363,7 @@ export function createModalHistoryController(
             if (jumpedPastBase) {
                 baseUrl = null;
                 updatedUrl = null;
+                restoreScrollRestoration();
                 return finish(false);
             }
 
@@ -333,14 +371,19 @@ export function createModalHistoryController(
                 reconcile();
             } else if (stack.length === 0 && historyDepth === 0) {
                 restoreUpdatedUrlOnBase();
+                restoreScrollRestoration();
             }
 
             return finish(true);
         }
 
         // Branch 3: stale forward navigation into an entry left behind by a previously closed modal.
+        // Bounce straight back to the underlying route entry so stale modal URLs/query strings
+        // never desynchronize the active page state.
         if (historyDepth === 0 && stack.length === 0 && targetDepth > 0) {
-            host.history.replaceState(withoutDepthMarker(event.state), '', currentUrl());
+            lockScrollRestoration();
+            inFlightUnwinds += 1;
+            host.history.go(-targetDepth);
             return finish(true);
         }
 
@@ -349,7 +392,6 @@ export function createModalHistoryController(
 
     const applyNavigation = (url: string, opts: { replace?: boolean } = {}): void => {
         clearReconcileTimer();
-        stack.length = 0;
         updatedUrl = null;
 
         const nav: PendingNavigation = { url, replace: Boolean(opts.replace) };
