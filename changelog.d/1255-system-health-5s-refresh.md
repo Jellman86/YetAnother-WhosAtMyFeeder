@@ -1,0 +1,1 @@
+- System health now refreshes its load history every 5 seconds while the tab is visible to match the backend's 5-second sampling interval, so chart points and current resource figures update one sample at a time instead of jumping once a minute.

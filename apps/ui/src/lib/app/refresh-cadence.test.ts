@@ -8,7 +8,8 @@ describe('background refresh cadence', () => {
         expect(REFRESH_CADENCE_MS.liveSafetyRead).toBeGreaterThanOrEqual(5 * REFRESH_CADENCE_MS.recentAudio);
     });
 
-    it('reads the Health chart no more than once a minute', () => {
-        expect(REFRESH_CADENCE_MS.systemLoadHistory).toBeGreaterThanOrEqual(60_000);
+    it('matches the Health chart refresh to the 5 s backend sample interval (#1255)', () => {
+        expect(REFRESH_CADENCE_MS.systemLoadHistory).toBeGreaterThanOrEqual(5_000);
+        expect(REFRESH_CADENCE_MS.systemLoadHistory).toBe(5_000);
     });
 });
