@@ -77,6 +77,7 @@
     }
 
     function handleModelDeleted(modelId: string): void {
+        secondOpinionSettingsRef?.clearAutoSelectedNotice(modelId);
         if (!secondaryModelId) return;
         const deletedCanonical = canonicalModelId(modelId);
         const deletedBase = canonicalModelId(modelId.split('/')[0]);
@@ -88,7 +89,6 @@
         );
         if (!stillInstalled) {
             secondaryModelId = null;
-            secondOpinionSettingsRef?.clearAutoSelectedNotice();
         }
     }
 

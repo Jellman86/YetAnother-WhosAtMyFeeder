@@ -324,6 +324,8 @@ test('Settings disables second-opinion selection when only one model is installe
     await expect.poll(() => harness.writes.length).toBe(1);
     expect(harness.writes[0].secondary_model_id).toBe('rope_vit_b14_inat21');
     await expect(saveBar(page)).toHaveCount(0);
+    // Saving must clear the "Save changes to enable second opinions" download-ready banner.
+    await expect(page.locator('[data-second-opinion-download-ready]')).toHaveCount(0);
 
     // Deleting the selected second-opinion model removes it and disables the selector again.
     await page.locator('[data-second-opinion-delete]').click();

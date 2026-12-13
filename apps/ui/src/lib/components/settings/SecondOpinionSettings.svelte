@@ -8,6 +8,7 @@
         modelFactsLine
     } from '../../settings/identification-models';
     import { modelActivityStore } from '../../stores/model_activity.svelte';
+    import { settingsStore } from '../../stores/settings.svelte';
     import {
         canonicalModelId,
         downloadableSecondOpinionModels,
@@ -35,7 +36,7 @@
     let downloadDisclosureOpen = $state(false);
     let pickedDownloadId = $state('');
     let pendingAutoSelectId = $state<string | null>(null);
-    let autoSelectedModelName = $state<string | null>(null);
+    let autoSelectedModelId = $state<string | null>(null);
     let deletingSelected = $state(false);
 
     const installedOptions = $derived(eligibleSecondOpinionModels(installedModels, activeModelId));
@@ -71,6 +72,19 @@
                 ?? null
             : null
     );
+    const savedSecondaryCanonical = $derived(
+        canonicalModelId(settingsStore.settings?.secondary_model_id)
+    );
+    const autoSelectedModelName = $derived.by(() => {
+        if (!autoSelectedModelId || !selectedInstalled) return null;
+        const autoCanonical = canonicalModelId(autoSelectedModelId);
+        if (canonicalModelId(selectedInstalled.id) !== autoCanonical) return null;
+        if (savedSecondaryCanonical === autoCanonical) return null;
+        return identificationModelShortName({
+            id: selectedInstalled.id,
+            name: selectedCatalogueModel?.name ?? selectedInstalled.metadata?.name
+        });
+    });
 
     function downloadFor(modelId: string): DownloadProgress | undefined {
         return downloadStatuses[modelId];
@@ -168,24 +182,28 @@
             pendingAutoSelectId = null;
             return;
         }
-        const catalogEntry = availableModels.find(
-            (model) => canonicalModelId(model.id) === canonicalModelId(readyMatch.id)
-        );
         secondaryModelId = readyMatch.id;
-        autoSelectedModelName = identificationModelShortName({
-            id: readyMatch.id,
-            name: catalogEntry?.name ?? readyMatch.metadata?.name
-        });
+        autoSelectedModelId = readyMatch.id;
         pendingAutoSelectId = null;
         downloadDisclosureOpen = false;
     }
 
-    export function clearAutoSelectedNotice(): void {
-        autoSelectedModelName = null;
+    export function clearAutoSelectedNotice(deletedModelId?: string): void {
+        if (!autoSelectedModelId) return;
+        if (!deletedModelId) {
+            autoSelectedModelId = null;
+            return;
+        }
+        const autoCanonical = canonicalModelId(autoSelectedModelId);
+        const deletedCanonical = canonicalModelId(deletedModelId);
+        const deletedBase = canonicalModelId(deletedModelId.split('/')[0]);
+        if (autoCanonical === deletedCanonical || autoCanonical === deletedBase) {
+            autoSelectedModelId = null;
+        }
     }
 
     async function handleDownloadForSecondOpinion(model: ModelMetadata): Promise<void> {
-        autoSelectedModelName = null;
+        autoSelectedModelId = null;
         pendingAutoSelectId = model.id;
         await onDownloadModel(model);
         if (downloadStatuses[model.id]?.status === 'error') {
@@ -200,7 +218,7 @@
             const deleted = await onDeleteModel(selectedInstalled);
             if (deleted) {
                 secondaryModelId = null;
-                autoSelectedModelName = null;
+                autoSelectedModelId = null;
             }
         } finally {
             deletingSelected = false;
@@ -240,7 +258,7 @@
                 onchange={(event) => {
                     const next = event.currentTarget.value.trim();
                     secondaryModelId = next || null;
-                    autoSelectedModelName = null;
+                    autoSelectedModelId = null;
                 }}
             >
                 <option value="">{$_('settings.models.second_opinion_off', { default: 'Off' })}</option>

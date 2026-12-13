@@ -2998,15 +2998,19 @@
         showBlockedLists(next);
     }
 
+    let secondaryModelReads = 0;
+
     async function reconcileExternalSecondaryModelChange(): Promise<void> {
-        if (saving || settingsFormLoads === 0) return;
+        if (saving || settingsFormLoads === 0 || formReadsInFlight > 0) return;
+        const read = ++secondaryModelReads;
+        const formLoad = settingsFormLoads;
         let saved: SettingsPayload;
         try {
             saved = await fetchSettings();
         } catch {
             return;
         }
-        if (saving) return;
+        if (read !== secondaryModelReads || formLoad !== settingsFormLoads || saving || formReadsInFlight > 0) return;
         adoptSavedSecondaryModel(
             saved.secondary_model_id,
             saved.active_model_id ?? classifierStatus?.effective_model_id ?? classifierStatus?.active_model_id ?? null
