@@ -312,6 +312,13 @@ CLASSIFICATION_ENV_PRECEDENCE_CASES = [
         '[{"provider":"openai","model":"gpt-test","input_per_1k":0.001}]',
     ),
     ("max_classification_results", "CLASSIFICATION__MAX_CLASSIFICATION_RESULTS", "9", 5, 9),
+    (
+        "secondary_model_id",
+        "CLASSIFICATION__SECONDARY_MODEL_ID",
+        "convnext_large_inat21",
+        "rope_vit_b14_inat21",
+        "convnext_large_inat21",
+    ),
 ]
 
 

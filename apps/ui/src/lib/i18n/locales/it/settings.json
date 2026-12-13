@@ -1867,7 +1867,13 @@
     },
     "status_failed_files": "{model} è installato ma non è stato caricato: non è stato possibile leggere i suoi file. Nulla identifica gli uccelli finché non si carica.",
     "status_failed_runtime": "{model} è installato ma non è stato caricato: il runtime non è riuscito ad aprirlo su questo computer. Nulla identifica gli uccelli finché non si carica.",
-    "status_unavailable": "{model} è installato ma non caricato, quindi ora nulla identifica gli uccelli."
+    "status_unavailable": "{model} è installato ma non caricato, quindi ora nulla identifica gli uccelli.",
+    "second_opinion_title": "Modello di secondo parere",
+    "second_opinion_desc": "Verifica qualsiasi cattura su richiesta con un secondo modello di uccelli installato. Non occupa memoria finché non premi Verifica e viene scaricato automaticamente quando è inattivo.",
+    "second_opinion_off": "Disattivato",
+    "second_opinion_same_as_active": "Corrisponde al tuo modello attivo. Scegli un altro modello installato oppure disattiva il secondo parere.",
+    "second_opinion_not_installed": "Questo modello salvato non è installato. Installalo sopra o scegli un altro modello.",
+    "second_opinion_install_second": "Installa un secondo modello di uccelli sopra per abilitare il secondo parere."
   },
   "save_rule": "Le modifiche alle impostazioni aspettano finché non scegli Salva modifiche. Pulsanti come Prova, Esegui e Scarica agiscono subito.",
   "appearance": {

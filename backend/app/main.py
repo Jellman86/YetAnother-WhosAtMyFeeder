@@ -864,6 +864,9 @@ async def lifespan(app: FastAPI):
         from app.services.native_profile_revalidation import native_profile_revalidation
 
         await _run_lifecycle_phase(app, "native_revalidation_stop", native_profile_revalidation.shutdown, fatal=False)
+        from app.services.second_opinion_service import second_opinion_service
+
+        await _run_lifecycle_phase(app, "second_opinion_shutdown", second_opinion_service.shutdown, fatal=False)
         await _run_lifecycle_phase(app, "classifier_shutdown", shutdown_classifier, fatal=False)
         from app.services.crop_process_session import close_crop_processes
 

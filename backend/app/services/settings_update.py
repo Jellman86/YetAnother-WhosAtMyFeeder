@@ -20,6 +20,7 @@ from app.config_models import (
 )
 from app.services.bird_model_region_resolver import normalize_bird_model_region
 from app.services.notification_links import public_base
+from app.services.second_opinion_policy import canonical_model_id, models_are_same, normalize_secondary_model_id
 from app.services.refill_mqtt import normalize_refill_topic, reserved_mqtt_topics
 from app.utils.blocked_species import apply_blocked_list_edits, blocked_label_identity, blocked_species_identity
 
@@ -385,6 +386,31 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
         candidate.classification.bird_model_region_override = normalize_bird_model_region(
             update.bird_model_region_override
         )
+    if "secondary_model_id" in fields_set:
+        normalized_secondary = normalize_secondary_model_id(update.secondary_model_id)
+        if normalized_secondary is not None and normalized_secondary != candidate.classification.secondary_model_id:
+            from app.services.model_manager import is_retired_model, model_manager
+
+            canonical_lookup = canonical_model_id(normalized_secondary)
+            if is_retired_model(canonical_lookup):
+                raise field_rejected(
+                    "secondary_model_id",
+                    "That model has been retired and cannot be used for second opinions.",
+                )
+            model_meta = model_manager._get_registry_model_meta(canonical_lookup)
+            if not model_meta or str(model_meta.get("artifact_kind") or "classifier") != "classifier":
+                raise field_rejected(
+                    "secondary_model_id",
+                    "Choose a supported bird identification model for second opinions.",
+                )
+            canonical_secondary = str(model_meta.get("id") or canonical_lookup).strip()
+            if models_are_same(canonical_secondary, model_manager.active_model_id):
+                raise field_rejected(
+                    "secondary_model_id",
+                    "The second-opinion model must be different from your active identification model.",
+                )
+            normalized_secondary = canonical_secondary
+        candidate.classification.secondary_model_id = normalized_secondary
     if "crop_model_overrides" in fields_set:
         candidate.classification.crop_model_overrides = normalize_crop_override_map(
             update.crop_model_overrides,

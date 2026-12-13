@@ -5,8 +5,10 @@
     import { settingsMoreId } from '../../settings/settings-more';
     import { _ } from 'svelte-i18n';
     import ModelManager from '../../pages/models/ModelManager.svelte';
-    import type { ClassifierStatus } from '../../api';
+    import type { ClassifierStatus, InstalledModel } from '../../api';
     import { BIRD_MODEL_REGION_OVERRIDE_VALUES, type BirdModelRegionOverride } from '../../settings/bird-model-region-override';
+    import { identificationModelLabel } from '../../settings/identification-models';
+    import { canonicalModelId, eligibleSecondOpinionModels } from '../../utils/second-opinion';
     import type { BirdFinder, BirdFinderProvider } from '../../settings/bird-finder';
     import type { DeviceCheck } from '../../settings/device-check.svelte';
     import SettingsCard from './_primitives/SettingsCard.svelte';
@@ -22,6 +24,7 @@
     let {
         autoVideoClassification = false,
         birdModelRegionOverride = $bindable<BirdModelRegionOverride>('auto'),
+        secondaryModelId = $bindable<string | null>(null),
         birdFinder = $bindable<BirdFinder>('yolox_tiny'),
         birdFinderProvider = $bindable<BirdFinderProvider>('auto'),
         imageExecutionMode = 'subprocess',
@@ -35,6 +38,7 @@
         /** Shown in the status line; switched in Detection, with the other video checks. */
         autoVideoClassification?: boolean;
         birdModelRegionOverride: BirdModelRegionOverride;
+        secondaryModelId?: string | null;
         birdFinder: BirdFinder;
         birdFinderProvider?: BirdFinderProvider;
         imageExecutionMode?: 'in_process' | 'subprocess' | string;
@@ -47,6 +51,23 @@
         onopenlocationsettings?: () => void;
         onopenmodelevaluation?: () => void;
     } = $props();
+
+    let installedModels = $state<InstalledModel[]>([]);
+    const activeModelId = $derived(
+        classifierStatus?.effective_model_id
+            ?? classifierStatus?.active_model_id
+            ?? installedModels.find((model) => model.is_active)?.id
+            ?? null
+    );
+    const secondOpinionOptions = $derived(eligibleSecondOpinionModels(installedModels, activeModelId));
+    const secondaryMatchesActive = $derived(
+        Boolean(secondaryModelId) && canonicalModelId(secondaryModelId) === canonicalModelId(activeModelId)
+    );
+    const secondaryMissingFromInstalled = $derived(
+        Boolean(secondaryModelId)
+            && !secondaryMatchesActive
+            && !secondOpinionOptions.some((model) => canonicalModelId(model.id) === canonicalModelId(secondaryModelId))
+    );
 
     const RUNTIME_REPORT_ID = 'detection-runtime-report';
     const RUNTIME_REPORT_SECTION_ID = RUNTIME_DISCLOSURES[0];
@@ -154,9 +175,61 @@
                 onruntimechange={onrefreshclassifierstatus}
                 oncheckfinderdevices={checkFinderDevices}
                 bind:firstLoadSettled={modelsListed}
+                bind:installedModels
                 {onopenlocationsettings}
             />
         </div>
+        {#if modelsListed}
+            <SettingsRow
+                labelId="setting-secondary-model"
+                label={$_('settings.models.second_opinion_title', { default: 'Second-opinion model' })}
+                description={$_('settings.models.second_opinion_desc', { default: 'Check any capture on demand with a second installed bird model. Uses no memory until you press Check, and unloads automatically when idle.' })}
+                layout="stacked"
+            >
+                <div class="space-y-2" data-second-opinion-setting>
+                    <select
+                        id="secondary-model-id"
+                        class="select-base w-full"
+                        aria-labelledby="setting-secondary-model"
+                        aria-describedby={secondOpinionOptions.length === 0 || secondaryMatchesActive || secondaryMissingFromInstalled ? 'secondary-model-id-note' : undefined}
+                        value={secondaryModelId ?? ''}
+                        onchange={(event) => {
+                            const next = event.currentTarget.value.trim();
+                            secondaryModelId = next || null;
+                        }}
+                    >
+                        <option value="">{$_('settings.models.second_opinion_off', { default: 'Off' })}</option>
+                        {#if secondaryMatchesActive && secondaryModelId}
+                            <option value={secondaryModelId} disabled>
+                                {identificationModelLabel({ id: secondaryModelId }, $_)}
+                            </option>
+                        {:else if secondaryMissingFromInstalled && secondaryModelId}
+                            <option value={secondaryModelId} disabled>
+                                {identificationModelLabel({ id: secondaryModelId }, $_)}
+                            </option>
+                        {/if}
+                        {#each secondOpinionOptions as model (model.id)}
+                            <option value={model.id}>
+                                {identificationModelLabel({ id: model.id, name: model.metadata?.name }, $_)}
+                            </option>
+                        {/each}
+                    </select>
+                    {#if secondaryMatchesActive}
+                        <p id="secondary-model-id-note" class="text-xs text-muted" role="status">
+                            {$_('settings.models.second_opinion_same_as_active', { default: 'This matches your active model. Choose a different installed model or turn second opinions off.' })}
+                        </p>
+                    {:else if secondaryMissingFromInstalled}
+                        <p id="secondary-model-id-note" class="text-xs text-muted" role="status">
+                            {$_('settings.models.second_opinion_not_installed', { default: 'This saved model is not installed. Install it above or pick another model.' })}
+                        </p>
+                    {:else if secondOpinionOptions.length === 0}
+                        <p id="secondary-model-id-note" class="text-xs text-muted">
+                            {$_('settings.models.second_opinion_install_second', { default: 'Install a second bird model above to enable second opinions.' })}
+                        </p>
+                    {/if}
+                </div>
+            </SettingsRow>
+        {/if}
         {#if onopenmodelevaluation && modelsListed}
             <SettingsRow
                 labelId="setting-model-evaluation"

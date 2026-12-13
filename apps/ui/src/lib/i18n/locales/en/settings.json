@@ -1867,7 +1867,13 @@
     },
     "status_failed_files": "{model} is installed but failed to load: its files could not be read. Nothing is naming birds until it loads.",
     "status_failed_runtime": "{model} is installed but failed to load: the runtime could not open it on this machine. Nothing is naming birds until it loads.",
-    "status_unavailable": "{model} is installed but not loaded, so nothing is naming birds right now."
+    "status_unavailable": "{model} is installed but not loaded, so nothing is naming birds right now.",
+    "second_opinion_title": "Second-opinion model",
+    "second_opinion_desc": "Check any capture on demand with a second installed bird model. Uses no memory until you press Check, and unloads automatically when idle.",
+    "second_opinion_off": "Off",
+    "second_opinion_same_as_active": "This matches your active model. Choose a different installed model or turn second opinions off.",
+    "second_opinion_not_installed": "This saved model is not installed. Install it above or pick another model.",
+    "second_opinion_install_second": "Install a second bird model above to enable second opinions."
   },
   "save_rule": "Changes to settings wait until you choose Save changes. Buttons such as Test, Run and Download act straight away.",
   "appearance": {

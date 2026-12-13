@@ -295,3 +295,26 @@ export function fetchReviewQueue(options: { limit: number; window?: ReviewQueueW
         { signal: options.signal, timeoutMs: REVIEW_QUEUE_TIMEOUT_MS }
     );
 }
+
+export type SecondOpinionCandidate = components['schemas']['SecondOpinionCandidate'];
+export type SecondOpinionResponse = paths['/api/events/{event_id}/second-opinion']['post']['response'];
+
+const SECOND_OPINION_TIMEOUT_MS = 90_000;
+
+/** Run an on-demand second-opinion bird model on one capture's snapshot without changing the record. Owner only. */
+export async function requestSecondOpinion(
+    frigateEventId: string,
+    options: { modelId?: string; signal?: AbortSignal } = {}
+): Promise<SecondOpinionResponse> {
+    const body = options.modelId ? { model_id: options.modelId } : undefined;
+    const response = await apiFetch(
+        `${API_BASE}/events/${encodeURIComponent(frigateEventId)}/second-opinion`,
+        {
+            method: 'POST',
+            ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
+            signal: options.signal,
+            timeoutMs: SECOND_OPINION_TIMEOUT_MS
+        }
+    );
+    return handleResponse<SecondOpinionResponse>(response);
+}

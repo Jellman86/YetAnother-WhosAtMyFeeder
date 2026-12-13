@@ -119,6 +119,7 @@
         reconcileSavedInferenceProvider,
         type InferenceProvider
     } from '../settings/inference-providers';
+    import { reconcileSavedSecondaryModel } from '../utils/second-opinion';
     import { getErrorMessage } from '../utils/error-handling';
     import { createSupersedingRead } from '../utils/latest-request';
     import { holdInPlace, listenForReaderIntent, watchElementSizes, whenSectionReady } from '../utils/part-landing';
@@ -237,6 +238,7 @@
     let videoClassificationMaxRetries = $state(3);
     let videoClassificationFrames = $state(15);
     let birdModelRegionOverride = $state<'auto' | 'eu' | 'na'>('auto');
+    let secondaryModelId = $state<string | null>(null);
     let birdFinder = $state<BirdFinder>('yolox_tiny');
     let birdFinderProvider = $state<BirdFinderProvider>('auto');
     let imageExecutionMode = $state<'in_process' | 'subprocess' | string>('subprocess');
@@ -939,6 +941,7 @@
             { field: 'notifications_notification_cooldown_minutes', draft: notifyCooldownMinutes, saved: s.notifications_notification_cooldown_minutes ?? 0 },
 
             { field: 'bird_model_region_override', draft: birdModelRegionOverride, saved: resolveBirdModelRegionOverrideFromSettings(s.bird_model_region_override) },
+            { field: 'secondary_model_id', draft: secondaryModelId ?? null, saved: s.secondary_model_id ?? null },
             { field: 'bird_crop_inference_provider', draft: birdFinderProvider, saved: s.bird_crop_inference_provider ?? 'auto' },
             { field: 'bird_crop_accurate_detector', draft: birdFinder, saved: parseBirdFinder(s.bird_crop_accurate_detector) }
         ];
@@ -2457,6 +2460,7 @@
     // store can be refreshed independently, so it cannot tell whether the form
     // still shows the loaded provider or one the owner has picked since.
     let loadedInferenceProvider: unknown = undefined;
+    let loadedSecondaryModelId: string | null = null;
     let loadedSetupSettings: SettingsPayload | null = null;
     let settingsFormLoads = 0;
 
@@ -2464,6 +2468,12 @@
     function loadClassifierStatus(signal?: AbortSignal): Guarded<boolean> {
         const request = ++classifierStatusRequest;
         const formLoad = settingsFormLoads;
+        if (formLoad > 0 && !saving && settingsStore.settings) {
+            adoptSavedSecondaryModel(
+                settingsStore.settings.secondary_model_id,
+                settingsStore.settings.active_model_id ?? classifierStatus?.effective_model_id ?? classifierStatus?.active_model_id ?? null
+            );
+        }
         classifierStatusReads += 1;
         return mapGuarded(
             fetchClassifierStatus(signal),
@@ -2474,7 +2484,15 @@
                     reportRuntimeProblem();
                     // A status read that started before the form was last loaded, or
                     // that lands mid-save, may report a preference older than the form's.
-                    if (formLoad === settingsFormLoads && !saving) adoptSavedInferenceProvider(status.selected_provider);
+                    if (formLoad === settingsFormLoads && !saving) {
+                        adoptSavedInferenceProvider(status.selected_provider);
+                        if (formLoad > 0 && settingsStore.settings) {
+                            adoptSavedSecondaryModel(
+                                settingsStore.settings.secondary_model_id,
+                                status.effective_model_id ?? status.active_model_id ?? settingsStore.settings.active_model_id ?? null
+                            );
+                        }
+                    }
                 }
                 return true;
             },
@@ -2495,6 +2513,25 @@
         loadedInferenceProvider = update.saved;
         inferenceProvider = update.form;
         settingsStore.patch({ inference_provider: update.saved });
+    }
+
+    // Activating the configured second-opinion model clears secondary_model_id on the
+    // server. Adopt that cleared value unless the owner staged a different valid model
+    // here, so the form stays clean and an unrelated save cannot trip a 422.
+    function adoptSavedSecondaryModel(
+        reportedSecondary: string | null | undefined,
+        activeModelId: string | null | undefined
+    ): void {
+        const update = reconcileSavedSecondaryModel(
+            reportedSecondary,
+            loadedSecondaryModelId,
+            secondaryModelId,
+            activeModelId
+        );
+        if (!update) return;
+        loadedSecondaryModelId = update.saved;
+        secondaryModelId = update.form;
+        settingsStore.patch({ secondary_model_id: update.saved });
     }
 
     // A re-run overlays this form. Adopt confirmed wizard writes only for fields
@@ -2652,6 +2689,7 @@
         videoClassificationMaxRetries = settings.video_classification_max_retries ?? 3;
         videoClassificationFrames = settings.video_classification_frames ?? 15;
         birdModelRegionOverride = resolveBirdModelRegionOverrideFromSettings(settings.bird_model_region_override);
+        secondaryModelId = settings.secondary_model_id ?? null;
         birdFinder = parseBirdFinder(settings.bird_crop_accurate_detector);
         birdFinderProvider = settings.bird_crop_inference_provider ?? 'auto';
         imageExecutionMode = settings.image_execution_mode ?? 'subprocess';
@@ -2983,6 +3021,7 @@
             applySavedSettings(settings);
             reportRuntimeProblem();
             loadedInferenceProvider = settings.inference_provider;
+            loadedSecondaryModelId = settings.secondary_model_id ?? null;
             settingsFormLoads += 1;
             accessibilityFormFilled = true;
             const read = await readBlockedLists(settings);
@@ -3078,6 +3117,7 @@
             video_classification_max_retries: videoClassificationMaxRetries,
             video_classification_frames: videoClassificationFrames,
             ...buildBirdModelRegionOverrideSettings(birdModelRegionOverride),
+            secondary_model_id: secondaryModelId ?? null,
             bird_crop_accurate_detector: birdFinder,
             bird_crop_inference_provider: birdFinderProvider,
             image_execution_mode: imageExecutionMode,
@@ -3652,6 +3692,7 @@
                 bind:liveWorkerCount
                 bind:backgroundWorkerCount
                 bind:birdModelRegionOverride
+                bind:secondaryModelId
                 bind:birdFinder
                 bind:birdFinderProvider
                 bind:imageExecutionMode

@@ -590,5 +590,21 @@
     "owner_decided": "スナップショットと動画で別の鳥と判定されました。表示中の名前はあなたが選びました。",
     "snapshot": "スナップショット",
     "video": "動画"
+  },
+  "second_opinion": {
+    "heading": "セカンドオピニオン",
+    "check_with": "{model}で確認",
+    "loading": "{model}を読み込んで写真を確認しています…",
+    "agrees": "{model}も一致しています",
+    "suggests_different": "{model}は別の種を提案しています",
+    "use_species": "{species}を使う",
+    "no_candidates": "このモデルはこの写真に一致する種を返しませんでした。",
+    "checked_in": "確認時間: {ms} ms",
+    "check_again": "もう一度確認",
+    "try_again": "再試行",
+    "error_not_installed": "{model}はこの端末にインストールされていません。設定 → 鳥の識別でインストールしてからもう一度お試しください。",
+    "error_config": "セカンドオピニオンモデルが有効なモデルと同じか、オフになっています。設定 → 鳥の識別で別のインストール済みモデルを選んでください。",
+    "error_unavailable": "{model}はこの写真の確認を完了できませんでした。しばらくしてからもう一度お試しください。",
+    "error_failed": "この写真で{model}を実行できませんでした。スナップショットが利用できるか確認してもう一度お試しください。"
   }
 }

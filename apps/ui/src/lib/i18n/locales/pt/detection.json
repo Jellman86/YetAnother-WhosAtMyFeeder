@@ -590,5 +590,21 @@
     "owner_decided": "A captura e o vídeo indicam aves diferentes. Você escolheu o nome mostrado.",
     "snapshot": "Captura",
     "video": "Vídeo"
+  },
+  "second_opinion": {
+    "heading": "Segunda opinião",
+    "check_with": "Verificar com {model}",
+    "loading": "Carregando {model} e verificando a fotografia…",
+    "agrees": "{model} concorda",
+    "suggests_different": "{model} sugere uma espécie diferente",
+    "use_species": "Usar {species}",
+    "no_candidates": "Este modelo não retornou uma correspondência de espécie para esta fotografia.",
+    "checked_in": "Verificado em {ms} ms",
+    "check_again": "Verificar novamente",
+    "try_again": "Tentar novamente",
+    "error_not_installed": "{model} não está instalado neste dispositivo. Instale-o em Configurações → Identificar aves e tente novamente.",
+    "error_config": "O modelo de segunda opinião coincide com o seu modelo ativo ou está desativado. Escolha outro modelo instalado em Configurações → Identificar aves.",
+    "error_unavailable": "{model} não conseguiu concluir a verificação desta fotografia. Tente novamente em instantes.",
+    "error_failed": "Não foi possível executar {model} nesta fotografia. Verifique se a captura está disponível e tente novamente."
   }
 }

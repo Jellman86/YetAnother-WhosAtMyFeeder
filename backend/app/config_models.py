@@ -403,6 +403,10 @@ class ClassificationSettings(BaseModel):
         default=BUNDLED_CLASSIFIER_FILE,
         description="The chosen classifier's catalogue id, or the bundled model's file name when none was chosen",
     )
+    secondary_model_id: Optional[str] = Field(
+        default=None,
+        description="Optional second-opinion bird model id loaded on demand when requested on a capture",
+    )
     threshold: float = 0.7
     min_confidence: float = Field(
         default=0.4, ge=0.0, le=1.0, description="Minimum confidence floor (reject below this)"
@@ -570,6 +574,14 @@ class ClassificationSettings(BaseModel):
     # Wildlife/general animal model settings
     wildlife_model: str = Field(default="wildlife_model.tflite", description="Wildlife classification model file")
     wildlife_labels: str = Field(default="wildlife_labels.txt", description="Wildlife labels file")
+
+    @field_validator("secondary_model_id", mode="before")
+    @classmethod
+    def validate_secondary_model_id(cls, value: Any) -> Optional[str]:
+        if value is None:
+            return None
+        normalized = str(value).strip()
+        return normalized or None
 
     @field_validator("inference_provider")
     @classmethod

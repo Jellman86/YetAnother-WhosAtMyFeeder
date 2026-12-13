@@ -22,7 +22,7 @@
     import type { DiagnosticStage, DiagnosticResult } from '../../utils/diagnostic-runner';
     // The live runtime is owned by the Settings page, so the band, the runtime
     // report and this card always show the same, freshest provider.
-    let { executionMode = 'subprocess', autoVideoEnabled = false, birdFinder = $bindable<BirdFinder>('yolox_tiny'), birdFinderProvider = $bindable<BirdFinderProvider>('auto'), classifierStatus, deviceCheckRunning = false, onruntimechange, onopenlocationsettings, oncheckfinderdevices, firstLoadSettled = $bindable(false) }: {
+    let { executionMode = 'subprocess', autoVideoEnabled = false, birdFinder = $bindable<BirdFinder>('yolox_tiny'), birdFinderProvider = $bindable<BirdFinderProvider>('auto'), classifierStatus, deviceCheckRunning = false, onruntimechange, onopenlocationsettings, oncheckfinderdevices, firstLoadSettled = $bindable(false), installedModels = $bindable<InstalledModel[]>([]) }: {
         executionMode?: string;
         autoVideoEnabled?: boolean;
         /** The finder staged in the settings form; it is saved by Save changes with everything else. */
@@ -40,6 +40,7 @@
          * is depends on what is installed, so the tab shows what follows it only from then on.
          */
         firstLoadSettled?: boolean;
+        installedModels?: InstalledModel[];
     } = $props();
 
     // Switching tabs in place keeps unsaved settings edits; a full page load
@@ -60,7 +61,6 @@
     }
 
     let availableModels = $state<ModelMetadata[]>([]);
-    let installedModels = $state<InstalledModel[]>([]);
     let health = $state<HealthStatus | null>(null);
     let loading = $state(true);
     let error = $state<string | null>(null);
@@ -438,6 +438,7 @@
         try {
             await activateModel(modelId);
             installedModels = await fetchInstalledModels();
+            await settingsStore.load().catch(() => undefined);
             await onruntimechange?.();
         } catch (e) {
             console.error(e);
@@ -555,6 +556,7 @@
         wizardBusy = false;
         modelActivityStore.hint(model.id, null);
         installedModels = await fetchInstalledModels();
+        await settingsStore.load().catch(() => undefined);
         await onruntimechange?.();
     }
 

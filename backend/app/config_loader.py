@@ -168,6 +168,7 @@ CLASSIFICATION_ENV_OVERRIDES: dict[str, tuple[str, ...]] = {
     "video_classification_frames": ("CLASSIFICATION__VIDEO_CLASSIFICATION_FRAMES",),
     "strict_non_finite_output": ("CLASSIFICATION__STRICT_NON_FINITE_OUTPUT", "CLASSIFIER_STRICT_NON_FINITE_OUTPUT"),
     "inference_provider": ("CLASSIFICATION__INFERENCE_PROVIDER", "CLASSIFICATION__USE_CUDA"),
+    "secondary_model_id": ("CLASSIFICATION__SECONDARY_MODEL_ID",),
     "image_execution_mode": ("CLASSIFICATION__IMAGE_EXECUTION_MODE",),
     "live_worker_count": ("CLASSIFICATION__LIVE_WORKER_COUNT",),
     "background_worker_count": ("CLASSIFICATION__BACKGROUND_WORKER_COUNT",),
@@ -404,6 +405,7 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
         "ai_pricing_json": os.environ.get("CLASSIFICATION__AI_PRICING_JSON", "[]"),
         "max_classification_results": int(os.environ.get("CLASSIFICATION__MAX_CLASSIFICATION_RESULTS", "5")),
         "bird_crop_source_priority": os.environ.get("CLASSIFICATION__BIRD_CROP_SOURCE_PRIORITY", "frigate_hints_first"),
+        "secondary_model_id": (os.environ.get("CLASSIFICATION__SECONDARY_MODEL_ID") or "").strip() or None,
     }
 
     # Media cache settings

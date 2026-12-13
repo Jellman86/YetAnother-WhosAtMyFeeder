@@ -195,6 +195,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
     { anchor: 'setting-maint-concurrency', part: 'maintenance', labelKey: 'settings.data.maintenance_max_concurrent', helpKey: 'settings.data.maintenance_max_concurrent_help', disclosures: [more('storage')], keywords: ['parallel', 'jobs', 'speed'] },
     { anchor: 'settings-group-detection-models-card', part: 'models', kind: 'group', labelKey: 'settings.detection.models_card_title', keywords: ['model', 'classifier', 'detector', 'download'] },
     { anchor: 'setting-region-override', part: 'models', labelKey: 'settings.detection.region_override_title', helpKey: 'settings.detection.region_override_desc', keywords: ['europe', 'north america', 'country', 'regional'] },
+    { anchor: 'setting-secondary-model', part: 'models', labelKey: 'settings.models.second_opinion_title', helpKey: 'settings.models.second_opinion_desc', keywords: ['second opinion', 'secondary', 'compare', 'model'] },
     { anchor: 'setting-model-evaluation', part: 'models', labelKey: 'settings.models.evaluation_row', helpKey: 'settings.models.evaluation_row_desc' },
     { anchor: 'settings-group-naming', part: 'detection', kind: 'group', labelKey: 'settings.naming.title' },
     { anchor: 'confidence-threshold-slider', part: 'detection', labelKey: 'settings.detection.confidence_threshold', helpKey: 'settings.detection.threshold_help', keywords: ['confidence', 'score', 'sure', 'accuracy', 'sensitivity'] },

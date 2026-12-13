@@ -198,6 +198,14 @@ For automatic best-available photographs, counted birds, **Regenerate snapshots 
 and **Score again**, use [Deep Video Analysis](video-analysis.md). Photo work and species analysis
 are separate outcomes; several agreeing frames still do not prove the species is correct.
 
+## Second-opinion model
+
+When you have more than one bird model installed, you can pick an optional **Second-opinion model** under **Settings → Identifying birds** (`classification.secondary_model_id`).
+
+- **Zero idle memory cost:** The second-opinion model does not load when YA-WAMF starts and never touches the active live, background, or video worker pools. It starts a single isolated worker process only when you press **Check with {model}** on a record or inside **Needs your call**, keeps it warm briefly (90 seconds by default) while you check captures in a row, and unloads it automatically once idle or when the setting changes.
+- **Read-only until you decide:** Asking for a second opinion never renames a capture automatically. YA-WAMF shows whether the second model agrees or suggests a different species alongside its top three candidates and scores. Click **Use {species}** on any suggestion to apply it through the normal species-update flow.
+- **Distinct from the active model:** The selector lists ready, installed bird models other than the currently active model. Selecting the same model as the active one is refused, and choosing **Off** turns the button off.
+
 ## Frigate sublabel fallback
 
 If **Trust Frigate sublabels** is enabled, YA-WAMF still runs the selected local model first. The

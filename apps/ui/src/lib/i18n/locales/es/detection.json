@@ -590,5 +590,21 @@
     "owner_decided": "La instantánea y el vídeo nombran aves distintas. Tú elegiste el nombre que se muestra.",
     "snapshot": "Instantánea",
     "video": "Vídeo"
+  },
+  "second_opinion": {
+    "heading": "Segunda opinión",
+    "check_with": "Comprobar con {model}",
+    "loading": "Cargando {model} y comprobando la fotografía…",
+    "agrees": "{model} coincide",
+    "suggests_different": "{model} sugiere una especie diferente",
+    "use_species": "Usar {species}",
+    "no_candidates": "Este modelo no devolvió ninguna especie para esta fotografía.",
+    "checked_in": "Comprobado en {ms} ms",
+    "check_again": "Comprobar de nuevo",
+    "try_again": "Intentar de nuevo",
+    "error_not_installed": "{model} no está instalado en este dispositivo. Instálalo en Ajustes → Identificar aves y vuelve a intentarlo.",
+    "error_config": "El modelo de segunda opinión coincide con tu modelo activo o está desactivado. Elige otro modelo instalado en Ajustes → Identificar aves.",
+    "error_unavailable": "{model} no pudo terminar de comprobar esta fotografía. Vuelve a intentarlo en un momento.",
+    "error_failed": "No se pudo ejecutar {model} en esta fotografía. Comprueba que la instantánea esté disponible y vuelve a intentarlo."
   }
 }

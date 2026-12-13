@@ -44,6 +44,17 @@ from app.services.review_decision_undo import (
     undo_decision,
 )
 from app.services.review_species_block import block_suggested_species
+from app.services.second_opinion_policy import (
+    SecondOpinionCandidateIdentity,
+    SecondOpinionSubject,
+    top_candidate_agrees,
+)
+from app.services.second_opinion_service import (
+    SecondOpinionConfigError,
+    SecondOpinionInferenceError,
+    SecondOpinionModelNotInstalledError,
+    second_opinion_service,
+)
 from app.services.taxonomy.taxonomy_service import taxonomy_service
 from app.services.audio.audio_service import audio_service
 from app.services.i18n_service import i18n_service
@@ -2605,6 +2616,310 @@ async def reclassify_event(
         raise HTTPException(
             status_code=500, detail=i18n_service.translate("errors.events.reclassification_failed", lang)
         ) from exc
+
+
+class SecondOpinionRequest(BaseModel):
+    model_id: Optional[str] = Field(
+        default=None,
+        max_length=128,
+        description="Optional installed bird model id override; defaults to settings.classification.secondary_model_id",
+    )
+
+
+class SecondOpinionCandidate(BaseModel):
+    label: str
+    display_name: str
+    scientific_name: Optional[str] = None
+    common_name: Optional[str] = None
+    taxa_id: Optional[int] = None
+    score: float
+
+
+class SecondOpinionResponse(BaseModel):
+    event_id: str
+    model_id: str
+    model_name: str
+    runtime: Optional[str] = None
+    provider: Optional[str] = None
+    latency_ms: int
+    agrees: bool
+    current_species: str
+    candidates: list[SecondOpinionCandidate]
+
+
+async def _enrich_second_opinion_candidate(
+    raw_label: str,
+    score: float,
+    *,
+    lang: str,
+) -> tuple[SecondOpinionCandidate, SecondOpinionCandidateIdentity]:
+    from app.utils.canonical_species import rewrite_label
+
+    label = str(raw_label or "").strip()
+    lookup_name = rewrite_label(label) or label
+    scientific_name: Optional[str] = None
+    common_name: Optional[str] = None
+    taxa_id: Optional[int] = None
+    species_id: Optional[int] = None
+
+    if lookup_name and not should_hide_species_label(lookup_name):
+        try:
+            taxonomy = await taxonomy_service.get_names(lookup_name)
+        except Exception as exc:
+            log.debug(
+                "Second-opinion taxonomy lookup failed",
+                label=label,
+                error=safe_error_message(exc),
+            )
+            taxonomy = None
+        if isinstance(taxonomy, dict):
+            scientific_name = taxonomy.get("scientific_name") or None
+            common_name = taxonomy.get("common_name") or None
+            raw_taxa = taxonomy.get("taxa_id")
+            if raw_taxa is not None:
+                try:
+                    taxa_id = int(raw_taxa)
+                except (TypeError, ValueError):
+                    taxa_id = None
+
+        if taxa_id is not None:
+            try:
+                if lang != "en":
+                    localized = await taxonomy_service.get_localized_common_name(taxa_id, lang)
+                else:
+                    localized = await taxonomy_service.get_canonical_english_name(taxa_id)
+                if localized:
+                    common_name = localized
+            except Exception as exc:
+                log.debug(
+                    "Second-opinion common name localization failed",
+                    taxa_id=taxa_id,
+                    lang=lang,
+                    error=safe_error_message(exc),
+                )
+        if not common_name and lang != "en" and scientific_name:
+            try:
+                catalogue_name = await asyncio.to_thread(_resolve_catalogue_language_name, scientific_name, lang)
+                if catalogue_name:
+                    common_name = catalogue_name
+            except Exception:
+                pass
+        if scientific_name:
+            try:
+                from app.services.species_catalog_resolver import species_catalog_resolver
+
+                resolved_species_id, status = await asyncio.to_thread(
+                    species_catalog_resolver.resolve_scientific_name, scientific_name
+                )
+                if status == "resolved" and resolved_species_id is not None:
+                    species_id = int(resolved_species_id)
+            except Exception:
+                pass
+
+    public_fields = user_facing_species_fields(
+        display_name=common_name or scientific_name or label,
+        category_name=label,
+        scientific_name=scientific_name,
+        common_name=common_name,
+        taxa_id=taxa_id,
+    )
+    display_name = str(public_fields["display_name"] or label)
+    final_scientific = public_fields["scientific_name"] if isinstance(public_fields["scientific_name"], str) else None
+    final_common = public_fields["common_name"] if isinstance(public_fields["common_name"], str) else None
+    final_taxa_id = public_fields["taxa_id"] if isinstance(public_fields["taxa_id"], int) else None
+
+    candidate = SecondOpinionCandidate(
+        label=label,
+        display_name=display_name,
+        scientific_name=final_scientific,
+        common_name=final_common,
+        taxa_id=final_taxa_id,
+        score=float(score),
+    )
+    identity = SecondOpinionCandidateIdentity(
+        label=label,
+        display_name=display_name,
+        scientific_name=final_scientific,
+        common_name=final_common,
+        taxa_id=final_taxa_id,
+        species_id=species_id,
+    )
+    return candidate, identity
+
+
+async def _localized_current_species_label(detection, *, lang: str) -> str:
+    common_name = detection.common_name
+    if detection.taxa_id is not None:
+        try:
+            if lang != "en":
+                localized = await taxonomy_service.get_localized_common_name(int(detection.taxa_id), lang)
+            else:
+                localized = await taxonomy_service.get_canonical_english_name(int(detection.taxa_id))
+            if localized:
+                common_name = localized
+        except Exception:
+            pass
+    elif lang != "en" and detection.scientific_name:
+        try:
+            catalogue_name = await asyncio.to_thread(_resolve_catalogue_language_name, detection.scientific_name, lang)
+            if catalogue_name:
+                common_name = catalogue_name
+        except Exception:
+            pass
+
+    public_fields = user_facing_species_fields(
+        display_name=common_name or detection.display_name,
+        category_name=detection.category_name,
+        scientific_name=detection.scientific_name,
+        common_name=common_name,
+        taxa_id=detection.taxa_id,
+    )
+    return str(public_fields["display_name"] or detection.display_name)
+
+
+@router.post(
+    "/events/{event_id}/second-opinion",
+    response_model=SecondOpinionResponse,
+)
+async def second_opinion_event(
+    event_id: str,
+    request: Request,
+    model_id: Optional[str] = Query(
+        default=None,
+        max_length=128,
+        description="Optional installed bird model id override",
+    ),
+    body: Optional[SecondOpinionRequest] = Body(default=None),
+    auth: AuthContext = Depends(require_owner),
+) -> SecondOpinionResponse:
+    """Run an on-demand second-opinion bird model on a capture's snapshot without mutating it. Owner only."""
+    lang = get_user_language(request)
+
+    async with get_db() as db:
+        detection = await DetectionRepository(db).get_by_frigate_event(event_id)
+        if not detection:
+            raise HTTPException(status_code=404, detail=i18n_service.translate("errors.detection_not_found", lang=lang))
+
+    requested_model_id = (body.model_id if body and body.model_id is not None else None) or model_id
+    if not requested_model_id and not (settings.classification.secondary_model_id or "").strip():
+        raise HTTPException(
+            status_code=400,
+            detail="No second-opinion model is configured. Choose one in Settings under Models.",
+        )
+
+    is_frigate = getattr(detection, "observation_source", "frigate") == "frigate"
+    if is_frigate:
+        event_data, _event_error = await frigate_client.get_event_with_error(event_id, timeout=8.0)
+    else:
+        event_data = None
+    snapshot_data, snapshot_provenance = await load_snapshot_classification_input(
+        event_id,
+        event_data=event_data,
+        media_cache_service=media_cache,
+        frigate_client_service=frigate_client,
+        allow_frigate_fallback=is_frigate,
+    )
+    if not snapshot_data:
+        raise HTTPException(
+            status_code=502,
+            detail=i18n_service.translate("errors.events.snapshot_fetch_failed", lang),
+        )
+
+    try:
+        image = await asyncio.to_thread(decode_image_bytes, snapshot_data)
+    except Exception as exc:
+        log.warning("Second-opinion snapshot decode failed", event_id=event_id, error=safe_error_message(exc))
+        raise HTTPException(
+            status_code=502,
+            detail=i18n_service.translate("errors.events.snapshot_fetch_failed", lang),
+        ) from exc
+    input_context = build_snapshot_classification_input_context(
+        event_id=event_id,
+        event_data=event_data,
+        provenance=snapshot_provenance,
+        snapshot_data=snapshot_data,
+    )
+
+    try:
+        run_result = await second_opinion_service.classify(
+            image,
+            model_id=requested_model_id,
+            camera_name=detection.camera_name,
+            input_context=input_context,
+        )
+    except SecondOpinionConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except SecondOpinionModelNotInstalledError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except SecondOpinionInferenceError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    from app.utils.canonical_species import rewrite_label
+
+    sorted_raw = sorted(
+        (
+            item
+            for item in run_result.results
+            if isinstance(item, dict)
+            and item.get("label")
+            and not should_hide_species_label(str(item.get("label") or ""))
+            and not should_hide_species_label(
+                rewrite_label(str(item.get("label") or "")) or str(item.get("label") or "")
+            )
+        ),
+        key=lambda item: float(item.get("score") or 0.0),
+        reverse=True,
+    )
+
+    candidates: list[SecondOpinionCandidate] = []
+    candidate_identities: list[SecondOpinionCandidateIdentity] = []
+    seen_species_keys: set[str] = set()
+    for raw_item in sorted_raw:
+        if len(candidates) >= 3:
+            break
+        candidate, identity = await _enrich_second_opinion_candidate(
+            str(raw_item.get("label") or ""),
+            float(raw_item.get("score") or 0.0),
+            lang=lang,
+        )
+        if should_hide_species_label(candidate.display_name):
+            continue
+        if identity.species_id is not None:
+            dedupe_key = f"species:{identity.species_id}"
+        elif identity.taxa_id is not None:
+            dedupe_key = f"taxon:{identity.taxa_id}"
+        elif identity.scientific_name:
+            dedupe_key = f"sci:{identity.scientific_name.strip().lower()}"
+        else:
+            dedupe_key = f"disp:{candidate.display_name.strip().lower()}"
+        if dedupe_key in seen_species_keys:
+            continue
+        seen_species_keys.add(dedupe_key)
+        candidates.append(candidate)
+        candidate_identities.append(identity)
+
+    subject = SecondOpinionSubject(
+        display_name=detection.display_name,
+        category_name=detection.category_name,
+        scientific_name=detection.scientific_name,
+        common_name=detection.common_name,
+        taxa_id=detection.taxa_id,
+        species_id=getattr(detection, "species_id", None),
+    )
+    agrees = top_candidate_agrees(subject, candidate_identities)
+    current_species = await _localized_current_species_label(detection, lang=lang)
+
+    return SecondOpinionResponse(
+        event_id=event_id,
+        model_id=run_result.model_id,
+        model_name=run_result.model_name,
+        runtime=run_result.runtime,
+        provider=run_result.provider,
+        latency_ms=run_result.latency_ms,
+        agrees=agrees,
+        current_species=current_species,
+        candidates=candidates,
+    )
 
 
 @router.patch("/events/bulk/manual-tag", response_model=BulkManualTagResponse)

@@ -855,6 +855,9 @@
         "app/services/frigate_client.py",
         "app/services/mqtt_service.py"
       ],
+      "app/services/second_opinion_service.py": [
+        "app/services/model_manager.py"
+      ],
       "app/services/settings_update.py": [
         "app/routers/settings.py",
         "app/services/model_manager.py"

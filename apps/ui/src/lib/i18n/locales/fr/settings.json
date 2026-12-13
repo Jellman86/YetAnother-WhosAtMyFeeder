@@ -1867,7 +1867,13 @@
     },
     "status_failed_files": "{model} est installé mais n’a pas pu se charger : ses fichiers n’ont pas pu être lus. Rien ne nomme les oiseaux tant qu’il n’est pas chargé.",
     "status_failed_runtime": "{model} est installé mais n’a pas pu se charger : l’environnement d’exécution n’a pas pu l’ouvrir sur cette machine. Rien ne nomme les oiseaux tant qu’il n’est pas chargé.",
-    "status_unavailable": "{model} est installé mais pas chargé, donc rien ne nomme les oiseaux pour l’instant."
+    "status_unavailable": "{model} est installé mais pas chargé, donc rien ne nomme les oiseaux pour l’instant.",
+    "second_opinion_title": "Modèle de second avis",
+    "second_opinion_desc": "Vérifiez n'importe quelle capture à la demande avec un second modèle d'oiseaux installé. N'utilise aucune mémoire tant que vous ne cliquez pas sur Vérifier, et se décharge automatiquement en cas d'inactivité.",
+    "second_opinion_off": "Désactivé",
+    "second_opinion_same_as_active": "Ce modèle correspond à votre modèle actif. Choisissez un autre modèle installé ou désactivez le second avis.",
+    "second_opinion_not_installed": "Ce modèle enregistré n'est pas installé. Installez-le ci-dessus ou choisissez un autre modèle.",
+    "second_opinion_install_second": "Installez un second modèle d'oiseaux ci-dessus pour activer le second avis."
   },
   "save_rule": "Les changements de réglages attendent que vous choisissiez Enregistrer les modifications. Les boutons comme Tester, Lancer et Télécharger agissent tout de suite.",
   "appearance": {

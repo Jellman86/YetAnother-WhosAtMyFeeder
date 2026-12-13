@@ -19326,6 +19326,149 @@
         "title": "SeasonalityResponse",
         "type": "object"
       },
+      "SecondOpinionCandidate": {
+        "properties": {
+          "common_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Common Name"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "scientific_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scientific Name"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "taxa_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taxa Id"
+          }
+        },
+        "required": [
+          "label",
+          "display_name",
+          "score"
+        ],
+        "title": "SecondOpinionCandidate",
+        "type": "object"
+      },
+      "SecondOpinionRequest": {
+        "properties": {
+          "model_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional installed bird model id override; defaults to settings.classification.secondary_model_id",
+            "title": "Model Id"
+          }
+        },
+        "title": "SecondOpinionRequest",
+        "type": "object"
+      },
+      "SecondOpinionResponse": {
+        "properties": {
+          "agrees": {
+            "title": "Agrees",
+            "type": "boolean"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/SecondOpinionCandidate"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "current_species": {
+            "title": "Current Species",
+            "type": "string"
+          },
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          },
+          "latency_ms": {
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "model_name": {
+            "title": "Model Name",
+            "type": "string"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "runtime": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runtime"
+          }
+        },
+        "required": [
+          "event_id",
+          "model_id",
+          "model_name",
+          "latency_ms",
+          "agrees",
+          "current_species",
+          "candidates"
+        ],
+        "title": "SecondOpinionResponse",
+        "type": "object"
+      },
       "ServiceConnectionsResponse": {
         "description": "The two connections every detection depends on.",
         "properties": {
@@ -19419,6 +19562,17 @@
             ],
             "default": false,
             "title": "Accessibility Reduced Motion"
+          },
+          "active_model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Model Id"
           },
           "ai_pricing_json": {
             "anyOf": [
@@ -21443,6 +21597,17 @@
             "default": false,
             "title": "Scientific Name Primary",
             "type": "boolean"
+          },
+          "secondary_model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secondary Model Id"
           },
           "species_info_source": {
             "anyOf": [
@@ -23959,6 +24124,19 @@
             "description": "Show scientific name as the primary label in UI",
             "title": "Scientific Name Primary",
             "type": "boolean"
+          },
+          "secondary_model_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional second-opinion bird model id loaded on demand when requested on a capture",
+            "title": "Secondary Model Id"
           },
           "species_info_source": {
             "anyOf": [
@@ -34857,6 +35035,93 @@
           }
         ],
         "summary": "Reclassify Event"
+      }
+    },
+    "/api/events/{event_id}/second-opinion": {
+      "post": {
+        "description": "Run an on-demand second-opinion bird model on a capture's snapshot without mutating it. Owner only.",
+        "operationId": "second_opinion_event_api_events__event_id__second_opinion_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "event_id",
+            "required": true,
+            "schema": {
+              "title": "Event Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional installed bird model id override",
+            "in": "query",
+            "name": "model_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional installed bird model id override",
+              "title": "Model Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SecondOpinionRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecondOpinionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "Second Opinion Event"
       }
     },
     "/api/events/{event_id}/undo-decision": {

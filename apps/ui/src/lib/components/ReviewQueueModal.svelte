@@ -9,6 +9,8 @@
     import FrameStrip from './FrameStrip.svelte';
     import CountedBirds from './CountedBirds.svelte';
     import MediaImage from './MediaImage.svelte';
+    import SecondOpinionPanel from './record/SecondOpinionPanel.svelte';
+    import { candidateRequestSpecies } from '../utils/second-opinion';
     import { birdNames } from '../naming';
     import { settingsStore } from '../stores/settings.svelte';
     import { authStore } from '../stores/auth.svelte';
@@ -1325,6 +1327,13 @@
                             {/if}
                         </div>
                     {/if}
+
+                    <SecondOpinionPanel
+                        detection={current}
+                        {busy}
+                        compact={true}
+                        onusecandidate={(candidate, displayName) => identify(candidateRequestSpecies(candidate), displayName)}
+                    />
 
                     <label class="block">
                         <span class="sr-only">{$_('detection.search_species', { default: 'Search species' })}</span>

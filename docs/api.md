@@ -576,6 +576,7 @@ current behaviour.
   `snapshot_state`, `clip_state`, `bytes`, `error`, `retry_at`.
 - `POST /api/events/{event_id}/archive/retry` (owner). Retries a failed archive now.
 - `POST /api/events/{event_id}/reclassify` (owner)
+- `POST /api/events/{event_id}/second-opinion` (owner). Runs an on-demand second-opinion bird model on the capture's saved snapshot in an isolated worker process without mutating the stored detection. Accepts an optional JSON body `{"model_id": "..."}` or query parameter `model_id` (defaulting to `classification.secondary_model_id`). Returns `event_id`, `model_id`, `model_name`, `runtime`, `provider`, `latency_ms`, `agrees`, `current_species`, and up to three taxonomy-enriched `candidates` (`label`, `display_name`, `scientific_name`, `common_name`, `taxa_id`, `score`) localized to `Accept-Language`. Returns `400` when no second-opinion model is configured or it matches the active model, `404` when the event is unknown, `409` when the model is not installed on disk, and `503` if the isolated worker fails or times out.
 - `POST /api/events/{event_id}/classify-wildlife` (owner)
 
 For owners, each full event row from `GET /api/events` (default, `fields=detail`, or a custom

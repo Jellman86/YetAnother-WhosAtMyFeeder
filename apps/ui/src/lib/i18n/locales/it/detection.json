@@ -590,5 +590,21 @@
     "owner_decided": "L’istantanea e il video indicano uccelli diversi. Il nome mostrato l’hai scelto tu.",
     "snapshot": "Istantanea",
     "video": "Video"
+  },
+  "second_opinion": {
+    "heading": "Secondo parere",
+    "check_with": "Verifica con {model}",
+    "loading": "Caricamento di {model} e verifica della fotografia…",
+    "agrees": "{model} concorda",
+    "suggests_different": "{model} suggerisce una specie diversa",
+    "use_species": "Usa {species}",
+    "no_candidates": "Questo modello non ha restituito alcuna specie per questa fotografia.",
+    "checked_in": "Verificato in {ms} ms",
+    "check_again": "Verifica di nuovo",
+    "try_again": "Riprova",
+    "error_not_installed": "{model} non è installato su questo dispositivo. Installalo in Impostazioni → Identificare gli uccelli, poi riprova.",
+    "error_config": "Il modello di secondo parere corrisponde al tuo modello attivo o è disattivato. Scegli un altro modello installato in Impostazioni → Identificare gli uccelli.",
+    "error_unavailable": "{model} non è riuscito a completare la verifica di questa fotografia. Riprova tra un momento.",
+    "error_failed": "Impossibile eseguire {model} su questa fotografia. Verifica che l'istantanea sia disponibile e riprova."
   }
 }

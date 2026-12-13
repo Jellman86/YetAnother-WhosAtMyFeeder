@@ -1867,7 +1867,13 @@
     },
     "status_failed_files": "{model} está instalado pero no se pudo cargar: no se pudieron leer sus archivos. Nada identifica las aves hasta que se cargue.",
     "status_failed_runtime": "{model} está instalado pero no se pudo cargar: el entorno de ejecución no pudo abrirlo en este equipo. Nada identifica las aves hasta que se cargue.",
-    "status_unavailable": "{model} está instalado pero no cargado, así que ahora mismo nada identifica las aves."
+    "status_unavailable": "{model} está instalado pero no cargado, así que ahora mismo nada identifica las aves.",
+    "second_opinion_title": "Modelo de segunda opinión",
+    "second_opinion_desc": "Comprueba cualquier captura bajo demanda con un segundo modelo de aves instalado. No usa memoria hasta que pulsas Comprobar y se descarga automáticamente al quedar inactivo.",
+    "second_opinion_off": "Desactivado",
+    "second_opinion_same_as_active": "Coincide con tu modelo activo. Elige otro modelo instalado o desactiva las segundas opiniones.",
+    "second_opinion_not_installed": "Este modelo guardado no está instalado. Instálalo arriba o elige otro modelo.",
+    "second_opinion_install_second": "Instala un segundo modelo de aves arriba para activar las segundas opiniones."
   },
   "save_rule": "Los cambios en los ajustes esperan hasta que elija Guardar cambios. Los botones como Probar, Ejecutar y Descargar actúan al momento.",
   "appearance": {

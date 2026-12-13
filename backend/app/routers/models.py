@@ -211,7 +211,13 @@ async def activate_model(model_id: str, background_tasks: BackgroundTasks, auth:
         artifact_sha256=(target.metadata.sha256 if target.metadata else None),
     )
 
+    from app.services.second_opinion_policy import models_are_same
+    from app.services.second_opinion_service import second_opinion_service
+
+    secondary_cleared = False
+
     def select_activated_model(candidate: AppSettings) -> None:
+        nonlocal secondary_cleared
         # Keep classification.model in sync so config.json reflects the active model.
         candidate.classification.model = model_id
         # Provider evidence is model-specific. Never carry an explicit provider
@@ -219,13 +225,36 @@ async def activate_model(model_id: str, background_tasks: BackgroundTasks, auth:
         # current-image recommendation; ``auto`` will select from the new model's
         # globally safe or host-validated contract.
         candidate.classification.inference_provider = recommended_provider or "auto"
+        # A model promoted to primary can no longer serve as the second-opinion model.
+        if models_are_same(candidate.classification.secondary_model_id, model_id):
+            candidate.classification.secondary_model_id = None
+            secondary_cleared = True
 
     await commit_settings_change(select_activated_model)
+    await second_opinion_service.invalidate()
 
     # Reload the classifier in the background to prevent blocking API timeouts
     # when loading heavy models across multiple worker processes.
     classifier = get_classifier()
     background_tasks.add_task(classifier.reload_bird_model)
+
+    try:
+        from app.services.broadcaster import broadcaster
+
+        changed_fields = ["active_model_id", "inference_provider"]
+        if secondary_cleared:
+            changed_fields.append("secondary_model_id")
+        await broadcaster.broadcast(
+            {
+                "type": "settings_updated",
+                "data": {
+                    "changed_fields": changed_fields,
+                    "updated_by": auth.username,
+                },
+            }
+        )
+    except Exception:
+        pass
 
     return {"status": "success", "message": f"Model {model_id} activated"}
 
@@ -247,6 +276,9 @@ async def delete_model(model_id: str, auth: AuthContext = Depends(require_owner)
         message = str(error)
         status_code = 404 if "not installed" in message else 409
         raise HTTPException(status_code=status_code, detail=message) from error
+    from app.services.second_opinion_service import second_opinion_service
+
+    await second_opinion_service.invalidate(model_id)
     return {
         "status": "deleted",
         "message": f"Deleted {model_id}. Download it again to restore it.",
