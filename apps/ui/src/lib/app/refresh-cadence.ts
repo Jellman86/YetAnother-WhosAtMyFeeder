@@ -23,6 +23,6 @@ export const REFRESH_CADENCE_MS = {
      * 24-hour window moving on, or an announcement lost on the way.
      */
     liveSafetyRead: 300_000,
-    /** The Health page's chart. The backend keeps the whole half hour, so a minute loses no samples. */
-    systemLoadHistory: 60_000
+    /** The Health page's chart. Follows the backend's 5 s sample interval while the tab is visible. */
+    systemLoadHistory: 5_000
 } as const;
