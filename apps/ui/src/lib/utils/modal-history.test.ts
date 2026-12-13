@@ -1,7 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createModalHistoryController, type ModalHistoryHost } from './modal-history';
 
+import appSource from '../../App.svelte?raw';
+
 const componentSources = import.meta.glob('../components/**/*.svelte', {
+    eager: true,
+    query: '?raw',
+    import: 'default'
+}) as Record<string, string>;
+
+const pageSources = import.meta.glob('../pages/**/*.svelte', {
     eager: true,
     query: '?raw',
     import: 'default'
@@ -760,6 +768,89 @@ describe('modal-history controller', () => {
                 source,
                 `${path} renders aria-modal="true" and should register with modal-history so Back closes it`
             ).toContain('registerModalHistory');
+        }
+    });
+
+    it('registers modal history before locking document scroll in every scroll-locked overlay', () => {
+        const allSources = { ...componentSources, ...pageSources };
+        const dualFiles = Object.entries(allSources).filter(([, source]) =>
+            /\bimport\s+\{[^}]*\bregisterModalHistory\b[^}]*\}/.test(source) &&
+            /\bimport\s+\{[^}]*\blockDocumentScroll\b[^}]*\}/.test(source)
+        );
+        expect(dualFiles.length).toBeGreaterThanOrEqual(7);
+
+        for (const [path, source] of dualFiles) {
+            const script = [...source.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)]
+                .filter((match) => !/\bmodule\b/.test(match[1]))
+                .map((match) => match[2])
+                .join('\n');
+            const registerCallIndex = script.search(/\bregisterModalHistory\s*\(/);
+            const lockCallIndex = script.search(/\blockDocumentScroll\s*\(/);
+
+            expect(registerCallIndex, `${path} should call registerModalHistory(...)`).toBeGreaterThan(-1);
+            expect(lockCallIndex, `${path} should call lockDocumentScroll()`).toBeGreaterThan(-1);
+            expect(
+                registerCallIndex,
+                `${path} must register modal history before locking document scroll so pushState snapshots the real scrollY`
+            ).toBeLessThan(lockCallIndex);
+            expect(
+                script,
+                `${path} must not lock document scroll in $effect.pre before onMount registers modal history`
+            ).not.toMatch(/\$effect\.pre\s*\([\s\S]*?lockDocumentScroll\s*\(/);
+            expect(
+                script,
+                `${path} must not declare $effect(() => lockDocumentScroll()) ahead of onMount(...registerModalHistory...)`
+            ).not.toMatch(/\$effect\s*\(\s*\(\)\s*=>\s*lockDocumentScroll\s*\(\)\s*\)[\s\S]*?onMount\s*\([\s\S]*?registerModalHistory\s*\(/);
+        }
+    });
+
+    it('wires WizardShell skip-setup confirmation alertdialog into registerModalHistory after rerun exit', () => {
+        const wizardSource = componentSources['../components/setup/WizardShell.svelte'] ?? '';
+        const exitEffectIndex = wizardSource.search(/\$effect\s*\(\(\)\s*=>\s*\{\s*if\s*\(!canExit\)\s*return;\s*return\s+registerModalHistory\s*\(/);
+        const skipEffectMatch = wizardSource.match(
+            /\$effect\s*\(\(\)\s*=>\s*\{\s*if\s*\(!skipConfirming\)\s*return;\s*return\s+registerModalHistory\s*\(\(\)\s*=>\s*\{([\s\S]*?)\}\);\s*\}\);/
+        );
+
+        expect(exitEffectIndex).toBeGreaterThan(-1);
+        expect(skipEffectMatch, 'WizardShell should register skipConfirming with registerModalHistory').not.toBeNull();
+        expect(skipEffectMatch?.index ?? -1).toBeGreaterThan(exitEffectIndex);
+
+        const skipHandlerBody = skipEffectMatch?.[1] ?? '';
+        expect(skipHandlerBody).toContain('if (skipBusy) return false;');
+        expect(skipHandlerBody).toContain('skipConfirming = false;');
+        expect(skipHandlerBody).toContain('skipError = null;');
+        expect(skipHandlerBody).toContain('return true;');
+    });
+
+    it('closes the mobile sidebar drawer before requesting login from both guest sign-in buttons', () => {
+        const sidebarSource = componentSources['../components/Sidebar.svelte'] ?? '';
+        const loginMatches = [...sidebarSource.matchAll(/onclick=\{\(\)\s*=>\s*(\{[\s\S]*?\}|[^\n}]+)\}/g)]
+            .filter((match) => match[0].includes('authStore.requestLogin()'));
+
+        expect(loginMatches.length).toBe(2);
+        for (const match of loginMatches) {
+            const handler = match[0];
+            const closeIdx = handler.indexOf('onMobileClose?.();');
+            const loginIdx = handler.indexOf('authStore.requestLogin()');
+            expect(closeIdx, `Guest sign-in handler should call onMobileClose?.() before requestLogin(): ${handler}`).toBeGreaterThan(-1);
+            expect(closeIdx).toBeLessThan(loginIdx);
+        }
+    });
+
+    it('closes an open CameraStatus viewer when an in-app route navigation occurs', () => {
+        const cameraStatusSource = componentSources['../components/CameraStatus.svelte'] ?? '';
+        const headerSource = componentSources['../components/AppPageHeader.svelte'] ?? '';
+
+        expect(cameraStatusSource).toContain('routeKey');
+        expect(cameraStatusSource).toMatch(/\$effect\s*\(\(\)\s*=>\s*\{[\s\S]*?routeKey[\s\S]*?close\(\)/);
+        expect(headerSource).toContain('<CameraStatus');
+        expect(headerSource).toMatch(/<CameraStatus[^>]*routeKey=/);
+        expect(headerSource).toContain('currentRoute');
+
+        const headerUsages = [...appSource.matchAll(/<AppPageHeader\b[\s\S]*?\/>/g)];
+        expect(headerUsages.length).toBeGreaterThanOrEqual(2);
+        for (const usage of headerUsages) {
+            expect(usage[0]).toMatch(/\{currentRoute\}|currentRoute=/);
         }
     });
 });

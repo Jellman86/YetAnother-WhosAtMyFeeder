@@ -1,7 +1,7 @@
 <script lang="ts">
     import DialogCloseButton from './DialogCloseButton.svelte';
     import { _ } from 'svelte-i18n';
-    import { onMount, onDestroy } from 'svelte';
+    import { onMount, onDestroy, untrack } from 'svelte';
     import { startVisiblePoll } from '../app/visible-poll';
     import { settingsStore } from '../stores/settings.svelte';
     import { systemStatusStore } from '../stores/system_status.svelte';
@@ -19,6 +19,8 @@
     type HealthState = CameraHealth['status'];
     type FrameState = { url: string | null; loading: boolean; error: boolean };
     type OverallTone = 'ok' | 'mixed' | 'down' | 'checking' | 'idle';
+
+    let { routeKey = '' }: { routeKey?: string } = $props();
 
     const FRAME_REFRESH_MS = 15_000;
 
@@ -272,6 +274,16 @@
         return registerModalHistory(() => {
             close(true);
         });
+    });
+
+    // Close the header camera viewer whenever an in-app route navigation occurs so it never
+    // remains floating over a newly opened page.
+    let previousRouteKey = untrack(() => routeKey);
+    $effect(() => {
+        const nextRouteKey = routeKey;
+        if (nextRouteKey === previousRouteKey) return;
+        previousRouteKey = nextRouteKey;
+        untrack(() => close());
     });
 
     function selectOffset(offset: number): void {

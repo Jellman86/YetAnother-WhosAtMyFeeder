@@ -933,6 +933,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
           <main id="main-content" class="mx-auto min-h-svh w-full max-w-shell flex-1 px-4 pt-4 pb-8 sm:px-6 lg:px-8 2xl:px-12">
               {#snippet dashboardHeaderActions()}
                   <AppPageHeader
+                      {currentRoute}
                       onNavigate={navigate}
                       showOwnerActions={authStore.showSettings}
                       refreshExpected={routeOffersRefresh('dashboard')}
@@ -942,6 +943,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
               {/snippet}
               {#if showPageHeader}
                   <AppPageHeader
+                      {currentRoute}
                       title={pageTitle}
                       subtitle={pageSubtitle}
                       onNavigate={navigate}

@@ -54,12 +54,13 @@
     let serverDetail = $state<string | null>(null);
     let timeInvalid = $state(false);
 
-    $effect(() => lockDocumentScroll());
+    // Register modal history before locking scroll so pushState snapshots the page's real scrollY.
     onMount(() => registerModalHistory(() => {
         if (saving) return false;
         onclose();
         return true;
     }));
+    onMount(() => lockDocumentScroll());
     $effect(() => () => cameraRequest.abort());
     $effect(() => {
         if (!dialog) return;

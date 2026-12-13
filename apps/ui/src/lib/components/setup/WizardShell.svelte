@@ -60,6 +60,16 @@
         });
     });
 
+    $effect(() => {
+        if (!skipConfirming) return;
+        return registerModalHistory(() => {
+            if (skipBusy) return false;
+            skipConfirming = false;
+            skipError = null;
+            return true;
+        });
+    });
+
     onMount(() => {
         const previousOverflow = document.body.style.overflow;
         previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;

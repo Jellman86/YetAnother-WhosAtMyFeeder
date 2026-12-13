@@ -183,3 +183,30 @@ test('closing the mobile Explorer filter sheet with Back preserves filters appli
     expect(new URL(page.url()).pathname).toBe('/events');
     expect(new URL(page.url()).search).toContain('date=week');
 });
+
+test('navigating via keyboard while the header CameraStatus viewer is open closes the viewer and preserves clean Back history', async ({ page }) => {
+    await openMobileApp(page, '/');
+    await navigateToExplorerViaDrawer(page);
+
+    const cameraButton = page.locator('button[aria-controls="camera-status-viewer"]');
+    await expect(cameraButton).toBeVisible(READY);
+    await cameraButton.click();
+
+    const viewer = page.locator('#camera-status-viewer');
+    await expect(viewer).toBeVisible(READY);
+
+    // Trigger Settings via keyboard so pointerdown outside-click does not mask route-change cleanup.
+    const settingsButton = page.locator('main').getByRole('button', { name: 'Settings', exact: true });
+    await expect(settingsButton).toBeVisible(READY);
+    await settingsButton.focus();
+    await page.keyboard.press('Enter');
+
+    await expect.poll(() => new URL(page.url()).pathname, READY).toBe('/settings');
+    await expect(viewer).toHaveCount(0, READY);
+    await expect(page.locator('main [data-route-loading]')).toHaveCount(0, READY);
+    await settled(page);
+
+    // A single Back returns directly to /events (no orphaned modal slot on /settings).
+    await page.goBack();
+    await expect.poll(() => new URL(page.url()).pathname, READY).toBe('/events');
+});

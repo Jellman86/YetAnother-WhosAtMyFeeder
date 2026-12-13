@@ -520,7 +520,10 @@
                 {:else if authStore.isGuest}
                     <button
                         class="sidebar-nav sidebar-nav-inactive justify-center px-0"
-                        onclick={() => authStore.requestLogin()}
+                        onclick={() => {
+                            onMobileClose?.();
+                            authStore.requestLogin();
+                        }}
                         title={$_('auth.login')}
                         aria-label={$_('auth.login')}
                     >

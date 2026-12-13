@@ -588,9 +588,10 @@
     });
     onDestroy(wholeScene.destroy);
 
-    // The page behind holds still, and its scrollbars go, while the queue covers it.
-    $effect(() => lockDocumentScroll());
+    // Register modal history before locking scroll so pushState snapshots the page's real scrollY.
     onMount(() => registerModalHistory(() => onclose()));
+    // The page behind holds still, and its scrollbars go, while the queue covers it.
+    onMount(() => lockDocumentScroll());
 
     $effect(() => {
         if (!dialogEl) return;

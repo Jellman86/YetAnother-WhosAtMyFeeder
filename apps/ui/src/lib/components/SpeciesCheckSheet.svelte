@@ -97,8 +97,9 @@
     );
     const quickChoices = $derived(regulars(feederChoices, suggestion));
 
-    $effect(() => lockDocumentScroll());
+    // Register modal history before locking scroll so pushState snapshots the page's real scrollY.
     onMount(() => registerModalHistory(() => onclose()));
+    onMount(() => lockDocumentScroll());
     $effect(() => {
         if (!dialog) return;
         return trapFocus(dialog);
