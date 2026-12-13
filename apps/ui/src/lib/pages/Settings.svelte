@@ -3430,7 +3430,10 @@
         // region that is merely named by the same words.
         const labelled = [...document.querySelectorAll<HTMLElement>(`[aria-labelledby~="${CSS.escape(anchor.id)}"]`)].filter((element) => element.checkVisibility());
         const named = labelled.find((element) => element.matches(FOCUSABLE)) ?? labelled[0];
-        if (named) return named.matches(FOCUSABLE) ? named : (firstControlIn(named) ?? named);
+        if (named) {
+            const target = named.matches(FOCUSABLE) ? named : firstControlIn(named);
+            if (target) return target;
+        }
         const row = anchor.closest<HTMLElement>('[data-settings-row]');
         return (row ? firstControlIn(row) : firstControlIn(anchor)) ?? anchor;
     }
