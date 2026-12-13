@@ -28,7 +28,9 @@ export interface ModalHistoryHost {
         readonly hash: string;
     };
     addEventListener(type: 'popstate', listener: (event: PopStateEvent) => void): void;
+    addEventListener(type: 'beforeunload' | 'pagehide', listener: () => void): void;
     removeEventListener(type: 'popstate', listener: (event: PopStateEvent) => void): void;
+    removeEventListener(type: 'beforeunload' | 'pagehide', listener: () => void): void;
     setTimeout(handler: () => void, timeout?: number): ReturnType<typeof setTimeout>;
     clearTimeout(id: ReturnType<typeof setTimeout>): void;
 }
@@ -94,6 +96,7 @@ export function createModalHistoryController(
     let reconcileTimer: ReturnType<typeof setTimeout> | null = null;
     let pendingNavigation: PendingNavigation | null = null;
     let listenerAttached = false;
+    let unloading = false;
 
     const currentUrl = (): string =>
         `${host.location.pathname}${host.location.search}${host.location.hash}`;
@@ -132,6 +135,12 @@ export function createModalHistoryController(
         host.addEventListener('popstate', (event) => {
             handlePopState(event);
         });
+        const cancelOnUnload = (): void => {
+            unloading = true;
+            clearReconcileTimer();
+        };
+        host.addEventListener('beforeunload', cancelOnUnload);
+        host.addEventListener('pagehide', cancelOnUnload);
     };
 
     const restoreUpdatedUrlOnBase = (): void => {
@@ -199,7 +208,7 @@ export function createModalHistoryController(
 
     const reconcile = (): void => {
         clearReconcileTimer();
-        if (inFlightUnwinds > 0) return;
+        if (unloading || inFlightUnwinds > 0) return;
 
         if (pendingNavigation !== null) {
             const nav = pendingNavigation;
@@ -238,7 +247,7 @@ export function createModalHistoryController(
     };
 
     const scheduleReconcile = (): void => {
-        if (reconcileTimer !== null || inFlightUnwinds > 0) return;
+        if (unloading || reconcileTimer !== null || inFlightUnwinds > 0) return;
         reconcileTimer = host.setTimeout(() => {
             reconcileTimer = null;
             reconcile();

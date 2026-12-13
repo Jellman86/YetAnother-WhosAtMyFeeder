@@ -39,6 +39,8 @@ interface FakeBrowser {
     flushAll: () => PopStateEvent[];
     /** Adds an external popstate listener (e.g. App.svelte or Events.svelte). */
     onPopState: (listener: (event: PopStateEvent) => void) => () => void;
+    /** Dispatches a beforeunload event as when reloading the page. */
+    triggerUnload: () => void;
 }
 
 function parseUrlParts(url: string): { pathname: string; search: string; hash: string } {
@@ -59,7 +61,16 @@ function createFakeBrowser(initialUrls: string[] = ['/'], initialStates?: unknow
     let pushes = 0;
     let replaces = 0;
     const goCalls: number[] = [];
-    const listeners = new Set<(event: PopStateEvent) => void>();
+    const listeners = new Map<string, Set<(event: PopStateEvent) => void>>();
+
+    const listenersFor = (type: string): Set<(event: PopStateEvent) => void> => {
+        let bucket = listeners.get(type);
+        if (!bucket) {
+            bucket = new Set();
+            listeners.set(type, bucket);
+        }
+        return bucket;
+    };
 
     let nextTimerId = 1;
     const timers = new Map<number, () => void>();
@@ -68,7 +79,7 @@ function createFakeBrowser(initialUrls: string[] = ['/'], initialStates?: unknow
     const dispatchPopState = (): PopStateEvent => {
         const entry = stack[cursor];
         const event = { type: 'popstate', state: entry.state } as PopStateEvent;
-        for (const listener of [...listeners]) {
+        for (const listener of [...listenersFor('popstate')]) {
             listener(event);
         }
         return event;
@@ -109,11 +120,11 @@ function createFakeBrowser(initialUrls: string[] = ['/'], initialStates?: unknow
                 return parseUrlParts(stack[cursor].url).hash;
             }
         },
-        addEventListener(_type: 'popstate', listener: (event: PopStateEvent) => void): void {
-            listeners.add(listener);
+        addEventListener(type: string, listener: (event: PopStateEvent) => void): void {
+            listenersFor(type).add(listener);
         },
-        removeEventListener(_type: 'popstate', listener: (event: PopStateEvent) => void): void {
-            listeners.delete(listener);
+        removeEventListener(type: string, listener: (event: PopStateEvent) => void): void {
+            listenersFor(type).delete(listener);
         },
         setTimeout(handler: () => void): ReturnType<typeof setTimeout> {
             const id = nextTimerId++;
@@ -170,8 +181,13 @@ function createFakeBrowser(initialUrls: string[] = ['/'], initialStates?: unknow
         flushHistory,
         flushAll,
         onPopState: (listener: (event: PopStateEvent) => void) => {
-            listeners.add(listener);
-            return () => listeners.delete(listener);
+            listenersFor('popstate').add(listener);
+            return () => listenersFor('popstate').delete(listener);
+        },
+        triggerUnload: () => {
+            for (const listener of [...listenersFor('beforeunload')]) {
+                listener({ type: 'beforeunload' } as unknown as PopStateEvent);
+            }
         }
     };
 }
@@ -755,6 +771,19 @@ describe('modal-history controller', () => {
 
         expect(browser.currentUrl()).toBe('/');
         expect(routeNavigations).toEqual(['/']);
+        expect(browser.goCalls).toEqual([]);
+    });
+
+    it('cancels pending deferred unwinds when the page begins reloading or unloading', () => {
+        const browser = createFakeBrowser(['/', '/settings/cameras']);
+        const controller = createModalHistoryController(browser.host, 'session-unload');
+
+        const release = controller.register(() => {});
+        release();
+        // Page reloads before the deferred unwind timer fires.
+        browser.triggerUnload();
+        browser.flushAll();
+
         expect(browser.goCalls).toEqual([]);
     });
 
