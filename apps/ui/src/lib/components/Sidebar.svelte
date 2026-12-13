@@ -12,6 +12,7 @@
     import LanguageSelector from './LanguageSelector.svelte';
     import SystemLoadMeters from './SystemLoadMeters.svelte';
     import { trapFocus } from '../utils/focus-trap';
+    import { registerModalHistory } from '../utils/modal-history';
     import { incidentWorkspaceStore } from '../stores/incident_workspace.svelte';
     import { systemStatusStore } from '../stores/system_status.svelte';
     import { healthAttention, healthPlaceName, openHealthItems } from '../utils/system-status';
@@ -35,6 +36,13 @@
     // A closed drawer is only moved off screen, so without inert its controls would still
     // take keyboard focus and be read out, ahead of the page, while nobody can see them.
     const drawerClosed = $derived(isMobile && !mobileSidebarOpen);
+
+    $effect(() => {
+        if (!drawerOpen) return;
+        return registerModalHistory(() => {
+            onMobileClose?.();
+        });
+    });
 
     // An open drawer is modal: focus starts on the page you are on, stays inside until it
     // closes, and the trap returns it to the menu button that opened it.

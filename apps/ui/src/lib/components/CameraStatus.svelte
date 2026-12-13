@@ -13,6 +13,7 @@
         type CameraStatusResponse
     } from '../api/media';
     import { viewerCameraNames } from '../utils/camera-viewer';
+    import { registerModalHistory } from '../utils/modal-history';
 
     type CameraHealth = CameraStatusResponse['cameras'][number];
     type HealthState = CameraHealth['status'];
@@ -265,6 +266,13 @@
     function toggle(): void {
         popoverOpen ? close() : open();
     }
+
+    $effect(() => {
+        if (!popoverOpen) return;
+        return registerModalHistory(() => {
+            close(true);
+        });
+    });
 
     function selectOffset(offset: number): void {
         if (cameras.length < 2) return;

@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { onMount } from 'svelte';
     import { _ } from 'svelte-i18n';
     import DialogHeader from './ui/DialogHeader.svelte';
     import { ApiRequestError } from '../api/core';
@@ -7,6 +8,7 @@
     import { portal } from '../utils/portal';
     import { trapFocus } from '../utils/focus-trap';
     import { lockDocumentScroll } from '../utils/document-scroll-lock';
+    import { registerModalHistory } from '../utils/modal-history';
     import { getErrorMessage } from '../utils/error-handling';
     import { toDateTimeLocalValue } from '../utils/manual-observation-upload';
 
@@ -53,6 +55,11 @@
     let timeInvalid = $state(false);
 
     $effect(() => lockDocumentScroll());
+    onMount(() => registerModalHistory(() => {
+        if (saving) return false;
+        onclose();
+        return true;
+    }));
     $effect(() => () => cameraRequest.abort());
     $effect(() => {
         if (!dialog) return;

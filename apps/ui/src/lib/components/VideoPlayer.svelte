@@ -18,6 +18,7 @@
     } from '../api';
     import { authStore } from '../stores/auth.svelte';
     import { lockDocumentScroll } from '../utils/document-scroll-lock';
+    import { registerModalHistory } from '../utils/modal-history';
     import { canDownloadRecordClip } from '../utils/record-access';
     import { toastStore } from '../stores/toast.svelte';
     import { logger } from '../utils/logger';
@@ -720,6 +721,8 @@
             clipHeadCache.delete(hlsUrl);
         }
     }
+
+    onMount(() => registerModalHistory(() => onClose()));
 
     onMount(() => {
         mounted = true;

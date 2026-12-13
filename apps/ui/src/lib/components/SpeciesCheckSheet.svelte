@@ -17,7 +17,7 @@
      * tap to confirm, because a rename also teaches personalised identification and is not undone
      * by renaming back. "It really is…" confirms the visits, and "Not a bird" hides them.
      */
-    import { untrack } from 'svelte';
+    import { onMount, untrack } from 'svelte';
     import { _ } from 'svelte-i18n';
     import { displayDistance } from '../utils/display-distance.svelte';
     import {
@@ -34,6 +34,7 @@
     import { portal } from '../utils/portal';
     import { trapFocus } from '../utils/focus-trap';
     import { lockDocumentScroll } from '../utils/document-scroll-lock';
+    import { registerModalHistory } from '../utils/modal-history';
     import { formatDate, formatTime } from '../utils/datetime';
     import { getErrorMessage } from '../utils/error-handling';
     import { speciesPickerNames, withoutCurrentSpecies } from '../utils/species-picker';
@@ -97,6 +98,7 @@
     const quickChoices = $derived(regulars(feederChoices, suggestion));
 
     $effect(() => lockDocumentScroll());
+    onMount(() => registerModalHistory(() => onclose()));
     $effect(() => {
         if (!dialog) return;
         return trapFocus(dialog);

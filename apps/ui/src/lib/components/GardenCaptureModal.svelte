@@ -51,6 +51,7 @@
     import { formatDateTime, formatTime } from '../utils/datetime';
     import { trapFocus } from '../utils/focus-trap';
     import { lockDocumentScroll } from '../utils/document-scroll-lock';
+    import { registerModalHistory } from '../utils/modal-history';
     import { toastStore } from '../stores/toast.svelte';
     import { authStore } from '../stores/auth.svelte';
     import { canWatchRecordVideo } from '../utils/record-access';
@@ -248,6 +249,11 @@
     });
     onMount(() => {
         const release = lockDocumentScroll();
+        const releaseHistory = registerModalHistory(() => {
+            if (saving) return false;
+            onclose();
+            return true;
+        });
         const controller = new AbortController();
         readStatus = () => {
             identificationRead = 'loading';
@@ -270,6 +276,7 @@
             controller.abort();
             clearPhotoCheck();
             peek.destroy();
+            releaseHistory();
             release();
         };
     });

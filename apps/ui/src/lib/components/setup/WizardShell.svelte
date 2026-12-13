@@ -4,6 +4,7 @@
     import { _ } from 'svelte-i18n';
     import { fade } from 'svelte/transition';
     import { trapFocus } from '../../utils/focus-trap';
+    import { registerModalHistory } from '../../utils/modal-history';
     import { portal } from '../../utils/portal';
     import { setupWizardStore } from '../../stores/setup_wizard.svelte';
     import { authStore } from '../../stores/auth.svelte';
@@ -51,6 +52,13 @@
             skipBusy = false;
         }
     }
+
+    $effect(() => {
+        if (!canExit) return;
+        return registerModalHistory(() => {
+            setupWizardStore.close();
+        });
+    });
 
     onMount(() => {
         const previousOverflow = document.body.style.overflow;

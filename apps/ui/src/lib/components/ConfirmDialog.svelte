@@ -2,10 +2,19 @@
     import { _ } from 'svelte-i18n';
     import { confirmDialog } from '../stores/confirm_dialog.svelte';
     import { trapFocus } from '../utils/focus-trap';
+    import { registerModalHistory } from '../utils/modal-history';
     import { portal } from '../utils/portal';
 
     let dialogEl = $state<HTMLElement | null>(null);
     const pending = $derived(confirmDialog.current);
+    const isOpen = $derived(Boolean(pending));
+
+    $effect(() => {
+        if (!isOpen) return;
+        return registerModalHistory(() => {
+            confirmDialog.answer(false);
+        });
+    });
 
     $effect(() => {
         if (!pending || !dialogEl) return;

@@ -73,6 +73,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
   import { appApiPath, fromAppPath, toAppPath } from './lib/app/url-base';
   import { documentTitle, routeIdFor, routeOffersRefresh, type RouteId } from './lib/app/route-title';
   import { createRoutePrefetch } from './lib/app/route-prefetch';
+  import { applyRouteNavigation, handleModalPopState } from './lib/utils/modal-history';
 
   // Card analyses are spoken once for the page, aggregated, through the shared announcer below.
   installAnalysisAnnouncements();
@@ -247,8 +248,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
       currentRoute = hashAt < 0 ? targetPath : targetPath.slice(0, hashAt);
       currentHash = hashAt < 0 ? '' : targetPath.slice(hashAt);
       const browserPath = toAppPath(currentRoute) + currentHash;
-      if (opts.replace) window.history.replaceState(null, '', browserPath);
-      else window.history.pushState(null, '', browserPath);
+      applyRouteNavigation(browserPath, { replace: Boolean(opts.replace) });
       refreshCoordinator.onNavigate();
   }
 
@@ -516,7 +516,8 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
               authStore.handleAuthError();
           });
 
-          const handlePopState = () => {
+          const handlePopState = (event: PopStateEvent) => {
+              if (handleModalPopState(event)) return;
               currentRoute = normalizeRouteForCurrentAccess(fromAppPath(window.location.pathname));
               currentHash = window.location.hash;
               refreshCoordinator.onNavigate();
@@ -577,7 +578,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
           currentRoute = canonicalPath;
           currentHash = window.location.hash;
           if (canonicalPath !== resolvedPath) {
-              window.history.replaceState(null, '', toAppPath(canonicalPath) + currentHash);
+              window.history.replaceState(window.history.state, '', toAppPath(canonicalPath) + currentHash);
           }
 
           await authStore.loadStatus();
@@ -585,7 +586,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
               const accessAdjustedPath = canonicalizeNotificationRouteForAccess(currentRoute, authStore.showSettings);
               if (accessAdjustedPath !== currentRoute) {
                   currentRoute = accessAdjustedPath;
-                  window.history.replaceState(null, '', toAppPath(accessAdjustedPath));
+                  window.history.replaceState(window.history.state, '', toAppPath(accessAdjustedPath));
               }
           }
           notificationCenter.hydrate();
