@@ -411,6 +411,7 @@ class ClassificationSettings(BaseModel):
         default=90,
         ge=-1,
         le=86400,
+        strict=True,
         description="Seconds to keep the second-opinion worker loaded after a check (0 unloads immediately; -1 keeps it loaded)",
     )
     threshold: float = 0.7

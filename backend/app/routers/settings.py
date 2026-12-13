@@ -1,3 +1,4 @@
+import json
 import platform
 import re
 import asyncio
@@ -1554,7 +1555,7 @@ async def _import_settings(
     try:
         imported = AppSettings.model_validate(config)
     except ValidationError as e:
-        raise HTTPException(status_code=422, detail=e.errors()) from e
+        raise HTTPException(status_code=422, detail=json.loads(e.json())) from e
 
     if imported.auth.enabled and not imported.auth.password_hash:
         raise HTTPException(status_code=422, detail=AUTH_PASSWORD_REQUIRED_TO_ENABLE_MESSAGE)
@@ -1575,6 +1576,9 @@ async def _import_settings(
         settings.location.latitude,
         settings.location.longitude,
     )
+    previous_secondary_model_id = settings.classification.secondary_model_id
+    previous_secondary_idle_unload = settings.classification.secondary_model_idle_unload_seconds
+    previous_region_override = settings.classification.bird_model_region_override
     previous_ebird_naming = (settings.ebird.api_key, settings.ebird.locale, settings.ebird.enabled)
     telemetry_was_enabled = settings.telemetry.enabled or settings.telemetry.health_enabled
     telemetry_installation_id = settings.telemetry.installation_id
@@ -1617,6 +1621,19 @@ async def _import_settings(
 
         execution_mode_changed = current_classifier[2] != previous_classifier[2]
         background_tasks.add_task(reload_classifier_out_of_band, full_restart=execution_mode_changed)
+
+    if (
+        previous_secondary_model_id != settings.classification.secondary_model_id
+        or previous_region_override != settings.classification.bird_model_region_override
+        or current_classifier != previous_classifier
+    ):
+        from app.services.second_opinion_service import second_opinion_service
+
+        background_tasks.add_task(second_opinion_service.invalidate)
+    elif previous_secondary_idle_unload != settings.classification.secondary_model_idle_unload_seconds:
+        from app.services.second_opinion_service import second_opinion_service
+
+        background_tasks.add_task(second_opinion_service.apply_idle_policy)
 
     log.info(
         "AUTH_AUDIT: Config backup imported",
