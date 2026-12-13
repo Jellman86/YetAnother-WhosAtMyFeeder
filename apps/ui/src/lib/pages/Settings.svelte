@@ -72,7 +72,6 @@
     import { toastStore } from '../stores/toast.svelte';
     import { confirmAction, type ConfirmWording } from '../stores/confirm_dialog.svelte';
     import { measuredCount } from '../settings/measured-count';
-    import { reconcileSavedSecondaryModel } from '../utils/second-opinion';
     import { resetWithConfirmedCount } from '../settings/reset-history';
     import { jobProgressStore } from '../stores/job_progress.svelte';
     import { jobDiagnosticsStore } from '../stores/job_diagnostics.svelte';
@@ -119,6 +118,7 @@
         reconcileSavedInferenceProvider,
         type InferenceProvider
     } from '../settings/inference-providers';
+    import { reconcileSavedSecondaryModel } from '../utils/second-opinion';
     import { getErrorMessage } from '../utils/error-handling';
     import { createSupersedingRead } from '../utils/latest-request';
     import { holdInPlace, listenForReaderIntent, watchElementSizes, whenSectionReady } from '../utils/part-landing';
@@ -2467,6 +2467,12 @@
     function loadClassifierStatus(signal?: AbortSignal): Guarded<boolean> {
         const request = ++classifierStatusRequest;
         const formLoad = settingsFormLoads;
+        if (formLoad > 0 && !saving && settingsStore.settings) {
+            adoptSavedSecondaryModel(
+                settingsStore.settings.secondary_model_id,
+                settingsStore.settings.active_model_id ?? classifierStatus?.effective_model_id ?? classifierStatus?.active_model_id ?? null
+            );
+        }
         classifierStatusReads += 1;
         return mapGuarded(
             fetchClassifierStatus(signal),
@@ -2479,10 +2485,12 @@
                     // that lands mid-save, may report a preference older than the form's.
                     if (formLoad === settingsFormLoads && !saving) {
                         adoptSavedInferenceProvider(status.selected_provider);
-                        adoptSavedSecondaryModel(
-                            settingsStore.settings?.secondary_model_id ?? null,
-                            settingsStore.settings?.active_model_id ?? null
-                        );
+                        if (formLoad > 0 && settingsStore.settings) {
+                            adoptSavedSecondaryModel(
+                                settingsStore.settings.secondary_model_id,
+                                status.effective_model_id ?? status.active_model_id ?? settingsStore.settings.active_model_id ?? null
+                            );
+                        }
                     }
                 }
                 return true;
@@ -2506,18 +2514,23 @@
         settingsStore.patch({ inference_provider: update.saved });
     }
 
-    // Activating the configured second-opinion model as primary clears secondary_model_id
-    // on the server. Reconcile the local draft so Settings does not show a false unsaved
-    // change or resubmit the promoted model and fail with HTTP 422.
-    function adoptSavedSecondaryModel(reportedSaved: string | null, activeModelId: string | null): void {
+    // Activating the configured second-opinion model clears secondary_model_id on the
+    // server. Adopt that cleared value unless the owner staged a different valid model
+    // here, so the form stays clean and an unrelated save cannot trip a 422.
+    function adoptSavedSecondaryModel(
+        reportedSecondary: string | null | undefined,
+        activeModelId: string | null | undefined
+    ): void {
         const update = reconcileSavedSecondaryModel(
-            reportedSaved,
-            activeModelId,
+            reportedSecondary,
             loadedSecondaryModelId,
-            secondaryModelId
+            secondaryModelId,
+            activeModelId
         );
+        if (!update) return;
         loadedSecondaryModelId = update.saved;
         secondaryModelId = update.form;
+        settingsStore.patch({ secondary_model_id: update.saved });
     }
 
     // A re-run overlays this form. Adopt confirmed wizard writes only for fields

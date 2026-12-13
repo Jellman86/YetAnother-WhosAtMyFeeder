@@ -39,7 +39,7 @@
     const secondaryModelId = $derived(
         secondOpinionModelConfigured(
             settingsStore.settings?.secondary_model_id,
-            settingsStore.settings?.active_model_id ?? detection.model_id ?? null
+            settingsStore.settings?.active_model_id ?? null
         )
     );
     const configuredModelName = $derived(

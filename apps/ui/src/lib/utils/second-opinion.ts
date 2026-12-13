@@ -1,8 +1,16 @@
 import type { InstalledModel } from '../api/classifier';
 import type { SecondOpinionCandidate } from '../api/events';
 import type { Detection } from '../api/types';
+import { isUnknownBirdLabel } from './count-scene';
 
 const BUNDLED_MODEL_ID = 'mobilenet_v2_birds';
+
+const NON_CANONICAL_EXACT_LABELS = new Set([
+    'background',
+    'life',
+    'life (life)'
+]);
+const NON_CANONICAL_SUBSTRINGS = [' and allies'] as const;
 
 export function canonicalModelId(modelId: string | null | undefined): string {
     const trimmed = (modelId ?? '').trim();
@@ -36,50 +44,130 @@ export function eligibleSecondOpinionModels(
     });
 }
 
+function normalizeSecondaryModel(value: string | null | undefined): string | null {
+    const trimmed = (value ?? '').trim();
+    return trimmed || null;
+}
+
+/**
+ * Reconciles the open settings form with a server-side change to `secondary_model_id`
+ * (for example, when activating that model as the primary classifier clears it to null).
+ * Follows the server value when the form still shows the loaded value or when the staged
+ * draft matches the newly active model while the server has cleared it to null.
+ */
+export function reconcileSavedSecondaryModel(
+    reportedSecondary: string | null | undefined,
+    loadedSecondary: string | null | undefined,
+    formSecondary: string | null | undefined,
+    activeModelId?: string | null
+): { saved: string | null; form: string | null } | null {
+    const saved = normalizeSecondaryModel(reportedSecondary);
+    const loaded = normalizeSecondaryModel(loadedSecondary);
+    const form = normalizeSecondaryModel(formSecondary);
+    const active = canonicalModelId(activeModelId);
+    const formMatchesActive = Boolean(active) && Boolean(form) && canonicalModelId(form) === active;
+
+    if (saved === loaded) {
+        if (saved === null && formMatchesActive) {
+            return { saved: null, form: null };
+        }
+        return null;
+    }
+
+    const nextForm = form === loaded || (saved === null && formMatchesActive) ? saved : form;
+    return { saved, form: nextForm };
+}
+
 function normalizeName(value: string | null | undefined): string {
     return (value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
+function isHiddenSpeciesLabel(
+    value: string | null | undefined,
+    extraUnknownLabels?: readonly string[]
+): boolean {
+    const normalized = normalizeName(value);
+    if (!normalized) return true;
+    if (isUnknownBirdLabel(normalized)) return true;
+    if (NON_CANONICAL_EXACT_LABELS.has(normalized)) return true;
+    if (NON_CANONICAL_SUBSTRINGS.some((fragment) => normalized.includes(fragment))) return true;
+    if (extraUnknownLabels?.some((label) => normalizeName(label) === normalized)) return true;
+    return false;
+}
+
 export function candidateMatchesDetection(
     candidate: SecondOpinionCandidate,
-    detection: Pick<Detection, 'display_name' | 'category_name' | 'scientific_name' | 'common_name' | 'taxa_id'>
+    detection: Pick<Detection, 'display_name' | 'category_name' | 'scientific_name' | 'common_name' | 'taxa_id'>,
+    extraUnknownLabels?: readonly string[]
 ): boolean {
+    const candidatePresentNames = [
+        candidate.scientific_name,
+        candidate.common_name,
+        candidate.display_name,
+        candidate.label
+    ]
+        .map((name) => (name ?? '').trim())
+        .filter(Boolean);
+    const detectionPresentNames = [
+        detection.scientific_name,
+        detection.common_name,
+        detection.display_name,
+        detection.category_name
+    ]
+        .map((name) => (name ?? '').trim())
+        .filter(Boolean);
+
+    const candidateUsableNames = candidatePresentNames
+        .filter((name) => !isHiddenSpeciesLabel(name, extraUnknownLabels))
+        .map(normalizeName);
+    const detectionUsableNames = detectionPresentNames
+        .filter((name) => !isHiddenSpeciesLabel(name, extraUnknownLabels))
+        .map(normalizeName);
+
+    const candidateOnlyHidden = candidatePresentNames.length > 0 && candidateUsableNames.length === 0;
+    const detectionOnlyHidden = detectionPresentNames.length > 0 && detectionUsableNames.length === 0;
+    if (candidateOnlyHidden || detectionOnlyHidden) {
+        return false;
+    }
+
+    const candidateHasIdentity = candidate.taxa_id != null || candidateUsableNames.length > 0;
+    const detectionHasIdentity = detection.taxa_id != null || detectionUsableNames.length > 0;
+    if (!candidateHasIdentity || !detectionHasIdentity) {
+        return false;
+    }
+
     if (candidate.taxa_id != null && detection.taxa_id != null) {
         return candidate.taxa_id === detection.taxa_id;
     }
-    const candidateSci = normalizeName(candidate.scientific_name);
-    const detectionSci = normalizeName(detection.scientific_name);
+
+    const candidateSci = !isHiddenSpeciesLabel(candidate.scientific_name, extraUnknownLabels)
+        ? normalizeName(candidate.scientific_name)
+        : '';
+    const detectionSci = !isHiddenSpeciesLabel(detection.scientific_name, extraUnknownLabels)
+        ? normalizeName(detection.scientific_name)
+        : '';
     if (candidateSci && detectionSci) {
         return candidateSci === detectionSci;
     }
-    const detectionNames = new Set(
-        [detection.scientific_name, detection.common_name, detection.display_name, detection.category_name]
-            .map(normalizeName)
-            .filter((name) => Boolean(name) && name !== 'unknown bird' && name !== 'unknown')
-    );
-    const candidateNames = [candidate.scientific_name, candidate.common_name, candidate.display_name, candidate.label]
-        .map(normalizeName)
-        .filter((name) => Boolean(name) && name !== 'unknown bird' && name !== 'unknown');
-    return candidateNames.some((name) => detectionNames.has(name));
+
+    const detectionNames = new Set(detectionUsableNames);
+    return candidateUsableNames.some((name) => detectionNames.has(name));
 }
 
-const NON_SPECIES_CANDIDATE_LABELS = new Set([
-    'unknown',
-    'unknown bird',
-    'background',
-    'not a bird',
-    'no bird',
-    'life'
-]);
-
-export function candidateCanBeApplied(candidate: SecondOpinionCandidate): boolean {
-    if (candidate.taxa_id != null || normalizeName(candidate.scientific_name)) {
+export function candidateCanBeApplied(
+    candidate: SecondOpinionCandidate,
+    extraUnknownLabels?: readonly string[]
+): boolean {
+    const names = [candidate.scientific_name, candidate.common_name, candidate.display_name, candidate.label]
+        .map((value) => (value ?? '').trim())
+        .filter(Boolean);
+    if (names.some((name) => isHiddenSpeciesLabel(name, extraUnknownLabels))) {
+        return false;
+    }
+    if (candidate.taxa_id != null || !isHiddenSpeciesLabel(candidate.scientific_name, extraUnknownLabels)) {
         return true;
     }
-    const labels = [candidate.display_name, candidate.common_name, candidate.label]
-        .map(normalizeName)
-        .filter(Boolean);
-    return labels.length > 0 && labels.every((label) => !NON_SPECIES_CANDIDATE_LABELS.has(label));
+    return names.length > 0;
 }
 
 export function candidateRequestSpecies(candidate: SecondOpinionCandidate): string {
@@ -89,30 +177,4 @@ export function candidateRequestSpecies(candidate: SecondOpinionCandidate): stri
         candidate.display_name.trim() ||
         candidate.label.trim()
     );
-}
-
-/**
- * Reconciles the Settings form's `secondary_model_id` after an out-of-band model activation
- * clears or updates it on the server. Adopts the saved server value when the owner has not
- * edited the selector (or when an unsaved draft now collides with the newly active model),
- * while preserving unrelated unsaved edits.
- */
-export function reconcileSavedSecondaryModel(
-    reportedSaved: string | null | undefined,
-    activeModelId: string | null | undefined,
-    loadedInForm: string | null,
-    currentInForm: string | null
-): { saved: string | null; form: string | null } {
-    const saved = canonicalModelId(reportedSaved) || null;
-    const active = canonicalModelId(activeModelId) || null;
-    const current = canonicalModelId(currentInForm) || null;
-    const loaded = canonicalModelId(loadedInForm) || null;
-
-    if (current === loaded) {
-        return { saved, form: saved };
-    }
-    if (active && current === active) {
-        return { saved, form: saved };
-    }
-    return { saved, form: currentInForm };
 }

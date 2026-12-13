@@ -12,6 +12,8 @@
     const short = query.get('record') === 'short';
     const readings = query.get('readings');
     const secondaryModel = query.get('secondaryModel');
+    const activeModelParam = query.get('activeModel');
+    const detectionModel = query.get('detectionModel');
     authStore.statusLoaded = true;
     authStore.statusHealthy = true;
     authStore.authRequired = true;
@@ -21,11 +23,12 @@
     authStore.enrichmentSightingsSource = short ? 'disabled' : 'ebird';
     authStore.ebirdEnabled = !short;
     if (secondaryModel) {
+        const activeModelId = activeModelParam === 'unset' ? undefined : (activeModelParam ?? 'small_birds');
         settingsStore.settings = {
             ...(settingsStore.settings ?? {}),
             display_common_names: true,
             scientific_name_primary: false,
-            active_model_id: 'small_birds',
+            ...(activeModelId !== undefined ? { active_model_id: activeModelId } : {}),
             secondary_model_id: secondaryModel
         } as Settings;
     }
@@ -50,7 +53,8 @@
             has_clip: true,
             video_classification_status: 'completed',
             video_classification_label: 'Eurasian Magpie',
-            video_classification_score: 0.99
+            video_classification_score: 0.99,
+            ...(detectionModel ? { model_id: detectionModel } : {})
         });
     if (!short && (readings === 'renamed' || readings === 'decided' || readings === 'rerun')) {
         Object.assign(detection, {

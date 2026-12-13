@@ -103,6 +103,97 @@ test('Settings → Identifying birds selects and saves a second-opinion model ex
     await expect(saveBar(page)).toHaveCount(0);
 });
 
+test('Activating the configured second-opinion model clears it cleanly without dirtying Settings or failing subsequent saves', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    let activeModelId = 'small_birds';
+    let harnessRef: Awaited<ReturnType<typeof openSettings>> | undefined;
+
+    const harness = await openSettings(
+        page,
+        {
+            secondary_model_id: 'convnext_large_inat21',
+            active_model_id: 'small_birds',
+            bird_model_region_override: 'auto'
+        },
+        {
+            route: '/settings/models',
+            refuseWrite: (payload) => {
+                if (payload.secondary_model_id && payload.secondary_model_id === activeModelId) {
+                    return {
+                        status: 422,
+                        json: {
+                            detail: 'The second-opinion model must be different from your active identification model.'
+                        }
+                    };
+                }
+                return undefined;
+            },
+            respond: (path, method) => {
+                if (path === '/api/models/convnext_large_inat21/activate' && method === 'POST') {
+                    activeModelId = 'convnext_large_inat21';
+                    harnessRef?.changeSaved({
+                        active_model_id: 'convnext_large_inat21',
+                        secondary_model_id: null
+                    });
+                    return { json: { status: 'success', message: 'Model convnext_large_inat21 activated' } };
+                }
+                if (path === '/api/models/installed') {
+                    return {
+                        json: INSTALLED_MODELS.map((model) => ({
+                            ...model,
+                            is_active: model.id === activeModelId
+                        }))
+                    };
+                }
+                if (path === '/api/models/available') return { json: INSTALLED_MODELS.map((m) => m.metadata) };
+                if (path === '/api/models/activity') return { json: { activity: {} } };
+                if (path === '/api/classifier/status') {
+                    return {
+                        json: {
+                            loaded: true,
+                            active_model_id: activeModelId,
+                            effective_model_id: activeModelId,
+                            effective_model_name: activeModelId === 'small_birds' ? 'Small Birds' : 'ConvNeXt Large (High Accuracy)',
+                            active_model_installed: true,
+                            active_provider: 'cpu',
+                            selected_provider: 'auto',
+                            runtime_source: 'worker',
+                            labels_count: 707
+                        }
+                    };
+                }
+                return undefined;
+            }
+        }
+    );
+    harnessRef = harness;
+
+    const select = page.locator('#secondary-model-id');
+    await expect(select).toBeVisible({ timeout: 15_000 });
+    await expect(select).toHaveValue('convnext_large_inat21');
+    await expect(saveBar(page)).toHaveCount(0);
+
+    // Open the catalogue disclosure and activate the model that is currently configured for second opinions.
+    await page.locator('[data-model-catalogue-toggle]').click();
+    await page.getByRole('button', { name: /Birds and wildlife, high accuracy/i }).click();
+    await page.getByRole('button', { name: 'Activate', exact: true }).click();
+
+    // The form must adopt the server-cleared secondary_model_id without becoming dirty or showing a stale warning.
+    await expect(select).toHaveValue('');
+    await expect(page.locator('#secondary-model-id-note')).toHaveCount(0);
+    await expect(saveBar(page)).toHaveCount(0);
+
+    // Saving an unrelated setting must send secondary_model_id: null and succeed (not 422).
+    await page.locator('#bird-model-region-override').selectOption('eu');
+    await expect(saveBar(page)).toBeVisible();
+    await saveButton(page).click();
+
+    await expect.poll(() => harness.writes.length).toBe(1);
+    expect(harness.writes[0].secondary_model_id).toBeNull();
+    expect(harness.writes[0].bird_model_region_override).toBe('eu');
+    await expect(saveBar(page)).toHaveCount(0);
+});
+
 test('Record second-opinion flow compares candidates and applies a suggestion with one click', async ({ page }) => {
     const patchPayloads: Array<Record<string, unknown>> = [];
     let releaseSecondOpinion!: () => void;
@@ -226,3 +317,18 @@ test('guests never see the second-opinion control on a record', async ({ page })
     await expect(page.getByRole('heading', { name: 'Eurasian Magpie', exact: true })).toBeVisible({ timeout: 15_000 });
     await expect(page.locator('[data-second-opinion-section]')).toHaveCount(0);
 });
+
+for (const activeModel of ['small_birds', 'unset'] as const) {
+    test(`older captures classified by model X can still be checked with model X when active_model_id is ${activeModel}`, async ({ page }) => {
+        await page.route(/^https?:\/\/(?!127\.0\.0\.1)/, (route) => route.abort());
+        await page.route((url) => url.pathname.startsWith('/api/'), (route) => route.fulfill({ json: {} }));
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto(
+            `/browser-tests/record-layout.html?secondaryModel=convnext_large_inat21&detectionModel=convnext_large_inat21&activeModel=${activeModel}`
+        );
+        await expect(page.getByRole('heading', { name: 'Eurasian Magpie', exact: true })).toBeVisible({ timeout: 15_000 });
+        const trigger = page.locator('[data-second-opinion-trigger]');
+        await expect(trigger).toBeVisible();
+        await expect(trigger).toContainText('Check with Birds and wildlife, high accuracy');
+    });
+}

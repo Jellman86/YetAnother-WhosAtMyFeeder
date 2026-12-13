@@ -50,6 +50,8 @@ describe('second-opinion frontend helpers', () => {
         expect(secondOpinionModelConfigured('small_birds', 'small_birds')).toBeNull();
         expect(secondOpinionModelConfigured('mobilenet_v2_birds', 'model.tflite')).toBeNull();
         expect(secondOpinionModelConfigured('convnext_large_inat21', 'small_birds')).toBe('convnext_large_inat21');
+        expect(secondOpinionModelConfigured('convnext_large_inat21', null)).toBe('convnext_large_inat21');
+        expect(secondOpinionModelConfigured('convnext_large_inat21', undefined)).toBe('convnext_large_inat21');
     });
 
     it('lists only ready installed bird classifiers excluding the active model', () => {
@@ -135,16 +137,59 @@ describe('second-opinion frontend helpers', () => {
         ).toBe('Eurasian Blue Tit');
     });
 
-    it('blocks non-species or unknown-bird candidates from offering a Use action', () => {
+    it('blocks non-species, abstention, non-canonical, and custom unknown labels from offering a Use action', () => {
+        const blockedLabels = [
+            'Background',
+            'Unknown Bird',
+            'Unknown',
+            'Unclassified',
+            'Unidentified bird',
+            'No detection',
+            'No detections',
+            'No bird',
+            'Not a bird',
+            'N/A',
+            'None',
+            'Null',
+            'Life',
+            'Life (Life)',
+            'Finches and allies'
+        ];
+        for (const label of blockedLabels) {
+            expect(
+                candidateCanBeApplied({
+                    label,
+                    display_name: label,
+                    scientific_name: null,
+                    common_name: null,
+                    taxa_id: null,
+                    score: 0.91
+                }),
+                `expected "${label}" to be excluded`
+            ).toBe(false);
+        }
         expect(
             candidateCanBeApplied({
-                label: 'Background',
-                display_name: 'Unknown Bird',
-                scientific_name: null,
-                common_name: null,
-                taxa_id: null,
+                label: 'Life',
+                display_name: 'Life (Life)',
+                scientific_name: 'Life',
+                common_name: 'Life',
+                taxa_id: 48460,
                 score: 0.91
             })
+        ).toBe(false);
+        expect(
+            candidateCanBeApplied(
+                {
+                    label: 'Feeder post',
+                    display_name: 'Feeder post',
+                    scientific_name: null,
+                    common_name: null,
+                    taxa_id: null,
+                    score: 0.91
+                },
+                ['Feeder post']
+            )
         ).toBe(false);
         expect(
             candidateCanBeApplied({
@@ -158,20 +203,107 @@ describe('second-opinion frontend helpers', () => {
         ).toBe(true);
     });
 
-    it('reconciles secondary_model_id in Settings after activating a model without creating false dirty state', () => {
-        // Saved secondary promoted to active -> server clears secondary_model_id to null; form adopts null.
+    it('never treats unknown, abstention, non-canonical, or custom unknown labels as species agreement', () => {
+        const nonSpeciesLabels = [
+            'Unknown Bird',
+            'Unclassified',
+            'Unidentified bird',
+            'No detection',
+            'Background',
+            'Life',
+            'Life (Life)',
+            'Corvids and allies'
+        ];
+        for (const label of nonSpeciesLabels) {
+            const detection = {
+                display_name: label,
+                category_name: label,
+                scientific_name: null,
+                common_name: null,
+                taxa_id: null
+            };
+            const candidate: SecondOpinionCandidate = {
+                label,
+                display_name: label,
+                scientific_name: null,
+                common_name: null,
+                taxa_id: null,
+                score: 0.84
+            };
+            expect(candidateMatchesDetection(candidate, detection), `expected "${label}" not to match`).toBe(false);
+        }
+
+        expect(
+            candidateMatchesDetection(
+                {
+                    label: 'Life',
+                    display_name: 'Life (Life)',
+                    scientific_name: 'Life',
+                    common_name: 'Life',
+                    taxa_id: 48460,
+                    score: 0.84
+                },
+                {
+                    display_name: 'Life (Life)',
+                    category_name: 'Life',
+                    scientific_name: 'Life',
+                    common_name: 'Life',
+                    taxa_id: 48460
+                }
+            )
+        ).toBe(false);
+
+        expect(
+            candidateMatchesDetection(
+                {
+                    label: 'Feeder post',
+                    display_name: 'Feeder post',
+                    scientific_name: null,
+                    common_name: null,
+                    taxa_id: null,
+                    score: 0.84
+                },
+                {
+                    display_name: 'Feeder post',
+                    category_name: 'Feeder post',
+                    scientific_name: null,
+                    common_name: null,
+                    taxa_id: null
+                },
+                ['Feeder post']
+            )
+        ).toBe(false);
+    });
+
+    it('reconciles a server-cleared secondary model after activating it on Settings', () => {
+        // Server cleared secondary_model_id to null after activating convnext_large_inat21; form had not been edited.
         expect(
             reconcileSavedSecondaryModel(null, 'convnext_large_inat21', 'convnext_large_inat21', 'convnext_large_inat21')
         ).toEqual({ saved: null, form: null });
 
-        // Unsaved draft now collides with newly activated model -> form clears to avoid HTTP 422.
+        // User had staged convnext_large_inat21 before activating it; server saved null, so clear the invalid staged value.
         expect(
-            reconcileSavedSecondaryModel(null, 'convnext_large_inat21', null, 'convnext_large_inat21')
+            reconcileSavedSecondaryModel(null, null, 'convnext_large_inat21', 'convnext_large_inat21')
         ).toEqual({ saved: null, form: null });
 
-        // Unrelated unsaved draft stays intact.
+        // Bundled model alias matches too.
         expect(
-            reconcileSavedSecondaryModel(null, 'convnext_large_inat21', null, 'eva02_large_inat21')
+            reconcileSavedSecondaryModel(null, null, 'mobilenet_v2_birds', 'model.tflite')
+        ).toEqual({ saved: null, form: null });
+
+        // User staged a different valid model before activating the previously saved secondary model; preserve the staged choice.
+        expect(
+            reconcileSavedSecondaryModel(null, 'convnext_large_inat21', 'eva02_large_inat21', 'convnext_large_inat21')
         ).toEqual({ saved: null, form: 'eva02_large_inat21' });
+
+        // Pre-existing saved conflict with no server change stays untouched so the Settings warning remains visible.
+        expect(
+            reconcileSavedSecondaryModel('small_birds', 'small_birds', 'small_birds', 'small_birds')
+        ).toBeNull();
+
+        // Unchanged secondary model is a no-op.
+        expect(
+            reconcileSavedSecondaryModel('convnext_large_inat21', 'convnext_large_inat21', 'convnext_large_inat21', 'small_birds')
+        ).toBeNull();
     });
 });
