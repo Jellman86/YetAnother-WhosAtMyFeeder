@@ -215,7 +215,7 @@ not poll Frigate for camera connection alerts.
 - **Delivery:** Alerts go to every enabled and configured channel (Discord, Pushover,
   Telegram, and email) and bypass bird species filters, confidence thresholds, audio-only
   rules, bird notification cooldowns, and email end-only mode. When **Instance address** is
-  configured, alerts include a link to **System Health**.
+  configured, alerts include a link to **Health**.
 
 ## How it Works
 

@@ -1281,6 +1281,7 @@ class SettingsUpdate(BaseModel):
         default=None,
         ge=30,
         le=3600,
+        strict=True,
         description="Seconds a camera must stay offline continuously before sending an alert",
     )
     notifications_camera_offline_notify_recovery: Optional[bool] = None

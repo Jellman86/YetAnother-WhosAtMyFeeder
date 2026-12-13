@@ -13,7 +13,7 @@
     "camera_offline_body": "Frigateは{duration}の間、{camera}からフレームを受信していません。カメラの電源またはネットワーク接続を確認してください。",
     "camera_online_title": "カメラがオンラインに復帰しました: {camera}",
     "camera_online_body": "{camera}は{duration}のオフライン状態の後、フレームの受信を再開しました。",
-    "camera_health_link": "システムヘルスを開く"
+    "camera_health_link": "稼働状況を開く"
   },
   "errors": {
     "detection_not_found": "検出が見つかりません",

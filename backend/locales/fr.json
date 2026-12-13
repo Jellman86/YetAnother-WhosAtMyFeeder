@@ -13,7 +13,7 @@
     "camera_offline_body": "Frigate n'a reçu aucune image de {camera} depuis {duration}. Vérifiez l'alimentation ou la connexion réseau de la caméra.",
     "camera_online_title": "Caméra de nouveau en ligne : {camera}",
     "camera_online_body": "{camera} reçoit de nouveau des images après avoir été hors ligne pendant {duration}.",
-    "camera_health_link": "Ouvrir l'état du système"
+    "camera_health_link": "Ouvrir État"
   },
   "errors": {
     "detection_not_found": "Détection non trouvée",

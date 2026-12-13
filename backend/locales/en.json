@@ -13,7 +13,7 @@
     "camera_offline_body": "Frigate has not received frames from {camera} for {duration}. Check the camera power or network connection.",
     "camera_online_title": "Camera back online: {camera}",
     "camera_online_body": "{camera} is receiving frames again after being offline for {duration}.",
-    "camera_health_link": "Open System Health"
+    "camera_health_link": "Open Health"
   },
   "errors": {
     "detection_not_found": "Detection not found",

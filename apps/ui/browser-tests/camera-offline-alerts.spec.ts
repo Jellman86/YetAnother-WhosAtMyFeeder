@@ -60,11 +60,12 @@ test('camera connection alerts default off, show options and no-channel hint whe
     expect(harness.writes[0].notifications_camera_offline_notify_recovery).toBe(false);
 });
 
-test('camera connection alerts hide no-channel hint when a channel is enabled and preserve custom grace period', async ({ page }) => {
+test('camera connection alerts keep no-channel hint when enabled channel is unconfigured, hide it when configured, and preserve custom grace period', async ({ page }) => {
     await openSettings(
         page,
         {
             notifications_discord_enabled: true,
+            notifications_discord_webhook_url: '',
             notifications_camera_offline_enabled: true,
             notifications_camera_offline_grace_seconds: 180,
             notifications_camera_offline_notify_recovery: true
@@ -79,6 +80,22 @@ test('camera connection alerts hide no-channel hint when a channel is enabled an
     await expect(graceSelect).toHaveValue('180');
     await expect(graceSelect.locator('option[value="180"]')).toContainText('180 seconds');
 
+    // Discord is enabled without a webhook URL, so alerts cannot deliver yet.
+    await expect(page.locator('[data-camera-offline-no-channels]')).toBeVisible();
+
+    await openSettings(
+        page,
+        {
+            notifications_discord_enabled: true,
+            notifications_discord_webhook_url: '***REDACTED***',
+            notifications_camera_offline_enabled: true,
+            notifications_camera_offline_grace_seconds: 180,
+            notifications_camera_offline_notify_recovery: true
+        },
+        { route: '/settings/notifications' }
+    );
+
+    await expect(page.locator('#camera-offline-grace-seconds')).toHaveValue('180');
     await expect(page.locator('[data-camera-offline-no-channels]')).toHaveCount(0);
 });
 

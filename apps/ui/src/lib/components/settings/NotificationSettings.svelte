@@ -83,7 +83,7 @@
     const isCustomCameraOfflineGrace = $derived(
         !CAMERA_OFFLINE_GRACE_PRESETS.includes(cameraOfflineGraceSeconds as (typeof CAMERA_OFFLINE_GRACE_PRESETS)[number])
     );
-    const hasEnabledChannel = $derived(channels.some((channel) => channel.enabled));
+    const hasEnabledChannel = $derived(channels.some((channel) => channel.enabled && channel.configured));
 
     const linkPreview = $derived(notificationLinkPreview(linkTarget, instanceUrl, frigateExternalUrl));
     const frigateUrlMissing = $derived(linkTarget === 'frigate' && frigateExternalUrl.trim() === '');

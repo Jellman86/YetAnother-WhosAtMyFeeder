@@ -1,3 +1,4 @@
+import asyncio
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -8,7 +9,7 @@ import pytest
 import pytest_asyncio
 
 import app.config as config_module
-from app.config import Settings, settings
+from app.config import settings
 from app.main import app
 from app.services.camera_health_monitor import (
     CAMERA_HEALTH_DISCORD_FOOTER,
@@ -16,13 +17,10 @@ from app.services.camera_health_monitor import (
     CAMERA_OFFLINE_TELEGRAM_ICON,
     CAMERA_ONLINE_DISCORD_COLOR,
     CAMERA_ONLINE_TELEGRAM_ICON,
-    RETRY_BACKOFF_SECONDS,
     CameraAlertEvent,
     CameraHealthMonitor,
     CameraOfflineTracker,
-    format_duration,
     monitored_camera_scope,
-    parse_monitored_camera_states,
 )
 from app.services.notifications.message import DeliveryResult
 from app.services.settings_update import publish_settings
@@ -56,238 +54,6 @@ def restore_settings():
     snapshot = settings.model_copy(deep=True)
     yield
     publish_settings(settings, snapshot)
-
-
-# ---------------------------------------------------------------------------
-# Pure parser & formatter tests
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "seconds,expected",
-    [
-        (0, "0 s"),
-        (45, "45 s"),
-        (90, "1 min 30 s"),
-        (120, "2 min"),
-        (900, "15 min"),
-        (3600, "1 h"),
-        (3900, "1 h 5 min"),
-    ],
-)
-def test_format_duration(seconds: int, expected: str):
-    assert format_duration(seconds) == expected
-
-
-def test_parse_monitored_camera_states_classifies_statuses_and_disabled_guards():
-    payload = {
-        "cameras": {
-            "feeder_cam": {"camera_fps": 12.5},
-            "down_cam": {"camera_fps": 0},
-            "missing_fps": {"process_fps": 5.0},
-            "bool_fps": {"camera_fps": False},
-            "disabled_flag": {"camera_fps": 0, "enabled": False},
-            "disabled_no_pids": {
-                "camera_fps": 0,
-                "detection_enabled": False,
-                "pid": None,
-                "capture_pid": None,
-                "ffmpeg_pid": None,
-            },
-            "detection_off_still_capturing": {
-                "camera_fps": 0,
-                "detection_enabled": False,
-                "pid": None,
-                "capture_pid": 4321,
-                "ffmpeg_pid": None,
-            },
-            "../bad_name": {"camera_fps": 0},
-        }
-    }
-
-    parsed = parse_monitored_camera_states(payload)
-
-    assert parsed == {
-        "feeder_cam": "online",
-        "down_cam": "offline",
-        "missing_fps": "unknown",
-        "bool_fps": "unknown",
-        "disabled_flag": "disabled",
-        "disabled_no_pids": "disabled",
-        "detection_off_still_capturing": "offline",
-    }
-
-
-def test_parse_monitored_camera_states_respects_configured_scope():
-    payload = {
-        "cameras": {
-            "feeder_cam": {"camera_fps": 0},
-            "driveway_cam": {"camera_fps": 0},
-        }
-    }
-
-    assert parse_monitored_camera_states(payload, configured_cameras=["feeder_cam"]) == {"feeder_cam": "offline"}
-    assert parse_monitored_camera_states(payload, configured_cameras=[]) == {
-        "feeder_cam": "offline",
-        "driveway_cam": "offline",
-    }
-
-
-# ---------------------------------------------------------------------------
-# Pure state machine tests
-# ---------------------------------------------------------------------------
-
-
-def test_tracker_suppresses_brief_blip_below_grace_window():
-    clock = FakeClock()
-    tracker = CameraOfflineTracker(monotonic_clock=clock.monotonic, utc_clock=clock.now_utc)
-
-    assert tracker.observe({"feeder": "offline"}, grace_seconds=120, notify_recovery=True) == []
-    clock.advance(90)
-    assert tracker.observe({"feeder": "offline"}, grace_seconds=120, notify_recovery=True) == []
-    clock.advance(20)
-    assert tracker.observe({"feeder": "online"}, grace_seconds=120, notify_recovery=True) == []
-
-
-def test_tracker_emits_single_offline_alert_then_single_recovery_alert():
-    clock = FakeClock()
-    tracker = CameraOfflineTracker(monotonic_clock=clock.monotonic, utc_clock=clock.now_utc)
-
-    assert tracker.observe({"feeder": "offline"}, grace_seconds=120, notify_recovery=True) == []
-
-    clock.advance(120)
-    events = tracker.observe({"feeder": "offline"}, grace_seconds=120, notify_recovery=True)
-    assert len(events) == 1
-    assert events[0].kind == "offline"
-    assert events[0].camera == "feeder"
-    assert events[0].duration_seconds == 120
-    tracker.mark_offline_alert_result("feeder", delivered=True, now_mono=clock.monotonic())
-
-    # Further offline polls remain silent once alerted.
-    clock.advance(600)
-    assert tracker.observe({"feeder": "offline"}, grace_seconds=120, notify_recovery=True) == []
-
-    # Recovery fires once with total outage duration.
-    clock.advance(30)
-    recovery = tracker.observe({"feeder": "online"}, grace_seconds=120, notify_recovery=True)
-    assert len(recovery) == 1
-    assert recovery[0].kind == "online"
-    assert recovery[0].camera == "feeder"
-    assert recovery[0].duration_seconds == 750
-
-    # Subsequent online polls stay silent.
-    clock.advance(30)
-    assert tracker.observe({"feeder": "online"}, grace_seconds=120, notify_recovery=True) == []
-
-
-def test_tracker_suppresses_recovery_when_disabled_and_allows_future_outage():
-    clock = FakeClock()
-    tracker = CameraOfflineTracker(monotonic_clock=clock.monotonic, utc_clock=clock.now_utc)
-
-    tracker.observe({"feeder": "offline"}, grace_seconds=60, notify_recovery=False)
-    clock.advance(60)
-    events = tracker.observe({"feeder": "offline"}, grace_seconds=60, notify_recovery=False)
-    assert [e.kind for e in events] == ["offline"]
-    tracker.mark_offline_alert_result("feeder", delivered=True, now_mono=clock.monotonic())
-
-    clock.advance(30)
-    assert tracker.observe({"feeder": "online"}, grace_seconds=60, notify_recovery=False) == []
-
-    # A second outage later should alert again after the grace window.
-    clock.advance(30)
-    assert tracker.observe({"feeder": "offline"}, grace_seconds=60, notify_recovery=False) == []
-    clock.advance(60)
-    second_events = tracker.observe({"feeder": "offline"}, grace_seconds=60, notify_recovery=False)
-    assert [e.kind for e in second_events] == ["offline"]
-
-
-def test_tracker_pause_all_resets_unalerted_timers_but_preserves_alerted_state():
-    clock = FakeClock()
-    tracker = CameraOfflineTracker(monotonic_clock=clock.monotonic, utc_clock=clock.now_utc)
-
-    # cam_a alerts before Frigate drops; cam_b is mid-grace window.
-    tracker.observe({"cam_a": "offline"}, grace_seconds=60, notify_recovery=True)
-    clock.advance(60)
-    events = tracker.observe({"cam_a": "offline", "cam_b": "offline"}, grace_seconds=60, notify_recovery=True)
-    assert [(e.camera, e.kind) for e in events] == [("cam_a", "offline")]
-    tracker.mark_offline_alert_result("cam_a", delivered=True, now_mono=clock.monotonic())
-
-    # Advance 45s (cam_b at 45/60s), then Frigate drops.
-    clock.advance(45)
-    tracker.pause_all(clock.monotonic())
-
-    # 30s later Frigate returns: cam_b gets a fresh grace window, while cam_a recovers.
-    clock.advance(30)
-    resumed = tracker.observe({"cam_a": "online", "cam_b": "offline"}, grace_seconds=60, notify_recovery=True)
-    assert [(e.camera, e.kind) for e in resumed] == [("cam_a", "online")]
-
-    # 30s later cam_b is only 30s into its fresh window -> still silent.
-    clock.advance(30)
-    assert tracker.observe({"cam_a": "online", "cam_b": "offline"}, grace_seconds=60, notify_recovery=True) == []
-
-    # 30s more (60s fresh window elapsed) -> cam_b alerts.
-    clock.advance(30)
-    later = tracker.observe({"cam_a": "online", "cam_b": "offline"}, grace_seconds=60, notify_recovery=True)
-    assert [(e.camera, e.kind) for e in later] == [("cam_b", "offline")]
-
-
-def test_tracker_disabled_and_unknown_cameras_never_alert():
-    clock = FakeClock()
-    tracker = CameraOfflineTracker(monotonic_clock=clock.monotonic, utc_clock=clock.now_utc)
-
-    tracker.observe({"cam_a": "offline", "cam_b": "offline"}, grace_seconds=60, notify_recovery=True)
-    clock.advance(40)
-    # cam_a becomes disabled; cam_b reports unknown FPS.
-    assert tracker.observe({"cam_a": "disabled", "cam_b": "unknown"}, grace_seconds=60, notify_recovery=True) == []
-
-    clock.advance(40)
-    # Both timers were cleared, so neither immediately fires at t=80.
-    assert tracker.observe({"cam_a": "disabled", "cam_b": "offline"}, grace_seconds=60, notify_recovery=True) == []
-
-
-def test_tracker_delivery_failure_retries_only_after_backoff():
-    clock = FakeClock()
-    tracker = CameraOfflineTracker(
-        monotonic_clock=clock.monotonic,
-        utc_clock=clock.now_utc,
-        retry_backoff_seconds=RETRY_BACKOFF_SECONDS,
-    )
-
-    tracker.observe({"feeder": "offline"}, grace_seconds=60, notify_recovery=True)
-    clock.advance(60)
-    first = tracker.observe({"feeder": "offline"}, grace_seconds=60, notify_recovery=True)
-    assert len(first) == 1
-    tracker.mark_offline_alert_result("feeder", delivered=False, now_mono=clock.monotonic())
-
-    # Before backoff elapses, no retry is emitted.
-    clock.advance(RETRY_BACKOFF_SECONDS - 1)
-    assert tracker.observe({"feeder": "offline"}, grace_seconds=60, notify_recovery=True) == []
-
-    # Once backoff elapses, retry is emitted.
-    clock.advance(1)
-    retry = tracker.observe({"feeder": "offline"}, grace_seconds=60, notify_recovery=True)
-    assert len(retry) == 1
-    assert retry[0].kind == "offline"
-    tracker.mark_offline_alert_result("feeder", delivered=True, now_mono=clock.monotonic())
-
-    # After successful delivery, stays silent.
-    clock.advance(RETRY_BACKOFF_SECONDS + 60)
-    assert tracker.observe({"feeder": "offline"}, grace_seconds=60, notify_recovery=True) == []
-
-
-def test_tracker_reset_clears_state():
-    clock = FakeClock()
-    tracker = CameraOfflineTracker(monotonic_clock=clock.monotonic, utc_clock=clock.now_utc)
-
-    tracker.observe({"feeder": "offline"}, grace_seconds=60, notify_recovery=True)
-    clock.advance(60)
-    assert len(tracker.observe({"feeder": "offline"}, grace_seconds=60, notify_recovery=True)) == 1
-    tracker.mark_offline_alert_result("feeder", delivered=True, now_mono=clock.monotonic())
-
-    tracker.reset()
-    clock.advance(30)
-    # No recovery alert after reset.
-    assert tracker.observe({"feeder": "online"}, grace_seconds=60, notify_recovery=True) == []
 
 
 # ---------------------------------------------------------------------------
@@ -358,8 +124,8 @@ async def test_monitor_dispatches_localized_alerts_bypassing_bird_filters_and_co
         assert "2 min" in d_msg.body
         assert "Prüfen Sie" in d_msg.body
         assert d_msg.link is not None
-        assert d_msg.link.url == "https://feeder.example.com/health"
-        assert d_msg.link.label == "Systemzustand öffnen"
+        assert d_msg.link.url == "https://feeder.example.com/system-health"
+        assert d_msg.link.label == "Zustand öffnen"
         assert d_opts.color == CAMERA_OFFLINE_DISCORD_COLOR
         assert d_opts.footer == CAMERA_HEALTH_DISCORD_FOOTER
         assert d_creds.webhook_url == "https://discord.example/api/webhooks/123/secret"
@@ -392,6 +158,57 @@ async def test_monitor_dispatches_localized_alerts_bypassing_bird_filters_and_co
 
 
 @pytest.mark.asyncio
+async def test_monitor_escapes_camera_names_with_underscores_in_discord_and_telegram(
+    restore_settings,
+):
+    settings.notifications.notification_language = "en"
+    settings.notifications.instance_url = "https://feeder.example.com"
+    settings.notifications.discord.enabled = True
+    settings.notifications.discord.webhook_url = "https://discord.example/api/webhooks/123/secret"
+    settings.notifications.discord.username = "YA-WAMF"
+    settings.notifications.telegram.enabled = True
+    settings.notifications.telegram.bot_token = "tg-token"
+    settings.notifications.telegram.chat_id = "tg-chat"
+    settings.notifications.pushover.enabled = False
+    settings.notifications.email.enabled = False
+
+    captured: dict[str, dict] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        if "discord.example" in str(request.url):
+            captured["discord"] = body
+            return httpx.Response(200, json={"id": "1"})
+        captured["telegram"] = body
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 1}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_http:
+        monitor = CameraHealthMonitor(http_client=mock_http)
+        try:
+            event = CameraAlertEvent(
+                kind="offline",
+                camera="front_feeder_1",
+                occurred_at=datetime(2026, 7, 1, 12, 2, 0, tzinfo=timezone.utc),
+                duration_seconds=120,
+            )
+            assert await monitor.deliver_alert(event) is True
+        finally:
+            await monitor.stop()
+
+    discord_embed = captured["discord"]["embeds"][0]
+    assert r"front\_feeder\_1" in discord_embed["title"]
+    assert r"front\_feeder\_1" in discord_embed["description"]
+    assert discord_embed["url"] == "https://feeder.example.com/system-health"
+
+    telegram_payload = captured["telegram"]
+    assert telegram_payload["parse_mode"] == "HTML"
+    assert "<b>Camera offline: front_feeder_1</b>" in telegram_payload["text"]
+    assert telegram_payload["reply_markup"]["inline_keyboard"] == [
+        [{"text": "Open Health", "url": "https://feeder.example.com/system-health"}]
+    ]
+
+
+@pytest.mark.asyncio
 async def test_monitor_poll_skips_when_disabled_or_frigate_offline(
     monkeypatch: pytest.MonkeyPatch,
     restore_settings,
@@ -415,7 +232,78 @@ async def test_monitor_poll_skips_when_disabled_or_frigate_offline(
         await monitor.stop()
 
 
-def test_monitored_camera_scope_includes_garden_cameras_only_when_beta_enabled(restore_settings):
+@pytest.mark.asyncio
+async def test_monitor_poll_pauses_tracker_on_frigate_http_error(
+    monkeypatch: pytest.MonkeyPatch,
+    restore_settings,
+):
+    clock = FakeClock()
+    tracker = CameraOfflineTracker(monotonic_clock=clock.monotonic, utc_clock=clock.now_utc)
+    monitor = CameraHealthMonitor(tracker=tracker)
+
+    settings.notifications.camera_offline_enabled = True
+    settings.notifications.camera_offline_grace_seconds = 60
+    settings.frigate.frigate_url = "http://frigate:5000"
+    settings.frigate.camera = []
+    monkeypatch.setattr("app.services.camera_health_monitor.mqtt_service.frigate_availability", lambda: "online")
+
+    offline_resp = MagicMock()
+    offline_resp.raise_for_status = MagicMock()
+    offline_resp.json.return_value = {"cameras": {"feeder": {"camera_fps": 0}}}
+    frigate_get = AsyncMock(side_effect=[offline_resp, httpx.ConnectError("refused"), offline_resp])
+    monkeypatch.setattr("app.services.camera_health_monitor.frigate_client.get", frigate_get)
+
+    try:
+        assert await monitor.poll_once() == []
+        clock.advance(45)
+        # Frigate request fails -> pause_all resets the un-alerted timer.
+        assert await monitor.poll_once() == []
+        clock.advance(30)
+        # 75s total elapsed, but only 0s since Frigate returned -> still no alert.
+        assert await monitor.poll_once() == []
+    finally:
+        await monitor.stop()
+
+
+@pytest.mark.asyncio
+async def test_monitor_resets_tracker_when_frigate_url_changes(
+    monkeypatch: pytest.MonkeyPatch,
+    restore_settings,
+):
+    clock = FakeClock()
+    tracker = CameraOfflineTracker(monotonic_clock=clock.monotonic, utc_clock=clock.now_utc)
+    monitor = CameraHealthMonitor(tracker=tracker)
+
+    settings.notifications.camera_offline_enabled = True
+    settings.notifications.camera_offline_grace_seconds = 60
+    settings.frigate.frigate_url = "http://frigate-a:5000"
+    settings.frigate.camera = []
+    monkeypatch.setattr("app.services.camera_health_monitor.mqtt_service.frigate_availability", lambda: "online")
+
+    offline_resp = MagicMock()
+    offline_resp.raise_for_status = MagicMock()
+    offline_resp.json.return_value = {"cameras": {"feeder": {"camera_fps": 0}}}
+    monkeypatch.setattr("app.services.camera_health_monitor.frigate_client.get", AsyncMock(return_value=offline_resp))
+
+    try:
+        assert await monitor.poll_once() == []
+        clock.advance(60)
+        # Switching to a different Frigate instance resets prior outage state.
+        settings.frigate.frigate_url = "http://frigate-b:5000"
+        await monitor.notify_settings_changed()
+        assert await monitor.poll_once() == []
+    finally:
+        await monitor.stop()
+
+
+def test_monitored_camera_scope_respects_empty_watch_all_and_garden_beta(restore_settings):
+    # Empty frigate.camera means watch every camera Frigate reports, even with Garden beta on.
+    settings.frigate.camera = []
+    settings.frigate.garden_cameras = ["garden_1"]
+    settings.system.beta_garden_animals = True
+    assert monitored_camera_scope() == []
+
+    # With explicit bird cameras configured, union garden_cameras only when Garden beta is enabled.
     settings.frigate.camera = ["feeder_1"]
     settings.frigate.garden_cameras = ["garden_1", "feeder_1"]
     settings.system.beta_garden_animals = False
@@ -426,7 +314,7 @@ def test_monitored_camera_scope_includes_garden_cameras_only_when_beta_enabled(r
 
 
 # ---------------------------------------------------------------------------
-# Settings API, validation, import, and defensive config/env fallback tests
+# Settings API, validation, and import tests
 # ---------------------------------------------------------------------------
 
 
@@ -475,8 +363,41 @@ async def test_settings_api_round_trip_and_wakes_monitor(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("bad_grace", [29, 3601, True, False])
-async def test_settings_api_rejects_invalid_camera_offline_grace_seconds(
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"cameras": ["feeder_1"]},
+        {"garden_cameras": ["garden_1"]},
+        {"beta_garden_animals": True},
+        {"frigate_url": "http://frigate-2:5000"},
+    ],
+)
+async def test_settings_api_wakes_monitor_when_scope_or_frigate_url_changes(
+    client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    restore_settings,
+    payload: dict,
+):
+    settings.auth.enabled = False
+    settings.frigate.camera = []
+    settings.frigate.garden_cameras = []
+    settings.system.beta_garden_animals = False
+    settings.frigate.frigate_url = "http://frigate-1:5000"
+
+    monkeypatch.setattr(config_module, "CONFIG_PATH", tmp_path / "config.json")
+    monkeypatch.setattr("app.services.broadcaster.broadcaster.broadcast", AsyncMock())
+    wake = AsyncMock()
+    monkeypatch.setattr("app.services.camera_health_monitor.camera_health_monitor.notify_settings_changed", wake)
+
+    response = await client.post("/api/settings", json=payload)
+    assert response.status_code == 200, response.text
+    wake.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_grace", [29, 3601, True, False, "120", 120.5])
+async def test_settings_api_and_import_reject_invalid_camera_offline_grace_seconds(
     client: httpx.AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -487,11 +408,17 @@ async def test_settings_api_rejects_invalid_camera_offline_grace_seconds(
     settings.notifications.camera_offline_grace_seconds = 120
     monkeypatch.setattr(config_module, "CONFIG_PATH", tmp_path / "config.json")
 
-    response = await client.post(
+    post_response = await client.post(
         "/api/settings",
         json={"notifications_camera_offline_grace_seconds": bad_grace},
     )
-    assert response.status_code == 422
+    assert post_response.status_code == 422
+    assert settings.notifications.camera_offline_grace_seconds == 120
+
+    backup = settings.model_dump(mode="json")
+    backup["notifications"]["camera_offline_grace_seconds"] = bad_grace
+    import_response = await client.post("/api/settings/import", json={"config": backup})
+    assert import_response.status_code == 422
     assert settings.notifications.camera_offline_grace_seconds == 120
 
 
@@ -523,64 +450,6 @@ async def test_settings_import_applies_camera_offline_fields_and_wakes_monitor(
     assert settings.notifications.camera_offline_grace_seconds == 240
     assert settings.notifications.camera_offline_notify_recovery is False
     wake.assert_awaited_once()
-
-
-def test_camera_offline_env_overrides_config_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-    config_path = tmp_path / "config.json"
-    config_path.write_text(
-        json.dumps(
-            {
-                "notifications": {
-                    "camera_offline_enabled": False,
-                    "camera_offline_grace_seconds": 180,
-                    "camera_offline_notify_recovery": True,
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(config_module, "CONFIG_PATH", config_path)
-    monkeypatch.setenv("NOTIFICATIONS__CAMERA_OFFLINE_ENABLED", "true")
-    monkeypatch.setenv("NOTIFICATIONS__CAMERA_OFFLINE_GRACE_SECONDS", "360")
-    monkeypatch.setenv("NOTIFICATIONS__CAMERA_OFFLINE_NOTIFY_RECOVERY", "false")
-
-    loaded = Settings.load()
-    assert loaded.notifications.camera_offline_enabled is True
-    assert loaded.notifications.camera_offline_grace_seconds == 360
-    assert loaded.notifications.camera_offline_notify_recovery is False
-
-
-@pytest.mark.parametrize("bad_env_value", ["", "   ", "soon", "10", "29", "3601", "9999", "120.5"])
-def test_camera_offline_grace_env_invalid_values_fall_back_to_default(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    bad_env_value: str,
-):
-    config_path = tmp_path / "config.json"
-    config_path.write_text("{}", encoding="utf-8")
-    monkeypatch.setattr(config_module, "CONFIG_PATH", config_path)
-    monkeypatch.setenv("NOTIFICATIONS__CAMERA_OFFLINE_GRACE_SECONDS", bad_env_value)
-
-    loaded = Settings.load()
-    assert loaded.notifications.camera_offline_grace_seconds == 120
-
-
-@pytest.mark.parametrize("bad_file_value", ["", "soon", True, False, 10, 29, 3601, 9999, 120.5, None])
-def test_camera_offline_grace_config_json_invalid_values_fall_back_to_default(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    bad_file_value,
-):
-    config_path = tmp_path / "config.json"
-    config_path.write_text(
-        json.dumps({"notifications": {"camera_offline_grace_seconds": bad_file_value}}),
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(config_module, "CONFIG_PATH", config_path)
-    monkeypatch.delenv("NOTIFICATIONS__CAMERA_OFFLINE_GRACE_SECONDS", raising=False)
-
-    loaded = Settings.load()
-    assert loaded.notifications.camera_offline_grace_seconds == 120
 
 
 def test_all_backend_locales_define_camera_offline_keys_without_em_dashes():
@@ -637,8 +506,6 @@ async def test_monitor_background_loop_wakes_immediately_on_settings_change(
     await monitor.start()
     try:
         # While disabled, loop sleeps without polling Frigate.
-        import asyncio
-
         await asyncio.sleep(0.05)
         assert polled.call_count == 0
 

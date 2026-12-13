@@ -266,6 +266,26 @@ def _parse_secondary_model_idle_unload_seconds(raw: Any, *, source: str) -> int:
     return parsed
 
 
+def _parse_camera_offline_bool(raw: Any, *, field: str, default: bool, source: str) -> bool:
+    """Parse a camera offline boolean setting defensively so a mistyped value never blocks boot."""
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, str):
+        normalized = raw.strip().lower()
+        if normalized in {"true", "1"}:
+            return True
+        if normalized in {"false", "0"}:
+            return False
+    log.warning(
+        "camera_offline_bool_invalid_using_default",
+        field=field,
+        source=source,
+        value=raw,
+        default=default,
+    )
+    return default
+
+
 def _parse_camera_offline_grace_seconds(raw: Any, *, source: str) -> int:
     """Parse camera_offline_grace_seconds defensively so a mistyped value never blocks boot."""
     default = 120
@@ -706,7 +726,16 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
         "delay_until_video": os.environ.get("NOTIFICATIONS__DELAY_UNTIL_VIDEO", "false").lower() == "true",
         "video_fallback_timeout": int(os.environ.get("NOTIFICATIONS__VIDEO_FALLBACK_TIMEOUT", "45")),
         "notification_cooldown_minutes": int(os.environ.get("NOTIFICATIONS__NOTIFICATION_COOLDOWN_MINUTES", "0")),
-        "camera_offline_enabled": os.environ.get("NOTIFICATIONS__CAMERA_OFFLINE_ENABLED", "false").lower() == "true",
+        "camera_offline_enabled": (
+            _parse_camera_offline_bool(
+                os.environ["NOTIFICATIONS__CAMERA_OFFLINE_ENABLED"],
+                field="camera_offline_enabled",
+                default=False,
+                source="env",
+            )
+            if "NOTIFICATIONS__CAMERA_OFFLINE_ENABLED" in os.environ
+            else False
+        ),
         "camera_offline_grace_seconds": (
             _parse_camera_offline_grace_seconds(
                 os.environ["NOTIFICATIONS__CAMERA_OFFLINE_GRACE_SECONDS"],
@@ -715,10 +744,16 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
             if "NOTIFICATIONS__CAMERA_OFFLINE_GRACE_SECONDS" in os.environ
             else 120
         ),
-        "camera_offline_notify_recovery": os.environ.get(
-            "NOTIFICATIONS__CAMERA_OFFLINE_NOTIFY_RECOVERY", "true"
-        ).lower()
-        == "true",
+        "camera_offline_notify_recovery": (
+            _parse_camera_offline_bool(
+                os.environ["NOTIFICATIONS__CAMERA_OFFLINE_NOTIFY_RECOVERY"],
+                field="camera_offline_notify_recovery",
+                default=True,
+                source="env",
+            )
+            if "NOTIFICATIONS__CAMERA_OFFLINE_NOTIFY_RECOVERY" in os.environ
+            else True
+        ),
     }
 
     # Accessibility settings
@@ -980,8 +1015,13 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
                         notifications_data["notification_cooldown_minutes"] = n_file["notification_cooldown_minutes"]
                 if "camera_offline_enabled" in n_file:
                     env_key = "NOTIFICATIONS__CAMERA_OFFLINE_ENABLED"
-                    if env_key not in os.environ and n_file["camera_offline_enabled"] is not None:
-                        notifications_data["camera_offline_enabled"] = n_file["camera_offline_enabled"]
+                    if env_key not in os.environ:
+                        notifications_data["camera_offline_enabled"] = _parse_camera_offline_bool(
+                            n_file["camera_offline_enabled"],
+                            field="camera_offline_enabled",
+                            default=False,
+                            source="config.json",
+                        )
                 if "camera_offline_grace_seconds" in n_file:
                     env_key = "NOTIFICATIONS__CAMERA_OFFLINE_GRACE_SECONDS"
                     if env_key not in os.environ:
@@ -991,8 +1031,13 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
                         )
                 if "camera_offline_notify_recovery" in n_file:
                     env_key = "NOTIFICATIONS__CAMERA_OFFLINE_NOTIFY_RECOVERY"
-                    if env_key not in os.environ and n_file["camera_offline_notify_recovery"] is not None:
-                        notifications_data["camera_offline_notify_recovery"] = n_file["camera_offline_notify_recovery"]
+                    if env_key not in os.environ:
+                        notifications_data["camera_offline_notify_recovery"] = _parse_camera_offline_bool(
+                            n_file["camera_offline_notify_recovery"],
+                            field="camera_offline_notify_recovery",
+                            default=True,
+                            source="config.json",
+                        )
 
             if "accessibility" in file_data:
                 for k, v in file_data["accessibility"].items():

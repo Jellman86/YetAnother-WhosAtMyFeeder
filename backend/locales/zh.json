@@ -13,7 +13,7 @@
     "camera_offline_body": "Frigate 已连续 {duration} 未收到 {camera} 的画面帧。请检查摄像头电源或网络连接。",
     "camera_online_title": "摄像头已恢复在线：{camera}",
     "camera_online_body": "{camera} 在离线 {duration} 后已重新收到画面帧。",
-    "camera_health_link": "打开系统健康"
+    "camera_health_link": "打开运行状况"
   },
   "errors": {
     "detection_not_found": "未找到检测记录",

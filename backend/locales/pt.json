@@ -13,7 +13,7 @@
     "camera_offline_body": "O Frigate não recebeu quadros de {camera} há {duration}. Verifique a alimentação ou a conexão de rede da câmera.",
     "camera_online_title": "Câmera novamente online: {camera}",
     "camera_online_body": "{camera} voltou a receber quadros após ficar offline por {duration}.",
-    "camera_health_link": "Abrir saúde do sistema"
+    "camera_health_link": "Abrir Saúde"
   },
   "errors": {
     "detection_not_found": "Detecção não encontrada",

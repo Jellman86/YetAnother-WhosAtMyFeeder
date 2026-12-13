@@ -19,6 +19,7 @@ from app.services.frigate_camera_health import (
     validate_camera_name,
 )
 from app.services.frigate_client import frigate_client
+from app.services.garden_notification_transport import channel_configured
 from app.services.i18n_service import i18n_service
 from app.services.mqtt_service import mqtt_service
 from app.services.notification_links import instance_base
@@ -58,6 +59,9 @@ class _CameraState:
     offline_started_at: datetime | None = None
     alert_sent: bool = False
     last_attempt_monotonic: float | None = None
+    recovery_pending: bool = False
+    recovery_duration_seconds: int = 0
+    last_recovery_attempt_monotonic: float | None = None
 
 
 def format_duration(seconds: int) -> str:
@@ -122,6 +126,8 @@ def parse_monitored_camera_states(
 def monitored_camera_scope() -> list[str]:
     """Configured cameras to watch; empty means watch every valid camera Frigate reports."""
     cameras = [name.strip() for name in settings.frigate.camera if isinstance(name, str) and name.strip()]
+    if not cameras:
+        return []
     if settings.system.beta_garden_animals:
         for name in settings.frigate.garden_cameras:
             if isinstance(name, str) and name.strip():
@@ -176,6 +182,12 @@ class CameraOfflineTracker:
                 if camera not in scope_set:
                     del self._states[camera]
 
+        # Clear un-alerted timers for cameras absent from this stats snapshot so
+        # grace windows require continuous camera_fps == 0 observations.
+        for camera in list(self._states):
+            if camera not in camera_states and not self._states[camera].alert_sent:
+                del self._states[camera]
+
         events: list[CameraAlertEvent] = []
         for camera, status in sorted(camera_states.items()):
             if status == "disabled":
@@ -189,19 +201,30 @@ class CameraOfflineTracker:
                 continue
 
             if status == "online":
-                previous = self._states.pop(camera, None)
-                if previous is not None and previous.alert_sent and notify_recovery:
-                    duration = (
-                        int(max(0.0, now_mono - previous.offline_since_monotonic))
-                        if previous.offline_since_monotonic is not None
+                existing = self._states.get(camera)
+                if existing is None:
+                    continue
+                if not existing.alert_sent or not notify_recovery:
+                    self._states.pop(camera, None)
+                    continue
+                if not existing.recovery_pending:
+                    existing.recovery_pending = True
+                    existing.recovery_duration_seconds = (
+                        int(max(0.0, now_mono - existing.offline_since_monotonic))
+                        if existing.offline_since_monotonic is not None
                         else 0
                     )
+                    existing.last_recovery_attempt_monotonic = None
+                if (
+                    existing.last_recovery_attempt_monotonic is None
+                    or (now_mono - existing.last_recovery_attempt_monotonic) >= self._retry_backoff_seconds
+                ):
                     events.append(
                         CameraAlertEvent(
                             kind="online",
                             camera=camera,
                             occurred_at=now_utc,
-                            duration_seconds=duration,
+                            duration_seconds=existing.recovery_duration_seconds,
                         )
                     )
                 continue
@@ -214,6 +237,9 @@ class CameraOfflineTracker:
             elif state.offline_since_monotonic is None:
                 state.offline_since_monotonic = now_mono
                 state.offline_started_at = now_utc
+            if state.recovery_pending:
+                state.recovery_pending = False
+                state.last_recovery_attempt_monotonic = None
 
             elapsed = max(0.0, now_mono - state.offline_since_monotonic)
             if not state.alert_sent and elapsed >= grace_seconds:
@@ -246,26 +272,33 @@ class CameraOfflineTracker:
         if delivered:
             state.alert_sent = True
 
+    def mark_recovery_alert_result(
+        self,
+        camera: str,
+        *,
+        delivered: bool,
+        now_mono: float | None = None,
+    ) -> None:
+        state = self._states.get(camera)
+        if state is None:
+            return
+        if delivered:
+            self._states.pop(camera, None)
+            return
+        timestamp = self._monotonic() if now_mono is None else now_mono
+        state.last_recovery_attempt_monotonic = timestamp
+
 
 def enabled_configured_channels() -> list[str]:
     """Enabled notification channels that have valid delivery credentials configured."""
     cfg = settings.notifications
-    channels: list[str] = []
-    if cfg.discord.enabled and bool(cfg.discord.webhook_url):
-        channels.append("discord")
-    if cfg.pushover.enabled and bool(cfg.pushover.api_token and cfg.pushover.user_key):
-        channels.append("pushover")
-    if cfg.telegram.enabled and bool(cfg.telegram.bot_token and cfg.telegram.chat_id):
-        channels.append("telegram")
-    if cfg.email.enabled and bool(
-        cfg.email.to_email
-        and (
-            (cfg.email.use_oauth and cfg.email.oauth_provider)
-            or (not cfg.email.use_oauth and cfg.email.smtp_host and cfg.email.from_email)
-        )
-    ):
-        channels.append("email")
-    return channels
+    enabled_flags = (
+        ("discord", cfg.discord.enabled),
+        ("pushover", cfg.pushover.enabled),
+        ("telegram", cfg.telegram.enabled),
+        ("email", cfg.email.enabled),
+    )
+    return [name for name, enabled in enabled_flags if enabled and channel_configured(name)]
 
 
 def build_camera_alert_message(event: CameraAlertEvent) -> NotificationMessage:
@@ -289,7 +322,7 @@ def build_camera_alert_message(event: CameraAlertEvent) -> NotificationMessage:
         )
     base = instance_base(settings.notifications)
     link = (
-        SubjectLink(f"{base}/health", i18n_service.translate("notification.camera_health_link", lang=lang))
+        SubjectLink(f"{base}/system-health", i18n_service.translate("notification.camera_health_link", lang=lang))
         if base
         else None
     )
@@ -319,6 +352,7 @@ class CameraHealthMonitor:
         self._wake_event: asyncio.Event | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._running = False
+        self._last_frigate_url: str | None = None
 
     def _get_http_client(self) -> httpx.AsyncClient:
         if self._http_client is None or self._http_client.is_closed:
@@ -353,9 +387,18 @@ class CameraHealthMonitor:
         if self._owns_http_client:
             self._http_client = None
         self._tracker.reset()
+        self._last_frigate_url = None
+
+    def _sync_frigate_url(self) -> str:
+        current_url = (settings.frigate.frigate_url or "").strip()
+        if self._last_frigate_url is not None and current_url != self._last_frigate_url:
+            self._tracker.reset()
+        self._last_frigate_url = current_url or None
+        return current_url
 
     async def notify_settings_changed(self) -> None:
-        if not settings.notifications.camera_offline_enabled or not (settings.frigate.frigate_url or "").strip():
+        current_url = self._sync_frigate_url()
+        if not settings.notifications.camera_offline_enabled or not current_url:
             self._tracker.reset()
         if self._wake_event is not None and self._loop is asyncio.get_running_loop():
             self._wake_event.set()
@@ -429,7 +472,8 @@ class CameraHealthMonitor:
         return delivered_any
 
     async def poll_once(self) -> list[CameraAlertEvent]:
-        if not settings.notifications.camera_offline_enabled or not (settings.frigate.frigate_url or "").strip():
+        current_url = self._sync_frigate_url()
+        if not settings.notifications.camera_offline_enabled or not current_url:
             self._tracker.reset()
             return []
 
@@ -460,6 +504,8 @@ class CameraHealthMonitor:
             delivered = await self.deliver_alert(event)
             if event.kind == "offline":
                 self._tracker.mark_offline_alert_result(event.camera, delivered=delivered)
+            else:
+                self._tracker.mark_recovery_alert_result(event.camera, delivered=delivered)
         return events
 
     async def _run_loop(self) -> None:

@@ -1074,7 +1074,7 @@
       "grace_900": "15 minutos",
       "grace_custom": "{seconds} segundos",
       "recovery_label": "Avisar también cuando la cámara vuelva a estar en línea",
-      "no_channels": "Active al menos un canal de notificación abajo para recibir alertas de cámara."
+      "no_channels": "Activa al menos un canal de notificación abajo para recibir alertas de cámara."
     },
     "garden_off": "Las alertas de animales del jardín se configuran aquí cuando se activa Animales del jardín, en las funciones beta de {section}."
   },
