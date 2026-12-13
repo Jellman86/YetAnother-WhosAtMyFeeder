@@ -1867,7 +1867,13 @@
     },
     "status_failed_files": "{model} 已安装但加载失败：无法读取其文件。在加载之前不会识别鸟类。",
     "status_failed_runtime": "{model} 已安装但加载失败：运行时无法在这台机器上打开它。在加载之前不会识别鸟类。",
-    "status_unavailable": "{model} 已安装但未加载，因此目前没有在识别鸟类。"
+    "status_unavailable": "{model} 已安装但未加载，因此目前没有在识别鸟类。",
+    "second_opinion_title": "第二意见模型",
+    "second_opinion_desc": "按需使用第二个已安装的鸟类模型复核任意抓拍。在你点击复核前不占用内存，空闲时会自动卸载。",
+    "second_opinion_off": "关闭",
+    "second_opinion_same_as_active": "此模型与你当前的活动模型相同。请选择另一个已安装的模型或关闭第二意见。",
+    "second_opinion_not_installed": "这个已保存的模型尚未安装。请在上方安装，或改选其他模型。",
+    "second_opinion_install_second": "请在上方安装第二个鸟类模型以启用第二意见。"
   },
   "save_rule": "设置的更改会等到您选择“保存更改”后才生效。测试、运行和下载等按钮会立即执行。",
   "appearance": {

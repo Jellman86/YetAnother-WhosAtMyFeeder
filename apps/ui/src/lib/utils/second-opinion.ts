@@ -1,0 +1,73 @@
+import type { InstalledModel } from '../api/classifier';
+import type { SecondOpinionCandidate } from '../api/events';
+import type { Detection } from '../api/types';
+
+const BUNDLED_MODEL_ID = 'mobilenet_v2_birds';
+
+export function canonicalModelId(modelId: string | null | undefined): string {
+    const trimmed = (modelId ?? '').trim();
+    if (!trimmed) return '';
+    return trimmed.toLowerCase() === 'model.tflite' ? BUNDLED_MODEL_ID : trimmed;
+}
+
+export function secondOpinionModelConfigured(
+    secondaryModelId: string | null | undefined,
+    activeModelId: string | null | undefined
+): string | null {
+    const secondary = canonicalModelId(secondaryModelId);
+    if (!secondary) return null;
+    const active = canonicalModelId(activeModelId);
+    if (active && secondary === active) return null;
+    return secondary;
+}
+
+export function eligibleSecondOpinionModels(
+    installed: readonly InstalledModel[],
+    activeModelId: string | null | undefined
+): InstalledModel[] {
+    const active = canonicalModelId(activeModelId);
+    return installed.filter((model) => {
+        const artifactKind = (model.metadata?.artifact_kind ?? 'classifier').toLowerCase();
+        if (artifactKind !== 'classifier') return false;
+        if (model.ready === false) return false;
+        if (model.is_active) return false;
+        const id = canonicalModelId(model.id);
+        return Boolean(id) && id !== active;
+    });
+}
+
+function normalizeName(value: string | null | undefined): string {
+    return (value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+export function candidateMatchesDetection(
+    candidate: SecondOpinionCandidate,
+    detection: Pick<Detection, 'display_name' | 'category_name' | 'scientific_name' | 'common_name' | 'taxa_id'>
+): boolean {
+    if (candidate.taxa_id != null && detection.taxa_id != null) {
+        return candidate.taxa_id === detection.taxa_id;
+    }
+    const candidateSci = normalizeName(candidate.scientific_name);
+    const detectionSci = normalizeName(detection.scientific_name);
+    if (candidateSci && detectionSci) {
+        return candidateSci === detectionSci;
+    }
+    const detectionNames = new Set(
+        [detection.scientific_name, detection.common_name, detection.display_name, detection.category_name]
+            .map(normalizeName)
+            .filter((name) => Boolean(name) && name !== 'unknown bird' && name !== 'unknown')
+    );
+    const candidateNames = [candidate.scientific_name, candidate.common_name, candidate.display_name, candidate.label]
+        .map(normalizeName)
+        .filter((name) => Boolean(name) && name !== 'unknown bird' && name !== 'unknown');
+    return candidateNames.some((name) => detectionNames.has(name));
+}
+
+export function candidateRequestSpecies(candidate: SecondOpinionCandidate): string {
+    return (
+        candidate.scientific_name?.trim() ||
+        candidate.common_name?.trim() ||
+        candidate.display_name.trim() ||
+        candidate.label.trim()
+    );
+}

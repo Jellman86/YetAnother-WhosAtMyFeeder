@@ -457,11 +457,13 @@ def _build_default_classify_fn() -> Callable[..., list[dict[str, Any]]]:
 
     raw_approval = os.environ.pop("YA_WAMF_NATIVE_APPROVAL", None)
     approval = json.loads(raw_approval) if raw_approval else None
+    model_id_override = (os.environ.pop("YA_WAMF_WORKER_MODEL_ID", None) or "").strip() or None
     if approval is None:
-        service = ClassifierService(worker_process_mode=True)
+        service = ClassifierService(worker_process_mode=True, model_id_override=model_id_override)
     else:
         service = ClassifierService(
             worker_process_mode=True,
+            model_id_override=model_id_override,
             crash_quarantine_factory=lambda getter: NativeCrashQuarantine(getter, inherited_approval=approval),
         )
 

@@ -236,6 +236,7 @@
     let videoClassificationMaxRetries = $state(3);
     let videoClassificationFrames = $state(15);
     let birdModelRegionOverride = $state<'auto' | 'eu' | 'na'>('auto');
+    let secondaryModelId = $state<string | null>(null);
     let birdFinder = $state<BirdFinder>('yolox_tiny');
     let birdFinderProvider = $state<BirdFinderProvider>('auto');
     let imageExecutionMode = $state<'in_process' | 'subprocess' | string>('subprocess');
@@ -938,6 +939,7 @@
             { field: 'notifications_notification_cooldown_minutes', draft: notifyCooldownMinutes, saved: s.notifications_notification_cooldown_minutes ?? 0 },
 
             { field: 'bird_model_region_override', draft: birdModelRegionOverride, saved: resolveBirdModelRegionOverrideFromSettings(s.bird_model_region_override) },
+            { field: 'secondary_model_id', draft: secondaryModelId ?? null, saved: s.secondary_model_id ?? null },
             { field: 'bird_crop_inference_provider', draft: birdFinderProvider, saved: s.bird_crop_inference_provider ?? 'auto' },
             { field: 'bird_crop_accurate_detector', draft: birdFinder, saved: parseBirdFinder(s.bird_crop_accurate_detector) }
         ];
@@ -2651,6 +2653,7 @@
         videoClassificationMaxRetries = settings.video_classification_max_retries ?? 3;
         videoClassificationFrames = settings.video_classification_frames ?? 15;
         birdModelRegionOverride = resolveBirdModelRegionOverrideFromSettings(settings.bird_model_region_override);
+        secondaryModelId = settings.secondary_model_id ?? null;
         birdFinder = parseBirdFinder(settings.bird_crop_accurate_detector);
         birdFinderProvider = settings.bird_crop_inference_provider ?? 'auto';
         imageExecutionMode = settings.image_execution_mode ?? 'subprocess';
@@ -3077,6 +3080,7 @@
             video_classification_max_retries: videoClassificationMaxRetries,
             video_classification_frames: videoClassificationFrames,
             ...buildBirdModelRegionOverrideSettings(birdModelRegionOverride),
+            secondary_model_id: secondaryModelId ?? null,
             bird_crop_accurate_detector: birdFinder,
             bird_crop_inference_provider: birdFinderProvider,
             image_execution_mode: imageExecutionMode,
@@ -3651,6 +3655,7 @@
                 bind:liveWorkerCount
                 bind:backgroundWorkerCount
                 bind:birdModelRegionOverride
+                bind:secondaryModelId
                 bind:birdFinder
                 bind:birdFinderProvider
                 bind:imageExecutionMode

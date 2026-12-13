@@ -1002,11 +1002,13 @@ class ClassifierService:
         *,
         supervisor: Any | None = None,
         worker_process_mode: bool = False,
+        model_id_override: str | None = None,
         crash_quarantine_factory: Callable[[Callable[[], dict[str, Any]]], NativeCrashQuarantine] | None = None,
     ):
         self._models: dict[str, ClassifierService.ModelType] = {}
         self._models_lock = threading.Lock()
         self._worker_process_mode = bool(worker_process_mode)
+        self._model_id_override = str(model_id_override or "").strip() or None
         configured_mode = (
             str(getattr(settings.classification, "image_execution_mode", "subprocess") or "subprocess").strip().lower()
         )
@@ -1199,7 +1201,13 @@ class ClassifierService:
         from app.services.catalogue_labels import published_model_sha256
         from app.services.model_manager import model_manager
 
-        spec = dict(model_manager.get_active_model_spec() or {})
+        if self._model_id_override:
+            override_spec = model_manager.get_model_spec(self._model_id_override)
+            if not override_spec:
+                raise RuntimeError(f"Model '{self._model_id_override}' is not installed")
+            spec = dict(override_spec)
+        else:
+            spec = dict(model_manager.get_active_model_spec() or {})
         model_id = str(spec.get("model_id") or self._resolve_active_model_id())
         spec = _apply_host_validated_provider_policy(spec, model_id=model_id)
         model_path = str(spec.get("model_path") or "")
@@ -3616,6 +3624,8 @@ class ClassifierService:
         }
 
     def _resolve_active_model_id(self) -> str:
+        if self._model_id_override:
+            return self._model_id_override
         try:
             from app.services.model_manager import model_manager
 

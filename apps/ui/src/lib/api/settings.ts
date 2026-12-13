@@ -102,6 +102,8 @@ export interface Settings {
     bird_crop_inference_provider?: NonNullable<components['schemas']['SettingsResponse']['bird_crop_inference_provider']>;
     bird_crop_source_priority?: 'frigate_hints_first' | 'crop_model_first' | 'crop_model_only' | 'frigate_hints_only' | string;
     bird_model_region_override?: BirdModelRegionOverride;
+    secondary_model_id?: string | null;
+    active_model_id?: string | null;
     crop_model_overrides?: Record<string, CropModelOverride>;
     crop_source_overrides?: Record<string, CropSourceOverride>;
     image_execution_mode?: 'in_process' | 'subprocess' | string;

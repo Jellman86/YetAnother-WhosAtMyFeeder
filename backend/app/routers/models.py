@@ -247,6 +247,9 @@ async def delete_model(model_id: str, auth: AuthContext = Depends(require_owner)
         message = str(error)
         status_code = 404 if "not installed" in message else 409
         raise HTTPException(status_code=status_code, detail=message) from error
+    from app.services.second_opinion_service import second_opinion_service
+
+    await second_opinion_service.invalidate(model_id)
     return {
         "status": "deleted",
         "message": f"Deleted {model_id}. Download it again to restore it.",

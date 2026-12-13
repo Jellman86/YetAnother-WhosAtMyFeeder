@@ -68,10 +68,12 @@ class ClassifierWorkerClient:
         terminate_timeout_seconds: float = 5.0,
         kill_timeout_seconds: float = 5.0,
         inference_provider_override: str | None = None,
+        model_id_override: str | None = None,
     ) -> None:
         if inference_provider_override not in {None, "cpu", "intel_cpu"}:
             raise ValueError("Only an explicit CPU recovery override is supported")
         self._inference_provider_override = inference_provider_override
+        self._model_id_override = str(model_id_override or "").strip() or None
         self.worker_name = str(worker_name)
         self.worker_generation = int(worker_generation)
         self.heartbeat_timeout_seconds = max(0.1, float(heartbeat_timeout_seconds))
@@ -341,6 +343,11 @@ class ClassifierWorkerClient:
             environment.pop("YA_WAMF_NATIVE_APPROVAL", None)
             if approval is not None:
                 environment["YA_WAMF_NATIVE_APPROVAL"] = json.dumps(approval)
+        if self._model_id_override is not None or "YA_WAMF_WORKER_MODEL_ID" in os.environ:
+            environment = dict(os.environ if environment is None else environment)
+            environment.pop("YA_WAMF_WORKER_MODEL_ID", None)
+            if self._model_id_override is not None:
+                environment["YA_WAMF_WORKER_MODEL_ID"] = self._model_id_override
         executable, environment = python_subprocess_launch(environment)
         # The stream limit is the protocol's own: both ends read newline-framed
         # JSON, and a single high-quality frame is megabytes of base64.

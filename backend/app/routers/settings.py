@@ -908,6 +908,14 @@ class SettingsUpdate(BaseModel):
         description="Domestic birds this install keeps, recorded as Garden animals instead of bird detections",
     )
 
+    @field_validator("secondary_model_id", mode="before")
+    @classmethod
+    def validate_secondary_model_id(cls, value: Any) -> Optional[str]:
+        if value is None:
+            return None
+        normalized = str(value).strip()
+        return normalized or None
+
     @field_validator("garden_motion_cameras", mode="before")
     @classmethod
     def validate_motion_cameras(cls, value: object) -> list[str]:
@@ -1076,6 +1084,11 @@ class SettingsUpdate(BaseModel):
         description="Deprecated compatibility field; HQ snapshots choose the best available crop automatically",
     )
     bird_model_region_override: Optional[str] = Field("auto", description="Bird model region override: auto|eu|na")
+    secondary_model_id: Optional[str] = Field(
+        None,
+        max_length=128,
+        description="Optional second-opinion bird model id loaded on demand when requested on a capture",
+    )
     crop_model_overrides: dict[str, str] = Field(
         default_factory=dict, description="Deprecated compatibility field; ignored by the runtime"
     )
@@ -1445,6 +1458,7 @@ _settings_response_fields.update(
         "debug_ui_enabled": (bool, False),
         "beta_garden_animals": (bool, False),
         "update_check_enabled": (bool, True),
+        "active_model_id": (Optional[str], None),
     }
 )
 SettingsResponse = create_model("SettingsResponse", **_settings_response_fields)
@@ -1610,6 +1624,13 @@ async def get_public_settings() -> PublicSettings:
     return build_public_settings()
 
 
+def _current_active_model_id() -> Optional[str]:
+    from app.services.model_manager import model_manager
+    from app.services.second_opinion_policy import canonical_model_id
+
+    return canonical_model_id(getattr(model_manager, "active_model_id", None) or settings.classification.model) or None
+
+
 @router.get("/settings", response_model=SettingsResponse)
 async def get_settings(auth: AuthContext = Depends(require_owner)):
     """
@@ -1704,6 +1725,8 @@ async def get_settings(auth: AuthContext = Depends(require_owner)):
         "bird_crop_inference_provider": settings.classification.bird_crop_inference_provider,
         "bird_crop_source_priority": settings.classification.bird_crop_source_priority,
         "bird_model_region_override": settings.classification.bird_model_region_override,
+        "secondary_model_id": settings.classification.secondary_model_id,
+        "active_model_id": _current_active_model_id(),
         "crop_model_overrides": settings.classification.crop_model_overrides,
         "crop_source_overrides": settings.classification.crop_source_overrides,
         "video_classification_circuit_open": circuit_status.get("open", False),
@@ -1897,6 +1920,7 @@ async def _update_settings(
     update: SettingsUpdate, background_tasks: BackgroundTasks, auth: AuthContext
 ) -> SettingsUpdateResponse:
     previous_classifier_location = (settings.location.latitude, settings.location.longitude)
+    previous_secondary_model_id = settings.classification.secondary_model_id
     previous_finder = (
         settings.classification.bird_crop_accurate_detector,
         settings.classification.bird_crop_inference_provider,
@@ -1931,6 +1955,11 @@ async def _update_settings(
     from app.services.range_filter_service import range_filter_service
 
     background_tasks.add_task(range_filter_service.settings_changed)
+
+    if previous_secondary_model_id != settings.classification.secondary_model_id:
+        from app.services.second_opinion_service import second_opinion_service
+
+        background_tasks.add_task(second_opinion_service.invalidate)
 
     if (
         prepared.inference_provider_changed

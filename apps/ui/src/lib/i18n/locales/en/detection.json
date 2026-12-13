@@ -590,5 +590,21 @@
     "owner_decided": "The snapshot and the video named different birds. You chose the name shown.",
     "snapshot": "Snapshot",
     "video": "Video"
+  },
+  "second_opinion": {
+    "heading": "Second opinion",
+    "check_with": "Check with {model}",
+    "loading": "Loading {model} and checking photograph…",
+    "agrees": "{model} agrees",
+    "suggests_different": "{model} suggests a different species",
+    "use_species": "Use {species}",
+    "no_candidates": "This model did not return a species match for this photograph.",
+    "checked_in": "Checked in {ms} ms",
+    "check_again": "Check again",
+    "try_again": "Try again",
+    "error_not_installed": "{model} is not installed on this device. Install it in Settings → Identifying birds, then try again.",
+    "error_config": "The second-opinion model matches your active model or is turned off. Pick another installed model in Settings → Identifying birds.",
+    "error_unavailable": "{model} could not finish checking this photograph. Try again in a moment.",
+    "error_failed": "Could not run {model} on this photograph. Check that the snapshot is available and try again."
   }
 }

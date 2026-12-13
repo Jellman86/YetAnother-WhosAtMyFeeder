@@ -1,7 +1,8 @@
 <script lang="ts">
     import DetectionModal from '../src/lib/components/DetectionModal.svelte';
     import { authStore } from '../src/lib/stores/auth.svelte';
-    import type { Detection } from '../src/lib/api';
+    import { settingsStore } from '../src/lib/stores/settings.svelte';
+    import type { Detection, Settings } from '../src/lib/api';
 
     // Prop and auth boundary fixture for the record's layout. The real dialog draws everything; the
     // spec answers its requests. `?record=short` is a record with no clip, no reference and no
@@ -10,6 +11,7 @@
     const query = new URLSearchParams(window.location.search);
     const short = query.get('record') === 'short';
     const readings = query.get('readings');
+    const secondaryModel = query.get('secondaryModel');
     authStore.statusLoaded = true;
     authStore.statusHealthy = true;
     authStore.authRequired = true;
@@ -18,6 +20,15 @@
     authStore.enrichmentSummarySource = short ? 'disabled' : 'wikipedia';
     authStore.enrichmentSightingsSource = short ? 'disabled' : 'ebird';
     authStore.ebirdEnabled = !short;
+    if (secondaryModel) {
+        settingsStore.settings = {
+            ...(settingsStore.settings ?? {}),
+            display_common_names: true,
+            scientific_name_primary: false,
+            active_model_id: 'small_birds',
+            secondary_model_id: secondaryModel
+        } as Settings;
+    }
 
     const detection: Detection = $state(short
         ? {

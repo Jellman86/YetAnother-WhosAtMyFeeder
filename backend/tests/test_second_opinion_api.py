@@ -1,0 +1,398 @@
+"""API tests for second-opinion model settings and POST /api/events/{event_id}/second-opinion (#804)."""
+
+from datetime import datetime, timezone
+import io
+from unittest.mock import AsyncMock, patch
+
+import httpx
+import pytest
+import pytest_asyncio
+from PIL import Image
+
+from app.config import settings
+from app.database import get_db
+from app.main import app
+from app.repositories.detection_repository import DetectionRepository
+from app.services.classification_input_provenance import ClassificationInputProvenance
+from app.services.model_manager import model_manager
+from app.services.second_opinion_service import (
+    SecondOpinionConfigError,
+    SecondOpinionModelNotInstalledError,
+    SecondOpinionRunResult,
+)
+
+pytestmark = pytest.mark.usefixtures("history_pool")
+
+
+@pytest_asyncio.fixture
+async def client():
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as http_client:
+        yield http_client
+
+
+@pytest.fixture(autouse=True)
+def reset_second_opinion_settings():
+    original_auth = settings.auth.enabled
+    original_public = settings.public_access.enabled
+    original_secondary = settings.classification.secondary_model_id
+    yield
+    settings.auth.enabled = original_auth
+    settings.public_access.enabled = original_public
+    settings.classification.secondary_model_id = original_secondary
+
+
+async def _insert_detection(
+    event_id: str,
+    *,
+    display_name: str,
+    category_name: str,
+    scientific_name: str | None = None,
+    common_name: str | None = None,
+    taxa_id: int | None = None,
+    score: float = 0.72,
+    camera_name: str = "feeder",
+) -> None:
+    async with get_db() as db:
+        await db.execute(
+            """
+            INSERT INTO detections (
+                detection_time, detection_index, score, display_name, category_name,
+                scientific_name, common_name, taxa_id,
+                frigate_event, camera_name, is_hidden, manual_tagged
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)
+            """,
+            (
+                datetime.now(timezone.utc).isoformat(sep=" "),
+                1,
+                score,
+                display_name,
+                category_name,
+                scientific_name,
+                common_name,
+                taxa_id,
+                event_id,
+                camera_name,
+            ),
+        )
+        await db.commit()
+
+
+async def _delete_detection(event_id: str) -> None:
+    async with get_db() as db:
+        await db.execute("DELETE FROM detections WHERE frigate_event = ?", (event_id,))
+        await db.commit()
+
+
+def _sample_jpeg_bytes() -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (32, 32), color=(100, 140, 90)).save(buf, format="JPEG")
+    return buf.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_settings_round_trip_and_validation_for_secondary_model_id(client: httpx.AsyncClient):
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+
+    with (
+        patch.object(model_manager, "active_model_id", "small_birds"),
+        patch(
+            "app.services.second_opinion_service.second_opinion_service.invalidate",
+            new=AsyncMock(),
+        ) as invalidate,
+    ):
+        saved = await client.post("/api/settings", json={"secondary_model_id": "  convnext_large_inat21  "})
+        assert saved.status_code == 200, saved.text
+        invalidate.assert_awaited()
+
+        read = await client.get("/api/settings")
+        assert read.status_code == 200
+        body = read.json()
+        assert body["secondary_model_id"] == "convnext_large_inat21"
+        assert body["active_model_id"] == "small_birds"
+
+        # Blank string normalizes back to None
+        cleared = await client.post("/api/settings", json={"secondary_model_id": "   "})
+        assert cleared.status_code == 200, cleared.text
+        assert (await client.get("/api/settings")).json()["secondary_model_id"] is None
+
+        # Setting secondary_model_id to match active model is rejected cleanly
+        same = await client.post("/api/settings", json={"secondary_model_id": "small_birds"})
+        assert same.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_second_opinion_requires_owner_access(client: httpx.AsyncClient):
+    settings.auth.enabled = True
+    settings.public_access.enabled = True
+
+    response = await client.post("/api/events/evt-auth-check/second-opinion")
+    assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_second_opinion_returns_404_when_event_missing(client: httpx.AsyncClient):
+    settings.auth.enabled = False
+    settings.classification.secondary_model_id = "convnext_large_inat21"
+
+    response = await client.post("/api/events/evt-does-not-exist/second-opinion")
+    assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_second_opinion_returns_400_when_unconfigured_and_409_when_uninstalled(client: httpx.AsyncClient):
+    settings.auth.enabled = False
+    settings.classification.secondary_model_id = None
+    event_id = "evt-second-opinion-errors"
+    await _insert_detection(
+        event_id,
+        display_name="European Robin",
+        category_name="European Robin",
+        scientific_name="Erithacus rubecula",
+        common_name="European Robin",
+        taxa_id=12942,
+    )
+    try:
+        unconfigured = await client.post(f"/api/events/{event_id}/second-opinion")
+        assert unconfigured.status_code == 400
+
+        with (
+            patch(
+                "app.routers.events.frigate_client.get_event_with_error",
+                new=AsyncMock(return_value=(None, None)),
+            ),
+            patch(
+                "app.routers.events.load_snapshot_classification_input",
+                new=AsyncMock(
+                    return_value=(
+                        _sample_jpeg_bytes(),
+                        ClassificationInputProvenance(input_source="cached_snapshot", is_cropped=False),
+                    )
+                ),
+            ),
+            patch(
+                "app.routers.events.second_opinion_service.classify",
+                new=AsyncMock(side_effect=SecondOpinionModelNotInstalledError("Model not installed")),
+            ),
+        ):
+            missing = await client.post(
+                f"/api/events/{event_id}/second-opinion",
+                json={"model_id": "eva02_large_inat21"},
+            )
+            assert missing.status_code == 409
+
+        with (
+            patch(
+                "app.routers.events.frigate_client.get_event_with_error",
+                new=AsyncMock(return_value=(None, None)),
+            ),
+            patch(
+                "app.routers.events.load_snapshot_classification_input",
+                new=AsyncMock(
+                    return_value=(
+                        _sample_jpeg_bytes(),
+                        ClassificationInputProvenance(input_source="cached_snapshot", is_cropped=False),
+                    )
+                ),
+            ),
+            patch(
+                "app.routers.events.second_opinion_service.classify",
+                new=AsyncMock(side_effect=SecondOpinionConfigError("Matches active model")),
+            ),
+        ):
+            same_model = await client.post(
+                f"/api/events/{event_id}/second-opinion",
+                json={"model_id": "small_birds"},
+            )
+            assert same_model.status_code == 400
+    finally:
+        await _delete_detection(event_id)
+
+
+@pytest.mark.asyncio
+async def test_second_opinion_enriches_candidates_localizes_and_never_mutates_detection(client: httpx.AsyncClient):
+    settings.auth.enabled = False
+    settings.classification.secondary_model_id = "convnext_large_inat21"
+    event_id = "evt-second-opinion-disagree"
+    await _insert_detection(
+        event_id,
+        display_name="House Sparrow",
+        category_name="House Sparrow",
+        scientific_name="Passer domesticus",
+        common_name="House Sparrow",
+        taxa_id=13858,
+        score=0.68,
+    )
+
+    fake_run = SecondOpinionRunResult(
+        model_id="convnext_large_inat21",
+        model_name="ConvNeXt Large (High Accuracy)",
+        runtime="onnxruntime",
+        provider="cpu",
+        latency_ms=142,
+        model_sha256="deadbeef",
+        results=[
+            {"label": "Passer montanus", "score": 0.94, "index": 11},
+            {"label": "Passer domesticus", "score": 0.04, "index": 12},
+            {"label": "Erithacus rubecula", "score": 0.01, "index": 13},
+            {"label": "Cyanistes caeruleus", "score": 0.005, "index": 14},
+        ],
+    )
+
+    async def fake_get_names(name: str, **_kwargs):
+        mapping = {
+            "Passer montanus": {
+                "scientific_name": "Passer montanus",
+                "common_name": "Eurasian Tree Sparrow",
+                "taxa_id": 13859,
+            },
+            "Passer domesticus": {
+                "scientific_name": "Passer domesticus",
+                "common_name": "House Sparrow",
+                "taxa_id": 13858,
+            },
+            "Erithacus rubecula": {
+                "scientific_name": "Erithacus rubecula",
+                "common_name": "European Robin",
+                "taxa_id": 12942,
+            },
+        }
+        return mapping.get(name, {})
+
+    async def fake_localized_name(taxa_id: int, lang: str):
+        if lang == "de":
+            return {13859: "Feldsperling", 13858: "Haussperling", 12942: "Rotkehlchen"}.get(taxa_id)
+        return None
+
+    try:
+        with (
+            patch(
+                "app.routers.events.frigate_client.get_event_with_error",
+                new=AsyncMock(return_value=(None, None)),
+            ),
+            patch(
+                "app.routers.events.load_snapshot_classification_input",
+                new=AsyncMock(
+                    return_value=(
+                        _sample_jpeg_bytes(),
+                        ClassificationInputProvenance(input_source="cached_snapshot", is_cropped=False),
+                    )
+                ),
+            ),
+            patch(
+                "app.routers.events.second_opinion_service.classify",
+                new=AsyncMock(return_value=fake_run),
+            ) as mock_classify,
+            patch("app.routers.events.taxonomy_service.get_names", side_effect=fake_get_names),
+            patch(
+                "app.routers.events.taxonomy_service.get_localized_common_name",
+                side_effect=fake_localized_name,
+            ),
+        ):
+            response = await client.post(
+                f"/api/events/{event_id}/second-opinion",
+                headers={"Accept-Language": "de"},
+            )
+
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data["event_id"] == event_id
+        assert data["model_id"] == "convnext_large_inat21"
+        assert data["model_name"] == "ConvNeXt Large (High Accuracy)"
+        assert data["runtime"] == "onnxruntime"
+        assert data["provider"] == "cpu"
+        assert data["latency_ms"] == 142
+        assert data["agrees"] is False
+        assert data["current_species"] == "Haussperling"
+        assert len(data["candidates"]) == 3
+        assert data["candidates"][0]["common_name"] == "Feldsperling"
+        assert data["candidates"][0]["display_name"] == "Feldsperling"
+        assert data["candidates"][0]["scientific_name"] == "Passer montanus"
+        assert data["candidates"][0]["taxa_id"] == 13859
+        assert data["candidates"][0]["score"] == pytest.approx(0.94)
+        mock_classify.assert_awaited_once()
+
+        # Verify the detection in SQLite was NOT mutated
+        async with get_db() as db:
+            stored = await DetectionRepository(db).get_by_frigate_event(event_id)
+        assert stored is not None
+        assert stored.display_name == "House Sparrow"
+        assert stored.scientific_name == "Passer domesticus"
+        assert stored.taxa_id == 13858
+        assert stored.score == pytest.approx(0.68)
+        assert stored.manual_tagged is False
+    finally:
+        await _delete_detection(event_id)
+
+
+@pytest.mark.asyncio
+async def test_second_opinion_agrees_when_top_candidate_matches_by_taxa_across_languages(client: httpx.AsyncClient):
+    settings.auth.enabled = False
+    settings.classification.secondary_model_id = "convnext_large_inat21"
+    event_id = "evt-second-opinion-agree"
+    await _insert_detection(
+        event_id,
+        display_name="Eurasian Blue Tit",
+        category_name="Eurasian Blue Tit",
+        scientific_name="Cyanistes caeruleus",
+        common_name="Eurasian Blue Tit",
+        taxa_id=144854,
+        score=0.81,
+    )
+
+    fake_run = SecondOpinionRunResult(
+        model_id="convnext_large_inat21",
+        model_name="ConvNeXt Large (High Accuracy)",
+        runtime="onnxruntime",
+        provider="cpu",
+        latency_ms=95,
+        model_sha256="deadbeef",
+        results=[{"label": "Cyanistes caeruleus", "score": 0.96, "index": 4}],
+    )
+
+    try:
+        with (
+            patch(
+                "app.routers.events.frigate_client.get_event_with_error",
+                new=AsyncMock(return_value=(None, None)),
+            ),
+            patch(
+                "app.routers.events.load_snapshot_classification_input",
+                new=AsyncMock(
+                    return_value=(
+                        _sample_jpeg_bytes(),
+                        ClassificationInputProvenance(input_source="cached_snapshot", is_cropped=False),
+                    )
+                ),
+            ),
+            patch(
+                "app.routers.events.second_opinion_service.classify",
+                new=AsyncMock(return_value=fake_run),
+            ),
+            patch(
+                "app.routers.events.taxonomy_service.get_names",
+                new=AsyncMock(
+                    return_value={
+                        "scientific_name": "Cyanistes caeruleus",
+                        "common_name": "Eurasian Blue Tit",
+                        "taxa_id": 144854,
+                    }
+                ),
+            ),
+            patch(
+                "app.routers.events.taxonomy_service.get_localized_common_name",
+                new=AsyncMock(return_value="Blaumeise"),
+            ),
+        ):
+            response = await client.post(
+                f"/api/events/{event_id}/second-opinion",
+                headers={"Accept-Language": "de"},
+            )
+
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data["agrees"] is True
+        assert data["candidates"][0]["display_name"] == "Blaumeise"
+    finally:
+        await _delete_detection(event_id)

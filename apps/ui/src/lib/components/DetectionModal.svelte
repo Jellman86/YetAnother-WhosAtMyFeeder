@@ -55,6 +55,8 @@
     import RecordSpeciesReference from './record/RecordSpeciesReference.svelte';
     import RecordVideoStatusNotice from './record/RecordVideoStatusNotice.svelte';
     import RecordReadings from './record/RecordReadings.svelte';
+    import SecondOpinionPanel from './record/SecondOpinionPanel.svelte';
+    import { candidateRequestSpecies } from '../utils/second-opinion';
     import { readingDisagreement, readingNamingInput } from './record/reading-agreement';
     import { currentMoment, groupCandidatesIntoMoments, outlineLabelClass, outlineLabelPlace, preferredCandidate, type FrameMoment } from '../utils/frame-moments';
     import { WholeScenePeek } from '../utils/whole-scene-peek.svelte';
@@ -1992,6 +1994,16 @@
                     stepAside
                 />
                 <p class={scanStandingText ? 'text-xs text-muted' : 'sr-only'} role="status" aria-live="polite" data-detection-scan-standing>{#if scanStandingText}<span class="font-semibold text-ink">{$_('detection.bird_scan.action', { default: 'Find more birds' })}:</span> {scanStandingText}{/if}</p>
+                <SecondOpinionPanel
+                    {detection}
+                    busy={updatingTag}
+                    onusecandidate={(candidate) => handleManualTag({
+                        id: candidateRequestSpecies(candidate),
+                        display_name: candidate.display_name,
+                        scientific_name: candidate.scientific_name ?? null,
+                        common_name: candidate.common_name ?? null
+                    } as SearchResult)}
+                />
             {/if}
                 <!-- On a phone or tablet held upright the visit's frames come after the identification, so
                      the decision is read first; on their own dark ground, as under the photograph. -->

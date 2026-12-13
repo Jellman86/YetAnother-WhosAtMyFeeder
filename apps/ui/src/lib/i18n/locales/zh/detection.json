@@ -590,5 +590,21 @@
     "owner_decided": "快照和视频识别出了不同的鸟。显示的名称是你选择的。",
     "snapshot": "快照",
     "video": "视频"
+  },
+  "second_opinion": {
+    "heading": "第二意见",
+    "check_with": "用 {model} 复核",
+    "loading": "正在加载 {model} 并复核照片…",
+    "agrees": "{model} 意见一致",
+    "suggests_different": "{model} 建议了其他物种",
+    "use_species": "采用 {species}",
+    "no_candidates": "此模型没有为这张照片返回匹配的物种。",
+    "checked_in": "复核耗时 {ms} ms",
+    "check_again": "重新复核",
+    "try_again": "重试",
+    "error_not_installed": "此设备上未安装 {model}。请先在 设置 → 识别鸟类 中安装，然后再试。",
+    "error_config": "第二意见模型与你当前的活动模型相同或已关闭。请在 设置 → 识别鸟类 中选择另一个已安装的模型。",
+    "error_unavailable": "{model} 未能完成对这张照片的复核。请在 设置 → 识别鸟类 中检查模型状态，然后重新复核。",
+    "error_failed": "无法对此照片运行 {model}。请确认抓拍图片可用后再试。"
   }
 }

@@ -590,5 +590,21 @@
     "owner_decided": "La capture et la vidéo désignent des oiseaux différents. Vous avez choisi le nom affiché.",
     "snapshot": "Capture",
     "video": "Vidéo"
+  },
+  "second_opinion": {
+    "heading": "Second avis",
+    "check_with": "Vérifier avec {model}",
+    "loading": "Chargement de {model} et vérification de la photo…",
+    "agrees": "{model} confirme",
+    "suggests_different": "{model} propose une autre espèce",
+    "use_species": "Choisir {species}",
+    "no_candidates": "Ce modèle n'a renvoyé aucune correspondance d'espèce pour cette photo.",
+    "checked_in": "Vérifié en {ms} ms",
+    "check_again": "Vérifier à nouveau",
+    "try_again": "Réessayer",
+    "error_not_installed": "{model} n'est pas installé sur cet appareil. Installez-le dans Paramètres → Identifier les oiseaux, puis réessayez.",
+    "error_config": "Le modèle de second avis correspond à votre modèle actif ou est désactivé. Choisissez un autre modèle installé dans Paramètres → Identifier les oiseaux.",
+    "error_unavailable": "{model} n'a pas pu terminer la vérification de cette photo. Réessayez dans un instant.",
+    "error_failed": "Impossible d'exécuter {model} sur cette photo. Vérifiez que la capture est disponible et réessayez."
   }
 }

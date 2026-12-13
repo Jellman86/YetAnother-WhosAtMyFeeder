@@ -47,7 +47,7 @@ describe('where a saved setting lives', () => {
         for (const field of ['classification_threshold', 'classification_min_confidence', 'blocked_species', 'range_filter_enabled', 'trust_frigate_sublabel', 'auto_video_classification', 'video_classification_frames', 'personalized_rerank_enabled']) {
             expect(settingsFieldPart(field), field).toBe('detection');
         }
-        for (const field of ['inference_provider', 'image_execution_mode', 'live_worker_count', 'background_worker_count', 'bird_crop_detector_model_id', 'bird_model_region_override', 'strict_non_finite_output']) {
+        for (const field of ['inference_provider', 'image_execution_mode', 'live_worker_count', 'background_worker_count', 'bird_crop_detector_model_id', 'bird_model_region_override', 'secondary_model_id', 'strict_non_finite_output']) {
             expect(settingsFieldPart(field), field).toBe('models');
         }
     });

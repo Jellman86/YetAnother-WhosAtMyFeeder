@@ -20,6 +20,7 @@ from app.config_models import (
 )
 from app.services.bird_model_region_resolver import normalize_bird_model_region
 from app.services.notification_links import public_base
+from app.services.second_opinion_policy import models_are_same, normalize_secondary_model_id
 from app.services.refill_mqtt import normalize_refill_topic, reserved_mqtt_topics
 from app.utils.blocked_species import apply_blocked_list_edits, blocked_label_identity, blocked_species_identity
 
@@ -385,6 +386,17 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
         candidate.classification.bird_model_region_override = normalize_bird_model_region(
             update.bird_model_region_override
         )
+    if "secondary_model_id" in fields_set:
+        normalized_secondary = normalize_secondary_model_id(update.secondary_model_id)
+        if normalized_secondary is not None and normalized_secondary != candidate.classification.secondary_model_id:
+            from app.services.model_manager import model_manager
+
+            if models_are_same(normalized_secondary, model_manager.active_model_id):
+                raise field_rejected(
+                    "secondary_model_id",
+                    "The second-opinion model must be different from your active identification model.",
+                )
+        candidate.classification.secondary_model_id = normalized_secondary
     if "crop_model_overrides" in fields_set:
         candidate.classification.crop_model_overrides = normalize_crop_override_map(
             update.crop_model_overrides,
