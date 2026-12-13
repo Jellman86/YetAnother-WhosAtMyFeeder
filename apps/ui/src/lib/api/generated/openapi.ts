@@ -2843,6 +2843,9 @@ export interface components {
     mqtt_username?: string | null;
     nest_dedupe_minutes?: number;
     notification_language?: string | null;
+    notifications_camera_offline_enabled?: boolean | null;
+    notifications_camera_offline_grace_seconds?: number | null;
+    notifications_camera_offline_notify_recovery?: boolean | null;
     notifications_delay_until_video?: boolean | null;
     notifications_discord_enabled?: boolean | null;
     notifications_discord_include_snapshot?: boolean | null;
@@ -3073,6 +3076,9 @@ export interface components {
     mqtt_username?: string | null;
     nest_dedupe_minutes?: number;
     notification_language?: string | null;
+    notifications_camera_offline_enabled?: boolean | null;
+    notifications_camera_offline_grace_seconds?: number | null;
+    notifications_camera_offline_notify_recovery?: boolean | null;
     notifications_delay_until_video?: boolean | null;
     notifications_discord_enabled?: boolean | null;
     notifications_discord_include_snapshot?: boolean | null;

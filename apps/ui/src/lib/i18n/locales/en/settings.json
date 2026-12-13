@@ -1064,6 +1064,18 @@
       "delay_video": "Wait for the video check",
       "delay_video_desc": "Holds the alert until the video check has confirmed the name, or for the seconds below if it never answers. Needs video checks on, in {section}."
     },
+    "camera_offline": {
+      "title": "Offline camera alerts",
+      "desc": "Send an alert through your enabled channels when Frigate stops receiving frames from a camera.",
+      "grace_label": "Wait before alerting",
+      "grace_60": "1 minute",
+      "grace_120": "2 minutes (default)",
+      "grace_300": "5 minutes",
+      "grace_900": "15 minutes",
+      "grace_custom": "{seconds} seconds",
+      "recovery_label": "Also notify when the camera comes back online",
+      "no_channels": "Turn on at least one notification channel below to receive camera alerts."
+    },
     "garden_off": "Garden animal alerts are set here once Garden animals is turned on, under Beta features in {section}."
   },
   "discord": {

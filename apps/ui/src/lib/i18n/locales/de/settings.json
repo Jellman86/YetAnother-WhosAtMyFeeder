@@ -1064,6 +1064,18 @@
       "delay_video": "Auf die Videoprüfung warten",
       "delay_video_desc": "Hält die Benachrichtigung zurück, bis die Videoprüfung den Namen bestätigt hat, oder für die Sekunden unten, falls sie nie antwortet. Dafür müssen Videoprüfungen unter {section} eingeschaltet sein."
     },
+    "camera_offline": {
+      "title": "Warnungen bei Kamera-Verbindungsverlust",
+      "desc": "Sendet eine Benachrichtigung über Ihre aktivierten Kanäle, wenn Frigate keine Bilder mehr von einer Kamera empfängt.",
+      "grace_label": "Wartezeit vor der Warnung",
+      "grace_60": "1 Minute",
+      "grace_120": "2 Minuten (Standard)",
+      "grace_300": "5 Minuten",
+      "grace_900": "15 Minuten",
+      "grace_custom": "{seconds} Sekunden",
+      "recovery_label": "Auch benachrichtigen, wenn die Kamera wieder online ist",
+      "no_channels": "Schalten Sie unten mindestens einen Benachrichtigungskanal ein, um Kamerawarnungen zu erhalten."
+    },
     "garden_off": "Benachrichtigungen zu Gartentieren werden hier eingestellt, sobald Gartentiere unter den Beta-Funktionen in {section} eingeschaltet ist."
   },
   "discord": {

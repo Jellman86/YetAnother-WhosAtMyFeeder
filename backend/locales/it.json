@@ -8,7 +8,12 @@
     "garden_body": "Avvistato: {camera} · {timestamp}\n{source}",
     "garden_automatic": "Identificato automaticamente",
     "garden_owner": "Specie confermata dal proprietario",
-    "garden_view": "Vedi la cattura"
+    "garden_view": "Vedi la cattura",
+    "camera_offline_title": "Fotocamera offline: {camera}",
+    "camera_offline_body": "Frigate non riceve fotogrammi da {camera} da {duration}. Controlla l'alimentazione o la connessione di rete della fotocamera.",
+    "camera_online_title": "Fotocamera di nuovo online: {camera}",
+    "camera_online_body": "{camera} riceve di nuovo fotogrammi dopo essere stata offline per {duration}.",
+    "camera_health_link": "Apri stato del sistema"
   },
   "errors": {
     "detection_not_found": "Rilevamento non trovato",

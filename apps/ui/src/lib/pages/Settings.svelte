@@ -424,6 +424,9 @@
     let notifyDelayUntilVideo = $state(false);
     let notifyVideoFallbackTimeout = $state(45);
     let notifyCooldownMinutes = $state(0);
+    let cameraOfflineEnabled = $state(false);
+    let cameraOfflineGraceSeconds = $state(120);
+    let cameraOfflineNotifyRecovery = $state(true);
 
 
     function normalizeNotificationSpeciesMode(value: unknown): NotificationSpeciesFilterMode | null {
@@ -940,6 +943,9 @@
             { field: 'notifications_delay_until_video', draft: notifyDelayUntilVideo, saved: s.notifications_delay_until_video ?? false },
             { field: 'notifications_video_fallback_timeout', draft: notifyVideoFallbackTimeout, saved: s.notifications_video_fallback_timeout ?? 45 },
             { field: 'notifications_notification_cooldown_minutes', draft: notifyCooldownMinutes, saved: s.notifications_notification_cooldown_minutes ?? 0 },
+            { field: 'notifications_camera_offline_enabled', draft: cameraOfflineEnabled, saved: s.notifications_camera_offline_enabled ?? false },
+            { field: 'notifications_camera_offline_grace_seconds', draft: cameraOfflineGraceSeconds, saved: s.notifications_camera_offline_grace_seconds ?? 120 },
+            { field: 'notifications_camera_offline_notify_recovery', draft: cameraOfflineNotifyRecovery, saved: s.notifications_camera_offline_notify_recovery ?? true },
 
             { field: 'bird_model_region_override', draft: birdModelRegionOverride, saved: resolveBirdModelRegionOverrideFromSettings(s.bird_model_region_override) },
             { field: 'secondary_model_id', draft: secondaryModelId ?? null, saved: s.secondary_model_id ?? null },
@@ -2924,6 +2930,9 @@
         notifyDelayUntilVideo = settings.notifications_delay_until_video ?? false;
         notifyVideoFallbackTimeout = settings.notifications_video_fallback_timeout ?? 45;
         notifyCooldownMinutes = settings.notifications_notification_cooldown_minutes ?? 0;
+        cameraOfflineEnabled = settings.notifications_camera_offline_enabled ?? false;
+        cameraOfflineGraceSeconds = settings.notifications_camera_offline_grace_seconds ?? 120;
+        cameraOfflineNotifyRecovery = settings.notifications_camera_offline_notify_recovery ?? true;
 
         accessibilityDraft = accessibilitySection.decode(settings);
         blockedLabels = [...blockedLabelsBaseline];
@@ -3276,6 +3285,9 @@
             notifications_delay_until_video: notifyDelayUntilVideo,
             notifications_video_fallback_timeout: notifyVideoFallbackTimeout,
             notifications_notification_cooldown_minutes: notifyCooldownMinutes,
+            notifications_camera_offline_enabled: cameraOfflineEnabled,
+            notifications_camera_offline_grace_seconds: cameraOfflineGraceSeconds,
+            notifications_camera_offline_notify_recovery: cameraOfflineNotifyRecovery,
 
             ...accessibilitySection.encodePatch(accessibilityDraft),
             ...appearanceSection.encodePatch(appearanceDraft)
@@ -3759,6 +3771,9 @@
                 bind:notifyDelayUntilVideo
                 bind:notifyVideoFallbackTimeout
                 bind:notifyCooldownMinutes
+                bind:cameraOfflineEnabled
+                bind:cameraOfflineGraceSeconds
+                bind:cameraOfflineNotifyRecovery
                 bind:discordEnabled
                 bind:discordWebhook
                 bind:discordWebhookSaved

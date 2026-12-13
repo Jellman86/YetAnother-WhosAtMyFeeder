@@ -1276,6 +1276,23 @@ class SettingsUpdate(BaseModel):
     notifications_delay_until_video: Optional[bool] = False
     notifications_video_fallback_timeout: Optional[int] = 45
     notifications_notification_cooldown_minutes: Optional[int] = 0
+    notifications_camera_offline_enabled: Optional[bool] = None
+    notifications_camera_offline_grace_seconds: Optional[int] = Field(
+        default=None,
+        ge=30,
+        le=3600,
+        description="Seconds a camera must stay offline continuously before sending an alert",
+    )
+    notifications_camera_offline_notify_recovery: Optional[bool] = None
+
+    @field_validator("notifications_camera_offline_grace_seconds", mode="before")
+    @classmethod
+    def validate_notifications_camera_offline_grace_seconds(cls, value: Any) -> Optional[int]:
+        if value is None:
+            return None
+        if isinstance(value, bool):
+            raise ValueError("notifications_camera_offline_grace_seconds must be an integer")
+        return value
 
     # Accessibility
     accessibility_high_contrast: Optional[bool] = False
@@ -1547,6 +1564,18 @@ async def import_settings(
     return await run_settings_writer(write)
 
 
+def _camera_health_monitor_snapshot() -> tuple[Any, ...]:
+    return (
+        settings.notifications.camera_offline_enabled,
+        settings.notifications.camera_offline_grace_seconds,
+        settings.notifications.camera_offline_notify_recovery,
+        tuple(settings.frigate.camera),
+        tuple(settings.frigate.garden_cameras),
+        settings.system.beta_garden_animals,
+        settings.frigate.frigate_url,
+    )
+
+
 async def _import_settings(
     background_tasks: BackgroundTasks, payload: dict[str, Any], auth: AuthContext
 ) -> SettingsImportResponse:
@@ -1580,6 +1609,7 @@ async def _import_settings(
     previous_secondary_idle_unload = settings.classification.secondary_model_idle_unload_seconds
     previous_region_override = settings.classification.bird_model_region_override
     previous_ebird_naming = (settings.ebird.api_key, settings.ebird.locale, settings.ebird.enabled)
+    previous_camera_health_monitor = _camera_health_monitor_snapshot()
     telemetry_was_enabled = settings.telemetry.enabled or settings.telemetry.health_enabled
     telemetry_installation_id = settings.telemetry.installation_id
 
@@ -1634,6 +1664,11 @@ async def _import_settings(
         from app.services.second_opinion_service import second_opinion_service
 
         background_tasks.add_task(second_opinion_service.apply_idle_policy)
+
+    if _camera_health_monitor_snapshot() != previous_camera_health_monitor:
+        from app.services.camera_health_monitor import camera_health_monitor
+
+        background_tasks.add_task(camera_health_monitor.notify_settings_changed)
 
     log.info(
         "AUTH_AUDIT: Config backup imported",
@@ -1897,6 +1932,9 @@ async def get_settings(auth: AuthContext = Depends(require_owner)):
         "notifications_delay_until_video": settings.notifications.delay_until_video,
         "notifications_video_fallback_timeout": settings.notifications.video_fallback_timeout,
         "notifications_notification_cooldown_minutes": settings.notifications.notification_cooldown_minutes,
+        "notifications_camera_offline_enabled": settings.notifications.camera_offline_enabled,
+        "notifications_camera_offline_grace_seconds": settings.notifications.camera_offline_grace_seconds,
+        "notifications_camera_offline_notify_recovery": settings.notifications.camera_offline_notify_recovery,
         # Accessibility
         "accessibility_high_contrast": settings.accessibility.high_contrast,
         "accessibility_dyslexia_font": settings.accessibility.dyslexia_font,
@@ -1960,6 +1998,7 @@ async def _update_settings(
         settings.classification.bird_crop_accurate_detector,
         settings.classification.bird_crop_inference_provider,
     )
+    previous_camera_health_monitor = _camera_health_monitor_snapshot()
     telemetry_was_enabled = settings.telemetry.enabled or settings.telemetry.health_enabled
     telemetry_installation_id = settings.telemetry.installation_id
     prepared = prepare_update(settings, update, auth.username)
@@ -2008,6 +2047,11 @@ async def _update_settings(
         from app.services.second_opinion_service import second_opinion_service
 
         background_tasks.add_task(second_opinion_service.apply_idle_policy)
+
+    if _camera_health_monitor_snapshot() != previous_camera_health_monitor:
+        from app.services.camera_health_monitor import camera_health_monitor
+
+        background_tasks.add_task(camera_health_monitor.notify_settings_changed)
 
     if (
         prepared.inference_provider_changed

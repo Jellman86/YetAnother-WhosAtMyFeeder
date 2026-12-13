@@ -138,6 +138,7 @@
       "group": "server",
       "what": "Bird notifications by Discord, Telegram, Pushover or email",
       "modules": [
+        "app/services/camera_health_monitor.py",
         "app/services/notification_service.py",
         "app/services/notifications/transports/discord.py",
         "app/services/notifications/transports/http_logging.py",
@@ -655,6 +656,7 @@
         "app/routers/proxy.py",
         "app/routers/settings.py",
         "app/routers/species.py",
+        "app/services/camera_health_monitor.py",
         "app/services/frigate_client.py",
         "app/services/full_visit_clip_service.py",
         "app/services/garden_automatic_review.py",

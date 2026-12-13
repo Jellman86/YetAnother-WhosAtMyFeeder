@@ -27,6 +27,10 @@ describe('where a saved setting lives', () => {
         expect(settingsFieldPart('notifications_telegram_include_snapshot')).toBe('channels');
         expect(settingsFieldPart('notifications_notify_on_update')).toBe('rules');
         expect(settingsFieldPart('notifications_filter_min_confidence')).toBe('rules');
+        expect(settingsFieldPart('notifications_camera_offline_enabled')).toBe('rules');
+        expect(settingsFieldPart('notifications_camera_offline_grace_seconds')).toBe('rules');
+        expect(settingsFieldPart('notifications_camera_offline_notify_recovery')).toBe('rules');
+        expect(settingsFieldSection('notifications_camera_offline_enabled')).toBe('notifications');
         // Garden's alerts send through the bird alert channels, so they are set in Notifications.
         expect(settingsFieldPart('garden_notifications_enabled')).toBe('garden-alerts');
         expect(settingsFieldSection('garden_notifications_enabled')).toBe('notifications');
@@ -127,6 +131,18 @@ describe('where a refused value is shown', () => {
     it('points each field with its own input at that input and its visible label', () => {
         expect(settingsFieldPlace('mqtt_port')).toEqual({ labelKey: 'settings.frigate.mqtt_port', inputId: 'mqtt-port' });
         expect(settingsFieldPlace('notifications_instance_url')?.inputId).toBe('notification-instance-url');
+        expect(settingsFieldPlace('notifications_camera_offline_enabled')).toEqual({
+            labelKey: 'settings.notifications.camera_offline.title',
+            inputId: 'camera-offline-enabled'
+        });
+        expect(settingsFieldPlace('notifications_camera_offline_grace_seconds')).toEqual({
+            labelKey: 'settings.notifications.camera_offline.grace_label',
+            inputId: 'camera-offline-grace-seconds'
+        });
+        expect(settingsFieldPlace('notifications_camera_offline_notify_recovery')).toEqual({
+            labelKey: 'settings.notifications.camera_offline.recovery_label',
+            inputId: 'camera-offline-notify-recovery'
+        });
     });
 
     it('has no input for a field shown some other way, and every place belongs to a part', () => {

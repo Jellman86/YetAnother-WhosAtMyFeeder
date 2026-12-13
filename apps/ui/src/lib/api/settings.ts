@@ -229,6 +229,9 @@ export interface Settings {
     notifications_delay_until_video: boolean;
     notifications_video_fallback_timeout: number;
     notifications_notification_cooldown_minutes: number;
+    notifications_camera_offline_enabled?: boolean;
+    notifications_camera_offline_grace_seconds?: number;
+    notifications_camera_offline_notify_recovery?: boolean;
     notifications?: {
         discord?: { enabled: boolean };
         pushover?: { enabled: boolean };
@@ -271,7 +274,11 @@ export interface Settings {
     time_format?: string;
 }
 
-export type SettingsUpdate = paths['/api/settings']['post']['requestBody'];
+export type SettingsUpdate = paths['/api/settings']['post']['requestBody'] & {
+    notifications_camera_offline_enabled?: boolean;
+    notifications_camera_offline_grace_seconds?: number;
+    notifications_camera_offline_notify_recovery?: boolean;
+};
 
 export async function fetchSettings(): Promise<Settings> {
     const response = await apiFetch(`${API_BASE}/settings`);

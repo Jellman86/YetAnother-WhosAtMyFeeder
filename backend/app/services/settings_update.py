@@ -804,6 +804,18 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
         and update.notifications_notification_cooldown_minutes is not None
     ):
         candidate.notifications.notification_cooldown_minutes = update.notifications_notification_cooldown_minutes
+    if "notifications_camera_offline_enabled" in fields_set and update.notifications_camera_offline_enabled is not None:
+        candidate.notifications.camera_offline_enabled = update.notifications_camera_offline_enabled
+    if (
+        "notifications_camera_offline_grace_seconds" in fields_set
+        and update.notifications_camera_offline_grace_seconds is not None
+    ):
+        candidate.notifications.camera_offline_grace_seconds = int(update.notifications_camera_offline_grace_seconds)
+    if (
+        "notifications_camera_offline_notify_recovery" in fields_set
+        and update.notifications_camera_offline_notify_recovery is not None
+    ):
+        candidate.notifications.camera_offline_notify_recovery = update.notifications_camera_offline_notify_recovery
 
     # Accessibility
     if "accessibility_high_contrast" in fields_set and update.accessibility_high_contrast is not None:

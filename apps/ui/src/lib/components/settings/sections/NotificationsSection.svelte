@@ -37,6 +37,9 @@
         notifyDelayUntilVideo = $bindable(),
         notifyVideoFallbackTimeout = $bindable(),
         notifyCooldownMinutes = $bindable(),
+        cameraOfflineEnabled = $bindable(),
+        cameraOfflineGraceSeconds = $bindable(),
+        cameraOfflineNotifyRecovery = $bindable(),
         notificationLanguage = $bindable(),
         instanceUrl = $bindable(),
         linkTarget = $bindable(),
@@ -126,6 +129,9 @@
             bind:notifyDelayUntilVideo
             bind:notifyVideoFallbackTimeout
             bind:notifyCooldownMinutes
+            bind:cameraOfflineEnabled
+            bind:cameraOfflineGraceSeconds
+            bind:cameraOfflineNotifyRecovery
             bind:notificationLanguage
             bind:instanceUrl
             bind:linkTarget
@@ -235,6 +241,9 @@
             bind:notifyDelayUntilVideo
             bind:notifyVideoFallbackTimeout
             bind:notifyCooldownMinutes
+            bind:cameraOfflineEnabled
+            bind:cameraOfflineGraceSeconds
+            bind:cameraOfflineNotifyRecovery
             bind:notificationLanguage
             bind:instanceUrl
             bind:linkTarget

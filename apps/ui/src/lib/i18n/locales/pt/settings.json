@@ -1064,6 +1064,18 @@
       "delay_video": "Aguardar a verificação de vídeo",
       "delay_video_desc": "Retém o alerta até a verificação de vídeo confirmar o nome, ou pelos segundos abaixo se ela nunca responder. Requer as verificações de vídeo ativadas em {section}."
     },
+    "camera_offline": {
+      "title": "Alertas de conexão da câmera",
+      "desc": "Envia um alerta pelos canais ativados quando o Frigate para de receber quadros de uma câmera.",
+      "grace_label": "Aguardar antes de alertar",
+      "grace_60": "1 minuto",
+      "grace_120": "2 minutos (padrão)",
+      "grace_300": "5 minutos",
+      "grace_900": "15 minutos",
+      "grace_custom": "{seconds} segundos",
+      "recovery_label": "Avisar também quando a câmera voltar a ficar online",
+      "no_channels": "Ative pelo menos um canal de notificação abaixo para receber alertas da câmera."
+    },
     "garden_off": "Os alertas de animais do jardim são configurados aqui depois de ativar Animais do jardim, nos recursos beta de {section}."
   },
   "discord": {

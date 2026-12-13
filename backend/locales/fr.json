@@ -8,7 +8,12 @@
     "garden_body": "Vu : {camera} · {timestamp}\n{source}",
     "garden_automatic": "Nommé automatiquement",
     "garden_owner": "Espèce confirmée par le propriétaire",
-    "garden_view": "Voir la capture"
+    "garden_view": "Voir la capture",
+    "camera_offline_title": "Caméra hors ligne : {camera}",
+    "camera_offline_body": "Frigate n'a reçu aucune image de {camera} depuis {duration}. Vérifiez l'alimentation ou la connexion réseau de la caméra.",
+    "camera_online_title": "Caméra de nouveau en ligne : {camera}",
+    "camera_online_body": "{camera} reçoit de nouveau des images après avoir été hors ligne pendant {duration}.",
+    "camera_health_link": "Ouvrir l'état du système"
   },
   "errors": {
     "detection_not_found": "Détection non trouvée",

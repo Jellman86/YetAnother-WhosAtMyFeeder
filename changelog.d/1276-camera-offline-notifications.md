@@ -1,0 +1,1 @@
+- Optional camera connection alerts now notify through your enabled notification channels when Frigate stops receiving frames from a monitored camera beyond a configurable grace window, and can send a follow-up alert when the camera comes back online (#1276).
