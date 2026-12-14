@@ -97,6 +97,8 @@ class NativeCpuRecovery:
         self._warm_seconds: dict[str, float] = {}
         self._reported_states: set[tuple[str, str]] = set()
         self._generation = 0
+        self._retirement_epoch = 0
+        self._retired_keys: set[tuple[Any, ...]] = set()
         self._closed = False
         self._cleanup_pending = False
         self._progress_task: asyncio.Future[Any] | None = None
@@ -187,13 +189,18 @@ class NativeCpuRecovery:
         """Stop and clear CPU recovery state after the quarantined source profile is released."""
         target_key = NativeCrashQuarantine._key(profile)
         retired = False
+        progress_task: asyncio.Future[Any] | None = None
         async with self._lock:
+            self._retired_keys.add(target_key)
+            if self._source_profile is None or NativeCrashQuarantine._key(self._source_profile) == target_key:
+                self._retirement_epoch += 1
             if self._source_profile is not None and NativeCrashQuarantine._key(self._source_profile) == target_key:
                 await self._close_worker(record_fault=False)
                 self._clear_state()
+                progress_task = self._progress_task
                 retired = True
         if retired:
-            await self._cancel_progress(self._progress_task)
+            await self._cancel_progress(progress_task)
         return retired
 
     def _validate_runtime(self, runtime: Any) -> dict[str, Any]:
@@ -265,6 +272,7 @@ class NativeCpuRecovery:
     ) -> list[dict[str, Any]]:
         acquired = False
         started = False
+        entered_epoch = self._retirement_epoch
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout_seconds
         queued_seconds = 0.0
@@ -280,11 +288,22 @@ class NativeCpuRecovery:
                 queued_seconds = timeout_seconds - (deadline - loop.time())
                 if self._closed:
                     raise NativeCpuRecoveryUnavailable("CPU recovery is shut down")
+                if self._retirement_epoch != entered_epoch:
+                    raise NativeCpuRecoveryUnavailable("Native profile was released after revalidation")
                 if self._cleanup_pending:
                     await self._close_worker()
                 profile = await asyncio.to_thread(self._profile_getter)
                 if profile.get("provider") in {"cpu", "intel_cpu", "tflite"}:
                     raise NativeCpuRecoveryUnavailable("The failing profile already uses CPU")
+                source_key = NativeCrashQuarantine._key(profile)
+                if source_key in self._retired_keys:
+                    try:
+                        await asyncio.to_thread(self._quarantine.guard, profile)
+                    except NativeCrashQuarantinedError:
+                        # A fresh native fault re-quarantined this profile after release.
+                        self._retired_keys.discard(source_key)
+                    else:
+                        raise NativeCpuRecoveryUnavailable("Native profile was released after revalidation")
                 cpu_profile = await asyncio.to_thread(self._cpu_profile, profile)
                 if cpu_profile != self._profile:
                     await self._close_worker()

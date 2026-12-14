@@ -4545,6 +4545,7 @@ class ClassifierService:
             elif (
                 self._image_execution_mode == "subprocess"
                 and not self._worker_process_mode
+                and not self._worker_fallback_state.get("active")
                 and kind != "wildlife_image_inference"
             ):
                 supervisor_metrics = self._get_supervisor_metrics()

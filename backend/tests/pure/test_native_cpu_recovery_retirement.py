@@ -394,3 +394,69 @@ async def test_supervisor_restart_pool_clears_quarantine_exit_reason_only_when_r
         assert supervisor.get_metrics()["live"]["workers"] == 1
     finally:
         await supervisor.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_retire_released_rejects_queued_and_post_release_waiters_without_repoisoning(tmp_path):
+    """A waiter queued behind an active CPU recovery call must not respawn CPU recovery after release."""
+    from app.services.native_cpu_recovery import NativeCpuRecoveryUnavailable
+
+    policy = NativeCrashQuarantine(lambda: dict(PROFILE), root=tmp_path)
+    policy.record(PROFILE, -signal.SIGSEGV)
+    first_in_flight = asyncio.Event()
+    release_first = asyncio.Event()
+    workers_created = 0
+
+    class _BlockingCpuWorker(_FakeCpuWorker):
+        async def next_event(self):
+            first_in_flight.set()
+            await release_first.wait()
+            return await super().next_event()
+
+    def worker_factory():
+        nonlocal workers_created
+        workers_created += 1
+        return _BlockingCpuWorker()
+
+    runner = NativeCpuRecovery(lambda: dict(PROFILE), policy, worker_factory=worker_factory)
+    payload = {"image_b64": "unused", "camera_name": None, "model_id": None}
+
+    first_task = asyncio.create_task(runner.run(priority="live", timeout_seconds=5, payload=payload))
+    await first_in_flight.wait()
+
+    # Queue a second caller behind the in-flight recovery request.
+    queued_task = asyncio.create_task(runner.run(priority="background", timeout_seconds=5, payload=payload))
+    await asyncio.sleep(0)
+
+    # Release quarantine and queue retire_released() (which acquires lock at priority rank 0).
+    token = policy.capture_revalidation(PROFILE)
+    assert policy.release_after_revalidation(PROFILE, token)
+    retire_task = asyncio.create_task(runner.retire_released(PROFILE))
+    await asyncio.sleep(0)
+
+    # Let the first call finish; retire_released runs ahead of queued_task.
+    release_first.set()
+    await first_task
+    assert await retire_task is True
+
+    # The queued caller must be rejected without spawning a new worker or writing degraded state.
+    with pytest.raises(NativeCpuRecoveryUnavailable):
+        await queued_task
+    assert workers_created == 1
+    assert runner.snapshot() == {}
+    assert runner._worker is None
+
+    # A stale caller entering right after retire_released() while still released is also rejected.
+    with pytest.raises(NativeCpuRecoveryUnavailable):
+        await runner.run(priority="live", timeout_seconds=5, payload=payload)
+    assert workers_created == 1
+    assert runner.snapshot() == {}
+
+    # If a fresh native crash re-quarantines the profile later, CPU recovery works again.
+    policy.record(PROFILE, -signal.SIGSEGV)
+    release_first.set()
+    results = await runner.run(priority="live", timeout_seconds=5, payload=payload)
+    assert results == [{"label": "Robin", "score": 0.91}]
+    assert workers_created == 2
+    assert runner.snapshot()["live"]["status"] == "degraded"
+    await runner.shutdown()
