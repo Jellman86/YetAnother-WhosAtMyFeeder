@@ -1671,6 +1671,9 @@ async def _import_settings(
 
         background_tasks.add_task(camera_health_monitor.notify_settings_changed)
 
+    from app.services.review_queue_cache import invalidate_review_queue_cache
+
+    invalidate_review_queue_cache()
     log.info(
         "AUTH_AUDIT: Config backup imported",
         event_type="config_imported",
@@ -2070,6 +2073,9 @@ async def _update_settings(
 
         background_tasks.add_task(full_reload)
 
+    from app.services.review_queue_cache import invalidate_review_queue_cache
+
+    invalidate_review_queue_cache()
     try:
         from app.services.broadcaster import broadcaster
 
@@ -2287,6 +2293,10 @@ async def run_cleanup(auth: AuthContext = Depends(require_owner)):
         # Old BirdNET-Go audio used to survive until the next automatic run.
         audio_deleted_count = await repo.delete_audio_detections_older_than(cutoff)
 
+    if deleted_count > 0:
+        from app.services.review_queue_cache import invalidate_review_queue_cache
+
+        invalidate_review_queue_cache()
     log.info(
         "Manual cleanup completed",
         deleted_count=deleted_count,
@@ -2311,6 +2321,10 @@ async def clear_favorites(auth: AuthContext = Depends(require_owner)):
 
     from app.services.archive_service import archive_service
 
+    if deleted_count > 0:
+        from app.services.review_queue_cache import invalidate_review_queue_cache
+
+        invalidate_review_queue_cache()
     await archive_service.remove_all()
     return {
         "status": "completed",

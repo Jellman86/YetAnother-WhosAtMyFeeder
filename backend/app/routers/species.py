@@ -1702,6 +1702,9 @@ async def set_common_name_override(
             scientific_name, result["effective_common_name"]
         )
         await db.commit()
+    from app.services.review_queue_cache import invalidate_review_queue_cache
+
+    invalidate_review_queue_cache()
     log.info("Set manual common name", scientific_name=scientific_name)
     return CommonNameOverrideResponse(**result)
 
@@ -1721,6 +1724,9 @@ async def clear_common_name_override(
             normalized_name, result["effective_common_name"]
         )
         await db.commit()
+    from app.services.review_queue_cache import invalidate_review_queue_cache
+
+    invalidate_review_queue_cache()
     log.info("Cleared manual common name", scientific_name=normalized_name)
     return CommonNameOverrideResponse(**result)
 

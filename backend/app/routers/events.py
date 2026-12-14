@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import time
 import unicodedata
 from collections.abc import AsyncIterator, Callable, Collection
@@ -46,6 +47,7 @@ from app.services.review_decision_undo import (
     record_decision,
     undo_decision,
 )
+from app.services.review_queue_cache import invalidate_review_queue_cache, review_queue_cache
 from app.services.review_species_block import block_suggested_species
 from app.services.second_opinion_policy import (
     SecondOpinionCandidateIdentity,
@@ -1290,41 +1292,71 @@ async def get_review_queue(
     window; a new species waits whenever it was first seen in the last ``window_days``.
     """
     window_end = utc_naive_now()
+    zone = calendar_timezone(request)
     if window == "today":
-        window_start, _ = today_so_far(now=window_end.replace(tzinfo=timezone.utc), zone=calendar_timezone(request))
+        window_start, _ = today_so_far(now=window_end.replace(tzinfo=timezone.utc), zone=zone)
     else:
         window_start = window_end - timedelta(hours=window_hours)
-    async with get_db() as db:
-        repo = DetectionRepository(db)
-        entries, total, unresolved_count = await repo.get_review_queue(
-            window_start=window_start,
-            window_end=window_end,
-            threshold=settings.classification.threshold,
-            max_sightings=max_sightings,
-            first_seen_cutoff=window_end - timedelta(days=window_days),
-            blocked_labels=settings.classification.blocked_labels,
-            blocked_species=settings.classification.blocked_species,
-            new_species_limit=REVIEW_QUEUE_NEW_SPECIES_LIMIT,
-            limit=limit,
-        )
-    presented = await present_events([entry.detection for entry in entries], request, auth)
-    by_event = {event.frigate_event: event for event in presented}
-    return ReviewQueueResponse(
-        items=[
-            ReviewQueueItem(
-                event=by_event[entry.detection.frigate_event],
-                reason=entry.reason,
-                species_sightings=entry.species_sightings,
-            )
-            for entry in entries
-            if entry.detection.frigate_event in by_event
-        ],
-        total=total,
-        unresolved_count=unresolved_count,
-        additional_new_species_count=total - unresolved_count,
-        window_start=serialize_api_datetime(window_start) or "",
-        window_end=serialize_api_datetime(window_end) or "",
+
+    lang = get_user_language(request)
+    zone_key = getattr(zone, "key", None) or str(zone)
+    day_bucket = window_start.date().isoformat() if window == "today" else ""
+    cache_key = (
+        auth.is_owner,
+        lang,
+        limit,
+        window,
+        window_hours,
+        max_sightings,
+        window_days,
+        zone_key,
+        os.environ.get("TZ", ""),
+        day_bucket,
+        round(float(settings.classification.threshold), 6),
+        tuple(settings.classification.blocked_labels or ()),
+        tuple(
+            (entry.scientific_name or "", entry.common_name or "", entry.taxa_id)
+            for entry in (settings.classification.blocked_species or ())
+        ),
+        tuple(settings.classification.unknown_bird_labels or ()),
+        bool(settings.classification.display_common_names),
+        bool(settings.classification.scientific_name_primary),
     )
+
+    async def _compute() -> ReviewQueueResponse:
+        async with get_db() as db:
+            repo = DetectionRepository(db)
+            entries, total, unresolved_count = await repo.get_review_queue(
+                window_start=window_start,
+                window_end=window_end,
+                threshold=settings.classification.threshold,
+                max_sightings=max_sightings,
+                first_seen_cutoff=window_end - timedelta(days=window_days),
+                blocked_labels=settings.classification.blocked_labels,
+                blocked_species=settings.classification.blocked_species,
+                new_species_limit=REVIEW_QUEUE_NEW_SPECIES_LIMIT,
+                limit=limit,
+            )
+        presented = await present_events([entry.detection for entry in entries], request, auth)
+        by_event = {event.frigate_event: event for event in presented}
+        return ReviewQueueResponse(
+            items=[
+                ReviewQueueItem(
+                    event=by_event[entry.detection.frigate_event],
+                    reason=entry.reason,
+                    species_sightings=entry.species_sightings,
+                )
+                for entry in entries
+                if entry.detection.frigate_event in by_event
+            ],
+            total=total,
+            unresolved_count=unresolved_count,
+            additional_new_species_count=total - unresolved_count,
+            window_start=serialize_api_datetime(window_start) or "",
+            window_end=serialize_api_datetime(window_end) or "",
+        )
+
+    return await review_queue_cache.get_or_compute(cache_key, _compute)
 
 
 @router.get("/events/count", response_model=EventsCountResponse)
@@ -1439,6 +1471,7 @@ async def delete_event(event_id: str, request: Request, auth: AuthContext = Depe
 
         deleted = await repo.delete_by_frigate_event(event_id)
         if deleted:
+            invalidate_review_queue_cache()
             if event_id.startswith("manual_"):
                 from app.services.manual_observation_service import manual_observation_service
 
@@ -1507,6 +1540,7 @@ async def toggle_hide_event(
         if before is not None and before == after:
             # Already as asked: nothing changed, so there is nothing to undo or announce.
             return HideResponse(status="unchanged", event_id=event_id, is_hidden=new_status, undo_token=None)
+        invalidate_review_queue_cache()
         undo_token = record_decision(event_id=event_id, kind="hide", before=before, after=after)
 
         detection = await repo.get_by_frigate_event(event_id)
@@ -1538,6 +1572,8 @@ async def defer_review(event_id: str, request: Request, auth: AuthContext = Depe
     if deferred is None:
         lang = get_user_language(request)
         raise HTTPException(status_code=404, detail=i18n_service.translate("errors.detection_not_found", lang=lang))
+    if deferred:
+        invalidate_review_queue_cache()
     return ReviewDeferralResponse(event_id=event_id, deferred=deferred)
 
 
@@ -1555,6 +1591,7 @@ async def move_event_to_garden(event_id: str, auth: AuthContext = Depends(requir
     from app.services.garden_domestic_service import garden_domestic_service
 
     capture_id = await garden_domestic_service.move_detection(event_id)
+    invalidate_review_queue_cache()
     async with get_db() as db:
         detection = await DetectionRepository(db).get_by_frigate_event(event_id)
     if detection:
@@ -1572,6 +1609,7 @@ async def favorite_event(event_id: str, request: Request, auth: AuthContext = De
         result = await repo.favorite_detection(event_id, created_by=auth.username)
         if result is None:
             raise HTTPException(status_code=404, detail=i18n_service.translate("errors.detection_not_found", lang=lang))
+        invalidate_review_queue_cache()
 
         detection = await repo.get_by_frigate_event(event_id)
         if detection:
@@ -1599,6 +1637,7 @@ async def unfavorite_event(event_id: str, request: Request, auth: AuthContext = 
         result = await repo.unfavorite_detection(event_id)
         if result is None:
             raise HTTPException(status_code=404, detail=i18n_service.translate("errors.detection_not_found", lang=lang))
+        invalidate_review_queue_cache()
 
         detection = await repo.get_by_frigate_event(event_id)
         if detection:
@@ -1948,6 +1987,7 @@ async def reject_suggested_species(
         async with get_db() as db:
             raise await _identification_changed(DetectionRepository(db), event_id, get_user_language(request))
     capture = result.capture
+    invalidate_review_queue_cache()
     await broadcaster.broadcast(
         {"type": "detection_updated", "data": _detection_updated_payload(capture, overrides={"species_id": None})}
     )
@@ -2007,6 +2047,7 @@ async def undo_review_decision(
         )
         raise HTTPException(status_code=status, detail=detail.model_dump()) from refused
     capture = result.capture
+    invalidate_review_queue_cache()
     await broadcaster.broadcast({"type": "detection_updated", "data": _detection_updated_payload(capture)})
     if result.blocked_list_changed:
         await broadcaster.broadcast(
@@ -2073,6 +2114,7 @@ async def _apply_manual_tag_update(
             raise await _identification_changed(repo, event_id, lang)
         after = await repo.read_decision_state(event_id) if record_undo else None
         await db.commit()
+        invalidate_review_queue_cache()
         undo_token = record_decision(event_id=event_id, kind="confirm", before=before, after=after)
 
         refreshed_detection = await repo.get_by_frigate_event(event_id)
@@ -2297,6 +2339,7 @@ async def _apply_manual_tag_update(
 
     refreshed_detection = await repo.get_by_frigate_event(event_id)
     payload_source = refreshed_detection or detection
+    invalidate_review_queue_cache()
     await broadcaster.broadcast(
         {
             "type": "detection_updated",
@@ -2632,6 +2675,7 @@ async def reclassify_event(
             common_name=updated_detection.common_name,
             taxa_id=updated_detection.taxa_id,
         )
+        invalidate_review_queue_cache()
         await broadcast_reclassification_completed(
             results,
             "success",
@@ -3199,6 +3243,8 @@ async def bulk_delete_events(body: BulkDeleteRequest, auth: AuthContext = Depend
             else:
                 missing_event_ids.append(event_id)
 
+    if deleted_event_ids:
+        invalidate_review_queue_cache()
     return BulkDeleteResponse(
         deleted_count=len(deleted_event_ids),
         missing_count=len(missing_event_ids),

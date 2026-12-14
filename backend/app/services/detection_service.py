@@ -880,6 +880,9 @@ class DetectionService:
                 )
 
             if changed:
+                from app.services.review_queue_cache import invalidate_review_queue_cache
+
+                invalidate_review_queue_cache()
                 persisted = await repo.get_by_frigate_event(frigate_event) or detection
                 log.info(
                     "Saved detection",
@@ -1372,6 +1375,10 @@ class DetectionService:
                         db=db,
                     )
 
+                # Invalidate before SSE broadcast so Dashboard refreshes never read stale cache.
+                from app.services.review_queue_cache import invalidate_review_queue_cache
+
+                invalidate_review_queue_cache()
                 # Broadcast the update
                 updated = await repo.get_by_frigate_event(frigate_event)
                 if updated:
@@ -1445,6 +1452,9 @@ class DetectionService:
                     manual_tagged=manual_tagged,
                     video_score=video_score,
                 )
+                from app.services.review_queue_cache import invalidate_review_queue_cache
+
+                invalidate_review_queue_cache()
                 return False
         # Only a promoted identification reaches this point. It runs after the database block,
         # so moving a renamed kept bird to Garden starts from the committed rename.
@@ -1461,4 +1471,7 @@ class DetectionService:
                     event_id=frigate_event,
                     error=type(exc).__name__,
                 )
+        from app.services.review_queue_cache import invalidate_review_queue_cache
+
+        invalidate_review_queue_cache()
         return True
