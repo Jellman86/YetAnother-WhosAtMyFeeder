@@ -312,3 +312,29 @@ async def test_canonical_identity_repair_replaces_legacy_mapped_placeholder_scie
 
     assert summary["updated"] == 1
     assert row == ("Sitta krueperi", "Krüper's Nuthatch", 14817)
+
+
+@pytest.mark.asyncio
+async def test_mapped_label_repeated_miss_caches_negative_under_mapped_taxon(migrated_history_db):
+    """If both iNaturalist and species_reference miss a mapped taxon, do not loop iNaturalist forever."""
+    from app.services.taxonomy.taxonomy_service import taxonomy_service
+
+    inat_mock = AsyncMock(return_value=None)
+    async with aiosqlite.connect(migrated_history_db) as db:
+        with (
+            patch.object(taxonomy_service, "_lookup_inaturalist", new=inat_mock),
+            patch("app.services.taxonomy.taxonomy_service.species_reference.lookup", return_value=None),
+        ):
+            first = await taxonomy_service.get_names("Krupers nuthatch", db=db)
+            second = await taxonomy_service.get_names("Krupers nuthatch", db=db)
+
+        async with db.execute(
+            "SELECT scientific_name, is_not_found FROM taxonomy_cache WHERE is_not_found = 1"
+        ) as cursor:
+            negatives = await cursor.fetchall()
+
+    assert first["is_not_found"] is True
+    assert second["is_not_found"] is True
+    # First call queries iNaturalist for mapped taxon + raw label; second call hits negative cache.
+    assert inat_mock.await_count == 2
+    assert negatives == [("Sitta krueperi", 1)]

@@ -31,6 +31,7 @@ class SpeciesRepository:
 
     def __init__(self, db: aiosqlite.Connection) -> None:
         self.db = db
+        self._folded_translations_cache: dict[str, set[tuple[int, str]]] | None = None
 
     async def resolve_exact_species(self, name: str, model_labels: list[str]) -> str | None:
         """Accept a complete known name, rejecting partial and ambiguous common names."""
@@ -155,7 +156,7 @@ class SpeciesRepository:
             (name, name, name),
         ) as cursor:
             row = await cursor.fetchone()
-        if row is not None or name.isascii():
+        if row is not None or (name.isascii() and "ss" not in name.lower()):
             return row
         target = fold_species_search_text(name)
         if not target:
@@ -186,6 +187,20 @@ class SpeciesRepository:
                 common_name = translated[0]
         return scientific_name, common_name, taxa_id
 
+    async def _get_folded_translations_index(self) -> dict[str, set[tuple[int, str]]]:
+        if self._folded_translations_cache is not None:
+            return self._folded_translations_cache
+        index: dict[str, set[tuple[int, str]]] = {}
+        async with self.db.execute(
+            "SELECT DISTINCT taxa_id, language_code, common_name FROM taxonomy_translations"
+        ) as cursor:
+            for taxa_id, language_code, common_name in await cursor.fetchall():
+                folded = fold_species_search_text(str(common_name)) if common_name else ""
+                if folded:
+                    index.setdefault(folded, set()).add((taxa_id, language_code))
+        self._folded_translations_cache = index
+        return index
+
     async def _lookup_taxonomy_by_translated_name(self, candidate: str, language: str) -> aiosqlite.Row | None:
         """The cached species a stored translated common name ("Большая синица") stands for.
 
@@ -193,19 +208,23 @@ class SpeciesRepository:
         trusted only when it points at one species: in the reader's own language first, then across
         every language. A name two species share is left unresolved rather than guessed.
         """
-        target = fold_species_search_text(candidate)
-        if not target:
+        cleaned = candidate.strip()
+        if not cleaned:
             return None
-        # SQLite LOWER() folds ASCII only, so compare translated names in Python.
+        # Fast indexed/SQL path covers exact-case and ASCII case-insensitive matches without scanning.
         async with self.db.execute(
-            "SELECT DISTINCT taxa_id, language_code, common_name FROM taxonomy_translations"
+            "SELECT DISTINCT taxa_id, language_code FROM taxonomy_translations WHERE LOWER(common_name) = LOWER(?)",
+            (cleaned,),
         ) as cursor:
-            rows = await cursor.fetchall()
-        matches = [
-            (taxa_id, language_code)
-            for taxa_id, language_code, common_name in rows
-            if common_name and fold_species_search_text(str(common_name)) == target
-        ]
+            matches = list(await cursor.fetchall())
+
+        # SQLite LOWER() folds ASCII only; fall back to a per-repository NFC+casefold index when needed.
+        if not matches and (not cleaned.isascii() or "ss" in cleaned.lower()):
+            target = fold_species_search_text(cleaned)
+            if target:
+                folded_index = await self._get_folded_translations_index()
+                matches = list(folded_index.get(target, ()))
+
         in_reader_language = {taxa_id for taxa_id, language_code in matches if language_code == language}
         every_language = {taxa_id for taxa_id, _ in matches}
         candidates = in_reader_language or every_language

@@ -277,8 +277,11 @@ class TaxonomyService:
             # iNaturalist actually answered. Recording a provider outage as
             # "no such species" would withhold the name until something repairs it.
             if not lookup_unavailable:
+                negative_name = mapped_taxon if (has_distinct_mapped_taxon and mapped_taxon) else query_name
                 await self._save_to_cache(
-                    {"scientific_name": query_name, "common_name": None, "taxa_id": None, "is_not_found": True}, db=db
+                    {"scientific_name": negative_name, "common_name": None, "taxa_id": None, "is_not_found": True},
+                    db=db,
+                    replace_negative_name=query_name if negative_name != query_name else None,
                 )
             return _not_found(query_name)
 

@@ -29,7 +29,6 @@ DEFAULT_MAPPINGS_PATH = Path(__file__).resolve().parent.parent / "assets" / "mod
 
 _IOC_PROVIDER = "ioc-world-bird-list"
 _BINOMIAL = re.compile(r"^(?P<genus>[A-Z][a-z]+)\s+(?P<epithet>×?[a-z][a-z-]+)$")
-_PAIRED = re.compile(r"^\s*(?P<left>[^()]+?)\s*\((?P<right>.+)\)\s*$")
 
 
 @dataclass(frozen=True)
@@ -153,9 +152,13 @@ def _label_matches_output(label: Optional[str], source_label: str) -> bool:
 def _states_explicit_scientific_name(label: str) -> bool:
     if scientific_name_from_label(label) is not None:
         return True
-    paired = _PAIRED.match(label)
-    if paired and looks_like_scientific_name(paired.group("right").strip()):
-        return True
+    cleaned = label.strip()
+    if cleaned.endswith(")") and "(" in cleaned:
+        left, _, rest = cleaned.partition("(")
+        if left.strip() and ")" not in left:
+            right = rest[:-1].strip()
+            if right and looks_like_scientific_name(right):
+                return True
     return False
 
 
@@ -176,6 +179,10 @@ class ModelOutputMappingIndex:
     @property
     def loaded(self) -> bool:
         return self._tables is not None or self._disabled
+
+    def warmup(self) -> None:
+        """Load the mapping index (intended to be called off the event loop)."""
+        self._ensure_loaded()
 
     def _ensure_loaded(self) -> _MappingTables:
         if self._tables is not None:

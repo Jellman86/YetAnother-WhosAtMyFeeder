@@ -371,6 +371,9 @@ class CanonicalIdentityRepairService:
             async with get_db() as owned_db:
                 return await self.run(db=owned_db, batch_size=batch_size)
 
+        if not model_output_mapping.loaded:
+            await asyncio.to_thread(model_output_mapping.warmup)
+
         repo = DetectionRepository(db)
         processed = 0
         updated = 0
