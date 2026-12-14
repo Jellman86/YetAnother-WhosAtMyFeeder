@@ -87,6 +87,7 @@
   "metric_smooth": "Сглаженный тренд",
   "top_performers": "Лидирующие виды",
   "total": "всего",
+  "tooltip_total_captures": "Всего снимков: {count}",
   "trend_both": "Оба",
   "trend_off": "Выкл.",
   "trend_smooth": "Только сглаженный",

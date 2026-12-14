@@ -87,6 +87,7 @@
   "metric_smooth": "平滑趋势",
   "top_performers": "热门物种",
   "total": "合计",
+  "tooltip_total_captures": "总抓拍数：{count}",
   "trend_both": "两者",
   "trend_off": "关闭",
   "trend_smooth": "仅平滑",

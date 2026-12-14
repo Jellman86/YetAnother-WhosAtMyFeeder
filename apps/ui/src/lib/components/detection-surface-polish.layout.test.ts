@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import detectionCardSource from './DetectionCard.svelte?raw';
 import detectionModalSource from './DetectionModal.svelte?raw';
+import secondOpinionPanelSource from './record/SecondOpinionPanel.svelte?raw';
+import reviewQueueModalSource from './ReviewQueueModal.svelte?raw';
 import technicalSource from './RecordTechnicalDetails.svelte?raw';
 import audioSource from './record/RecordAudioEvidence.svelte?raw';
 import noticeSource from './record/RecordVideoStatusNotice.svelte?raw';
@@ -316,6 +318,15 @@ describe('detection surface polish', () => {
         // Stacked, the frames and the finder follow the identification; the button row lets taps through.
         expect(detectionModalSource.indexOf('data-detection-stacked-strip')).toBeGreaterThan(detectionModalSource.indexOf('data-detection-identity'));
         expect(detectionModalSource).toContain('pointer-events-none absolute inset-x-4');
+    });
+
+    it('preserves secondary-model provenance in the record footer when applying a second opinion (#1290)', () => {
+        expect(secondOpinionPanelSource).toContain('await onusecandidate(candidate, names.primary, result?.model_id ?? secondaryModelId ?? null);');
+        expect(detectionModalSource).toContain('onusecandidate={(candidate, _displayName, modelId) => handleManualTag(');
+        expect(detectionModalSource).toContain('options?.modelId');
+        expect(detectionModalSource).toContain('data-detection-model-provenance');
+        expect(detectionModalSource).toContain("{detection.model_name ?? detection.model_id}");
+        expect(reviewQueueModalSource).toContain('onusecandidate={(candidate, displayName, modelId) => identify(candidateRequestSpecies(candidate), displayName, modelId)}');
     });
 });
 

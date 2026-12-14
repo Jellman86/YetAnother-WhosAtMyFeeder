@@ -67,7 +67,8 @@
         onidentify: (
             detection: Detection,
             species: string,
-            followUp?: (undoToken: string | null) => Promise<void>
+            followUp?: (undoToken: string | null) => Promise<void>,
+            modelId?: string | null
         ) => Promise<string | null | void> | void;
         onhide: (detection: Detection) => Promise<string | null | void> | void;
         /** Block the suggested species and return the capture with its name cleared. */
@@ -729,7 +730,7 @@
         refreshedHere = new Map([...refreshedHere, [eventId, message]]);
     }
 
-    async function identify(species: string, savedAs: string): Promise<void> {
+    async function identify(species: string, savedAs: string, modelId?: string | null): Promise<void> {
         const current = session.current;
         if (!current || busy) return;
         const syncTarget = singleUncertainBirdToSync(countedBirds, confidenceThreshold);
@@ -754,7 +755,7 @@
                       }
                   }
                 : undefined;
-            const undoToken = (await onidentify(current, species, followUp)) ?? null;
+            const undoToken = (await onidentify(current, species, followUp, modelId)) ?? null;
             if (followUp && !followedUp) await followUp(undoToken);
             decided({ eventId: current.frigate_event, kind: 'saved', species: savedAs, undoToken, before });
             walkState = advancePast(session, current.frigate_event, 'resolved');
@@ -1332,7 +1333,7 @@
                         detection={current}
                         {busy}
                         compact={true}
-                        onusecandidate={(candidate, displayName) => identify(candidateRequestSpecies(candidate), displayName)}
+                        onusecandidate={(candidate, displayName, modelId) => identify(candidateRequestSpecies(candidate), displayName, modelId)}
                     />
 
                     <label class="block">

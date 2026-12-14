@@ -273,3 +273,76 @@ describe('ServerJobsStore browser-owned work, by the server job a row mirrors', 
         expect(store.browserOnlyActive([local('reclassify:evt-9', 'reclassify')]).map((job) => job.id)).toEqual(['reclassify:evt-9']);
     });
 });
+
+describe('ServerJobsStore clearing and restoring finished job history (#1292)', () => {
+    it('hides finished jobs across subsequent polls, keeps active jobs visible, and restores on undo', () => {
+        const store = new ServerJobsStore();
+        const snapshot = {
+            captured_at: '2026-11-16T10:00:00Z',
+            items: [
+                {
+                    id: 'video:evt-active',
+                    event_id: 'evt-active',
+                    kind: 'video_analysis',
+                    source: 'manual',
+                    status: 'running' as const,
+                    phase: 'analyzing',
+                    current: 4,
+                    total: 15,
+                    unit: 'frames',
+                    updated_at: '2026-11-16T10:00:00Z',
+                    visibility: 'prominent' as const
+                },
+                {
+                    id: 'video:evt-done',
+                    event_id: 'evt-done',
+                    kind: 'video_analysis',
+                    source: 'manual',
+                    status: 'completed' as const,
+                    phase: 'done',
+                    current: 15,
+                    total: 15,
+                    unit: 'frames',
+                    finished_at: '2026-11-16T09:59:00Z',
+                    updated_at: '2026-11-16T09:59:00Z',
+                    visibility: 'routine' as const
+                }
+            ],
+            lanes: []
+        };
+        store.ingest(snapshot);
+
+        expect(store.activeJobs.map((job) => job.id)).toEqual(['video:evt-active']);
+        expect(store.historyJobs.map((job) => job.id)).toEqual(['video:evt-done']);
+
+        const dismissed = store.clearHistory();
+        expect(dismissed).toHaveLength(1);
+        expect(store.historyJobs).toEqual([]);
+        expect(store.activeJobs.map((job) => job.id)).toEqual(['video:evt-active']);
+
+        // Subsequent polls with the same finished timestamp keep the dismissed row hidden.
+        store.ingest({ ...snapshot, captured_at: '2026-11-16T10:00:05Z' });
+        expect(store.historyJobs).toEqual([]);
+
+        // Undo brings the dismissed row back immediately.
+        store.restoreHistory(dismissed);
+        expect(store.historyJobs.map((job) => job.id)).toEqual(['video:evt-done']);
+
+        // Dismiss again, then verify a newer completion for the same event reappears.
+        store.clearHistory();
+        expect(store.historyJobs).toEqual([]);
+        store.ingest({
+            ...snapshot,
+            captured_at: '2026-11-16T10:05:00Z',
+            items: [
+                snapshot.items[0],
+                {
+                    ...snapshot.items[1],
+                    finished_at: '2026-11-16T10:04:00Z',
+                    updated_at: '2026-11-16T10:04:00Z'
+                }
+            ]
+        });
+        expect(store.historyJobs.map((job) => job.id)).toEqual(['video:evt-done']);
+    });
+});

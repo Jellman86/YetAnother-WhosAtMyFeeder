@@ -310,3 +310,27 @@ describe('the server job a row mirrors', () => {
         expect(jobProgressStore.activeJobs.find((job) => job.id === 'reclassify:evt-mirror')?.serverJobId).toBe('reclassify:evt-mirror');
     });
 });
+
+describe('clearing and restoring completed job history (#1292)', () => {
+    beforeEach(() => {
+        jobProgressStore.clearAll();
+    });
+
+    it('clears completed and failed rows while keeping running jobs, and restores them on undo', () => {
+        jobProgressStore.upsertRunning({ id: 'reclassify:running', kind: 'reclassify', title: 'Running', current: 2, total: 10, timestamp: 1000 });
+        jobProgressStore.markCompleted({ id: 'reclassify:done-1', kind: 'reclassify', title: 'Done 1', current: 10, total: 10, timestamp: 2000 });
+        jobProgressStore.markFailed({ id: 'reclassify:failed-1', kind: 'reclassify', title: 'Failed 1', current: 3, total: 10, timestamp: 3000 });
+
+        const cleared = jobProgressStore.clearHistory();
+        expect(cleared.map((job) => job.id)).toEqual(['reclassify:failed-1', 'reclassify:done-1']);
+        expect(jobProgressStore.historyJobs).toEqual([]);
+        expect(jobProgressStore.activeJobs.map((job) => job.id)).toEqual(['reclassify:running']);
+
+        // If a cleared job id starts running again before Undo, Undo must not overwrite it.
+        jobProgressStore.upsertRunning({ id: 'reclassify:done-1', kind: 'reclassify', title: 'Restarted', current: 1, total: 10, timestamp: 4000 });
+        jobProgressStore.restoreHistory(cleared);
+
+        expect(jobProgressStore.activeJobs.map((job) => job.id)).toEqual(['reclassify:done-1', 'reclassify:running']);
+        expect(jobProgressStore.historyJobs.map((job) => job.id)).toEqual(['reclassify:failed-1']);
+    });
+});

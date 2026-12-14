@@ -628,6 +628,11 @@ elsewhere. It now reads …", "current": {"display_name", "category_name", "scie
 wins as before; the record's own species picker and `PATCH /api/events/bulk/manual-tag` do not send
 it.
 
+An optional `model_id` may be supplied when applying a suggestion produced by a model (such as a
+second-opinion check). YA-WAMF stores it as the capture's model provenance and returns the resulting
+`model_id`, `model_name`, `model_artifact_id`, and `model_output_index` fields on the response; when
+omitted on a rename, prior model provenance is cleared as before.
+
 Event rows and `GET /api/events/{event_id}/classification-status` expose
 `video_classification_input_source` when YA-WAMF knows which representation produced the retained
 analysis result. Current video values are `full_frame`, `frigate_hint_crop`, `model_crop`, or

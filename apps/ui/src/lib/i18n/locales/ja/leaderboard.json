@@ -87,6 +87,7 @@
   "metric_smooth": "平滑化トレンド",
   "top_performers": "上位の種",
   "total": "合計",
+  "tooltip_total_captures": "合計キャプチャ数: {count}",
   "trend_both": "両方",
   "trend_off": "オフ",
   "trend_smooth": "平滑化のみ",

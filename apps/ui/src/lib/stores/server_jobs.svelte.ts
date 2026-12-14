@@ -94,6 +94,8 @@ function correlationEventId(job: JobProgressItem): string | null {
 /** The server's jobs, as the pushed status snapshot last reported them. */
 export class ServerJobsStore {
     snapshot = $state.raw<JobsSnapshot | null>(null);
+    /** Finished server job ids dismissed by the owner, keyed by their terminal timestamp so a newer run reappears. */
+    private dismissedHistory = $state.raw<ReadonlyMap<string, number>>(new Map());
     private materializedSnapshot: JobsSnapshot | null = null;
     private materializedActive: JobProgressItem[] = [];
     private materializedHistory: JobProgressItem[] = [];
@@ -101,10 +103,21 @@ export class ServerJobsStore {
 
     ingest(snapshot: JobsSnapshot): void {
         this.snapshot = snapshot;
+        if (this.dismissedHistory.size > 0) {
+            const presentIds = new Set(snapshot.items.map((job) => job.id));
+            let changed = false;
+            const next = new Map<string, number>();
+            for (const [id, dismissedAt] of this.dismissedHistory) {
+                if (presentIds.has(id)) next.set(id, dismissedAt);
+                else changed = true;
+            }
+            if (changed) this.dismissedHistory = next;
+        }
     }
 
     clear(): void {
         this.snapshot = null;
+        this.dismissedHistory = new Map();
     }
 
     private materializeSnapshot(): void {
@@ -137,7 +150,41 @@ export class ServerJobsStore {
 
     get historyJobs(): JobProgressItem[] {
         this.materializeSnapshot();
-        return this.materializedHistory;
+        if (this.dismissedHistory.size === 0) return this.materializedHistory;
+        return this.materializedHistory.filter((job) => {
+            const dismissedAt = this.dismissedHistory.get(job.id);
+            if (dismissedAt === undefined) return true;
+            return (job.finishedAt ?? job.updatedAt) > dismissedAt;
+        });
+    }
+
+    /** Hides finished server jobs currently shown in the timeline, preserving active jobs and returning entries for undo. */
+    clearHistory(): Array<readonly [string, number]> {
+        const visibleHistory = this.historyJobs;
+        if (visibleHistory.length === 0) return [];
+        const next = new Map(this.dismissedHistory);
+        const dismissed: Array<readonly [string, number]> = [];
+        for (const job of visibleHistory) {
+            const stamp = job.finishedAt ?? job.updatedAt;
+            next.set(job.id, stamp);
+            dismissed.push([job.id, stamp] as const);
+        }
+        this.dismissedHistory = next;
+        return dismissed;
+    }
+
+    /** Restores finished server jobs previously hidden by `clearHistory`. */
+    restoreHistory(entries: ReadonlyArray<readonly [string, number]>): void {
+        if (entries.length === 0 || this.dismissedHistory.size === 0) return;
+        const next = new Map(this.dismissedHistory);
+        let changed = false;
+        for (const [id, stamp] of entries) {
+            if (next.get(id) === stamp) {
+                next.delete(id);
+                changed = true;
+            }
+        }
+        if (changed) this.dismissedHistory = next;
     }
 
     get queueByKind(): QueueTelemetryByKind {

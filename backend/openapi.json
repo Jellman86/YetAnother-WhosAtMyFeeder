@@ -15806,6 +15806,50 @@
             "title": "Manual Tagged",
             "type": "boolean"
           },
+          "model_artifact_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Artifact Id"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "model_output_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Output Index"
+          },
           "new_species": {
             "title": "New Species",
             "type": "string"
@@ -27483,6 +27527,20 @@
             ],
             "description": "The stored identification (category_name) the owner was shown. When given, the update applies only while the detection still carries it; otherwise the answer is 409 with what the detection says now.",
             "title": "Expected Category Name"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional identifier of the model whose suggestion the owner is applying (for example, from a second-opinion check). Stored as the capture's model provenance.",
+            "title": "Model Id"
           }
         },
         "required": [

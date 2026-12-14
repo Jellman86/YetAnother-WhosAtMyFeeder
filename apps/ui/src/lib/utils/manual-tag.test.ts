@@ -131,6 +131,25 @@ describe('applyManualTagResult', () => {
         expect(renamed.model_name).toBeNull();
         expect(renamed.model_artifact_id).toBeNull();
         expect(renamed.model_output_index).toBeNull();
+
+        const fromSecondOpinion = applyManualTagResult(attributed, {
+            status: 'updated',
+            event_id: 'event-1',
+            new_species: 'Great Tit',
+            category_name: 'Parus major',
+            scientific_name: 'Parus major',
+            common_name: 'Great Tit',
+            taxa_id: 145252,
+            manual_tagged: true,
+            model_id: 'focalnet_b_eu',
+            model_name: 'FocalNet-B (EU)',
+            model_artifact_id: null,
+            model_output_index: null
+        });
+        expect(fromSecondOpinion.model_id).toBe('focalnet_b_eu');
+        expect(fromSecondOpinion.model_name).toBe('FocalNet-B (EU)');
+        expect(fromSecondOpinion.model_artifact_id).toBeNull();
+        expect(fromSecondOpinion.model_output_index).toBeNull();
     });
 
     it('displays localized common names immediately across naming preferences without reload', () => {

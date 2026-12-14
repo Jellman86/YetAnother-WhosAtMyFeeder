@@ -87,6 +87,7 @@
   "metric_smooth": "Trend smussato",
   "top_performers": "Specie principali",
   "total": "totale",
+  "tooltip_total_captures": "Totale catture: {count}",
   "trend_both": "Entrambi",
   "trend_off": "Disattivato",
   "trend_smooth": "Solo smussato",

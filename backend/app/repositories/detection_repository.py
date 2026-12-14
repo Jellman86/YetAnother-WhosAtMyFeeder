@@ -4371,6 +4371,7 @@ class DetectionRepository:
         audio_score: float | None,
         species_id: int | None = None,
         expected_category_name: str | None = None,
+        classification_model_id: str | None = None,
     ) -> bool:
         """Persist the database fields owned by a manual species correction.
 
@@ -4378,11 +4379,18 @@ class DetectionRepository:
         to; None means the catalogue could not identify it, which is recorded
         honestly rather than left pointing at the previous species.
 
+        When `classification_model_id` is provided (for example, the owner
+        accepted a second-opinion model's suggestion), that model is recorded
+        as the provenance for the saved species name while clearing any prior
+        model's catalogue artifact/output index. When omitted, renaming clears
+        the previous model's provenance (#1216).
+
         With `expected_category_name`, the correction applies only while the stored
         identification is still the one the owner was shown, checked in the same
         UPDATE so a change made elsewhere in the meantime is never overwritten.
         Returns whether the row was written.
         """
+        normalized_model_id = str(classification_model_id or "").strip() or None
         async with self.db.execute(
             """
             UPDATE detections
@@ -4397,15 +4405,20 @@ class DetectionRepository:
                     ELSE ?
                 END,
                 -- A bird renamed by the owner must not attribute the new name to the old model (#1216).
+                -- When the owner accepts a secondary model's suggestion (#1290), store that model id
+                -- and clear any artifact/output index left over from the earlier model.
                 model_artifact_id = CASE
+                    WHEN ? IS NOT NULL THEN NULL
                     WHEN LOWER(TRIM(?)) = LOWER(TRIM(category_name)) THEN model_artifact_id
                     ELSE NULL
                 END,
                 model_output_index = CASE
+                    WHEN ? IS NOT NULL THEN NULL
                     WHEN LOWER(TRIM(?)) = LOWER(TRIM(category_name)) THEN model_output_index
                     ELSE NULL
                 END,
                 classification_model_id = CASE
+                    WHEN ? IS NOT NULL THEN ?
                     WHEN LOWER(TRIM(?)) = LOWER(TRIM(category_name)) THEN classification_model_id
                     ELSE NULL
                 END,
@@ -4422,8 +4435,12 @@ class DetectionRepository:
                 taxa_id,
                 category_name,
                 species_id,
+                normalized_model_id,
                 category_name,
+                normalized_model_id,
                 category_name,
+                normalized_model_id,
+                normalized_model_id,
                 category_name,
                 int(audio_confirmed),
                 audio_species,
@@ -4439,19 +4456,35 @@ class DetectionRepository:
         return written
 
     async def confirm_manual_species_tag(
-        self, *, frigate_event: str, expected_category_name: str | None = None
+        self,
+        *,
+        frigate_event: str,
+        expected_category_name: str | None = None,
+        classification_model_id: str | None = None,
     ) -> bool:
         """Record a human confirmation without rewriting the stored species identity.
 
         With `expected_category_name`, only while the stored identification is still the one
         the owner was shown (see `apply_manual_species_tag`). Returns whether the row was written.
         """
+        normalized_model_id = str(classification_model_id or "").strip() or None
         async with self.db.execute(
             """UPDATE detections SET manual_tagged = 1,
-               classification_input_json = '{"source":"owner_species_choice"}'
+               classification_input_json = '{"source":"owner_species_choice"}',
+               model_artifact_id = CASE WHEN ? IS NOT NULL THEN NULL ELSE model_artifact_id END,
+               model_output_index = CASE WHEN ? IS NOT NULL THEN NULL ELSE model_output_index END,
+               classification_model_id = CASE WHEN ? IS NOT NULL THEN ? ELSE classification_model_id END
                WHERE frigate_event = ?
                  AND (? IS NULL OR LOWER(TRIM(category_name)) = LOWER(TRIM(?)))""",
-            (frigate_event, expected_category_name, expected_category_name),
+            (
+                normalized_model_id,
+                normalized_model_id,
+                normalized_model_id,
+                normalized_model_id,
+                frigate_event,
+                expected_category_name,
+                expected_category_name,
+            ),
         ) as cursor:
             written = (cursor.rowcount or 0) > 0
         if written:

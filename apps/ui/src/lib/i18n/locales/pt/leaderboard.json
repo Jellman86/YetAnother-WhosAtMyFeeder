@@ -87,6 +87,7 @@
   "metric_smooth": "Tendência suavizada",
   "top_performers": "Principais espécies",
   "total": "total",
+  "tooltip_total_captures": "Total de capturas: {count}",
   "trend_both": "Ambos",
   "trend_off": "Desativado",
   "trend_smooth": "Só suavizada",
