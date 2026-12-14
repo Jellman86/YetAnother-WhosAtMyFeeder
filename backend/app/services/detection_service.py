@@ -177,10 +177,21 @@ TAXONOMY_LOOKUP_TIMEOUT_SECONDS = max(0.5, float(os.getenv("TAXONOMY_LOOKUP_TIME
 
 
 async def _lookup_capture_taxonomy(
-    label: str, *, operation: Literal["detection save", "video identification"], db: aiosqlite.Connection | None = None
+    label: str,
+    *,
+    operation: Literal["detection save", "video identification"],
+    db: aiosqlite.Connection | None = None,
+    model_sha256: str | None = None,
+    output_index: int | None = None,
 ) -> dict:
+    kwargs: dict[str, object] = {}
+    if db is not None:
+        kwargs["db"] = db
+    if isinstance(model_sha256, str) and model_sha256 and type(output_index) is int and output_index >= 0:
+        kwargs["model_sha256"] = model_sha256
+        kwargs["output_index"] = output_index
     try:
-        lookup = taxonomy_service.get_names(label) if db is None else taxonomy_service.get_names(label, db=db)
+        lookup = taxonomy_service.get_names(label, **kwargs)
         taxonomy = await asyncio.wait_for(lookup, timeout=TAXONOMY_LOOKUP_TIMEOUT_SECONDS)
     except TimeoutError:
         log.warning(
@@ -745,7 +756,14 @@ class DetectionService:
 
         # 1. Normalize names (Bidirectional Scientific <-> Common)
         label = rewrite_label(classification["label"])
-        taxonomy = await _lookup_capture_taxonomy(label, operation="detection save")
+        taxonomy = await _lookup_capture_taxonomy(
+            label,
+            operation="detection save",
+            model_sha256=classification.get("model_sha256")
+            if classification.get("source") != "frigate_fallback"
+            else None,
+            output_index=classification.get("index") if classification.get("source") != "frigate_fallback" else None,
+        )
         common_name = taxonomy.get("common_name")
         taxa_id = taxonomy.get("taxa_id")
 
@@ -1259,7 +1277,13 @@ class DetectionService:
                     reason=override_reason,
                 )
 
-                taxonomy = await _lookup_capture_taxonomy(new_species, operation="video identification", db=db)
+                taxonomy = await _lookup_capture_taxonomy(
+                    new_species,
+                    operation="video identification",
+                    db=db,
+                    model_sha256=video_model_sha256,
+                    output_index=video_index,
+                )
                 common_name = taxonomy.get("common_name")
                 taxa_id = taxonomy.get("taxa_id")
 

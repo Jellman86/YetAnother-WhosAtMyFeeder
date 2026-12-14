@@ -1,0 +1,1 @@
+- Searching for species in Settings (including the blocked-species picker) and reclassification pickers now matches capital and lowercase Cyrillic, German umlauts and sharp s, and accented Latin names reliably across cached, translated, and recorded detections.

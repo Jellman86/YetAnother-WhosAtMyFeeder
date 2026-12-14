@@ -25,6 +25,7 @@ from typing import Any, Optional
 
 import structlog
 
+from app.services.model_output_mapping import model_output_mapping
 from app.utils.classifier_labels import normalize_classifier_label
 
 log = structlog.get_logger()
@@ -146,6 +147,7 @@ class SpeciesReference:
                     candidates.append(cleaned)
 
         add(query)
+        add(model_output_mapping.resolve_taxon(query))
         # `04815_Animalia_..._Genus_species` reduces to `Genus species`.
         add(normalize_classifier_label(query))
         left, right = _parenthetical_halves(query)

@@ -1,3 +1,4 @@
+from contextvars import ContextVar
 from fastapi import APIRouter, HTTPException, Request, Depends, Query
 from datetime import datetime, timedelta, timezone, tzinfo
 from urllib.parse import quote
@@ -23,7 +24,7 @@ from app.services.sealed_species_counts import (
     with_sealed_species,
 )
 from app.utils.calendar_day import instance_timezone, local_date
-from app.repositories.species_repository import SpeciesRepository
+from app.repositories.species_repository import SpeciesRepository, fold_species_search_text
 from app.models import (
     DailyTotalsCoverage,
     SpeciesStats,
@@ -282,6 +283,11 @@ def _canonical_species_response_name(
     return species_label
 
 
+_ACTIVE_SPECIES_SEARCH_REPO: ContextVar[SpeciesRepository | None] = ContextVar(
+    "_ACTIVE_SPECIES_SEARCH_REPO", default=None
+)
+
+
 async def _lookup_species_search_taxonomy(
     db,
     *,
@@ -295,7 +301,9 @@ async def _lookup_species_search_taxonomy(
         if text and text not in candidates:
             candidates.append(text)
 
-    taxonomy = await SpeciesRepository(db).lookup_taxonomy_for_names(candidates, lang, accept_not_found=False)
+    active_repo = _ACTIVE_SPECIES_SEARCH_REPO.get()
+    species_repo = active_repo if (active_repo is not None and active_repo.db is db) else SpeciesRepository(db)
+    taxonomy = await species_repo.lookup_taxonomy_for_names(candidates, lang, accept_not_found=False)
     if taxonomy:
         return taxonomy
 
@@ -569,7 +577,7 @@ async def search_species(
 
     async with get_db() as db:
         if q:
-            q_lower = q.lower()
+            q_folded = fold_species_search_text(q)
             labels = [label for label in get_classifier().labels if not should_hide_species_label(label)]
             # Each source keeps its own budget: truncating the union let a
             # model whose label list matched the query fifty times push every
@@ -577,11 +585,11 @@ async def search_species(
             # can only offer what this search returns (#311).
             stored_matches = [
                 label
-                for label in await SpeciesRepository(db).search_labels(q_lower, lang)
+                for label in await SpeciesRepository(db).search_labels(q, lang, limit=limit * 4)
                 if not should_hide_species_label(label)
             ][:limit]
             label_budget = max(limit - len(stored_matches), limit // 2)
-            label_matches = [label for label in labels if q_lower in label.lower()][:label_budget]
+            label_matches = [label for label in labels if q_folded in fold_species_search_text(label)][:label_budget]
 
             seen = set()
             matches = [m for m in label_matches + stored_matches if not (m in seen or seen.add(m))]
@@ -603,28 +611,32 @@ async def search_species(
 
         looked_up: list[dict] = []
         kept_species: set[str] = set()
-        for label in matches:
-            if not q and len(kept_species) >= limit:
-                break
-            sci_name, common_name, taxa_id = await _lookup_species_search_taxonomy(
-                db,
-                label=label,
-                lang=lang,
-            )
-            canonical_id = sci_name or common_name or label
-            result = {
-                "id": canonical_id,
-                "display_name": canonical_id,
-                "scientific_name": sci_name,
-                "common_name": common_name,
-                "taxa_id": taxa_id,
-            }
-            # A blocked species is never named again, so it is not offered as seen here. A typed
-            # search still finds it: the block list in Settings is chosen from that search.
-            if not q and _is_blocked_search_result(label, result):
-                continue
-            kept_species.add(_species_search_result_key(result))
-            looked_up.append(result)
+        repo_token = _ACTIVE_SPECIES_SEARCH_REPO.set(SpeciesRepository(db))
+        try:
+            for label in matches:
+                if not q and len(kept_species) >= limit:
+                    break
+                sci_name, common_name, taxa_id = await _lookup_species_search_taxonomy(
+                    db,
+                    label=label,
+                    lang=lang,
+                )
+                canonical_id = sci_name or common_name or label
+                result = {
+                    "id": canonical_id,
+                    "display_name": canonical_id,
+                    "scientific_name": sci_name,
+                    "common_name": common_name,
+                    "taxa_id": taxa_id,
+                }
+                # A blocked species is never named again, so it is not offered as seen here. A typed
+                # search still finds it: the block list in Settings is chosen from that search.
+                if not q and _is_blocked_search_result(label, result):
+                    continue
+                kept_species.add(_species_search_result_key(result))
+                looked_up.append(result)
+        finally:
+            _ACTIVE_SPECIES_SEARCH_REPO.reset(repo_token)
 
         results = _dedupe_species_search_results(looked_up)[:limit]
 
