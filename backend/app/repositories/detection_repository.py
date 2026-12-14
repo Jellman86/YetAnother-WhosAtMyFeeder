@@ -24,7 +24,7 @@ from app.utils.canonical_species import (
 from app.repositories.audio_history_repository import public_audio_evidence_sql
 from app.repositories.catalogue_identity import species_ids_condition
 from app.repositories.utc_window import stored_second_sql, stored_utc_sql, utc_outside_ranges_sql, utc_window_conditions
-from app.utils.owner_confirmation import OWNER_NAMED_SPECIES_SQL_FUNCTION, owner_confirmed_sql
+from app.utils.owner_confirmation import OWNER_NAMED_SPECIES_SQL_FUNCTION, owner_confirmed_sql, owner_named_species
 from app.utils.new_species import (
     SpeciesIdentity,
     canonical_keys_for_identity,
@@ -89,6 +89,19 @@ WAITING_IN_WINDOW_SQL = """
       AND d.detection_time >= ?
       AND d.detection_time <= ?
 """
+
+# New-species discovery scans only detections inside the recent arrival window through the time
+# index instead of walking every historical capture across the whole table (#1291).
+NEW_SPECIES_RECENT_WINDOW_SQL = """
+    SELECT d.id, d.detection_time, d.display_name, d.category_name,
+           d.scientific_name, d.common_name, d.taxa_id, d.species_id,
+           d.manual_tagged
+    FROM detections d
+    WHERE COALESCE(d.is_hidden, 0) = 0
+      AND d.display_name IS NOT NULL
+      AND d.detection_time >= ?
+"""
+NEW_SPECIES_RECENT_WINDOW_BEFORE_SQL = NEW_SPECIES_RECENT_WINDOW_SQL + "      AND d.detection_time <= ?\n"
 
 
 @dataclass(frozen=True)
@@ -2555,6 +2568,261 @@ class DetectionRepository:
 
         return sealed_rows, lost_rows
 
+    @staticmethod
+    def _build_canonical_key(
+        species_id: int | None,
+        taxa_id: int | None,
+        scientific_name: str | None,
+        display_name: str,
+    ) -> str:
+        if species_id is not None:
+            return f"species:{species_id}"
+        if taxa_id is not None:
+            return f"taxon:{taxa_id}"
+        if scientific_name is not None:
+            return f"name:{scientific_name.lower()}"
+        return f"label:{display_name.lower()}"
+
+    async def _lookup_taxonomy_for_recent_rows(
+        self,
+        rows: Sequence[tuple[int, datetime, str, str | None, str | None, str | None, int | None, int | None, bool]],
+    ) -> tuple[
+        dict[str, list[tuple[str | None, str | None, int | None]]],
+        dict[str, list[tuple[str | None, str | None, int | None]]],
+    ]:
+        """Batch-resolve taxonomy_cache entries only for names present in the recent window."""
+        sci_keys = sorted({(sci or disp).lower() for _, _, disp, _, sci, _, _, _, _ in rows})
+        common_keys = sorted({disp.lower() for _, _, disp, _, sci, _, _, _, _ in rows if sci is None})
+        by_sci: dict[str, list[tuple[str | None, str | None, int | None]]] = {}
+        by_common: dict[str, list[tuple[str | None, str | None, int | None]]] = {}
+        chunk_size = 200
+
+        for start in range(0, len(sci_keys), chunk_size):
+            chunk = sci_keys[start : start + chunk_size]
+            placeholders = ",".join("?" for _ in chunk)
+            async with self.db.execute(
+                f"""
+                SELECT LOWER(scientific_name), scientific_name,
+                       COALESCE(manual_common_name, common_name), taxa_id
+                FROM taxonomy_cache
+                WHERE LOWER(scientific_name) IN ({placeholders})
+                """,
+                chunk,
+            ) as cursor:
+                for key, sci_name, comm_name, taxa_id in await cursor.fetchall():
+                    if key:
+                        by_sci.setdefault(str(key), []).append(
+                            (
+                                str(sci_name) if sci_name is not None else None,
+                                str(comm_name) if comm_name is not None else None,
+                                int(taxa_id) if taxa_id is not None else None,
+                            )
+                        )
+
+        for start in range(0, len(common_keys), chunk_size):
+            chunk = common_keys[start : start + chunk_size]
+            placeholders = ",".join("?" for _ in chunk)
+            async with self.db.execute(
+                f"""
+                SELECT LOWER(common_name), scientific_name,
+                       COALESCE(manual_common_name, common_name), taxa_id
+                FROM taxonomy_cache
+                WHERE LOWER(common_name) IN ({placeholders})
+                """,
+                chunk,
+            ) as cursor:
+                for key, sci_name, comm_name, taxa_id in await cursor.fetchall():
+                    if key:
+                        by_common.setdefault(str(key), []).append(
+                            (
+                                str(sci_name) if sci_name is not None else None,
+                                str(comm_name) if comm_name is not None else None,
+                                int(taxa_id) if taxa_id is not None else None,
+                            )
+                        )
+        return by_sci, by_common
+
+    async def _has_prior_live_history(
+        self,
+        identities: Sequence[SpeciesIdentity],
+        *,
+        cutoff_utc: datetime,
+        excluded_labels: list[str] | None,
+        excluded_lower: Sequence[str],
+        has_taxonomy_cache: bool,
+    ) -> bool:
+        """Check whether any visible, named detection before ``cutoff_utc`` matches ``identities``.
+
+        Uses indexed LIMIT 1 probes rather than a full table scan so established species with
+        thousands of older captures stop at the first matching historical row.
+        """
+        species_ids: set[int] = set()
+        taxa_ids: set[int] = set()
+        sci_names: set[str] = set()
+        all_names: set[str] = set()
+        has_unenriched = False
+
+        for ident in identities:
+            if ident.species_id is not None:
+                species_ids.add(ident.species_id)
+            if ident.taxa_id is not None:
+                taxa_ids.add(ident.taxa_id)
+            sci = (ident.scientific_name or "").strip().lower()
+            if sci:
+                sci_names.add(sci)
+                all_names.add(sci)
+            else:
+                has_unenriched = True
+            for raw in (ident.display_name, ident.common_name, ident.species_key):
+                cleaned = (raw or "").strip().lower()
+                if cleaned:
+                    all_names.add(cleaned)
+
+        # Expand via taxonomy_cache so an unenriched historical row (NULL scientific_name)
+        # still links to an enriched recent candidate and vice versa.
+        if has_taxonomy_cache:
+            tc_clauses: list[str] = []
+            tc_params: list = []
+            if taxa_ids:
+                placeholders = ",".join("?" for _ in taxa_ids)
+                tc_clauses.append(f"taxa_id IN ({placeholders})")
+                tc_params.extend(sorted(taxa_ids))
+            if sci_names:
+                placeholders = ",".join("?" for _ in sci_names)
+                tc_clauses.append(f"LOWER(scientific_name) IN ({placeholders})")
+                tc_params.extend(sorted(sci_names))
+            if has_unenriched and all_names:
+                placeholders = ",".join("?" for _ in all_names)
+                tc_clauses.append(f"LOWER(scientific_name) IN ({placeholders})")
+                tc_params.extend(sorted(all_names))
+                tc_clauses.append(f"LOWER(common_name) IN ({placeholders})")
+                tc_params.extend(sorted(all_names))
+            if tc_clauses:
+                async with self.db.execute(
+                    f"""
+                    SELECT scientific_name, common_name, manual_common_name, taxa_id
+                    FROM taxonomy_cache
+                    WHERE {" OR ".join(tc_clauses)}
+                    """,
+                    tc_params,
+                ) as cursor:
+                    for tc_sci, tc_comm, tc_manual, tc_taxa_id in await cursor.fetchall():
+                        if tc_taxa_id is not None:
+                            taxa_ids.add(int(tc_taxa_id))
+                        if tc_sci:
+                            cleaned_sci = str(tc_sci).strip().lower()
+                            if cleaned_sci:
+                                sci_names.add(cleaned_sci)
+                                all_names.add(cleaned_sci)
+                        for raw in (tc_comm, tc_manual):
+                            cleaned = str(raw).strip().lower() if raw else ""
+                            if cleaned:
+                                all_names.add(cleaned)
+
+        wide_cutoff_end = (cutoff_utc + timedelta(days=1)).date().isoformat()
+        cutoff_stamp = serialize_storage_datetime(cutoff_utc)
+        det_utc = stored_utc_sql("d.detection_time")
+        named_clause = f"AND {OWNER_NAMED_SPECIES_SQL_FUNCTION}(d.display_name, d.category_name) = 1"
+        excluded_sql = ""
+        excluded_params: list = []
+        if excluded_lower:
+            placeholders = ",".join("?" for _ in excluded_lower)
+            excluded_sql = f"AND LOWER(d.display_name) NOT IN ({placeholders})"
+            excluded_params = list(excluded_lower)
+
+        common_tail_base = (
+            f"AND COALESCE(d.is_hidden, 0) = 0 "
+            f"AND d.display_name IS NOT NULL "
+            f"AND {det_utc} < ? "
+            f"{named_clause} "
+            f"{excluded_sql} "
+            f"LIMIT 1"
+        )
+        base_params = [cutoff_stamp, *excluded_params]
+
+        async def _probe(
+            where_prefix: str,
+            value: object,
+            *,
+            extra_filter: str = "",
+            use_time_range: bool = True,
+        ) -> bool:
+            time_filter = "AND d.detection_time < ? " if use_time_range else ""
+            params = [value, wide_cutoff_end, *base_params] if use_time_range else [value, *base_params]
+            query = (
+                "SELECT d.display_name, d.scientific_name, d.common_name, d.taxa_id, d.species_id "
+                f"FROM detections d WHERE {where_prefix} {extra_filter} {time_filter}{common_tail_base}"
+            )
+            async with self.db.execute(query, params) as cursor:
+                row = await cursor.fetchone()
+            if row is None:
+                return False
+            disp_raw, sci_raw, comm_raw, taxa_raw, sp_raw = row
+            disp = str(disp_raw).strip() if disp_raw is not None else ""
+            if not disp or should_hide_species_label(disp, extra_unknown_labels=excluded_labels):
+                return False
+            sci = str(sci_raw).strip() if sci_raw is not None and str(sci_raw).strip() else None
+            comm = str(comm_raw).strip() if comm_raw is not None and str(comm_raw).strip() else None
+            hist_taxa = int(taxa_raw) if taxa_raw is not None else None
+            hist_sp = int(sp_raw) if sp_raw is not None else None
+            matched_tc: list[tuple[str | None, str | None, int | None]] = []
+            if has_taxonomy_cache and sci is None:
+                async with self.db.execute(
+                    """
+                    SELECT scientific_name, COALESCE(manual_common_name, common_name), taxa_id
+                    FROM taxonomy_cache
+                    WHERE LOWER(scientific_name) = ? OR LOWER(common_name) = ?
+                    """,
+                    (disp.lower(), disp.lower()),
+                ) as tc_cursor:
+                    for tc_sci, tc_comm, tc_taxa in await tc_cursor.fetchall():
+                        matched_tc.append(
+                            (
+                                str(tc_sci).strip() if tc_sci is not None and str(tc_sci).strip() else None,
+                                str(tc_comm).strip() if tc_comm is not None and str(tc_comm).strip() else None,
+                                int(tc_taxa) if tc_taxa is not None else None,
+                            )
+                        )
+            if not matched_tc:
+                matched_tc = [(None, None, None)]
+            for tc_sci, tc_comm, tc_taxa in matched_tc:
+                resolved_sci = sci if sci is not None else tc_sci
+                resolved_comm = comm if comm is not None else tc_comm
+                resolved_taxa = hist_taxa if hist_taxa is not None else tc_taxa
+                canonical_key = self._build_canonical_key(hist_sp, resolved_taxa, resolved_sci, disp)
+                hist_ident = SpeciesIdentity(
+                    species_key=normalize_species_key(resolved_sci, disp),
+                    canonical_key=canonical_key,
+                    display_name=disp,
+                    scientific_name=resolved_sci,
+                    common_name=resolved_comm,
+                    species_id=hist_sp,
+                    taxa_id=resolved_taxa,
+                )
+                if any(history_row_matches_candidate(cand, hist_ident) for cand in identities):
+                    return True
+            return False
+
+        # idx_detections_species_id is single-column (species_id); omitting the bare detection_time
+        # range keeps SQLite on idx_detections_species_id instead of scanning idx_detections_time.
+        for sp_id in sorted(species_ids):
+            if await _probe("d.species_id = ?", sp_id, use_time_range=False):
+                return True
+        for t_id in sorted(taxa_ids):
+            if await _probe("d.taxa_id = ?", t_id):
+                return True
+        for sci in sorted(sci_names):
+            if await _probe("LOWER(d.scientific_name) = ?", sci):
+                return True
+
+        unenriched_guard = "" if has_unenriched else "AND (d.scientific_name IS NULL OR TRIM(d.scientific_name) = '')"
+        for name in sorted(all_names):
+            if await _probe("LOWER(d.display_name) = ?", name, extra_filter=unenriched_guard):
+                return True
+            if await _probe("LOWER(d.common_name) = ?", name, extra_filter=unenriched_guard):
+                return True
+        return False
+
     async def get_new_species_candidates(
         self,
         *,
@@ -2581,136 +2849,180 @@ class DetectionRepository:
         max_days = max(1, int(max_sightings))
         zone = instance_timezone()
         cutoff_utc = utc_naive_datetime(first_seen_cutoff)
+        before_utc = utc_naive_datetime(before) if before is not None else None
+        if before_utc is not None and before_utc <= cutoff_utc:
+            return []
         cutoff_local_day = local_date(cutoff_utc, zone=zone)
-        det_utc = stored_utc_sql("d.detection_time")
 
         excluded = [label.strip().lower() for label in (excluded_labels or []) if label and label.strip()]
-        exclusion_clause = ""
-        params: list = []
-        if excluded:
-            placeholders = ",".join("?" for _ in excluded)
-            exclusion_clause = f"AND LOWER(d.display_name) NOT IN ({placeholders})"
-            params.extend(excluded)
-        if before is not None:
-            exclusion_clause += f" AND {det_utc} < ?"
-            params.append(serialize_storage_datetime(utc_naive_datetime(before)))
+        excluded_set = set(excluded)
+
+        # Phase 1: scan only the recent arrival window via idx_detections_time.
+        # Any qualifying new species must have at least one visible detection at or after cutoff_utc.
+        wide_start = (cutoff_utc - timedelta(days=1)).date().isoformat()
+        if before_utc is not None:
+            wide_end = (before_utc + timedelta(days=2)).date().isoformat()
+            recent_sql = NEW_SPECIES_RECENT_WINDOW_BEFORE_SQL
+            recent_params: tuple = (wide_start, wide_end)
+        else:
+            recent_sql = NEW_SPECIES_RECENT_WINDOW_SQL
+            recent_params = (wide_start,)
+
+        async with self.db.execute(recent_sql, recent_params) as cursor:
+            raw_rows = await cursor.fetchall()
+        if not raw_rows:
+            return []
+
+        filtered_rows: list[
+            tuple[int, datetime, str, str | None, str | None, str | None, int | None, int | None, bool]
+        ] = []
+        for row_id, det_time_raw, disp_raw, cat_raw, sci_raw, comm_raw, taxa_raw, sp_raw, manual_raw in raw_rows:
+            if not det_time_raw or disp_raw is None:
+                continue
+            at = utc_naive_datetime(_parse_datetime(det_time_raw))
+            if at < cutoff_utc or (before_utc is not None and at >= before_utc):
+                continue
+            disp = str(disp_raw)
+            if disp.lower() in excluded_set:
+                continue
+            cat = str(cat_raw) if cat_raw is not None else None
+            if owner_named_species(disp, cat) != 1:
+                continue
+            disp_trimmed = disp.strip()
+            if not disp_trimmed or should_hide_species_label(disp_trimmed, extra_unknown_labels=excluded_labels):
+                continue
+            filtered_rows.append(
+                (
+                    int(row_id),
+                    at,
+                    disp,
+                    cat,
+                    str(sci_raw) if sci_raw is not None else None,
+                    str(comm_raw) if comm_raw is not None else None,
+                    int(taxa_raw) if taxa_raw is not None else None,
+                    int(sp_raw) if sp_raw is not None else None,
+                    bool(manual_raw),
+                )
+            )
+        if not filtered_rows:
+            return []
 
         has_taxonomy_cache = await self._table_exists("taxonomy_cache")
-        canonical_key_sql = self._canonical_key_sql(
-            detection_alias="d",
-            taxonomy_alias="tc" if has_taxonomy_cache else None,
-        )
-        taxonomy_join_sql = (
-            self._taxonomy_join_sql(detection_alias="d", taxonomy_alias="tc") if has_taxonomy_cache else ""
-        )
-        taxa_expr = "COALESCE(d.taxa_id, tc.taxa_id)" if has_taxonomy_cache else "d.taxa_id"
-        sci_expr = "COALESCE(d.scientific_name, tc.scientific_name)" if has_taxonomy_cache else "d.scientific_name"
-        common_expr = (
-            "COALESCE(d.common_name, tc.manual_common_name, tc.common_name)" if has_taxonomy_cache else "d.common_name"
-        )
-
-        confirmed_sql = await owner_confirmed_sql(self.db, "d")
-        named_species_clause = f"AND {OWNER_NAMED_SPECIES_SQL_FUNCTION}(d.display_name, d.category_name) = 1"
-
-        summary_query = f"""
-            SELECT {canonical_key_sql} AS canonical_key,
-                   COUNT(DISTINCT d.id) AS sightings,
-                   MAX(CASE WHEN {confirmed_sql} THEN 1 ELSE 0 END) AS confirmed,
-                   MIN({det_utc}) AS first_seen,
-                   MAX(d.id) AS latest_id,
-                   MAX(d.species_id) AS species_id,
-                   MAX({taxa_expr}) AS taxa_id,
-                   MAX(NULLIF(TRIM({sci_expr}), '')) AS scientific_name,
-                   MAX(NULLIF(TRIM({common_expr}), '')) AS common_name,
-                   MAX(NULLIF(TRIM(d.display_name), '')) AS display_name
-            FROM detections d
-            {taxonomy_join_sql}
-            WHERE (d.is_hidden = 0 OR d.is_hidden IS NULL)
-              AND d.display_name IS NOT NULL
-              {named_species_clause}
-              {exclusion_clause}
-            GROUP BY canonical_key
-            ORDER BY first_seen DESC
-        """
-        async with self.db.execute(summary_query, params) as cursor:
-            summary_rows = await cursor.fetchall()
-        if not summary_rows:
-            return []
+        by_sci: dict[str, list[tuple[str | None, str | None, int | None]]] = {}
+        by_common: dict[str, list[tuple[str | None, str | None, int | None]]] = {}
+        if has_taxonomy_cache:
+            by_sci, by_common = await self._lookup_taxonomy_for_recent_rows(filtered_rows)
 
         @dataclass
         class _LiveSpeciesGroup:
             canonical_key: str
-            sightings: int
+            row_ids: set[int]
+            live_days: set[date]
             confirmed: bool
             first_seen: datetime
             latest_id: int
-            identity: SpeciesIdentity
+            species_id: int | None
+            taxa_id: int | None
+            scientific_name: str | None
+            common_name: str | None
+            display_name: str
 
-        live_groups: list[_LiveSpeciesGroup] = []
-        for (
-            canonical_key_raw,
-            sightings,
-            confirmed_raw,
-            first_seen_raw,
-            latest_id,
-            species_id_group,
-            taxa_id_group,
-            scientific_name_group,
-            common_name_group,
-            display_name_group,
-        ) in summary_rows:
-            if not first_seen_raw or latest_id is None:
-                continue
-            sci = str(scientific_name_group) if scientific_name_group is not None else None
-            disp = str(display_name_group) if display_name_group is not None else None
-            comm = str(common_name_group) if common_name_group is not None else None
-            if not disp or should_hide_species_label(disp, extra_unknown_labels=excluded_labels):
-                continue
-            canonical_key = str(canonical_key_raw or "")
-            live_groups.append(
-                _LiveSpeciesGroup(
-                    canonical_key=canonical_key,
-                    sightings=int(sightings),
-                    confirmed=bool(confirmed_raw),
-                    first_seen=utc_naive_datetime(_parse_datetime(first_seen_raw)),
-                    latest_id=int(latest_id),
-                    identity=SpeciesIdentity(
-                        species_key=normalize_species_key(sci, disp),
-                        canonical_key=canonical_key or None,
-                        display_name=disp,
-                        scientific_name=sci,
-                        common_name=comm,
-                        species_id=int(species_id_group) if species_id_group is not None else None,
-                        taxa_id=int(taxa_id_group) if taxa_id_group is not None else None,
-                    ),
+        groups_by_key: dict[str, _LiveSpeciesGroup] = {}
+        for row_id, at, disp, _cat, sci_raw, comm_raw, taxa_raw, sp_raw, is_confirmed in filtered_rows:
+            matched_tc: list[tuple[str | None, str | None, int | None]] = []
+            if has_taxonomy_cache:
+                sci_lookup_key = (sci_raw or disp).lower()
+                matched_tc.extend(by_sci.get(sci_lookup_key, ()))
+                if sci_raw is None:
+                    matched_tc.extend(by_common.get(disp.lower(), ()))
+            if not matched_tc:
+                matched_tc = [(None, None, None)]
+
+            local_day = local_date(at, zone=zone)
+            disp_trimmed = disp.strip()
+            for tc_sci, tc_comm, tc_taxa_id in matched_tc:
+                resolved_taxa = taxa_raw if taxa_raw is not None else tc_taxa_id
+                resolved_sci_raw = sci_raw if sci_raw is not None else tc_sci
+                resolved_comm_raw = comm_raw if comm_raw is not None else tc_comm
+                resolved_sci = (
+                    resolved_sci_raw.strip() if resolved_sci_raw is not None and resolved_sci_raw.strip() else None
                 )
-            )
+                resolved_comm = (
+                    resolved_comm_raw.strip() if resolved_comm_raw is not None and resolved_comm_raw.strip() else None
+                )
+                canonical_key = self._build_canonical_key(sp_raw, resolved_taxa, resolved_sci_raw, disp)
+                group = groups_by_key.get(canonical_key)
+                if group is None:
+                    groups_by_key[canonical_key] = _LiveSpeciesGroup(
+                        canonical_key=canonical_key,
+                        row_ids={row_id},
+                        live_days={local_day} if local_day is not None else set(),
+                        confirmed=is_confirmed,
+                        first_seen=at,
+                        latest_id=row_id,
+                        species_id=sp_raw,
+                        taxa_id=resolved_taxa,
+                        scientific_name=resolved_sci,
+                        common_name=resolved_comm,
+                        display_name=disp_trimmed,
+                    )
+                else:
+                    group.row_ids.add(row_id)
+                    if local_day is not None:
+                        group.live_days.add(local_day)
+                    if is_confirmed:
+                        group.confirmed = True
+                    if at < group.first_seen:
+                        group.first_seen = at
+                    if row_id > group.latest_id:
+                        group.latest_id = row_id
+                    if sp_raw is not None and (group.species_id is None or sp_raw > group.species_id):
+                        group.species_id = sp_raw
+                    if resolved_taxa is not None and (group.taxa_id is None or resolved_taxa > group.taxa_id):
+                        group.taxa_id = resolved_taxa
+                    if resolved_sci is not None and (
+                        group.scientific_name is None or resolved_sci > group.scientific_name
+                    ):
+                        group.scientific_name = resolved_sci
+                    if resolved_comm is not None and (group.common_name is None or resolved_comm > group.common_name):
+                        group.common_name = resolved_comm
+                    if disp_trimmed > group.display_name:
+                        group.display_name = disp_trimmed
 
-        # Merge live groups that represent the same species (for example, an unenriched row
-        # lacking scientific_name alongside an enriched row for the same display/common name)
-        # so confirmed or pre-cutoff live history disqualifies split rows too.
+        # Merge recent groups representing the same species (e.g. unenriched alongside enriched rows).
         @dataclass
         class _MergedLiveCluster:
             canonical_keys: list[str]
             identities: list[SpeciesIdentity]
-            sightings: int
+            row_ids: set[int]
+            live_days: set[date]
             confirmed: bool
             first_seen: datetime
             latest_id: int
 
         clusters: list[_MergedLiveCluster] = []
-        for group in live_groups:
+        for group in groups_by_key.values():
+            identity = SpeciesIdentity(
+                species_key=normalize_species_key(group.scientific_name, group.display_name),
+                canonical_key=group.canonical_key or None,
+                display_name=group.display_name,
+                scientific_name=group.scientific_name,
+                common_name=group.common_name,
+                species_id=group.species_id,
+                taxa_id=group.taxa_id,
+            )
             matching_indices = [
                 idx
                 for idx, cluster in enumerate(clusters)
-                if any(history_row_matches_candidate(group.identity, existing) for existing in cluster.identities)
+                if any(history_row_matches_candidate(identity, existing) for existing in cluster.identities)
             ]
             if not matching_indices:
                 clusters.append(
                     _MergedLiveCluster(
                         canonical_keys=[group.canonical_key],
-                        identities=[group.identity],
-                        sightings=group.sightings,
+                        identities=[identity],
+                        row_ids=set(group.row_ids),
+                        live_days=set(group.live_days),
                         confirmed=group.confirmed,
                         first_seen=group.first_seen,
                         latest_id=group.latest_id,
@@ -2720,8 +3032,9 @@ class DetectionRepository:
 
             primary = clusters[matching_indices[0]]
             primary.canonical_keys.append(group.canonical_key)
-            primary.identities.append(group.identity)
-            primary.sightings += group.sightings
+            primary.identities.append(identity)
+            primary.row_ids.update(group.row_ids)
+            primary.live_days.update(group.live_days)
             primary.confirmed = primary.confirmed or group.confirmed
             if group.first_seen < primary.first_seen:
                 primary.first_seen = group.first_seen
@@ -2731,49 +3044,40 @@ class DetectionRepository:
                 extra = clusters.pop(extra_idx)
                 primary.canonical_keys.extend(extra.canonical_keys)
                 primary.identities.extend(extra.identities)
-                primary.sightings += extra.sightings
+                primary.row_ids.update(extra.row_ids)
+                primary.live_days.update(extra.live_days)
                 primary.confirmed = primary.confirmed or extra.confirmed
                 if extra.first_seen < primary.first_seen:
                     primary.first_seen = extra.first_seen
                 if extra.latest_id > primary.latest_id:
                     primary.latest_id = extra.latest_id
 
-        preliminary_clusters = [
-            cluster for cluster in clusters if not cluster.confirmed and cluster.first_seen >= cutoff_utc
+        # Regular feeder species seen on > max_days days or already confirmed in the recent window
+        # are eliminated immediately without ever touching older history.
+        recent_survivors = [
+            cluster for cluster in clusters if not cluster.confirmed and len(cluster.live_days) <= max_days
         ]
+        if not recent_survivors:
+            return []
+        recent_survivors.sort(key=lambda item: item.first_seen, reverse=True)
+
+        # Phase 2: for only the surviving candidates, check via indexed LIMIT 1 probes whether any
+        # visible named detection existed before cutoff_utc.
+        await owner_confirmed_sql(self.db, "d")
+        preliminary_clusters: list[_MergedLiveCluster] = []
+        for cluster in recent_survivors:
+            if await self._has_prior_live_history(
+                cluster.identities,
+                cutoff_utc=cutoff_utc,
+                excluded_labels=excluded_labels,
+                excluded_lower=excluded,
+                has_taxonomy_cache=has_taxonomy_cache,
+            ):
+                continue
+            preliminary_clusters.append(cluster)
+
         if not preliminary_clusters:
             return []
-        preliminary_clusters.sort(key=lambda item: item.first_seen, reverse=True)
-
-        # Fetch live detection timestamps only for surviving candidate canonical keys so we can
-        # bucket live_days in instance_timezone() matching species_daily_totals.day.
-        live_days_by_key: dict[str, set[date]] = {}
-        candidate_canonical_keys = sorted(
-            {key for cluster in preliminary_clusters for key in cluster.canonical_keys if key}
-        )
-        chunk_size = 200
-        for start in range(0, len(candidate_canonical_keys), chunk_size):
-            key_chunk = candidate_canonical_keys[start : start + chunk_size]
-            key_placeholders = ",".join("?" for _ in key_chunk)
-            ts_query = f"""
-                SELECT DISTINCT {canonical_key_sql} AS canonical_key,
-                                {det_utc} AS detected_at
-                FROM detections d
-                {taxonomy_join_sql}
-                WHERE (d.is_hidden = 0 OR d.is_hidden IS NULL)
-                  AND d.display_name IS NOT NULL
-                  {named_species_clause}
-                  {exclusion_clause}
-                  AND {canonical_key_sql} IN ({key_placeholders})
-            """
-            async with self.db.execute(ts_query, [*params, *key_chunk]) as cursor:
-                for canonical_key_raw, detected_at_raw in await cursor.fetchall():
-                    if not detected_at_raw:
-                        continue
-                    local_day = local_date(utc_naive_datetime(_parse_datetime(detected_at_raw)), zone=zone)
-                    if local_day is None:
-                        continue
-                    live_days_by_key.setdefault(str(canonical_key_raw or ""), set()).add(local_day)
 
         all_candidate_identities = [identity for cluster in preliminary_clusters for identity in cluster.identities]
         sealed_history, lost_history = await self._load_durable_species_history(
@@ -2785,9 +3089,6 @@ class DetectionRepository:
         # Evaluate day counts and durable history before loading full Detection rows.
         eligible_clusters: list[_MergedLiveCluster] = []
         for cluster in preliminary_clusters:
-            live_days: set[date] = set()
-            for key in cluster.canonical_keys:
-                live_days.update(live_days_by_key.get(key, ()))
             sealed_days = {
                 day
                 for history_identity, day in sealed_history
@@ -2803,7 +3104,7 @@ class DetectionRepository:
                 confirmed=False,
                 first_seen=cluster.first_seen,
                 first_seen_cutoff=cutoff_utc,
-                live_days=live_days,
+                live_days=cluster.live_days,
                 max_days=max_days,
                 sealed_days=sealed_days,
                 lost_days=lost_days,
@@ -2816,6 +3117,7 @@ class DetectionRepository:
         if not eligible_clusters:
             return []
 
+        chunk_size = 200
         latest_ids = [cluster.latest_id for cluster in eligible_clusters]
         detections_by_id: dict[int, Detection] = {}
         for start in range(0, len(latest_ids), chunk_size):
@@ -2849,7 +3151,7 @@ class DetectionRepository:
                 detection, blocked_labels=blocked_labels, blocked_species=blocked_species
             ):
                 continue
-            candidates.append((detection, cluster.sightings))
+            candidates.append((detection, len(cluster.row_ids)))
             if len(candidates) >= max(1, limit):
                 break
         return candidates

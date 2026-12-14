@@ -970,6 +970,10 @@ class DetectionService:
                         name=f"birdweather_report:{frigate_event}",
                     )
 
+            if changed:
+                from app.services.review_queue_cache import invalidate_review_queue_cache
+
+                invalidate_review_queue_cache()
             return changed, was_inserted
 
     async def get_detection_by_frigate_event(self, frigate_event: str) -> Detection | None:
@@ -1461,4 +1465,7 @@ class DetectionService:
                     event_id=frigate_event,
                     error=type(exc).__name__,
                 )
+        from app.services.review_queue_cache import invalidate_review_queue_cache
+
+        invalidate_review_queue_cache()
         return True

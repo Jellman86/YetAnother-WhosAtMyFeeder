@@ -1,0 +1,247 @@
+"""Idle media storage sweeps must not walk the whole cache every 5 minutes when limits are off (#1293)."""
+
+import asyncio
+from datetime import datetime
+from unittest.mock import patch
+
+import pytest
+import pytest_asyncio
+
+from app.config import settings
+from app.database import get_db
+from app.services import media_cache as cache_module
+from app.services import media_storage_service as storage_module
+from app.services.media_storage_service import (
+    LIMIT_SWEEP_INTERVAL_SECONDS,
+    ORPHAN_RECOVERY_INTERVAL_SECONDS,
+    SLOW_SWEEP_WARN_SECONDS,
+    MediaStorageService,
+)
+
+pytestmark = pytest.mark.usefixtures("history_pool")
+
+
+@pytest_asyncio.fixture
+async def isolated_cache(tmp_path, monkeypatch):
+    snapshots = tmp_path / "snapshots"
+    clips = tmp_path / "clips"
+    previews = tmp_path / "previews"
+    for directory in (snapshots, clips, previews):
+        directory.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(cache_module, "SNAPSHOTS_DIR", snapshots)
+    monkeypatch.setattr(cache_module, "CLIPS_DIR", clips)
+    monkeypatch.setattr(cache_module, "PREVIEWS_DIR", previews)
+    monkeypatch.setattr(settings.media_cache, "per_species_maximum", 0)
+    monkeypatch.setattr(settings.media_cache, "max_size_mb", 0)
+    async with get_db() as db:
+        await db.execute("DELETE FROM detections")
+        await db.commit()
+    return snapshots, clips, previews
+
+
+async def _seed_detection(event_id: str, species: str = "European Robin", detected_at: str | None = None) -> None:
+    at = detected_at or datetime(2026, 6, 1, 10, 0, 0).strftime("%Y-%m-%d %H:%M:%S")
+    async with get_db() as db:
+        await db.execute(
+            """
+            INSERT INTO detections (
+                frigate_event, camera_name, detection_time, detection_index, score,
+                display_name, category_name, scientific_name, is_hidden, manual_tagged
+            )
+            VALUES (?, 'cam1', ?, 1, 0.9, ?, ?, ?, 0, 0)
+            """,
+            (event_id, at, species, species, species),
+        )
+        await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_limits_disabled_loop_skips_redundant_scans_until_hourly_orphan_cadence(isolated_cache, monkeypatch):
+    snapshots, _, _ = isolated_cache
+    await _seed_detection("keep-1")
+    (snapshots / "keep-1.jpg").write_bytes(b"live-image")
+    (snapshots / "orphan-1.jpg").write_bytes(b"stale-orphan")
+
+    clock = [1_000.0]
+    monkeypatch.setattr(storage_module, "_monotonic", lambda: clock[0])
+
+    service = MediaStorageService()
+    inventory_calls = 0
+    real_inventory = service._inventory
+
+    def counting_inventory():
+        nonlocal inventory_calls
+        inventory_calls += 1
+        return real_inventory()
+
+    monkeypatch.setattr(service, "_inventory", counting_inventory)
+
+    # First scheduled tick after startup runs orphan recovery once.
+    first = await service._run_scheduled_tick(now=clock[0])
+    assert first is not None
+    assert first["snapshots_deleted"] == 1
+    assert not (snapshots / "orphan-1.jpg").exists()
+    assert (snapshots / "keep-1.jpg").exists()
+    assert inventory_calls == 1
+
+    # Intermediate 5-minute ticks skip scanning completely while limits stay disabled.
+    (snapshots / "orphan-2.jpg").write_bytes(b"later-orphan")
+    for _ in range(11):
+        clock[0] += LIMIT_SWEEP_INTERVAL_SECONDS
+        skipped = await service._run_scheduled_tick(now=clock[0])
+        assert skipped is None
+    assert inventory_calls == 1
+    assert (snapshots / "orphan-2.jpg").exists()
+
+    # Once the hourly orphan recovery interval elapses, recovery runs again.
+    clock[0] = 1_000.0 + ORPHAN_RECOVERY_INTERVAL_SECONDS
+    hourly = await service._run_scheduled_tick(now=clock[0])
+    assert hourly is not None
+    assert hourly["snapshots_deleted"] == 1
+    assert not (snapshots / "orphan-2.jpg").exists()
+    assert inventory_calls == 2
+
+
+@pytest.mark.asyncio
+async def test_toggling_limits_on_enforces_on_the_next_scheduled_tick(isolated_cache, monkeypatch):
+    snapshots, _, _ = isolated_cache
+    await _seed_detection("old-1", detected_at="2026-06-01 09:00:00")
+    await _seed_detection("new-1", detected_at="2026-06-01 10:00:00")
+    (snapshots / "old-1.jpg").write_bytes(b"x" * 1024)
+    (snapshots / "new-1.jpg").write_bytes(b"y" * 1024)
+
+    clock = [2_000.0]
+    monkeypatch.setattr(storage_module, "_monotonic", lambda: clock[0])
+
+    service = MediaStorageService()
+    # Startup tick runs orphan recovery only; limits are disabled.
+    await service._run_scheduled_tick(now=clock[0])
+    assert (snapshots / "old-1.jpg").exists()
+
+    # Owner turns on per-species limit; the very next 5-minute tick enforces it.
+    monkeypatch.setattr(settings.media_cache, "per_species_maximum", 1)
+    clock[0] += LIMIT_SWEEP_INTERVAL_SECONDS
+    enforced = await service._run_scheduled_tick(now=clock[0])
+    assert enforced is not None
+    assert enforced["visits_evicted"] == 1
+    assert not (snapshots / "old-1.jpg").exists()
+    assert (snapshots / "new-1.jpg").exists()
+
+
+@pytest.mark.asyncio
+async def test_enforce_limits_reuses_single_inventory_pass_when_limits_enabled(isolated_cache, monkeypatch):
+    snapshots, clips, _ = isolated_cache
+    await _seed_detection("old-1", detected_at="2026-06-01 09:00:00")
+    await _seed_detection("new-1", detected_at="2026-06-01 10:00:00")
+    (snapshots / "old-1.jpg").write_bytes(b"a" * 2048)
+    (clips / "old-1.mp4").write_bytes(b"b" * 2048)
+    (snapshots / "new-1.jpg").write_bytes(b"c" * 2048)
+    (snapshots / "orphan-gone.jpg").write_bytes(b"d" * 1024)
+    monkeypatch.setattr(settings.media_cache, "per_species_maximum", 1)
+
+    service = MediaStorageService()
+    inventory_calls = 0
+    real_inventory = service._inventory
+
+    def counting_inventory():
+        nonlocal inventory_calls
+        inventory_calls += 1
+        return real_inventory()
+
+    monkeypatch.setattr(service, "_inventory", counting_inventory)
+
+    result = await service.enforce_limits()
+
+    assert result["orphan_snapshots_deleted"] == 1
+    assert result["visits_evicted"] == 1
+    assert inventory_calls == 1, "enforce_limits must reuse its inventory pass instead of re-walking the cache"
+    assert not (snapshots / "orphan-gone.jpg").exists()
+    assert not (snapshots / "old-1.jpg").exists()
+    assert not (clips / "old-1.mp4").exists()
+    assert (snapshots / "new-1.jpg").exists()
+
+
+@pytest.mark.asyncio
+async def test_explicit_enforce_limits_still_runs_orphan_recovery_when_limits_disabled(isolated_cache):
+    snapshots, _, _ = isolated_cache
+    await _seed_detection("keep-1")
+    (snapshots / "keep-1.jpg").write_bytes(b"live")
+    (snapshots / "orphan-explicit.jpg").write_bytes(b"orphan")
+
+    service = MediaStorageService()
+    result = await service.enforce_limits()
+
+    assert result["orphan_snapshots_deleted"] == 1
+    assert result["visits_evicted"] == 0
+    assert not (snapshots / "orphan-explicit.jpg").exists()
+    assert (snapshots / "keep-1.jpg").exists()
+
+
+@pytest.mark.asyncio
+async def test_loop_uses_monotonic_cadence_without_drifting_past_interval(isolated_cache, monkeypatch):
+    clock = [5_000.0]
+    slept: list[float] = []
+    monkeypatch.setattr(storage_module, "_monotonic", lambda: clock[0])
+
+    service = MediaStorageService()
+
+    async def slow_tick(now=None):
+        # Simulate a tick that took 12 seconds to execute.
+        clock[0] += 12.0
+        return None
+
+    async def fake_sleep(seconds: float):
+        slept.append(seconds)
+        if len(slept) >= 2:
+            raise asyncio.CancelledError()
+        clock[0] += seconds
+
+    monkeypatch.setattr(service, "_run_scheduled_tick", slow_tick)
+    monkeypatch.setattr(storage_module.asyncio, "sleep", fake_sleep)
+
+    with pytest.raises(asyncio.CancelledError):
+        await service._loop()
+
+    assert slept == [LIMIT_SWEEP_INTERVAL_SECONDS - 12.0, LIMIT_SWEEP_INTERVAL_SECONDS - 12.0]
+
+
+@pytest.mark.asyncio
+async def test_slow_sweep_logs_structured_warning(isolated_cache, monkeypatch):
+    snapshots, _, _ = isolated_cache
+    await _seed_detection("keep-1")
+    (snapshots / "keep-1.jpg").write_bytes(b"live")
+
+    times = iter([100.0, 100.0 + SLOW_SWEEP_WARN_SECONDS + 1.5, 100.0 + SLOW_SWEEP_WARN_SECONDS + 1.5])
+    monkeypatch.setattr(storage_module, "_monotonic", lambda: next(times))
+
+    service = MediaStorageService()
+    with patch.object(storage_module.log, "warning") as warn_mock:
+        await service.enforce_limits()
+
+    warn_calls = [call for call in warn_mock.call_args_list if call.args and "Slow media storage sweep" in call.args[0]]
+    assert len(warn_calls) == 1
+    kwargs = warn_calls[0].kwargs
+    assert kwargs["operation"] == "enforce_limits"
+    assert kwargs["duration_seconds"] >= SLOW_SWEEP_WARN_SECONDS
+
+
+@pytest.mark.asyncio
+async def test_inventory_scandir_resolves_sidecar_metadata_and_skips_hidden_and_temp_files(isolated_cache):
+    snapshots, clips, previews = isolated_cache
+    (snapshots / "evt-1.jpg").write_bytes(b"1234")
+    (snapshots / "evt-1_thumb.jpg").write_bytes(b"12")
+    (snapshots / ".hidden.jpg").write_bytes(b"should-ignore")
+    (snapshots / "evt-1.jpg.tmp").write_bytes(b"should-ignore")
+    (snapshots / "variant_file.jpg").write_bytes(b"12345")
+    (snapshots / "variant_file.jpg.meta.json").write_text('{"event_id": "evt-meta"}', encoding="utf-8")
+    (clips / "evt-1.mp4").write_bytes(b"123456")
+    (previews / "evt-1_preview.jpg").write_bytes(b"123")
+
+    sizes, files = MediaStorageService._inventory()
+
+    assert set(sizes) == {"evt-1", "evt-meta"}
+    assert sizes["evt-1"] == 4 + 2 + 6 + 3
+    meta_len = (snapshots / "variant_file.jpg.meta.json").stat().st_size
+    assert sizes["evt-meta"] == 5 + meta_len
+    assert len(files["evt-1"]) == 4
+    assert len(files["evt-meta"]) == 2
