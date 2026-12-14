@@ -293,3 +293,18 @@ def test_gpu_negative_aliases_cannot_follow_a_different_primary_profile(tmp_path
     other = profile | change
     assert policy.guard(other) == other
     assert NativeCrashQuarantine(lambda: other, root=tmp_path).guard() == other
+
+
+def test_revoke_revalidation_reblocks_exact_profile_without_modifying_saved_evidence(blocked):
+    policy, current, _, root = blocked
+    evidence = {path.name: path.read_bytes() for path in root.glob("*.json")}
+    token = policy.capture_revalidation(current)
+    assert policy.release_after_revalidation(current, token)
+    assert policy.guard(current) == current
+    assert policy.worker_approval(current) is not None
+
+    policy.revoke_revalidation(current)
+    with pytest.raises(NativeCrashQuarantinedError):
+        policy.guard(current)
+    assert policy.worker_approval(current) is None
+    assert {path.name: path.read_bytes() for path in root.glob("*.json")} == evidence

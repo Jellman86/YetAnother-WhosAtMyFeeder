@@ -319,6 +319,18 @@ class ClassifierSupervisor:
                             ),
                             kill=True,
                         )
+                if self._active_worker_count(p) == 0:
+                    self._metrics[p]["runtime"] = None
+                    if self._metrics[p]["last_exit_reason"] == "native_runtime_quarantined":
+                        if self._crash_quarantine is None:
+                            self._metrics[p]["last_exit_reason"] = None
+                        else:
+                            try:
+                                await asyncio.to_thread(self._crash_quarantine.guard)
+                            except NativeCrashQuarantinedError:
+                                pass
+                            else:
+                                self._metrics[p]["last_exit_reason"] = None
 
     def get_metrics(self) -> dict[str, Any]:
         return {

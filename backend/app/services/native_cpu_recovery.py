@@ -167,6 +167,13 @@ class NativeCpuRecovery:
                 },
             )
 
+    def _clear_state(self) -> None:
+        self._profile = None
+        self._source_profile = None
+        self._states.clear()
+        self._reported_states.clear()
+        self._warm_seconds.clear()
+
     async def refresh_profile(self) -> None:
         async with self._lock:
             if (
@@ -174,10 +181,20 @@ class NativeCpuRecovery:
                 and await asyncio.to_thread(self._profile_getter) != self._source_profile
             ):
                 await self._close_worker()
-                self._profile = self._source_profile = None
-                self._states.clear()
-                self._reported_states.clear()
-                self._warm_seconds.clear()
+                self._clear_state()
+
+    async def retire_released(self, profile: dict[str, Any]) -> bool:
+        """Stop and clear CPU recovery state after the quarantined source profile is released."""
+        target_key = NativeCrashQuarantine._key(profile)
+        retired = False
+        async with self._lock:
+            if self._source_profile is not None and NativeCrashQuarantine._key(self._source_profile) == target_key:
+                await self._close_worker(record_fault=False)
+                self._clear_state()
+                retired = True
+        if retired:
+            await self._cancel_progress(self._progress_task)
+        return retired
 
     def _validate_runtime(self, runtime: Any) -> dict[str, Any]:
         if not isinstance(runtime, dict) or runtime.get("active_provider") not in {"cpu", "intel_cpu", "tflite"}:
@@ -190,7 +207,7 @@ class NativeCpuRecovery:
             raise NativeCpuRecoveryUnavailable("CPU worker artifact identity is unavailable")
         return dict(runtime)
 
-    async def _close_worker(self) -> None:
+    async def _close_worker(self, *, record_fault: bool = True) -> None:
         worker = self._worker
         if worker is None:
             return
@@ -200,7 +217,7 @@ class NativeCpuRecovery:
         await worker.kill()
         await worker.wait_closed()
         exit_code = worker.get_status().get("exit_code")
-        native_fault = self._quarantine.remember(self._profile, exit_code)
+        native_fault = record_fault and self._quarantine.remember(self._profile, exit_code)
         self._worker = None
         self._cleanup_pending = False
         if native_fault:

@@ -2700,6 +2700,13 @@ class ClassifierService:
         self._inference_backend = "tflite"
         self._active_inference_provider = "tflite"
 
+    async def retire_native_cpu_recovery(self, profile: dict[str, Any]) -> bool:
+        """Retire CPU recovery state after owner revalidation releases the native profile."""
+        recovery = getattr(self, "_native_cpu_recovery", None)
+        if recovery is None:
+            return False
+        return await recovery.retire_released(profile)
+
     async def reload_bird_model(self):
         """Reload the bird model (e.g., after switching models)."""
         recovery = getattr(self, "_native_cpu_recovery", None)
@@ -2725,6 +2732,9 @@ class ClassifierService:
                 if self._worker_process_mode or self._image_execution_mode != "subprocess":
                     self._init_bird_model()
                 else:
+                    self._selected_inference_provider = normalize_inference_provider(
+                        getattr(settings.classification, "inference_provider", "auto")
+                    )
                     self._record_worker_model_identity()
 
         # Model init loads weights and re-detects hardware, which spawns child
@@ -4532,6 +4542,28 @@ class ClassifierService:
                 runtime_key = RuntimeKey.from_values(
                     runtime.get("inference_backend"), runtime.get("active_provider"), runtime.get("model_id")
                 )
+            elif (
+                self._image_execution_mode == "subprocess"
+                and not self._worker_process_mode
+                and kind != "wildlife_image_inference"
+            ):
+                supervisor_metrics = self._get_supervisor_metrics()
+                pool = supervisor_metrics.get(priority) if isinstance(supervisor_metrics, dict) else None
+                pool_runtime = pool.get("runtime") if isinstance(pool, dict) else None
+                if isinstance(pool_runtime, dict) and (
+                    pool_runtime.get("inference_backend") or pool_runtime.get("active_provider")
+                ):
+                    reported_model = pool_runtime.get("model_id")
+                    if (
+                        not reported_model
+                        or not runtime_key.model_id
+                        or str(reported_model) == str(runtime_key.model_id)
+                    ):
+                        runtime_key = RuntimeKey.from_values(
+                            pool_runtime.get("inference_backend") or runtime_key.backend,
+                            pool_runtime.get("active_provider") or runtime_key.provider,
+                            reported_model or runtime_key.model_id,
+                        )
             if inference_started_at is not None:
                 inference_start = inference_started_at()
                 if inference_start is None:
