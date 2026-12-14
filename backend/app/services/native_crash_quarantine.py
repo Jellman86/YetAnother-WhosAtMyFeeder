@@ -329,6 +329,11 @@ class NativeCrashQuarantine:
             self._revalidated[self._key(profile)] = incidents
             return True
 
+    def revoke_revalidation(self, profile: dict[str, Any]) -> None:
+        """Drop process-local revalidation approval without touching saved evidence."""
+        with self._lock:
+            self._revalidated.pop(self._key(profile), None)
+
     def remember(self, profile: dict[str, Any] | None, exit_code: int | None) -> bool:
         """Block in memory before any cancellable persistence await."""
         # SIGKILL can mean our deadline or the OOM killer. SIGTERM is normal
