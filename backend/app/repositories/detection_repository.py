@@ -2719,7 +2719,7 @@ class DetectionRepository:
                             if cleaned:
                                 all_names.add(cleaned)
 
-        wide_cutoff_end = (cutoff_utc + timedelta(days=1)).date().isoformat()
+        wide_cutoff_end = (cutoff_utc + timedelta(days=2)).date().isoformat()
         cutoff_stamp = serialize_storage_datetime(cutoff_utc)
         det_utc = stored_utc_sql("d.detection_time")
         named_clause = f"AND {OWNER_NAMED_SPECIES_SQL_FUNCTION}(d.display_name, d.category_name) = 1"
@@ -2735,8 +2735,7 @@ class DetectionRepository:
             f"AND d.display_name IS NOT NULL "
             f"AND {det_utc} < ? "
             f"{named_clause} "
-            f"{excluded_sql} "
-            f"LIMIT 1"
+            f"{excluded_sql}"
         )
         base_params = [cutoff_stamp, *excluded_params]
 
@@ -2754,53 +2753,56 @@ class DetectionRepository:
                 f"FROM detections d WHERE {where_prefix} {extra_filter} {time_filter}{common_tail_base}"
             )
             async with self.db.execute(query, params) as cursor:
-                row = await cursor.fetchone()
-            if row is None:
-                return False
-            disp_raw, sci_raw, comm_raw, taxa_raw, sp_raw = row
-            disp = str(disp_raw).strip() if disp_raw is not None else ""
-            if not disp or should_hide_species_label(disp, extra_unknown_labels=excluded_labels):
-                return False
-            sci = str(sci_raw).strip() if sci_raw is not None and str(sci_raw).strip() else None
-            comm = str(comm_raw).strip() if comm_raw is not None and str(comm_raw).strip() else None
-            hist_taxa = int(taxa_raw) if taxa_raw is not None else None
-            hist_sp = int(sp_raw) if sp_raw is not None else None
-            matched_tc: list[tuple[str | None, str | None, int | None]] = []
-            if has_taxonomy_cache and sci is None:
-                async with self.db.execute(
-                    """
-                    SELECT scientific_name, COALESCE(manual_common_name, common_name), taxa_id
-                    FROM taxonomy_cache
-                    WHERE LOWER(scientific_name) = ? OR LOWER(common_name) = ?
-                    """,
-                    (disp.lower(), disp.lower()),
-                ) as tc_cursor:
-                    for tc_sci, tc_comm, tc_taxa in await tc_cursor.fetchall():
-                        matched_tc.append(
-                            (
-                                str(tc_sci).strip() if tc_sci is not None and str(tc_sci).strip() else None,
-                                str(tc_comm).strip() if tc_comm is not None and str(tc_comm).strip() else None,
-                                int(tc_taxa) if tc_taxa is not None else None,
+                async for row in cursor:
+                    disp_raw, sci_raw, comm_raw, taxa_raw, sp_raw = row
+                    disp = str(disp_raw).strip() if disp_raw is not None else ""
+                    if not disp or should_hide_species_label(disp, extra_unknown_labels=excluded_labels):
+                        continue
+                    sci = str(sci_raw).strip() if sci_raw is not None and str(sci_raw).strip() else None
+                    comm = str(comm_raw).strip() if comm_raw is not None and str(comm_raw).strip() else None
+                    hist_taxa = int(taxa_raw) if taxa_raw is not None else None
+                    hist_sp = int(sp_raw) if sp_raw is not None else None
+                    matched_tc: list[tuple[str | None, str | None, int | None]] = []
+                    if has_taxonomy_cache and (sci is None or hist_taxa is None):
+                        if sci is not None:
+                            tc_sql = (
+                                "SELECT scientific_name, COALESCE(manual_common_name, common_name), taxa_id "
+                                "FROM taxonomy_cache WHERE LOWER(scientific_name) = ?"
                             )
+                            tc_args: tuple[str, ...] = (sci.lower(),)
+                        else:
+                            tc_sql = (
+                                "SELECT scientific_name, COALESCE(manual_common_name, common_name), taxa_id "
+                                "FROM taxonomy_cache WHERE LOWER(scientific_name) = ? OR LOWER(common_name) = ?"
+                            )
+                            tc_args = (disp.lower(), disp.lower())
+                        async with self.db.execute(tc_sql, tc_args) as tc_cursor:
+                            for tc_sci, tc_comm, tc_taxa in await tc_cursor.fetchall():
+                                matched_tc.append(
+                                    (
+                                        str(tc_sci).strip() if tc_sci is not None and str(tc_sci).strip() else None,
+                                        str(tc_comm).strip() if tc_comm is not None and str(tc_comm).strip() else None,
+                                        int(tc_taxa) if tc_taxa is not None else None,
+                                    )
+                                )
+                    if not matched_tc:
+                        matched_tc = [(None, None, None)]
+                    for tc_sci, tc_comm, tc_taxa in matched_tc:
+                        resolved_sci = sci if sci is not None else tc_sci
+                        resolved_comm = comm if comm is not None else tc_comm
+                        resolved_taxa = hist_taxa if hist_taxa is not None else tc_taxa
+                        canonical_key = self._build_canonical_key(hist_sp, resolved_taxa, resolved_sci, disp)
+                        hist_ident = SpeciesIdentity(
+                            species_key=normalize_species_key(resolved_sci, disp),
+                            canonical_key=canonical_key,
+                            display_name=disp,
+                            scientific_name=resolved_sci,
+                            common_name=resolved_comm,
+                            species_id=hist_sp,
+                            taxa_id=resolved_taxa,
                         )
-            if not matched_tc:
-                matched_tc = [(None, None, None)]
-            for tc_sci, tc_comm, tc_taxa in matched_tc:
-                resolved_sci = sci if sci is not None else tc_sci
-                resolved_comm = comm if comm is not None else tc_comm
-                resolved_taxa = hist_taxa if hist_taxa is not None else tc_taxa
-                canonical_key = self._build_canonical_key(hist_sp, resolved_taxa, resolved_sci, disp)
-                hist_ident = SpeciesIdentity(
-                    species_key=normalize_species_key(resolved_sci, disp),
-                    canonical_key=canonical_key,
-                    display_name=disp,
-                    scientific_name=resolved_sci,
-                    common_name=resolved_comm,
-                    species_id=hist_sp,
-                    taxa_id=resolved_taxa,
-                )
-                if any(history_row_matches_candidate(cand, hist_ident) for cand in identities):
-                    return True
+                        if any(history_row_matches_candidate(cand, hist_ident) for cand in identities):
+                            return True
             return False
 
         # idx_detections_species_id is single-column (species_id); omitting the bare detection_time

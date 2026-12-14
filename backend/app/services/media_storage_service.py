@@ -312,7 +312,7 @@ class MediaStorageService:
             _sizes, files = await asyncio.to_thread(self._inventory)
             stats = await self._recover_orphaned_media_stats(files)
         finished = _monotonic()
-        self._last_orphan_recovery_monotonic = finished
+        self._last_orphan_recovery_monotonic = started
         self._log_if_slow_sweep(
             "recover_orphaned_media",
             duration_seconds=round(finished - started, 3),
@@ -548,7 +548,7 @@ class MediaStorageService:
             if result["visits_evicted"]:
                 log.info("Media cache limits enforced", **result)
         finished = _monotonic()
-        self._last_orphan_recovery_monotonic = finished
+        self._last_orphan_recovery_monotonic = started
         self._log_if_slow_sweep(
             "enforce_limits",
             duration_seconds=round(finished - started, 3),

@@ -259,3 +259,32 @@ async def test_review_queue_refresh_does_not_hold_db_connection_or_degrade_healt
     pool_status = get_db_pool_status()
     assert pool_status["hold_ms_max"] < 100.0
     assert db_pool_is_degraded(pool_status) is False
+
+
+@pytest.mark.asyncio
+async def test_review_queue_cache_leader_cancellation_does_not_abort_waiter():
+    cache = ReviewQueueCache(ttl_seconds=30.0)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    runs = 0
+
+    async def compute():
+        nonlocal runs
+        runs += 1
+        started.set()
+        await release.wait()
+        return {"items": ["ok"]}
+
+    leader = asyncio.create_task(cache.get_or_compute(("k",), compute))
+    await started.wait()
+    waiter = asyncio.create_task(cache.get_or_compute(("k",), compute))
+    await asyncio.sleep(0)
+
+    # Disconnecting the leading caller must not cancel the shared compute for the waiter.
+    leader.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await leader
+
+    release.set()
+    assert await waiter == {"items": ["ok"]}
+    assert runs == 1

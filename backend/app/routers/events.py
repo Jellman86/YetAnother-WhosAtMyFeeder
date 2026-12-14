@@ -2080,6 +2080,7 @@ async def _apply_manual_tag_update(
             raise await _identification_changed(repo, event_id, lang)
         after = await repo.read_decision_state(event_id) if record_undo else None
         await db.commit()
+        invalidate_review_queue_cache()
         undo_token = record_decision(event_id=event_id, kind="confirm", before=before, after=after)
 
         refreshed_detection = await repo.get_by_frigate_event(event_id)
@@ -2093,7 +2094,6 @@ async def _apply_manual_tag_update(
                 ),
             }
         )
-        invalidate_review_queue_cache()
         return {
             "status": "unchanged",
             "event_id": event_id,
@@ -2296,6 +2296,7 @@ async def _apply_manual_tag_update(
 
     refreshed_detection = await repo.get_by_frigate_event(event_id)
     payload_source = refreshed_detection or detection
+    invalidate_review_queue_cache()
     await broadcaster.broadcast(
         {
             "type": "detection_updated",
@@ -2315,7 +2316,6 @@ async def _apply_manual_tag_update(
         }
     )
 
-    invalidate_review_queue_cache()
     return {
         "status": "updated",
         "event_id": event_id,

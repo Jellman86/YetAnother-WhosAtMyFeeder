@@ -2073,6 +2073,9 @@ async def _update_settings(
 
         background_tasks.add_task(full_reload)
 
+    from app.services.review_queue_cache import invalidate_review_queue_cache
+
+    invalidate_review_queue_cache()
     try:
         from app.services.broadcaster import broadcaster
 
@@ -2087,9 +2090,6 @@ async def _update_settings(
         )
     except Exception as e:
         log.warning("Failed to broadcast settings_updated event", error=safe_error_message(e))
-    from app.services.review_queue_cache import invalidate_review_queue_cache
-
-    invalidate_review_queue_cache()
     return SettingsUpdateResponse(status="updated")
 
 

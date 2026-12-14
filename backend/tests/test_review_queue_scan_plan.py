@@ -292,3 +292,116 @@ async def test_new_species_prior_history_probes_use_indexes_never_full_table_sca
                 plan = [str(row[3]) for row in await cursor.fetchall()]
             assert any(expected_index in step for step in plan), f"[{stats_mode}] Expected {expected_index} in {plan}"
             assert not any(step.startswith("SCAN d") for step in plan), f"[{stats_mode}] Unexpected full scan in {plan}"
+
+
+@pytest.mark.asyncio
+async def test_new_species_prior_history_handles_positive_offset_synonym_and_multi_row_probes(db):
+    from datetime import timezone
+
+    cutoff = datetime(2026, 5, 1, 20, 0, 0, tzinfo=timezone.utc)
+    recent_now = datetime(2026, 5, 15, 12, 0, 0, tzinfo=timezone.utc)
+
+    # Seed taxonomy_cache with a synonym pair sharing taxa_id=12716 and a conflicting Robin mapping.
+    await db.executemany(
+        """
+        INSERT INTO taxonomy_cache (scientific_name, common_name, taxa_id, is_not_found)
+        VALUES (?, ?, ?, 0)
+        """,
+        [
+            ("Cyanistes caeruleus", "Blue Tit", 12716),
+            ("Parus caeruleus", "Blue Tit", 12716),
+            ("Turdus migratorius", "American Robin", 3002),
+            ("Erithacus rubecula", "European Robin", 3001),
+        ],
+    )
+
+    await db.executemany(
+        """
+        INSERT INTO detections (
+            frigate_event, camera_name, detection_time, detection_index, score,
+            display_name, category_name, scientific_name, common_name, taxa_id,
+            is_hidden, manual_tagged
+        )
+        VALUES (?, 'birdcam', ?, 1, 0.9, ?, ?, ?, ?, ?, 0, 0)
+        """,
+        [
+            # (a) Positive-offset timestamp whose UTC instant is 2026-05-01 19:30:00Z (< cutoff 20:00Z)
+            # even though its local calendar date is 2026-05-02.
+            (
+                "old-offset-wren",
+                "2026-05-02 01:00:00+05:30",
+                "Wren",
+                "Wren",
+                "Troglodytes troglodytes",
+                "Wren",
+                4001,
+            ),
+            (
+                "recent-wren",
+                serialize_storage_datetime(recent_now - timedelta(hours=1)),
+                "Wren",
+                "Wren",
+                "Troglodytes troglodytes",
+                "Wren",
+                4001,
+            ),
+            # (b) Historical synonym with scientific_name populated and taxa_id NULL must match via taxonomy_cache.
+            (
+                "old-synonym-tit",
+                serialize_storage_datetime(cutoff - timedelta(days=5)),
+                "Blue Tit",
+                "Blue Tit",
+                "Cyanistes caeruleus",
+                "Blue Tit",
+                None,
+            ),
+            (
+                "recent-synonym-tit",
+                serialize_storage_datetime(recent_now - timedelta(hours=2)),
+                "Blue Tit",
+                "Blue Tit",
+                "Parus caeruleus",
+                "Blue Tit",
+                12716,
+            ),
+            # (c) First historical row sharing common_name='Robin' does NOT match (different species via taxonomy_cache),
+            # while a second unenriched historical row DOES match; probe must not stop at row 1.
+            (
+                "old-robin-mismatch",
+                serialize_storage_datetime(cutoff - timedelta(days=20)),
+                "American Robin",
+                "American Robin",
+                None,
+                "Robin",
+                None,
+            ),
+            (
+                "old-robin-match",
+                serialize_storage_datetime(cutoff - timedelta(days=10)),
+                "European Robin",
+                "European Robin",
+                None,
+                "Robin",
+                None,
+            ),
+            (
+                "recent-eu-robin",
+                serialize_storage_datetime(recent_now - timedelta(hours=3)),
+                "European Robin",
+                "European Robin",
+                "Erithacus rubecula",
+                "Robin",
+                3001,
+            ),
+        ],
+    )
+    await db.commit()
+
+    repo = DetectionRepository(db)
+    candidates = await repo.get_new_species_candidates(
+        max_sightings=3,
+        first_seen_cutoff=cutoff,
+        before=recent_now,
+    )
+    # All three species already have prior live history before cutoff -> none should be flagged as new.
+    assert [det.frigate_event for det, _ in candidates] == []
