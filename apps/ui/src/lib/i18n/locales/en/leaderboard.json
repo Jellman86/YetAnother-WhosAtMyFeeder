@@ -72,6 +72,7 @@
   "metric_detections": "Captures",
   "metric_smooth": "Smoothed trend",
   "total": "total",
+  "tooltip_total_captures": "Total captures: {count}",
   "metric_peak": "Peak",
   "metric_avg": "Avg",
   "weather_overlays": "Weather overlays",

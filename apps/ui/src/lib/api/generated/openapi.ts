@@ -2178,6 +2178,10 @@ export interface components {
     common_name?: string | null;
     event_id: string;
     manual_tagged: boolean;
+    model_artifact_id?: number | null;
+    model_id?: string | null;
+    model_name?: string | null;
+    model_output_index?: number | null;
     new_species: string;
     old_species?: string | null;
     photo_changed?: boolean;
@@ -3604,6 +3608,7 @@ export interface components {
     UpdateDetectionRequest: {
     display_name: string;
     expected_category_name?: string | null;
+    model_id?: string | null;
 };
     UpdateStatusResponse: {
     channel: string;

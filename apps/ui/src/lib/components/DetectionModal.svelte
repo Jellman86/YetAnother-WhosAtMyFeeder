@@ -1347,7 +1347,7 @@
         // line never splits "Cloud cover" from its percentage or starts with "·".
         return parts.join('\u00a0· ');
     });
-    async function handleManualTag(selection: Pick<SearchResult, 'id'>) {
+    async function handleManualTag(selection: Pick<SearchResult, 'id'>, options?: { modelId?: string | null }) {
         if (!authStore.hasOwnerAccess) return;
         if (!detection) return;
         if (updatingTag) return;
@@ -1356,7 +1356,12 @@
         updatingTag = true;
         pendingManualTagId = requestedSpecies;
         try {
-            const result = await updateDetectionSpecies(detection.frigate_event, requestedSpecies);
+            const result = await updateDetectionSpecies(
+                detection.frigate_event,
+                requestedSpecies,
+                undefined,
+                options?.modelId
+            );
             const nextDetection = applyManualTagResult(detection, result);
             Object.assign(detection, nextDetection);
             detectionsStore.recordOwnerSpeciesChoice(nextDetection);
@@ -2008,9 +2013,10 @@
                 <SecondOpinionPanel
                     {detection}
                     busy={updatingTag || snapshotApplyPending || Boolean(reclassifyProgress)}
-                    onusecandidate={(candidate) => handleManualTag({
-                        id: candidateRequestSpecies(candidate)
-                    })}
+                    onusecandidate={(candidate, _displayName, modelId) => handleManualTag(
+                        { id: candidateRequestSpecies(candidate) },
+                        { modelId }
+                    )}
                 />
             {/if}
                 <!-- On a phone or tablet held upright the visit's frames come after the identification, so

@@ -13,6 +13,7 @@
         isStoppedJob,
         showsProgress,
         progressOf,
+        summarizeTimelineCounts,
         toneOf
     } from '../utils/notification-timeline';
     import { formatDateTime, formatTime } from '../utils/datetime';
@@ -41,7 +42,8 @@
     // device already holds and then pushing job rows into it moved everything under them.
     let historyPending = $derived(isOwner && serverJobsStore.snapshot === null);
     let counts = $derived(countByFilter(items));
-    let unread = $derived(items.filter((item) => !item.read).length);
+    let summaryCounts = $derived(summarizeTimelineCounts(items));
+    let unread = $derived(summaryCounts.unread);
 
     let filter = $state<NotificationFilter>('all');
     let requestedPage = $state(1);
@@ -53,17 +55,55 @@
     let timelinePage = $derived(paginateItems(filteredItems, requestedPage, pageSize));
     let groups = $derived(groupNotifications(timelinePage.items));
 
-    // Clearing is saved at once, so the toast offers the history back for a few seconds.
+    // Clearing removes persisted notifications and completed/failed job history while leaving
+    // active jobs running; the toast offers everything back for a few seconds.
     function clearWithUndo(): void {
+        const beforeSummary = summarizeTimelineCounts(items);
         const cleared = notificationCenter.clear();
-        if (cleared.length === 0) return;
-        toastStore.undoable(
-            $_('notifications.cleared', {
-                values: { count: cleared.length },
+        const clearedLocalJobs = isOwner ? jobProgressStore.clearHistory() : [];
+        const clearedServerJobs = isOwner ? serverJobsStore.clearHistory() : [];
+        if (cleared.length === 0 && clearedLocalJobs.length === 0 && clearedServerJobs.length === 0) return;
+
+        const remainingJobs = isOwner
+            ? [...serverJobsStore.mergeActive(jobProgressStore.activeJobs), ...serverJobsStore.mergeHistory(jobProgressStore.historyJobs)]
+            : [];
+        const afterSummary = summarizeTimelineCounts(buildTimelineItems(notificationCenter.items, remainingJobs));
+        const clearedNotificationCount = Math.max(0, beforeSummary.notifications - afterSummary.notifications);
+        const clearedJobCount = Math.max(0, beforeSummary.jobs - afterSummary.jobs);
+        if (clearedNotificationCount === 0 && clearedJobCount === 0) {
+            if (cleared.length > 0) notificationCenter.restore(cleared);
+            if (clearedLocalJobs.length > 0) jobProgressStore.restoreHistory(clearedLocalJobs);
+            if (clearedServerJobs.length > 0) serverJobsStore.restoreHistory(clearedServerJobs);
+            return;
+        }
+
+        let toastMessage: string;
+        if (clearedNotificationCount > 0 && clearedJobCount > 0) {
+            toastMessage = $_('notifications.cleared_notifications_and_jobs', {
+                values: { notifications: clearedNotificationCount, jobs: clearedJobCount },
+                default: 'Cleared {notifications, plural, one {# notification} other {# notifications}} and {jobs, plural, one {# finished job} other {# finished jobs}}.'
+            });
+        } else if (clearedJobCount > 0) {
+            toastMessage = $_('notifications.cleared_jobs', {
+                values: { count: clearedJobCount },
+                default: '{count, plural, one {Cleared # finished job.} other {Cleared # finished jobs.}}'
+            });
+        } else {
+            const count = clearedNotificationCount > 0 ? clearedNotificationCount : cleared.length;
+            toastMessage = $_('notifications.cleared', {
+                values: { count },
                 default: '{count, plural, one {Cleared # notification.} other {Cleared # notifications.}}'
-            }),
+            });
+        }
+
+        toastStore.undoable(
+            toastMessage,
             $_('common.undo', { default: 'Undo' }),
-            () => notificationCenter.restore(cleared)
+            () => {
+                notificationCenter.restore(cleared);
+                if (clearedLocalJobs.length > 0) jobProgressStore.restoreHistory(clearedLocalJobs);
+                if (clearedServerJobs.length > 0) serverJobsStore.restoreHistory(clearedServerJobs);
+            }
         );
     }
 
@@ -261,9 +301,13 @@
             <h2 class="font-display text-xl font-bold text-strong">
                 {$_('notifications.page_history', { default: 'History' })}
             </h2>
-            <p class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
-                <span><b class="font-semibold tabular-nums text-strong">{items.length}</b>
-                    {$_('notifications.count_events', { values: { count: items.length }, default: '{count, plural, one {notification} other {notifications}}' })}</span>
+            <p class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted" data-notifications-summary>
+                <span><b class="font-semibold tabular-nums text-strong">{summaryCounts.notifications}</b>
+                    {$_('notifications.count_events', { values: { count: summaryCounts.notifications }, default: '{count, plural, one {notification} other {notifications}}' })}</span>
+                {#if isOwner && summaryCounts.jobs > 0}
+                    <span><b class="font-semibold tabular-nums text-strong">{summaryCounts.jobs}</b>
+                        {$_('notifications.count_jobs', { values: { count: summaryCounts.jobs }, default: '{count, plural, one {job} other {jobs}}' })}</span>
+                {/if}
                 {#if unread > 0}
                     <span><b class="font-semibold tabular-nums text-strong">{unread}</b>
                         {$_('notifications.count_unread_unit', { values: { count: unread }, default: '{count, plural, one {unread} other {unread}}' })}</span>

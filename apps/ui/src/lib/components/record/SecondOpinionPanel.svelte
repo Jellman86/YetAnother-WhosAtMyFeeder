@@ -29,7 +29,11 @@
         detection: Detection;
         busy?: boolean;
         compact?: boolean;
-        onusecandidate: (candidate: SecondOpinionCandidate, displayName: string) => Promise<void> | void;
+        onusecandidate: (
+            candidate: SecondOpinionCandidate,
+            displayName: string,
+            modelId?: string | null
+        ) => Promise<void> | void;
     };
 
     let {
@@ -103,7 +107,7 @@
     );
     const currentSource = $derived(getDetectionClassificationSource(detection));
     const currentModelName = $derived(
-        currentSource !== 'manual' && detection.model_id
+        detection.model_id
             ? identificationModelShortName({
                   id: detection.model_id,
                   name: detection.model_name
@@ -285,7 +289,7 @@
         const names = candidateNaming(candidate);
         applyingLabel = candidate.label;
         try {
-            await onusecandidate(candidate, names.primary);
+            await onusecandidate(candidate, names.primary, result?.model_id ?? secondaryModelId ?? null);
         } finally {
             applyingLabel = null;
         }

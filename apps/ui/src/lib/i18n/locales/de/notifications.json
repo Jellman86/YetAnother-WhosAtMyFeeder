@@ -42,6 +42,7 @@
   "group_yesterday": "Gestern",
   "group_older": "Älter",
   "count_events": "{count, plural, one {Benachrichtigung} other {Benachrichtigungen}}",
+  "count_jobs": "{count, plural, one {Aufgabe} other {Aufgaben}}",
   "count_unread": "ungelesen",
   "empty_title": "Bisher ist nichts passiert",
   "empty_body": "Besuche erscheinen hier, sobald das Modell sie benennt, und Hintergrundarbeiten, während sie laufen. Neueste zuerst.",
@@ -54,6 +55,8 @@
   "filter_group": "Benachrichtigungen filtern",
   "count_unread_unit": "{count, plural, one {ungelesen} other {ungelesen}}",
   "cleared": "{count, plural, one {# Benachrichtigung gelöscht.} other {# Benachrichtigungen gelöscht.}}",
+  "cleared_jobs": "{count, plural, one {# abgeschlossene Aufgabe entfernt.} other {# abgeschlossene Aufgaben entfernt.}}",
+  "cleared_notifications_and_jobs": "{notifications, plural, one {# Benachrichtigung} other {# Benachrichtigungen}} und {jobs, plural, one {# abgeschlossene Aufgabe} other {# abgeschlossene Aufgaben}} entfernt.",
   "owner_only_note": "Hintergrundaufträge, Zustand und Systemhinweise sehen nur Sie, keine Gäste.",
   "system_health_cause": {
     "mqtt_down": "Der MQTT-Broker ist nicht verbunden, daher können keine neuen Besuche erfasst werden.",

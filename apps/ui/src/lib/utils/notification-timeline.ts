@@ -137,6 +137,30 @@ export function isStoppedJob(item: NotificationItem): boolean {
     return item.meta?.status === 'stopped';
 }
 
+/** Whether a timeline row represents background job activity rather than a notification. */
+export function isJobTimelineItem(item: NotificationItem): boolean {
+    return item.type === 'process' || Boolean(item.meta?.status);
+}
+
+export interface TimelineCountsSummary {
+    notifications: number;
+    jobs: number;
+    unread: number;
+}
+
+/** Separates user-facing notifications from background job rows so the header counts each honestly. */
+export function summarizeTimelineCounts(items: readonly NotificationItem[]): TimelineCountsSummary {
+    let notifications = 0;
+    let jobs = 0;
+    let unread = 0;
+    for (const item of items) {
+        if (isJobTimelineItem(item)) jobs += 1;
+        else notifications += 1;
+        if (!item.read) unread += 1;
+    }
+    return { notifications, jobs, unread };
+}
+
 export function progressOf(item: NotificationItem): { percent: number; current: number; total: number } | null {
     const meta = item.meta ?? {};
     const total = Number(meta.total ?? 0);

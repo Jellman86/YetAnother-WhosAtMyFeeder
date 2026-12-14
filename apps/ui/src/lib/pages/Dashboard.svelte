@@ -192,10 +192,10 @@
         if (!canReview) closeReviewSession();
     });
 
-    async function identifyFromQueue(detection: Detection, species: string): Promise<string | null> {
+    async function identifyFromQueue(detection: Detection, species: string, modelId?: string | null): Promise<string | null> {
         try {
             // The queue shows a snapshot; the server applies this only while the visit still reads as shown.
-            const result = await updateDetectionSpecies(detection.frigate_event, species, detection.category_name);
+            const result = await updateDetectionSpecies(detection.frigate_event, species, detection.category_name, modelId);
             detectionsStore.recordOwnerSpeciesChoice(applyManualTagResult(detection, result));
             // The dialog's own line says what was saved and offers Undo, so no toast competes with it.
             loadReviewQueue();
@@ -1087,8 +1087,8 @@
                 queue={fullQueue.items}
                 moreWaiting={fullQueue.remaining}
                 reasons={fullQueue.reasons}
-                onidentify={(detection, species, followUp) => whileWriting(detection, async () => {
-                    const undoToken = await identifyFromQueue(detection, species);
+                onidentify={(detection, species, followUp, modelId) => whileWriting(detection, async () => {
+                    const undoToken = await identifyFromQueue(detection, species, modelId);
                     await followUp?.(undoToken);
                     return undoToken;
                 })}

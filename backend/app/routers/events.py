@@ -50,6 +50,7 @@ from app.services.review_species_block import block_suggested_species
 from app.services.second_opinion_policy import (
     SecondOpinionCandidateIdentity,
     SecondOpinionSubject,
+    canonical_model_id,
     top_candidate_agrees,
 )
 from app.services.second_opinion_service import (
@@ -118,6 +119,10 @@ class ManualTagResponse(BaseModel):
     common_name: str | None = None
     taxa_id: int | None = None
     manual_tagged: bool
+    model_id: str | None = None
+    model_name: str | None = None
+    model_artifact_id: int | None = None
+    model_output_index: int | None = None
     photo_changed: bool = False
     undo_token: str | None = Field(
         default=None,
@@ -1677,6 +1682,15 @@ class UpdateDetectionRequest(BaseModel):
             "the detection says now."
         ),
     )
+    model_id: Optional[str] = Field(
+        None,
+        min_length=1,
+        max_length=256,
+        description=(
+            "Optional identifier of the model whose suggestion the owner is applying "
+            "(for example, from a second-opinion check). Stored as the capture's model provenance."
+        ),
+    )
 
 
 class CurrentIdentification(BaseModel):
@@ -2010,6 +2024,7 @@ async def _apply_manual_tag_update(
     lang: str,
     prefetched_taxonomy: dict,
     expected_category_name: str | None = None,
+    classification_model_id: str | None = None,
     record_undo: bool = False,
 ) -> dict:
     """Apply one manual species decision. With ``record_undo`` the answer carries an ``undo_token``."""
@@ -2018,6 +2033,7 @@ async def _apply_manual_tag_update(
     old_score = detection.score
     new_species = requested_species.strip()
     event_id = detection.frigate_event
+    requested_model_id = canonical_model_id(classification_model_id) or None
 
     log.debug(
         "Manual tag request",
@@ -2027,14 +2043,32 @@ async def _apply_manual_tag_update(
         frigate_event=detection.frigate_event,
     )
 
+    def _provenance_fields(source) -> dict[str, str | int | None]:
+        resolved_model_id, resolved_model_name, artifact_id, output_index = detection_model_provenance(
+            classification_model_id=getattr(source, "classification_model_id", None),
+            model_artifact_id=getattr(source, "model_artifact_id", None),
+            model_output_index=getattr(source, "model_output_index", None),
+        )
+        return {
+            "model_id": resolved_model_id,
+            "model_name": resolved_model_name,
+            "model_artifact_id": artifact_id,
+            "model_output_index": output_index,
+        }
+
     async def confirm_existing_species(
         *,
         target=detection,
         confirm_expected: str | None = expected_category_name,
+        confirm_model_id: str | None = None,
     ) -> dict:
         target_species = target.display_name
         before = await read_before_decision(db, repo, event_id) if record_undo else None
-        if not await repo.confirm_manual_species_tag(frigate_event=event_id, expected_category_name=confirm_expected):
+        if not await repo.confirm_manual_species_tag(
+            frigate_event=event_id,
+            expected_category_name=confirm_expected,
+            classification_model_id=confirm_model_id,
+        ):
             await db.rollback()
             raise await _identification_changed(repo, event_id, lang)
         after = await repo.read_decision_state(event_id) if record_undo else None
@@ -2063,6 +2097,7 @@ async def _apply_manual_tag_update(
             "common_name": target.common_name,
             "taxa_id": target.taxa_id,
             "manual_tagged": True,
+            **_provenance_fields(payload_source),
             "undo_token": undo_token,
         }
 
@@ -2073,12 +2108,14 @@ async def _apply_manual_tag_update(
     }
     normalized_label = "Unknown Bird" if new_species.lower() in unknown_labels else new_species
     is_unknown_or_hidden = normalized_label == "Unknown Bird" or should_hide_species_label(normalized_label)
+    applied_model_id = None if is_unknown_or_hidden else requested_model_id
 
     if _normalize_species_name(old_species) == _normalize_species_name(new_species):
         if not shown_stands and is_unknown_or_hidden:
             raise await _identification_changed(repo, event_id, lang)
         return await confirm_existing_species(
-            confirm_expected=expected_category_name if shown_stands else detection.category_name
+            confirm_expected=expected_category_name if shown_stands else detection.category_name,
+            confirm_model_id=applied_model_id,
         )
 
     if normalized_label != "Unknown Bird" and should_hide_species_label(normalized_label):
@@ -2103,7 +2140,8 @@ async def _apply_manual_tag_update(
             taxa_id=merged_aliases.get("taxa_id"),
         )
         return await confirm_existing_species(
-            confirm_expected=expected_category_name if shown_stands else detection.category_name
+            confirm_expected=expected_category_name if shown_stands else detection.category_name,
+            confirm_model_id=applied_model_id,
         )
 
     # Refuse stale updates before audio correlation or DB writes unless the owner picked the
@@ -2200,6 +2238,7 @@ async def _apply_manual_tag_update(
         audio_species=audio_species,
         audio_score=audio_score,
         species_id=corrected_species_id,
+        classification_model_id=applied_model_id,
     )
     if not written:
         await db.rollback()
@@ -2216,7 +2255,11 @@ async def _apply_manual_tag_update(
                 or _manual_update_is_alias_noop(current, new_species, resolved_target)
             )
         ):
-            return await confirm_existing_species(target=current, confirm_expected=current.category_name)
+            return await confirm_existing_species(
+                target=current,
+                confirm_expected=current.category_name,
+                confirm_model_id=applied_model_id,
+            )
         raise await _identification_changed(repo, event_id, lang)
 
     model_id = _get_active_model_id_for_feedback()
@@ -2283,6 +2326,7 @@ async def _apply_manual_tag_update(
         "common_name": com_name,
         "taxa_id": t_id,
         "manual_tagged": True,
+        **_provenance_fields(payload_source),
         "undo_token": undo_token,
     }
 
@@ -3197,6 +3241,7 @@ async def update_event(
             lang=lang,
             prefetched_taxonomy=prefetched_taxonomy,
             expected_category_name=update_request.expected_category_name,
+            classification_model_id=update_request.model_id,
             record_undo=True,
         )
     result["photo_changed"] = await _photo_follows_species(result, update_request.display_name)

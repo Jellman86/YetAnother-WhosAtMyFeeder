@@ -46,6 +46,7 @@
     import { loadSpeciesDetailModal } from '../components/lazy-dialogs';
     import { rowFigureFor } from '../leaderboard/row-figure';
     import { defaultLeaderboardChartPreferences } from '../leaderboard/chart-defaults';
+    import { timelineTooltipFooter } from '../leaderboard/timeline-tooltip';
     import { buildLeaderboardAnalysisPromptConfig } from '../leaderboard/analysis-config';
     import {
         activityTimestampForMode,
@@ -1649,7 +1650,15 @@
                             title: (items) => indexedPoints[items[0]?.dataIndex]?.point.label ?? '',
                             label: (item) => {
                                 return `${item.dataset.label ?? ''}: ${formatMetricValue(item.parsed.y ?? 0)}`;
-                            }
+                            },
+                            footer: (items) => timelineTooltipFooter(
+                                items,
+                                isStacked,
+                                (total) => $_('leaderboard.tooltip_total_captures', {
+                                    values: { count: formatMetricValue(total) },
+                                    default: 'Total captures: {count}'
+                                })
+                            )
                         }
                     }
                 },
