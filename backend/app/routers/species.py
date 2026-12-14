@@ -23,7 +23,7 @@ from app.services.sealed_species_counts import (
     with_sealed_species,
 )
 from app.utils.calendar_day import instance_timezone, local_date
-from app.repositories.species_repository import SpeciesRepository
+from app.repositories.species_repository import SpeciesRepository, fold_species_search_text
 from app.models import (
     DailyTotalsCoverage,
     SpeciesStats,
@@ -569,7 +569,7 @@ async def search_species(
 
     async with get_db() as db:
         if q:
-            q_lower = q.lower()
+            q_folded = fold_species_search_text(q)
             labels = [label for label in get_classifier().labels if not should_hide_species_label(label)]
             # Each source keeps its own budget: truncating the union let a
             # model whose label list matched the query fifty times push every
@@ -577,11 +577,11 @@ async def search_species(
             # can only offer what this search returns (#311).
             stored_matches = [
                 label
-                for label in await SpeciesRepository(db).search_labels(q_lower, lang)
+                for label in await SpeciesRepository(db).search_labels(q, lang, limit=limit * 4)
                 if not should_hide_species_label(label)
             ][:limit]
             label_budget = max(limit - len(stored_matches), limit // 2)
-            label_matches = [label for label in labels if q_lower in label.lower()][:label_budget]
+            label_matches = [label for label in labels if q_folded in fold_species_search_text(label)][:label_budget]
 
             seen = set()
             matches = [m for m in label_matches + stored_matches if not (m in seen or seen.add(m))]

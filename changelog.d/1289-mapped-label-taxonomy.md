@@ -1,0 +1,1 @@
+- Model labels with dropped apostrophes (such as "Krupers nuthatch" or "Audouins gull") now resolve to their scientific and localized common names using the bundled model output mappings, clearing stale not-found cache entries and repairing unresolved history rows automatically.

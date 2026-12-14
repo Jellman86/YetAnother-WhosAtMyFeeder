@@ -6,6 +6,7 @@ import httpx
 import structlog
 
 from app.services.localized_names import localized_names
+from app.services.model_output_mapping import model_output_mapping
 from app.services.species_reference import species_reference
 from typing import Any, Optional, Dict
 from datetime import datetime
@@ -138,8 +139,34 @@ class TaxonomyService:
                     self._client = httpx.AsyncClient(timeout=10.0)
         return self._client
 
+    async def _resolve_mapped_taxon(
+        self,
+        query_name: str,
+        *,
+        model_sha256: Optional[str] = None,
+        output_index: Optional[int] = None,
+    ) -> Optional[str]:
+        if model_output_mapping.loaded:
+            return model_output_mapping.resolve_taxon(
+                query_name,
+                model_sha256=model_sha256,
+                output_index=output_index,
+            )
+        return await asyncio.to_thread(
+            model_output_mapping.resolve_taxon,
+            query_name,
+            model_sha256=model_sha256,
+            output_index=output_index,
+        )
+
     async def get_names(
-        self, query_name: str, db: Optional[aiosqlite.Connection] = None, force_refresh: bool = False
+        self,
+        query_name: str,
+        db: Optional[aiosqlite.Connection] = None,
+        force_refresh: bool = False,
+        *,
+        model_sha256: Optional[str] = None,
+        output_index: Optional[int] = None,
     ) -> Dict[str, Optional[str]]:
         """
         Get both scientific and common names for a given name.
@@ -150,20 +177,47 @@ class TaxonomyService:
         saves or offers an identity checks that flag first and keeps no scientific name: the text is
         what was asked, not a scientific name anything resolved (#1166).
         """
+        mapped_taxon = await self._resolve_mapped_taxon(
+            query_name,
+            model_sha256=model_sha256,
+            output_index=output_index,
+        )
+        has_distinct_mapped_taxon = bool(mapped_taxon and mapped_taxon.casefold() != query_name.strip().casefold())
+
         # 1. Check Cache (skip if forcing refresh)
         if not force_refresh:
+            if has_distinct_mapped_taxon and mapped_taxon:
+                cached_mapped = await self._get_from_cache(mapped_taxon, db=db)
+                if cached_mapped:
+                    if not cached_mapped.get("is_not_found"):
+                        return cached_mapped
+                    if str(cached_mapped.get("scientific_name") or "").strip().casefold() == mapped_taxon.casefold():
+                        return _not_found(query_name)
             cached = await self._get_from_cache(query_name, db=db)
             if cached:
                 if cached.get("is_not_found"):
-                    return _not_found(query_name)
-                return cached
+                    # A known model output mapping supersedes a previously recorded miss
+                    # for the raw label (e.g. dropped apostrophes like "Krupers nuthatch").
+                    if not has_distinct_mapped_taxon:
+                        return _not_found(query_name)
+                else:
+                    return cached
 
         # 2. Lookup from iNaturalist (Base)
         # We always need iNat for the taxa_id and scientific name structure
-        log.info("Taxonomy lookup (iNaturalist)", query=query_name, force_refresh=force_refresh)
+        log.info(
+            "Taxonomy lookup (iNaturalist)",
+            query=query_name,
+            mapped_taxon=mapped_taxon if has_distinct_mapped_taxon else None,
+            force_refresh=force_refresh,
+        )
 
-        # Try raw name first, then try splitting parentheticals if it looks like an alias
-        lookup_names = [query_name]
+        # Prefer an unambiguous mapped binomial from model_output_mappings.json, then raw name and parentheticals.
+        lookup_names: list[str] = []
+        if has_distinct_mapped_taxon and mapped_taxon:
+            lookup_names.append(mapped_taxon)
+        if query_name not in lookup_names:
+            lookup_names.append(query_name)
         left, right = _parenthetical_aliases(query_name)
         if left or right:
             if left and left not in lookup_names:
@@ -189,7 +243,14 @@ class TaxonomyService:
             # needs for every covered species. Placed here it costs nothing and
             # gives offline installs, and installs riding out an outage, a name.
             # Local SQLite reads, so off the event loop (CLAUDE.md 4).
-            reference_hit = await asyncio.to_thread(species_reference.lookup, query_name, settings.ebird.locale)
+            reference_hit = None
+            reference_candidates = (mapped_taxon, query_name) if has_distinct_mapped_taxon else (query_name,)
+            for candidate in reference_candidates:
+                if not candidate:
+                    continue
+                reference_hit = await asyncio.to_thread(species_reference.lookup, candidate, settings.ebird.locale)
+                if reference_hit:
+                    break
             if reference_hit:
                 # The reference ships English only. A locale the owner has already
                 # pulled from eBird names the bird in their language even now,

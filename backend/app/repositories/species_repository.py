@@ -2,10 +2,18 @@
 
 from datetime import datetime
 from collections.abc import Sequence
+import unicodedata
 
 import aiosqlite
 
 from app.utils.species_aliases import looks_like_scientific_name, parse_species_alias_label
+
+
+def fold_species_search_text(value: str | None) -> str:
+    """Normalize and casefold text for Unicode-aware species search."""
+    if not value:
+        return ""
+    return unicodedata.normalize("NFC", value).casefold()
 
 
 # The picker can rank from the covering index alone. Require the index because older
@@ -146,7 +154,25 @@ class SpeciesRepository:
                ORDER BY COALESCE(is_not_found, 0) ASC LIMIT 1""",
             (name, name, name),
         ) as cursor:
-            return await cursor.fetchone()
+            row = await cursor.fetchone()
+        if row is not None or name.isascii():
+            return row
+        target = fold_species_search_text(name)
+        if not target:
+            return None
+        async with self.db.execute(
+            """SELECT scientific_name, COALESCE(manual_common_name, common_name), taxa_id,
+                      manual_common_name, COALESCE(is_not_found, 0), common_name
+               FROM taxonomy_cache
+               ORDER BY COALESCE(is_not_found, 0) ASC"""
+        ) as cursor:
+            for candidate in await cursor.fetchall():
+                if any(
+                    value and fold_species_search_text(str(value)) == target
+                    for value in (candidate[0], candidate[5], candidate[3])
+                ):
+                    return candidate[:5]
+        return None
 
     async def _name_for_reader(self, row: aiosqlite.Row, language: str) -> tuple[str | None, str | None, int | None]:
         scientific_name, common_name, taxa_id, manual_common_name = row[0], row[1], row[2], row[3]
@@ -167,11 +193,19 @@ class SpeciesRepository:
         trusted only when it points at one species: in the reader's own language first, then across
         every language. A name two species share is left unresolved rather than guessed.
         """
+        target = fold_species_search_text(candidate)
+        if not target:
+            return None
+        # SQLite LOWER() folds ASCII only, so compare translated names in Python.
         async with self.db.execute(
-            "SELECT DISTINCT taxa_id, language_code FROM taxonomy_translations WHERE LOWER(common_name) = LOWER(?)",
-            (candidate,),
+            "SELECT DISTINCT taxa_id, language_code, common_name FROM taxonomy_translations"
         ) as cursor:
-            matches = await cursor.fetchall()
+            rows = await cursor.fetchall()
+        matches = [
+            (taxa_id, language_code)
+            for taxa_id, language_code, common_name in rows
+            if common_name and fold_species_search_text(str(common_name)) == target
+        ]
         in_reader_language = {taxa_id for taxa_id, language_code in matches if language_code == language}
         every_language = {taxa_id for taxa_id, _ in matches}
         candidates = in_reader_language or every_language
@@ -274,36 +308,68 @@ class SpeciesRepository:
             )
         await self.db.commit()
 
-    async def search_labels(self, query: str, language: str) -> list[str]:
-        pattern = f"%{query.casefold()}%"
+    async def search_labels(self, query: str, language: str, *, limit: int | None = None) -> list[str]:
+        """Search cached, translated, and recorded species labels with full Unicode case folding.
+
+        SQLite's built-in LOWER() and LIKE only fold ASCII, so non-ASCII scripts
+        such as Cyrillic or accented Latin must be folded in Python (#1288).
+        """
+        needle = fold_species_search_text(query.strip())
+        if not needle:
+            return []
+        if limit is not None and limit <= 0:
+            return []
+
         labels: list[str] = []
+        seen: set[str] = set()
+
+        def _collect(values: Sequence[object]) -> bool:
+            for value in values:
+                if not value:
+                    continue
+                text = str(value)
+                if text in seen:
+                    continue
+                seen.add(text)
+                labels.append(text)
+                if limit is not None and len(labels) >= limit:
+                    return True
+            return False
+
+        def _row_matches(values: Sequence[object]) -> bool:
+            return any(value and needle in fold_species_search_text(str(value)) for value in values)
+
         async with self.db.execute(
-            """SELECT scientific_name, COALESCE(manual_common_name, common_name)
-               FROM taxonomy_cache WHERE LOWER(scientific_name) LIKE ?
-                  OR LOWER(common_name) LIKE ? OR LOWER(manual_common_name) LIKE ?""",
-            (pattern, pattern, pattern),
+            "SELECT scientific_name, common_name, manual_common_name FROM taxonomy_cache"
         ) as cursor:
-            for row in await cursor.fetchall():
-                labels.extend(value for value in row if value)
+            for scientific_name, common_name, manual_common_name in await cursor.fetchall():
+                if _row_matches((scientific_name, common_name, manual_common_name)):
+                    if _collect((scientific_name, manual_common_name or common_name)):
+                        return labels
+
         if language != "en":
             async with self.db.execute(
-                """SELECT tc.scientific_name, COALESCE(tc.manual_common_name, tc.common_name)
+                """SELECT tt.common_name, tc.scientific_name, COALESCE(tc.manual_common_name, tc.common_name)
                    FROM taxonomy_translations tt
                    JOIN taxonomy_cache tc ON tc.taxa_id = tt.taxa_id
-                   WHERE tt.language_code = ? AND LOWER(tt.common_name) LIKE ?""",
-                (language, pattern),
+                   WHERE tt.language_code = ?""",
+                (language,),
             ) as cursor:
-                for row in await cursor.fetchall():
-                    labels.extend(value for value in row if value)
+                for translated_name, scientific_name, effective_common in await cursor.fetchall():
+                    if _row_matches((translated_name,)):
+                        if _collect((scientific_name, effective_common)):
+                            return labels
+
         async with self.db.execute(
-            """SELECT DISTINCT display_name, category_name, scientific_name, common_name FROM detections
-               WHERE is_hidden = 0 AND (LOWER(COALESCE(display_name,'')) LIKE ?
-                 OR LOWER(COALESCE(category_name,'')) LIKE ? OR LOWER(COALESCE(scientific_name,'')) LIKE ?
-                 OR LOWER(COALESCE(common_name,'')) LIKE ?)""",
-            (pattern, pattern, pattern, pattern),
+            """SELECT DISTINCT display_name, category_name, scientific_name, common_name
+               FROM detections
+               WHERE is_hidden = 0"""
         ) as cursor:
             for row in await cursor.fetchall():
-                labels.extend(value for value in row if value)
+                if _row_matches(row):
+                    if _collect(row):
+                        return labels
+
         return labels
 
     async def most_detected_labels(self) -> list[str]:
