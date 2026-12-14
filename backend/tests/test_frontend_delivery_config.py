@@ -224,3 +224,19 @@ def test_api_json_is_compressed_without_touching_streams_or_media(config_path: P
             assert "image/png" not in line
             assert "audio/" not in line
             assert "mpegurl" not in line
+
+
+@pytest.mark.parametrize(("config_path", "backend_upstream"), FRONTEND_NGINX_UPSTREAMS)
+def test_api_uploads_allow_the_documented_revalidation_payload(
+    config_path: Path,
+    backend_upstream: str,
+) -> None:
+    """The quarantine revalidation card allows three 25 MiB photos and a 32 MiB clip."""
+    config = config_path.read_text(encoding="utf-8")
+    block_start = config.index("location /api/ {")
+    block_end = config.index("\n    }", block_start)
+    block = config[block_start:block_end]
+
+    assert f"proxy_pass {backend_upstream}/api/;" in block
+    assert "client_max_body_size 128m;" in block
+    assert "client_max_body_size 1m;" not in block
