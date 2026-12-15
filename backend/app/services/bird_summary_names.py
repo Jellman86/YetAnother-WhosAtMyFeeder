@@ -10,9 +10,22 @@ from __future__ import annotations
 
 from typing import Iterable, Mapping, Optional
 
+from app.config import settings
+from app.services.localized_names import localized_names as localized_name_store
+from app.services.model_output_mapping import model_output_mapping
 from app.services.model_taxon_map import scientific_name_from_label
 from app.services.species_catalog_resolver import SpeciesCatalogResolver, species_catalog_resolver
-from app.services.species_names import SpeciesIdentityNames, SpeciesNameLookup, species_name_lookup, vernacular_case
+from app.services.species_names import (
+    SpeciesIdentityNames,
+    SpeciesNameLookup,
+    normalize_language,
+    species_name_lookup,
+    vernacular_case,
+)
+from app.services.species_reference import species_reference
+from app.utils.canonical_species import should_hide_species_label
+
+_SQLITE_IN_CHUNK_SIZE = 500
 
 
 def summary_labels(summaries: Mapping[str, dict]) -> list[str]:
@@ -73,6 +86,21 @@ def reading_lookup_label(label: str) -> str:
     return scientific_name_from_label(label) or label.strip()
 
 
+def _resolve_reading_scientific_name(label: str) -> tuple[str | None, str | None]:
+    """Resolve a raw reading label locally to ``(scientific_name, fallback_english_common)``."""
+    cleaned = label.strip()
+    if not cleaned or should_hide_species_label(cleaned):
+        return None, None
+    scientific = scientific_name_from_label(cleaned) or model_output_mapping.resolve_taxon(cleaned)
+    if scientific:
+        return scientific, None
+    ref = species_reference.lookup(cleaned)
+    if ref and ref.get("scientific_name"):
+        common = str(ref["common_name"]).strip() if ref.get("common_name") else None
+        return str(ref["scientific_name"]).strip(), common or None
+    return None, None
+
+
 def resolve_reading_names(
     readings: Iterable[tuple[str, int | None]],
     language: str,
@@ -81,17 +109,103 @@ def resolve_reading_names(
     lookup: SpeciesNameLookup = species_name_lookup,
 ) -> dict[tuple[str, int | None], SpeciesIdentityNames]:
     """Name a page of readings in one batch, including common-name-only model outputs."""
-    if not resolver.ensure_loaded():
-        return {}
-    identities = {}
+    tag = normalize_language(language)
+    catalog_loaded = resolver.ensure_loaded()
+    identities: dict[tuple[str, int | None], int] = {}
+    fallback_sci: dict[tuple[str, int | None], tuple[str, str | None]] = {}
+
     for label, index in readings:
-        species_id = resolver.cached_species_id_for_recorded_output(index, label)
-        if species_id is None:
-            species_id = resolver.cached_species_id_for_name(reading_lookup_label(label))
+        cleaned = str(label or "").strip()
+        if not cleaned or should_hide_species_label(cleaned):
+            continue
+        species_id: int | None = None
+        if catalog_loaded:
+            species_id = resolver.cached_species_id_for_recorded_output(index, cleaned)
+            if species_id is None:
+                species_id = resolver.cached_species_id_for_name(reading_lookup_label(cleaned))
         if species_id is not None:
-            identities[label, index] = species_id
-    names = lookup.resolve(identities.values(), language=language)
-    return {key: names[species_id] for key, species_id in identities.items() if species_id in names}
+            identities[(label, index)] = species_id
+            continue
+
+        sci, ref_en_common = _resolve_reading_scientific_name(cleaned)
+        if not sci:
+            continue
+        if catalog_loaded:
+            species_id = resolver.cached_species_id_for_name(sci)
+            if species_id is not None:
+                identities[(label, index)] = species_id
+                continue
+        fallback_sci[(label, index)] = (sci, ref_en_common)
+
+    resolved: dict[tuple[str, int | None], SpeciesIdentityNames] = {}
+    needs_local_non_en: dict[tuple[str, int | None], tuple[str, str | None, int | None]] = {}
+
+    if identities:
+        catalog_ids = identities.values()
+        names = lookup.resolve(catalog_ids, language=tag)
+        language_names_fn = getattr(lookup, "language_names", None)
+        lang_names = language_names_fn(catalog_ids, language=tag) if tag != "en" and callable(language_names_fn) else {}
+        for key, species_id in identities.items():
+            found = names.get(species_id)
+            if not found:
+                continue
+            if tag != "en" and callable(language_names_fn):
+                lang_entry = lang_names.get(species_id)
+                if (lang_entry is None or not lang_entry.in_language) and found.scientific:
+                    needs_local_non_en[key] = (found.scientific, found.display, species_id)
+                    continue
+            resolved[key] = SpeciesIdentityNames(
+                display=found.display,
+                scientific=found.scientific,
+                species_id=species_id,
+            )
+
+    for key, (sci, ref_en_common) in fallback_sci.items():
+        if tag != "en":
+            needs_local_non_en[key] = (sci, ref_en_common, None)
+        else:
+            common = ref_en_common
+            if not common:
+                ref = species_reference.lookup(sci)
+                if ref and ref.get("common_name"):
+                    common = str(ref["common_name"]).strip() or None
+            resolved[key] = SpeciesIdentityNames(display=common or sci, scientific=sci, species_id=None)
+
+    if needs_local_non_en:
+        sci_by_key = {sci.strip().casefold(): sci.strip() for sci, _fallback, _sid in needs_local_non_en.values()}
+        localized_by_sci: dict[str, str] = {}
+
+        configured = settings.ebird.locale
+        ebird_locale = configured if normalize_language(configured) == tag else tag
+        sci_values = list(sci_by_key.values())
+        for start in range(0, len(sci_values), _SQLITE_IN_CHUNK_SIZE):
+            chunk = sci_values[start : start + _SQLITE_IN_CHUNK_SIZE]
+            ebird_hits = localized_name_store.lookup_many(chunk, ebird_locale)
+            for sci_key, localized in ebird_hits.items():
+                if localized:
+                    localized_by_sci[sci_key] = localized
+
+        still_missing = [sci_text for sci_key, sci_text in sci_by_key.items() if sci_key not in localized_by_sci]
+        if still_missing:
+            ref_hits = species_reference.localized_names_many(still_missing, tag)
+            for sci_key, localized in ref_hits.items():
+                if localized:
+                    localized_by_sci[sci_key] = localized
+
+        for key, (sci, fallback_display, species_id) in needs_local_non_en.items():
+            sci_key = sci.strip().casefold()
+            display = localized_by_sci.get(sci_key) or fallback_display
+            if not display:
+                ref = species_reference.lookup(sci)
+                if ref and ref.get("common_name"):
+                    display = str(ref["common_name"]).strip() or None
+            resolved[key] = SpeciesIdentityNames(
+                display=display or sci,
+                scientific=sci,
+                species_id=species_id,
+            )
+
+    return resolved
 
 
 def reading_names(
@@ -101,9 +215,11 @@ def reading_names(
     *,
     stored_scientific: Optional[str] = None,
     stored_common: Optional[str] = None,
+    manual_common_name: Optional[str] = None,
 ) -> dict:
     """A reading the catalogue cannot name keeps its stored names, with the label as a fallback."""
     if found:
-        common = vernacular_case(found.display) if found.display else None
+        common = manual_common_name or (vernacular_case(found.display) if found.display else None)
         return {"label": label, "scientific_name": found.scientific, "common_name": common, "score": score}
-    return {"label": label, "scientific_name": stored_scientific, "common_name": stored_common, "score": score}
+    common = manual_common_name or stored_common
+    return {"label": label, "scientific_name": stored_scientific, "common_name": common, "score": score}

@@ -70,6 +70,20 @@ describe('withReadings', () => {
         expect(next.video_reading).toBeNull();
     });
 
+    it('keeps video_reading for agreeing and non-disagreeing records while clearing snapshot_reading', () => {
+        const shown = { ...listRow, reading_agreement: 'disagree', snapshot_reading: snapshot, video_reading: video } as Detection;
+        const bullfinchVideo = { label: 'Eurasian bullfinch', scientific_name: 'Pyrrhula pyrrhula', common_name: 'Снегирь', score: 0.93 };
+        const next = withReadings(shown, {
+            ...listRow,
+            reading_agreement: 'agree',
+            snapshot_reading: null,
+            video_reading: bullfinchVideo
+        } as Detection);
+        expect(next.reading_agreement).toBe('agree');
+        expect(next.snapshot_reading).toBeNull();
+        expect(next.video_reading).toEqual(bullfinchVideo);
+    });
+
     it('takes the finished video reading from the same answer as its comparison, and keeps owner edits', () => {
         const opened = { ...listRow, video_classification_status: 'processing', video_classification_label: undefined, video_classification_score: undefined,
             manual_tagged: true, classification_input: { source: 'owner_species_choice' }, display_name: 'Chosen by the owner' } as Detection;

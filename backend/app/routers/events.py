@@ -32,6 +32,7 @@ from app.services.auto_video_classifier_service import auto_video_classifier
 from app.services.media_cache import media_cache
 from app.services.archive_service import archive_service, retry_due_at
 from app.services.broadcaster import broadcaster
+from app.services import detection_presenter
 from app.services.detection_presenter import (
     LOCALIZED_NAME_CONCURRENCY,
     PresentationScope,
@@ -1246,6 +1247,11 @@ async def present_events(
         if event.taxa_id is None and event.scientific_name is not None
     ]
     local_localized_names = await resolve_local_localized_names(local_fallback_items, scope.language)
+    precomputed_reading_names = (
+        await detection_presenter.resolve_event_reading_names(events, scope.language)
+        if scope.is_owner and scope.include_reading_names
+        else None
+    )
 
     async with get_db() as db:
         response_events = await present_detections(
@@ -1255,6 +1261,7 @@ async def present_events(
             clip_availability=clip_availability,
             manual_observations=manual_observation_metadata,
             local_localized_names=local_localized_names,
+            precomputed_reading_names=precomputed_reading_names,
         )
 
     if selected_fields:

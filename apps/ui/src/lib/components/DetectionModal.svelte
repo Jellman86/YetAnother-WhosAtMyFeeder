@@ -57,7 +57,7 @@
     import RecordReadings from './record/RecordReadings.svelte';
     import SecondOpinionPanel from './record/SecondOpinionPanel.svelte';
     import { candidateRequestSpecies } from '../utils/second-opinion';
-    import { readingDisagreement, readingNamingInput } from './record/reading-agreement';
+    import { readingDisagreement, readingNamingInput, videoReadingDisplayName } from './record/reading-agreement';
     import { currentMoment, groupCandidatesIntoMoments, outlineLabelClass, outlineLabelPlace, preferredCandidate, type FrameMoment } from '../utils/frame-moments';
     import { WholeScenePeek } from '../utils/whole-scene-peek.svelte';
     import { photoFitFor, type PhotoFit } from '../utils/photo-fit';
@@ -217,9 +217,13 @@
     // place of the video result card and of the held-back notice, which would say the same twice.
     const readings = $derived(authStore.hasOwnerAccess ? readingDisagreement(detection) : null);
     const videoReadingName = $derived(
-        detection.video_classification_label === detection.scientific_name
-            ? $birdNames(detection, settingsStore.displayCommonNames, settingsStore.scientificNamePrimary).primary
-            : (detection.video_classification_label ?? '')
+        videoReadingDisplayName(
+            detection,
+            settingsStore.displayCommonNames,
+            settingsStore.scientificNamePrimary,
+            $birdNames,
+            $_('common.unknown_bird', { default: 'Unknown bird' })
+        )
     );
     const isManualObservation = $derived(detection.observation_source === 'manual_upload');
     // An uploaded video is kept with the observation and serves photo choices and

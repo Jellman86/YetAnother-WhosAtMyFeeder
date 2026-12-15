@@ -128,7 +128,8 @@ class Detection(APIModel):
     video_classification_input_source: str | None = None
     video_classification_diagnostics: dict[str, object] | None = None
     # Owner-only: whether the snapshot and video readings name the same bird, None when never
-    # compared (#804). Both readings are given, named, only when they disagree.
+    # compared (#804). video_reading is populated whenever a video label is present (#1302);
+    # snapshot_reading is populated when the two readings disagree.
     reading_agreement: ReadingAgreement | None = None
     snapshot_reading: ClassificationReading | None = None
     video_reading: ClassificationReading | None = None
