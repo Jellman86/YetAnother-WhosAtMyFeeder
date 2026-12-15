@@ -100,6 +100,7 @@ async def get_visits(
         ask_frigate_about={
             str(header["representative_event"]) for header in headers if header.get("representative_event")
         },
+        use_availability_cache=True,
     )
     by_id = {event.frigate_event: event for event in presented}
     visits = []

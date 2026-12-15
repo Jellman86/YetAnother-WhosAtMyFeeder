@@ -1,8 +1,10 @@
-"""Short-lived Frigate event answers shared by every events-list request.
+"""Short-lived upstream Frigate event answers shared across concurrent requests.
 
-Concurrent page loads otherwise ask Frigate about the same events independently.
-This coordinator provides stale-while-revalidate reads, one in-flight request per
-event and a process-wide concurrency limit.
+Concurrent list loads otherwise ask Frigate about the same events independently.
+This coordinator deduplicates in-flight checks per event, caps process-wide
+upstream concurrency, and briefly caches authoritative Frigate answers
+(``found`` and ``not_found``) without caching transient errors or local media
+flags.
 """
 
 from __future__ import annotations
@@ -19,8 +21,10 @@ from app.services.frigate_event_check import EventAvailability
 log = structlog.get_logger()
 
 DEFAULT_TTL_SECONDS = 60.0
+DEFAULT_INCOMPLETE_FOUND_TTL_SECONDS = 10.0
+DEFAULT_NOT_FOUND_TTL_SECONDS = 30.0
 DEFAULT_MAX_ENTRIES = 2048
-DEFAULT_CONCURRENCY = 6
+DEFAULT_CONCURRENCY = 12
 
 AvailabilityCheck = Callable[[str], Awaitable[EventAvailability]]
 
@@ -32,17 +36,21 @@ class _CachedAvailability:
 
 
 class FrigateEventAvailability:
-    """Deduplicate, bound and briefly cache event availability checks."""
+    """Deduplicate, bound, and briefly cache upstream Frigate availability checks."""
 
     def __init__(
         self,
         *,
         ttl_seconds: float = DEFAULT_TTL_SECONDS,
+        incomplete_found_ttl_seconds: float = DEFAULT_INCOMPLETE_FOUND_TTL_SECONDS,
+        not_found_ttl_seconds: float = DEFAULT_NOT_FOUND_TTL_SECONDS,
         max_entries: int = DEFAULT_MAX_ENTRIES,
         concurrency: int = DEFAULT_CONCURRENCY,
         clock: Callable[[], float] | None = None,
     ) -> None:
         self._ttl = max(0.0, float(ttl_seconds))
+        self._incomplete_found_ttl = max(0.0, float(incomplete_found_ttl_seconds))
+        self._not_found_ttl = max(0.0, float(not_found_ttl_seconds))
         self._max_entries = max(1, int(max_entries))
         self._clock = clock or time.monotonic
         self._cache: dict[str, _CachedAvailability] = {}
@@ -50,42 +58,73 @@ class FrigateEventAvailability:
         self._concurrency = max(1, int(concurrency))
         self._semaphore = asyncio.Semaphore(self._concurrency)
 
-    def cached(self, event_id: str, *, allow_stale: bool = False) -> EventAvailability | None:
-        """Return a cached answer, optionally while it is being refreshed."""
+    def cached(self, event_id: str) -> EventAvailability | None:
+        """Return a fresh cached upstream answer, or ``None`` if absent or expired."""
         entry = self._cache.get(event_id)
         if entry is None:
             return None
-        if not allow_stale and entry.expires_at <= self._clock():
+        if entry.expires_at <= self._clock():
+            self._cache.pop(event_id, None)
             return None
+        # Refresh insertion position for LRU eviction.
+        self._cache.pop(event_id, None)
+        self._cache[event_id] = entry
         return entry.value.copy()
 
-    async def resolve(self, event_id: str, check: AvailabilityCheck) -> EventAvailability:
-        """Return a fresh answer, joining an identical check already in flight."""
-        cached = self.cached(event_id)
-        if cached is not None:
-            return cached
+    def invalidate(self, event_id: str) -> None:
+        """Remove any cached answer for ``event_id``."""
+        self._cache.pop(event_id, None)
+
+    async def resolve(
+        self,
+        event_id: str,
+        check: AvailabilityCheck,
+        *,
+        use_cache: bool = True,
+    ) -> EventAvailability:
+        """Return an upstream answer, joining an active check for ``event_id`` when present.
+
+        When ``use_cache`` is ``True``, a fresh cached ``found`` or ``not_found`` answer
+        is returned immediately. When ``use_cache`` is ``False``, cached entries are
+        skipped, while any already-running check is still joined and its authoritative
+        answer refreshes the cache.
+        """
+        if use_cache:
+            cached = self.cached(event_id)
+            if cached is not None:
+                return cached
         task = self._inflight.get(event_id)
         if task is None:
             task = self._start(event_id, check)
         return (await asyncio.shield(task)).copy()
 
-    async def resolve_many(self, event_ids: Iterable[str], check: AvailabilityCheck) -> dict[str, EventAvailability]:
+    async def resolve_many(
+        self,
+        event_ids: Iterable[str],
+        check: AvailabilityCheck,
+        *,
+        use_cache: bool = True,
+    ) -> dict[str, EventAvailability]:
         """Resolve unique event ids while preserving their first-seen order."""
         unique_ids = list(dict.fromkeys(event_ids))
-        answers = await asyncio.gather(*(self.resolve(event_id, check) for event_id in unique_ids))
+        if not unique_ids:
+            return {}
+        answers = await asyncio.gather(*(self.resolve(event_id, check, use_cache=use_cache) for event_id in unique_ids))
         return dict(zip(unique_ids, answers, strict=True))
 
-    def refresh(self, event_ids: Iterable[str], check: AvailabilityCheck) -> None:
-        """Start missing or stale checks without making the current response wait."""
-        for event_id in dict.fromkeys(event_ids):
-            if self.cached(event_id) is None and event_id not in self._inflight:
-                self._start(event_id, check)
+    def _ttl_for(self, answer: EventAvailability) -> float:
+        status = answer["frigate_event_check"]
+        if status == "found":
+            return self._ttl if answer.get("has_clip") else self._incomplete_found_ttl
+        if status == "not_found":
+            return self._not_found_ttl
+        return 0.0
 
     def _start(self, event_id: str, check: AvailabilityCheck) -> asyncio.Task[EventAvailability]:
         async def run() -> EventAvailability:
             try:
                 async with self._semaphore:
-                    answer = await check(event_id)
+                    answer = (await check(event_id)).copy()
                 if answer["frigate_event_check"] in {"found", "not_found"}:
                     self._store(event_id, answer)
                 return answer
@@ -102,24 +141,36 @@ class FrigateEventAvailability:
             except asyncio.CancelledError:
                 pass
             except Exception as error:  # pragma: no cover - checks normally return a failed answer
-                log.warning("Background Frigate event check failed", event_id=event_id, error=str(error))
+                log.warning("Frigate event availability check failed", event_id=event_id, error=str(error))
 
         task.add_done_callback(report_failure)
         return task
 
     def _store(self, event_id: str, answer: EventAvailability) -> None:
+        ttl = self._ttl_for(answer)
+        if ttl <= 0.0:
+            self._cache.pop(event_id, None)
+            return
         now = self._clock()
         self._cache.pop(event_id, None)
-        self._cache[event_id] = _CachedAvailability(answer.copy(), now + self._ttl)
-        # Expired answers remain useful as stale-while-revalidate fallbacks. In
-        # particular, refreshing one event must not discard another event's last
-        # successful answer while that event is still in flight (or if its refresh
-        # fails). The entry bound below is the cache's eviction policy.
-        while len(self._cache) > self._max_entries:
-            self._cache.pop(next(iter(self._cache)))
+        self._cache[event_id] = _CachedAvailability(answer.copy(), now + ttl)
+        if len(self._cache) > self._max_entries:
+            expired = [key for key, entry in self._cache.items() if entry.expires_at <= now]
+            for key in expired:
+                self._cache.pop(key, None)
+            while len(self._cache) > self._max_entries:
+                self._cache.pop(next(iter(self._cache)))
+
+    def reset(self) -> None:
+        """Synchronously cancel pending checks and clear cached answers."""
+        for task in list(self._inflight.values()):
+            task.cancel()
+        self._inflight.clear()
+        self._cache.clear()
+        self._semaphore = asyncio.Semaphore(self._concurrency)
 
     async def clear(self) -> None:
-        """Cancel pending checks and clear answers; used by tests and shutdown."""
+        """Cancel pending checks and clear cached answers; used by tests and shutdown."""
         tasks = list(self._inflight.values())
         for task in tasks:
             task.cancel()
@@ -128,12 +179,6 @@ class FrigateEventAvailability:
         self._inflight.clear()
         self._cache.clear()
         self._semaphore = asyncio.Semaphore(self._concurrency)
-
-    async def wait_for_refreshes(self) -> None:
-        """Wait for the currently scheduled refreshes; useful for deterministic tests."""
-        tasks = list(self._inflight.values())
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
 
 
 frigate_event_availability = FrigateEventAvailability()

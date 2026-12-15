@@ -803,9 +803,11 @@ async def lifespan(app: FastAPI):
 
     # Shutdown
     from app.services.audio.source_backfill import stop_audio_source_backfill
+    from app.services.frigate_event_availability import frigate_event_availability
 
     # Before anything closes the database it writes to.
     await stop_audio_source_backfill(audio_source_backfill_task)
+    await frigate_event_availability.clear()
     if revalidation_task is not None:
         revalidation_task.cancel()
         try:

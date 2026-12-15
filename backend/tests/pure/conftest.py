@@ -75,3 +75,15 @@ def forget_sealed_daily_totals():
 @pytest.fixture
 def cleanup_async_singletons():
     pass
+
+
+@pytest.fixture(autouse=True)
+def clear_frigate_event_availability():
+    """Keep cached Frigate availability answers from leaking between pure tests."""
+    module = sys.modules.get("app.services.frigate_event_availability")
+    if module is not None:
+        module.frigate_event_availability.reset()
+    yield
+    module = sys.modules.get("app.services.frigate_event_availability")
+    if module is not None:
+        module.frigate_event_availability.reset()
