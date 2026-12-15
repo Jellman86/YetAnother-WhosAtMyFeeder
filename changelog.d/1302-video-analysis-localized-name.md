@@ -1,0 +1,1 @@
+- The Video analysis card in an open record now shows the species name in your selected language and naming preference (including custom common-name overrides and Unknown bird labels) instead of the raw English model label when the video result agrees with or was not compared against the snapshot (#1302).

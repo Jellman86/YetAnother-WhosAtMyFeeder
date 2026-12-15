@@ -711,7 +711,7 @@ async def test_event_and_visit_lists_skip_reading_evidence_and_its_name_lookup(p
         )
         await db.commit()
     resolve_readings = AsyncMock(return_value={})
-    monkeypatch.setattr(detection_presenter, "_disagreeing_readings", resolve_readings)
+    monkeypatch.setattr(detection_presenter, "resolve_event_reading_names", resolve_readings)
     owner_headers = {"Authorization": f"Bearer {create_access_token('owner')}"}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture") as client:
         owner = await client.get(path, headers=owner_headers)

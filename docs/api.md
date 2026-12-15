@@ -1043,12 +1043,15 @@ no catalogued bird, a different video name below the naming floor (the lower of 
 the naming threshold), a species one of the two models cannot name, a first name borrowed from
 Frigate's sub-label, and a model the catalogue does not hold. `null` means the stored result has
 no comparison. This includes results recorded before this field existed and jobs that finished using
-only the fallback snapshot. Scoring a snapshot directly does not replace a stored video result. With
-`disagree`, `snapshot_reading` and `video_reading` give each reading as `label` (as the model gave
-it), `scientific_name`, `common_name` and `score`. The names come from the species catalogue in the
-reader's language, as a visit's own name does; a reading the catalogue cannot name keeps the names
-stored with it (the snapshot) or none (the video), and is shown by its label. Both are `null`
-otherwise. The comparison is evidence for the record. Naming still uses its usual rules. To read
+only the fallback snapshot. Scoring a snapshot directly does not replace a stored video result.
+Whenever a capture has a non-empty `video_classification_label`, `video_reading` gives the video
+reading as `label` (as the model gave it, or `Unknown Bird` for hidden/unknown placeholders),
+`scientific_name`, `common_name` and `score` (#1302). When `reading_agreement` is `disagree`,
+`snapshot_reading` gives the snapshot reading in the same shape; otherwise `snapshot_reading` is
+`null`. The names come from the owner's manual override, the species catalogue, local eBird names,
+or the bundled IOC reference in the reader's language; a reading that cannot be resolved keeps its
+stored names (the snapshot, or the event's names on `agree`) or none, and is shown by its label.
+The comparison is evidence for the record. Naming still uses its usual rules. To read
 these fields, request an exact `event_id`, use `fields=detail`, or select the fields explicitly.
 Guest responses and list projections omit all three.
 

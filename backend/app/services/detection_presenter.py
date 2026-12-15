@@ -23,7 +23,7 @@ from app.repositories.detection_repository import Detection as StoredDetection
 from app.services.frigate_event_check import EventAvailability
 from app.services.localized_names import localized_names as localized_name_store
 from app.services.species_catalog_resolver import species_catalog_resolver
-from app.services.species_names import normalize_language, species_name_lookup
+from app.services.species_names import SpeciesIdentityNames, normalize_language, species_name_lookup
 from app.services.species_reference import species_reference
 from app.services.bird_summary_names import (
     name_summaries,
@@ -34,7 +34,11 @@ from app.services.bird_summary_names import (
 )
 from app.services.taxonomy.taxonomy_service import taxonomy_service
 from app.utils.audio_localization import localize_audio_detections, localize_audio_species_name
-from app.utils.canonical_species import user_facing_species_fields
+from app.utils.canonical_species import (
+    UNKNOWN_BIRD_DISPLAY_LABEL,
+    should_hide_species_label,
+    user_facing_species_fields,
+)
 from app.utils.public_access import approximate_coordinate, hide_public_audio_fields, refresh_public_audio_fields
 
 log = structlog.get_logger()
@@ -432,47 +436,37 @@ def summary_detection_fields(
     }
 
 
-async def _disagreeing_readings(
-    events: list[StoredDetection], language: str
-) -> dict[str, tuple[ClassificationReading, ClassificationReading]]:
-    """Both readings of each capture whose readings disagree, named in one catalogue lookup (#804)."""
-    pending: list[tuple[StoredDetection, dict, str]] = []
+def _snapshot_reading_key(snapshot: dict) -> tuple[str, int | None]:
+    return (
+        str(snapshot.get("category_name") or snapshot.get("scientific_name") or ""),
+        snapshot.get("model_output_index"),
+    )
+
+
+def _collect_reading_keys(events: list[StoredDetection]) -> set[tuple[str, int | None]]:
+    """Every snapshot/video reading key needed for a page of owner detail records."""
+    unknown_labels = settings.classification.unknown_bird_labels
+    keys: set[tuple[str, int | None]] = set()
     for event in events:
-        snapshot = getattr(event, "snapshot_reading", None)
         video_label = str(event.video_classification_label or "").strip()
-        if getattr(event, "reading_agreement", None) != "disagree" or not isinstance(snapshot, dict) or not video_label:
-            continue
-        pending.append((event, snapshot, video_label))
-    if not pending:
+        if video_label and not should_hide_species_label(video_label, extra_unknown_labels=unknown_labels):
+            keys.add((video_label, getattr(event, "video_classification_index", None)))
+        snapshot = getattr(event, "snapshot_reading", None)
+        if getattr(event, "reading_agreement", None) == "disagree" and isinstance(snapshot, dict) and video_label:
+            snap_key = _snapshot_reading_key(snapshot)
+            if snap_key[0] and not should_hide_species_label(snap_key[0], extra_unknown_labels=unknown_labels):
+                keys.add(snap_key)
+    return keys
+
+
+async def resolve_event_reading_names(
+    events: list[StoredDetection], language: str
+) -> dict[tuple[str, int | None], SpeciesIdentityNames]:
+    """Resolve snapshot and video reading names off the event loop without holding a DB connection."""
+    keys = _collect_reading_keys(events)
+    if not keys:
         return {}
-
-    def snapshot_key(snapshot: dict) -> tuple[str, int | None]:
-        return str(snapshot.get("category_name") or snapshot.get("scientific_name") or ""), snapshot.get(
-            "model_output_index"
-        )
-
-    keys = {snapshot_key(snapshot) for _event, snapshot, _label in pending}
-    keys.update((label, event.video_classification_index) for event, _snapshot, label in pending)
-    names = await asyncio.to_thread(resolve_reading_names, keys, language)
-    readings: dict[str, tuple[ClassificationReading, ClassificationReading]] = {}
-    for event, snapshot, video_label in pending:
-        first = reading_names(
-            str(snapshot.get("category_name") or snapshot.get("display_name") or ""),
-            float(snapshot.get("score") or 0.0),
-            names.get(snapshot_key(snapshot)),
-            stored_scientific=snapshot.get("scientific_name"),
-            stored_common=snapshot.get("common_name"),
-        )
-        second = reading_names(
-            video_label,
-            float(event.video_classification_score or 0.0),
-            names.get((video_label, event.video_classification_index)),
-        )
-        readings[event.frigate_event] = (
-            ClassificationReading.model_validate(first),
-            ClassificationReading.model_validate(second),
-        )
-    return readings
+    return await asyncio.to_thread(resolve_reading_names, keys, language)
 
 
 async def present_detections(
@@ -483,6 +477,7 @@ async def present_detections(
     clip_availability: dict[str, EventAvailability],
     manual_observations: dict[str, dict[str, object]],
     local_localized_names: tuple[dict[int, str], dict[str, str]] | None = None,
+    precomputed_reading_names: dict[tuple[str, int | None], SpeciesIdentityNames] | None = None,
 ) -> list[DetectionResponse]:
     """The detection view of each stored row, in order, with everything this viewer may not see removed."""
     language = scope.language
@@ -492,10 +487,31 @@ async def present_detections(
     # Get labels that should be displayed as "Unknown Bird"
     unknown_labels = settings.classification.unknown_bird_labels
 
+    if scope.is_owner and scope.include_reading_names:
+        resolved_reading_names = (
+            precomputed_reading_names
+            if precomputed_reading_names is not None
+            else await resolve_event_reading_names(events, language)
+        )
+    else:
+        resolved_reading_names = {}
+
+    reading_scientific_names = [
+        *(found.scientific for found in resolved_reading_names.values() if found.scientific),
+        *(
+            snapshot.get("scientific_name")
+            for event in events
+            if scope.is_owner
+            and scope.include_reading_names
+            and getattr(event, "reading_agreement", None) == "disagree"
+            and isinstance((snapshot := getattr(event, "snapshot_reading", None)), dict)
+            and snapshot.get("scientific_name")
+        ),
+    ]
     manual_by_taxa, manual_by_sci = await load_manual_common_name_overrides(
         db,
         taxa_ids=(event.taxa_id for event in events),
-        scientific_names=(event.scientific_name for event in events),
+        scientific_names=(*(event.scientific_name for event in events), *reading_scientific_names),
     )
 
     # Preload localized names for this page to avoid per-row network calls.
@@ -541,8 +557,6 @@ async def present_detections(
     if bird_summaries:
         label_names = await asyncio.to_thread(resolve_label_names, summary_labels(bird_summaries), language)
         bird_summaries = name_summaries(bird_summaries, label_names)
-
-    readings = await _disagreeing_readings(events, language) if scope.is_owner and scope.include_reading_names else {}
 
     public_audio = {}
     if not scope.is_owner:
@@ -757,9 +771,71 @@ async def present_detections(
             if scope.include_reading_agreement:
                 response_event.reading_agreement = getattr(event, "reading_agreement", None)
             if scope.include_reading_names:
-                response_event.snapshot_reading, response_event.video_reading = readings.get(
-                    event.frigate_event, (None, None)
-                )
+                video_label = str(event.video_classification_label or "").strip()
+                snapshot_reading_model: ClassificationReading | None = None
+                video_reading_model: ClassificationReading | None = None
+                if video_label:
+                    if should_hide_species_label(video_label, extra_unknown_labels=unknown_labels):
+                        video_reading_model = ClassificationReading(
+                            label=UNKNOWN_BIRD_DISPLAY_LABEL,
+                            scientific_name=None,
+                            common_name=None,
+                            score=float(event.video_classification_score or 0.0),
+                        )
+                    else:
+                        video_found = resolved_reading_names.get(
+                            (video_label, getattr(event, "video_classification_index", None))
+                        )
+                        video_sci = video_found.scientific if video_found else None
+                        video_sci_key = str(video_sci or "").strip().casefold() or None
+                        video_species_id = video_found.species_id if video_found else None
+                        if video_species_id is not None and species_id is not None:
+                            same_species_as_event = video_species_id == species_id
+                        elif video_sci_key is not None and sci_key is not None:
+                            same_species_as_event = video_sci_key == sci_key
+                        else:
+                            same_species_as_event = (
+                                not bool(getattr(event, "manual_tagged", False))
+                                and getattr(event, "reading_agreement", None) == "agree"
+                            )
+                        video_manual_override = (
+                            (manual_by_sci.get(video_sci_key) if video_sci_key else None)
+                            or (manual_by_taxa.get(taxa_id) if same_species_as_event and taxa_id else None)
+                            or (manual_by_sci.get(sci_key) if same_species_as_event and sci_key else None)
+                        )
+                        stored_video_sci = scientific_name if (video_found is None and same_species_as_event) else None
+                        stored_video_common = common_name if (video_found is None and same_species_as_event) else None
+                        video_reading_model = ClassificationReading.model_validate(
+                            reading_names(
+                                video_label,
+                                float(event.video_classification_score or 0.0),
+                                video_found,
+                                stored_scientific=stored_video_sci,
+                                stored_common=stored_video_common,
+                                manual_common_name=video_manual_override,
+                            )
+                        )
+
+                    snapshot = getattr(event, "snapshot_reading", None)
+                    if getattr(event, "reading_agreement", None) == "disagree" and isinstance(snapshot, dict):
+                        snap_key = _snapshot_reading_key(snapshot)
+                        snap_found = resolved_reading_names.get(snap_key)
+                        snap_sci = (snap_found.scientific if snap_found else None) or snapshot.get("scientific_name")
+                        snap_sci_key = str(snap_sci or "").strip().casefold() or None
+                        snap_manual_override = manual_by_sci.get(snap_sci_key) if snap_sci_key else None
+                        snapshot_reading_model = ClassificationReading.model_validate(
+                            reading_names(
+                                str(snapshot.get("category_name") or snapshot.get("display_name") or ""),
+                                float(snapshot.get("score") or 0.0),
+                                snap_found,
+                                stored_scientific=snapshot.get("scientific_name"),
+                                stored_common=snapshot.get("common_name"),
+                                manual_common_name=snap_manual_override,
+                            )
+                        )
+
+                response_event.snapshot_reading = snapshot_reading_model
+                response_event.video_reading = video_reading_model
         if not scope.is_owner:
             # Public HTTP responses are the authoritative projection used after
             # SSE invalidation; producer diagnostics are owner information.
