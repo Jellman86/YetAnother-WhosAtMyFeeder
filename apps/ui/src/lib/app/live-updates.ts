@@ -25,21 +25,12 @@ const JOB_STALE_OVERRIDES: Record<string, number> = {
     reclassify_batch: LONG_RUNNING_JOB_IDLE_MS
 };
 
-const UNKNOWN_RECLASSIFY_LABELS = new Set(['unknown', 'unknown bird']);
+const UNKNOWN_RECLASSIFY_LABELS = new Set(['unknown', 'unknown bird', 'background']);
 
-function isUnknownReclassifyLabel(
-    label: string | null | undefined,
-    extraUnknownLabels: readonly string[] = []
-): boolean {
+function isUnknownReclassifyLabel(label: string | null | undefined): boolean {
     if (!label) return true;
     const normalized = label.trim().toLowerCase();
-    if (!normalized || UNKNOWN_RECLASSIFY_LABELS.has(normalized)) return true;
-    for (const configured of extraUnknownLabels) {
-        if (configured.trim().toLowerCase() === normalized) {
-            return true;
-        }
-    }
-    return false;
+    return !normalized || UNKNOWN_RECLASSIFY_LABELS.has(normalized);
 }
 
 type TranslationValue = string | number | boolean | Date | null | undefined;
@@ -214,7 +205,6 @@ interface LiveUpdateDeps {
     t: TranslateFn;
     shouldNotify: () => boolean;
     hasOwnerAccess?: () => boolean;
-    getUnknownBirdLabels?: () => readonly string[];
     refreshOwnerHistory?: () => Promise<void>;
     applyNotificationPolicy: (id: string, signature: string, throttleMs?: number) => boolean;
     notificationCenter: NotificationCenterLike;
@@ -1126,9 +1116,10 @@ export class LiveUpdateCoordinator {
     }
 
     private resolveReclassifySpeciesLabel(label: string | null): string {
-        const extraUnknownLabels = this.deps.getUnknownBirdLabels?.() ?? [];
         const trimmed = typeof label === 'string' ? label.trim() : '';
-        if (isUnknownReclassifyLabel(trimmed, extraUnknownLabels)) {
+        // Configured custom unknown_bird_labels are normalized on the backend by
+        // resolve_notification_display_name(); client fallback covers default placeholders.
+        if (isUnknownReclassifyLabel(trimmed)) {
             return this.deps.t('common.unknown_bird', { default: 'Unknown bird' });
         }
         return trimmed;

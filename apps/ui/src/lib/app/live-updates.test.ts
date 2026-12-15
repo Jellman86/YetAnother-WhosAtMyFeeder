@@ -749,7 +749,7 @@ describe('LiveUpdateCoordinator reclassify fallback', () => {
         expect(upserts.at(-1)?.message).toBe('Eurasian nuthatch');
     });
 
-    it('localizes Unknown Bird, empty, null, and configured unknown labels in reclassification notifications (#1256)', () => {
+    it('localizes Unknown Bird, empty, null, Unknown, and Background labels in reclassification notifications (#1256)', () => {
         const upserts: any[] = [];
         const coordinator = new LiveUpdateCoordinator({
             t: (key: string, values?: Record<string, unknown>) => {
@@ -759,7 +759,6 @@ describe('LiveUpdateCoordinator reclassify fallback', () => {
             },
             shouldNotify: () => true,
             hasOwnerAccess: () => true,
-            getUnknownBirdLabels: () => ['Background', 'Mystery feeder bird'],
             applyNotificationPolicy: () => true,
             notificationCenter: {
                 items: [],
@@ -828,10 +827,9 @@ describe('LiveUpdateCoordinator reclassify fallback', () => {
         coordinator.handlePayload({
             type: 'reclassification_completed',
             data: {
-                event_id: 'evt-unknown-configured',
-                results: [{ label: 'mystery feeder bird', score: 0.45 }],
-                outcome: 'success',
-                display_name: 'mystery feeder bird'
+                event_id: 'evt-unknown-background',
+                results: [{ label: 'Background', score: 0.45 }],
+                outcome: 'success'
             }
         });
         expect(upserts.at(-1)?.message).toBe('Неизвестная птица');
