@@ -21,7 +21,7 @@ import hashlib
 import sqlite3
 import threading
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 import structlog
 
@@ -176,6 +176,39 @@ class SpeciesReference:
             log.warning("Species reference localized lookup failed", error=str(error))
             return None
         return row["common_name"] if row else None
+
+    def localized_names_many(self, scientific_names: Iterable[Optional[str]], locale: Optional[str]) -> dict[str, str]:
+        """Bundled names for a set of species in one read, keyed by casefolded scientific name."""
+        language = str(locale or "").strip().split("-")[0].split("_")[0].lower()
+        wanted = sorted({str(name).strip() for name in scientific_names if name and str(name).strip()})
+        if not language or language == "en" or not wanted:
+            return {}
+        connection = self._connect()
+        if connection is None:
+            return {}
+        found: dict[str, str] = {}
+        chunk_size = 500
+        try:
+            with self._access:
+                for offset in range(0, len(wanted), chunk_size):
+                    chunk = wanted[offset : offset + chunk_size]
+                    placeholders = ",".join(["?"] * len(chunk))
+                    rows = connection.execute(
+                        "SELECT t.scientific_name, n.common_name"
+                        " FROM taxon t"
+                        " JOIN taxon_name n ON n.taxon_id = t.id AND n.locale = ?"
+                        f" WHERE t.scientific_name COLLATE NOCASE IN ({placeholders})",
+                        (language, *chunk),
+                    ).fetchall()
+                    for row in rows:
+                        sci = str(row["scientific_name"] or "").strip().casefold()
+                        common = str(row["common_name"] or "").strip()
+                        if sci and common:
+                            found[sci] = common
+        except sqlite3.Error as error:
+            log.warning("Species reference batched localized lookup failed", error=str(error))
+            return {}
+        return found
 
     def lookup(self, query_name: Optional[str], locale: Optional[str] = None) -> Optional[dict[str, Any]]:
         """Resolve a model label to names, or None to fall through.
