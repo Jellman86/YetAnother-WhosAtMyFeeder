@@ -5,6 +5,7 @@
     import SettingsCard from './_primitives/SettingsCard.svelte';
     import { fetchNativeProfileRevalidation, prepareNativeProfileRevalidation, uploadNativeProfileInputs, cancelNativeProfileRevalidation, type RevalidationView, type RevalidationStatus } from '../../api/native-profile';
     import type { DiagnosticStage, DiagnosticResult } from '../../utils/diagnostic-runner';
+    import { randomUuid } from '../../utils/uuid';
 
     let view = $state.raw<RevalidationView | null>(null);
     let photos = $state<File[]>([]);
@@ -55,7 +56,7 @@
         if (!view?.profile?.eligible || !validInputs || !acknowledged || !clip || active) return;
         const fingerprint = view.profile.fingerprint;
         const epoch = ++generation;
-        const id = crypto.randomUUID();
+        const id = randomUuid();
         knownAttempt = id;
         clearTimeout(timer);
         error = '';

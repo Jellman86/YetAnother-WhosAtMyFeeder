@@ -15,6 +15,8 @@
   "multiple_species_hint": "一次已分析的拍摄中有两种或更多已命名的鸟类。",
   "remove_photo": "移除照片选项",
   "choose_first": "移除此照片前，请先选择另一张照片。",
+  "original_photo_protected": "原始画面会随此次拍摄一起保留。",
+  "protected_photo_choice": "此照片可能仍是当前保存的照片，因此暂且保留。移除前，请先为此次拍摄选择一张照片。",
   "photo_removed": "已从选项中移除照片。",
   "remove_failed": "无法更改此照片选项。请重试。",
   "open_capture_at": "打开 {time} 的{species}拍摄",

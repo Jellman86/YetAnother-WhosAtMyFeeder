@@ -50,8 +50,15 @@ def test_a_named_choice_whose_row_now_holds_other_pixels_stays_protected_without
     assert CROP in saved.protected_candidate_ids
 
 
-def test_an_automatic_camera_snapshot_keeps_both_it_and_its_marked_copy():
+def test_an_automatic_camera_snapshot_does_not_protect_a_marked_copy_of_its_own_pixels():
+    # The saved file holds these pixels, so removing the copy cannot remove the photo in use (#1233).
     rows = [row(EARLIER, "frigate_snapshot", "blue", selected=True)]
+    saved = resolve("frigate_snapshot", sidecar("frigate_snapshot", "blue"), rows)
+    assert saved == SavedPhoto(None, True, frozenset())
+
+
+def test_an_automatic_camera_snapshot_still_protects_a_marked_row_with_other_pixels():
+    rows = [row(EARLIER, "frigate_snapshot", "red", selected=True)]
     saved = resolve("frigate_snapshot", sidecar("frigate_snapshot", "blue"), rows)
     assert saved == SavedPhoto(None, True, frozenset({EARLIER}))
 

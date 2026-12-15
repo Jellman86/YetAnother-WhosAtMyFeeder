@@ -2074,6 +2074,12 @@ async def _dismiss_snapshot_candidate(
                     body.dismissed,
                     expected_content_identities=expected,
                     verified_digests=verified_digests or None,
+                    # The saved photo resolved past these marks, so they no longer name the photo in use.
+                    stale_selection={
+                        str(member["candidate_id"])
+                        for member in members
+                        if member.get("selected") and member["candidate_id"] not in saved_photo.protected_candidate_ids
+                    },
                 )
         except ValueError as error:
             raise HTTPException(409, str(error)) from error

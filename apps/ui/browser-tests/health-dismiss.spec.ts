@@ -292,3 +292,41 @@ test('a slow save is not reported as a failed one, and a failed save keeps the d
     await expect(failed).toContainText('the data folder is full or cannot be written to');
     await expect(page.locator('[data-health-open-incident]').filter({ hasText: 'Saving a capture stopped with an error.' })).toHaveCount(1);
 });
+
+test('dismissing an active status card moves focus without jumping the scroll position (#1229)', async ({ page }) => {
+    await openHealth(page);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.evaluate(() => window.scrollTo(0, 0));
+
+    const status = page.locator('[data-health-status]');
+    const dismiss = status.locator('[data-health-open-incident]').first().getByRole('button', { name: 'Dismiss' });
+    await expect(dismiss).toBeVisible();
+
+    const scrollBefore = await page.evaluate(() => window.scrollY);
+    expect(scrollBefore).toBe(0);
+
+    await dismiss.click();
+
+    await expect(status.locator('[data-health-open-incident]')).toHaveCount(1);
+    const toggle = page.locator('[data-health-dismissed-toggle]');
+    await expect(toggle).toBeFocused();
+    await expect(page.locator('[data-health-dismiss-status]')).toHaveText('Dismissed. It shows again if it happens again.');
+
+    const scrollAfterDismiss = await page.evaluate(() => window.scrollY);
+    expect(scrollAfterDismiss).toBe(scrollBefore);
+
+    // Restoring from the dismissed list further down the page also keeps the user's scroll position.
+    await toggle.scrollIntoViewIfNeeded();
+    await toggle.click();
+    const restore = page.locator('[data-health-dismissed-list]').getByRole('button', { name: 'Restore' });
+    await expect(restore).toBeVisible();
+    const scrollBeforeRestore = await page.evaluate(() => window.scrollY);
+    expect(scrollBeforeRestore).toBeGreaterThan(0);
+
+    await restore.click();
+    await expect(status.locator('[data-health-open-incident]')).toHaveCount(2);
+    await expect(page.locator(':focus')).toHaveAttribute('data-health-dismiss-key', 'incident:event_processor:drop_classify_snapshot_timeout');
+
+    const scrollAfterRestore = await page.evaluate(() => window.scrollY);
+    expect(scrollAfterRestore).toBe(scrollBeforeRestore);
+});

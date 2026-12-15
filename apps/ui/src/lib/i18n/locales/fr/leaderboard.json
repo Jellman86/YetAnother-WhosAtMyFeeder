@@ -87,6 +87,7 @@
   "metric_smooth": "Tendance lissée",
   "top_performers": "Meilleures espèces",
   "total": "total",
+  "tooltip_total_captures": "Total des captures\u00a0: {count}",
   "trend_both": "Les deux",
   "trend_off": "Désactivé",
   "trend_smooth": "Lissée uniquement",

@@ -84,6 +84,18 @@ npm run deploy
 
 You will get a URL like `https://yawamf-telemetry.<your-subdomain>.workers.dev`.
 
+## Public address
+
+Installs reach the Worker at `https://yawamf-telemetry.pownet.uk`, a Cloudflare custom domain on
+this Worker. Some networks block every `*.workers.dev` name, so the default address moved off it
+(#1248). The custom domain is attached in Cloudflare (Workers → `yawamf-telemetry` → Domains &
+Routes), not in `wrangler.jsonc`: with no `routes` in the config, `wrangler deploy` neither adds
+nor removes domains, and the deploy token needs no zone permissions.
+
+`https://yawamf-telemetry.ya-wamf.workers.dev` stays enabled (`"workers_dev": true`) for installs
+from before the move. Those installs switch to the new address when they update, because a saved
+address on the old host is moved when settings load.
+
 ## Deploying Updates
 
 Pushes to `dev` that touch `apps/telemetry-worker/**` run `.github/workflows/deploy-telemetry-worker.yml`. The workflow installs locked dependencies, runs the Worker+D1 integration suite, applies both ordered migration streams, and deploys only after all prior steps pass.

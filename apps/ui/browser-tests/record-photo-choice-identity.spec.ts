@@ -117,7 +117,9 @@ function strip(page: Page) {
     const photos = page.locator('[data-frame-strip] button[aria-pressed]');
     const remove = page.locator('[data-frame-strip-panel]').getByRole('button', { name: 'Remove photo choice' });
     const chooseFirst = page.locator('[data-frame-strip-panel]').getByText('Choose another photograph before removing this one.');
-    return { photos, remove, chooseFirst, marks: page.locator('[data-frame-strip] [data-frame-strip-chosen]') };
+    const originalProtected = page.locator('[data-frame-strip-panel]').getByText('The original frame stays with this capture.');
+    const protectedChoice = page.locator('[data-frame-strip-panel]').getByText('Kept because this may still be the saved photograph. Choose a photograph for this capture before removing it.');
+    return { photos, remove, chooseFirst, originalProtected, protectedChoice, marks: page.locator('[data-frame-strip] [data-frame-strip-chosen]') };
 }
 
 const crop = (id: string, frame: number) => ({ candidate_id: id, source_mode: 'model_crop', clip_variant: 'event', frame_index: frame,
@@ -130,17 +132,19 @@ test('photos the server cannot tell apart are unmarked and cannot be removed, wh
         protected_photo_choice_ids: ['A__crop_a', 'A__crop_b'],
         candidates: [crop('A__crop_a', 20), crop('A__crop_b', 40)]
     });
-    const { photos, remove, chooseFirst, marks } = strip(page);
+    const { photos, remove, chooseFirst, protectedChoice, marks } = strip(page);
     await expect(photos).toHaveCount(3);
     await expect(marks).toHaveCount(0);
     for (const index of [1, 2]) {
         await photos.nth(index).click();
         await expect(remove).toBeDisabled();
-        await expect(chooseFirst).toBeVisible();
+        await expect(protectedChoice).toBeVisible();
+        await expect(chooseFirst).toHaveCount(0);
     }
     await photos.nth(0).click();
     await expect(remove).toBeEnabled();
     await expect(chooseFirst).toHaveCount(0);
+    await expect(protectedChoice).toHaveCount(0);
 });
 
 test('a camera photo that could be the original or an earlier choice marks neither, and a removal reply updates the mark', async ({ page }) => {
@@ -155,13 +159,17 @@ test('a camera photo that could be the original or an earlier choice marks neith
         current_source: 'frigate_snapshot', current_candidate_id: null, as_recorded_current: true,
         protected_photo_choice_ids: ['as-recorded'], candidates: [{ ...earlier, selected: false }, { ...scene, photo_hidden: true }]
     });
-    const { photos, remove, marks } = strip(page);
+    const { photos, remove, chooseFirst, originalProtected, protectedChoice, marks } = strip(page);
     await expect(photos).toHaveCount(3);
     await expect(marks).toHaveCount(0);
     await photos.nth(0).click();
     await expect(remove).toBeDisabled();
+    await expect(originalProtected).toBeVisible();
+    await expect(chooseFirst).toHaveCount(0);
     await photos.nth(1).click();
     await expect(remove).toBeDisabled();
+    await expect(protectedChoice).toBeVisible();
+    await expect(chooseFirst).toHaveCount(0);
     await photos.nth(2).click();
     await remove.click();
     expect(removals).toEqual([scene.candidate_id]);

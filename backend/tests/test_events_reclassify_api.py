@@ -511,3 +511,77 @@ async def test_snapshot_reanalysis_does_not_claim_success_when_final_promotion_i
         )
     finally:
         await _delete_detection(event_id)
+
+
+@pytest.mark.asyncio
+async def test_reclassify_snapshot_broadcasts_localized_display_name(client: httpx.AsyncClient):
+    """reclassification_completed carries the stored localized display_name (#1256)."""
+    event_id = "evt-reclassify-localized-ru"
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+    await _insert_detection(event_id, "Большая синица", "birdcam")
+    async with get_db() as db:
+        await db.execute(
+            "UPDATE detections SET category_name = ?, common_name = ?, scientific_name = ? WHERE frigate_event = ?",
+            ("Great tit", "Great Tit", "Parus major", event_id),
+        )
+        await db.commit()
+
+    classifier = MagicMock()
+    classifier.classify_async = AsyncMock(return_value=[{"label": "Great tit", "score": 0.94, "index": 1}])
+
+    try:
+        with (
+            patch("app.routers.events.get_classifier", return_value=classifier),
+            patch("app.routers.events.frigate_client") as frigate,
+            patch.object(DetectionService, "apply_video_result", new=AsyncMock(return_value=True)),
+            patch("app.routers.events.broadcaster.broadcast", new=AsyncMock()) as broadcast,
+        ):
+            frigate.get_event_with_error = AsyncMock(return_value=({"has_clip": False}, None))
+            frigate.get_snapshot = AsyncMock(return_value=_image_bytes())
+            response = await client.post(f"/api/events/{event_id}/reclassify", params={"strategy": "snapshot"})
+
+        assert response.status_code == 200, response.text
+        completed = [
+            call.args[0]["data"]
+            for call in broadcast.await_args_list
+            if call.args and call.args[0].get("type") == "reclassification_completed"
+        ]
+        assert len(completed) == 1
+        assert completed[0]["display_name"] == "Большая синица"
+    finally:
+        await _delete_detection(event_id)
+
+
+@pytest.mark.asyncio
+async def test_auto_video_reclassify_broadcasts_localized_display_name():
+    """AutoVideoClassifierService resolves and emits the localized display_name (#1256)."""
+    from app.services.auto_video_classifier_service import AutoVideoClassifierService
+
+    event_id = "evt-auto-video-localized-ru"
+    await _insert_detection(event_id, "Большая синица", "birdcam")
+    async with get_db() as db:
+        await db.execute(
+            "UPDATE detections SET category_name = ?, common_name = ?, scientific_name = ? WHERE frigate_event = ?",
+            ("Great tit", "Great Tit", "Parus major", event_id),
+        )
+        await db.commit()
+
+    try:
+        resolved = await AutoVideoClassifierService._resolve_notification_display_name(event_id)
+        assert resolved == "Большая синица"
+
+        with patch("app.services.auto_video_classifier_service.broadcaster.broadcast", new=AsyncMock()) as broadcast:
+            await AutoVideoClassifierService._broadcast_reclassification_completed(
+                event_id,
+                [{"label": "Great tit", "score": 0.94}],
+                outcome="success",
+                display_name=resolved,
+            )
+
+        broadcast.assert_awaited_once()
+        payload = broadcast.await_args.args[0]
+        assert payload["type"] == "reclassification_completed"
+        assert payload["data"]["display_name"] == "Большая синица"
+    finally:
+        await _delete_detection(event_id)

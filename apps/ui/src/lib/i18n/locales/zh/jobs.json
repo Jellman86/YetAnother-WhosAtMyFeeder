@@ -38,7 +38,7 @@
   "errors_clear": "清除错误记录",
   "errors_backend_empty": "自上次清除错误历史以来，后端没有记录任何警告或错误。",
   "errors_export_failed": "无法获取当前诊断信息。请重试。",
-  "phase_waiting_for_clip": "正在等待录像片段",
+  "phase_waiting_for_clip": "正在等待 Frigate 的片段",
   "phase_waiting_for_worker": "正在等待工作进程恢复",
   "errors_export_title": "诊断导出",
   "errors_export_count": "已保存 {count} 个",

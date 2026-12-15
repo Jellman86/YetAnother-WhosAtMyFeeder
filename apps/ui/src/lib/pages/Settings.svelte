@@ -64,6 +64,7 @@
     import { analysisQueueStatusStore } from '../stores/analysis_queue_status.svelte';
     import { pageRefreshAction } from '../stores/page_refresh_action.svelte';
     import { toAppPath } from '../app/url-base';
+    import { applyRouteNavigation } from '../utils/modal-history';
     import { authStore } from '../stores/auth.svelte';
     import { systemStatusStore } from '../stores/system_status.svelte';
     import { mapGuarded, type Guarded } from '../api/core';
@@ -118,6 +119,7 @@
         reconcileSavedInferenceProvider,
         type InferenceProvider
     } from '../settings/inference-providers';
+    import { reconcileSavedSecondaryModel } from '../utils/second-opinion';
     import { getErrorMessage } from '../utils/error-handling';
     import { createSupersedingRead } from '../utils/latest-request';
     import { holdInPlace, listenForReaderIntent, watchElementSizes, whenSectionReady } from '../utils/part-landing';
@@ -236,6 +238,8 @@
     let videoClassificationMaxRetries = $state(3);
     let videoClassificationFrames = $state(15);
     let birdModelRegionOverride = $state<'auto' | 'eu' | 'na'>('auto');
+    let secondaryModelId = $state<string | null>(null);
+    let secondaryModelIdleUnloadSeconds = $state(90);
     let birdFinder = $state<BirdFinder>('yolox_tiny');
     let birdFinderProvider = $state<BirdFinderProvider>('auto');
     let imageExecutionMode = $state<'in_process' | 'subprocess' | string>('subprocess');
@@ -420,6 +424,9 @@
     let notifyDelayUntilVideo = $state(false);
     let notifyVideoFallbackTimeout = $state(45);
     let notifyCooldownMinutes = $state(0);
+    let cameraOfflineEnabled = $state(false);
+    let cameraOfflineGraceSeconds = $state(120);
+    let cameraOfflineNotifyRecovery = $state(true);
 
 
     function normalizeNotificationSpeciesMode(value: unknown): NotificationSpeciesFilterMode | null {
@@ -936,8 +943,13 @@
             { field: 'notifications_delay_until_video', draft: notifyDelayUntilVideo, saved: s.notifications_delay_until_video ?? false },
             { field: 'notifications_video_fallback_timeout', draft: notifyVideoFallbackTimeout, saved: s.notifications_video_fallback_timeout ?? 45 },
             { field: 'notifications_notification_cooldown_minutes', draft: notifyCooldownMinutes, saved: s.notifications_notification_cooldown_minutes ?? 0 },
+            { field: 'notifications_camera_offline_enabled', draft: cameraOfflineEnabled, saved: s.notifications_camera_offline_enabled ?? false },
+            { field: 'notifications_camera_offline_grace_seconds', draft: cameraOfflineGraceSeconds, saved: s.notifications_camera_offline_grace_seconds ?? 120 },
+            { field: 'notifications_camera_offline_notify_recovery', draft: cameraOfflineNotifyRecovery, saved: s.notifications_camera_offline_notify_recovery ?? true },
 
             { field: 'bird_model_region_override', draft: birdModelRegionOverride, saved: resolveBirdModelRegionOverrideFromSettings(s.bird_model_region_override) },
+            { field: 'secondary_model_id', draft: secondaryModelId ?? null, saved: s.secondary_model_id ?? null },
+            { field: 'secondary_model_idle_unload_seconds', draft: secondaryModelIdleUnloadSeconds, saved: s.secondary_model_idle_unload_seconds ?? 90 },
             { field: 'bird_crop_inference_provider', draft: birdFinderProvider, saved: s.bird_crop_inference_provider ?? 'auto' },
             { field: 'bird_crop_accurate_detector', draft: birdFinder, saved: parseBirdFinder(s.bird_crop_accurate_detector) }
         ];
@@ -1411,7 +1423,7 @@
     function openSection(section: SettingsSection): void {
         const path = settingsSectionPath(section);
         if (onNavigate) onNavigate(path);
-        else window.history.pushState(null, '', toAppPath(path));
+        else applyRouteNavigation(toAppPath(path));
     }
 
     // A section's code arrives after the section is chosen, so a link that lands on one of its fields
@@ -1439,7 +1451,7 @@
     function openPart(part: SettingsPart): void {
         const path = settingsPartPath(part);
         if (onNavigate) onNavigate(path);
-        else window.history.pushState(null, '', toAppPath(path));
+        else applyRouteNavigation(toAppPath(path));
         void revealPart(part);
     }
 
@@ -1651,7 +1663,7 @@
         if (canonical && canonical !== currentRoute) {
             untrack(() => {
                 if (onNavigate) onNavigate(canonical, { replace: true });
-                else window.history.replaceState(null, '', toAppPath(canonical));
+                else applyRouteNavigation(toAppPath(canonical), { replace: true });
             });
         }
     });
@@ -2456,6 +2468,7 @@
     // store can be refreshed independently, so it cannot tell whether the form
     // still shows the loaded provider or one the owner has picked since.
     let loadedInferenceProvider: unknown = undefined;
+    let loadedSecondaryModelId: string | null = null;
     let loadedSetupSettings: SettingsPayload | null = null;
     let settingsFormLoads = 0;
 
@@ -2463,6 +2476,12 @@
     function loadClassifierStatus(signal?: AbortSignal): Guarded<boolean> {
         const request = ++classifierStatusRequest;
         const formLoad = settingsFormLoads;
+        if (formLoad > 0 && !saving && settingsStore.settings) {
+            adoptSavedSecondaryModel(
+                settingsStore.settings.secondary_model_id,
+                settingsStore.settings.active_model_id ?? classifierStatus?.effective_model_id ?? classifierStatus?.active_model_id ?? null
+            );
+        }
         classifierStatusReads += 1;
         return mapGuarded(
             fetchClassifierStatus(signal),
@@ -2473,7 +2492,15 @@
                     reportRuntimeProblem();
                     // A status read that started before the form was last loaded, or
                     // that lands mid-save, may report a preference older than the form's.
-                    if (formLoad === settingsFormLoads && !saving) adoptSavedInferenceProvider(status.selected_provider);
+                    if (formLoad === settingsFormLoads && !saving) {
+                        adoptSavedInferenceProvider(status.selected_provider);
+                        if (formLoad > 0 && settingsStore.settings) {
+                            adoptSavedSecondaryModel(
+                                settingsStore.settings.secondary_model_id,
+                                status.effective_model_id ?? status.active_model_id ?? settingsStore.settings.active_model_id ?? null
+                            );
+                        }
+                    }
                 }
                 return true;
             },
@@ -2494,6 +2521,25 @@
         loadedInferenceProvider = update.saved;
         inferenceProvider = update.form;
         settingsStore.patch({ inference_provider: update.saved });
+    }
+
+    // Activating the configured second-opinion model clears secondary_model_id on the
+    // server. Adopt that cleared value unless the owner staged a different valid model
+    // here, so the form stays clean and an unrelated save cannot trip a 422.
+    function adoptSavedSecondaryModel(
+        reportedSecondary: string | null | undefined,
+        activeModelId: string | null | undefined
+    ): void {
+        const update = reconcileSavedSecondaryModel(
+            reportedSecondary,
+            loadedSecondaryModelId,
+            secondaryModelId,
+            activeModelId
+        );
+        if (!update) return;
+        loadedSecondaryModelId = update.saved;
+        secondaryModelId = update.form;
+        settingsStore.patch({ secondary_model_id: update.saved });
     }
 
     // A re-run overlays this form. Adopt confirmed wizard writes only for fields
@@ -2651,6 +2697,8 @@
         videoClassificationMaxRetries = settings.video_classification_max_retries ?? 3;
         videoClassificationFrames = settings.video_classification_frames ?? 15;
         birdModelRegionOverride = resolveBirdModelRegionOverrideFromSettings(settings.bird_model_region_override);
+        secondaryModelId = settings.secondary_model_id ?? null;
+        secondaryModelIdleUnloadSeconds = settings.secondary_model_idle_unload_seconds ?? 90;
         birdFinder = parseBirdFinder(settings.bird_crop_accurate_detector);
         birdFinderProvider = settings.bird_crop_inference_provider ?? 'auto';
         imageExecutionMode = settings.image_execution_mode ?? 'subprocess';
@@ -2882,6 +2930,9 @@
         notifyDelayUntilVideo = settings.notifications_delay_until_video ?? false;
         notifyVideoFallbackTimeout = settings.notifications_video_fallback_timeout ?? 45;
         notifyCooldownMinutes = settings.notifications_notification_cooldown_minutes ?? 0;
+        cameraOfflineEnabled = settings.notifications_camera_offline_enabled ?? false;
+        cameraOfflineGraceSeconds = settings.notifications_camera_offline_grace_seconds ?? 120;
+        cameraOfflineNotifyRecovery = settings.notifications_camera_offline_notify_recovery ?? true;
 
         accessibilityDraft = accessibilitySection.decode(settings);
         blockedLabels = [...blockedLabelsBaseline];
@@ -2959,8 +3010,30 @@
         showBlockedLists(next);
     }
 
+    let secondaryModelReads = 0;
+
+    async function reconcileExternalSecondaryModelChange(): Promise<void> {
+        if (saving || settingsFormLoads === 0 || formReadsInFlight > 0) return;
+        const read = ++secondaryModelReads;
+        const formLoad = settingsFormLoads;
+        let saved: SettingsPayload;
+        try {
+            saved = await fetchSettings();
+        } catch {
+            return;
+        }
+        if (read !== secondaryModelReads || formLoad !== settingsFormLoads || saving || formReadsInFlight > 0) return;
+        adoptSavedSecondaryModel(
+            saved.secondary_model_id,
+            saved.active_model_id ?? classifierStatus?.effective_model_id ?? classifierStatus?.active_model_id ?? null
+        );
+    }
+
     onMount(() => subscribeSettingsChanged((changedFields) => {
         if (blockedListsMayHaveChanged(changedFields)) noticeBlockedListsChanged();
+        if (changedFields === null || changedFields.includes('secondary_model_id')) {
+            void reconcileExternalSecondaryModelChange();
+        }
     }));
 
     // A notice kept while the lists held edits is followed once they no longer do: after Discard
@@ -2982,6 +3055,7 @@
             applySavedSettings(settings);
             reportRuntimeProblem();
             loadedInferenceProvider = settings.inference_provider;
+            loadedSecondaryModelId = settings.secondary_model_id ?? null;
             settingsFormLoads += 1;
             accessibilityFormFilled = true;
             const read = await readBlockedLists(settings);
@@ -3077,6 +3151,8 @@
             video_classification_max_retries: videoClassificationMaxRetries,
             video_classification_frames: videoClassificationFrames,
             ...buildBirdModelRegionOverrideSettings(birdModelRegionOverride),
+            secondary_model_id: secondaryModelId ?? null,
+            secondary_model_idle_unload_seconds: secondaryModelIdleUnloadSeconds,
             bird_crop_accurate_detector: birdFinder,
             bird_crop_inference_provider: birdFinderProvider,
             image_execution_mode: imageExecutionMode,
@@ -3209,6 +3285,9 @@
             notifications_delay_until_video: notifyDelayUntilVideo,
             notifications_video_fallback_timeout: notifyVideoFallbackTimeout,
             notifications_notification_cooldown_minutes: notifyCooldownMinutes,
+            notifications_camera_offline_enabled: cameraOfflineEnabled,
+            notifications_camera_offline_grace_seconds: cameraOfflineGraceSeconds,
+            notifications_camera_offline_notify_recovery: cameraOfflineNotifyRecovery,
 
             ...accessibilitySection.encodePatch(accessibilityDraft),
             ...appearanceSection.encodePatch(appearanceDraft)
@@ -3367,7 +3446,10 @@
         // region that is merely named by the same words.
         const labelled = [...document.querySelectorAll<HTMLElement>(`[aria-labelledby~="${CSS.escape(anchor.id)}"]`)].filter((element) => element.checkVisibility());
         const named = labelled.find((element) => element.matches(FOCUSABLE)) ?? labelled[0];
-        if (named) return named.matches(FOCUSABLE) ? named : (firstControlIn(named) ?? named);
+        if (named) {
+            const target = named.matches(FOCUSABLE) ? named : firstControlIn(named);
+            if (target) return target;
+        }
         const row = anchor.closest<HTMLElement>('[data-settings-row]');
         return (row ? firstControlIn(row) : firstControlIn(anchor)) ?? anchor;
     }
@@ -3651,6 +3733,8 @@
                 bind:liveWorkerCount
                 bind:backgroundWorkerCount
                 bind:birdModelRegionOverride
+                bind:secondaryModelId
+                bind:secondaryModelIdleUnloadSeconds
                 bind:birdFinder
                 bind:birdFinderProvider
                 bind:imageExecutionMode
@@ -3687,6 +3771,9 @@
                 bind:notifyDelayUntilVideo
                 bind:notifyVideoFallbackTimeout
                 bind:notifyCooldownMinutes
+                bind:cameraOfflineEnabled
+                bind:cameraOfflineGraceSeconds
+                bind:cameraOfflineNotifyRecovery
                 bind:discordEnabled
                 bind:discordWebhook
                 bind:discordWebhookSaved

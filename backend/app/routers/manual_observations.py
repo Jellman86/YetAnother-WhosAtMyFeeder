@@ -207,6 +207,9 @@ async def confirm_manual_observation(
         longitude=body.longitude,
         location_source=body.location_source,
     )
+    from app.services.review_queue_cache import invalidate_review_queue_cache
+
+    invalidate_review_queue_cache()
     return ManualObservationSavedResponse(status="saved", event_id=event_id, detection_url=f"/events?event={event_id}")
 
 

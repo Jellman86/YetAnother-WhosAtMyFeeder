@@ -7,6 +7,7 @@
     import { buildInferenceProviderChoices, getProviderPreferenceOrder, type InferenceProvider } from '../../settings/inference-providers';
     import { compatEntry, compatRows, INFERENCE_PROVIDER_LABELS, isInferenceProvider, type CompatRow } from '../../settings/device-matrix';
     import { deviceCheckProblemText, type DeviceCheck } from '../../settings/device-check.svelte';
+    import { cudaLibraryNotice } from '../../settings/cuda-library';
     import SettingsCard from './_primitives/SettingsCard.svelte';
     import SettingsRow from './_primitives/SettingsRow.svelte';
     import SettingsToggle from './_primitives/SettingsToggle.svelte';
@@ -75,6 +76,7 @@
     );
     const packagedProviders = $derived(classifierStatus?.packaged_inference_providers ?? []);
     const showCudaDiagnostics = $derived(packagedProviders.length === 0 || packagedProviders.includes('cuda'));
+    const cudaLibrary = $derived(cudaLibraryNotice(classifierStatus?.cuda_library));
     const showIntelDiagnostics = $derived(
         packagedProviders.length === 0 || packagedProviders.some((provider) => provider.startsWith('intel_'))
     );
@@ -349,6 +351,11 @@
                     {/if}
                 </div>
 
+                {#if showCudaDiagnostics && cudaLibrary}
+                    <p class="text-xs font-medium {cudaLibrary.tone === 'ok' ? 'text-muted' : 'text-status-attention'}" data-cuda-library-notice>
+                        {$_(cudaLibrary.key, { values: cudaLibrary.values, default: cudaLibrary.fallback })}
+                    </p>
+                {/if}
                 <div class="flex flex-wrap items-center gap-2 text-xs text-muted">
                     {#if classifierStatus.image_flavor}
                         <span>{$_('settings.detection.image_flavor_label', { default: 'Image' })}: {classifierStatus.image_flavor}</span>

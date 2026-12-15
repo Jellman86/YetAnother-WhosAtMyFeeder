@@ -40,6 +40,16 @@ describe('the Dashboard\'s Today (#1097)', () => {
         const unchosen = between(dayBarSource, '{#if onwindowchange}', '{/if}');
         expect(unchosen).toContain('{:else}');
         expect(unchosen.slice(unchosen.indexOf('{:else}'))).toContain('class="text-sm text-muted" data-day-bar-window-name>{windowName}</p>');
+        // The Dashboard header keeps its title, period switch, live status, and shell controls in
+        // one <header> row without pushing the live status to the far edge (#1184), and keeps
+        // container-type on the figures wrapper so header popovers are never trapped in containment.
+        const header = between(dayBarSource, '<header class="space-y-1" data-day-bar-header>', '</header>');
+        expect(header).not.toContain('justify-between');
+        expect(header).toContain('sm:flex-1');
+        expect(header).toContain('data-day-bar-feed={feed}');
+        expect(header).toContain('{@render headerActions()}');
+        expect(dayBarSource).toMatch(/\.day-bar-figures-wrap\s*\{\s*container-type:\s*inline-size;/);
+        expect(dayBarSource).not.toMatch(/\.day-bar\s*\{\s*container-type:\s*inline-size;/);
     });
 
     it('remembers the choice on this device and starts on the last 24 hours', () => {
@@ -153,7 +163,7 @@ describe('the Dashboard\'s Today (#1097)', () => {
         expect(between(dashboardSource, 'function rereadDesk(): void {', '\n    }')).toContain('if (reviewSessionOpen) void refreshReviewSession();');
         const refresh = between(dashboardSource, 'async function refreshReviewSession(): Promise<void> {', '\n    }\n');
         expect(refresh).toContain('reviewSessionKey += 1;');
-        expect(refresh).toContain('if (request === reviewSessionRequest) reviewSessionOpen = false;');
+        expect(refresh).toContain('if (request === reviewSessionRequest) closeReviewSession();');
         expect(dashboardSource).toContain('{#key reviewSessionKey}');
     });
 

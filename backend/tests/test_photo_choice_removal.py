@@ -1,5 +1,6 @@
 """Removing a photo choice removes every framing behind its thumbnail, in one step (#1107)."""
 
+import hashlib
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -370,4 +371,43 @@ async def test_removing_legacy_cached_photo_binds_verified_digest_at_dismissal(c
     )
     assert restored.status_code == 200, restored.text
     assert restored.json()["changed_dismissals"] == [{"candidate_id": crop_id, "content_identity": expected_digest}]
+    assert await dismissals(event) == []
+
+
+@pytest.mark.asyncio
+async def test_a_marked_copy_of_the_camera_photo_on_show_can_be_removed(capture):
+    """#1233: the as-recorded photo is on show and an earlier copy of the same pixels carries a stale mark."""
+    event, client, metadata = capture
+    metadata["source"] = "frigate_snapshot_cropped"
+    copy = {
+        **candidate(event, "copy", "retained_photo", frame_index=0, selected=True),
+        "clip_variant": "retained_snapshot",
+        "snapshot_source": "frigate_snapshot_cropped",
+        "content_sha256": hashlib.sha256(b"saved photo").hexdigest(),
+    }
+    async with get_db() as db:
+        await DetectionRepository(db).replace_snapshot_candidates(event, [*frame_candidates(event, saved=False), copy])
+
+    listing = await client.get(f"/api/frigate/{event}/snapshot/candidates")
+    assert listing.json()["as_recorded_current"] is True
+    assert ident(event, "copy") not in listing.json()["protected_photo_choice_ids"]
+
+    removed = await patch(client, event, "copy", dismissed=True)
+
+    assert removed.status_code == 200, removed.text
+    assert hidden(removed) == {ident(event, "copy")}
+    assert removed.json()["as_recorded_current"] is True
+    async with get_db() as db:
+        rows = await DetectionRepository(db).list_snapshot_candidates(event)
+    assert not any(row["selected"] for row in rows)
+
+
+@pytest.mark.asyncio
+async def test_a_marked_row_with_other_pixels_stays_protected_while_the_camera_photo_is_on_show(capture):
+    event, client, metadata = capture
+    metadata["source"] = "frigate_snapshot_cropped"
+
+    refused = await patch(client, event, "saved", dismissed=True)
+
+    assert refused.status_code == 409
     assert await dismissals(event) == []

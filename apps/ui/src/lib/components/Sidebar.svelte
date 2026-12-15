@@ -3,25 +3,20 @@
     import { pointerMayPrefetch } from '../app/route-prefetch';
     import { ADD_OBSERVATION_ICON, ADD_OBSERVATION_PATH, addObservationEntry } from '../app/add-observation';
     import { avatarStore } from '../stores/avatar.svelte';
-    import { onMount } from 'svelte';
     import { themeStore } from '../stores/theme.svelte';
     import { layoutStore } from '../stores/layout.svelte';
     import { authStore } from '../stores/auth.svelte';
     import { settingsStore } from '../stores/settings.svelte';
-    import { updateStatusStore } from '../stores/update_status.svelte';
     import { _ } from 'svelte-i18n';
     import BrandMark from './BrandMark.svelte';
     import LanguageSelector from './LanguageSelector.svelte';
     import SystemLoadMeters from './SystemLoadMeters.svelte';
     import { trapFocus } from '../utils/focus-trap';
+    import { registerModalHistory } from '../utils/modal-history';
     import { incidentWorkspaceStore } from '../stores/incident_workspace.svelte';
     import { systemStatusStore } from '../stores/system_status.svelte';
     import { healthAttention, healthPlaceName, openHealthItems } from '../utils/system-status';
     import type { StatusTier } from '../utils/whole-lines';
-
-    onMount(() => {
-        updateStatusStore.load();
-    });
 
     let { currentRoute, onNavigate, onPrefetch, isMobile = false, mobileSidebarOpen = false, onMobileClose, status }: {
         currentRoute: string;
@@ -41,6 +36,13 @@
     // A closed drawer is only moved off screen, so without inert its controls would still
     // take keyboard focus and be read out, ahead of the page, while nobody can see them.
     const drawerClosed = $derived(isMobile && !mobileSidebarOpen);
+
+    $effect(() => {
+        if (!drawerOpen) return;
+        return registerModalHistory(() => {
+            onMobileClose?.();
+        });
+    });
 
     // An open drawer is modal: focus starts on the page you are on, stays inside until it
     // closes, and the trap returns it to the menu button that opened it.
@@ -490,7 +492,10 @@
                         </div>
                         <button
                             class="btn btn-ghost min-h-11 min-w-11 focus-ring rounded-lg p-2 text-muted transition hover:bg-accent-soft hover:text-accent-ink"
-                            onclick={() => authStore.requestLogin()}
+                            onclick={() => {
+                                onMobileClose?.();
+                                authStore.requestLogin();
+                            }}
                             title={$_('auth.login')}
                             aria-label={$_('auth.login')}
                         >
@@ -515,7 +520,10 @@
                 {:else if authStore.isGuest}
                     <button
                         class="sidebar-nav sidebar-nav-inactive justify-center px-0"
-                        onclick={() => authStore.requestLogin()}
+                        onclick={() => {
+                            onMobileClose?.();
+                            authStore.requestLogin();
+                        }}
                         title={$_('auth.login')}
                         aria-label={$_('auth.login')}
                     >

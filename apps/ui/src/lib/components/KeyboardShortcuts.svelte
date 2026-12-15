@@ -1,9 +1,17 @@
 <script lang="ts">
     import { _ } from 'svelte-i18n';
     import DialogCloseButton from './DialogCloseButton.svelte';
+    import { registerModalHistory } from '../utils/modal-history';
 
     let { visible = $bindable(false) }: { visible: boolean } = $props();
     let modalElement = $state<HTMLDivElement | undefined>(undefined);
+
+    $effect(() => {
+        if (!visible) return;
+        return registerModalHistory(() => {
+            visible = false;
+        });
+    });
 
     $effect(() => {
         if (visible && modalElement) {

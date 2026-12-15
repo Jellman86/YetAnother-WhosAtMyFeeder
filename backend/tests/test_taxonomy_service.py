@@ -73,12 +73,17 @@ async def test_get_names_not_found(taxonomy_service):
 
 @pytest.mark.asyncio
 async def test_get_names_reports_a_cached_miss_as_a_miss(taxonomy_service):
-    cached_miss = {"scientific_name": "Tristrams starling", "common_name": None, "taxa_id": None, "is_not_found": True}
+    cached_miss = {
+        "scientific_name": "Unmapped phantom bird",
+        "common_name": None,
+        "taxa_id": None,
+        "is_not_found": True,
+    }
     with (
         patch.object(taxonomy_service, "_get_from_cache", AsyncMock(return_value=cached_miss)),
         patch.object(taxonomy_service, "_lookup_inaturalist", AsyncMock()) as provider,
     ):
-        result = await taxonomy_service.get_names("Tristrams starling")
+        result = await taxonomy_service.get_names("Unmapped phantom bird")
 
     assert result["is_not_found"] is True
     assert result["taxa_id"] is None

@@ -46,6 +46,7 @@
     import { loadSpeciesDetailModal } from '../components/lazy-dialogs';
     import { rowFigureFor } from '../leaderboard/row-figure';
     import { defaultLeaderboardChartPreferences } from '../leaderboard/chart-defaults';
+    import { timelineTooltipFooter } from '../leaderboard/timeline-tooltip';
     import { buildLeaderboardAnalysisPromptConfig } from '../leaderboard/analysis-config';
     import {
         activityTimestampForMode,
@@ -85,6 +86,7 @@
     import { standingSpecies } from '../leaderboard/standing';
     import { pictureInLanguage, prunePictureCache } from '../utils/species-picture-cache';
     import { heardFor, heardLookup, needsSpeciesCheck, parseSpeciesPageLink } from '../leaderboard/species-checks';
+    import { readLeaderboardSpan, saveLeaderboardSpan } from '../leaderboard/span-preference';
     import { shortenedWindowStart, trendGap, windowsAgree, type WindowMismatch, type WindowReading } from '../leaderboard/period';
     import { HEATMAP_SPECIES_CHOICES, busiestHourOfDay, keptHeatmapChoice, weekdayHourTable } from '../leaderboard/heatmap';
     import ActivityHeatmap from '../components/ActivityHeatmap.svelte';
@@ -148,7 +150,12 @@
     let error = $state<string | null>(null);
     // A link can ask for a window and for the checks card, as the Dashboard's "Needs your call" does.
     const pageLink = parseSpeciesPageLink(window.location.search, window.location.hash);
-    let span = $state<LeaderboardSpan>(pageLink.span ?? 'month');
+    let span = $state<NonNullable<LeaderboardSpan>>(pageLink.span ?? readLeaderboardSpan());
+
+    function chooseSpan(next: NonNullable<LeaderboardSpan>): void {
+        span = next;
+        saveLeaderboardSpan(next);
+    }
     // The period the rows on screen were counted over. Until a newly chosen period answers, the old
     // rows keep the name they were counted under rather than borrowing the new one.
     let loadedSpan = $state<LeaderboardSpan | null>(null);
@@ -1643,7 +1650,15 @@
                             title: (items) => indexedPoints[items[0]?.dataIndex]?.point.label ?? '',
                             label: (item) => {
                                 return `${item.dataset.label ?? ''}: ${formatMetricValue(item.parsed.y ?? 0)}`;
-                            }
+                            },
+                            footer: (items) => timelineTooltipFooter(
+                                items,
+                                isStacked,
+                                (total) => $_('leaderboard.tooltip_total_captures', {
+                                    values: { count: formatMetricValue(total) },
+                                    default: 'Total captures: {count}'
+                                })
+                            )
                         }
                     }
                 },
@@ -2315,15 +2330,18 @@
         <div class="flex flex-wrap items-center gap-x-4 gap-y-3 lg:justify-between">
             <label class="sm:hidden">
                 <span class="sr-only">{$_('leaderboard.span_group', { default: 'Time span' })}</span>
-                <select class="select-base min-h-11 w-auto py-2 text-sm" bind:value={span} data-leaderboard-span-select>
+                <select class="select-base min-h-11 w-auto py-2 text-sm" value={span} onchange={(event) => {
+                    const option = spanOptions[event.currentTarget.selectedIndex];
+                    if (option) chooseSpan(option.value);
+                }} data-leaderboard-span-select>
                     {#each spanOptions as option (option.value)}<option value={option.value}>{option.label}</option>{/each}
                 </select>
             </label>
             <div class="hidden sm:block">
             <Segmented
-                value={span ?? 'month'}
+                value={span}
                 options={spanOptions}
-                onchange={(next) => (span = next)}
+                onchange={chooseSpan}
                 label={$_('leaderboard.span_group', { default: 'Time span' })}
                 width="content"
                 size="sm"

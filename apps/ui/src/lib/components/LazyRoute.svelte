@@ -14,6 +14,7 @@
         content,
         label,
         loadingText,
+        onLoaded,
         onLoadError
     }: {
         loader: () => Promise<PageModule>;
@@ -24,6 +25,7 @@
         label: string;
         /** The loading sentence, for a part whose name does not read well after "Opening". */
         loadingText?: string;
+        onLoaded?: () => void;
         onLoadError?: (error: unknown) => void;
     } = $props();
 
@@ -53,6 +55,7 @@
             const loadedPage = await loader();
             if (generation !== requestGeneration) return;
             pageModule = loadedPage;
+            onLoaded?.();
         } catch (error: unknown) {
             if (generation !== requestGeneration) return;
             loadError = error;

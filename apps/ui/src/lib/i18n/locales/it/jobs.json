@@ -38,7 +38,7 @@
   "errors_clear": "Cancella cronologia errori",
   "errors_backend_empty": "Il backend non ha registrato avvisi né errori dall’ultima volta che la cronologia degli errori è stata cancellata.",
   "errors_export_failed": "Impossibile recuperare la diagnostica attuale. Riprova.",
-  "phase_waiting_for_clip": "In attesa del filmato registrato",
+  "phase_waiting_for_clip": "In attesa del filmato da Frigate",
   "phase_waiting_for_worker": "In attesa del ripristino del processo",
   "errors_export_title": "Esportazione diagnostica",
   "errors_export_count": "{count} salvati",

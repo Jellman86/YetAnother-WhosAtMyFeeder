@@ -1,7 +1,7 @@
 <script lang="ts">
     import DialogCloseButton from './DialogCloseButton.svelte';
     import { _ } from 'svelte-i18n';
-    import { onMount, onDestroy } from 'svelte';
+    import { onMount, onDestroy, untrack } from 'svelte';
     import { startVisiblePoll } from '../app/visible-poll';
     import { settingsStore } from '../stores/settings.svelte';
     import { systemStatusStore } from '../stores/system_status.svelte';
@@ -13,11 +13,14 @@
         type CameraStatusResponse
     } from '../api/media';
     import { viewerCameraNames } from '../utils/camera-viewer';
+    import { registerModalHistory } from '../utils/modal-history';
 
     type CameraHealth = CameraStatusResponse['cameras'][number];
     type HealthState = CameraHealth['status'];
     type FrameState = { url: string | null; loading: boolean; error: boolean };
     type OverallTone = 'ok' | 'mixed' | 'down' | 'checking' | 'idle';
+
+    let { routeKey = '' }: { routeKey?: string } = $props();
 
     const FRAME_REFRESH_MS = 15_000;
 
@@ -29,6 +32,7 @@
     let healthLoading = $state(true);
     let healthUnavailable = $state(false);
     let popoverOpen = $state(false);
+    let mobileViewerTop = $state<number | null>(null);
     let selectedIndex = $state(0);
     let rootEl: HTMLDivElement | null = $state(null);
     let triggerEl: HTMLButtonElement | null = $state(null);
@@ -234,8 +238,20 @@
         frameController = null;
     }
 
+    function updateMobileViewerPosition(): void {
+        if (!triggerEl || typeof window === 'undefined') return;
+        const rect = triggerEl.getBoundingClientRect();
+        // Open below the trigger button (not at a hardcoded offset that can collide with taller
+        // multi-row headers like the Dashboard on a phone), while keeping room inside the viewport.
+        const gap = 8;
+        const minRoomBelow = 160;
+        const maxTop = Math.max(16, window.innerHeight - minRoomBelow);
+        mobileViewerTop = Math.round(Math.min(Math.max(16, rect.bottom + gap), maxTop));
+    }
+
     function open(): void {
         if (popoverOpen) return;
+        updateMobileViewerPosition();
         popoverOpen = true;
         void refreshHealth();
         startFrameRefresh();
@@ -252,6 +268,23 @@
     function toggle(): void {
         popoverOpen ? close() : open();
     }
+
+    $effect(() => {
+        if (!popoverOpen) return;
+        return registerModalHistory(() => {
+            close(true);
+        });
+    });
+
+    // Close the header camera viewer whenever an in-app route navigation occurs so it never
+    // remains floating over a newly opened page.
+    let previousRouteKey = untrack(() => routeKey);
+    $effect(() => {
+        const nextRouteKey = routeKey;
+        if (nextRouteKey === previousRouteKey) return;
+        previousRouteKey = nextRouteKey;
+        untrack(() => close());
+    });
 
     function selectOffset(offset: number): void {
         if (cameras.length < 2) return;
@@ -311,6 +344,8 @@
     onkeydown={handleKeydown}
     onpointerdown={handleOutsidePointer}
     onvisibilitychange={handleVisibilityChange}
+    onresize={() => { if (popoverOpen) updateMobileViewerPosition(); }}
+    onscroll={() => { if (popoverOpen) updateMobileViewerPosition(); }}
 />
 
 <div class="relative" bind:this={rootEl}>
@@ -360,7 +395,8 @@
     {#if popoverOpen}
         <div
             bind:this={viewerEl}
-            class="group/viewer fixed inset-x-4 top-35 w-auto max-h-[calc(100dvh-9.75rem)] overflow-y-auto rounded-2xl border border-line bg-slate-950 shadow-2xl shadow-slate-950/25 z-60 animate-in fade-in zoom-in-95 md:absolute md:left-auto md:right-0 md:top-full md:mt-2 md:w-[min(34rem,calc(100vw-2rem))]"
+            style:--camera-viewer-top={mobileViewerTop !== null ? `${mobileViewerTop}px` : undefined}
+            class="camera-viewer-panel group/viewer fixed inset-x-4 w-auto overflow-y-auto rounded-2xl border border-line bg-slate-950 shadow-2xl shadow-slate-950/25 z-60 animate-in fade-in zoom-in-95 md:absolute md:left-auto md:right-0 md:top-full md:mt-2 md:max-h-[calc(100dvh-6rem)] md:w-[min(34rem,calc(100vw-2rem))]"
             id={menuId}
             role="dialog"
             aria-modal="false"
@@ -472,3 +508,12 @@
         </div>
     {/if}
 </div>
+
+<style>
+    @media (width < 48rem) {
+        .camera-viewer-panel {
+            top: var(--camera-viewer-top, 8.75rem);
+            max-height: calc(100dvh - var(--camera-viewer-top, 8.75rem) - 1rem);
+        }
+    }
+</style>

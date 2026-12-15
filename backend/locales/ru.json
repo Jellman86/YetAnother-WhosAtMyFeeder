@@ -8,7 +8,12 @@
     "garden_body": "Замечено: {camera} · {timestamp}\n{source}",
     "garden_automatic": "Определено автоматически",
     "garden_owner": "Вид подтверждён владельцем",
-    "garden_view": "Открыть снимок"
+    "garden_view": "Открыть снимок",
+    "camera_offline_title": "Камера не в сети: {camera}",
+    "camera_offline_body": "Frigate не получает кадры от {camera} в течение {duration}. Проверьте питание или сетевое подключение камеры.",
+    "camera_online_title": "Камера снова в сети: {camera}",
+    "camera_online_body": "{camera} снова получает кадры после отсутствия связи в течение {duration}.",
+    "camera_health_link": "Открыть Состояние"
   },
   "errors": {
     "detection_not_found": "Обнаружение не найдено",

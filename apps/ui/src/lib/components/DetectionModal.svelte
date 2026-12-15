@@ -55,6 +55,8 @@
     import RecordSpeciesReference from './record/RecordSpeciesReference.svelte';
     import RecordVideoStatusNotice from './record/RecordVideoStatusNotice.svelte';
     import RecordReadings from './record/RecordReadings.svelte';
+    import SecondOpinionPanel from './record/SecondOpinionPanel.svelte';
+    import { candidateRequestSpecies } from '../utils/second-opinion';
     import { readingDisagreement, readingNamingInput } from './record/reading-agreement';
     import { currentMoment, groupCandidatesIntoMoments, outlineLabelClass, outlineLabelPlace, preferredCandidate, type FrameMoment } from '../utils/frame-moments';
     import { WholeScenePeek } from '../utils/whole-scene-peek.svelte';
@@ -70,6 +72,8 @@
     import { birdNames } from '../naming';
     import { _ } from 'svelte-i18n';
     import { onDestroy, onMount, untrack } from 'svelte';
+    import { lockDocumentScroll } from '../utils/document-scroll-lock';
+    import { registerModalHistory } from '../utils/modal-history';
     import { trapFocus } from '../utils/focus-trap';
     import { FRIGATE_LOGO_URL } from '../assets';
     import { getErrorMessage } from '../utils/error-handling';
@@ -226,13 +230,6 @@
     let modalElement = $state<HTMLElement | null>(null);
     let manualTagViewportStyle = $state<string | undefined>(undefined);
     let viewportAnimationFrame: number | undefined;
-    let previousBodyPosition = '';
-    let previousBodyTop = '';
-    let previousBodyWidth = '';
-    let previousBodyOverflow = '';
-    let previousHtmlOverflow = '';
-    let scrollLockY = 0;
-    let scrollLocked = false;
     let audioContextLoading = $state(false);
     let audioContextLoaded = $state(false);
     let audioContext = $state<AudioContextDetection[]>([]);
@@ -253,37 +250,6 @@
             return trapFocus(modalElement);
         }
     });
-
-    function lockDocumentScroll() {
-        if (scrollLocked || typeof document === 'undefined' || typeof window === 'undefined') return;
-        const body = document.body;
-        const html = document.documentElement;
-        scrollLockY = window.scrollY;
-        previousBodyPosition = body.style.position;
-        previousBodyTop = body.style.top;
-        previousBodyWidth = body.style.width;
-        previousBodyOverflow = body.style.overflow;
-        previousHtmlOverflow = html.style.overflow;
-        body.style.position = 'fixed';
-        body.style.top = `-${scrollLockY}px`;
-        body.style.width = '100%';
-        body.style.overflow = 'hidden';
-        html.style.overflow = 'hidden';
-        scrollLocked = true;
-    }
-
-    function unlockDocumentScroll() {
-        if (!scrollLocked || typeof document === 'undefined' || typeof window === 'undefined') return;
-        const body = document.body;
-        const html = document.documentElement;
-        body.style.position = previousBodyPosition;
-        body.style.top = previousBodyTop;
-        body.style.width = previousBodyWidth;
-        body.style.overflow = previousBodyOverflow;
-        html.style.overflow = previousHtmlOverflow;
-        window.scrollTo(0, scrollLockY);
-        scrollLocked = false;
-    }
 
     function syncManualTagViewport(): void {
         if (typeof window === 'undefined' || !modalElement || !window.visualViewport) {
@@ -393,11 +359,16 @@
         };
     });
 
-    onMount(() => {
-        lockDocumentScroll();
-        return () => {
-            unlockDocumentScroll();
-        };
+    onMount(() => registerModalHistory(() => onClose()));
+    onMount(() => lockDocumentScroll());
+
+    $effect(() => {
+        if (!hasOwnerDetectionActions || !showTagDropdown) return;
+        return registerModalHistory(() => {
+            if (updatingTag) return false;
+            showTagDropdown = false;
+            return true;
+        });
     });
 
     onMount(() => {
@@ -1376,7 +1347,7 @@
         // line never splits "Cloud cover" from its percentage or starts with "·".
         return parts.join('\u00a0· ');
     });
-    async function handleManualTag(selection: SearchResult) {
+    async function handleManualTag(selection: Pick<SearchResult, 'id'>, options?: { modelId?: string | null }) {
         if (!authStore.hasOwnerAccess) return;
         if (!detection) return;
         if (updatingTag) return;
@@ -1385,7 +1356,12 @@
         updatingTag = true;
         pendingManualTagId = requestedSpecies;
         try {
-            const result = await updateDetectionSpecies(detection.frigate_event, requestedSpecies);
+            const result = await updateDetectionSpecies(
+                detection.frigate_event,
+                requestedSpecies,
+                undefined,
+                options?.modelId
+            );
             const nextDetection = applyManualTagResult(detection, result);
             Object.assign(detection, nextDetection);
             detectionsStore.recordOwnerSpeciesChoice(nextDetection);
@@ -2034,6 +2010,14 @@
                     stepAside
                 />
                 <p class={scanStandingText ? 'text-xs text-muted' : 'sr-only'} role="status" aria-live="polite" data-detection-scan-standing>{#if scanStandingText}<span class="font-semibold text-ink">{$_('detection.bird_scan.action', { default: 'Find more birds' })}:</span> {scanStandingText}{/if}</p>
+                <SecondOpinionPanel
+                    {detection}
+                    busy={updatingTag || snapshotApplyPending || Boolean(reclassifyProgress)}
+                    onusecandidate={(candidate, _displayName, modelId) => handleManualTag(
+                        { id: candidateRequestSpecies(candidate) },
+                        { modelId }
+                    )}
+                />
             {/if}
                 <!-- On a phone or tablet held upright the visit's frames come after the identification, so
                      the decision is read first; on their own dark ground, as under the photograph. -->

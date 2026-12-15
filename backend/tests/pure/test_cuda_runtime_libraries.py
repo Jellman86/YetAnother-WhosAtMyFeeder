@@ -109,3 +109,55 @@ def test_cpu_started_session_errors_identify_the_actual_cpu_provider():
     with pytest.raises(InvalidInferenceOutputError) as failure:
         model._run_inference("images", np.zeros((1, 3, 32, 32)))
     assert failure.value.provider == "CPUExecutionProvider"
+
+
+def _cuda_12_runtime(calls):
+    return SimpleNamespace(cuda_version="12.8", preload_dlls=lambda **kw: calls.append(kw))
+
+
+def test_a_newer_card_preloads_the_bundled_cudnn(monkeypatch):
+    monkeypatch.setattr(module.sys, "platform", "linux")
+    monkeypatch.setattr(module, "cuda_compute_capabilities", lambda: [(8, 9)])
+    calls = []
+    module.preload_packaged_cuda_libraries(_cuda_12_runtime(calls))
+    assert calls == [{"directory": ""}]
+
+
+def test_an_older_card_loads_cudnn_from_the_legacy_library(monkeypatch, tmp_path):
+    # GTX 10-series (#1242): CUDA from the image, cuDNN from the library fetched for this card.
+    monkeypatch.setattr(module.sys, "platform", "linux")
+    monkeypatch.setattr(module, "cuda_compute_capabilities", lambda: [(6, 1)])
+    monkeypatch.setattr(module, "installed_legacy_cudnn_dir", lambda: tmp_path)
+    calls = []
+    module.preload_packaged_cuda_libraries(_cuda_12_runtime(calls))
+    assert calls == [
+        {"cuda": True, "cudnn": False, "directory": ""},
+        {"cuda": False, "cudnn": True, "directory": str(tmp_path)},
+    ]
+
+
+def test_an_older_card_never_loads_the_bundled_cudnn_while_its_library_is_missing(monkeypatch):
+    import pytest
+
+    monkeypatch.setattr(module.sys, "platform", "linux")
+    monkeypatch.setattr(module, "cuda_compute_capabilities", lambda: [(6, 1)])
+    monkeypatch.setattr(module, "installed_legacy_cudnn_dir", lambda: None)
+    calls = []
+    with pytest.raises(module.CudnnUnavailableError) as failure:
+        module.preload_packaged_cuda_libraries(_cuda_12_runtime(calls))
+    assert failure.value.reason == "legacy_cudnn_missing"
+    # Once a process has loaded a cuDNN it cannot switch, so the bundled one stays out.
+    assert calls == [{"cuda": True, "cudnn": False, "directory": ""}]
+
+
+def test_a_card_no_cudnn_serves_is_reported_rather_than_run_on_the_bundled_one(monkeypatch):
+    import pytest
+
+    monkeypatch.setattr(module.sys, "platform", "linux")
+    monkeypatch.setattr(module, "cuda_compute_capabilities", lambda: [(6, 1)])
+    calls = []
+    runtime = SimpleNamespace(cuda_version="13.0", preload_dlls=lambda **kw: calls.append(kw))
+    with pytest.raises(module.CudnnUnavailableError) as failure:
+        module.preload_packaged_cuda_libraries(runtime)
+    assert failure.value.reason == "card_unsupported"
+    assert calls == [{"cuda": True, "cudnn": False, "directory": ""}]

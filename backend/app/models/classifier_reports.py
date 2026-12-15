@@ -62,6 +62,7 @@ class ClassifierStatusReport(TypedDict):
     cuda_hardware_available: bool
     cuda_available: bool
     cuda_probe_error: str | None
+    cuda_library: dict[str, Any] | None
     intel_gpu_available: bool
     intel_cpu_available: bool
     intel_npu_available: bool

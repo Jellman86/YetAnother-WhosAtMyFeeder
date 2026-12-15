@@ -73,6 +73,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
   import { appApiPath, fromAppPath, toAppPath } from './lib/app/url-base';
   import { documentTitle, routeIdFor, routeOffersRefresh, type RouteId } from './lib/app/route-title';
   import { createRoutePrefetch } from './lib/app/route-prefetch';
+  import { applyRouteNavigation, handleModalPopState } from './lib/utils/modal-history';
 
   // Card analyses are spoken once for the page, aggregated, through the shared announcer below.
   installAnalysisAnnouncements();
@@ -112,6 +113,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
   let currentRoute = $state('/');
   let currentHash = $state('');
   let dashboardRefreshKey = $state(0);
+  let dashboardLoadFailed = $state(false);
   let globalProgressHasScrolled = $state(false);
 
   const routeId = $derived(routeIdFor(currentRoute));
@@ -147,14 +149,21 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
           default: return '';
       }
   });
-  // One h1 per page. The Dashboard's day bar carries its own, "Dashboard" beside the period's
-  // switch, so there the header keeps only the owner's controls; a guest has none of those
-  // controls but still needs the page named.
-  let pageHeaderTitle = $derived(routeId === 'dashboard' ? undefined : pageTitle);
+  // One h1 per page. The Dashboard's day bar carries its own header row (title, period switch,
+  // feed status, and the owner's controls), so AppPageHeader renders above other routes only
+  // (and as a fallback on Dashboard if its page chunk fails to load); guests still get a named
+  // header on their routes without owner controls.
   const GUEST_TITLED_ROUTES: ReadonlySet<RouteId> = new Set(['explorer', 'leaderboard', 'audio_history', 'about']);
   let showPageHeader = $derived(
-      routeId !== null && (!authStore.isGuest || GUEST_TITLED_ROUTES.has(routeId))
+      routeId !== null &&
+          (routeId !== 'dashboard' || dashboardLoadFailed) &&
+          (!authStore.isGuest || dashboardLoadFailed || GUEST_TITLED_ROUTES.has(routeId))
   );
+  $effect(() => {
+      if (routeId !== 'dashboard') {
+          dashboardLoadFailed = false;
+      }
+  });
   let notFoundTitle = $derived($_('not_found.title', { default: 'This page does not exist' }));
 
   // The tab names the page too, so a reader with several tabs open can tell them apart.
@@ -232,14 +241,14 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
   function goTo(targetPath: string, opts: { replace?: boolean }) {
       const isDashboardRefresh = targetPath === '/' && currentRoute === '/' && !opts.replace;
       if (isDashboardRefresh) {
+          dashboardLoadFailed = false;
           dashboardRefreshKey += 1;
       }
       const hashAt = targetPath.indexOf('#');
       currentRoute = hashAt < 0 ? targetPath : targetPath.slice(0, hashAt);
       currentHash = hashAt < 0 ? '' : targetPath.slice(hashAt);
       const browserPath = toAppPath(currentRoute) + currentHash;
-      if (opts.replace) window.history.replaceState(null, '', browserPath);
-      else window.history.pushState(null, '', browserPath);
+      applyRouteNavigation(browserPath, { replace: Boolean(opts.replace) });
       refreshCoordinator.onNavigate();
   }
 
@@ -507,7 +516,8 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
               authStore.handleAuthError();
           });
 
-          const handlePopState = () => {
+          const handlePopState = (event: PopStateEvent) => {
+              if (handleModalPopState(event)) return;
               currentRoute = normalizeRouteForCurrentAccess(fromAppPath(window.location.pathname));
               currentHash = window.location.hash;
               refreshCoordinator.onNavigate();
@@ -568,7 +578,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
           currentRoute = canonicalPath;
           currentHash = window.location.hash;
           if (canonicalPath !== resolvedPath) {
-              window.history.replaceState(null, '', toAppPath(canonicalPath) + currentHash);
+              window.history.replaceState(window.history.state, '', toAppPath(canonicalPath) + currentHash);
           }
 
           await authStore.loadStatus();
@@ -576,7 +586,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
               const accessAdjustedPath = canonicalizeNotificationRouteForAccess(currentRoute, authStore.showSettings);
               if (accessAdjustedPath !== currentRoute) {
                   currentRoute = accessAdjustedPath;
-                  window.history.replaceState(null, '', toAppPath(accessAdjustedPath));
+                  window.history.replaceState(window.history.state, '', toAppPath(accessAdjustedPath));
               }
           }
           notificationCenter.hydrate();
@@ -886,7 +896,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
                   staleSince={systemStatusStore.stale ? systemStatusStore.receivedAt : null}
                   {summary}
               />
-              {#if !summary}
+              {#if !summary && authStore.showSettings}
                   <UpdateIndicator {collapsed} />
               {/if}
           {/snippet}
@@ -907,7 +917,9 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
           ></div>
           <!-- Banners live inside the content wrapper so they align to the main column and
                respect the sidebar offset (like the footer), instead of spanning under it. -->
-          <UpdateBanner />
+          {#if authStore.showSettings}
+              <UpdateBanner />
+          {/if}
 
           {#if !isNotificationRoute(currentRoute) && !authStore.isGuest}
               <div data-jobs-strip class={globalProgressHasScrolled
@@ -919,9 +931,20 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
           <!-- A screen tall at least: a page still reading its data is short, and the footer would
                otherwise show beneath it and jump away when the data lands. -->
           <main id="main-content" class="mx-auto min-h-svh w-full max-w-shell flex-1 px-4 pt-4 pb-8 sm:px-6 lg:px-8 2xl:px-12">
+              {#snippet dashboardHeaderActions()}
+                  <AppPageHeader
+                      {currentRoute}
+                      onNavigate={navigate}
+                      showOwnerActions={authStore.showSettings}
+                      refreshExpected={routeOffersRefresh('dashboard')}
+                      addObservation={addObservationEntry(currentRoute, authStore.showSettings, isMobile)}
+                      onPrefetch={(path) => void prefetchRoute(path)}
+                  />
+              {/snippet}
               {#if showPageHeader}
                   <AppPageHeader
-                      title={pageHeaderTitle}
+                      {currentRoute}
+                      title={pageTitle}
                       subtitle={pageSubtitle}
                       onNavigate={navigate}
                       showOwnerActions={!authStore.isGuest}
@@ -937,9 +960,16 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
                   {#key dashboardRefreshKey}
                       <LazyRoute
                           loader={loadDashboardPage}
-                          props={{ onnavigate: navigate }}
+                          props={{
+                              onnavigate: navigate,
+                              headerActions: authStore.showSettings ? dashboardHeaderActions : undefined
+                          }}
                           label={pageTitle}
-                          onLoadError={handleRouteLoadError}
+                          onLoaded={() => { dashboardLoadFailed = false; }}
+                          onLoadError={(error) => {
+                              dashboardLoadFailed = true;
+                              handleRouteLoadError(error);
+                          }}
                       />
                   {/key}
               {:else if routeId === 'explorer'}

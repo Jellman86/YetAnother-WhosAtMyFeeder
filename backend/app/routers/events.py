@@ -1,9 +1,13 @@
 import asyncio
+import json
+import os
 import time
 import unicodedata
-from collections.abc import Collection
+from collections.abc import AsyncIterator, Callable, Collection
+from contextlib import suppress
 from dataclasses import dataclass
 from fastapi import APIRouter, Body, HTTPException, Query, Request, Response, Depends
+from fastapi.responses import StreamingResponse
 from typing import List, Optional, Literal
 from datetime import datetime, date, timedelta, timezone, tzinfo
 from pydantic import BaseModel, Field
@@ -32,6 +36,7 @@ from app.services.detection_presenter import (
     PresentationScope,
     detection_model_provenance,
     present_detections,
+    present_names,
     video_classification_model_name,
 )
 from app.services.explorer_search import bird_taxon_members
@@ -43,7 +48,20 @@ from app.services.review_decision_undo import (
     record_decision,
     undo_decision,
 )
+from app.services.review_queue_cache import invalidate_review_queue_cache, review_queue_cache
 from app.services.review_species_block import block_suggested_species
+from app.services.second_opinion_policy import (
+    SecondOpinionCandidateIdentity,
+    SecondOpinionSubject,
+    canonical_model_id,
+    top_candidate_agrees,
+)
+from app.services.second_opinion_service import (
+    SecondOpinionConfigError,
+    SecondOpinionInferenceError,
+    SecondOpinionModelNotInstalledError,
+    second_opinion_service,
+)
 from app.services.taxonomy.taxonomy_service import taxonomy_service
 from app.services.audio.audio_service import audio_service
 from app.services.i18n_service import i18n_service
@@ -66,6 +84,7 @@ from app.utils.timezone import calendar_timezone
 from app.utils.api_datetime import ExactInstant, serialize_api_datetime, utc_naive_datetime, utc_naive_now
 from app.utils.canonical_species import (
     UNKNOWN_BIRD_DISPLAY_LABEL as CANONICAL_UNKNOWN_BIRD_DISPLAY_LABEL,
+    hidden_species_exact_labels,
     should_hide_species_label,
     unknown_species_labels,
     user_facing_species_fields,
@@ -103,6 +122,10 @@ class ManualTagResponse(BaseModel):
     common_name: str | None = None
     taxa_id: int | None = None
     manual_tagged: bool
+    model_id: str | None = None
+    model_name: str | None = None
+    model_artifact_id: int | None = None
+    model_output_index: int | None = None
     photo_changed: bool = False
     undo_token: str | None = Field(
         default=None,
@@ -317,14 +340,19 @@ def _manual_update_is_alias_noop(detection, requested_species: str, resolved_ali
     if requested_norm and requested_norm in existing_names:
         return True
 
+    resolved_scientific = _normalize_species_name(resolved_aliases.get("scientific_name"))
+    existing_scientific = _normalize_species_name(getattr(detection, "scientific_name", None))
+    if resolved_scientific and existing_scientific and resolved_scientific != existing_scientific:
+        return False
+
     existing_taxa_id = getattr(detection, "taxa_id", None)
     resolved_taxa_id = resolved_aliases.get("taxa_id")
     if existing_taxa_id is not None and resolved_taxa_id is not None and existing_taxa_id == resolved_taxa_id:
         return True
 
-    resolved_scientific = _normalize_species_name(resolved_aliases.get("scientific_name"))
-    existing_scientific = _normalize_species_name(getattr(detection, "scientific_name", None))
-    if resolved_scientific and existing_scientific and resolved_scientific == existing_scientific:
+    if resolved_scientific and (
+        (existing_scientific and resolved_scientific == existing_scientific) or resolved_scientific in existing_names
+    ):
         return True
 
     alias_match_names = {_normalize_species_name(name) for name in (resolved_aliases.get("match_names") or [])}
@@ -1191,7 +1219,9 @@ class NewSpeciesQueueResponse(BaseModel):
 
 @router.get("/events/new-species", response_model=NewSpeciesQueueResponse)
 async def get_new_species_queue(
-    max_sightings: int = Query(default=3, ge=1, le=50, description="A species with more sightings is established"),
+    max_sightings: int = Query(
+        default=3, ge=1, le=50, description="A species seen on more distinct days is established"
+    ),
     window_days: int = Query(
         default=14, ge=1, le=REVIEW_QUEUE_MAX_NEW_SPECIES_DAYS, description="Only species first seen this recently"
     ),
@@ -1201,16 +1231,16 @@ async def get_new_species_queue(
 
     Each item is the species' latest sighting, so the review queue can ask
     the one question a first record deserves: is this bird real here, a
-    misidentification to correct, or a label to block? Owner only —
+    misidentification to correct, or a label to block? Owner only;
     confirmation is a curator's job.
     """
-    cutoff = datetime.now() - timedelta(days=window_days)
+    cutoff = utc_naive_now() - timedelta(days=window_days)
     async with get_db() as db:
         repo = DetectionRepository(db)
         candidates = await repo.get_new_species_candidates(
             max_sightings=max_sightings,
             first_seen_cutoff=cutoff,
-            excluded_labels=[*settings.classification.unknown_bird_labels, "Unknown Bird"],
+            excluded_labels=hidden_species_exact_labels(),
             blocked_labels=settings.classification.blocked_labels,
             blocked_species=settings.classification.blocked_species,
         )
@@ -1271,7 +1301,9 @@ async def get_review_queue(
     window_hours: int = Query(
         default=24, ge=1, le=168, description="How far back a detection can still be waiting, for the rolling window"
     ),
-    max_sightings: int = Query(default=3, ge=1, le=50, description="A species with more sightings is established"),
+    max_sightings: int = Query(
+        default=3, ge=1, le=50, description="A species seen on more distinct days is established"
+    ),
     window_days: int = Query(
         default=14, ge=1, le=REVIEW_QUEUE_MAX_NEW_SPECIES_DAYS, description="Only species first seen this recently"
     ),
@@ -1285,41 +1317,71 @@ async def get_review_queue(
     window; a new species waits whenever it was first seen in the last ``window_days``.
     """
     window_end = utc_naive_now()
+    zone = calendar_timezone(request)
     if window == "today":
-        window_start, _ = today_so_far(now=window_end.replace(tzinfo=timezone.utc), zone=calendar_timezone(request))
+        window_start, _ = today_so_far(now=window_end.replace(tzinfo=timezone.utc), zone=zone)
     else:
         window_start = window_end - timedelta(hours=window_hours)
-    async with get_db() as db:
-        repo = DetectionRepository(db)
-        entries, total, unresolved_count = await repo.get_review_queue(
-            window_start=window_start,
-            window_end=window_end,
-            threshold=settings.classification.threshold,
-            max_sightings=max_sightings,
-            first_seen_cutoff=window_end - timedelta(days=window_days),
-            blocked_labels=settings.classification.blocked_labels,
-            blocked_species=settings.classification.blocked_species,
-            new_species_limit=REVIEW_QUEUE_NEW_SPECIES_LIMIT,
-            limit=limit,
-        )
-    presented = await present_events([entry.detection for entry in entries], request, auth)
-    by_event = {event.frigate_event: event for event in presented}
-    return ReviewQueueResponse(
-        items=[
-            ReviewQueueItem(
-                event=by_event[entry.detection.frigate_event],
-                reason=entry.reason,
-                species_sightings=entry.species_sightings,
-            )
-            for entry in entries
-            if entry.detection.frigate_event in by_event
-        ],
-        total=total,
-        unresolved_count=unresolved_count,
-        additional_new_species_count=total - unresolved_count,
-        window_start=serialize_api_datetime(window_start) or "",
-        window_end=serialize_api_datetime(window_end) or "",
+
+    lang = get_user_language(request)
+    zone_key = getattr(zone, "key", None) or str(zone)
+    day_bucket = window_start.date().isoformat() if window == "today" else ""
+    cache_key = (
+        auth.is_owner,
+        lang,
+        limit,
+        window,
+        window_hours,
+        max_sightings,
+        window_days,
+        zone_key,
+        os.environ.get("TZ", ""),
+        day_bucket,
+        round(float(settings.classification.threshold), 6),
+        tuple(settings.classification.blocked_labels or ()),
+        tuple(
+            (entry.scientific_name or "", entry.common_name or "", entry.taxa_id)
+            for entry in (settings.classification.blocked_species or ())
+        ),
+        tuple(settings.classification.unknown_bird_labels or ()),
+        bool(settings.classification.display_common_names),
+        bool(settings.classification.scientific_name_primary),
     )
+
+    async def _compute() -> ReviewQueueResponse:
+        async with get_db() as db:
+            repo = DetectionRepository(db)
+            entries, total, unresolved_count = await repo.get_review_queue(
+                window_start=window_start,
+                window_end=window_end,
+                threshold=settings.classification.threshold,
+                max_sightings=max_sightings,
+                first_seen_cutoff=window_end - timedelta(days=window_days),
+                blocked_labels=settings.classification.blocked_labels,
+                blocked_species=settings.classification.blocked_species,
+                new_species_limit=REVIEW_QUEUE_NEW_SPECIES_LIMIT,
+                limit=limit,
+            )
+        presented = await present_events([entry.detection for entry in entries], request, auth)
+        by_event = {event.frigate_event: event for event in presented}
+        return ReviewQueueResponse(
+            items=[
+                ReviewQueueItem(
+                    event=by_event[entry.detection.frigate_event],
+                    reason=entry.reason,
+                    species_sightings=entry.species_sightings,
+                )
+                for entry in entries
+                if entry.detection.frigate_event in by_event
+            ],
+            total=total,
+            unresolved_count=unresolved_count,
+            additional_new_species_count=total - unresolved_count,
+            window_start=serialize_api_datetime(window_start) or "",
+            window_end=serialize_api_datetime(window_end) or "",
+        )
+
+    return await review_queue_cache.get_or_compute(cache_key, _compute)
 
 
 @router.get("/events/count", response_model=EventsCountResponse)
@@ -1434,6 +1496,7 @@ async def delete_event(event_id: str, request: Request, auth: AuthContext = Depe
 
         deleted = await repo.delete_by_frigate_event(event_id)
         if deleted:
+            invalidate_review_queue_cache()
             if event_id.startswith("manual_"):
                 from app.services.manual_observation_service import manual_observation_service
 
@@ -1502,6 +1565,7 @@ async def toggle_hide_event(
         if before is not None and before == after:
             # Already as asked: nothing changed, so there is nothing to undo or announce.
             return HideResponse(status="unchanged", event_id=event_id, is_hidden=new_status, undo_token=None)
+        invalidate_review_queue_cache()
         undo_token = record_decision(event_id=event_id, kind="hide", before=before, after=after)
 
         detection = await repo.get_by_frigate_event(event_id)
@@ -1533,6 +1597,8 @@ async def defer_review(event_id: str, request: Request, auth: AuthContext = Depe
     if deferred is None:
         lang = get_user_language(request)
         raise HTTPException(status_code=404, detail=i18n_service.translate("errors.detection_not_found", lang=lang))
+    if deferred:
+        invalidate_review_queue_cache()
     return ReviewDeferralResponse(event_id=event_id, deferred=deferred)
 
 
@@ -1550,6 +1616,7 @@ async def move_event_to_garden(event_id: str, auth: AuthContext = Depends(requir
     from app.services.garden_domestic_service import garden_domestic_service
 
     capture_id = await garden_domestic_service.move_detection(event_id)
+    invalidate_review_queue_cache()
     async with get_db() as db:
         detection = await DetectionRepository(db).get_by_frigate_event(event_id)
     if detection:
@@ -1567,6 +1634,7 @@ async def favorite_event(event_id: str, request: Request, auth: AuthContext = De
         result = await repo.favorite_detection(event_id, created_by=auth.username)
         if result is None:
             raise HTTPException(status_code=404, detail=i18n_service.translate("errors.detection_not_found", lang=lang))
+        invalidate_review_queue_cache()
 
         detection = await repo.get_by_frigate_event(event_id)
         if detection:
@@ -1594,6 +1662,7 @@ async def unfavorite_event(event_id: str, request: Request, auth: AuthContext = 
         result = await repo.unfavorite_detection(event_id)
         if result is None:
             raise HTTPException(status_code=404, detail=i18n_service.translate("errors.detection_not_found", lang=lang))
+        invalidate_review_queue_cache()
 
         detection = await repo.get_by_frigate_event(event_id)
         if detection:
@@ -1675,6 +1744,15 @@ class UpdateDetectionRequest(BaseModel):
             "The stored identification (category_name) the owner was shown. When given, the update "
             "applies only while the detection still carries it; otherwise the answer is 409 with what "
             "the detection says now."
+        ),
+    )
+    model_id: Optional[str] = Field(
+        None,
+        min_length=1,
+        max_length=256,
+        description=(
+            "Optional identifier of the model whose suggestion the owner is applying "
+            "(for example, from a second-opinion check). Stored as the capture's model provenance."
         ),
     )
 
@@ -1857,6 +1935,27 @@ def _shown_identification_stands(detection, expected_category_name: str | None) 
     return (detection.category_name or "").strip().lower() == expected_category_name.strip().lower()
 
 
+def _merge_species_aliases(resolved_aliases: dict, extra: dict) -> dict:
+    """Combine local alias lookup with resolved taxonomy fields for same-species matching."""
+    if not extra:
+        return resolved_aliases
+    merged = dict(resolved_aliases or {})
+    if not merged.get("scientific_name") and extra.get("scientific_name"):
+        merged["scientific_name"] = extra["scientific_name"]
+    if not merged.get("common_name") and extra.get("common_name"):
+        merged["common_name"] = extra["common_name"]
+    if merged.get("taxa_id") is None and extra.get("taxa_id") is not None:
+        merged["taxa_id"] = extra["taxa_id"]
+    match_names = list(merged.get("match_names") or [])
+    for key in ("scientific_name", "common_name"):
+        value = extra.get(key)
+        if value and value not in match_names:
+            match_names.append(value)
+    if match_names:
+        merged["match_names"] = match_names
+    return merged
+
+
 async def _identification_changed(repo: DetectionRepository, event_id: str, lang: str) -> HTTPException:
     """409 for a decision taken on an identification that has since changed elsewhere.
 
@@ -1866,15 +1965,24 @@ async def _identification_changed(repo: DetectionRepository, event_id: str, lang
     current = await repo.get_by_frigate_event(event_id)
     if current is None:
         return HTTPException(status_code=404, detail=i18n_service.translate("errors.detection_not_found", lang))
-    species = current.display_name or current.category_name or ""
+    names = await present_names(current, lang, repo.db)
+    species = (
+        (
+            names.common_name
+            if settings.classification.display_common_names and names.common_name
+            else names.display_name
+        )
+        or names.category_name
+        or ""
+    )
     detail = IdentificationChangedDetail(
         code="identification_changed",
         message=i18n_service.translate("errors.events.identification_changed", lang, species=species),
         current=CurrentIdentification(
-            display_name=current.display_name,
-            category_name=current.category_name,
-            scientific_name=current.scientific_name,
-            common_name=current.common_name,
+            display_name=names.display_name,
+            category_name=names.category_name,
+            scientific_name=names.scientific_name,
+            common_name=names.common_name,
             manual_tagged=bool(current.manual_tagged),
         ),
     )
@@ -1904,6 +2012,7 @@ async def reject_suggested_species(
         async with get_db() as db:
             raise await _identification_changed(DetectionRepository(db), event_id, get_user_language(request))
     capture = result.capture
+    invalidate_review_queue_cache()
     await broadcaster.broadcast(
         {"type": "detection_updated", "data": _detection_updated_payload(capture, overrides={"species_id": None})}
     )
@@ -1963,6 +2072,7 @@ async def undo_review_decision(
         )
         raise HTTPException(status_code=status, detail=detail.model_dump()) from refused
     capture = result.capture
+    invalidate_review_queue_cache()
     await broadcaster.broadcast({"type": "detection_updated", "data": _detection_updated_payload(capture)})
     if result.blocked_list_changed:
         await broadcaster.broadcast(
@@ -1980,6 +2090,7 @@ async def _apply_manual_tag_update(
     lang: str,
     prefetched_taxonomy: dict,
     expected_category_name: str | None = None,
+    classification_model_id: str | None = None,
     record_undo: bool = False,
 ) -> dict:
     """Apply one manual species decision. With ``record_undo`` the answer carries an ``undo_token``."""
@@ -1988,6 +2099,7 @@ async def _apply_manual_tag_update(
     old_score = detection.score
     new_species = requested_species.strip()
     event_id = detection.frigate_event
+    requested_model_id = canonical_model_id(classification_model_id) or None
 
     log.debug(
         "Manual tag request",
@@ -1997,19 +2109,41 @@ async def _apply_manual_tag_update(
         frigate_event=detection.frigate_event,
     )
 
-    async def confirm_existing_species() -> dict:
+    def _provenance_fields(source) -> dict[str, str | int | None]:
+        resolved_model_id, resolved_model_name, artifact_id, output_index = detection_model_provenance(
+            classification_model_id=getattr(source, "classification_model_id", None),
+            model_artifact_id=getattr(source, "model_artifact_id", None),
+            model_output_index=getattr(source, "model_output_index", None),
+        )
+        return {
+            "model_id": resolved_model_id,
+            "model_name": resolved_model_name,
+            "model_artifact_id": artifact_id,
+            "model_output_index": output_index,
+        }
+
+    async def confirm_existing_species(
+        *,
+        target=detection,
+        confirm_expected: str | None = expected_category_name,
+        confirm_model_id: str | None = None,
+    ) -> dict:
+        target_species = target.display_name
         before = await read_before_decision(db, repo, event_id) if record_undo else None
         if not await repo.confirm_manual_species_tag(
-            frigate_event=event_id, expected_category_name=expected_category_name
+            frigate_event=event_id,
+            expected_category_name=confirm_expected,
+            classification_model_id=confirm_model_id,
         ):
             await db.rollback()
             raise await _identification_changed(repo, event_id, lang)
         after = await repo.read_decision_state(event_id) if record_undo else None
         await db.commit()
+        invalidate_review_queue_cache()
         undo_token = record_decision(event_id=event_id, kind="confirm", before=before, after=after)
 
         refreshed_detection = await repo.get_by_frigate_event(event_id)
-        payload_source = refreshed_detection or detection
+        payload_source = refreshed_detection or target
         await broadcaster.broadcast(
             {
                 "type": "detection_updated",
@@ -2022,42 +2156,65 @@ async def _apply_manual_tag_update(
         return {
             "status": "unchanged",
             "event_id": event_id,
-            "species": old_species or new_species,
-            "old_species": old_species,
-            "new_species": old_species or new_species,
-            "category_name": detection.category_name,
-            "scientific_name": detection.scientific_name,
-            "common_name": detection.common_name,
-            "taxa_id": detection.taxa_id,
+            "species": target_species or new_species,
+            "old_species": target_species,
+            "new_species": target_species or new_species,
+            "category_name": target.category_name,
+            "scientific_name": target.scientific_name,
+            "common_name": target.common_name,
+            "taxa_id": target.taxa_id,
             "manual_tagged": True,
+            **_provenance_fields(payload_source),
             "undo_token": undo_token,
         }
 
-    if _normalize_species_name(old_species) == _normalize_species_name(new_species):
-        return await confirm_existing_species()
-
+    shown_stands = _shown_identification_stands(detection, expected_category_name)
     unknown_labels = {
         *(label.lower() for label in settings.classification.unknown_bird_labels),
         "unknown bird",
     }
     normalized_label = "Unknown Bird" if new_species.lower() in unknown_labels else new_species
+    is_unknown_or_hidden = normalized_label == "Unknown Bird" or should_hide_species_label(normalized_label)
+    applied_model_id = None if is_unknown_or_hidden else requested_model_id
+
+    if _normalize_species_name(old_species) == _normalize_species_name(new_species):
+        if not shown_stands and is_unknown_or_hidden:
+            raise await _identification_changed(repo, event_id, lang)
+        return await confirm_existing_species(
+            confirm_expected=expected_category_name if shown_stands else detection.category_name,
+            confirm_model_id=applied_model_id,
+        )
+
     if normalized_label != "Unknown Bird" and should_hide_species_label(normalized_label):
+        if not shown_stands:
+            raise await _identification_changed(repo, event_id, lang)
         raise HTTPException(
             status_code=400,
             detail="Manual tags must target a specific species name",
         )
 
     resolved_aliases = await repo.resolve_species_aliases(new_species, language=lang)
-    if _manual_update_is_alias_noop(detection, new_species, resolved_aliases):
+    merged_aliases = _merge_species_aliases(resolved_aliases, prefetched_taxonomy)
+    if _manual_update_is_alias_noop(detection, new_species, merged_aliases):
+        if not shown_stands and is_unknown_or_hidden:
+            raise await _identification_changed(repo, event_id, lang)
         log.info(
             "Manual tag request resolved to existing species alias",
             event_id=event_id,
             old_species=old_species,
             requested_species=new_species,
-            scientific_name=resolved_aliases.get("scientific_name"),
-            taxa_id=resolved_aliases.get("taxa_id"),
+            scientific_name=merged_aliases.get("scientific_name"),
+            taxa_id=merged_aliases.get("taxa_id"),
         )
-        return await confirm_existing_species()
+        return await confirm_existing_species(
+            confirm_expected=expected_category_name if shown_stands else detection.category_name,
+            confirm_model_id=applied_model_id,
+        )
+
+    # Refuse stale updates before audio correlation or DB writes unless the owner picked the
+    # same species the detection now holds (#1232).
+    if not shown_stands:
+        raise await _identification_changed(repo, event_id, lang)
 
     taxonomy = prefetched_taxonomy if normalized_label != "Unknown Bird" else {}
 
@@ -2148,9 +2305,28 @@ async def _apply_manual_tag_update(
         audio_species=audio_species,
         audio_score=audio_score,
         species_id=corrected_species_id,
+        classification_model_id=applied_model_id,
     )
     if not written:
         await db.rollback()
+        current = await repo.get_by_frigate_event(event_id)
+        resolved_target = _merge_species_aliases(
+            merged_aliases,
+            {"scientific_name": sci_name, "common_name": com_name, "taxa_id": t_id},
+        )
+        if (
+            current is not None
+            and not is_unknown_or_hidden
+            and (
+                _normalize_species_name(current.display_name) == _normalize_species_name(new_species)
+                or _manual_update_is_alias_noop(current, new_species, resolved_target)
+            )
+        ):
+            return await confirm_existing_species(
+                target=current,
+                confirm_expected=current.category_name,
+                confirm_model_id=applied_model_id,
+            )
         raise await _identification_changed(repo, event_id, lang)
 
     model_id = _get_active_model_id_for_feedback()
@@ -2188,6 +2364,7 @@ async def _apply_manual_tag_update(
 
     refreshed_detection = await repo.get_by_frigate_event(event_id)
     payload_source = refreshed_detection or detection
+    invalidate_review_queue_cache()
     await broadcaster.broadcast(
         {
             "type": "detection_updated",
@@ -2217,8 +2394,51 @@ async def _apply_manual_tag_update(
         "common_name": com_name,
         "taxa_id": t_id,
         "manual_tagged": True,
+        **_provenance_fields(payload_source),
         "undo_token": undo_token,
     }
+
+
+def _resolve_catalogue_language_name(scientific_name: str, lang: str) -> str | None:
+    """Offline fallback to the bundled species catalogue when no iNaturalist translation is available."""
+    from app.services.species_catalog_resolver import species_catalog_resolver
+    from app.services.species_names import species_name_lookup
+
+    species_id, status = species_catalog_resolver.resolve_scientific_name(scientific_name)
+    if status != "resolved" or species_id is None:
+        return None
+    entry = species_name_lookup.language_names([species_id], language=lang).get(species_id)
+    return entry.in_language if entry and entry.in_language else None
+
+
+async def _localize_manual_tag_result(result: dict, lang: str) -> dict:
+    """Localize `common_name` for the request language without holding a pooled DB connection."""
+    taxa_id = result.get("taxa_id")
+    scientific_name = result.get("scientific_name")
+    if not taxa_id and not scientific_name:
+        return result
+
+    resolved_common: str | None = None
+    if taxa_id:
+        if lang != "en":
+            resolved_common = await taxonomy_service.get_localized_common_name(int(taxa_id), lang)
+        else:
+            resolved_common = await taxonomy_service.get_canonical_english_name(int(taxa_id))
+
+    if not resolved_common and lang != "en" and scientific_name:
+        try:
+            resolved_common = await asyncio.to_thread(_resolve_catalogue_language_name, str(scientific_name), lang)
+        except Exception as exc:  # pragma: no cover - catalogue is optional
+            log.debug(
+                "Species catalogue localization fallback failed",
+                scientific_name=scientific_name,
+                lang=lang,
+                error=safe_error_message(exc),
+            )
+
+    if resolved_common:
+        result["common_name"] = resolved_common
+    return result
 
 
 async def _photo_follows_species(result: dict, requested_species: str) -> bool:
@@ -2327,14 +2547,17 @@ async def reclassify_event(
         results_payload: list,
         outcome: Literal["success", "no_result"],
         reason: str | None = None,
+        display_name: str | None = None,
     ) -> None:
         nonlocal completion_broadcasted
         if completion_broadcasted:
             return
         completion_broadcasted = True
-        data = {"event_id": event_id, "results": results_payload, "outcome": outcome}
+        data: dict = {"event_id": event_id, "results": results_payload, "outcome": outcome}
         if reason:
             data["reason"] = reason
+        if display_name:
+            data["display_name"] = display_name
         await broadcaster.broadcast({"type": "reclassification_completed", "data": data})
 
     async def broadcast_reclassification_failed(error: str) -> None:
@@ -2470,7 +2693,19 @@ async def reclassify_event(
         if not updated_detection:
             updated_detection = detection  # Fallback
 
-        await broadcast_reclassification_completed(results, "success")
+        public_species = user_facing_species_fields(
+            display_name=updated_detection.display_name,
+            category_name=updated_detection.category_name,
+            scientific_name=updated_detection.scientific_name,
+            common_name=updated_detection.common_name,
+            taxa_id=updated_detection.taxa_id,
+        )
+        invalidate_review_queue_cache()
+        await broadcast_reclassification_completed(
+            results,
+            "success",
+            display_name=public_species["display_name"],
+        )
         return ReclassifyResponse(
             status="success",
             event_id=event_id,
@@ -2497,6 +2732,417 @@ async def reclassify_event(
         raise HTTPException(
             status_code=500, detail=i18n_service.translate("errors.events.reclassification_failed", lang)
         ) from exc
+
+
+class SecondOpinionRequest(BaseModel):
+    model_id: Optional[str] = Field(
+        default=None,
+        max_length=128,
+        description="Optional installed bird model id override; defaults to settings.classification.secondary_model_id",
+    )
+
+
+class SecondOpinionCandidate(BaseModel):
+    label: str
+    display_name: str
+    scientific_name: Optional[str] = None
+    common_name: Optional[str] = None
+    taxa_id: Optional[int] = None
+    score: float
+
+
+class SecondOpinionResponse(BaseModel):
+    event_id: str
+    model_id: str
+    model_name: str
+    runtime: Optional[str] = None
+    provider: Optional[str] = None
+    latency_ms: int
+    cold_start: bool = False
+    agrees: bool
+    current_species: str
+    candidates: list[SecondOpinionCandidate]
+
+
+async def _enrich_second_opinion_candidate(
+    raw_label: str,
+    score: float,
+    *,
+    lang: str,
+) -> tuple[SecondOpinionCandidate, SecondOpinionCandidateIdentity]:
+    from app.utils.canonical_species import rewrite_label
+
+    label = str(raw_label or "").strip()
+    lookup_name = rewrite_label(label) or label
+    scientific_name: Optional[str] = None
+    common_name: Optional[str] = None
+    taxa_id: Optional[int] = None
+    species_id: Optional[int] = None
+
+    if lookup_name and not should_hide_species_label(lookup_name):
+        try:
+            taxonomy = await taxonomy_service.get_names(lookup_name)
+        except Exception as exc:
+            log.debug(
+                "Second-opinion taxonomy lookup failed",
+                label=label,
+                error=safe_error_message(exc),
+            )
+            taxonomy = None
+        if isinstance(taxonomy, dict):
+            scientific_name = taxonomy.get("scientific_name") or None
+            common_name = taxonomy.get("common_name") or None
+            raw_taxa = taxonomy.get("taxa_id")
+            if raw_taxa is not None:
+                try:
+                    taxa_id = int(raw_taxa)
+                except (TypeError, ValueError):
+                    taxa_id = None
+
+        if taxa_id is not None:
+            try:
+                if lang != "en":
+                    localized = await taxonomy_service.get_localized_common_name(taxa_id, lang)
+                else:
+                    localized = await taxonomy_service.get_canonical_english_name(taxa_id)
+                if localized:
+                    common_name = localized
+            except Exception as exc:
+                log.debug(
+                    "Second-opinion common name localization failed",
+                    taxa_id=taxa_id,
+                    lang=lang,
+                    error=safe_error_message(exc),
+                )
+        if not common_name and lang != "en" and scientific_name:
+            try:
+                catalogue_name = await asyncio.to_thread(_resolve_catalogue_language_name, scientific_name, lang)
+                if catalogue_name:
+                    common_name = catalogue_name
+            except Exception:
+                pass
+        if scientific_name:
+            try:
+                from app.services.species_catalog_resolver import species_catalog_resolver
+
+                resolved_species_id, status = await asyncio.to_thread(
+                    species_catalog_resolver.resolve_scientific_name, scientific_name
+                )
+                if status == "resolved" and resolved_species_id is not None:
+                    species_id = int(resolved_species_id)
+            except Exception:
+                pass
+
+    public_fields = user_facing_species_fields(
+        display_name=common_name or scientific_name or label,
+        category_name=label,
+        scientific_name=scientific_name,
+        common_name=common_name,
+        taxa_id=taxa_id,
+    )
+    display_name = str(public_fields["display_name"] or label)
+    final_scientific = public_fields["scientific_name"] if isinstance(public_fields["scientific_name"], str) else None
+    final_common = public_fields["common_name"] if isinstance(public_fields["common_name"], str) else None
+    final_taxa_id = public_fields["taxa_id"] if isinstance(public_fields["taxa_id"], int) else None
+
+    candidate = SecondOpinionCandidate(
+        label=label,
+        display_name=display_name,
+        scientific_name=final_scientific,
+        common_name=final_common,
+        taxa_id=final_taxa_id,
+        score=float(score),
+    )
+    identity = SecondOpinionCandidateIdentity(
+        label=label,
+        display_name=display_name,
+        scientific_name=final_scientific,
+        common_name=final_common,
+        taxa_id=final_taxa_id,
+        species_id=species_id,
+    )
+    return candidate, identity
+
+
+async def _localized_current_species_label(detection, *, lang: str) -> str:
+    common_name = detection.common_name
+    if detection.taxa_id is not None:
+        try:
+            if lang != "en":
+                localized = await taxonomy_service.get_localized_common_name(int(detection.taxa_id), lang)
+            else:
+                localized = await taxonomy_service.get_canonical_english_name(int(detection.taxa_id))
+            if localized:
+                common_name = localized
+        except Exception:
+            pass
+    elif lang != "en" and detection.scientific_name:
+        try:
+            catalogue_name = await asyncio.to_thread(_resolve_catalogue_language_name, detection.scientific_name, lang)
+            if catalogue_name:
+                common_name = catalogue_name
+        except Exception:
+            pass
+
+    public_fields = user_facing_species_fields(
+        display_name=common_name or detection.display_name,
+        category_name=detection.category_name,
+        scientific_name=detection.scientific_name,
+        common_name=common_name,
+        taxa_id=detection.taxa_id,
+    )
+    return str(public_fields["display_name"] or detection.display_name)
+
+
+def _emit_second_opinion_stage(
+    on_stage: Callable[[str, bool | None], None] | None,
+    stage: str,
+    warm: bool | None = None,
+) -> None:
+    if on_stage is None:
+        return
+    try:
+        on_stage(stage, warm)
+    except Exception:
+        pass
+
+
+async def _execute_second_opinion(
+    detection,
+    *,
+    event_id: str,
+    requested_model_id: str | None,
+    lang: str,
+    on_stage: Callable[[str, bool | None], None] | None = None,
+) -> SecondOpinionResponse:
+    _emit_second_opinion_stage(on_stage, "preparing", None)
+
+    is_frigate = getattr(detection, "observation_source", "frigate") == "frigate"
+    if is_frigate:
+        event_data, _event_error = await frigate_client.get_event_with_error(event_id, timeout=8.0)
+    else:
+        event_data = None
+    snapshot_data, snapshot_provenance = await load_snapshot_classification_input(
+        event_id,
+        event_data=event_data,
+        media_cache_service=media_cache,
+        frigate_client_service=frigate_client,
+        allow_frigate_fallback=is_frigate,
+    )
+    if not snapshot_data:
+        raise HTTPException(
+            status_code=502,
+            detail=i18n_service.translate("errors.events.snapshot_fetch_failed", lang),
+        )
+
+    try:
+        image = await asyncio.to_thread(decode_image_bytes, snapshot_data)
+    except Exception as exc:
+        log.warning("Second-opinion snapshot decode failed", event_id=event_id, error=safe_error_message(exc))
+        raise HTTPException(
+            status_code=502,
+            detail=i18n_service.translate("errors.events.snapshot_fetch_failed", lang),
+        ) from exc
+    input_context = build_snapshot_classification_input_context(
+        event_id=event_id,
+        event_data=event_data,
+        provenance=snapshot_provenance,
+        snapshot_data=snapshot_data,
+    )
+
+    def _on_service_stage(stage: str, warm: bool) -> None:
+        _emit_second_opinion_stage(on_stage, stage, warm)
+
+    try:
+        run_result = await second_opinion_service.classify(
+            image,
+            model_id=requested_model_id,
+            camera_name=detection.camera_name,
+            input_context=input_context,
+            on_stage=_on_service_stage if on_stage is not None else None,
+        )
+    except SecondOpinionConfigError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except SecondOpinionModelNotInstalledError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except SecondOpinionInferenceError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    _emit_second_opinion_stage(on_stage, "comparing", None)
+
+    from app.utils.canonical_species import rewrite_label
+
+    sorted_raw = sorted(
+        (
+            item
+            for item in run_result.results
+            if isinstance(item, dict)
+            and item.get("label")
+            and not should_hide_species_label(str(item.get("label") or ""))
+            and not should_hide_species_label(
+                rewrite_label(str(item.get("label") or "")) or str(item.get("label") or "")
+            )
+        ),
+        key=lambda item: float(item.get("score") or 0.0),
+        reverse=True,
+    )
+
+    candidates: list[SecondOpinionCandidate] = []
+    candidate_identities: list[SecondOpinionCandidateIdentity] = []
+    seen_species_keys: set[str] = set()
+    for raw_item in sorted_raw:
+        if len(candidates) >= 3:
+            break
+        candidate, identity = await _enrich_second_opinion_candidate(
+            str(raw_item.get("label") or ""),
+            float(raw_item.get("score") or 0.0),
+            lang=lang,
+        )
+        if should_hide_species_label(candidate.display_name):
+            continue
+        if identity.species_id is not None:
+            dedupe_key = f"species:{identity.species_id}"
+        elif identity.taxa_id is not None:
+            dedupe_key = f"taxon:{identity.taxa_id}"
+        elif identity.scientific_name:
+            dedupe_key = f"sci:{identity.scientific_name.strip().lower()}"
+        else:
+            dedupe_key = f"disp:{candidate.display_name.strip().lower()}"
+        if dedupe_key in seen_species_keys:
+            continue
+        seen_species_keys.add(dedupe_key)
+        candidates.append(candidate)
+        candidate_identities.append(identity)
+
+    subject = SecondOpinionSubject(
+        display_name=detection.display_name,
+        category_name=detection.category_name,
+        scientific_name=detection.scientific_name,
+        common_name=detection.common_name,
+        taxa_id=detection.taxa_id,
+        species_id=getattr(detection, "species_id", None),
+    )
+    agrees = top_candidate_agrees(subject, candidate_identities)
+    current_species = await _localized_current_species_label(detection, lang=lang)
+
+    return SecondOpinionResponse(
+        event_id=event_id,
+        model_id=run_result.model_id,
+        model_name=run_result.model_name,
+        runtime=run_result.runtime,
+        provider=run_result.provider,
+        latency_ms=run_result.latency_ms,
+        cold_start=run_result.cold_start,
+        agrees=agrees,
+        current_species=current_species,
+        candidates=candidates,
+    )
+
+
+@router.post(
+    "/events/{event_id}/second-opinion",
+    response_model=SecondOpinionResponse,
+)
+async def second_opinion_event(
+    event_id: str,
+    request: Request,
+    model_id: Optional[str] = Query(
+        default=None,
+        max_length=128,
+        description="Optional installed bird model id override",
+    ),
+    body: Optional[SecondOpinionRequest] = Body(default=None),
+    auth: AuthContext = Depends(require_owner),
+) -> SecondOpinionResponse | StreamingResponse:
+    """Run an on-demand second-opinion bird model on a capture's snapshot without mutating it. Owner only."""
+    lang = get_user_language(request)
+
+    async with get_db() as db:
+        detection = await DetectionRepository(db).get_by_frigate_event(event_id)
+        if not detection:
+            raise HTTPException(status_code=404, detail=i18n_service.translate("errors.detection_not_found", lang=lang))
+
+    requested_model_id = (body.model_id if body and body.model_id is not None else None) or model_id
+    if not requested_model_id and not (settings.classification.secondary_model_id or "").strip():
+        raise HTTPException(
+            status_code=400,
+            detail="No second-opinion model is configured. Choose one in Settings under Models.",
+        )
+
+    accept_header = (request.headers.get("accept") or "").lower()
+    if "application/x-ndjson" not in accept_header:
+        return await _execute_second_opinion(
+            detection,
+            event_id=event_id,
+            requested_model_id=requested_model_id,
+            lang=lang,
+        )
+
+    queue: asyncio.Queue[str | None] = asyncio.Queue()
+
+    def _push_frame(payload: dict[str, object]) -> None:
+        queue.put_nowait(json.dumps(payload, separators=(",", ":")) + "\n")
+
+    def _on_stage(stage: str, warm: bool | None) -> None:
+        frame: dict[str, object] = {"type": "stage", "stage": stage}
+        if warm is not None:
+            frame["warm"] = warm
+        _push_frame(frame)
+
+    async def _run() -> None:
+        try:
+            response = await _execute_second_opinion(
+                detection,
+                event_id=event_id,
+                requested_model_id=requested_model_id,
+                lang=lang,
+                on_stage=_on_stage,
+            )
+            _push_frame({"type": "result", "data": response.model_dump(mode="json")})
+        except HTTPException as exc:
+            _push_frame({"type": "error", "status": exc.status_code, "detail": exc.detail})
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning(
+                "Second-opinion streaming run failed unexpectedly",
+                event_id=event_id,
+                error=safe_error_message(exc),
+            )
+            _push_frame(
+                {
+                    "type": "error",
+                    "status": 503,
+                    "detail": "The second-opinion model could not finish checking this photograph. Try again in a moment.",
+                }
+            )
+        finally:
+            queue.put_nowait(None)
+
+    async def _stream() -> AsyncIterator[str]:
+        task = asyncio.create_task(_run())
+        try:
+            while True:
+                try:
+                    line = await asyncio.wait_for(queue.get(), timeout=0.25)
+                except TimeoutError:
+                    if await request.is_disconnected():
+                        break
+                    continue
+                if line is None:
+                    break
+                yield line
+        finally:
+            if not task.done():
+                task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+    return StreamingResponse(
+        _stream(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.patch("/events/bulk/manual-tag", response_model=BulkManualTagResponse)
@@ -2622,6 +3268,8 @@ async def bulk_delete_events(body: BulkDeleteRequest, auth: AuthContext = Depend
             else:
                 missing_event_ids.append(event_id)
 
+    if deleted_event_ids:
+        invalidate_review_queue_cache()
     return BulkDeleteResponse(
         deleted_count=len(deleted_event_ids),
         missing_count=len(missing_event_ids),
@@ -2655,10 +3303,6 @@ async def update_event(
 
         if not detection:
             raise HTTPException(status_code=404, detail=i18n_service.translate("errors.detection_not_found", lang))
-        # A quick refusal before any taxonomy or audio work; the conditional write in the
-        # repository closes the window between this read and the write.
-        if not _shown_identification_stands(detection, update_request.expected_category_name):
-            raise await _identification_changed(repo, event_id, lang)
 
         result = await _apply_manual_tag_update(
             db=db,
@@ -2668,9 +3312,11 @@ async def update_event(
             lang=lang,
             prefetched_taxonomy=prefetched_taxonomy,
             expected_category_name=update_request.expected_category_name,
+            classification_model_id=update_request.model_id,
             record_undo=True,
         )
     result["photo_changed"] = await _photo_follows_species(result, update_request.display_name)
+    result = await _localize_manual_tag_result(result, lang)
     if result["photo_changed"]:
         # Undo cannot put the uploaded video's photo back, so it does not offer to.
         decision_undo_ledger.discard(result["undo_token"])

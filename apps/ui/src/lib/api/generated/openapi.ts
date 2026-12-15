@@ -800,6 +800,7 @@ export interface components {
     cuda_available?: boolean;
     cuda_enabled?: boolean;
     cuda_hardware_available?: boolean;
+    cuda_library?: components['schemas']['CudaLibraryStatus'] | null;
     cuda_probe_error?: string | null;
     cuda_provider_installed?: boolean;
     dev_accel_present?: boolean;
@@ -952,6 +953,11 @@ export interface components {
     input_context?: components['schemas']['ClassificationInputContext'] | null;
     source_preference?: string;
 };
+    CudaLibraryStatus: {
+    choice: "bundled" | "legacy" | "unsupported";
+    legacy: components['schemas']['LegacyCudnnInstallStatus'];
+    unavailable_reason?: "legacy_cudnn_missing" | "card_unsupported" | null;
+};
     CurrentIdentification: {
     category_name: string;
     common_name?: string | null;
@@ -1026,6 +1032,11 @@ export interface components {
     temp_avg?: number | null;
     wind_avg?: number | null;
     wind_max?: number | null;
+};
+    DatabaseProbeResult: {
+    error?: string | null;
+    latency_ms?: number | null;
+    ok: boolean;
 };
     DatabaseStatsResponse: {
     detections: number | string;
@@ -2040,6 +2051,13 @@ export interface components {
     window_shortened?: boolean;
     window_start: string;
 };
+    LegacyCudnnInstallStatus: {
+    bytes_done?: number;
+    bytes_total?: number;
+    error?: "unsupported_platform" | "not_enough_space" | "download_failed" | "checksum_mismatch" | "unpack_failed" | null;
+    state: "missing" | "downloading" | "installing" | "ready" | "failed";
+    version: string;
+};
     LlmTestRequest: {
     llm_api_key?: string | null;
     llm_enabled?: boolean | null;
@@ -2160,6 +2178,10 @@ export interface components {
     common_name?: string | null;
     event_id: string;
     manual_tagged: boolean;
+    model_artifact_id?: number | null;
+    model_id?: string | null;
+    model_name?: string | null;
+    model_output_index?: number | null;
     new_species: string;
     old_species?: string | null;
     photo_changed?: boolean;
@@ -2656,6 +2678,29 @@ export interface components {
     taxon_id: number;
     total_observations: number;
 };
+    SecondOpinionCandidate: {
+    common_name?: string | null;
+    display_name: string;
+    label: string;
+    scientific_name?: string | null;
+    score: number;
+    taxa_id?: number | null;
+};
+    SecondOpinionRequest: {
+    model_id?: string | null;
+};
+    SecondOpinionResponse: {
+    agrees: boolean;
+    candidates: Array<components['schemas']['SecondOpinionCandidate']>;
+    cold_start?: boolean;
+    current_species: string;
+    event_id: string;
+    latency_ms: number;
+    model_id: string;
+    model_name: string;
+    provider?: string | null;
+    runtime?: string | null;
+};
     ServiceConnectionsResponse: {
     frigate: components['schemas']['FrigateApiStatus'];
     generated_at: string;
@@ -2670,6 +2715,7 @@ export interface components {
     accessibility_high_contrast?: boolean | null;
     accessibility_live_announcements?: boolean | null;
     accessibility_reduced_motion?: boolean | null;
+    active_model_id?: string | null;
     ai_pricing_json?: string | null;
     appearance_color_theme?: string | null;
     appearance_explorer_view?: "cards" | "list" | null;
@@ -2801,6 +2847,9 @@ export interface components {
     mqtt_username?: string | null;
     nest_dedupe_minutes?: number;
     notification_language?: string | null;
+    notifications_camera_offline_enabled?: boolean | null;
+    notifications_camera_offline_grace_seconds?: number | null;
+    notifications_camera_offline_notify_recovery?: boolean | null;
     notifications_delay_until_video?: boolean | null;
     notifications_discord_enabled?: boolean | null;
     notifications_discord_include_snapshot?: boolean | null;
@@ -2871,6 +2920,8 @@ export interface components {
     refill_topic?: string;
     retention_days?: number;
     scientific_name_primary?: boolean;
+    secondary_model_id?: string | null;
+    secondary_model_idle_unload_seconds?: number | null;
     species_info_source?: string | null;
     strict_non_finite_output?: boolean | null;
     telemetry_enabled?: boolean | null;
@@ -3029,6 +3080,9 @@ export interface components {
     mqtt_username?: string | null;
     nest_dedupe_minutes?: number;
     notification_language?: string | null;
+    notifications_camera_offline_enabled?: boolean | null;
+    notifications_camera_offline_grace_seconds?: number | null;
+    notifications_camera_offline_notify_recovery?: boolean | null;
     notifications_delay_until_video?: boolean | null;
     notifications_discord_enabled?: boolean | null;
     notifications_discord_include_snapshot?: boolean | null;
@@ -3098,6 +3152,8 @@ export interface components {
     refill_topic?: string;
     retention_days?: number;
     scientific_name_primary?: boolean;
+    secondary_model_id?: string | null;
+    secondary_model_idle_unload_seconds?: number | null;
     species_info_source?: string | null;
     strict_non_finite_output?: boolean | null;
     telemetry_enabled?: boolean | null;
@@ -3354,6 +3410,7 @@ export interface components {
     utilization_percent?: number | null;
 };
     SystemDebugResponse: {
+    db: components['schemas']['DatabaseProbeResult'];
     disk_usage: [number, number, number];
     platform: string;
     python: string;
@@ -3551,6 +3608,7 @@ export interface components {
     UpdateDetectionRequest: {
     display_name: string;
     expected_category_name?: string | null;
+    model_id?: string | null;
 };
     UpdateStatusResponse: {
     channel: string;
@@ -4849,6 +4907,19 @@ export interface paths {
 };
       requestBody: unknown;
       response: components['schemas']['ReclassifyResponse'];
+    };
+  };
+  "/api/events/{event_id}/second-opinion": {
+    post: {
+      operationId: "second_opinion_event_api_events__event_id__second_opinion_post";
+      path: {
+    event_id: string;
+};
+      query: {
+    model_id?: string | null;
+};
+      requestBody: components['schemas']['SecondOpinionRequest'] | null;
+      response: components['schemas']['SecondOpinionResponse'];
     };
   };
   "/api/events/{event_id}/undo-decision": {

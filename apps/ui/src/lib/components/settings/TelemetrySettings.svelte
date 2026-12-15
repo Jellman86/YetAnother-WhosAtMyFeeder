@@ -115,7 +115,7 @@
             {/if}
             <p class="text-xs text-slate-600 dark:text-slate-400 mt-3">{$_('settings.telemetry.privacy_notice')}</p>
             <a
-                href="https://yawamf-telemetry.ya-wamf.workers.dev/dashboard"
+                href="https://yawamf-telemetry.pownet.uk/dashboard"
                 target="_blank"
                 rel="noopener noreferrer"
                 class="inline-flex items-center gap-1 mt-3 text-xs font-semibold text-brand-600 dark:text-brand-400 hover:underline"

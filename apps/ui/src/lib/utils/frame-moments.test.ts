@@ -8,6 +8,7 @@ import {
     isProtectedChoice,
     momentCandidateIds,
     momentThumbnailUrl,
+    photoChoiceRemovalBlockReason,
     preferredCandidate,
     outlineLabelClass,
     outlineLabelPlace,
@@ -463,5 +464,42 @@ describe('the photograph the server names within a folded moment (#1131)', () =>
         const [moment] = groupCandidatesIntoMoments(frame, { currentCandidateId: 'elsewhere' });
         expect(preferredCandidate(moment)?.candidate_id).toBe('scene');
         expect(new Set(momentCandidateIds(moment))).toEqual(new Set(['scene', 'tracked', 'bird']));
+    });
+});
+
+describe('photoChoiceRemovalBlockReason (#1233)', () => {
+    const moments = groupCandidatesIntoMoments(
+        [
+            candidate({ candidate_id: 'whole-1', frame_index: 1, source_mode: 'full_frame', selected: true }),
+            candidate({ candidate_id: 'crop-1', frame_index: 1, source_mode: 'model_crop' }),
+            candidate({ candidate_id: 'whole-2', frame_index: 2, frame_offset_seconds: 5 })
+        ],
+        { asRecordedAvailable: true }
+    );
+    const [asRecorded, first, second] = moments;
+
+    it('reports current for the active photograph, whether a candidate or as-recorded', () => {
+        expect(photoChoiceRemovalBlockReason(first, first, new Set(['whole-1']))).toBe('current');
+        expect(photoChoiceRemovalBlockReason(first, first, new Set())).toBe('current');
+        expect(photoChoiceRemovalBlockReason(asRecorded, asRecorded, new Set([AS_RECORDED_KEY]))).toBe('current');
+    });
+
+    it('distinguishes a protected non-current as-recorded frame from the active photograph', () => {
+        const protectedIds = new Set(['whole-1', AS_RECORDED_KEY]);
+        expect(photoChoiceRemovalBlockReason(asRecorded, first, protectedIds)).toBe('as_recorded_protected');
+        expect(photoChoiceRemovalBlockReason(asRecorded, null, protectedIds)).toBe('as_recorded_protected');
+    });
+
+    it('distinguishes a protected non-current candidate from the active photograph', () => {
+        const protectedIds = new Set(['crop-1', AS_RECORDED_KEY]);
+        expect(photoChoiceRemovalBlockReason(first, asRecorded, protectedIds)).toBe('protected');
+        expect(photoChoiceRemovalBlockReason(first, null, protectedIds)).toBe('protected');
+    });
+
+    it('allows removing any non-current, non-protected photo choice immediately', () => {
+        const protectedIds = new Set(['whole-1', AS_RECORDED_KEY]);
+        expect(photoChoiceRemovalBlockReason(second, first, protectedIds)).toBeNull();
+        expect(photoChoiceRemovalBlockReason(asRecorded, first, new Set(['whole-1']))).toBeNull();
+        expect(photoChoiceRemovalBlockReason(second, asRecorded, new Set([AS_RECORDED_KEY]))).toBeNull();
     });
 });

@@ -1,5 +1,5 @@
 import { API_BASE, apiFetch, apiFetchJson, handleResponse, requestScope, type Guarded } from './core';
-import type { paths } from './generated/openapi';
+import type { components, paths } from './generated/openapi';
 import { createSharedRead, STATUS_SHARE_MS } from './shared-read';
 
 export type VersionInfo = paths['/api/version']['get']['response'] & {
@@ -152,6 +152,24 @@ export function fetchSystemTelemetry(): Guarded<SystemTelemetry> {
     });
 }
 
+/**
+ * The owner-only `/api/debug/system` response: host platform, data-partition disk figures,
+ * and a bounded SQLite database health probe, typed from the generated contract.
+ */
+export type SystemDebugResponse = components['schemas']['SystemDebugResponse'];
+
+export function fetchSystemDebug(signal?: AbortSignal): Guarded<SystemDebugResponse> {
+    return apiFetchJson<SystemDebugResponse>(`${API_BASE}/debug/system`, {
+        cache: 'no-store',
+        timeoutMs: 2_500,
+        signal
+    });
+}
+
+export function fetchSystemDisk(): Guarded<SystemDebugResponse> {
+    return fetchSystemDebug();
+}
+
 export interface UpdateStatus {
     current_version: string;
     channel: 'dev' | 'stable' | 'main' | string;
@@ -183,6 +201,17 @@ export function readUpdateStatus(): Promise<UpdateStatus> {
 export function shouldShowUpdateBanner(status: UpdateStatus | null | undefined, dismissedVersion: string | null): boolean {
     if (!status || !status.update_available || !status.latest_version) return false;
     return dismissedVersion !== status.latest_version;
+}
+
+export type UpdateCheckState = 'available' | 'failed' | 'current';
+
+/**
+ * What the update check can honestly say. A failed check is never "Up to date" (#1248), but an
+ * update the last successful check found is still worth showing.
+ */
+export function updateCheckState(status: UpdateStatus): UpdateCheckState {
+    if (status.update_available) return 'available';
+    return status.error ? 'failed' : 'current';
 }
 
 export async function testFrigateConnection(url?: string): Promise<FrigateTestResult> {

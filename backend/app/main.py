@@ -58,6 +58,7 @@ from app.services.auto_video_classifier_service import auto_video_classifier
 from app.services.high_quality_snapshot_service import high_quality_snapshot_service
 from app.services.bird_scan_service import bird_scan_service
 from app.services.notification_dispatcher import notification_dispatcher
+from app.services.camera_health_monitor import camera_health_monitor
 from app.services.frigate_client import frigate_client
 from app.repositories.garden_repository import GardenRepository
 from app.routers import garden
@@ -641,6 +642,14 @@ async def lifespan(app: FastAPI):
             startup_phase="starting_services",
             startup_progress=76,
         )
+        await _run_lifecycle_phase(
+            app,
+            "camera_health_monitor_start",
+            camera_health_monitor.start,
+            fatal=False,
+            startup_phase="starting_services",
+            startup_progress=76,
+        )
         from app.services.model_manager import model_manager
 
         await _run_lifecycle_phase(
@@ -652,6 +661,10 @@ async def lifespan(app: FastAPI):
             startup_progress=72,
         )
         create_background_task(model_manager.ensure_installed_model_configs(), name="model_config_refresh")
+        from app.services.legacy_cudnn import fetch_for_this_card_if_needed
+
+        # A GTX 10-series or older card needs an older cuDNN than the image carries (#1242).
+        create_background_task(fetch_for_this_card_if_needed(), name="legacy_cudnn_fetch")
         from app.services.species_catalog_compatibility import start_background_local_mapping_import
 
         create_background_task(start_background_local_mapping_import(), name="local_model_mapping_import")
@@ -842,6 +855,7 @@ async def lifespan(app: FastAPI):
         # accepted into a service that has already shut down.
         await _run_lifecycle_phase(app, "mqtt_service_stop", mqtt_service.stop, fatal=False)
         await _run_lifecycle_phase(app, "notification_dispatcher_stop", notification_dispatcher.stop, fatal=False)
+        await _run_lifecycle_phase(app, "camera_health_monitor_stop", camera_health_monitor.stop, fatal=False)
         await _run_lifecycle_phase(app, "media_storage_stop", media_storage_service.stop, fatal=False)
         await _run_lifecycle_phase(app, "high_quality_snapshot_stop", high_quality_snapshot_service.stop, fatal=False)
         await _run_lifecycle_phase(app, "bird_scan_stop", bird_scan_service.stop, fatal=False)
@@ -860,6 +874,9 @@ async def lifespan(app: FastAPI):
         from app.services.native_profile_revalidation import native_profile_revalidation
 
         await _run_lifecycle_phase(app, "native_revalidation_stop", native_profile_revalidation.shutdown, fatal=False)
+        from app.services.second_opinion_service import second_opinion_service
+
+        await _run_lifecycle_phase(app, "second_opinion_shutdown", second_opinion_service.shutdown, fatal=False)
         await _run_lifecycle_phase(app, "classifier_shutdown", shutdown_classifier, fatal=False)
         from app.services.crop_process_session import close_crop_processes
 

@@ -82,9 +82,50 @@ const PURPOSE_NAMES: Record<string, string> = {
     bioclip25_inat9025: 'Birds and wildlife, broad coverage',
 };
 
+const MODEL_SHORT_NAMES: Record<string, string> = {
+    mobilenet_v2_birds: 'MobileNet V2',
+    small_birds: 'Small Birds',
+    medium_birds: 'Medium Birds',
+    convnext_large_inat21: 'ConvNeXt Large',
+    eu_medium_focalnet_b: 'FocalNet-B EU',
+    flexivit_il_all: 'FlexiViT Israel Birds',
+    rope_vit_b14_inat21: 'RoPE ViT-B14',
+    eva02_large_inat21: 'EVA-02 Large',
+    dinov2_b14_inat21_metadata_336: 'DINOv2 B/14',
+    rope_vit_b14_inat21_336: 'RoPE ViT-B14 336',
+    rope_vit_b14_eu_common_336: 'RoPE ViT-B14 EU 336',
+    rope_deit3_m14_arabian_peninsula: 'RoPE DeiT3-M14',
+    naflex_so150m_eu_common: 'NaFlex SO150M EU',
+    naflex_so150m_il_all: 'NaFlex SO150M Israel',
+    vit_parallel_s16_eu_common: 'Parallel ViT-S16 EU',
+    bioclip25_inat9025: 'BioCLIP 2.5',
+};
+
 /** A regional variant ("small_birds/eu") is named for its family. */
 function familyId(modelId: string): string {
-    return modelId.split('/')[0];
+    const trimmed = modelId.trim();
+    if (trimmed.toLowerCase() === 'model.tflite') return 'mobilenet_v2_birds';
+    return trimmed.split('/')[0];
+}
+
+function stripCatalogueSuffix(name: string): string {
+    return name.replace(/\s*\([^)]*\)\s*$/, '').trim() || name;
+}
+
+/**
+ * Compact model name for buttons, chips and comparison cards ("RoPE ViT-B14", "ConvNeXt Large"),
+ * without the bracketed catalogue tier suffix or the longer Settings purpose sentence.
+ */
+export function identificationModelShortName(model: { id: string; name?: string | null }): string {
+    const id = familyId(model.id);
+    const known = MODEL_SHORT_NAMES[id];
+    if (known) return known;
+    const supplied = (model.name ?? '').trim();
+    if (supplied) {
+        const stripped = stripCatalogueSuffix(supplied);
+        if (stripped) return stripped;
+    }
+    return model.id;
 }
 
 export function identificationModelName(
@@ -92,11 +133,11 @@ export function identificationModelName(
     translate: Translate
 ): { name: string; technical: string | null } {
     const id = familyId(model.id);
-    const catalogueName = (model.name ?? '').trim() || model.id;
+    const catalogueName = (model.name ?? '').trim() || MODEL_SHORT_NAMES[id] || model.id;
     const purpose = PURPOSE_NAMES[id];
     if (!purpose) return { name: catalogueName, technical: null };
     // The bracketed words in catalogue names ("(Fast)", "(Elite Accuracy)") repeat the purpose.
-    const technical = catalogueName.replace(/\s*\([^)]*\)\s*$/, '').trim() || catalogueName;
+    const technical = stripCatalogueSuffix(catalogueName);
     return { name: translate(`settings.models.purpose.${id}`, { default: purpose }), technical };
 }
 

@@ -87,6 +87,7 @@
   "metric_smooth": "Geglätteter Trend",
   "top_performers": "Top-Performer",
   "total": "gesamt",
+  "tooltip_total_captures": "Aufnahmen insgesamt: {count}",
   "trend_both": "Beide",
   "trend_off": "Aus",
   "trend_smooth": "Geglättet",

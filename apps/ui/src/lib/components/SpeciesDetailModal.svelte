@@ -48,6 +48,7 @@
     import { summaryInAnotherLanguage } from '../utils/summary-language';
     import { speciesStatLead, type RowFigure } from '../leaderboard/row-figure';
     import { trapFocus } from '../utils/focus-trap';
+    import { registerModalHistory } from '../utils/modal-history';
     import { toAppPath } from '../app/url-base';
     import { formatDate as formatDateValue, formatDateTime, formatHour, formatTime } from '../utils/datetime';
     import { getErrorMessage } from '../utils/error-handling';
@@ -105,6 +106,8 @@
     let modalElement = $state<HTMLElement | null>(null);
     let stats = $state<SpeciesStats | null>(null);
     const debugUiEnabled = $derived(settingsStore.settings?.debug_ui_enabled ?? false);
+
+    onMount(() => registerModalHistory(() => onclose()));
 
     $effect(() => {
         if (modalElement) {

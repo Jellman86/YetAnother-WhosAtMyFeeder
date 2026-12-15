@@ -1,0 +1,1 @@
+- About's Database pipeline step now runs a bounded SQLite probe via `/api/debug/system` for owners (showing Connected when readable and Check when failing) and shows Owner only for public guests instead of permanently reading Not checked.

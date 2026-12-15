@@ -209,10 +209,26 @@ class JobProgressStore {
         this.enforceHistoryCap();
     }
 
-    clearHistory() {
+    /** Drops completed and failed job rows and returns them so the caller can offer an undo. */
+    clearHistory(): JobProgressItem[] {
+        const cleared = this.historyJobs;
+        if (cleared.length === 0) return [];
         this.items = this.items.filter(
             (item) => item.status === 'queued' || item.status === 'running' || item.status === 'stale'
         );
+        return cleared;
+    }
+
+    /** Puts cleared terminal job rows back beside anything that arrived since, without replacing active work. */
+    restoreHistory(items: JobProgressItem[]): void {
+        if (items.length === 0) return;
+        const existingIds = new Set(this.items.map((item) => item.id));
+        const restored = items.filter(
+            (item) => (item.status === 'completed' || item.status === 'failed') && !existingIds.has(item.id)
+        );
+        if (restored.length === 0) return;
+        this.items = [...this.items, ...restored];
+        this.enforceHistoryCap();
     }
 
     clearAll() {

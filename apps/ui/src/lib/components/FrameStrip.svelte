@@ -6,15 +6,17 @@
     import { settingsStore } from '../stores/settings.svelte';
     import { authStore } from '../stores/auth.svelte';
     import { portal } from '../utils/portal';
+    import { registerModalHistory } from '../utils/modal-history';
     import MediaImage from './MediaImage.svelte';
     import type { SnapshotDismissalTarget } from '../api';
     import {
         formatOffset,
-        isProtectedChoice,
         momentCandidateIds,
         momentImageUrl,
         momentThumbnailUrl,
-        type FrameMoment
+        photoChoiceRemovalBlockReason,
+        type FrameMoment,
+        type PhotoChoiceRemovalBlockReason
     } from '../utils/frame-moments';
 
     /**
@@ -103,9 +105,21 @@
     let removalError = $state(false);
     let hoverPaused = false;
     let undoButton = $state<HTMLButtonElement | null>(null);
-    // The server's protection decides; the marked photo is never offered for removal either.
-    function isSelectedChoice(moment: FrameMoment): boolean {
-        return isCurrent(moment) || isProtectedChoice(moment, protectedChoiceIds);
+    // The active photograph and any server-protected choice stay disabled, each with its own reason.
+    function removalBlockReason(moment: FrameMoment): PhotoChoiceRemovalBlockReason | null {
+        return photoChoiceRemovalBlockReason(moment, current, protectedChoiceIds);
+    }
+
+    function removalBlockMessage(reason: PhotoChoiceRemovalBlockReason): string {
+        if (reason === 'current') {
+            return $_('visits.choose_first', { default: 'Choose another photograph before removing this one.' });
+        }
+        if (reason === 'as_recorded_protected') {
+            return $_('visits.original_photo_protected', { default: 'The original frame stays with this capture.' });
+        }
+        return $_('visits.protected_photo_choice', {
+            default: 'Kept because this may still be the saved photograph. Choose a photograph for this capture before removing it.'
+        });
     }
 
     async function removeChoice(moment: FrameMoment): Promise<void> {
@@ -156,6 +170,14 @@
     const VIEWPORT_MARGIN = 8;
 
     let anchor = $state<{ x: number; y: number; above: boolean; sheet: boolean; maxHeight?: number } | null>(null);
+
+    $effect(() => {
+        if (openIndex === null || !anchor?.sheet) return;
+        return registerModalHistory(() => {
+            hide(true);
+            return true;
+        });
+    });
 
     // On a phone there is no room beside a thumbnail and no hover to lose: the panel becomes
     // a sheet at the foot of the screen, with a backdrop and its own Close.
@@ -785,13 +807,13 @@
                                         </button>
                                     {/if}
                                     {#if mode === 'choose' && onremove && momentCandidateIds(moment).length > 0}
-                                        {@const selectedChoice = isSelectedChoice(moment)}
+                                        {@const blockReason = removalBlockReason(moment)}
                                         <button type="button" class="btn btn-on-dark mt-1 min-h-11 px-3 text-xs"
-                                            disabled={busy || selectedChoice}
+                                            disabled={busy || blockReason !== null}
                                             onclick={(event) => { event.stopPropagation(); void removeChoice(moment); }}>
                                             {$_('visits.remove_photo', { default: 'Remove photo choice' })}
                                         </button>
-                                        {#if selectedChoice}<p class="text-xs text-on-media/80">{$_('visits.choose_first', { default: 'Choose another photograph before removing this one.' })}</p>{/if}
+                                        {#if blockReason}<p class="text-xs text-on-media/80" data-frame-strip-remove-reason={blockReason}>{removalBlockMessage(blockReason)}</p>{/if}
                                     {/if}
                                 </div>
                               </div>

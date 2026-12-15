@@ -1404,11 +1404,10 @@ async def test_manual_reclassification_falls_back_after_event_precheck_is_exhaus
 
 
 @pytest.mark.asyncio
-async def test_process_event_skips_retry_when_recording_clips_disabled(monkeypatch):
-    """If the user has not enabled full-visit recording clips, scheduling a retry
-    is pointless (the cache will never populate). The abort branch must run."""
-    import asyncio as _asyncio
-
+async def test_process_event_retries_event_not_found_without_full_clips(monkeypatch):
+    """Frigate answers 404 while it has not yet written a running event (#1243). The
+    delayed retry must not depend on full clips being enabled: the event's own clip
+    usually exists a minute later, and without the retry the visit never gets one."""
     service = AutoVideoClassifierService()
     service._running = True
 
@@ -1421,7 +1420,7 @@ async def test_process_event_skips_retry_when_recording_clips_disabled(monkeypat
     monkeypatch.setattr(service, "_update_status", AsyncMock())
     monkeypatch.setattr(service, "_auto_delete_if_missing", AsyncMock())
     monkeypatch.setattr(service, "_record_diagnostic", lambda *args, **kwargs: None)
-    monkeypatch.setattr(_asyncio, "sleep", AsyncMock())
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
     monkeypatch.setattr(auto_video_classifier_module.media_cache, "has_clip", lambda event_id: False)
     monkeypatch.setattr(auto_video_classifier_module.media_cache, "has_recording_clip", lambda event_id: False)
     monkeypatch.setattr(auto_video_classifier_module.settings.frigate, "recording_clip_enabled", False)
@@ -1429,10 +1428,100 @@ async def test_process_event_skips_retry_when_recording_clips_disabled(monkeypat
     schedule_calls: list[dict] = []
     monkeypatch.setattr(service, "_schedule_precheck_retry", lambda **kw: schedule_calls.append(kw))
 
-    await service._process_event("evt-no-recordings", "cam1", skip_delay=True)
+    await service._process_event("evt-no-full-clips", "cam1", skip_delay=True)
+
+    assert [call["next_attempt"] for call in schedule_calls] == [1]
+    assert not any(call.args[1] == "failed" for call in service._update_status.await_args_list if len(call.args) > 1)
+    service._auto_delete_if_missing.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_maintenance_precheck_does_not_wait_on_an_old_visit_without_full_clips(monkeypatch):
+    """A maintenance run reaches visits Frigate may have dropped long ago. Without a full clip
+    that could still arrive, a delayed retry only postpones the same answer."""
+    service = AutoVideoClassifierService()
+    service._running = True
+
+    monkeypatch.setattr(
+        auto_video_classifier_module.frigate_client,
+        "get_event_with_error",
+        AsyncMock(return_value=(None, "event_not_found")),
+    )
+    monkeypatch.setattr(auto_video_classifier_module.broadcaster, "broadcast", AsyncMock())
+    monkeypatch.setattr(service, "_update_status", AsyncMock())
+    monkeypatch.setattr(service, "_auto_delete_if_missing", AsyncMock())
+    monkeypatch.setattr(service, "_record_diagnostic", lambda *args, **kwargs: None)
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+    monkeypatch.setattr(auto_video_classifier_module.media_cache, "has_clip", lambda event_id: False)
+    monkeypatch.setattr(auto_video_classifier_module.media_cache, "has_recording_clip", lambda event_id: False)
+    monkeypatch.setattr(auto_video_classifier_module.settings.frigate, "recording_clip_enabled", False)
+
+    schedule_calls: list[dict] = []
+    monkeypatch.setattr(service, "_schedule_precheck_retry", lambda **kw: schedule_calls.append(kw))
+
+    await service._process_event("evt-old-visit", "cam1", skip_delay=True, source="maintenance")
 
     assert schedule_calls == []
-    service._update_status.assert_any_await("evt-no-recordings", "failed", error="event_not_found", broadcast=True)
+    service._update_status.assert_any_await("evt-old-visit", "failed", error="event_not_found", broadcast=True)
+
+
+@pytest.mark.asyncio
+async def test_live_precheck_waits_for_the_finalization_delay_before_asking_frigate(monkeypatch):
+    """A live job is queued while the visit is still running. Asking Frigate at once
+    finds no event yet (#1243), so the configured delay comes before the precheck."""
+    service = AutoVideoClassifierService()
+    service._active_metadata["evt-fresh"] = {"queued_at": time.monotonic()}
+    order: list[tuple] = []
+
+    async def _sleep(seconds):
+        order.append(("sleep", seconds))
+
+    async def _get_event(event_id, timeout=8.0):
+        order.append(("get_event",))
+        return {"id": event_id, "has_clip": True}, None
+
+    monkeypatch.setattr(auto_video_classifier_module.frigate_client, "get_event_with_error", _get_event)
+    monkeypatch.setattr(auto_video_classifier_module.broadcaster, "broadcast", AsyncMock())
+    monkeypatch.setattr(service, "_update_status", AsyncMock())
+    monkeypatch.setattr(service, "_record_diagnostic", lambda *args, **kwargs: None)
+    monkeypatch.setattr(asyncio, "sleep", _sleep)
+    monkeypatch.setattr(auto_video_classifier_module.settings.classification, "video_classification_delay", 30)
+
+    async def _stop_after_precheck(*args, **kwargs):
+        raise RuntimeError("stop after precheck")
+
+    monkeypatch.setattr(auto_video_classifier_module, "acquire_video_clip", _stop_after_precheck)
+
+    with contextlib.suppress(RuntimeError):
+        await service._process_event("evt-fresh", "cam1", skip_delay=False)
+
+    first_query = order.index(("get_event",))
+    waited_before_query = sum(entry[1] for entry in order[:first_query] if entry[0] == "sleep")
+    assert waited_before_query == pytest.approx(30, abs=1)
+
+
+@pytest.mark.asyncio
+async def test_finalization_delay_is_not_spent_twice(monkeypatch, tmp_path):
+    """The clip download reuses the same grace window, so waiting before the precheck
+    must not add a second full delay before polling for the clip."""
+    service = AutoVideoClassifierService()
+    service._active_metadata["evt-once"] = {"queued_at": time.monotonic() - 30}
+    sleeps: list[float] = []
+
+    async def _sleep(seconds):
+        sleeps.append(seconds)
+
+    monkeypatch.setattr(asyncio, "sleep", _sleep)
+    monkeypatch.setattr(auto_video_classifier_module.settings.classification, "video_classification_delay", 30)
+    monkeypatch.setattr(
+        auto_video_classifier_module.frigate_client,
+        "download_clip_to_file",
+        AsyncMock(return_value=(False, "clip_not_retained")),
+    )
+
+    await service._wait_for_clip("evt-once", str(tmp_path / "clip.mp4"))
+
+    assert sleeps == []
 
 
 @pytest.mark.asyncio

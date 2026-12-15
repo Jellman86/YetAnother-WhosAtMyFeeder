@@ -64,6 +64,7 @@
     import DetectionRow from '../components/DetectionRow.svelte';
     import LazyModal from '../components/LazyModal.svelte';
     import { loadGardenCaptureModal, loadSpeciesDetailModal } from '../components/lazy-dialogs';
+    import { handleModalPopState, noteHistoryUrlReplaced, registerModalHistory } from '../utils/modal-history';
     import RecordDialogs from '../components/RecordDialogs.svelte';
     import { recordVisit, type RecordVisit } from '../components/record-visit';
     import type { RecordVideo } from '../components/record-video';
@@ -785,18 +786,29 @@
         const next = `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`;
         if (next !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
             window.history.replaceState(window.history.state, '', next);
+            noteHistoryUrlReplaced(next);
         }
     }
 
     // Another history entry for this same page (the app links here with filters) is read again.
     $effect(() => {
-        const reread = () => {
+        const reread = (event: PopStateEvent) => {
+            if (handleModalPopState(event)) return;
             if (explorerPath === null || window.location.pathname !== explorerPath) return;
             applyQuery(parseExplorerQuery(window.location.search, { owner: authStore.hasOwnerAccess }));
             void loadEvents();
         };
         window.addEventListener('popstate', reread);
         return () => window.removeEventListener('popstate', reread);
+    });
+
+    $effect(() => {
+        if (!authStore.hasOwnerAccess || !showBulkTagModal) return;
+        return registerModalHistory(() => {
+            if (bulkTagging) return false;
+            showBulkTagModal = false;
+            return true;
+        });
     });
 
     onMount(async () => {
@@ -1289,7 +1301,9 @@
         const url = new URL(window.location.href);
         if (!url.searchParams.has(GARDEN_CAPTURE_PARAM)) return;
         url.searchParams.delete(GARDEN_CAPTURE_PARAM);
-        window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+        const next = `${url.pathname}${url.search}${url.hash}`;
+        window.history.replaceState(window.history.state, '', next);
+        noteHistoryUrlReplaced(next);
     }
 
     async function openLinkedGardenCapture(id: string, signal: AbortSignal): Promise<void> {
@@ -1334,7 +1348,9 @@
             changed = true;
         }
         if (changed) {
-            window.history.replaceState(null, '', `${url.pathname}${url.search}`);
+            const next = `${url.pathname}${url.search}${url.hash}`;
+            window.history.replaceState(window.history.state, '', next);
+            noteHistoryUrlReplaced(next);
         }
     }
 
@@ -1438,6 +1454,9 @@
                         ...event,
                         display_name: appliedSpecies,
                         category_name: selection.scientific_name ?? selection.display_name ?? selection.id,
+                        scientific_name: selection.scientific_name ?? null,
+                        common_name: selection.common_name ?? null,
+                        taxa_id: selection.taxa_id ?? null,
                         manual_tagged: true
                     }
                     : event
@@ -1452,6 +1471,9 @@
                         ...existing,
                         display_name: appliedSpecies,
                         category_name: selection.scientific_name ?? selection.display_name ?? selection.id,
+                        scientific_name: selection.scientific_name ?? null,
+                        common_name: selection.common_name ?? null,
+                        taxa_id: selection.taxa_id ?? null,
                         manual_tagged: true
                     });
                 }

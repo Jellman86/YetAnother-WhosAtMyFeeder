@@ -2,6 +2,7 @@ import ipaddress
 import secrets as secrets_lib
 import socket
 from typing import Any, Literal, Optional
+from urllib.parse import urlsplit
 
 import structlog
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -402,6 +403,17 @@ class ClassificationSettings(BaseModel):
         default=BUNDLED_CLASSIFIER_FILE,
         description="The chosen classifier's catalogue id, or the bundled model's file name when none was chosen",
     )
+    secondary_model_id: Optional[str] = Field(
+        default=None,
+        description="Optional second-opinion bird model id loaded on demand when requested on a capture",
+    )
+    secondary_model_idle_unload_seconds: int = Field(
+        default=90,
+        ge=-1,
+        le=86400,
+        strict=True,
+        description="Seconds to keep the second-opinion worker loaded after a check (0 unloads immediately; -1 keeps it loaded)",
+    )
     threshold: float = 0.7
     min_confidence: float = Field(
         default=0.4, ge=0.0, le=1.0, description="Minimum confidence floor (reject below this)"
@@ -569,6 +581,14 @@ class ClassificationSettings(BaseModel):
     # Wildlife/general animal model settings
     wildlife_model: str = Field(default="wildlife_model.tflite", description="Wildlife classification model file")
     wildlife_labels: str = Field(default="wildlife_labels.txt", description="Wildlife labels file")
+
+    @field_validator("secondary_model_id", mode="before")
+    @classmethod
+    def validate_secondary_model_id(cls, value: Any) -> Optional[str]:
+        if value is None:
+            return None
+        normalized = str(value).strip()
+        return normalized or None
 
     @field_validator("inference_provider")
     @classmethod
@@ -981,26 +1001,44 @@ class LLMSettings(BaseModel):
     )
 
 
+# The telemetry and update service. It moved off workers.dev, which some networks block by name
+# (#1248); the old address still reaches the same worker, so a saved one moves on load.
+TELEMETRY_SERVICE = "https://yawamf-telemetry.pownet.uk"
+_RETIRED_TELEMETRY_SERVICE = "https://yawamf-telemetry.ya-wamf.workers.dev"
+
+
+def telemetry_service_url(address: str | None) -> str | None:
+    """The same path on the current service when the address is on the retired host, else unchanged."""
+    if not address:
+        return address
+    try:
+        parts = urlsplit(address)
+    except ValueError:
+        # A saved address can be malformed. Leave it for the request to handle so startup can continue.
+        return address
+    if f"{parts.scheme}://{parts.netloc}" != _RETIRED_TELEMETRY_SERVICE:
+        return address
+    return TELEMETRY_SERVICE + address[len(_RETIRED_TELEMETRY_SERVICE) :]
+
+
 class TelemetrySettings(BaseModel):
     enabled: bool = Field(default=False, description="Enable anonymous usage statistics")
-    url: Optional[str] = Field(
-        default="https://yawamf-telemetry.ya-wamf.workers.dev/heartbeat", description="Telemetry endpoint URL"
-    )
+    url: Optional[str] = Field(default=f"{TELEMETRY_SERVICE}/heartbeat", description="Telemetry endpoint URL")
     installation_id: Optional[str] = Field(default=None, description="Unique anonymous installation ID")
     health_enabled: bool = Field(default=False, description="Enable anonymous health issue diagnostics")
     health_url: Optional[str] = Field(
-        default="https://yawamf-telemetry.ya-wamf.workers.dev/health-issues",
+        default=f"{TELEMETRY_SERVICE}/health-issues",
         description="Health issue diagnostics endpoint URL",
     )
     stats_url: Optional[str] = Field(
-        default="https://yawamf-telemetry.ya-wamf.workers.dev/stats/summary",
+        default=f"{TELEMETRY_SERVICE}/stats/summary",
         description=(
             "Endpoint returning anonymous aggregate install counts for the About page. "
             "A plain GET with no payload; honours the same opt-out as the update check."
         ),
     )
     version_url: Optional[str] = Field(
-        default="https://yawamf-telemetry.ya-wamf.workers.dev/version",
+        default=f"{TELEMETRY_SERVICE}/version",
         description=(
             "Endpoint returning the latest published YA-WAMF version for the in-app update prompt. "
             "A plain GET with no telemetry payload; the worker fetches and edge-caches it from GitHub."
@@ -1103,6 +1141,21 @@ class NotificationSettings(BaseModel):
     )
     notification_cooldown_minutes: int = Field(
         default=0, description="Global cooldown between notifications in minutes (0 = disabled)"
+    )
+    camera_offline_enabled: bool = Field(
+        default=False,
+        description="Notify through enabled channels when Frigate stops receiving frames from a camera",
+    )
+    camera_offline_grace_seconds: int = Field(
+        default=120,
+        ge=30,
+        le=3600,
+        strict=True,
+        description="Seconds a camera must stay offline continuously before sending an alert",
+    )
+    camera_offline_notify_recovery: bool = Field(
+        default=True,
+        description="Also send a notification when a previously offline camera comes back online",
     )
 
 

@@ -5657,6 +5657,16 @@
             "title": "Cuda Hardware Available",
             "type": "boolean"
           },
+          "cuda_library": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CudaLibraryStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "cuda_probe_error": {
             "anyOf": [
               {
@@ -6719,6 +6729,44 @@
         "title": "CropGeneratorConfig",
         "type": "object"
       },
+      "CudaLibraryStatus": {
+        "description": "Which cuDNN the visible NVIDIA cards need, and why CUDA waits when it is not in place.",
+        "properties": {
+          "choice": {
+            "enum": [
+              "bundled",
+              "legacy",
+              "unsupported"
+            ],
+            "title": "Choice",
+            "type": "string"
+          },
+          "legacy": {
+            "$ref": "#/components/schemas/LegacyCudnnInstallStatus"
+          },
+          "unavailable_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "legacy_cudnn_missing",
+                  "card_unsupported"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable Reason"
+          }
+        },
+        "required": [
+          "choice",
+          "legacy"
+        ],
+        "title": "CudaLibraryStatus",
+        "type": "object"
+      },
       "CurrentIdentification": {
         "description": "What a detection's identification reads now.",
         "properties": {
@@ -7293,6 +7341,41 @@
           "date"
         ],
         "title": "DailyWeatherSummary",
+        "type": "object"
+      },
+      "DatabaseProbeResult": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "DatabaseProbeResult",
         "type": "object"
       },
       "DatabaseStatsResponse": {
@@ -14726,6 +14809,60 @@
         "title": "LeaderboardSpeciesResponse",
         "type": "object"
       },
+      "LegacyCudnnInstallStatus": {
+        "description": "Fetching the cuDNN an older NVIDIA card needs (#1242).",
+        "properties": {
+          "bytes_done": {
+            "default": 0,
+            "title": "Bytes Done",
+            "type": "integer"
+          },
+          "bytes_total": {
+            "default": 0,
+            "title": "Bytes Total",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "enum": [
+                  "unsupported_platform",
+                  "not_enough_space",
+                  "download_failed",
+                  "checksum_mismatch",
+                  "unpack_failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "state": {
+            "enum": [
+              "missing",
+              "downloading",
+              "installing",
+              "ready",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "state"
+        ],
+        "title": "LegacyCudnnInstallStatus",
+        "type": "object"
+      },
       "LlmTestRequest": {
         "properties": {
           "llm_api_key": {
@@ -15668,6 +15805,50 @@
           "manual_tagged": {
             "title": "Manual Tagged",
             "type": "boolean"
+          },
+          "model_artifact_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Artifact Id"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "model_output_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Output Index"
           },
           "new_species": {
             "title": "New Species",
@@ -19189,6 +19370,154 @@
         "title": "SeasonalityResponse",
         "type": "object"
       },
+      "SecondOpinionCandidate": {
+        "properties": {
+          "common_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Common Name"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "scientific_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scientific Name"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "taxa_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taxa Id"
+          }
+        },
+        "required": [
+          "label",
+          "display_name",
+          "score"
+        ],
+        "title": "SecondOpinionCandidate",
+        "type": "object"
+      },
+      "SecondOpinionRequest": {
+        "properties": {
+          "model_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional installed bird model id override; defaults to settings.classification.secondary_model_id",
+            "title": "Model Id"
+          }
+        },
+        "title": "SecondOpinionRequest",
+        "type": "object"
+      },
+      "SecondOpinionResponse": {
+        "properties": {
+          "agrees": {
+            "title": "Agrees",
+            "type": "boolean"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/SecondOpinionCandidate"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "cold_start": {
+            "default": false,
+            "title": "Cold Start",
+            "type": "boolean"
+          },
+          "current_species": {
+            "title": "Current Species",
+            "type": "string"
+          },
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          },
+          "latency_ms": {
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "model_name": {
+            "title": "Model Name",
+            "type": "string"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "runtime": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runtime"
+          }
+        },
+        "required": [
+          "event_id",
+          "model_id",
+          "model_name",
+          "latency_ms",
+          "agrees",
+          "current_species",
+          "candidates"
+        ],
+        "title": "SecondOpinionResponse",
+        "type": "object"
+      },
       "ServiceConnectionsResponse": {
         "description": "The two connections every detection depends on.",
         "properties": {
@@ -19282,6 +19611,17 @@
             ],
             "default": false,
             "title": "Accessibility Reduced Motion"
+          },
+          "active_model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Model Id"
           },
           "ai_pricing_json": {
             "anyOf": [
@@ -20539,6 +20879,39 @@
             "default": "en",
             "title": "Notification Language"
           },
+          "notifications_camera_offline_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notifications Camera Offline Enabled"
+          },
+          "notifications_camera_offline_grace_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notifications Camera Offline Grace Seconds"
+          },
+          "notifications_camera_offline_notify_recovery": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notifications Camera Offline Notify Recovery"
+          },
           "notifications_delay_until_video": {
             "anyOf": [
               {
@@ -21306,6 +21679,28 @@
             "default": false,
             "title": "Scientific Name Primary",
             "type": "boolean"
+          },
+          "secondary_model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secondary Model Id"
+          },
+          "secondary_model_idle_unload_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secondary Model Idle Unload Seconds"
           },
           "species_info_source": {
             "anyOf": [
@@ -23037,6 +23432,42 @@
             "default": "en",
             "title": "Notification Language"
           },
+          "notifications_camera_offline_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notifications Camera Offline Enabled"
+          },
+          "notifications_camera_offline_grace_seconds": {
+            "anyOf": [
+              {
+                "maximum": 3600.0,
+                "minimum": 30.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Seconds a camera must stay offline continuously before sending an alert",
+            "title": "Notifications Camera Offline Grace Seconds"
+          },
+          "notifications_camera_offline_notify_recovery": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notifications Camera Offline Notify Recovery"
+          },
           "notifications_delay_until_video": {
             "anyOf": [
               {
@@ -23822,6 +24253,33 @@
             "description": "Show scientific name as the primary label in UI",
             "title": "Scientific Name Primary",
             "type": "boolean"
+          },
+          "secondary_model_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional second-opinion bird model id loaded on demand when requested on a capture",
+            "title": "Secondary Model Id"
+          },
+          "secondary_model_idle_unload_seconds": {
+            "anyOf": [
+              {
+                "maximum": 86400.0,
+                "minimum": -1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Seconds to keep the second-opinion worker loaded after a check (0 unloads immediately; -1 keeps it loaded)",
+            "title": "Secondary Model Idle Unload Seconds"
           },
           "species_info_source": {
             "anyOf": [
@@ -25729,6 +26187,9 @@
       },
       "SystemDebugResponse": {
         "properties": {
+          "db": {
+            "$ref": "#/components/schemas/DatabaseProbeResult"
+          },
           "disk_usage": {
             "maxItems": 3,
             "minItems": 3,
@@ -25758,7 +26219,8 @@
         "required": [
           "platform",
           "python",
-          "disk_usage"
+          "disk_usage",
+          "db"
         ],
         "title": "SystemDebugResponse",
         "type": "object"
@@ -27065,6 +27527,20 @@
             ],
             "description": "The stored identification (category_name) the owner was shown. When given, the update applies only while the detection still carries it; otherwise the answer is 409 with what the detection says now.",
             "title": "Expected Category Name"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional identifier of the model whose suggestion the owner is applying (for example, from a second-opinion check). Stored as the capture's model provenance.",
+            "title": "Model Id"
           }
         },
         "required": [
@@ -27828,7 +28304,7 @@
   },
   "info": {
     "title": "Yet Another WhosAtMyFeeder API",
-    "version": "2.26.3"
+    "version": "2.26.5"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -31090,7 +31566,7 @@
     },
     "/api/debug/system": {
       "get": {
-        "description": "Get system info. Owner only.",
+        "description": "Get system info and a bounded database health probe. Owner only.",
         "operationId": "debug_system_api_debug_system_get",
         "responses": {
           "200": {
@@ -33598,17 +34074,17 @@
     },
     "/api/events/new-species": {
       "get": {
-        "description": "Species that appeared recently and no person has confirmed (#310).\n\nEach item is the species' latest sighting, so the review queue can ask\nthe one question a first record deserves: is this bird real here, a\nmisidentification to correct, or a label to block? Owner only \u2014\nconfirmation is a curator's job.",
+        "description": "Species that appeared recently and no person has confirmed (#310).\n\nEach item is the species' latest sighting, so the review queue can ask\nthe one question a first record deserves: is this bird real here, a\nmisidentification to correct, or a label to block? Owner only;\nconfirmation is a curator's job.",
         "operationId": "get_new_species_queue_api_events_new_species_get",
         "parameters": [
           {
-            "description": "A species with more sightings is established",
+            "description": "A species seen on more distinct days is established",
             "in": "query",
             "name": "max_sightings",
             "required": false,
             "schema": {
               "default": 3,
-              "description": "A species with more sightings is established",
+              "description": "A species seen on more distinct days is established",
               "maximum": 50,
               "minimum": 1,
               "title": "Max Sightings",
@@ -33716,13 +34192,13 @@
             }
           },
           {
-            "description": "A species with more sightings is established",
+            "description": "A species seen on more distinct days is established",
             "in": "query",
             "name": "max_sightings",
             "required": false,
             "schema": {
               "default": 3,
-              "description": "A species with more sightings is established",
+              "description": "A species seen on more distinct days is established",
               "maximum": 50,
               "minimum": 1,
               "title": "Max Sightings",
@@ -34716,6 +35192,93 @@
           }
         ],
         "summary": "Reclassify Event"
+      }
+    },
+    "/api/events/{event_id}/second-opinion": {
+      "post": {
+        "description": "Run an on-demand second-opinion bird model on a capture's snapshot without mutating it. Owner only.",
+        "operationId": "second_opinion_event_api_events__event_id__second_opinion_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "event_id",
+            "required": true,
+            "schema": {
+              "title": "Event Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional installed bird model id override",
+            "in": "query",
+            "name": "model_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional installed bird model id override",
+              "title": "Model Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SecondOpinionRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecondOpinionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "Second Opinion Event"
       }
     },
     "/api/events/{event_id}/undo-decision": {

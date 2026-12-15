@@ -91,7 +91,7 @@ interface NotificationCenterLike {
 interface DetectionsStoreLike {
     setConnected(value: boolean): void;
     addDetection(detection: Detection): void;
-    updateDetection(detection: Detection): void;
+    updateDetection(detection: Detection, options?: { fromSse?: boolean }): void;
     removeDetection(eventId: string, timestamp?: string): void;
     startReclassification(eventId: string, totalFrames: number, strategy: string | null): void;
     updateReclassificationProgress(
@@ -491,7 +491,7 @@ export class LiveUpdateCoordinator {
                     this.deps.logger.error('SSE Invalid detection_updated data', undefined, { payload });
                     return;
                 }
-                this.deps.detectionsStore.updateDetection(toDetection(payload.data));
+                this.deps.detectionsStore.updateDetection(toDetection(payload.data), { fromSse: true });
                 this.reconcileReclassifyFromDetectionUpdate(payload.data);
                 return;
             }
@@ -659,13 +659,16 @@ export class LiveUpdateCoordinator {
                     payload.data.reason ?? null,
                     payload.data.diagnostics ?? null
                 );
+                const displayName = typeof payload.data.display_name === 'string' && payload.data.display_name.trim().length > 0
+                    ? payload.data.display_name.trim()
+                    : null;
                 const topLabel = results.length > 0
                     ? results[0]?.label ?? null
                     : null;
                 if (outcome !== 'failed') {
                     this.addReclassifyNotification(
                         payload.data.event_id,
-                        topLabel,
+                        displayName ?? topLabel,
                         outcome === 'no_result'
                     );
                 }

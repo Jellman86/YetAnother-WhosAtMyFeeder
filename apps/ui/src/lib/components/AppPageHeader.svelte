@@ -12,6 +12,7 @@
         /** Omitted where the page brings its own h1, as the Dashboard's day bar does. */
         title?: string;
         subtitle?: string;
+        currentRoute?: string;
         onNavigate?: (path: string) => void;
         onPrefetch?: (path: string) => void;
         actions?: Snippet;
@@ -28,6 +29,7 @@
     let {
         title,
         subtitle,
+        currentRoute,
         onNavigate,
         onPrefetch,
         actions,
@@ -38,13 +40,21 @@
         addObservation = { inHeader: false, inMenu: false, current: false }
     }: Props = $props();
 
-    function goSettings() {
-        onNavigate?.('/settings');
+    let navigationCount = $state(0);
+
+    function handleNavigate(path: string): void {
+        navigationCount += 1;
+        onNavigate?.(path);
+    }
+
+    function goSettings(): void {
+        handleNavigate('/settings');
     }
 </script>
 
 <!-- The shell's header: the page's title from the shared PageHeader, and the owner's page controls
-     beside it. The Dashboard brings its own h1 (its day bar), so there the controls stand alone. -->
+     beside it. Where a page brings its own header (as the Dashboard's day bar does), omitting
+     `title` renders just the inline control cluster so everything shares one row. -->
 {#snippet controls()}
     {#if actions}
         {@render actions()}
@@ -67,12 +77,12 @@
         {/if}
         <!-- After Refresh, which comes and goes with the page, so this keeps one place on every page. -->
         {#if addObservation.inHeader}
-            <AddObservationLink variant="icon" current={addObservation.current} {onNavigate} {onPrefetch} />
+            <AddObservationLink variant="icon" current={addObservation.current} onNavigate={onNavigate ? handleNavigate : undefined} {onPrefetch} />
         {/if}
-        <CameraStatus />
+        <CameraStatus routeKey={`${currentRoute ?? ''}:${navigationCount}`} />
         <NotificationCenter
             current={notificationsCurrent}
-            onNavigate={(path) => onNavigate?.(path)}
+            onNavigate={onNavigate ? handleNavigate : undefined}
             buttonClass={notificationsCurrent ? 'relative header-control-current' : 'relative header-control'}
         />
         <button
@@ -93,10 +103,8 @@
 
 {#if title}
     <PageHeader {title} {subtitle} actions={controls} />
-{:else}
-    <header class="mb-2 flex justify-end">
-        <div class="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1">
-            {@render controls()}
-        </div>
-    </header>
+{:else if actions || showOwnerActions}
+    <div class="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1">
+        {@render controls()}
+    </div>
 {/if}

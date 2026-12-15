@@ -15,6 +15,8 @@
   "multiple_species_hint": "Dos o más especies identificadas en una captura analizada.",
   "remove_photo": "Quitar opción de foto",
   "choose_first": "Elige otra fotografía antes de quitar esta.",
+  "original_photo_protected": "El fotograma original permanece con esta captura.",
+  "protected_photo_choice": "Se conserva porque podría seguir siendo la fotografía guardada. Elige una fotografía para esta captura antes de quitarla.",
   "photo_removed": "Foto quitada de las opciones.",
   "remove_failed": "No se pudo cambiar esta opción de foto. Inténtalo de nuevo.",
   "open_capture_at": "Abrir captura de {species} a las {time}",

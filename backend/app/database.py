@@ -940,6 +940,9 @@ async def init_db():
     # Initialize connection pool
     _db_pool = DatabasePool(db_path, pool_size=DEFAULT_DB_POOL_SIZE)
     await _db_pool.initialize()
+    from app.services.review_queue_cache import invalidate_review_queue_cache
+
+    invalidate_review_queue_cache()
 
 
 async def close_db():
@@ -948,6 +951,9 @@ async def close_db():
     if _db_pool:
         await _db_pool.close_all()
         _db_pool = None
+    from app.services.review_queue_cache import invalidate_review_queue_cache
+
+    invalidate_review_queue_cache()
 
 
 # Wrappers that take a connection on their caller's behalf. A label naming one of them

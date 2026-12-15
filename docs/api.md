@@ -184,8 +184,12 @@ curl -N "http://localhost:9852/api/sse?ticket=$TICKET"
   The `503` body is the same report, so `startup_started_at` is still readable from it. This exact
   public path is proxied through both monolithic and split frontend deployments and is not cacheable.
 - `GET /api/version`: app version metadata.
-- `GET /api/update-status`: whether a newer YA-WAMF release exists. A notification only —
+- `GET /api/update-status` (owner): whether a newer YA-WAMF release exists. A notification only;
   YA-WAMF never updates itself, and the check honours the `system.update_check_enabled` opt-out.
+  `checked_at` is the time of the last check that succeeded, or null when none has since the app
+  started. When the latest check failed, `error` is `fetch_failed` and `latest_version` and
+  `update_available` still come from that last successful check; the app logs the reason (for
+  example `timeout`) when the failures start or the reason changes.
 - `GET /api/system-telemetry`: one live host-utilization sample (the sidebar's rolling CPU/NPU
   graph). Guest rate limits apply; the response is not cacheable. A visitor's UI samples it at a
   fifth of the public rate limit and never faster than every 15 s (every 15 s at the default 30 a
@@ -500,8 +504,11 @@ current behaviour.
   answer are kept for up to a minute too. `force_refresh=true` reads both again.
 - `GET /api/events/hidden-count` (owner)
 - `GET /api/events/new-species` (owner) — species that appeared recently with no confirmed
-  history, each represented by its latest sighting. Blocked species are excluded.
-  `max_sightings` (default 3) and `window_days` (default 14) bound what still counts as new.
+  history, each represented by its latest sighting. Blocked species and species recorded before
+  `window_days` in sealed daily totals or lost captures are excluded.
+  `max_sightings` (default 3, counting distinct calendar days) and `window_days` (default 14)
+  bound what still counts as new, so a single-day burst of misidentifications stays queued as
+  one item until reviewed.
 - `GET /api/events/review-queue` (owner) — everything waiting on a person, for the dashboard's
   **Needs your call**: visible, undecided detections with no species or a score below the naming
   threshold in the window, plus each new species' latest sighting. `window=rolling` (the default) is
@@ -569,6 +576,7 @@ current behaviour.
   `snapshot_state`, `clip_state`, `bytes`, `error`, `retry_at`.
 - `POST /api/events/{event_id}/archive/retry` (owner). Retries a failed archive now.
 - `POST /api/events/{event_id}/reclassify` (owner)
+- `POST /api/events/{event_id}/second-opinion` (owner). Runs an on-demand second-opinion bird model on the capture's saved snapshot in an isolated worker process without mutating the stored detection. Accepts an optional JSON body `{"model_id": "..."}` or query parameter `model_id` (defaulting to `classification.secondary_model_id`). Returns `event_id`, `model_id`, `model_name`, `runtime`, `provider`, `latency_ms`, `cold_start`, `agrees`, `current_species`, and up to three taxonomy-enriched `candidates` (`label`, `display_name`, `scientific_name`, `common_name`, `taxa_id`, `score`) localized to `Accept-Language`. Pass `Accept: application/x-ndjson` to stream newline-delimited progress frames (`{"type": "stage", "stage": "preparing" | "loading_model" | "classifying" | "comparing", "warm"?: bool}`) followed by a final `{"type": "result", "data": ...}` or `{"type": "error", "status": ..., "detail": ...}` frame; cancelling the stream stops the isolated worker immediately. Returns `400` when no second-opinion model is configured or it matches the active model, `404` when the event is unknown, `409` when the model is not installed on disk, and `503` if the isolated worker fails or times out.
 - `POST /api/events/{event_id}/classify-wildlife` (owner)
 
 For owners, each full event row from `GET /api/events` (default, `fields=detail`, or a custom
@@ -610,12 +618,20 @@ canonical taxonomy and manual tag have been committed.
 A request may also carry `expected_category_name`: the stored identification (`category_name`) the
 owner was shown, as the review queue sends it. The change then applies only while the detection
 still carries that identification, checked in the same conditional `UPDATE`, so a correction made
-elsewhere in the meantime is never overwritten. Otherwise the answer is `409` with
-`detail: {"code": "identification_changed", "message": "This visit was changed elsewhere. It now
-reads …", "current": {"display_name", "category_name", "scientific_name", "common_name",
-"manual_tagged"}}` and nothing is written. The OpenAPI schema declares this body as
-`IdentificationChangedResponse`, so generated clients type it. Without the field, the last write wins as before; the
-record's own species picker and `PATCH /api/events/bulk/manual-tag` do not send it.
+elsewhere in the meantime is never overwritten. If the detection already moved to the same species
+the owner picked (for example, after background classification finished), YA-WAMF confirms that
+identification (`status: "unchanged"`, `manual_tagged: true`) instead of refusing it. Otherwise the
+answer is `409` with `detail: {"code": "identification_changed", "message": "This visit was changed
+elsewhere. It now reads …", "current": {"display_name", "category_name", "scientific_name",
+"common_name", "manual_tagged"}}` and nothing is written. The OpenAPI schema declares this body as
+`IdentificationChangedResponse`, so generated clients type it. Without the field, the last write
+wins as before; the record's own species picker and `PATCH /api/events/bulk/manual-tag` do not send
+it.
+
+An optional `model_id` may be supplied when applying a suggestion produced by a model (such as a
+second-opinion check). YA-WAMF stores it as the capture's model provenance and returns the resulting
+`model_id`, `model_name`, `model_artifact_id`, and `model_output_index` fields on the response; when
+omitted on a rename, prior model provenance is cleared as before.
 
 Event rows and `GET /api/events/{event_id}/classification-status` expose
 `video_classification_input_source` when YA-WAMF knows which representation produced the retained
@@ -1050,6 +1066,8 @@ Guest responses and list projections omit all three.
   - `protected_photo_choice_ids` contains every choice that the server will refuse to remove as
     the photo in use. It includes `as-recorded` when the original is current or cannot be ruled
     out. An ambiguous choice has no definite current ID, and every possible match stays protected.
+    While the camera's own photo is current, an earlier copy holding exactly the same image is not
+    protected: the saved photo keeps those pixels, so the copy can be removed.
   - The listing checks the named owner choice against the saved image. Older records use a
     selected row verified against the image, then matching image content, then a single plausible
     candidate with the saved source. When only an archived photo is available, it can still
@@ -2219,7 +2237,8 @@ The callback exception grants no owner role and does not expand cookie authentic
 - `GET /api/debug/db/stats`
 - `GET /api/debug/connectivity`
 - `GET /api/debug/fs/models`
-- `GET /api/debug/system`
+- `GET /api/debug/system`: host platform, Python version, `/data` disk usage, and a bounded
+  SQLite `db` probe (`ok`, `latency_ms`, `error`) used by the About pipeline Database step.
 - `GET /api/diagnostics/errors`
   Diagnostic entries redact credential-shaped fields, known configured secret values
   and common credential URLs at collection and export. Context is copied and bounded

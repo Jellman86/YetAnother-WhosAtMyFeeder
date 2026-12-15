@@ -38,7 +38,7 @@
   "errors_clear": "エラー履歴を消去",
   "errors_backend_empty": "エラー履歴を最後に消去してから、バックエンドは警告もエラーも記録していません。",
   "errors_export_failed": "現在の診断情報を取得できませんでした。もう一度お試しください。",
-  "phase_waiting_for_clip": "録画クリップを待機中",
+  "phase_waiting_for_clip": "Frigate のクリップを待機中",
   "phase_waiting_for_worker": "ワーカーの復旧を待機中",
   "errors_export_title": "診断のエクスポート",
   "errors_export_count": "{count} 件保存済み",

@@ -1,1 +1,0 @@
-- Species cards opened from Notable nearby now mark which eBird reports eBird flagged as notable, both in the sighting list and in map popups, and include the notable count in the summary line so it matches the Dashboard (#1173, thanks @aav7fl).

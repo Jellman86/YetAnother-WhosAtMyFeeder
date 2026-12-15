@@ -66,4 +66,21 @@ describe('an open record follows the live store', () => {
         expect(expired).not.toBe(off);
         expect(expired.video_classification_error).toBe('auto_video_backlog_expired');
     });
+
+    it('notices a localized common_name update even when canonical display_name stays the same', () => {
+        const english = {
+            ...record,
+            display_name: 'Great Tit',
+            category_name: 'Parus major',
+            scientific_name: 'Parus major',
+            common_name: 'Great Tit',
+            taxa_id: 145252
+        } as Detection;
+        const localized = withLiveFields(english, {
+            display_name: 'Great Tit',
+            common_name: 'Большая синица'
+        });
+        expect(localized).not.toBe(english);
+        expect(localized.common_name).toBe('Большая синица');
+    });
 });

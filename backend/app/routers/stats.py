@@ -283,7 +283,10 @@ class UpdateStatusResponse(APIModel):
 
 
 @router.get("/update-status", response_model=UpdateStatusResponse)
-async def get_update_status(response: Response) -> UpdateStatusResponse:
+async def get_update_status(
+    response: Response,
+    _auth: AuthContext = Depends(require_owner),
+) -> UpdateStatusResponse:
     """Report whether a newer YA-WAMF release is available (in-app update prompt).
 
     A notification only — YA-WAMF never updates itself; pulling a new image is left to the

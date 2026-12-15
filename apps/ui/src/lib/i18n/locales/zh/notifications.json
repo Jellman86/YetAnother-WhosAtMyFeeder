@@ -42,6 +42,7 @@
   "group_yesterday": "昨天",
   "group_older": "更早",
   "count_events": "{count, plural, other {条通知}}",
+  "count_jobs": "{count, plural, other {项任务}}",
   "count_unread": "未读",
   "empty_title": "目前还没有任何动静",
   "empty_body": "分类器识别出的访客，以及正在运行的后台任务，都会按从新到旧的顺序显示在这里。",
@@ -54,6 +55,8 @@
   "filter_group": "筛选通知",
   "count_unread_unit": "{count, plural, other {未读}}",
   "cleared": "{count, plural, other {已清除 # 条通知。}}",
+  "cleared_jobs": "{count, plural, other {已清除 # 项已完成任务。}}",
+  "cleared_notifications_and_jobs": "已清除 {notifications, plural, other {# 条通知}}和 {jobs, plural, other {# 项已完成任务}}。",
   "owner_only_note": "后台任务、健康状态和系统事件只对你显示，访客看不到。",
   "system_health_cause": {
     "mqtt_down": "MQTT 代理未连接，因此无法收到新的检测。",

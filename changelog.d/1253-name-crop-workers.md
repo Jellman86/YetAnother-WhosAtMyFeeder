@@ -1,0 +1,1 @@
+- System health now labels bird crop and garden child workers by role (such as `crop worker`) instead of repeating `python3.13`, and collapses repeated process names in grouped rows with counts (such as `crop worker ×3`).

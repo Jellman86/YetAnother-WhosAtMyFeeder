@@ -97,6 +97,27 @@ class ClassifierCropStatus(_StatusSection):
     cpu_fallback: ClassifierFinderCPUFallback | None = None
 
 
+class LegacyCudnnInstallStatus(BaseModel):
+    """Fetching the cuDNN an older NVIDIA card needs (#1242)."""
+
+    version: str
+    state: Literal["missing", "downloading", "installing", "ready", "failed"]
+    bytes_done: int = 0
+    bytes_total: int = 0
+    error: (
+        Literal["unsupported_platform", "not_enough_space", "download_failed", "checksum_mismatch", "unpack_failed"]
+        | None
+    ) = None
+
+
+class CudaLibraryStatus(BaseModel):
+    """Which cuDNN the visible NVIDIA cards need, and why CUDA waits when it is not in place."""
+
+    choice: Literal["bundled", "legacy", "unsupported"]
+    unavailable_reason: Literal["legacy_cudnn_missing", "card_unsupported"] | None = None
+    legacy: LegacyCudnnInstallStatus
+
+
 class ClassifierWorkerRuntime(_StatusSection):
     backend: str = ""
     provider: str = ""
@@ -157,6 +178,7 @@ class ClassifierStatusResponse(_StatusSection):
     cuda_hardware_available: bool = False
     cuda_available: bool = False
     cuda_probe_error: str | None = None
+    cuda_library: CudaLibraryStatus | None = None
     intel_cpu_available: bool = False
     intel_gpu_available: bool = False
     intel_npu_available: bool = False

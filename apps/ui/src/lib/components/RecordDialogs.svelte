@@ -122,16 +122,30 @@
         visit = null;
     }
 
+    // The record a video was played from, so closing the player returns to it (#1241).
+    let playedFrom: { frigateEvent: string; record: Detection; visit: RecordVisit | null } | null = null;
+
     function play(frigateEvent: string, playIntent: 'auto' | 'user' = 'auto'): void {
         const shown = record;
+        playedFrom = shown ? { frigateEvent, record: shown, visit } : null;
         video = {
             frigateEvent,
             heading: shown ? videoHeadingFor(shown, settingsStore.displayCommonNames, settingsStore.scientificNamePrimary, $birdNames) : null,
             shareToken: null,
             playIntent
         };
-        // One overlay at a time: the player replaces the record.
+        // One overlay at a time: the player replaces the record, and gives it back when it closes.
         closeRecord();
+    }
+
+    function closeVideo(): void {
+        const back = playedFrom?.frigateEvent === video?.frigateEvent ? playedFrom : null;
+        playedFrom = null;
+        video = null;
+        if (back) {
+            record = back.record;
+            visit = back.visit;
+        }
     }
 
     function viewSpecies(speciesName: string): void {
@@ -189,7 +203,7 @@
 {/if}
 
 {#if video}
-    <LazyModal loader={loadVideoPlayer} onclose={() => (video = null)}>
+    <LazyModal loader={loadVideoPlayer} onclose={closeVideo}>
         {#snippet children(VideoPlayer)}
             {#if video}
                 <VideoPlayer
@@ -198,7 +212,7 @@
                     shareToken={video.shareToken}
                     playIntent={video.playIntent}
                     initialFullVisitPromoted={fullVisitStore.fetchState[video.frigateEvent] === 'ready'}
-                    onClose={() => (video = null)}
+                    onClose={closeVideo}
                 />
             {/if}
         {/snippet}

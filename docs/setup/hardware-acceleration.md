@@ -133,6 +133,22 @@ also settable via the `CLASSIFICATION__INFERENCE_PROVIDER` environment variable)
 
 `Auto` is recommended unless you have a reason to pin a device.
 
+### Older NVIDIA cards (GTX 10-series and earlier)
+
+The `cuda` and `full` images carry a current cuDNN, which no longer has kernels for Maxwell, Pascal
+or Volta cards (compute capability below 7.5: the GTX 900 and GTX 10 series, the Titan V and
+similar). On one of those cards YA-WAMF fetches, once, the last cuDNN that supports them
+(9.10.2, about 700 MB) from PyPI into `/data/runtime/`, checks it against a fixed checksum, and
+uses it in place of the bundled one. Newer cards, and installs without an NVIDIA card, never
+download it. Each card's choice is made at startup from the driver, so no setting is involved.
+
+Until the library is in place, birds are identified on the CPU. **Settings → Identifying birds →
+More options → Hardware** shows the download's progress, and when it fails, why (not enough free
+space in `/data`, which needs about 2.1 GB while unpacking, or `files.pythonhosted.org`
+unreachable) and what to do next. Once it is in place the model reloads on the GPU without a
+restart. On an install that cannot reach PyPI, copy the `cudnn-9.10.2.21` folder from another
+install's `/data/runtime/` into this one's and restart.
+
 The `full` and `intel` images also carry Intel's pinned `legacy1` OpenCL/Level Zero runtime for
 Gen8, Gen9, and Gen11 integrated graphics (including Broadwell, Skylake/Kaby Lake, Coffee Lake, and
 Ice Lake families). It coexists with the current driver rather than replacing it. Hardware support

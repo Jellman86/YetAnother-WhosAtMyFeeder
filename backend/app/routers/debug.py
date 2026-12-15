@@ -18,6 +18,7 @@ from app.utils.diagnostic_redaction import REDACTED_VALUE, safe_connection_error
 router = APIRouter()
 
 MODEL_DIRECTORY = Path("/data/models")
+DB_PROBE_TIMEOUT_SECONDS = 1.5
 
 
 class DatabaseStatsResponse(BaseModel):
@@ -48,10 +49,17 @@ class ModelFilesResponse(BaseModel):
     error: str | None = None
 
 
+class DatabaseProbeResult(BaseModel):
+    ok: bool
+    latency_ms: float | None = None
+    error: str | None = None
+
+
 class SystemDebugResponse(BaseModel):
     platform: str
     python: str
     disk_usage: tuple[int, int, int]
+    db: DatabaseProbeResult
 
 
 def _is_sensitive_key(key: str) -> bool:
@@ -142,8 +150,30 @@ async def debug_fs_models(_auth: AuthContext = Depends(require_owner)) -> ModelF
     return ModelFilesResponse(files=files)
 
 
+async def _probe_database() -> DatabaseProbeResult:
+    async def _run() -> DatabaseProbeResult:
+        async with get_db() as db:
+            ok, latency_ms, error = await DebugRepository(db).probe()
+        return DatabaseProbeResult(ok=ok, latency_ms=latency_ms, error=error)
+
+    try:
+        return await asyncio.wait_for(_run(), timeout=DB_PROBE_TIMEOUT_SECONDS)
+    except TimeoutError:
+        return DatabaseProbeResult(ok=False, latency_ms=None, error="timeout")
+    except Exception:
+        return DatabaseProbeResult(ok=False, latency_ms=None, error="unreadable")
+
+
 @router.get("/debug/system", response_model=SystemDebugResponse)
 async def debug_system(_auth: AuthContext = Depends(require_owner)) -> SystemDebugResponse:
-    """Get system info. Owner only."""
-    usage = await asyncio.to_thread(shutil.disk_usage, "/data")
-    return SystemDebugResponse(platform=platform.platform(), python=sys.version, disk_usage=tuple(usage))
+    """Get system info and a bounded database health probe. Owner only."""
+    usage, db_probe = await asyncio.gather(
+        asyncio.to_thread(shutil.disk_usage, "/data"),
+        _probe_database(),
+    )
+    return SystemDebugResponse(
+        platform=platform.platform(),
+        python=sys.version,
+        disk_usage=tuple(usage),
+        db=db_probe,
+    )

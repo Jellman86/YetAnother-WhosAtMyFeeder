@@ -184,7 +184,10 @@ export function outboundRequests(facts: OutboundFacts): OutboundRequest[] {
         ['garden_model', follows(facts.garden)],
         // Nobody starts this one: at every start, an installed model without its configuration
         // file has it fetched.
-        ['model_repair', 'always']
+        ['model_repair', 'always'],
+        // Nobody starts this one: on a GTX 10-series or older card the CUDA image fetches, once, the
+        // cuDNN that card needs (#1242). Newer cards and other images never request it.
+        ['cuda_library', 'always']
     ];
     // The map tiles are drawn by the location map in Settings, the range map in species details
     // and the sighting maps, so they do not depend on eBird.

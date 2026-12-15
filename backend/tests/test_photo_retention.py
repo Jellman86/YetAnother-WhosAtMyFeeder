@@ -170,6 +170,71 @@ async def test_hq_repeated_regeneration_bounds_files_and_preserves_manual_photo(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stale_mark", [False, True])
+async def test_a_scan_that_keeps_the_camera_photo_marks_no_copy_of_it(stale_mark):
+    """#1233: a copy marked as the photo in use could never be removed while the camera photo was on show."""
+    import hashlib
+
+    from app.database import get_db
+    from app.repositories.detection_repository import Detection, DetectionRepository
+    from app.services import high_quality_snapshot_service as hq
+    from app.services.video_snapshot_service import _jpeg
+    from app.utils.api_datetime import utc_naive_now
+    from PIL import Image
+
+    event = f"camera-photo-kept-{stale_mark}"
+    original = _jpeg(Image.new("RGB", (32, 32), "red"))
+    digest = hashlib.sha256(original).hexdigest()
+    copy_id = f"{event}__retained_snapshot__{digest[:12]}"
+    async with get_db() as db:
+        repo = DetectionRepository(db)
+        await repo.create(
+            Detection(
+                detection_time=utc_naive_now(),
+                detection_index=1,
+                score=0.9,
+                display_name="Dunnock",
+                category_name="Prunella modularis",
+                frigate_event=event,
+                camera_name="test",
+            )
+        )
+        if stale_mark:
+            await repo.replace_snapshot_candidates(
+                event,
+                [
+                    {
+                        **_photo(0, source="retained_photo", selected=True),
+                        "candidate_id": copy_id,
+                        "clip_variant": "retained_snapshot",
+                        "snapshot_source": "frigate_snapshot_cropped",
+                        "image_ref": f"{copy_id}__image",
+                        "content_sha256": digest,
+                    }
+                ],
+            )
+            await hq.media_cache.cache_snapshot(f"{copy_id}__image", original, source="snapshot_candidate")
+    await hq.media_cache.cache_snapshot(event, original, source="frigate_snapshot_cropped")
+    scanned = {
+        **_photo(1),
+        "candidate_id": f"{event}-scanned",
+        "image_ref": f"{event}-scanned-image",
+        "thumbnail_ref": f"{event}-scanned-thumb",
+        "image_bytes": _jpeg(Image.new("RGB", (32, 32), "blue")),
+    }
+
+    await hq.HighQualitySnapshotService()._persist_snapshot_candidates(event, [scanned])
+
+    async with get_db() as db:
+        rows = await DetectionRepository(db).list_snapshot_candidates(event)
+    copy = next(row for row in rows if row["candidate_id"] == copy_id)
+    assert copy["content_sha256"] == digest
+    assert await hq.media_cache.get_snapshot(copy["image_ref"]) == original
+    assert not any(row["selected"] for row in rows)
+    assert await hq.media_cache.get_snapshot(event) == original
+
+
+@pytest.mark.asyncio
 async def test_hq_failed_candidate_commit_does_not_prune_old_files(monkeypatch):
     from app.database import get_db
     from app.repositories.detection_repository import Detection, DetectionRepository

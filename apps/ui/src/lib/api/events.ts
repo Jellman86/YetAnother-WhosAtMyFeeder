@@ -1,6 +1,9 @@
-import { API_BASE, apiFetch, apiFetchJson, fetchWithAbort, handleResponse } from './core';
+import { API_BASE, ApiRequestError, apiFetch, apiFetchJson, fetchWithAbort, handleResponse } from './core';
 import type { components, paths } from './generated/openapi';
 import type { Detection } from './types';
+import type { SecondOpinionStage } from '../utils/second-opinion';
+
+export type { SecondOpinionStage };
 
 export interface FetchEventsOptions {
     limit?: number;
@@ -294,4 +297,126 @@ export function fetchReviewQueue(options: { limit: number; window?: ReviewQueueW
         `${API_BASE}/events/review-queue?limit=${options.limit}&window=${options.window ?? 'rolling'}`,
         { signal: options.signal, timeoutMs: REVIEW_QUEUE_TIMEOUT_MS }
     );
+}
+
+export type SecondOpinionCandidate = components['schemas']['SecondOpinionCandidate'];
+export type SecondOpinionResponse = paths['/api/events/{event_id}/second-opinion']['post']['response'] & {
+    cold_start?: boolean;
+};
+
+const SECOND_OPINION_TIMEOUT_MS = 90_000;
+
+const SECOND_OPINION_STAGES = new Set<SecondOpinionStage>([
+    'preparing',
+    'loading_model',
+    'classifying',
+    'comparing'
+]);
+
+function isSecondOpinionStage(value: unknown): value is SecondOpinionStage {
+    return typeof value === 'string' && SECOND_OPINION_STAGES.has(value as SecondOpinionStage);
+}
+
+async function readSecondOpinionStream(
+    stream: ReadableStream<Uint8Array>,
+    onStage?: (stage: SecondOpinionStage, meta: { warm?: boolean }) => void
+): Promise<SecondOpinionResponse> {
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let finalResult: SecondOpinionResponse | null = null;
+
+    const processLine = (rawLine: string): void => {
+        const line = rawLine.trim();
+        if (!line) return;
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(line);
+        } catch {
+            return;
+        }
+        if (typeof parsed !== 'object' || parsed === null) return;
+        const frame = parsed as Record<string, unknown>;
+        if (frame.type === 'stage' && isSecondOpinionStage(frame.stage)) {
+            onStage?.(frame.stage, { warm: typeof frame.warm === 'boolean' ? frame.warm : undefined });
+        } else if (frame.type === 'result' && typeof frame.data === 'object' && frame.data !== null) {
+            finalResult = frame.data as SecondOpinionResponse;
+        } else if (frame.type === 'error') {
+            const status = typeof frame.status === 'number' ? frame.status : 503;
+            const detail =
+                typeof frame.detail === 'string' && frame.detail.trim()
+                    ? frame.detail
+                    : 'Second opinion failed';
+            throw new ApiRequestError(detail, status);
+        }
+    };
+
+    try {
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) {
+                buffer += decoder.decode();
+                break;
+            }
+            buffer += decoder.decode(value, { stream: true });
+            let newlineIndex = buffer.indexOf('\n');
+            while (newlineIndex !== -1) {
+                const line = buffer.slice(0, newlineIndex);
+                buffer = buffer.slice(newlineIndex + 1);
+                processLine(line);
+                newlineIndex = buffer.indexOf('\n');
+            }
+        }
+        if (buffer.trim()) {
+            for (const trailing of buffer.split('\n')) {
+                processLine(trailing);
+            }
+        }
+    } catch (err) {
+        try {
+            await reader.cancel();
+        } catch {
+            // Stream may already be closed or errored.
+        }
+        throw err;
+    } finally {
+        reader.releaseLock();
+    }
+
+    if (!finalResult) {
+        throw new ApiRequestError('Second opinion stream ended unexpectedly', 502);
+    }
+    return finalResult;
+}
+
+/** Run an on-demand second-opinion bird model on one capture's snapshot without changing the record. Owner only. */
+export async function requestSecondOpinion(
+    frigateEventId: string,
+    options: {
+        modelId?: string;
+        signal?: AbortSignal;
+        onStage?: (stage: SecondOpinionStage, meta: { warm?: boolean }) => void;
+    } = {}
+): Promise<SecondOpinionResponse> {
+    const body = options.modelId ? { model_id: options.modelId } : undefined;
+    const response = await apiFetch(
+        `${API_BASE}/events/${encodeURIComponent(frigateEventId)}/second-opinion`,
+        {
+            method: 'POST',
+            headers: body
+                ? { Accept: 'application/x-ndjson, application/json', 'Content-Type': 'application/json' }
+                : { Accept: 'application/x-ndjson, application/json' },
+            ...(body ? { body: JSON.stringify(body) } : {}),
+            signal: options.signal,
+            timeoutMs: SECOND_OPINION_TIMEOUT_MS
+        }
+    );
+    if (!response.ok) {
+        return handleResponse<SecondOpinionResponse>(response);
+    }
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    if (contentType.includes('application/x-ndjson') && response.body) {
+        return readSecondOpinionStream(response.body, options.onStage);
+    }
+    return handleResponse<SecondOpinionResponse>(response);
 }

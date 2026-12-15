@@ -38,7 +38,7 @@
   "errors_clear": "Borrar historial de errores",
   "errors_backend_empty": "El backend no ha registrado avisos ni errores desde que se vació el historial de errores por última vez.",
   "errors_export_failed": "No se pudieron obtener los diagnósticos actuales. Inténtalo de nuevo.",
-  "phase_waiting_for_clip": "Esperando el clip de grabación",
+  "phase_waiting_for_clip": "Esperando el clip de Frigate",
   "phase_waiting_for_worker": "Esperando la recuperación del proceso",
   "errors_export_title": "Exportar diagnóstico",
   "errors_export_count": "{count} guardados",

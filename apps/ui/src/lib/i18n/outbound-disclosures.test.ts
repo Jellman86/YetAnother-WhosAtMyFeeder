@@ -74,6 +74,7 @@ const REQUIRED: Record<string, Disclosure[]> = {
     downloads_desc: ['coordinates', ...named('GitHub', 'Google Storage', 'iNaturalist', 'Wikimedia')],
     garden_model_desc: ['automatic', ...named('GitHub')],
     model_repair_desc: named('GitHub'),
+    cuda_library_desc: named('PyPI'),
     fonts_desc: named('Google', 'IP'),
     photos_desc: named('Wikimedia', 'iNaturalist', 'IP'),
     osm_desc: named('OpenStreetMap', 'IP'),

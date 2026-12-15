@@ -6,6 +6,184 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [2.26.5] - 2026-12-11
+
+- The Dashboard header now keeps the **Dashboard** title, the period switch,
+  the live status indicator, and the owner action controls on one compact row
+  instead of leaving an empty top band above the title and pushing the live
+  status to the far right edge (#1184, reported by @darkslen1).
+
+- The Explorer footer stays at the foot of the page. With a filter that matches
+  few or no visits, the page used to scroll on past the footer into an empty
+  screen: the spoken counts in the filter list escaped its scrolling box and
+  stretched the page. The filter list now holds them, as does the data table
+  under each chart, and a browser test checks that nothing on the main pages
+  escapes a scrolling box this way. Separately, all overlays that pin page
+  scroll now share one scroll lock, so closing overlapping overlays (such as a
+  clip opened from a record) restores the page cleanly (#1228, reported and
+  diagnosed by @darkslen1).
+
+- Dismissing or restoring a warning or incident on the **Health** page now
+  keeps your scroll position steady instead of jumping the page down to the
+  dismissed items toggle (#1229, reported by @darkslen1).
+
+- Manually naming or confirming a bird now shows its common name in your
+  chosen language right away on the Dashboard and in Explorer instead of
+  showing the English name until you reload the page (#1230, reported by
+  @darkslen1).
+
+- Picking a species in **Needs your call** after background analysis already
+  identified that visit as the same species now confirms the species cleanly
+  instead of returning a conflict and leaving the modal unable to confirm it;
+  when background analysis named a different species, the modal refreshes to
+  that species with a one-click **Confirm** button (#1232, reported by
+  @darkslen1).
+- Clicking **Skip for now** in **Needs your call** now moves past each capture
+  once while keeping the queue total fixed instead of re-showing skipped
+  captures in the same walkthrough and inflating the counter (#1234, reported by
+  @darkslen1).
+
+- A Record whose camera photo is in use no longer keeps an identical earlier copy of that photo
+  that could not be removed. Remove now works on such a copy, and a photo scan that keeps the
+  camera photo no longer marks a copy of it as the photo in use (#1233, reported by @darkslen1).
+
+- Photo options in the record frame strip now explain why a non-active photo
+  cannot be removed instead of showing "Choose another photograph before
+  removing this one." for every protected option: a protected original frame
+  says it stays with the capture, other server-protected options explain why
+  they are kept, and non-protected options stay removable right away (#1233,
+  reported and traced by @darkslen1).
+
+- Watching a capture's video no longer loses your place. Closing the video
+  returns to the record it was played from, and a record opened from "Needs
+  your call" returns to the walkthrough at the same capture when you close it,
+  with its position and Undo intact, so a species seen in the video can be
+  applied straight away (#1241, reported and traced by @darkslen1).
+
+- The CUDA image works on older NVIDIA cards again. A GTX 10-series card (or
+  any Maxwell, Pascal or Volta card) quietly identified birds on the CPU,
+  because the cuDNN in the image no longer supports it. YA-WAMF now checks the
+  card at startup and, on one of these cards only, downloads once the last cuDNN
+  that supports it (about 700 MB, checked against a fixed checksum), then
+  switches to the GPU without a restart. Settings shows the download's progress
+  and, if it fails, why. The CUDA check now runs a real convolution, so a GPU
+  that cannot run the model is reported instead of passing (#1242, reported by
+  @twig123, who also found the working cuDNN version).
+
+- Automatic video analysis no longer gives up on a visit because it asked Frigate
+  too early. It now waits the video analysis delay before looking up the event,
+  and when Frigate still has no event it asks again a minute later whether or
+  not full clips are enabled. Before, a visit analysed while the bird was still
+  at the feeder fell back to its photo with "Frigate had no event or clip", even
+  though Frigate wrote the clip moments later (#1243, reported and traced by
+  @darkslen1).
+
+- The update check, the install count, telemetry and health reports now go to
+  `yawamf-telemetry.pownet.uk` instead of a `workers.dev` address, which some networks block
+  by name. That block made the update check fail on every attempt. A saved address on the old
+  host moves to the new one when settings load, and the old address keeps working for installs
+  that have not updated yet (#1248, reported by @darkslen1).
+
+- About no longer says "Up to date" when the update check could not reach the update service.
+  It says "Could not check for updates", with the time of the last check that succeeded, and an
+  update that check found is still shown. The log now names the reason, such as `timeout`, when
+  the failures start (#1248, reported by @darkslen1).
+
+- YA-WAMF starts even if a saved custom update address is malformed. About shows the failed
+  check and the log gives the server and a reason while keeping credentials and raw error text private.
+
+## [2.26.4] - 2026-12-05
+
+- **Explorer says when a period reaches past the history you keep.** With a history duration
+  under Settings → Storage & upkeep, clean-up deletes most older captures, so **All time** in
+  Explorer counted the same as **Last 7 days** for an owner who keeps one week, with nothing on
+  screen to say why. Under **When**, Explorer now says so whenever the chosen period reaches
+  further back than you keep: "History duration is 1 week, so older days may be incomplete." The
+  Leaderboard's sealed daily totals are unchanged. Guests do not see the line, because what they
+  see is bounded by what you share with them. If your settings cannot be read, Explorer now still
+  lists your bird visits, without that line, instead of showing only an error; when Garden animals
+  is enabled in **Both**, it says Garden captures could not be loaded (with Retry, and a bird-only
+  empty state when no bird visits were found) and loads them once settings recover, while a
+  Garden-only view still waits for the settings and says why. Thanks to @darkslen1 for the report
+  (#1133).
+
+- Species cards opened from Notable nearby now mark which eBird reports eBird flagged as notable, both in the sighting list and in map popups, and include the notable count in the summary line so it matches the Dashboard (#1173, thanks @aav7fl).
+
+- **Unknown bird gets its own neutral colour on the Leaderboard without taking a species slot.**
+  With **Include Unknown bird** ticked, Unknown bird used to compete for the seven species colour
+  slots, so a busy week of unidentified birds shifted every named species' colour and pushed a
+  seventh named species into **Other**. Unknown bird now has its own dedicated neutral colour
+  across **Captures over time**, **Species composition** and the capture wall share bar, while
+  named species keep the exact same colours whether the box is ticked or not, and **Other** holds
+  only named species beyond the seven slots. Thanks to @darkslen1 for spotting this on #1183.
+  (#1176)
+
+- **The Dashboard names itself once.** The top of the Dashboard used to print the period twice:
+  "Today" as the large heading and again in the **Today | Last 24 hours** switch right beside it,
+  while the page's own name sat above them in small print. The heading now reads **Dashboard**, at
+  the size every other page's name has, and the switch alone says which period the figures cover.
+  Each card still names the period it was counted for. Thanks to @darkslen1 for the report (#1184).
+
+- **A bird too brief for Frigate to keep a clip no longer raises an issue on Health.** When
+  automatic video analysis found that Frigate had no event or clip for a visit
+  (`event_not_found`, `clip_not_found`, `clip_not_retained` or `clip_unavailable`), Health listed
+  it as an issue that needs attention and the sidebar counted it, even though the visit had
+  already been named from its snapshot. Now such a miss is listed under **Noted, not an open
+  issue**, as **Frigate had no event or clip for a visit's video analysis.**, with how often it
+  happened. It becomes an open issue only when misses are common among the last 50 automatic video
+  runs: at least 5 misses, a quarter or more of at least 15 runs. That usually means recordings
+  are off or kept too briefly. Every automatic run that finishes counts, including one that found
+  its clip but could not name the bird, so the issue closes by itself once new runs find their
+  clips. A background run that falls back to the snapshot still counts its miss. Video analysis
+  you start yourself on one visit is not counted, and with automatic video analysis turned off
+  only background runs are judged. A clip that would not decode, a run that took too long and a
+  worker fault are still open issues from the first time, listed apart from a miss on the same
+  visit. `/health` reports the judgement as
+  `video_classifier.media_misses_common`, with `media_miss_count` and `media_attempts` (see
+  [Health and diagnostics](docs/troubleshooting/diagnostics.md#frigate-had-no-event-or-clip-for-video-analysis)).
+  Thanks to @byrnes-patrick for the report and the diagnostics file. (#1191)
+- **A Frigate miss you dismissed while it was rare comes back once it is common.** Dismissing a
+  notice about Frigate having no snapshot or no clip used to keep it hidden even after misses
+  became common enough to be an open issue. Now it shows again as an open issue while misses stay
+  common, and goes back to being dismissed once they are rare again. (#1139)
+- **Video analysis you asked for stays yours after a worker restart.** When you asked for video
+  analysis of a visit that was already queued and its worker restarted mid-analysis, the retry
+  ran as ordinary automatic work: it no longer fell back to the snapshot as your request does.
+  Now the retry keeps your request. (#1191)
+
+- **Home Assistant shows today's visits.** The Home Assistant integration has a new
+  **Visits Today** sensor that counts visits since midnight in Home Assistant's time zone. Its attributes
+  include the day's captures, the number of species, Unknown bird visits and up to 30 of the busiest
+  species, each with its visits, captures and when it was last seen. The live species list is capped at
+  30 entries (15 KiB) and excluded from Home Assistant's recorder history so it does not bloat the
+  database. The sensor uses the integration's credentials, so a dashboard can show the
+  day with Public access switched off. The sensor requires YA-WAMF 2.24.0 or later.
+  The example dashboard uses it in place of the rolling 24-hour count it used to label "Birds Today",
+  and its Today card leaves out totals an older YA-WAMF does not send and says when the list is cut.
+  See [the Home Assistant guide](docs/integrations/home-assistant.md#visits-today). Thanks to
+  @aav7fl for the suggestion. (#1201)
+
+- **Events say which model named the bird.** Signed-in owners now see the model behind each
+  classifier-named bird in `GET /api/events`, visit responses, live updates, and under **Record ID**
+  in the record dialog (`model_id`, `model_name`, `model_artifact_id`, and `model_output_index`).
+  Older captures that already recorded a species catalogue artifact resolve their model name
+  automatically, and new captures also store the model id directly so custom or unregistered models
+  stay traceable. Non-model names (manual uploads, Frigate or audio fallbacks, rejected species, and
+  captures you rename to another species) leave the model blank, while confirming the model's choice
+  keeps it and undoing a rename puts it back. Guests never see these fields. Thanks to @darkslen1
+  for the report (#1216).
+
+- **A capture saved while the species lookup is slow or offline no longer gets a made-up scientific
+  name.** When the lookup took too long (three seconds by default) or failed, a new capture or a video
+  identification stored the model's own name, such as `European Robin` or
+  `Lesser Goldfinch (Female/juvenile)`, as its scientific name. That kept it apart from the same
+  species' visits and stopped the identity repair from filling the real name in later. Such a
+  capture now keeps that name as its label and leaves the scientific name empty until a lookup
+  succeeds. A model whose labels are scientific names, such as the iNaturalist-trained EVA-02,
+  ConvNeXt, DINOv2, BioCLIP and RoPE ViT models, still saves the scientific name from its own label,
+  now also when the lookup finds nothing. Captures saved earlier are not changed. Thank you to
+  darkslen1 for reporting it (#1166).
+
 ## [2.26.3] - 2026-12-05
 
 ### Needs your call

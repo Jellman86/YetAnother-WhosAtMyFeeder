@@ -3,7 +3,9 @@
 import asyncio
 from contextlib import AsyncExitStack
 from collections import defaultdict
+import os
 from pathlib import Path
+import time
 
 import structlog
 
@@ -17,10 +19,18 @@ from app.services.garden_media_policy import capture_id_from_eviction_key, evict
 
 log = structlog.get_logger()
 
+LIMIT_SWEEP_INTERVAL_SECONDS = 300.0
+ORPHAN_RECOVERY_INTERVAL_SECONDS = 3600.0
+SLOW_SWEEP_WARN_SECONDS = 5.0
+_monotonic = time.monotonic
+
 
 class MediaStorageService:
     def __init__(self) -> None:
         self._task: asyncio.Task | None = None
+        self._last_orphan_recovery_monotonic: float | None = None
+        self.limit_sweep_interval_seconds: float = LIMIT_SWEEP_INTERVAL_SECONDS
+        self.orphan_recovery_interval_seconds: float = ORPHAN_RECOVERY_INTERVAL_SECONDS
 
     async def start(self) -> None:
         if self._task is None or self._task.done():
@@ -32,32 +42,75 @@ class MediaStorageService:
             await asyncio.gather(self._task, return_exceptions=True)
             self._task = None
 
+    @staticmethod
+    def _limits_enabled() -> bool:
+        options = settings.media_cache
+        return bool(options.per_species_maximum or options.max_size_mb)
+
+    async def _run_scheduled_tick(self, now: float | None = None) -> dict[str, int] | None:
+        current = _monotonic() if now is None else now
+        if self._limits_enabled():
+            return await self.enforce_limits()
+        if (
+            self._last_orphan_recovery_monotonic is None
+            or (current - self._last_orphan_recovery_monotonic) >= self.orphan_recovery_interval_seconds
+        ):
+            return await self.recover_orphaned_media()
+        return None
+
     async def _loop(self) -> None:
         while True:
+            tick_started = _monotonic()
             try:
-                await self.enforce_limits()
+                await self._run_scheduled_tick(now=tick_started)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 log.warning("Media cache limit sweep failed", error=str(exc))
-            await asyncio.sleep(300)
+            elapsed = _monotonic() - tick_started
+            sleep_for = max(0.0, self.limit_sweep_interval_seconds - elapsed)
+            await asyncio.sleep(sleep_for)
 
     @staticmethod
     def _inventory() -> tuple[dict[str, int], dict[str, list[Path]]]:
         sizes: dict[str, int] = defaultdict(int)
         files: dict[str, list[Path]] = defaultdict(list)
         for directory in (cache_module.SNAPSHOTS_DIR, cache_module.CLIPS_DIR, cache_module.PREVIEWS_DIR):
-            if not directory.exists():
+            try:
+                with os.scandir(directory) as iterator:
+                    entries = list(iterator)
+            except FileNotFoundError:
                 continue
-            for path in directory.iterdir():
-                temporary = path.name.endswith(".tmp") or path.name.startswith(".")
-                if not temporary and path.is_file() and path.name.endswith((".jpg", ".mp4", ".json")):
-                    try:
-                        event_id = cache_module.cache_file_event_id(path)
-                        sizes[event_id] += path.stat().st_size
-                        files[event_id].append(path)
-                    except FileNotFoundError:
+            # Track sidecar filenames up front so each existing .meta.json is read
+            # at most once per directory and missing sidecars never incur open() syscalls.
+            entry_names = {entry.name for entry in entries}
+            meta_event_ids: dict[str, str] = {}
+            for entry in entries:
+                name = entry.name
+                if name.startswith(".") or name.endswith(".tmp") or not name.endswith((".jpg", ".mp4", ".json")):
+                    continue
+                try:
+                    if not entry.is_file():
                         continue
+                    size = entry.stat().st_size
+                except FileNotFoundError:
+                    continue
+                path = Path(entry.path)
+                meta_name = (
+                    name
+                    if name.endswith(".meta.json")
+                    else (f"{name}.meta.json" if name.endswith((".jpg", ".mp4")) else None)
+                )
+                if meta_name is not None and meta_name in entry_names:
+                    event_id = meta_event_ids.get(meta_name)
+                    if event_id is None:
+                        meta_path = path if meta_name == name else directory / meta_name
+                        event_id = cache_module.cache_file_event_id(meta_path)
+                        meta_event_ids[meta_name] = event_id
+                else:
+                    event_id = cache_module.cache_name_event_id(name)
+                sizes[event_id] += size
+                files[event_id].append(path)
         return dict(sizes), dict(files)
 
     @staticmethod
@@ -122,7 +175,12 @@ class MediaStorageService:
             media._remove_staged_deletions_sync, [target for _original, target in staged]
         )
 
-    async def _recover_orphaned_media_stats(self, files: dict[str, list[Path]]) -> dict[str, int]:
+    async def _recover_orphaned_media_stats(
+        self,
+        files: dict[str, list[Path]],
+        *,
+        deleted_event_ids: set[str] | None = None,
+    ) -> dict[str, int]:
         """Retry post-delete filesystem cleanup independently of optional cache budgets."""
         media = cache_module.media_cache
         # Files staged by an earlier orphan cleanup were already proved orphaned; finish deleting them.
@@ -155,6 +213,8 @@ class MediaStorageService:
                     )
                     if deleted is None:
                         continue
+                    if deleted_event_ids is not None:
+                        deleted_event_ids.add(event_id)
                     stats["bytes_freed"] += deleted["bytes_freed"]
                     stats["snapshots_deleted"] += deleted["snapshots_deleted"]
                     stats["clips_deleted"] += deleted["clips_deleted"]
@@ -225,12 +285,41 @@ class MediaStorageService:
         it before the inventory lets this pass weigh it."""
         await cache_module.media_cache.return_age_staged_files()
 
+    @staticmethod
+    def _log_if_slow_sweep(
+        operation: str,
+        *,
+        duration_seconds: float,
+        events_scanned: int,
+        bytes_freed: int,
+        visits_evicted: int = 0,
+    ) -> None:
+        if duration_seconds >= SLOW_SWEEP_WARN_SECONDS:
+            log.warning(
+                "Slow media storage sweep",
+                operation=operation,
+                duration_seconds=duration_seconds,
+                events_scanned=events_scanned,
+                visits_evicted=visits_evicted,
+                bytes_freed=bytes_freed,
+            )
+
     async def recover_orphaned_media(self) -> dict[str, int]:
         """Run locked orphan cleanup with full lifecycle guards for manual cache cleanup."""
+        started = _monotonic()
         async with cache_module.media_cache.housekeeping_lock:
             await self._return_interrupted_age_cleanup()
             _sizes, files = await asyncio.to_thread(self._inventory)
-            return await self._recover_orphaned_media_stats(files)
+            stats = await self._recover_orphaned_media_stats(files)
+        finished = _monotonic()
+        self._last_orphan_recovery_monotonic = started
+        self._log_if_slow_sweep(
+            "recover_orphaned_media",
+            duration_seconds=round(finished - started, 3),
+            events_scanned=len(files),
+            bytes_freed=stats["bytes_freed"],
+        )
+        return stats
 
     async def _evict_budget_visit(self, event_id: str, paths: list[Path]) -> int | None:
         from app.repositories.processing_job_repository import ProcessingJobRepository
@@ -296,9 +385,13 @@ class MediaStorageService:
 
     async def _weigh_cached_visits(
         self,
+        inventory: tuple[dict[str, int], dict[str, list[Path]]] | None = None,
     ) -> tuple[list[CachedVisit], dict[str, list[Path]], dict[str, set[str]], set[str]]:
         """Every cached visit as the limits weigh it now: its files, possible owners and protection."""
-        sizes, files = await asyncio.to_thread(self._inventory)
+        if inventory is None:
+            sizes, files = await asyncio.to_thread(self._inventory)
+        else:
+            sizes, files = inventory
         photo_sizes, manual_selected = await asyncio.to_thread(self._photo_protection_inventory, files)
         owners = {event_id: self._possible_owners(event_id, paths) for event_id, paths in files.items()}
         async with get_db() as db:
@@ -347,6 +440,7 @@ class MediaStorageService:
     async def enforce_limits(self) -> dict[str, int]:
         from app.services.garden_media_cache import garden_media_cache
 
+        started = _monotonic()
         result = {
             "visits_evicted": 0,
             "bytes_freed": 0,
@@ -355,17 +449,32 @@ class MediaStorageService:
             "orphan_previews_deleted": 0,
         }
         options = settings.media_cache
+        events_scanned = 0
         async with cache_module.media_cache.housekeeping_lock:
             await self._return_interrupted_age_cleanup()
-            _sizes, files = await asyncio.to_thread(self._inventory)
-            orphan_stats = await self._recover_orphaned_media_stats(files)
+            sizes, files = await asyncio.to_thread(self._inventory)
+            events_scanned = len(files)
+            deleted_event_ids: set[str] = set()
+            orphan_stats = await self._recover_orphaned_media_stats(files, deleted_event_ids=deleted_event_ids)
             result["bytes_freed"] += orphan_stats["bytes_freed"]
             result["orphan_snapshots_deleted"] = orphan_stats["snapshots_deleted"]
             result["orphan_clips_deleted"] = orphan_stats["clips_deleted"]
             result["orphan_previews_deleted"] = orphan_stats["previews_deleted"]
             if not (options.per_species_maximum or options.max_size_mb):
+                finished = _monotonic()
+                self._last_orphan_recovery_monotonic = finished
+                self._log_if_slow_sweep(
+                    "enforce_limits",
+                    duration_seconds=round(finished - started, 3),
+                    events_scanned=events_scanned,
+                    visits_evicted=result["visits_evicted"],
+                    bytes_freed=result["bytes_freed"],
+                )
                 return result
-            visits, files, owners, protected = await self._weigh_cached_visits()
+            if deleted_event_ids:
+                sizes = {event_id: size for event_id, size in sizes.items() if event_id not in deleted_event_ids}
+                files = {event_id: paths for event_id, paths in files.items() if event_id not in deleted_event_ids}
+            visits, files, owners, protected = await self._weigh_cached_visits(inventory=(sizes, files))
             max_bytes = options.max_size_mb * 1024 * 1024
             evictions = select_media_evictions(
                 visits,
@@ -438,6 +547,15 @@ class MediaStorageService:
                 )[1]
             if result["visits_evicted"]:
                 log.info("Media cache limits enforced", **result)
+        finished = _monotonic()
+        self._last_orphan_recovery_monotonic = started
+        self._log_if_slow_sweep(
+            "enforce_limits",
+            duration_seconds=round(finished - started, 3),
+            events_scanned=events_scanned,
+            visits_evicted=result["visits_evicted"],
+            bytes_freed=result["bytes_freed"],
+        )
         return result
 
 

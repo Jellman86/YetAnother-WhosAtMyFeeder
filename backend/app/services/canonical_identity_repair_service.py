@@ -1,3 +1,4 @@
+import asyncio
 import re
 from datetime import datetime, timezone
 from typing import Optional
@@ -8,11 +9,154 @@ import structlog
 from app.config import settings
 from app.database import get_db
 from app.repositories.detection_repository import DetectionRepository
+from app.services.model_output_mapping import model_output_mapping
+from app.services.species_reference import species_reference
 from app.services.taxonomy.taxonomy_service import taxonomy_service
+from app.utils.canonical_species import should_hide_species_label
 
 
 log = structlog.get_logger()
 TAXONOMY_PROGRESS_STALLED_SECONDS = 120.0
+_STARTUP_MAPPED_REPAIR_LIMIT = 500
+
+
+def _is_mapped_placeholder_scientific_name(row: dict, candidate_sci: str) -> bool:
+    """True when an unresolved row kept a mapped raw model label as scientific_name (#1289)."""
+    current_sci = str(row.get("scientific_name") or "").strip()
+    if not current_sci or not candidate_sci or current_sci.casefold() == candidate_sci.casefold():
+        return False
+    if row.get("taxa_id") is not None or row.get("common_name"):
+        return False
+    mapped = model_output_mapping.resolve_taxon(current_sci)
+    return bool(mapped and mapped.casefold() == candidate_sci.casefold())
+
+
+def _resolve_mapped_repair_plan(
+    negative_names: list[str],
+    detection_labels: list[str],
+) -> tuple[list[str], list[tuple[str, str, Optional[str]]]]:
+    """Pure/local-only resolution off the event loop: never touches the network."""
+    stale_negatives: list[str] = []
+    for name in negative_names:
+        mapped = model_output_mapping.resolve_taxon(name)
+        if mapped and mapped.casefold() != name.strip().casefold():
+            stale_negatives.append(name)
+
+    detection_repairs: list[tuple[str, str, Optional[str]]] = []
+    for label in detection_labels:
+        if should_hide_species_label(label):
+            continue
+        mapped = model_output_mapping.resolve_taxon(label)
+        if not mapped or mapped.casefold() == label.strip().casefold():
+            continue
+        ref = species_reference.lookup(mapped)
+        ref_common = str(ref.get("common_name") or "").strip() or None if ref else None
+        detection_repairs.append((label, mapped, ref_common))
+
+    return stale_negatives, detection_repairs
+
+
+async def _read_mapped_repair_candidates(db: aiosqlite.Connection) -> tuple[list[str], list[str]]:
+    async with db.execute(
+        "SELECT scientific_name FROM taxonomy_cache WHERE is_not_found = 1 LIMIT ?",
+        (_STARTUP_MAPPED_REPAIR_LIMIT,),
+    ) as cursor:
+        negative_names = [str(row[0]) for row in await cursor.fetchall() if row[0]]
+
+    async with db.execute(
+        """SELECT DISTINCT category_name
+           FROM detections
+           WHERE COALESCE(manual_tagged, 0) = 0
+             AND common_name IS NULL
+             AND taxa_id IS NULL
+             AND (scientific_name IS NULL OR LOWER(scientific_name) = LOWER(category_name))
+             AND TRIM(COALESCE(category_name, '')) != ''
+           LIMIT ?""",
+        (_STARTUP_MAPPED_REPAIR_LIMIT,),
+    ) as cursor:
+        detection_labels = [str(row[0]) for row in await cursor.fetchall() if row[0]]
+
+    return negative_names, detection_labels
+
+
+async def _apply_mapped_repair_plan(
+    db: aiosqlite.Connection,
+    stale_negatives: list[str],
+    detection_repairs: list[tuple[str, str, Optional[str]]],
+) -> dict[str, int]:
+    negative_cleared = 0
+    for name in stale_negatives:
+        cursor = await db.execute(
+            "DELETE FROM taxonomy_cache WHERE is_not_found = 1 AND scientific_name = ?",
+            (name,),
+        )
+        negative_cleared += max(0, int(cursor.rowcount or 0))
+        await cursor.close()
+
+    detections_repaired = 0
+    for category_name, mapped_sci, ref_common in detection_repairs:
+        async with db.execute(
+            """SELECT scientific_name, COALESCE(manual_common_name, common_name), taxa_id
+               FROM taxonomy_cache
+               WHERE LOWER(scientific_name) = LOWER(?) AND COALESCE(is_not_found, 0) = 0
+               LIMIT 1""",
+            (mapped_sci,),
+        ) as cursor:
+            cached = await cursor.fetchone()
+        scientific_name = str(cached[0]) if cached and cached[0] else mapped_sci
+        common_name = str(cached[1]) if cached and cached[1] else ref_common
+        taxa_id = int(cached[2]) if cached and cached[2] is not None else None
+        cursor = await db.execute(
+            """UPDATE detections
+               SET scientific_name = ?,
+                   common_name = COALESCE(common_name, ?),
+                   taxa_id = COALESCE(taxa_id, ?)
+               WHERE COALESCE(manual_tagged, 0) = 0
+                 AND category_name = ?
+                 AND common_name IS NULL
+                 AND taxa_id IS NULL
+                 AND (scientific_name IS NULL OR LOWER(scientific_name) = LOWER(?))""",
+            (scientific_name, common_name, taxa_id, category_name, category_name),
+        )
+        detections_repaired += max(0, int(cursor.rowcount or 0))
+        await cursor.close()
+
+    await db.commit()
+    return {
+        "negative_cache_cleared": negative_cleared,
+        "detections_repaired": detections_repaired,
+    }
+
+
+async def repair_mapped_model_labels_in_db(db: aiosqlite.Connection) -> dict[str, int]:
+    """Clear stale negative cache entries and fill unresolved detections for mapped model labels.
+
+    Local-only, bounded, and idempotent: never touches network services or manual tags.
+    """
+    negative_names, detection_labels = await _read_mapped_repair_candidates(db)
+    if not negative_names and not detection_labels:
+        return {"negative_cache_cleared": 0, "detections_repaired": 0}
+    stale_negatives, detection_repairs = await asyncio.to_thread(
+        _resolve_mapped_repair_plan, negative_names, detection_labels
+    )
+    if not stale_negatives and not detection_repairs:
+        return {"negative_cache_cleared": 0, "detections_repaired": 0}
+    return await _apply_mapped_repair_plan(db, stale_negatives, detection_repairs)
+
+
+async def repair_mapped_model_labels_in_short_holds() -> dict[str, int]:
+    """Startup-safe mapped-label repair that holds pooled connections only to read and write."""
+    async with get_db() as db:
+        negative_names, detection_labels = await _read_mapped_repair_candidates(db)
+    if not negative_names and not detection_labels:
+        return {"negative_cache_cleared": 0, "detections_repaired": 0}
+    stale_negatives, detection_repairs = await asyncio.to_thread(
+        _resolve_mapped_repair_plan, negative_names, detection_labels
+    )
+    if not stale_negatives and not detection_repairs:
+        return {"negative_cache_cleared": 0, "detections_repaired": 0}
+    async with get_db() as db:
+        return await _apply_mapped_repair_plan(db, stale_negatives, detection_repairs)
 
 
 class CanonicalIdentityRepairService:
@@ -107,13 +251,14 @@ class CanonicalIdentityRepairService:
         current_taxa = row.get("taxa_id")
         current_sci = str(row.get("scientific_name") or "").strip()
 
+        placeholder_sci = _is_mapped_placeholder_scientific_name(row, candidate_sci)
         if current_taxa is not None and candidate_taxa is not None and current_taxa != candidate_taxa:
             return False
-        if current_sci and candidate_sci and current_sci.lower() != candidate_sci.lower():
+        if current_sci and candidate_sci and current_sci.lower() != candidate_sci.lower() and not placeholder_sci:
             return False
 
         return (
-            (not current_sci and bool(candidate_sci))
+            ((not current_sci or placeholder_sci) and bool(candidate_sci))
             or (not row.get("common_name") and bool(taxonomy.get("common_name")))
             or (current_taxa is None and candidate_taxa is not None)
         )
@@ -180,7 +325,9 @@ class CanonicalIdentityRepairService:
         params: list[object] = []
 
         candidate_sci = str(taxonomy.get("scientific_name") or "").strip()
-        if not row.get("scientific_name") and candidate_sci:
+        if (
+            not row.get("scientific_name") or _is_mapped_placeholder_scientific_name(row, candidate_sci)
+        ) and candidate_sci:
             assignments.append("scientific_name = ?")
             params.append(candidate_sci)
 
@@ -223,6 +370,9 @@ class CanonicalIdentityRepairService:
         if own_connection:
             async with get_db() as owned_db:
                 return await self.run(db=owned_db, batch_size=batch_size)
+
+        if not model_output_mapping.loaded:
+            await asyncio.to_thread(model_output_mapping.warmup)
 
         repo = DetectionRepository(db)
         processed = 0

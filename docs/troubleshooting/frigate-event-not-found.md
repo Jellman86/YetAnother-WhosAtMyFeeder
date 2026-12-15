@@ -46,12 +46,16 @@ so timestamp proximity alone is not a safe identity rule.
 
 YA-WAMF retains available media during normal processing, subject to its media settings, writable
 storage and upstream availability. It cannot guarantee that every incoming tracker already has a
-local snapshot and clip. When the event precheck returns `event_not_found`, it checks for retained
-video before giving up on that source:
+local snapshot and clip. A new visit is analysed while the bird may still be at the feeder, so
+YA-WAMF first waits the configured video analysis delay (30 seconds by default) before asking
+Frigate for the event. When the event precheck still returns `event_not_found`, it checks for
+retained video before giving up on that source:
 
 - **Cached clip found** → classification proceeds using the local cache. The diagnostic entry will show reason code `precheck_cache_bypass`.
-- **No cached clip** → automatic video work records `event_not_found`; an owner-requested job
-  continues with the best snapshot after its bounded retry.
+- **No cached clip** → YA-WAMF asks Frigate once more 60 seconds later (reason code
+  `precheck_retry_pending_clip`), whether or not full clips are enabled. If Frigate still has no
+  event, automatic video work records `event_not_found`; an owner-requested job continues with the
+  best snapshot.
 
 Local video takes precedence over a live Frigate fetch in all subsequent operations (manual
 reclassify, video analysis retry), so a detection that was cached before Frigate lost the event can

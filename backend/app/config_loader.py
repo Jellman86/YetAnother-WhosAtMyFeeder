@@ -36,8 +36,10 @@ from .config_models import (
     NotificationSettings,
     PublicAccessSettings,
     SystemSettings,
+    TELEMETRY_SERVICE,
     TelemetrySettings,
     VisitSettings,
+    telemetry_service_url,
     _expand_trusted_hosts,
 )
 
@@ -166,6 +168,8 @@ CLASSIFICATION_ENV_OVERRIDES: dict[str, tuple[str, ...]] = {
     "video_classification_frames": ("CLASSIFICATION__VIDEO_CLASSIFICATION_FRAMES",),
     "strict_non_finite_output": ("CLASSIFICATION__STRICT_NON_FINITE_OUTPUT", "CLASSIFIER_STRICT_NON_FINITE_OUTPUT"),
     "inference_provider": ("CLASSIFICATION__INFERENCE_PROVIDER", "CLASSIFICATION__USE_CUDA"),
+    "secondary_model_id": ("CLASSIFICATION__SECONDARY_MODEL_ID",),
+    "secondary_model_idle_unload_seconds": ("CLASSIFICATION__SECONDARY_MODEL_IDLE_UNLOAD_SECONDS",),
     "image_execution_mode": ("CLASSIFICATION__IMAGE_EXECUTION_MODE",),
     "live_worker_count": ("CLASSIFICATION__LIVE_WORKER_COUNT",),
     "background_worker_count": ("CLASSIFICATION__BACKGROUND_WORKER_COUNT",),
@@ -197,6 +201,152 @@ def _visit_settings(data: dict[str, Any]) -> VisitSettings:
     except ValidationError as error:
         log.warning("visit_gap_invalid_using_default", error=str(error), default=VisitSettings().gap_seconds)
         return VisitSettings()
+
+
+def _parse_secondary_model_idle_unload_seconds(raw: Any, *, source: str) -> int:
+    """Parse secondary_model_idle_unload_seconds defensively so a mistyped value never blocks boot."""
+    default = 90
+    if isinstance(raw, bool):
+        log.warning(
+            "secondary_model_idle_unload_invalid_using_default",
+            source=source,
+            value=raw,
+            default=default,
+        )
+        return default
+    if isinstance(raw, float):
+        if not raw.is_integer():
+            log.warning(
+                "secondary_model_idle_unload_invalid_using_default",
+                source=source,
+                value=raw,
+                default=default,
+            )
+            return default
+        parsed = int(raw)
+    elif isinstance(raw, int):
+        parsed = raw
+    elif isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            log.warning(
+                "secondary_model_idle_unload_invalid_using_default",
+                source=source,
+                value=raw,
+                default=default,
+            )
+            return default
+        try:
+            parsed = int(text)
+        except ValueError:
+            log.warning(
+                "secondary_model_idle_unload_invalid_using_default",
+                source=source,
+                value=raw,
+                default=default,
+            )
+            return default
+    else:
+        log.warning(
+            "secondary_model_idle_unload_invalid_using_default",
+            source=source,
+            value=raw,
+            default=default,
+        )
+        return default
+
+    if parsed < -1 or parsed > 86400:
+        log.warning(
+            "secondary_model_idle_unload_out_of_range_using_default",
+            source=source,
+            value=parsed,
+            default=default,
+        )
+        return default
+    return parsed
+
+
+def _parse_camera_offline_bool(raw: Any, *, field: str, default: bool, source: str) -> bool:
+    """Parse a camera offline boolean setting defensively so a mistyped value never blocks boot."""
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, str):
+        normalized = raw.strip().lower()
+        if normalized in {"true", "1"}:
+            return True
+        if normalized in {"false", "0"}:
+            return False
+    log.warning(
+        "camera_offline_bool_invalid_using_default",
+        field=field,
+        source=source,
+        value=raw,
+        default=default,
+    )
+    return default
+
+
+def _parse_camera_offline_grace_seconds(raw: Any, *, source: str) -> int:
+    """Parse camera_offline_grace_seconds defensively so a mistyped value never blocks boot."""
+    default = 120
+    if isinstance(raw, bool):
+        log.warning(
+            "camera_offline_grace_seconds_invalid_using_default",
+            source=source,
+            value=raw,
+            default=default,
+        )
+        return default
+    if isinstance(raw, float):
+        if not raw.is_integer():
+            log.warning(
+                "camera_offline_grace_seconds_invalid_using_default",
+                source=source,
+                value=raw,
+                default=default,
+            )
+            return default
+        parsed = int(raw)
+    elif isinstance(raw, int):
+        parsed = raw
+    elif isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            log.warning(
+                "camera_offline_grace_seconds_invalid_using_default",
+                source=source,
+                value=raw,
+                default=default,
+            )
+            return default
+        try:
+            parsed = int(text)
+        except ValueError:
+            log.warning(
+                "camera_offline_grace_seconds_invalid_using_default",
+                source=source,
+                value=raw,
+                default=default,
+            )
+            return default
+    else:
+        log.warning(
+            "camera_offline_grace_seconds_invalid_using_default",
+            source=source,
+            value=raw,
+            default=default,
+        )
+        return default
+
+    if parsed < 30 or parsed > 3600:
+        log.warning(
+            "camera_offline_grace_seconds_out_of_range_using_default",
+            source=source,
+            value=parsed,
+            default=default,
+        )
+        return default
+    return parsed
 
 
 def _classification_overridden_by_env(key: str) -> bool:
@@ -402,6 +552,15 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
         "ai_pricing_json": os.environ.get("CLASSIFICATION__AI_PRICING_JSON", "[]"),
         "max_classification_results": int(os.environ.get("CLASSIFICATION__MAX_CLASSIFICATION_RESULTS", "5")),
         "bird_crop_source_priority": os.environ.get("CLASSIFICATION__BIRD_CROP_SOURCE_PRIORITY", "frigate_hints_first"),
+        "secondary_model_id": (os.environ.get("CLASSIFICATION__SECONDARY_MODEL_ID") or "").strip() or None,
+        "secondary_model_idle_unload_seconds": (
+            _parse_secondary_model_idle_unload_seconds(
+                os.environ["CLASSIFICATION__SECONDARY_MODEL_IDLE_UNLOAD_SECONDS"],
+                source="env",
+            )
+            if "CLASSIFICATION__SECONDARY_MODEL_IDLE_UNLOAD_SECONDS" in os.environ
+            else 90
+        ),
     }
 
     # Media cache settings
@@ -503,12 +662,10 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
     # Telemetry settings
     telemetry_data = {
         "enabled": os.environ.get("TELEMETRY__ENABLED", "false").lower() == "true",
-        "url": os.environ.get("TELEMETRY__URL", "https://yawamf-telemetry.ya-wamf.workers.dev/heartbeat"),
+        "url": os.environ.get("TELEMETRY__URL", f"{TELEMETRY_SERVICE}/heartbeat"),
         "installation_id": os.environ.get("TELEMETRY__INSTALLATION_ID", None),
         "health_enabled": os.environ.get("TELEMETRY__HEALTH_ENABLED", "false").lower() == "true",
-        "health_url": os.environ.get(
-            "TELEMETRY__HEALTH_URL", "https://yawamf-telemetry.ya-wamf.workers.dev/health-issues"
-        ),
+        "health_url": os.environ.get("TELEMETRY__HEALTH_URL", f"{TELEMETRY_SERVICE}/health-issues"),
     }
 
     # Notification settings
@@ -569,6 +726,34 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
         "delay_until_video": os.environ.get("NOTIFICATIONS__DELAY_UNTIL_VIDEO", "false").lower() == "true",
         "video_fallback_timeout": int(os.environ.get("NOTIFICATIONS__VIDEO_FALLBACK_TIMEOUT", "45")),
         "notification_cooldown_minutes": int(os.environ.get("NOTIFICATIONS__NOTIFICATION_COOLDOWN_MINUTES", "0")),
+        "camera_offline_enabled": (
+            _parse_camera_offline_bool(
+                os.environ["NOTIFICATIONS__CAMERA_OFFLINE_ENABLED"],
+                field="camera_offline_enabled",
+                default=False,
+                source="env",
+            )
+            if "NOTIFICATIONS__CAMERA_OFFLINE_ENABLED" in os.environ
+            else False
+        ),
+        "camera_offline_grace_seconds": (
+            _parse_camera_offline_grace_seconds(
+                os.environ["NOTIFICATIONS__CAMERA_OFFLINE_GRACE_SECONDS"],
+                source="env",
+            )
+            if "NOTIFICATIONS__CAMERA_OFFLINE_GRACE_SECONDS" in os.environ
+            else 120
+        ),
+        "camera_offline_notify_recovery": (
+            _parse_camera_offline_bool(
+                os.environ["NOTIFICATIONS__CAMERA_OFFLINE_NOTIFY_RECOVERY"],
+                field="camera_offline_notify_recovery",
+                default=True,
+                source="env",
+            )
+            if "NOTIFICATIONS__CAMERA_OFFLINE_NOTIFY_RECOVERY" in os.environ
+            else True
+        ),
     }
 
     # Accessibility settings
@@ -671,6 +856,8 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
                     # Keep env vars authoritative for explicitly supported classification overrides.
                     if _classification_overridden_by_env(key):
                         continue
+                    if key == "secondary_model_idle_unload_seconds":
+                        value = _parse_secondary_model_idle_unload_seconds(value, source="config.json")
                     classification_data[key] = value
 
             if "media_cache" in file_data:
@@ -826,6 +1013,31 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
                     env_key = "NOTIFICATIONS__NOTIFICATION_COOLDOWN_MINUTES"
                     if env_key not in os.environ:
                         notifications_data["notification_cooldown_minutes"] = n_file["notification_cooldown_minutes"]
+                if "camera_offline_enabled" in n_file:
+                    env_key = "NOTIFICATIONS__CAMERA_OFFLINE_ENABLED"
+                    if env_key not in os.environ:
+                        notifications_data["camera_offline_enabled"] = _parse_camera_offline_bool(
+                            n_file["camera_offline_enabled"],
+                            field="camera_offline_enabled",
+                            default=False,
+                            source="config.json",
+                        )
+                if "camera_offline_grace_seconds" in n_file:
+                    env_key = "NOTIFICATIONS__CAMERA_OFFLINE_GRACE_SECONDS"
+                    if env_key not in os.environ:
+                        notifications_data["camera_offline_grace_seconds"] = _parse_camera_offline_grace_seconds(
+                            n_file["camera_offline_grace_seconds"],
+                            source="config.json",
+                        )
+                if "camera_offline_notify_recovery" in n_file:
+                    env_key = "NOTIFICATIONS__CAMERA_OFFLINE_NOTIFY_RECOVERY"
+                    if env_key not in os.environ:
+                        notifications_data["camera_offline_notify_recovery"] = _parse_camera_offline_bool(
+                            n_file["camera_offline_notify_recovery"],
+                            field="camera_offline_notify_recovery",
+                            default=True,
+                            source="config.json",
+                        )
 
             if "accessibility" in file_data:
                 for k, v in file_data["accessibility"].items():
@@ -986,7 +1198,12 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
         inaturalist=InaturalistSettings(**inaturalist_data),
         enrichment=EnrichmentSettings(**enrichment_data),
         llm=LLMSettings(**llm_data),
-        telemetry=TelemetrySettings(**telemetry_data),
+        telemetry=TelemetrySettings(
+            **{
+                key: telemetry_service_url(value) if key.endswith("url") else value
+                for key, value in telemetry_data.items()
+            }
+        ),
         notifications=NotificationSettings(**notifications_data),
         accessibility=AccessibilitySettings(**accessibility_data),
         appearance=AppearanceSettings(**appearance_data),

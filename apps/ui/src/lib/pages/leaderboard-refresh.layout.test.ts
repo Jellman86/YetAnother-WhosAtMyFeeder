@@ -71,7 +71,7 @@ describe('leaderboard field-journal layout', () => {
 
     it('exposes toggle state and table headings to assistive technology', () => {
         // The span and the source are the shared choose-one control, which says which is chosen.
-        expect(leaderboardSource).toMatch(/<Segmented\s+value=\{span \?\? 'month'\}/);
+        expect(leaderboardSource).toMatch(/<Segmented\s+value=\{span\}/);
         expect(leaderboardSource).toMatch(/<Segmented\s+value=\{sourceMode\}/);
         expect(leaderboardSource.match(/scope="col"/g)?.length ?? 0).toBeGreaterThanOrEqual(6);
         expect(leaderboardSource).toContain('tabular-nums');

@@ -40,7 +40,7 @@
   "errors_clear": "Clear error history",
   "errors_backend_empty": "The backend has recorded no warnings or errors since the error history was last cleared. Connection problems are listed at the top of this page, not here.",
   "errors_export_failed": "The diagnostics could not be read. Try again; if it keeps failing, check that YA-WAMF is running.",
-  "phase_waiting_for_clip": "Waiting for recording clip",
+  "phase_waiting_for_clip": "Waiting for the clip from Frigate",
   "phase_waiting_for_worker": "Waiting for worker recovery",
   "errors_export_title": "Diagnostics export",
   "errors_export_count": "{count} saved",
