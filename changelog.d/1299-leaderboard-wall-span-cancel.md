@@ -1,0 +1,1 @@
+- Switching time spans on the Leaderboard now immediately cancels in-flight capture wall and species portrait requests for the previous period, preventing slow responses from overwriting the wall or portraits after you have already moved to another range (#1299).

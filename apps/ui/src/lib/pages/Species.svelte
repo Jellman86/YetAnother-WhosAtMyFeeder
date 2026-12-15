@@ -369,23 +369,31 @@
     // This feeder's own photograph of each leading species, fetched beside the standings and
     // never blocking them; a species without one shows its reference image, labelled.
     let portraits = $state.raw<LeaderboardPortrait[]>([]);
+    let portraitsRequestGeneration = 0;
     $effect(() => {
-        // Asked for the period on screen, and for Today the midnight its rankings counted from.
+        // Asked for the selected period once its rankings have committed, and for Today the midnight
+        // its rankings counted from. Switching span aborts any in-flight portraits for the old period.
+        const selectedSpan = span;
         const requestedSpan = loadedSpan;
         const todayStart = acceptedTodayStart;
         const publicVersion = authStore.isGuest ? detectionsStore.publicHistoryVersion : 0;
         void publicVersion;
+        const requestGeneration = ++portraitsRequestGeneration;
+        if (requestedSpan === null) {
+            portraits = [];
+            return;
+        }
+        if (requestedSpan !== selectedSpan) return;
         portraits = [];
-        if (requestedSpan === null) return;
         const controller = new AbortController();
         void fetchLeaderboardPortraits(requestedSpan, controller.signal, RANKING_PORTRAITS)
             .then((response) => {
-                if (controller.signal.aborted) return;
+                if (controller.signal.aborted || requestGeneration !== portraitsRequestGeneration || span !== requestedSpan) return;
                 // Photographs chosen for another day are left out rather than shown under this one.
                 portraits = todayStart && !windowsAgree([todayStart, response.window_start]) ? [] : response.portraits;
             })
             .catch((error) => {
-                if (controller.signal.aborted) return;
+                if (controller.signal.aborted || requestGeneration !== portraitsRequestGeneration) return;
                 logger.warn('Leaderboard portraits unavailable', { message: getErrorMessage(error) });
             });
         return () => controller.abort();
@@ -447,17 +455,22 @@
     // too quiet for a wall must not push the page about with a placeholder.
     let wallLoading = $state(true);
     let wallLoadGeneration = $state(0);
+    let wallRequestGeneration = 0;
     $effect(() => {
-        // The wall shows the window the rankings beside it counted, and changes when they do.
+        // The wall shows the selected window once its rankings have committed; switching span
+        // aborts any in-flight capture fetch for the old period instead of letting it land late.
+        const selectedSpan = span;
         const requestedSpan = loadedSpan;
         const range = leaderboardWindow;
         const publicVersion = authStore.isGuest ? detectionsStore.publicHistoryVersion : 0;
         void publicVersion;
-        if (requestedSpan === null || (requestedSpan !== 'all' && range === null)) {
+        const requestGeneration = ++wallRequestGeneration;
+        if (requestedSpan === null || requestedSpan !== selectedSpan || (requestedSpan !== 'all' && range === null)) {
             wallLoading = true;
             return;
         }
         const controller = new AbortController();
+        const isCurrent = () => !controller.signal.aborted && requestGeneration === wallRequestGeneration && span === requestedSpan;
         wallLoading = true;
         if (authStore.isGuest) wallFetched = { span: requestedSpan, detections: [] };
         void fetchEvents({
@@ -469,18 +482,18 @@
             signal: controller.signal
         })
             .then((response) => {
-                if (!controller.signal.aborted) {
+                if (isCurrent()) {
                     wallFetched = { span: requestedSpan, detections: response };
                     wallLoadGeneration += 1;
                 }
             })
             .catch((error) => {
-                if (controller.signal.aborted) return;
+                if (!isCurrent()) return;
                 wallFetched = { span: requestedSpan, detections: [] };
                 logger.warn('Leaderboard wall unavailable', { message: getErrorMessage(error) });
             })
             .finally(() => {
-                if (!controller.signal.aborted) wallLoading = false;
+                if (isCurrent()) wallLoading = false;
             });
         return () => controller.abort();
     });
@@ -739,6 +752,8 @@
 
     onDestroy(() => {
         leaderboardLoadGeneration += 1;
+        portraitsRequestGeneration += 1;
+        wallRequestGeneration += 1;
         leaderboardAbortController?.abort();
         dropTimelineRead();
         speciesInfoAbortController.abort();
@@ -761,6 +776,8 @@
             refreshHeight = pageElement?.getBoundingClientRect().height ?? 0;
             species = [];
             audioSpecies = [];
+            portraits = [];
+            wallFetched = { span: null, detections: [] };
             timeline = null;
             chartedCompareSpecies = null;
             leaderboardWindow = null;
