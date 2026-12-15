@@ -284,3 +284,94 @@ async def test_clear_cancels_inflight_checks_and_empties_cache():
     with pytest.raises(asyncio.CancelledError):
         await pending
     assert coordinator.cached("cached-evt") is None
+
+
+@pytest.mark.asyncio
+async def test_cancelling_one_caller_does_not_cancel_shared_inflight_check():
+    coordinator = FrigateEventAvailability()
+    started = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+
+    async def check(_event_id: str):
+        nonlocal calls
+        calls += 1
+        started.set()
+        await release.wait()
+        return FOUND_WITH_CLIP
+
+    caller_a = asyncio.create_task(coordinator.resolve("evt-shared", check))
+    await started.wait()
+    caller_b = asyncio.create_task(coordinator.resolve("evt-shared", check))
+    await asyncio.sleep(0)
+
+    caller_a.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller_a
+
+    release.set()
+    assert await caller_b == FOUND_WITH_CLIP
+    assert calls == 1
+    assert coordinator.cached("evt-shared") == FOUND_WITH_CLIP
+
+
+@pytest.mark.asyncio
+async def test_resolve_concurrent_with_clear_starts_cleanly_on_new_generation():
+    coordinator = FrigateEventAvailability()
+    old_started = asyncio.Event()
+    old_cancel_gate = asyncio.Event()
+    new_calls = 0
+
+    async def slow_cleanup_check(_event_id: str):
+        old_started.set()
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            # Delay cancellation cleanup so clear() yields while awaiting gather.
+            await old_cancel_gate.wait()
+            raise
+
+    async def fresh_check(_event_id: str):
+        nonlocal new_calls
+        new_calls += 1
+        return FOUND_WITH_CLIP
+
+    old_caller = asyncio.create_task(coordinator.resolve("evt-race", slow_cleanup_check))
+    await old_started.wait()
+
+    clear_task = asyncio.create_task(coordinator.clear())
+    await asyncio.sleep(0)
+
+    # While clear() is suspended waiting for the old task's cancellation cleanup,
+    # a new resolve() for the same event starts cleanly on the new generation.
+    new_answer = await coordinator.resolve("evt-race", fresh_check)
+    assert new_answer == FOUND_WITH_CLIP
+    assert new_calls == 1
+    assert coordinator.cached("evt-race") == FOUND_WITH_CLIP
+
+    old_cancel_gate.set()
+    await clear_task
+    with pytest.raises(asyncio.CancelledError):
+        await old_caller
+    # clear() finishing must not wipe the new generation's cached answer.
+    assert coordinator.cached("evt-race") == FOUND_WITH_CLIP
+
+
+@pytest.mark.asyncio
+async def test_invalidate_prevents_inflight_check_from_repopulating_cache():
+    coordinator = FrigateEventAvailability()
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def stale_check(_event_id: str):
+        started.set()
+        await release.wait()
+        return NOT_FOUND
+
+    pending = asyncio.create_task(coordinator.resolve("evt-inv", stale_check))
+    await started.wait()
+
+    coordinator.invalidate("evt-inv")
+    release.set()
+    assert await pending == NOT_FOUND
+    assert coordinator.cached("evt-inv") is None

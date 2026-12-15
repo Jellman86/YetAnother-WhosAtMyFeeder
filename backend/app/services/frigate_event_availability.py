@@ -57,6 +57,7 @@ class FrigateEventAvailability:
         self._inflight: dict[str, asyncio.Task[EventAvailability]] = {}
         self._concurrency = max(1, int(concurrency))
         self._semaphore = asyncio.Semaphore(self._concurrency)
+        self._generation = 0
 
     def cached(self, event_id: str) -> EventAvailability | None:
         """Return a fresh cached upstream answer, or ``None`` if absent or expired."""
@@ -72,8 +73,9 @@ class FrigateEventAvailability:
         return entry.value.copy()
 
     def invalidate(self, event_id: str) -> None:
-        """Remove any cached answer for ``event_id``."""
+        """Remove any cached answer and detach any in-flight check for ``event_id``."""
         self._cache.pop(event_id, None)
+        self._inflight.pop(event_id, None)
 
     async def resolve(
         self,
@@ -94,7 +96,7 @@ class FrigateEventAvailability:
             if cached is not None:
                 return cached
         task = self._inflight.get(event_id)
-        if task is None:
+        if task is None or task.done():
             task = self._start(event_id, check)
         return (await asyncio.shield(task)).copy()
 
@@ -121,15 +123,23 @@ class FrigateEventAvailability:
         return 0.0
 
     def _start(self, event_id: str, check: AvailabilityCheck) -> asyncio.Task[EventAvailability]:
+        generation = self._generation
+        semaphore = self._semaphore
+
         async def run() -> EventAvailability:
+            current = asyncio.current_task()
             try:
-                async with self._semaphore:
+                async with semaphore:
                     answer = (await check(event_id)).copy()
-                if answer["frigate_event_check"] in {"found", "not_found"}:
+                if (
+                    generation == self._generation
+                    and self._inflight.get(event_id) is current
+                    and answer["frigate_event_check"] in {"found", "not_found"}
+                ):
                     self._store(event_id, answer)
                 return answer
             finally:
-                if self._inflight.get(event_id) is asyncio.current_task():
+                if self._inflight.get(event_id) is current:
                     self._inflight.pop(event_id, None)
 
         task = asyncio.create_task(run(), name=f"frigate_event_availability:{event_id}")
@@ -161,24 +171,25 @@ class FrigateEventAvailability:
             while len(self._cache) > self._max_entries:
                 self._cache.pop(next(iter(self._cache)))
 
-    def reset(self) -> None:
-        """Synchronously cancel pending checks and clear cached answers."""
-        for task in list(self._inflight.values()):
-            task.cancel()
+    def _detach_and_cancel(self) -> list[asyncio.Task[EventAvailability]]:
+        self._generation += 1
+        tasks = list(self._inflight.values())
         self._inflight.clear()
         self._cache.clear()
         self._semaphore = asyncio.Semaphore(self._concurrency)
+        for task in tasks:
+            task.cancel()
+        return tasks
+
+    def reset(self) -> None:
+        """Synchronously cancel pending checks and clear cached answers."""
+        self._detach_and_cancel()
 
     async def clear(self) -> None:
         """Cancel pending checks and clear cached answers; used by tests and shutdown."""
-        tasks = list(self._inflight.values())
-        for task in tasks:
-            task.cancel()
+        tasks = self._detach_and_cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
-        self._inflight.clear()
-        self._cache.clear()
-        self._semaphore = asyncio.Semaphore(self._concurrency)
 
 
 frigate_event_availability = FrigateEventAvailability()
