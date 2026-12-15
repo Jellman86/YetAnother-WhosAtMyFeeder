@@ -34,8 +34,10 @@ from app.services.detection_presenter import (
     LOCALIZED_NAME_CONCURRENCY,
     PresentationScope,
     detection_model_provenance,
+    load_manual_common_name_overrides,
     present_detections,
     present_names,
+    resolve_local_localized_names,
     video_classification_model_name,
 )
 from app.services.explorer_search import bird_taxon_members
@@ -690,6 +692,11 @@ async def _event_filter_options(
             if hide_camera_names
             else await repo.get_unique_cameras(start_date=start_date, end_date=end_date, hidden=hidden)
         )
+        manual_by_taxa, manual_by_sci = await load_manual_common_name_overrides(
+            db,
+            taxa_ids=(row[3] for row in species_rows),
+            scientific_names=(row[1] for row in species_rows),
+        )
 
     unknown_label_keys = {
         key
@@ -702,7 +709,9 @@ async def _event_filter_options(
 
     semaphore = asyncio.Semaphore(LOCALIZED_NAME_CONCURRENCY)
 
-    async def resolve_species(row: tuple[str, Optional[str], Optional[str], Optional[int]]) -> EventFilterSpecies:
+    async def resolve_species(
+        row: tuple[str, Optional[str], Optional[str], Optional[int]],
+    ) -> tuple[EventFilterSpecies, bool]:
         display_name, scientific_name, common_name, taxa_id = row
         if (
             _normalize_species_name(display_name) in unknown_label_keys
@@ -710,41 +719,73 @@ async def _event_filter_options(
             or should_hide_species_label(scientific_name)
             or should_hide_species_label(common_name)
         ):
-            return EventFilterSpecies(
-                value=UNKNOWN_BIRD_FILTER_ALIAS,
-                display_name=UNKNOWN_BIRD_DISPLAY_LABEL,
-                scientific_name=None,
-                common_name=None,
-                taxa_id=None,
+            return (
+                EventFilterSpecies(
+                    value=UNKNOWN_BIRD_FILTER_ALIAS,
+                    display_name=UNKNOWN_BIRD_DISPLAY_LABEL,
+                    scientific_name=None,
+                    common_name=None,
+                    taxa_id=None,
+                ),
+                False,
             )
         async with semaphore:
             taxonomy = await taxonomy_service.get_names(display_name)
             sci_name = scientific_name or taxonomy.get("scientific_name") or display_name
             com_name = common_name or taxonomy.get("common_name")
             t_id = taxa_id or taxonomy.get("taxa_id")
-            if t_id:
-                if lang != "en":
-                    localized = await taxonomy_service.get_localized_common_name(t_id, lang)
-                    if localized:
-                        com_name = localized
-                else:
-                    canonical = await taxonomy_service.get_canonical_english_name(t_id)
-                    if canonical:
-                        com_name = canonical
+            sci_key = str(sci_name or "").strip().casefold() or None
+            manual_override = (manual_by_taxa.get(t_id) if t_id else None) or (
+                manual_by_sci.get(sci_key) if sci_key else None
+            )
+            needs_local_fallback = False
+            if manual_override:
+                com_name = manual_override
+            else:
+                localized = None
+                if t_id:
+                    if lang != "en":
+                        localized = await taxonomy_service.get_localized_common_name(t_id, lang)
+                    else:
+                        localized = await taxonomy_service.get_canonical_english_name(t_id)
+                if localized:
+                    com_name = localized
+                elif lang != "en" and sci_key:
+                    needs_local_fallback = True
             # The filter value has to be something the events query can match. A
             # taxa id resolved live from taxonomy is fine for naming and
             # localisation, but only the stored id is guaranteed to exist on a
             # row, so an unstored id would offer a species that returns nothing.
             value = f"taxa:{taxa_id}" if taxa_id else display_name
-            return EventFilterSpecies(
-                value=value,
-                display_name=sci_name or display_name,
-                scientific_name=sci_name,
-                common_name=com_name,
-                taxa_id=t_id,
+            return (
+                EventFilterSpecies(
+                    value=value,
+                    display_name=sci_name or display_name,
+                    scientific_name=sci_name,
+                    common_name=com_name,
+                    taxa_id=t_id,
+                ),
+                needs_local_fallback,
             )
 
-    resolved = await asyncio.gather(*(resolve_species(row) for row in species_rows)) if species_rows else []
+    resolved_pairs = await asyncio.gather(*(resolve_species(row) for row in species_rows)) if species_rows else []
+    fallback_sci = [
+        (None, item.scientific_name)
+        for item, needs_fallback in resolved_pairs
+        if needs_fallback and item.scientific_name
+    ]
+    local_by_sci: dict[str, str] = {}
+    if fallback_sci and lang != "en":
+        _, local_by_sci = await resolve_local_localized_names(fallback_sci, lang)
+
+    resolved = [
+        item.model_copy(update={"common_name": localized})
+        if needs_fallback
+        and item.scientific_name
+        and (localized := local_by_sci.get(item.scientific_name.strip().casefold()))
+        else item
+        for item, needs_fallback in resolved_pairs
+    ]
 
     # Deduplicate: taxa_id is most canonical, then scientific_name, then raw value.
     # The SQL query already collapses most variants, but taxonomy resolution in

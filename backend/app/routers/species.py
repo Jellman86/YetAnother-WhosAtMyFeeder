@@ -36,7 +36,12 @@ from app.models import (
     SpeciesSearchResult,
 )
 from app.config import settings
-from app.services.detection_presenter import present_names, summary_detection_fields
+from app.services.detection_presenter import (
+    load_manual_common_name_overrides,
+    present_names,
+    resolve_local_localized_names,
+    summary_detection_fields,
+)
 from app.services.taxonomy.taxonomy_service import taxonomy_service
 from app.services.i18n_service import i18n_service
 from app.services.classifier_service import get_classifier
@@ -1052,6 +1057,18 @@ async def get_species_list(request: Request, auth: AuthContext = Depends(get_aut
             [s.get("species_id") for s in stats if s.get("species_id") is not None],
             language=lang,
         )
+        local_by_species: dict[int, str] = {}
+        local_by_sci: dict[str, str] = {}
+        if lang != "en":
+            fallback_items = [
+                (s.get("species_id"), s.get("scientific_name"))
+                for s in stats
+                if not bool(str(s.get("manual_common_name") or "").strip())
+                and not catalogue_names.get(s.get("species_id"))
+                and (s.get("species_id") is not None or s.get("scientific_name"))
+            ]
+            if fallback_items:
+                local_by_species, local_by_sci = await resolve_local_localized_names(fallback_items, lang)
 
         for s in stats:
             if s["species"] in unknown_labels or should_hide_species_label(s["species"]):
@@ -1073,15 +1090,21 @@ async def get_species_list(request: Request, auth: AuthContext = Depends(get_aut
             catalogue_name = None if owner_renamed else catalogue_names.get(s.get("species_id"))
             if catalogue_name:
                 common_name = catalogue_name
-            elif taxa_id:
-                if lang != "en":
-                    localized = await taxonomy_service.get_localized_common_name(taxa_id, lang)
-                    if localized:
-                        common_name = localized
-                else:
-                    canonical = await taxonomy_service.get_canonical_english_name(taxa_id)
-                    if canonical:
-                        common_name = canonical
+            elif not owner_renamed:
+                localized = None
+                if taxa_id:
+                    if lang != "en":
+                        localized = await taxonomy_service.get_localized_common_name(taxa_id, lang)
+                    else:
+                        localized = await taxonomy_service.get_canonical_english_name(taxa_id)
+                if not localized and lang != "en":
+                    sci_key = str(s.get("scientific_name") or "").strip().casefold() or None
+                    sid = s.get("species_id")
+                    localized = (local_by_species.get(sid) if sid is not None else None) or (
+                        local_by_sci.get(sci_key) if sci_key else None
+                    )
+                if localized:
+                    common_name = localized
 
             filtered_stats.append(
                 {
@@ -1302,8 +1325,29 @@ async def get_leaderboard_species(
             default=None,
         )
 
+        manual_by_taxa, manual_by_sci = await load_manual_common_name_overrides(
+            db,
+            taxa_ids=(r.get("taxa_id") for r in rows),
+            scientific_names=(r.get("scientific_name") for r in rows),
+        )
+
     nearby_lookup = await nearby_species_service.lookup()
     nearby = nearby_lookup.report
+
+    local_by_species: dict[int, str] = {}
+    local_by_sci: dict[str, str] = {}
+    if lang != "en":
+        fallback_items = [
+            (r.get("species_id"), r.get("scientific_name"))
+            for r in rows
+            if r["window_count"] > 0
+            and not (r["species"] in unknown_labels or should_hide_species_label(r["species"]))
+            and not (r.get("taxa_id") and r.get("taxa_id") in manual_by_taxa)
+            and str(r.get("scientific_name") or "").strip().casefold() not in manual_by_sci
+            and (r.get("species_id") is not None or r.get("scientific_name"))
+        ]
+        if fallback_items:
+            local_by_species, local_by_sci = await resolve_local_localized_names(fallback_items, lang)
 
     # Filter to species present in the selected window only.
     filtered = []
@@ -1315,15 +1359,26 @@ async def get_leaderboard_species(
 
         common_name = r.get("common_name")
         taxa_id = r.get("taxa_id")
-        if taxa_id:
-            if lang != "en":
-                localized = await taxonomy_service.get_localized_common_name(taxa_id, lang)
-                if localized:
-                    common_name = localized
-            else:
-                canonical = await taxonomy_service.get_canonical_english_name(taxa_id)
-                if canonical:
-                    common_name = canonical
+        sci_key = str(r.get("scientific_name") or "").strip().casefold() or None
+        manual_override = (manual_by_taxa.get(taxa_id) if taxa_id else None) or (
+            manual_by_sci.get(sci_key) if sci_key else None
+        )
+        if manual_override:
+            common_name = manual_override
+        else:
+            localized = None
+            if taxa_id:
+                if lang != "en":
+                    localized = await taxonomy_service.get_localized_common_name(taxa_id, lang)
+                else:
+                    localized = await taxonomy_service.get_canonical_english_name(taxa_id)
+            if not localized and lang != "en":
+                sid = r.get("species_id")
+                localized = (local_by_species.get(sid) if sid is not None else None) or (
+                    local_by_sci.get(sci_key) if sci_key else None
+                )
+            if localized:
+                common_name = localized
 
         delta = r["window_count"] - r["prev_count"]
         pct = 0.0
@@ -1633,15 +1688,34 @@ async def get_species_stats(
             taxa_id = recent[0].taxa_id
 
         # Normalize/localize main common name
-        if taxa_id:
-            if lang != "en":
-                localized = await taxonomy_service.get_localized_common_name(taxa_id, lang, db=db)
-                if localized:
-                    common_name = localized
-            else:
-                canonical = await taxonomy_service.get_canonical_english_name(taxa_id, db=db)
-                if canonical:
-                    common_name = canonical
+        manual_by_taxa, manual_by_sci = await load_manual_common_name_overrides(
+            db,
+            taxa_ids=[taxa_id],
+            scientific_names=[taxonomy.get("scientific_name")],
+        )
+        sci_key = str(taxonomy.get("scientific_name") or "").strip().casefold() or None
+        manual_override = (manual_by_taxa.get(taxa_id) if taxa_id else None) or (
+            manual_by_sci.get(sci_key) if sci_key else None
+        )
+        if manual_override:
+            common_name = manual_override
+        else:
+            localized = None
+            if taxa_id:
+                if lang != "en":
+                    localized = await taxonomy_service.get_localized_common_name(taxa_id, lang, db=db)
+                else:
+                    localized = await taxonomy_service.get_canonical_english_name(taxa_id, db=db)
+            if not localized and lang != "en" and (sci_key or (recent and getattr(recent[0], "species_id", None))):
+                recent_sid = getattr(recent[0], "species_id", None) if recent else None
+                local_by_species, local_by_sci = await resolve_local_localized_names(
+                    [(recent_sid, taxonomy.get("scientific_name"))], lang
+                )
+                localized = (local_by_species.get(recent_sid) if recent_sid is not None else None) or (
+                    local_by_sci.get(sci_key) if sci_key else None
+                )
+            if localized:
+                common_name = localized
 
         return SpeciesStats(
             species_name=species_name,

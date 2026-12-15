@@ -20,7 +20,12 @@ from app.config import settings
 from app.services.accelerator_telemetry import DrmProbeSnapshot
 from app.services.host_facts import collect_host_facts
 from app.services.system_telemetry import process_load_sampler, system_telemetry_history, system_telemetry_sampler
-from app.services.detection_presenter import present_names, summary_detection_fields
+from app.services.detection_presenter import (
+    load_manual_common_name_overrides,
+    present_names,
+    resolve_local_localized_names,
+    summary_detection_fields,
+)
 from app.services.taxonomy.taxonomy_service import taxonomy_service
 from app.services.weather_service import weather_service
 from app.auth import AuthContext, require_owner
@@ -659,19 +664,48 @@ async def get_daily_summary(
         )
         openings = window_visits.visits
 
+        manual_by_taxa, manual_by_sci = await load_manual_common_name_overrides(
+            db,
+            taxa_ids=(s.get("taxa_id") for s in window_visits.species),
+            scientific_names=(s.get("scientific_name") for s in window_visits.species),
+        )
+        local_by_species: dict[int, str] = {}
+        local_by_sci: dict[str, str] = {}
+        if lang != "en":
+            fallback_items = [
+                (s.get("species_id"), s.get("scientific_name"))
+                for s in window_visits.species
+                if not (s.get("taxa_id") and s.get("taxa_id") in manual_by_taxa)
+                and str(s.get("scientific_name") or "").strip().casefold() not in manual_by_sci
+                and (s.get("species_id") is not None or s.get("scientific_name"))
+            ]
+            if fallback_items:
+                local_by_species, local_by_sci = await resolve_local_localized_names(fallback_items, lang)
+
         summary_species = []
         for s in window_visits.species:
             common_name = s.get("common_name")
             taxa_id = s.get("taxa_id")
-            if taxa_id:
-                if lang != "en":
-                    localized = await taxonomy_service.get_localized_common_name(taxa_id, lang, db=db)
-                    if localized:
-                        common_name = localized
-                else:
-                    canonical = await taxonomy_service.get_canonical_english_name(taxa_id, db=db)
-                    if canonical:
-                        common_name = canonical
+            sci_key = str(s.get("scientific_name") or "").strip().casefold() or None
+            manual_override = (manual_by_taxa.get(taxa_id) if taxa_id else None) or (
+                manual_by_sci.get(sci_key) if sci_key else None
+            )
+            if manual_override:
+                common_name = manual_override
+            else:
+                localized = None
+                if taxa_id:
+                    if lang != "en":
+                        localized = await taxonomy_service.get_localized_common_name(taxa_id, lang, db=db)
+                    else:
+                        localized = await taxonomy_service.get_canonical_english_name(taxa_id, db=db)
+                if not localized and lang != "en":
+                    sid = s.get("species_id")
+                    localized = (local_by_species.get(sid) if sid is not None else None) or (
+                        local_by_sci.get(sci_key) if sci_key else None
+                    )
+                if localized:
+                    common_name = localized
 
             summary_species.append(
                 DailySpeciesSummary(
