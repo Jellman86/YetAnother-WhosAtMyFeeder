@@ -244,20 +244,21 @@ async def test_events_list_uses_availability_cache_while_single_event_lookup_che
     monkeypatch.setattr(events_router, "cached_media_flags", no_local)
 
     event_id = "evt-perf-cache-vs-live"
+    camera_name = "birdcam-perf-cache-vs-live"
     async with get_db() as db:
         await db.execute(
             """INSERT INTO detections (detection_time, detection_index, score, display_name, category_name,
                 frigate_event, camera_name, is_hidden, manual_tagged, scientific_name, common_name)
-            VALUES ('2026-08-08 09:00:00', 1, 0.9, 'Blue Tit', 'Blue Tit', ?, 'birdcam', 0, 0,
+            VALUES ('2026-08-08 09:00:00', 1, 0.9, 'Blue Tit', 'Blue Tit', ?, ?, 0, 0,
                     'Cyanistes caeruleus', 'Blue Tit')""",
-            (event_id,),
+            (event_id, camera_name),
         )
         await db.commit()
 
     try:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             # First list page asks Frigate and caches the not_found answer.
-            first_list = await client.get("/api/events?limit=10")
+            first_list = await client.get(f"/api/events?limit=10&camera={camera_name}")
             assert first_list.status_code == 200
             first_row = next(row for row in first_list.json() if row["frigate_event"] == event_id)
             assert first_row["has_frigate_event"] is False
@@ -266,7 +267,7 @@ async def test_events_list_uses_availability_cache_while_single_event_lookup_che
 
             # Frigate recovers and now has the event; a second list page serves the short-lived cached answer.
             upstream["value"] = ({"has_clip": True, "has_snapshot": True}, None)
-            second_list = await client.get("/api/events?limit=10")
+            second_list = await client.get(f"/api/events?limit=10&camera={camera_name}")
             assert second_list.status_code == 200
             second_row = next(row for row in second_list.json() if row["frigate_event"] == event_id)
             assert second_row["has_frigate_event"] is False
@@ -282,7 +283,7 @@ async def test_events_list_uses_availability_cache_while_single_event_lookup_che
             assert calls == 2
 
             # Follow-up list page sees the refreshed cached answer without hitting Frigate again.
-            third_list = await client.get("/api/events?limit=10")
+            third_list = await client.get(f"/api/events?limit=10&camera={camera_name}")
             assert third_list.status_code == 200
             third_row = next(row for row in third_list.json() if row["frigate_event"] == event_id)
             assert third_row["has_frigate_event"] is True
