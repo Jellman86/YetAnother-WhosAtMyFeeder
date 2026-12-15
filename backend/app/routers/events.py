@@ -692,11 +692,6 @@ async def _event_filter_options(
             if hide_camera_names
             else await repo.get_unique_cameras(start_date=start_date, end_date=end_date, hidden=hidden)
         )
-        manual_by_taxa, manual_by_sci = await load_manual_common_name_overrides(
-            db,
-            taxa_ids=(row[3] for row in species_rows),
-            scientific_names=(row[1] for row in species_rows),
-        )
 
     unknown_label_keys = {
         key
@@ -709,7 +704,7 @@ async def _event_filter_options(
 
     semaphore = asyncio.Semaphore(LOCALIZED_NAME_CONCURRENCY)
 
-    async def resolve_species(
+    async def resolve_base_taxonomy(
         row: tuple[str, Optional[str], Optional[str], Optional[int]],
     ) -> tuple[EventFilterSpecies, bool]:
         display_name, scientific_name, common_name, taxa_id = row
@@ -727,31 +722,13 @@ async def _event_filter_options(
                     common_name=None,
                     taxa_id=None,
                 ),
-                False,
+                True,
             )
         async with semaphore:
             taxonomy = await taxonomy_service.get_names(display_name)
             sci_name = scientific_name or taxonomy.get("scientific_name") or display_name
             com_name = common_name or taxonomy.get("common_name")
             t_id = taxa_id or taxonomy.get("taxa_id")
-            sci_key = str(sci_name or "").strip().casefold() or None
-            manual_override = (manual_by_taxa.get(t_id) if t_id else None) or (
-                manual_by_sci.get(sci_key) if sci_key else None
-            )
-            needs_local_fallback = False
-            if manual_override:
-                com_name = manual_override
-            else:
-                localized = None
-                if t_id:
-                    if lang != "en":
-                        localized = await taxonomy_service.get_localized_common_name(t_id, lang)
-                    else:
-                        localized = await taxonomy_service.get_canonical_english_name(t_id)
-                if localized:
-                    com_name = localized
-                elif lang != "en" and sci_key:
-                    needs_local_fallback = True
             # The filter value has to be something the events query can match. A
             # taxa id resolved live from taxonomy is fine for naming and
             # localisation, but only the stored id is guaranteed to exist on a
@@ -765,10 +742,47 @@ async def _event_filter_options(
                     common_name=com_name,
                     taxa_id=t_id,
                 ),
-                needs_local_fallback,
+                False,
             )
 
-    resolved_pairs = await asyncio.gather(*(resolve_species(row) for row in species_rows)) if species_rows else []
+    base_pairs = await asyncio.gather(*(resolve_base_taxonomy(row) for row in species_rows)) if species_rows else []
+
+    manual_by_taxa: dict[int, str] = {}
+    manual_by_sci: dict[str, str] = {}
+    non_unknown_items = [item for item, is_unknown in base_pairs if not is_unknown]
+    if non_unknown_items:
+        async with get_db() as db:
+            manual_by_taxa, manual_by_sci = await load_manual_common_name_overrides(
+                db,
+                taxa_ids=(item.taxa_id for item in non_unknown_items),
+                scientific_names=(item.scientific_name for item in non_unknown_items),
+            )
+
+    async def localize_species(item: EventFilterSpecies, is_unknown: bool) -> tuple[EventFilterSpecies, bool]:
+        if is_unknown:
+            return item, False
+        sci_key = str(item.scientific_name or "").strip().casefold() or None
+        manual_override = (manual_by_taxa.get(item.taxa_id) if item.taxa_id else None) or (
+            manual_by_sci.get(sci_key) if sci_key else None
+        )
+        if manual_override:
+            return item.model_copy(update={"common_name": manual_override}), False
+        if item.taxa_id:
+            async with semaphore:
+                if lang != "en":
+                    localized = await taxonomy_service.get_localized_common_name(item.taxa_id, lang)
+                else:
+                    localized = await taxonomy_service.get_canonical_english_name(item.taxa_id)
+            if localized:
+                return item.model_copy(update={"common_name": localized}), False
+            return item, False
+        return item, bool(lang != "en" and sci_key)
+
+    resolved_pairs = (
+        await asyncio.gather(*(localize_species(item, is_unknown) for item, is_unknown in base_pairs))
+        if base_pairs
+        else []
+    )
     fallback_sci = [
         (None, item.scientific_name)
         for item, needs_fallback in resolved_pairs
@@ -1181,6 +1195,13 @@ async def present_events(
             **await batch_check_clips(asked),
         }
 
+    local_fallback_items = [
+        (getattr(event, "species_id", None) if event.scientific_name is not None else None, event.scientific_name)
+        for event in events
+        if event.taxa_id is None and event.scientific_name is not None
+    ]
+    local_localized_names = await resolve_local_localized_names(local_fallback_items, scope.language)
+
     async with get_db() as db:
         response_events = await present_detections(
             events,
@@ -1188,6 +1209,7 @@ async def present_events(
             db,
             clip_availability=clip_availability,
             manual_observations=manual_observation_metadata,
+            local_localized_names=local_localized_names,
         )
 
     if selected_fields:

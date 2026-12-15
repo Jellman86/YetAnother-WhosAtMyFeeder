@@ -1042,134 +1042,152 @@ async def get_species_list(request: Request, auth: AuthContext = Depends(get_aut
             await repo.get_species_leaderboard_base(**bounds, sealed_ranges=sealed.ranges), sealed.by_key
         )
         unified_metrics = await repo.get_unified_species_window_metrics(**bounds)
-
-        # Transform unknown bird labels for display and aggregate counts
-        unknown_labels = settings.classification.unknown_bird_labels
-        filtered_stats = []
-
-        # One batched lookup for the whole page rather than a query per row.
-        # A group is named from its catalogue identity so a merged taxon reads
-        # consistently, instead of taking whichever of its rows sorted last.
-        from app.services.species_names import species_name_lookup
-
-        catalogue_names = await asyncio.to_thread(
-            species_name_lookup.display_names,
-            [s.get("species_id") for s in stats if s.get("species_id") is not None],
-            language=lang,
+        manual_by_taxa, manual_by_sci = await load_manual_common_name_overrides(
+            db,
+            taxa_ids=(s.get("taxa_id") for s in stats),
+            scientific_names=(s.get("scientific_name") for s in stats),
         )
-        local_by_species: dict[int, str] = {}
-        local_by_sci: dict[str, str] = {}
-        if lang != "en":
-            fallback_items = [
-                (s.get("species_id"), s.get("scientific_name"))
-                for s in stats
-                if not bool(str(s.get("manual_common_name") or "").strip())
-                and not catalogue_names.get(s.get("species_id"))
-                and (s.get("species_id") is not None or s.get("scientific_name"))
-            ]
-            if fallback_items:
-                local_by_species, local_by_sci = await resolve_local_localized_names(fallback_items, lang)
-
-        for s in stats:
-            if s["species"] in unknown_labels or should_hide_species_label(s["species"]):
-                continue
-            metrics_key = _species_unified_metrics_key(s)
-            metrics = unified_metrics.get(metrics_key or "", {})
-            trend_delta = metrics.get("count_7d", 0) - metrics.get("count_prev_7d", 0)
-            trend_pct = 0.0
-            prev = metrics.get("count_prev_7d", 0)
-            if prev > 0:
-                trend_pct = (trend_delta / prev) * 100.0
-
-            common_name = s.get("common_name")
-            taxa_id = s.get("taxa_id")
-            # An owner rename is the person's own decision and outranks every
-            # source. Below it the catalogue is preferred, because its names are
-            # curated per language and cover locales the providers do not.
-            owner_renamed = bool(str(s.get("manual_common_name") or "").strip())
-            catalogue_name = None if owner_renamed else catalogue_names.get(s.get("species_id"))
-            if catalogue_name:
-                common_name = catalogue_name
-            elif not owner_renamed:
-                localized = None
-                if taxa_id:
-                    if lang != "en":
-                        localized = await taxonomy_service.get_localized_common_name(taxa_id, lang)
-                    else:
-                        localized = await taxonomy_service.get_canonical_english_name(taxa_id)
-                if not localized and lang != "en":
-                    sci_key = str(s.get("scientific_name") or "").strip().casefold() or None
-                    sid = s.get("species_id")
-                    localized = (local_by_species.get(sid) if sid is not None else None) or (
-                        local_by_sci.get(sci_key) if sci_key else None
-                    )
-                if localized:
-                    common_name = localized
-
-            filtered_stats.append(
-                {
-                    "species": _canonical_species_response_name(
-                        s["species"],
-                        common_name,
-                        s.get("scientific_name"),
-                    ),
-                    "count": s["count"],
-                    "scientific_name": s.get("scientific_name"),
-                    "common_name": common_name,
-                    "taxa_id": taxa_id,
-                    "first_seen": s.get("first_seen"),
-                    "last_seen": s.get("last_seen"),
-                    "avg_confidence": s.get("avg_confidence"),
-                    "max_confidence": s.get("max_confidence"),
-                    "min_confidence": s.get("min_confidence"),
-                    "camera_count": s.get("camera_count"),
-                    "count_1d": metrics.get("count_1d", 0),
-                    "count_7d": metrics.get("count_7d", 0),
-                    "count_30d": metrics.get("count_30d", 0),
-                    "days_seen_14d": metrics.get("days_seen_14d", 0),
-                    "days_seen_30d": metrics.get("days_seen_30d", 0),
-                    "trend_delta": trend_delta,
-                    "trend_percent": trend_pct,
-                }
-            )
-
-        # Add aggregated "Unknown Bird" entry if any were found
         unknown_stats = await repo.get_species_aggregate_for_name("Unknown Bird", **bounds, sealed_ranges=sealed.ranges)
         if sealed_unknown:
             unknown_stats = unknown_stats or {"count": 0}
             unknown_stats["count"] += sum(species.captures[0] for species in sealed_unknown)
-        if unknown_stats and unknown_stats["count"] > 0:
-            unknown_rollup = await repo.get_window_metrics_for_species_name("Unknown Bird", **bounds)
-            trend_delta = unknown_rollup.get("count_7d", 0) - unknown_rollup.get("count_prev_7d", 0)
-            trend_pct = 0.0
-            prev = unknown_rollup.get("count_prev_7d", 0)
-            if prev > 0:
-                trend_pct = (trend_delta / prev) * 100.0
-            filtered_stats.append(
-                {
-                    "species": "Unknown Bird",
-                    "count": unknown_stats["count"],
-                    "scientific_name": None,
-                    "common_name": None,
-                    "first_seen": unknown_stats.get("first_seen"),
-                    "last_seen": unknown_stats.get("last_seen"),
-                    "avg_confidence": unknown_stats.get("avg_confidence"),
-                    "max_confidence": unknown_stats.get("max_confidence"),
-                    "min_confidence": unknown_stats.get("min_confidence"),
-                    "camera_count": unknown_stats.get("camera_count"),
-                    "count_1d": unknown_rollup.get("count_1d", 0),
-                    "count_7d": unknown_rollup.get("count_7d", 0),
-                    "count_30d": unknown_rollup.get("count_30d", 0),
-                    "days_seen_14d": unknown_rollup.get("days_seen_14d", 0),
-                    "days_seen_30d": unknown_rollup.get("days_seen_30d", 0),
-                    "trend_delta": trend_delta,
-                    "trend_percent": trend_pct,
-                }
-            )
-            # Re-sort by count descending
-            filtered_stats.sort(key=lambda x: x["count"], reverse=True)
+        unknown_rollup = (
+            await repo.get_window_metrics_for_species_name("Unknown Bird", **bounds)
+            if unknown_stats and unknown_stats["count"] > 0
+            else None
+        )
 
-        return filtered_stats
+    # Transform unknown bird labels for display and aggregate counts
+    unknown_labels = settings.classification.unknown_bird_labels
+    filtered_stats = []
+
+    # One batched lookup for the whole page rather than a query per row.
+    # A group is named from its catalogue identity so a merged taxon reads
+    # consistently, instead of taking whichever of its rows sorted last.
+    from app.services.species_names import species_name_lookup
+
+    catalogue_names = await asyncio.to_thread(
+        species_name_lookup.display_names,
+        [s.get("species_id") for s in stats if s.get("species_id") is not None],
+        language=lang,
+    )
+    local_by_species: dict[int, str] = {}
+    local_by_sci: dict[str, str] = {}
+    if lang != "en":
+        fallback_items = [
+            (s.get("species_id"), s.get("scientific_name"))
+            for s in stats
+            if s.get("taxa_id") is None
+            and not bool(str(s.get("manual_common_name") or "").strip())
+            and str(s.get("scientific_name") or "").strip().casefold() not in manual_by_sci
+            and not catalogue_names.get(s.get("species_id"))
+            and (s.get("species_id") is not None or s.get("scientific_name"))
+        ]
+        if fallback_items:
+            local_by_species, local_by_sci = await resolve_local_localized_names(fallback_items, lang)
+
+    for s in stats:
+        if s["species"] in unknown_labels or should_hide_species_label(s["species"]):
+            continue
+        metrics_key = _species_unified_metrics_key(s)
+        metrics = unified_metrics.get(metrics_key or "", {})
+        trend_delta = metrics.get("count_7d", 0) - metrics.get("count_prev_7d", 0)
+        trend_pct = 0.0
+        prev = metrics.get("count_prev_7d", 0)
+        if prev > 0:
+            trend_pct = (trend_delta / prev) * 100.0
+
+        common_name = s.get("common_name")
+        taxa_id = s.get("taxa_id")
+        sci_key = str(s.get("scientific_name") or "").strip().casefold() or None
+        # An owner rename is the person's own decision and outranks every
+        # source. Below it the catalogue is preferred, because its names are
+        # curated per language and cover locales the providers do not.
+        manual_override = (
+            str(s.get("manual_common_name") or "").strip()
+            or (manual_by_taxa.get(taxa_id) if taxa_id else None)
+            or (manual_by_sci.get(sci_key) if sci_key else None)
+        )
+        owner_renamed = bool(manual_override)
+        if manual_override:
+            common_name = manual_override
+        catalogue_name = None if owner_renamed else catalogue_names.get(s.get("species_id"))
+        if catalogue_name:
+            common_name = catalogue_name
+        elif not owner_renamed:
+            localized = None
+            if taxa_id:
+                if lang != "en":
+                    localized = await taxonomy_service.get_localized_common_name(taxa_id, lang)
+                else:
+                    localized = await taxonomy_service.get_canonical_english_name(taxa_id)
+            elif lang != "en":
+                sid = s.get("species_id")
+                localized = (local_by_species.get(sid) if sid is not None else None) or (
+                    local_by_sci.get(sci_key) if sci_key else None
+                )
+            if localized:
+                common_name = localized
+
+        filtered_stats.append(
+            {
+                "species": _canonical_species_response_name(
+                    s["species"],
+                    common_name,
+                    s.get("scientific_name"),
+                ),
+                "count": s["count"],
+                "scientific_name": s.get("scientific_name"),
+                "common_name": common_name,
+                "taxa_id": taxa_id,
+                "first_seen": s.get("first_seen"),
+                "last_seen": s.get("last_seen"),
+                "avg_confidence": s.get("avg_confidence"),
+                "max_confidence": s.get("max_confidence"),
+                "min_confidence": s.get("min_confidence"),
+                "camera_count": s.get("camera_count"),
+                "count_1d": metrics.get("count_1d", 0),
+                "count_7d": metrics.get("count_7d", 0),
+                "count_30d": metrics.get("count_30d", 0),
+                "days_seen_14d": metrics.get("days_seen_14d", 0),
+                "days_seen_30d": metrics.get("days_seen_30d", 0),
+                "trend_delta": trend_delta,
+                "trend_percent": trend_pct,
+            }
+        )
+
+    # Add aggregated "Unknown Bird" entry if any were found
+    if unknown_stats and unknown_stats["count"] > 0 and unknown_rollup is not None:
+        trend_delta = unknown_rollup.get("count_7d", 0) - unknown_rollup.get("count_prev_7d", 0)
+        trend_pct = 0.0
+        prev = unknown_rollup.get("count_prev_7d", 0)
+        if prev > 0:
+            trend_pct = (trend_delta / prev) * 100.0
+        filtered_stats.append(
+            {
+                "species": "Unknown Bird",
+                "count": unknown_stats["count"],
+                "scientific_name": None,
+                "common_name": None,
+                "first_seen": unknown_stats.get("first_seen"),
+                "last_seen": unknown_stats.get("last_seen"),
+                "avg_confidence": unknown_stats.get("avg_confidence"),
+                "max_confidence": unknown_stats.get("max_confidence"),
+                "min_confidence": unknown_stats.get("min_confidence"),
+                "camera_count": unknown_stats.get("camera_count"),
+                "count_1d": unknown_rollup.get("count_1d", 0),
+                "count_7d": unknown_rollup.get("count_7d", 0),
+                "count_30d": unknown_rollup.get("count_30d", 0),
+                "days_seen_14d": unknown_rollup.get("days_seen_14d", 0),
+                "days_seen_30d": unknown_rollup.get("days_seen_30d", 0),
+                "trend_delta": trend_delta,
+                "trend_percent": trend_pct,
+            }
+        )
+        # Re-sort by count descending
+        filtered_stats.sort(key=lambda x: x["count"], reverse=True)
+
+    return filtered_stats
 
 
 def _measured_confidence(row: dict) -> float | None:
@@ -1341,8 +1359,8 @@ async def get_leaderboard_species(
             (r.get("species_id"), r.get("scientific_name"))
             for r in rows
             if r["window_count"] > 0
+            and r.get("taxa_id") is None
             and not (r["species"] in unknown_labels or should_hide_species_label(r["species"]))
-            and not (r.get("taxa_id") and r.get("taxa_id") in manual_by_taxa)
             and str(r.get("scientific_name") or "").strip().casefold() not in manual_by_sci
             and (r.get("species_id") is not None or r.get("scientific_name"))
         ]
@@ -1372,7 +1390,7 @@ async def get_leaderboard_species(
                     localized = await taxonomy_service.get_localized_common_name(taxa_id, lang)
                 else:
                     localized = await taxonomy_service.get_canonical_english_name(taxa_id)
-            if not localized and lang != "en":
+            elif lang != "en":
                 sid = r.get("species_id")
                 localized = (local_by_species.get(sid) if sid is not None else None) or (
                     local_by_sci.get(sci_key) if sci_key else None
@@ -1651,26 +1669,6 @@ async def get_species_stats(
         )
         recent = recent[:5]
 
-        # Convert dataclass detections to Pydantic models
-        # Also transform display_name for unknown bird labels
-        recent_detections = []
-        public_audio = (
-            await AudioHistoryRepository(db).get_public_audio_for_detections(recent)
-            if not auth.is_owner and settings.public_access.show_audio
-            else {}
-        )
-        for d in recent:
-            if not auth.is_owner:
-                await refresh_public_audio_fields(d, AudioHistoryRepository(db), public_audio.get(d.frigate_event, {}))
-            names = await present_names(d, lang, db)
-            recent_detections.append(
-                Detection(**summary_detection_fields(d, names, hides_camera_names=hide_camera_names))
-            )
-
-        if not auth.is_owner and not settings.public_access.show_audio:
-            for detection in recent_detections:
-                hide_public_audio_fields(detection)
-
         # Get taxonomy names for the main species
         if alias_info:
             taxonomy = {
@@ -1682,62 +1680,119 @@ async def get_species_stats(
                 taxonomy = await repo.get_taxonomy_names(species_name, language=lang)
         else:
             taxonomy = await repo.get_taxonomy_names(species_name, language=lang)
+        lookup_scientific_name = taxonomy.get("scientific_name") or (recent[0].scientific_name if recent else None)
         common_name = taxonomy["common_name"]
         taxa_id = taxonomy.get("taxa_id")
         if not taxa_id and recent:
             taxa_id = recent[0].taxa_id
 
-        # Normalize/localize main common name
+        # One batched override lookup for both the main species and its recent sightings.
         manual_by_taxa, manual_by_sci = await load_manual_common_name_overrides(
             db,
-            taxa_ids=[taxa_id],
-            scientific_names=[taxonomy.get("scientific_name")],
+            taxa_ids=[taxa_id, *(d.taxa_id for d in recent)],
+            scientific_names=[lookup_scientific_name, *(d.scientific_name for d in recent)],
         )
-        sci_key = str(taxonomy.get("scientific_name") or "").strip().casefold() or None
+
+        # Convert dataclass detections to Pydantic models without holding db across off-loop reads.
+        recent_detections = []
+        public_audio = (
+            await AudioHistoryRepository(db).get_public_audio_for_detections(recent)
+            if not auth.is_owner and settings.public_access.show_audio
+            else {}
+        )
+        for d in recent:
+            if not auth.is_owner:
+                await refresh_public_audio_fields(d, AudioHistoryRepository(db), public_audio.get(d.frigate_event, {}))
+            names = await present_names(
+                d,
+                lang,
+                db,
+                manual_overrides=(manual_by_taxa, manual_by_sci),
+                local_localized_names=({}, {}),
+            )
+            recent_detections.append(
+                Detection(**summary_detection_fields(d, names, hides_camera_names=hide_camera_names))
+            )
+
+        if not auth.is_owner and not settings.public_access.show_audio:
+            for detection in recent_detections:
+                hide_public_audio_fields(detection)
+
+        # Normalize/localize main common name from DB caches before releasing the connection.
+        sci_key = str(lookup_scientific_name or "").strip().casefold() or None
         manual_override = (manual_by_taxa.get(taxa_id) if taxa_id else None) or (
             manual_by_sci.get(sci_key) if sci_key else None
         )
         if manual_override:
             common_name = manual_override
-        else:
-            localized = None
-            if taxa_id:
-                if lang != "en":
-                    localized = await taxonomy_service.get_localized_common_name(taxa_id, lang, db=db)
-                else:
-                    localized = await taxonomy_service.get_canonical_english_name(taxa_id, db=db)
-            if not localized and lang != "en" and (sci_key or (recent and getattr(recent[0], "species_id", None))):
-                recent_sid = getattr(recent[0], "species_id", None) if recent else None
-                local_by_species, local_by_sci = await resolve_local_localized_names(
-                    [(recent_sid, taxonomy.get("scientific_name"))], lang
-                )
-                localized = (local_by_species.get(recent_sid) if recent_sid is not None else None) or (
-                    local_by_sci.get(sci_key) if sci_key else None
-                )
+        elif taxa_id:
+            if lang != "en":
+                localized = await taxonomy_service.get_localized_common_name(taxa_id, lang, db=db)
+            else:
+                localized = await taxonomy_service.get_canonical_english_name(taxa_id, db=db)
             if localized:
                 common_name = localized
 
-        return SpeciesStats(
-            species_name=species_name,
-            scientific_name=taxonomy["scientific_name"],
-            common_name=common_name,
-            taxa_id=taxa_id,
-            total_sightings=total_stats["total"],
-            first_seen=total_stats["first_seen"],
-            last_seen=total_stats["last_seen"],
-            cameras=[CameraStats(**c) for c in camera_breakdown],
-            hourly_distribution=hourly,
-            daily_distribution=daily,
-            monthly_distribution=monthly,
-            avg_confidence=total_stats["avg_confidence"],
-            max_confidence=total_stats["max_confidence"],
-            min_confidence=total_stats["min_confidence"],
-            recent_sightings=recent_detections,
-            history_first_day=history_first_day,
-            daily_totals=DailyTotalsCoverage(
-                totals_through=covered.totals_through, complete_from=covered.complete_from, partial=covered.partial
-            ),
-        )
+    # Release the DB connection before any off-loop local reference lookup for rows without taxa_id.
+    if lang != "en":
+        recent_sid = getattr(recent[0], "species_id", None) if recent else None
+        fallback_items: list[tuple[int | None, str | None]] = []
+        if taxa_id is None and not manual_override and (sci_key or recent_sid is not None):
+            fallback_items.append((recent_sid, lookup_scientific_name))
+        for d, det in zip(recent, recent_detections):
+            if d.taxa_id is not None or det.scientific_name is None:
+                continue
+            d_sci_key = str(det.scientific_name or "").strip().casefold() or None
+            if d_sci_key and d_sci_key in manual_by_sci:
+                continue
+            d_sid = getattr(d, "species_id", None)
+            if d_sid is not None or d_sci_key:
+                fallback_items.append((d_sid, det.scientific_name))
+        if fallback_items:
+            local_by_species, local_by_sci = await resolve_local_localized_names(fallback_items, lang)
+            if taxa_id is None and not manual_override:
+                local_main = (local_by_species.get(recent_sid) if recent_sid is not None else None) or (
+                    local_by_sci.get(sci_key) if sci_key else None
+                )
+                if local_main:
+                    common_name = local_main
+            for idx, (d, det) in enumerate(zip(recent, recent_detections)):
+                if d.taxa_id is not None or det.scientific_name is None:
+                    continue
+                d_sci_key = str(det.scientific_name or "").strip().casefold() or None
+                if d_sci_key and d_sci_key in manual_by_sci:
+                    continue
+                d_sid = getattr(d, "species_id", None)
+                local_recent = (local_by_species.get(d_sid) if d_sid is not None else None) or (
+                    local_by_sci.get(d_sci_key) if d_sci_key else None
+                )
+                if local_recent:
+                    updates: dict[str, object] = {"common_name": local_recent}
+                    if det.audio_confirmed and det.audio_species:
+                        updates["audio_species"] = local_recent
+                    recent_detections[idx] = det.model_copy(update=updates)
+
+    return SpeciesStats(
+        species_name=species_name,
+        scientific_name=taxonomy["scientific_name"],
+        common_name=common_name,
+        taxa_id=taxa_id,
+        total_sightings=total_stats["total"],
+        first_seen=total_stats["first_seen"],
+        last_seen=total_stats["last_seen"],
+        cameras=[CameraStats(**c) for c in camera_breakdown],
+        hourly_distribution=hourly,
+        daily_distribution=daily,
+        monthly_distribution=monthly,
+        avg_confidence=total_stats["avg_confidence"],
+        max_confidence=total_stats["max_confidence"],
+        min_confidence=total_stats["min_confidence"],
+        recent_sightings=recent_detections,
+        history_first_day=history_first_day,
+        daily_totals=DailyTotalsCoverage(
+            totals_through=covered.totals_through, complete_from=covered.complete_from, partial=covered.partial
+        ),
+    )
 
 
 class SpeciesCacheClearResponse(BaseModel):

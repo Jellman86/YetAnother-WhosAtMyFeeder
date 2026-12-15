@@ -771,16 +771,21 @@ async def test_canonical_identity_repair_heals_taxa_id_and_refreshes_raw_display
 
 
 @pytest.mark.asyncio
-async def test_present_detections_falls_back_to_local_translation_when_taxa_id_lacks_translation_row(
+async def test_present_names_matches_present_detections_for_confirmed_audio_override_and_custom_manual_tag(
     migrated_history_db,
 ):
     if not species_reference.available:
         pytest.skip("bundled species_reference.db absent")
 
-    expected_ru = species_reference.localized_name("Sitta krueperi", "ru")
-    assert expected_ru == "Рыжегрудый поползень"
-
     async with aiosqlite.connect(migrated_history_db) as db:
+        await db.execute(
+            """
+            INSERT INTO taxonomy_cache
+                (scientific_name, common_name, manual_common_name, taxa_id, is_not_found, last_updated)
+            VALUES (?, ?, ?, ?, 0, ?)
+            """,
+            ("Sitta krueperi", "Krüper's Nuthatch", "Мой поползень", 14817, datetime.now().isoformat(sep=" ")),
+        )
         repo = DetectionRepository(db)
         await repo.create(
             Detection(
@@ -789,29 +794,152 @@ async def test_present_detections_falls_back_to_local_translation_when_taxa_id_l
                 score=0.92,
                 display_name="Krüper's Nuthatch",
                 category_name="Krupers nuthatch",
-                frigate_event="evt-kruper-taxa-no-trans",
+                frigate_event="evt-kruper-audio-override",
                 camera_name="feeder",
                 scientific_name="Sitta krueperi",
                 common_name="Krüper's Nuthatch",
                 taxa_id=14817,
                 species_id=8780,
+                audio_species="Krüper's Nuthatch",
+                audio_confirmed=True,
+            )
+        )
+        await repo.create(
+            Detection(
+                detection_time=datetime(2026, 5, 1, 10, 5, 0),
+                detection_index=1,
+                score=1.0,
+                display_name="My Garden Bird",
+                category_name="My Garden Bird",
+                frigate_event="evt-manual-residual-sid",
+                camera_name="feeder",
+                scientific_name=None,
+                common_name=None,
+                taxa_id=None,
+                species_id=8780,
+                manual_tagged=True,
             )
         )
         await db.commit()
-        stored = await repo.get_by_frigate_event("evt-kruper-taxa-no-trans")
-        assert stored is not None
+        audio_row = await repo.get_by_frigate_event("evt-kruper-audio-override")
+        manual_row = await repo.get_by_frigate_event("evt-manual-residual-sid")
+        assert audio_row is not None and manual_row is not None
 
-        with patch(
-            "app.services.detection_presenter.taxonomy_service.get_localized_common_name",
-            new=AsyncMock(return_value=None),
-        ):
-            presented = await present_detections(
-                [stored],
-                PresentationScope(language="ru", is_owner=True),
-                db,
-                clip_availability={},
-                manual_observations={},
+        presented = await present_detections(
+            [audio_row, manual_row],
+            PresentationScope(language="ru", is_owner=True),
+            db,
+            clip_availability={},
+            manual_observations={},
+        )
+        audio_names = await present_names(audio_row, "ru", db)
+        manual_names = await present_names(manual_row, "ru", db)
+
+    assert presented[0].common_name == "Мой поползень"
+    assert presented[0].audio_species == "Мой поползень"
+    assert audio_names.common_name == "Мой поползень"
+    assert audio_names.audio_species == "Мой поползень"
+
+    assert presented[1].common_name is None
+    assert manual_names.common_name is None
+
+
+@pytest.mark.asyncio
+async def test_filters_and_species_stats_respect_manual_override_and_localize_null_taxa(history_pool, monkeypatch):
+    if not species_reference.available:
+        pytest.skip("bundled species_reference.db absent")
+
+    from app.database import get_db
+    from app.main import app
+    from app.routers import events as events_router
+
+    expected_ru = species_reference.localized_name("Sitta krueperi", "ru")
+    assert expected_ru == "Рыжегрудый поползень"
+
+    monkeypatch.setattr(settings.auth, "enabled", False)
+    monkeypatch.setattr(settings.public_access, "enabled", False)
+    monkeypatch.setattr(events_router, "batch_check_clips", AsyncMock(return_value={}))
+    events_router._event_filters_cache.clear()
+
+    recent_time = serialize_storage_datetime(utc_naive_now() - timedelta(hours=1))
+    event_id_override = "evt-kruper-filter-override"
+    event_id_stats = "evt-kruper-stats-ru"
+    try:
+        async with get_db() as db:
+            await db.execute("DELETE FROM detections")
+            await db.execute("DELETE FROM taxonomy_cache")
+            await db.execute("DELETE FROM taxonomy_translations")
+            await db.execute(
+                """
+                INSERT INTO taxonomy_cache
+                    (scientific_name, common_name, manual_common_name, taxa_id, is_not_found, last_updated)
+                VALUES ('Sitta krueperi', 'Krüper''s Nuthatch', 'Мой особый поползень', 14817, 0, CURRENT_TIMESTAMP)
+                """
             )
+            # Unrepaired row (stored scientific_name and taxa_id are NULL) must still honor manual_common_name in /filters.
+            await db.execute(
+                """
+                INSERT INTO detections (
+                    detection_time, detection_index, score, display_name, category_name,
+                    frigate_event, camera_name, scientific_name, common_name, taxa_id,
+                    species_id, is_hidden, manual_tagged
+                ) VALUES (?, 359, 0.91, 'Krupers nuthatch', 'Krupers nuthatch',
+                          ?, 'feeder', NULL, NULL, NULL, 8780, 0, 0)
+                """,
+                (recent_time, event_id_override),
+            )
+            await db.commit()
 
-    assert presented[0].common_name == expected_ru
-    assert presented[0].taxa_id == 14817
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            filters_ru = await client.get("/api/events/filters", headers={"Accept-Language": "ru"})
+        assert filters_ru.status_code == 200
+        species_items = filters_ru.json()["species"]
+        assert len(species_items) == 1
+        assert species_items[0]["common_name"] == "Мой особый поползень"
+
+        # Now clear the manual override and check /api/species/{species}/stats localizes a taxa_id=NULL species in Russian.
+        events_router._event_filters_cache.clear()
+        async with get_db() as db:
+            await db.execute("DELETE FROM detections")
+            await db.execute("DELETE FROM taxonomy_cache")
+            await db.execute(
+                """
+                INSERT INTO detections (
+                    detection_time, detection_index, score, display_name, category_name,
+                    frigate_event, camera_name, scientific_name, common_name, taxa_id,
+                    species_id, is_hidden, manual_tagged
+                ) VALUES (?, 359, 0.91, 'Krüper''s Nuthatch', 'Krupers nuthatch',
+                          ?, 'feeder', 'Sitta krueperi', 'Krüper''s Nuthatch', NULL, 8780, 0, 0)
+                """,
+                (recent_time, event_id_stats),
+            )
+            await db.commit()
+
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            stats_ru = await client.get("/api/species/Sitta%20krueperi/stats", headers={"Accept-Language": "ru"})
+        assert stats_ru.status_code == 200
+        payload = stats_ru.json()
+        assert payload["common_name"] == expected_ru
+        assert payload["recent_sightings"][0]["common_name"] == expected_ru
+    finally:
+        async with get_db() as db:
+            await db.execute(
+                "DELETE FROM detections WHERE frigate_event IN (?, ?)", (event_id_override, event_id_stats)
+            )
+            await db.execute("DELETE FROM taxonomy_cache WHERE scientific_name = 'Sitta krueperi'")
+            await db.commit()
+        events_router._event_filters_cache.clear()
+
+
+def test_species_reference_localized_names_many_chunks_over_500_and_normalizes_regional_tags():
+    if not species_reference.available:
+        pytest.skip("bundled species_reference.db absent")
+
+    names = [f"Syntheticus birdus_{i}" for i in range(550)] + ["Sitta krueperi"]
+    ru_hits = species_reference.localized_names_many(names, "ru-RU")
+    zh_hits = species_reference.localized_names_many(["Sitta krueperi"], "zh-CN")
+    pt_hits = species_reference.localized_names_many(["Sitta krueperi"], "pt-BR")
+
+    assert ru_hits["sitta krueperi"] == "Рыжегрудый поползень"
+    assert zh_hits.get("sitta krueperi")
+    assert pt_hits.get("sitta krueperi")
