@@ -153,6 +153,21 @@ describe('videoReadingDisplayName', () => {
             video_reading: null
         } as Detection;
         expect(videoReadingDisplayName(differentSpecies, true, false, ruNamer, 'Неизвестная птица')).toBe('Parus major');
+
+        const manuallyRetaggedStaleAgree = {
+            ...bullfinch,
+            display_name: 'Great Tit',
+            category_name: 'Parus major',
+            scientific_name: 'Parus major',
+            common_name: 'Большая синица',
+            manual_tagged: true,
+            reading_agreement: 'agree',
+            video_classification_label: 'Eurasian bullfinch',
+            video_reading: null
+        } as Detection;
+        expect(videoReadingDisplayName(manuallyRetaggedStaleAgree, true, false, ruNamer, 'Неизвестная птица')).toBe(
+            'Eurasian bullfinch'
+        );
     });
 
     it('returns an empty string when no video reading or label is present', () => {

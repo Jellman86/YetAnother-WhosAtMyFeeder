@@ -788,9 +788,16 @@ async def present_detections(
                         )
                         video_sci = video_found.scientific if video_found else None
                         video_sci_key = str(video_sci or "").strip().casefold() or None
-                        same_species_as_event = getattr(event, "reading_agreement", None) == "agree" or (
-                            video_sci_key is not None and sci_key is not None and video_sci_key == sci_key
-                        )
+                        video_species_id = video_found.species_id if video_found else None
+                        if video_species_id is not None and species_id is not None:
+                            same_species_as_event = video_species_id == species_id
+                        elif video_sci_key is not None and sci_key is not None:
+                            same_species_as_event = video_sci_key == sci_key
+                        else:
+                            same_species_as_event = (
+                                not bool(getattr(event, "manual_tagged", False))
+                                and getattr(event, "reading_agreement", None) == "agree"
+                            )
                         video_manual_override = (
                             (manual_by_sci.get(video_sci_key) if video_sci_key else None)
                             or (manual_by_taxa.get(taxa_id) if same_species_as_event and taxa_id else None)

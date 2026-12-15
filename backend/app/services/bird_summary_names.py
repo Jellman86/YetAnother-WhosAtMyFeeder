@@ -134,6 +134,7 @@ def resolve_reading_names(
             species_id = resolver.cached_species_id_for_name(sci)
             if species_id is not None:
                 identities[(label, index)] = species_id
+                fallback_sci[(label, index)] = (sci, ref_en_common)
                 continue
         fallback_sci[(label, index)] = (sci, ref_en_common)
 
@@ -141,14 +142,23 @@ def resolve_reading_names(
     needs_local_non_en: dict[tuple[str, int | None], tuple[str, str | None, int | None]] = {}
 
     if identities:
-        catalog_ids = identities.values()
-        names = lookup.resolve(catalog_ids, language=tag)
+        catalog_ids = sorted(set(identities.values()))
+        names: dict[int, object] = {}
+        for start in range(0, len(catalog_ids), _SQLITE_IN_CHUNK_SIZE):
+            chunk = catalog_ids[start : start + _SQLITE_IN_CHUNK_SIZE]
+            names.update(lookup.resolve(chunk, language=tag))
         language_names_fn = getattr(lookup, "language_names", None)
-        lang_names = language_names_fn(catalog_ids, language=tag) if tag != "en" and callable(language_names_fn) else {}
+        lang_names: dict[int, object] = {}
+        if tag != "en" and callable(language_names_fn):
+            for start in range(0, len(catalog_ids), _SQLITE_IN_CHUNK_SIZE):
+                chunk = catalog_ids[start : start + _SQLITE_IN_CHUNK_SIZE]
+                lang_names.update(language_names_fn(chunk, language=tag))
         for key, species_id in identities.items():
             found = names.get(species_id)
             if not found:
+                # Preserve fallback_sci entry if the catalogue lookup missed this id.
                 continue
+            fallback_sci.pop(key, None)
             if tag != "en" and callable(language_names_fn):
                 lang_entry = lang_names.get(species_id)
                 if (lang_entry is None or not lang_entry.in_language) and found.scientific:

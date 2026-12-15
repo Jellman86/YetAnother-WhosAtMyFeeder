@@ -82,7 +82,7 @@ export function videoReadingDisplayName(
         .map(normalizeReadingLabel)
         .filter(Boolean);
 
-    if (detection.reading_agreement === 'agree' || recordLabels.includes(normalizedRaw)) {
+    if ((!detection.manual_tagged && detection.reading_agreement === 'agree') || recordLabels.includes(normalizedRaw)) {
         return nameBird(detection, showCommon, preferSci).primary;
     }
 

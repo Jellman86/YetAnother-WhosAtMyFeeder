@@ -384,3 +384,131 @@ async def test_events_detail_resolves_reading_names_without_holding_a_db_connect
         assert body["video_reading"]["common_name"] == "Снегирь"
     finally:
         await close_db()
+
+
+def test_resolve_reading_names_chunks_catalogue_lookups_at_500_ids():
+    from types import SimpleNamespace
+
+    from app.services.bird_summary_names import _SQLITE_IN_CHUNK_SIZE, resolve_reading_names
+
+    total = 1050
+    keys = [(f"Syntheticus birdus_{i}", None) for i in range(total)]
+    sci_to_id = {f"Syntheticus birdus_{i}": i + 1 for i in range(total)}
+    resolve_chunk_sizes: list[int] = []
+    lang_chunk_sizes: list[int] = []
+
+    class FakeResolver:
+        def ensure_loaded(self) -> bool:
+            return True
+
+        def cached_species_id_for_recorded_output(self, _index: int | None, label: str):
+            return sci_to_id.get(label)
+
+        def cached_species_id_for_name(self, name: str):
+            return sci_to_id.get(name)
+
+    class FakeLookup:
+        def resolve(self, species_ids, *, language: str = "en"):
+            batch = list(species_ids)
+            resolve_chunk_sizes.append(len(batch))
+            return {
+                sid: SimpleNamespace(display=f"Bird {sid}", scientific=f"Syntheticus birdus_{sid - 1}") for sid in batch
+            }
+
+        def language_names(self, species_ids, *, language: str = "en"):
+            batch = list(species_ids)
+            lang_chunk_sizes.append(len(batch))
+            return {
+                sid: SimpleNamespace(in_language=f"Птица {sid}", scientific=f"Syntheticus birdus_{sid - 1}")
+                for sid in batch
+            }
+
+    result = resolve_reading_names(keys, "ru", resolver=FakeResolver(), lookup=FakeLookup())
+
+    assert len(result) == total
+    assert resolve_chunk_sizes == [_SQLITE_IN_CHUNK_SIZE, _SQLITE_IN_CHUNK_SIZE, total - 2 * _SQLITE_IN_CHUNK_SIZE]
+    assert lang_chunk_sizes == [_SQLITE_IN_CHUNK_SIZE, _SQLITE_IN_CHUNK_SIZE, total - 2 * _SQLITE_IN_CHUNK_SIZE]
+    assert result[("Syntheticus birdus_1049", None)].display == "Bird 1050"
+
+
+@pytest.mark.asyncio
+async def test_stale_agree_after_manual_tag_does_not_overwrite_video_reading_with_primary_species(tmp_path):
+    if not species_reference.available:
+        pytest.skip("bundled species_reference.db absent")
+
+    path = tmp_path / "stale_agree_manual.db"
+    with closing(sqlite3.connect(os.environ["DB_PATH"])) as source, closing(sqlite3.connect(path)) as db:
+        source.backup(db)
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("DELETE FROM detections")
+        db.execute("DELETE FROM taxonomy_cache")
+        db.execute(
+            """
+            INSERT INTO taxonomy_cache (scientific_name, common_name, manual_common_name, taxa_id, is_not_found, last_updated)
+            VALUES ('Parus major', 'Great Tit', 'Моя синица', 13094, 0, CURRENT_TIMESTAMP)
+            """
+        )
+        db.commit()
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    retagged_resolvable = Detection(
+        id=1,
+        detection_time=now,
+        detection_index=1,
+        score=0.95,
+        display_name="Great Tit",
+        category_name="Parus major",
+        frigate_event="evt-retagged-resolvable",
+        camera_name="feeder",
+        scientific_name="Parus major",
+        common_name="Great Tit",
+        taxa_id=13094,
+        manual_tagged=True,
+        reading_agreement="agree",
+        video_classification_status="completed",
+        video_classification_label="Eurasian bullfinch",
+        video_classification_score=0.91,
+    )
+    retagged_unknown_label = Detection(
+        id=2,
+        detection_time=now,
+        detection_index=2,
+        score=0.95,
+        display_name="Great Tit",
+        category_name="Parus major",
+        frigate_event="evt-retagged-unresolvable",
+        camera_name="feeder",
+        scientific_name="Parus major",
+        common_name="Great Tit",
+        taxa_id=13094,
+        manual_tagged=True,
+        reading_agreement="agree",
+        video_classification_status="completed",
+        video_classification_label="Unrecognized Model Species X",
+        video_classification_score=0.84,
+    )
+
+    precomputed = await detection_presenter.resolve_event_reading_names(
+        [retagged_resolvable, retagged_unknown_label], "ru"
+    )
+    async with aiosqlite.connect(path) as db:
+        presented = await detection_presenter.present_detections(
+            [retagged_resolvable, retagged_unknown_label],
+            detection_presenter.PresentationScope(language="ru", is_owner=True, include_reading_names=True),
+            db,
+            clip_availability={},
+            manual_observations={},
+            precomputed_reading_names=precomputed,
+        )
+
+    by_id = {row.frigate_event: row for row in presented}
+    # Video reading keeps Bullfinch in Russian and never adopts Parus major's manual override.
+    assert by_id["evt-retagged-resolvable"].video_reading is not None
+    assert by_id["evt-retagged-resolvable"].video_reading.scientific_name == "Pyrrhula pyrrhula"
+    assert by_id["evt-retagged-resolvable"].video_reading.common_name == "Снегирь"
+
+    # Unresolvable video label on a manually re-tagged row does not stamp Parus major onto video_reading.
+    assert by_id["evt-retagged-unresolvable"].video_reading is not None
+    assert by_id["evt-retagged-unresolvable"].video_reading.label == "Unrecognized Model Species X"
+    assert by_id["evt-retagged-unresolvable"].video_reading.scientific_name is None
+    assert by_id["evt-retagged-unresolvable"].video_reading.common_name is None
