@@ -41,6 +41,7 @@ from app.services.detection_presenter import (
     present_detections,
     present_names,
     resolve_local_localized_names,
+    resolve_notification_display_name,
     video_classification_model_name,
 )
 from app.services.explorer_search import bird_taxon_members
@@ -2788,18 +2789,15 @@ async def reclassify_event(
         if not updated_detection:
             updated_detection = detection  # Fallback
 
-        public_species = user_facing_species_fields(
-            display_name=updated_detection.display_name,
-            category_name=updated_detection.category_name,
-            scientific_name=updated_detection.scientific_name,
-            common_name=updated_detection.common_name,
-            taxa_id=updated_detection.taxa_id,
+        notification_display_name = await resolve_notification_display_name(
+            updated_detection,
+            db_factory=get_db,
         )
         invalidate_review_queue_cache()
         await broadcast_reclassification_completed(
             results,
             "success",
-            display_name=public_species["display_name"],
+            display_name=notification_display_name,
         )
         return ReclassifyResponse(
             status="success",

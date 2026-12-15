@@ -749,6 +749,103 @@ describe('LiveUpdateCoordinator reclassify fallback', () => {
         expect(upserts.at(-1)?.message).toBe('Eurasian nuthatch');
     });
 
+    it('localizes Unknown Bird, empty, null, Unknown, and Background labels in reclassification notifications (#1256)', () => {
+        const upserts: any[] = [];
+        const coordinator = new LiveUpdateCoordinator({
+            t: (key: string, values?: Record<string, unknown>) => {
+                if (key === 'common.unknown_bird') return 'Неизвестная птица';
+                if (key === 'notifications.event_reclassify_desc') return String(values?.species ?? '');
+                return key;
+            },
+            shouldNotify: () => true,
+            hasOwnerAccess: () => true,
+            applyNotificationPolicy: () => true,
+            notificationCenter: {
+                items: [],
+                add: () => undefined,
+                upsert: (item: any) => {
+                    upserts.push(item);
+                },
+                remove: () => undefined
+            },
+            jobProgress: {
+                activeJobs: [],
+                upsertRunning: () => undefined,
+                markCompleted: () => undefined,
+                markFailed: () => undefined,
+                markStale: () => undefined,
+                remove: () => undefined
+            },
+            detectionsStore: {
+                setConnected: () => undefined,
+                addDetection: () => undefined,
+                updateDetection: () => undefined,
+                removeDetection: () => undefined,
+                startReclassification: () => undefined,
+                updateReclassificationProgress: () => undefined,
+                completeReclassification: () => undefined,
+                failReclassification: () => undefined,
+                markReclassificationStrategyChanged: () => undefined
+            },
+            announcer: { announce: () => undefined },
+            accessibility: { liveAnnouncements: false },
+            logger: { sseEvent: () => undefined, warn: () => undefined, error: () => undefined }
+        });
+
+        coordinator.handlePayload({
+            type: 'reclassification_completed',
+            data: {
+                event_id: 'evt-unknown-1',
+                results: [{ label: 'Unknown Bird', score: 0.45 }],
+                outcome: 'success',
+                display_name: 'Unknown Bird'
+            }
+        });
+        expect(upserts.at(-1)?.message).toBe('Неизвестная птица');
+
+        coordinator.handlePayload({
+            type: 'reclassification_completed',
+            data: {
+                event_id: 'evt-unknown-null',
+                results: [{ label: null, score: 0.45 }],
+                outcome: 'success'
+            }
+        });
+        expect(upserts.at(-1)?.message).toBe('Неизвестная птица');
+
+        coordinator.handlePayload({
+            type: 'reclassification_completed',
+            data: {
+                event_id: 'evt-unknown-short',
+                results: [{ label: 'Unknown', score: 0.45 }],
+                outcome: 'success',
+                display_name: 'Unknown'
+            }
+        });
+        expect(upserts.at(-1)?.message).toBe('Неизвестная птица');
+
+        coordinator.handlePayload({
+            type: 'reclassification_completed',
+            data: {
+                event_id: 'evt-unknown-background',
+                results: [{ label: 'Background', score: 0.45 }],
+                outcome: 'success'
+            }
+        });
+        expect(upserts.at(-1)?.message).toBe('Неизвестная птица');
+
+        coordinator.handlePayload({
+            type: 'reclassification_completed',
+            data: {
+                event_id: 'evt-localized-nuthatch',
+                results: [{ label: 'Eurasian nuthatch', score: 0.91 }],
+                outcome: 'success',
+                display_name: 'Обыкновенный поползень'
+            }
+        });
+        expect(upserts.at(-1)?.message).toBe('Обыкновенный поползень');
+    });
+
     it('keeps a terminal technical failure visible with its reason', () => {
         const { coordinator, calls } = buildCoordinator();
 

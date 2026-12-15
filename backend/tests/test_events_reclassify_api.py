@@ -585,3 +585,296 @@ async def test_auto_video_reclassify_broadcasts_localized_display_name():
         assert payload["data"]["display_name"] == "Большая синица"
     finally:
         await _delete_detection(event_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("taxa_id", [14801, None])
+async def test_manual_tagged_detection_broadcasts_localized_name_in_auto_and_manual_reclassify(
+    client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    taxa_id: int | None,
+):
+    """Manually tagged detections with English stored display_name localize to notification_language (#1256)."""
+    from app.services.auto_video_classifier_service import AutoVideoClassifierService
+    from app.services import detection_presenter
+
+    event_id = f"evt-manual-tag-nuthatch-{taxa_id or 'no-taxa'}"
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+    monkeypatch.setattr(settings.notifications, "notification_language", "ru")
+    monkeypatch.setattr(settings.classification, "display_common_names", True)
+
+    await _insert_detection(event_id, "Eurasian Nuthatch", "birdcam")
+    async with get_db() as db:
+        await db.execute(
+            """
+            UPDATE detections
+            SET category_name = ?, common_name = ?, scientific_name = ?, taxa_id = ?, manual_tagged = 1
+            WHERE frigate_event = ?
+            """,
+            ("Eurasian Nuthatch", "Eurasian Nuthatch", "Sitta europaea", taxa_id, event_id),
+        )
+        await db.commit()
+
+    classifier = MagicMock()
+    classifier.classify_async = AsyncMock(return_value=[{"label": "Eurasian nuthatch", "score": 0.91, "index": 2}])
+
+    try:
+        with (
+            patch.object(
+                detection_presenter.taxonomy_service,
+                "get_localized_common_name",
+                new=AsyncMock(return_value=None),
+            ),
+            patch.object(
+                detection_presenter,
+                "resolve_local_localized_names",
+                new=AsyncMock(return_value=({}, {"sitta europaea": "Обыкновенный поползень"})),
+            ),
+        ):
+            auto_resolved = await AutoVideoClassifierService._resolve_notification_display_name(event_id)
+            assert auto_resolved == "Обыкновенный поползень"
+
+            with (
+                patch("app.routers.events.get_classifier", return_value=classifier),
+                patch("app.routers.events.frigate_client") as frigate,
+                patch.object(DetectionService, "apply_video_result", new=AsyncMock(return_value=True)),
+                patch("app.routers.events.broadcaster.broadcast", new=AsyncMock()) as broadcast,
+            ):
+                frigate.get_event_with_error = AsyncMock(return_value=({"has_clip": False}, None))
+                frigate.get_snapshot = AsyncMock(return_value=_image_bytes())
+                response = await client.post(f"/api/events/{event_id}/reclassify", params={"strategy": "snapshot"})
+
+        assert response.status_code == 200, response.text
+        completed = [
+            call.args[0]["data"]
+            for call in broadcast.await_args_list
+            if call.args and call.args[0].get("type") == "reclassification_completed"
+        ]
+        assert len(completed) == 1
+        assert completed[0]["display_name"] == "Обыкновенный поползень"
+    finally:
+        await _delete_detection(event_id)
+
+
+@pytest.mark.asyncio
+async def test_manual_tagged_detection_uses_cached_taxonomy_translation_when_present(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Cached taxonomy_translations hits localize without calling local fallback (#1256)."""
+    from app.services.auto_video_classifier_service import AutoVideoClassifierService
+    from app.services import detection_presenter
+
+    event_id = "evt-manual-tag-cached-ru"
+    monkeypatch.setattr(settings.notifications, "notification_language", "ru")
+    monkeypatch.setattr(settings.classification, "display_common_names", True)
+
+    await _insert_detection(event_id, "Eurasian Nuthatch", "birdcam")
+    async with get_db() as db:
+        await db.execute(
+            """
+            UPDATE detections
+            SET category_name = ?, common_name = ?, scientific_name = ?, taxa_id = ?, manual_tagged = 1
+            WHERE frigate_event = ?
+            """,
+            ("Eurasian Nuthatch", "Eurasian Nuthatch", "Sitta europaea", 14801, event_id),
+        )
+        await db.execute(
+            "INSERT OR REPLACE INTO taxonomy_translations (taxa_id, language_code, common_name) VALUES (?, ?, ?)",
+            (14801, "ru", "Обыкновенный поползень"),
+        )
+        await db.commit()
+
+    local_fallback = AsyncMock(return_value=({}, {}))
+    try:
+        with patch.object(detection_presenter, "resolve_local_localized_names", new=local_fallback):
+            resolved = await AutoVideoClassifierService._resolve_notification_display_name(event_id)
+        assert resolved == "Обыкновенный поползень"
+        local_fallback.assert_not_awaited()
+    finally:
+        async with get_db() as db:
+            await db.execute(
+                "DELETE FROM taxonomy_translations WHERE taxa_id = ? AND language_code = ?",
+                (14801, "ru"),
+            )
+            await db.commit()
+        await _delete_detection(event_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stored_display", "stored_category", "extra_unknown_labels"),
+    [
+        ("Unknown Bird", "Unknown Bird", []),
+        ("Mystery feeder bird", "Mystery feeder bird", ["Mystery feeder bird"]),
+    ],
+)
+async def test_unknown_bird_broadcasts_localized_unknown_label_in_auto_and_manual_reclassify(
+    client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    stored_display: str,
+    stored_category: str,
+    extra_unknown_labels: list[str],
+):
+    """Unknown Bird and configured unknown_bird_labels localize in reclassification notifications (#1256)."""
+    from app.services.auto_video_classifier_service import AutoVideoClassifierService
+
+    event_id = f"evt-unknown-ru-{hashlib.sha1(stored_display.encode()).hexdigest()[:8]}"
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+    monkeypatch.setattr(settings.notifications, "notification_language", "ru")
+    monkeypatch.setattr(settings.classification, "unknown_bird_labels", list(extra_unknown_labels))
+
+    await _insert_detection(event_id, stored_display, "birdcam")
+    async with get_db() as db:
+        await db.execute(
+            "UPDATE detections SET category_name = ?, common_name = NULL, scientific_name = NULL, taxa_id = NULL WHERE frigate_event = ?",
+            (stored_category, event_id),
+        )
+        await db.commit()
+
+    classifier = MagicMock()
+    classifier.classify_async = AsyncMock(return_value=[{"label": "Great tit", "score": 0.91, "index": 1}])
+
+    try:
+        assert await AutoVideoClassifierService._resolve_notification_display_name(event_id) == "Неизвестная птица"
+
+        with (
+            patch("app.routers.events.get_classifier", return_value=classifier),
+            patch("app.routers.events.frigate_client") as frigate,
+            patch.object(DetectionService, "apply_video_result", new=AsyncMock(return_value=True)),
+            patch("app.routers.events.broadcaster.broadcast", new=AsyncMock()) as broadcast,
+        ):
+            frigate.get_event_with_error = AsyncMock(return_value=({"has_clip": False}, None))
+            frigate.get_snapshot = AsyncMock(return_value=_image_bytes())
+            response = await client.post(f"/api/events/{event_id}/reclassify", params={"strategy": "snapshot"})
+
+        assert response.status_code == 200, response.text
+        completed = [
+            call.args[0]["data"]
+            for call in broadcast.await_args_list
+            if call.args and call.args[0].get("type") == "reclassification_completed"
+        ]
+        assert len(completed) == 1
+        assert completed[0]["display_name"] == "Неизвестная птица"
+    finally:
+        await _delete_detection(event_id)
+
+
+@pytest.mark.asyncio
+async def test_notification_display_name_preserves_owner_override_custom_tag_and_scientific_mode(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Owner overrides, custom manual tags, and scientific-name mode all win as configured (#1256)."""
+    from app.services.auto_video_classifier_service import AutoVideoClassifierService
+    from app.services import detection_presenter
+
+    override_event = "evt-owner-override-ru"
+    custom_event = "evt-custom-tag-ru"
+    monkeypatch.setattr(settings.notifications, "notification_language", "ru")
+    monkeypatch.setattr(settings.classification, "display_common_names", True)
+
+    await _insert_detection(override_event, "Eurasian Nuthatch", "birdcam")
+    await _insert_detection(custom_event, "Backyard Bob", "birdcam")
+    async with get_db() as db:
+        await db.execute(
+            """
+            UPDATE detections
+            SET category_name = ?, common_name = ?, scientific_name = ?, taxa_id = ?, manual_tagged = 1
+            WHERE frigate_event = ?
+            """,
+            ("Eurasian Nuthatch", "Eurasian Nuthatch", "Sitta europaea", 14801, override_event),
+        )
+        await db.execute(
+            """
+            UPDATE detections
+            SET category_name = ?, common_name = NULL, scientific_name = NULL, taxa_id = NULL, manual_tagged = 1
+            WHERE frigate_event = ?
+            """,
+            ("Backyard Bob", custom_event),
+        )
+        await db.execute(
+            """
+            INSERT OR REPLACE INTO taxonomy_cache
+                (scientific_name, common_name, manual_common_name, taxa_id, is_not_found)
+            VALUES (?, ?, ?, ?, 0)
+            """,
+            ("Sitta europaea", "Eurasian Nuthatch", "Мой поползень", 14801),
+        )
+        await db.commit()
+
+    try:
+        with patch.object(
+            detection_presenter,
+            "resolve_local_localized_names",
+            new=AsyncMock(return_value=({}, {"sitta europaea": "Обыкновенный поползень"})),
+        ):
+            assert (
+                await AutoVideoClassifierService._resolve_notification_display_name(override_event) == "Мой поползень"
+            )
+            assert await AutoVideoClassifierService._resolve_notification_display_name(custom_event) == "Backyard Bob"
+
+            monkeypatch.setattr(settings.classification, "display_common_names", False)
+            assert (
+                await AutoVideoClassifierService._resolve_notification_display_name(override_event) == "Sitta europaea"
+            )
+    finally:
+        async with get_db() as db:
+            await db.execute("DELETE FROM taxonomy_cache WHERE scientific_name = ?", ("Sitta europaea",))
+            await db.commit()
+        await _delete_detection(override_event)
+        await _delete_detection(custom_event)
+
+
+@pytest.mark.asyncio
+async def test_notification_display_name_releases_db_before_local_offloop_lookup(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """resolve_notification_display_name must not hold get_db() across resolve_local_localized_names (#1256)."""
+    import contextlib
+    from types import SimpleNamespace
+    from app.services import detection_presenter
+
+    monkeypatch.setattr(settings.notifications, "notification_language", "ru")
+    monkeypatch.setattr(settings.classification, "display_common_names", True)
+
+    active_db_checkouts = 0
+    observed_checkouts_during_local_lookup: list[int] = []
+
+    @contextlib.asynccontextmanager
+    async def tracked_get_db():
+        nonlocal active_db_checkouts
+        active_db_checkouts += 1
+        try:
+            async with get_db() as db:
+                yield db
+        finally:
+            active_db_checkouts -= 1
+
+    async def fake_resolve_local(items, language):
+        observed_checkouts_during_local_lookup.append(active_db_checkouts)
+        return {}, {"sitta europaea": "Обыкновенный поползень"}
+
+    detection = SimpleNamespace(
+        display_name="Eurasian Nuthatch",
+        category_name="Eurasian Nuthatch",
+        common_name="Eurasian Nuthatch",
+        scientific_name="Sitta europaea",
+        taxa_id=14801,
+        species_id=None,
+    )
+
+    with (
+        patch.object(
+            detection_presenter.taxonomy_service, "get_localized_common_name", new=AsyncMock(return_value=None)
+        ),
+        patch.object(detection_presenter, "resolve_local_localized_names", new=fake_resolve_local),
+    ):
+        resolved = await detection_presenter.resolve_notification_display_name(
+            detection,
+            db_factory=tracked_get_db,
+        )
+
+    assert resolved == "Обыкновенный поползень"
+    assert observed_checkouts_during_local_lookup == [0]
+    assert active_db_checkouts == 0
