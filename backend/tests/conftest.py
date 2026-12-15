@@ -318,7 +318,12 @@ def clear_species_alias_cache_between_tests():
 
 @pytest_asyncio.fixture(autouse=True)
 async def cleanup_async_singletons():
+    from app.services.frigate_event_availability import frigate_event_availability
+
+    await frigate_event_availability.clear()
     yield
+    await frigate_event_availability.clear()
+
     from app.services.notification_dispatcher import notification_dispatcher
 
     await notification_dispatcher.stop()

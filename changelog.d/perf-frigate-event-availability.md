@@ -1,0 +1,1 @@
+- Event, visit, and review-queue pages now share in-flight Frigate event availability checks across concurrent requests, cap upstream Frigate lookups to 12 at once process-wide, and briefly cache upstream Frigate answers while always merging live local media state and keeping single-event lookups live.
