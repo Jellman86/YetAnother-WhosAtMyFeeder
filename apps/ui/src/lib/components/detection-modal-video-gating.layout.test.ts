@@ -23,4 +23,9 @@ describe('DetectionModal video promotion gating', () => {
             '{#if videoPromotionGated && !readOnly && onReclassify}'
         );
     });
+
+    it('formats the Video analysis card label with the shared localized videoReadingDisplayName helper', () => {
+        expect(detectionModalSource).toContain('videoReadingDisplayName');
+        expect(detectionModalSource).toContain('videoReadingDisplayName(');
+    });
 });
