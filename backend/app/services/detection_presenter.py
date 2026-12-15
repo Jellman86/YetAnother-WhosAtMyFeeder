@@ -10,17 +10,20 @@ connection it is given.
 
 import asyncio
 from collections.abc import Callable, Iterable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 
 import aiosqlite
 import structlog
 
 from app.config import settings
+from app.database import get_db
 from app.models import ClassificationReading, DetectionBirdSummary, DetectionResponse
 from app.repositories.audio_history_repository import AudioHistoryRepository
 from app.repositories.bird_observation_repository import BirdObservationRepository
 from app.repositories.detection_repository import Detection as StoredDetection
 from app.services.frigate_event_check import EventAvailability
+from app.services.i18n_service import i18n_service
 from app.services.localized_names import localized_names as localized_name_store
 from app.services.species_catalog_resolver import species_catalog_resolver
 from app.services.species_names import normalize_language, species_name_lookup
@@ -34,7 +37,7 @@ from app.services.bird_summary_names import (
 )
 from app.services.taxonomy.taxonomy_service import taxonomy_service
 from app.utils.audio_localization import localize_audio_detections, localize_audio_species_name
-from app.utils.canonical_species import user_facing_species_fields
+from app.utils.canonical_species import UNKNOWN_BIRD_DISPLAY_LABEL, user_facing_species_fields
 from app.utils.public_access import approximate_coordinate, hide_public_audio_fields, refresh_public_audio_fields
 
 log = structlog.get_logger()
@@ -280,6 +283,122 @@ async def resolve_local_localized_names(
     except Exception as exc:
         log.debug("Local localized species name fallback failed", language=tag, error=str(exc))
         return {}, {}
+
+
+async def resolve_notification_display_name(
+    detection: object | None,
+    *,
+    language: str | None = None,
+    db_factory: Callable[[], AbstractAsyncContextManager[aiosqlite.Connection]] | None = None,
+) -> str | None:
+    """Resolve the notification-language display name for a stored detection.
+
+    Reads owner common-name overrides and cached taxonomy translations inside a
+    short database checkout, then releases the connection before consulting
+    local off-loop species stores so pool connections are never held across
+    ``asyncio.to_thread``.
+    """
+    if detection is None:
+        return None
+
+    raw_display_name = getattr(detection, "display_name", None)
+    raw_category_name = getattr(detection, "category_name", None)
+    if not isinstance(raw_display_name, str) and not isinstance(raw_category_name, str):
+        return None
+
+    display_name = raw_display_name if isinstance(raw_display_name, str) else None
+    category_name = raw_category_name if isinstance(raw_category_name, str) else None
+    raw_scientific = getattr(detection, "scientific_name", None)
+    scientific_name = raw_scientific.strip() if isinstance(raw_scientific, str) and raw_scientific.strip() else None
+    raw_common = getattr(detection, "common_name", None)
+    common_name = raw_common.strip() if isinstance(raw_common, str) and raw_common.strip() else None
+    raw_taxa_id = getattr(detection, "taxa_id", None)
+    taxa_id = raw_taxa_id if isinstance(raw_taxa_id, int) and not isinstance(raw_taxa_id, bool) else None
+    raw_species_id = getattr(detection, "species_id", None)
+    species_id = raw_species_id if isinstance(raw_species_id, int) and not isinstance(raw_species_id, bool) else None
+
+    target_lang = normalize_language(
+        language if language is not None else (getattr(settings.notifications, "notification_language", None) or "en")
+    )
+
+    public_species = user_facing_species_fields(
+        display_name=display_name,
+        category_name=category_name,
+        scientific_name=scientific_name,
+        common_name=common_name,
+        taxa_id=taxa_id,
+        extra_unknown_labels=settings.classification.unknown_bird_labels,
+    )
+    public_display = str(public_species.get("display_name") or "").strip()
+    public_scientific_val = public_species.get("scientific_name")
+    public_scientific = (
+        public_scientific_val.strip()
+        if isinstance(public_scientific_val, str) and public_scientific_val.strip()
+        else None
+    )
+    public_common_val = public_species.get("common_name")
+    public_common = (
+        public_common_val.strip() if isinstance(public_common_val, str) and public_common_val.strip() else None
+    )
+    public_taxa_val = public_species.get("taxa_id")
+    public_taxa_id = (
+        public_taxa_val if isinstance(public_taxa_val, int) and not isinstance(public_taxa_val, bool) else None
+    )
+
+    if public_display == UNKNOWN_BIRD_DISPLAY_LABEL and public_scientific is None and public_taxa_id is None:
+        translated = i18n_service.translate("errors.species.unknown_bird", lang=target_lang)
+        if translated and translated != "errors.species.unknown_bird":
+            return translated
+        return UNKNOWN_BIRD_DISPLAY_LABEL
+
+    # Custom manual tags without canonical taxonomy stay verbatim.
+    if public_taxa_id is None and public_scientific is None:
+        return public_display or None
+
+    if not settings.classification.display_common_names and public_scientific is not None:
+        return public_scientific
+
+    sci_key = public_scientific.casefold() if public_scientific is not None else None
+    manual_override: str | None = None
+    db_localized: str | None = None
+    open_db = db_factory or get_db
+    try:
+        async with open_db() as db:
+            manual_by_taxa, manual_by_sci = await load_manual_common_name_overrides(
+                db,
+                taxa_ids=[public_taxa_id],
+                scientific_names=[public_scientific],
+            )
+            manual_override = (manual_by_taxa.get(public_taxa_id) if public_taxa_id is not None else None) or (
+                manual_by_sci.get(sci_key) if sci_key is not None else None
+            )
+            if not manual_override and public_taxa_id is not None:
+                if target_lang != "en":
+                    db_localized = await taxonomy_service.get_localized_common_name(public_taxa_id, target_lang, db=db)
+                else:
+                    db_localized = await taxonomy_service.get_canonical_english_name(public_taxa_id, db=db)
+    except Exception as exc:
+        log.debug("Notification display-name DB lookup skipped", error=str(exc))
+
+    if manual_override:
+        return manual_override
+    if db_localized:
+        return db_localized
+
+    if target_lang != "en":
+        local_by_species, local_by_sci = await resolve_local_localized_names(
+            [(species_id, public_scientific)],
+            target_lang,
+        )
+        local_name = (local_by_species.get(species_id) if species_id is not None else None) or (
+            local_by_sci.get(sci_key) if sci_key is not None else None
+        )
+        if local_name:
+            return local_name
+
+    if public_common and (not public_display or (sci_key is not None and public_display.casefold() == sci_key)):
+        return public_common
+    return public_display or public_common
 
 
 @dataclass(frozen=True)

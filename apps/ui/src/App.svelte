@@ -334,7 +334,13 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
   });
 
   type TranslationValue = string | number | boolean | Date | null | undefined;
-  const t = (key: string, values: Record<string, TranslationValue> = {}) => get(_)(key, { values });
+  const t = (key: string, values: Record<string, TranslationValue> = {}) => {
+      const { default: defaultValue, ...rest } = values;
+      return get(_)(key, {
+          values: rest,
+          ...(typeof defaultValue === 'string' ? { default: defaultValue } : {})
+      });
+  };
 
   function shouldNotify() {
       return !authStore.isGuest;

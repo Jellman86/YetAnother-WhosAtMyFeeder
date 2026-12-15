@@ -23,6 +23,7 @@ from app.services.high_quality_snapshot_service import high_quality_snapshot_ser
 from app.services.hq_classification_refinement import crop_labels_disputing_full_frame
 from app.services import classifier_service as classifier_service_module
 from app.services.broadcaster import broadcaster
+from app.services.detection_presenter import resolve_notification_display_name
 from app.services.media_cache import media_cache
 from app.services.video_snapshot_service import reconcile_snapshot_identity, replace_video_snapshot
 from app.services.video_scene_cache import VideoSceneCache
@@ -3487,27 +3488,13 @@ class AutoVideoClassifierService:
 
     @staticmethod
     async def _resolve_notification_display_name(frigate_event: str) -> str | None:
-        """Read the saved, notification-localized display name for a completed reclassification."""
+        """Read the saved detection and resolve its notification-localized display name."""
         try:
             async with get_db() as db:
                 detection = await DetectionRepository(db).get_by_frigate_event(frigate_event)
         except Exception:
             return None
-        if detection is None:
-            return None
-        display_name = getattr(detection, "display_name", None)
-        category_name = getattr(detection, "category_name", None)
-        if not isinstance(display_name, str) and not isinstance(category_name, str):
-            return None
-        public_species = user_facing_species_fields(
-            display_name=display_name if isinstance(display_name, str) else None,
-            category_name=category_name if isinstance(category_name, str) else None,
-            scientific_name=getattr(detection, "scientific_name", None),
-            common_name=getattr(detection, "common_name", None),
-            taxa_id=getattr(detection, "taxa_id", None),
-        )
-        name = public_species.get("display_name")
-        return name.strip() or None if isinstance(name, str) else None
+        return await resolve_notification_display_name(detection, db_factory=get_db)
 
     @staticmethod
     async def _broadcast_reclassification_completed(

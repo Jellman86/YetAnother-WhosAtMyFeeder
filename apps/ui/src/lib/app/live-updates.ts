@@ -25,6 +25,23 @@ const JOB_STALE_OVERRIDES: Record<string, number> = {
     reclassify_batch: LONG_RUNNING_JOB_IDLE_MS
 };
 
+const UNKNOWN_RECLASSIFY_LABELS = new Set(['unknown', 'unknown bird']);
+
+function isUnknownReclassifyLabel(
+    label: string | null | undefined,
+    extraUnknownLabels: readonly string[] = []
+): boolean {
+    if (!label) return true;
+    const normalized = label.trim().toLowerCase();
+    if (!normalized || UNKNOWN_RECLASSIFY_LABELS.has(normalized)) return true;
+    for (const configured of extraUnknownLabels) {
+        if (configured.trim().toLowerCase() === normalized) {
+            return true;
+        }
+    }
+    return false;
+}
+
 type TranslationValue = string | number | boolean | Date | null | undefined;
 type TranslateFn = (key: string, values?: Record<string, TranslationValue>) => string;
 type NotificationInput = Omit<NotificationItem, 'timestamp' | 'read'> & {
@@ -197,6 +214,7 @@ interface LiveUpdateDeps {
     t: TranslateFn;
     shouldNotify: () => boolean;
     hasOwnerAccess?: () => boolean;
+    getUnknownBirdLabels?: () => readonly string[];
     refreshOwnerHistory?: () => Promise<void>;
     applyNotificationPolicy: (id: string, signature: string, throttleMs?: number) => boolean;
     notificationCenter: NotificationCenterLike;
@@ -1107,15 +1125,25 @@ export class LiveUpdateCoordinator {
         }
     }
 
+    private resolveReclassifySpeciesLabel(label: string | null): string {
+        const extraUnknownLabels = this.deps.getUnknownBirdLabels?.() ?? [];
+        const trimmed = typeof label === 'string' ? label.trim() : '';
+        if (isUnknownReclassifyLabel(trimmed, extraUnknownLabels)) {
+            return this.deps.t('common.unknown_bird', { default: 'Unknown bird' });
+        }
+        return trimmed;
+    }
+
     private addReclassifyNotification(eventId: string, label: string | null, noResult: boolean = false) {
         if (!this.deps.shouldNotify()) return;
+        const speciesLabel = noResult ? null : this.resolveReclassifySpeciesLabel(label);
         const id = `reclassify:${eventId}`;
-        const signature = `${eventId}|${noResult ? 'no_result' : label ?? 'unknown'}`;
+        const signature = `${eventId}|${noResult ? 'no_result' : speciesLabel ?? 'unknown'}`;
         if (!this.deps.applyNotificationPolicy(id, signature, 1500)) return;
         const title = this.deps.t('notifications.event_reclassify');
         const message = noResult
             ? this.deps.t('notifications.reclassify_no_result')
-            : this.deps.t('notifications.event_reclassify_desc', { species: label ?? 'Unknown' });
+            : this.deps.t('notifications.event_reclassify_desc', { species: speciesLabel });
         this.deps.notificationCenter.upsert({
             id,
             type: 'update',

@@ -1,0 +1,1 @@
+- Re-classification notifications now show the localized bird name for manually tagged detections and translate Unknown bird into the notification and interface language instead of showing raw English labels.
