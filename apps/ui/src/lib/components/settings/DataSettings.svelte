@@ -1,7 +1,7 @@
 <script lang="ts">
     import { _ } from 'svelte-i18n';
     import { formatDate } from '../../utils/datetime';
-    import type { MaintenanceStats, CacheStats } from '../../api';
+    import type { MaintenanceStats, CacheStats, ConfigBackupImportResult } from '../../api';
     import type { ClassifierStatus } from '../../api/classifier';
     import SettingsCard from './_primitives/SettingsCard.svelte';
     import SettingsRow from './_primitives/SettingsRow.svelte';
@@ -40,6 +40,7 @@
         cleaningCache,
         exportingConfigBackup,
         importingConfigBackup,
+        configImportFeedback = null,
         handleCleanup,
         handlePurgeMissingMedia,
         handleCacheCleanup,
@@ -77,10 +78,11 @@
         cleaningCache: boolean;
         exportingConfigBackup: boolean;
         importingConfigBackup: boolean;
+        configImportFeedback?: ConfigBackupImportResult | null;
         handleCleanup: () => Promise<void>;
         handlePurgeMissingMedia: () => Promise<void>;
         handleCacheCleanup: () => Promise<void>;
-        handleExportConfigBackup: () => Promise<void>;
+        handleExportConfigBackup: (includeSecrets?: boolean) => Promise<void>;
         handleImportConfigBackup: (file: File) => Promise<void>;
     } = $props();
 
@@ -214,6 +216,15 @@
                 : null
         ].filter((part): part is string => part !== null).join(' ')
     );
+
+    const hasConfigImportNotes = $derived(Boolean(
+        configImportFeedback
+        && (
+            (configImportFeedback.warnings?.length ?? 0) > 0
+            || (configImportFeedback.restart_required_fields?.length ?? 0) > 0
+            || (configImportFeedback.env_overridden_fields?.length ?? 0) > 0
+        )
+    ));
 
     const buttonNeutralClass = 'btn btn-secondary min-h-11 px-4 py-3';
     const buttonDangerOutlineClass = 'btn btn-danger min-h-11 px-4 py-3';
@@ -636,20 +647,29 @@
     <SettingsCard
         id="settings-group-data-config-backup"
         title={$_('settings.data.config_backup_title', { default: 'Configuration backup' })}
-        description={$_('settings.data.config_backup_desc', { default: 'Export or restore the complete YA-WAMF configuration as JSON, including secrets.' })}
+        description={$_('settings.data.config_backup_desc', { default: 'Export or restore /config/config.json as JSON, with or without secrets.' })}
     >
         <div class="space-y-4">
-            <p class="max-w-prose text-sm font-medium text-slate-800 dark:text-slate-200">
-                    {$_('settings.data.config_backup_secret_warning', { default: 'Backup files include tokens, webhooks, passwords, and auth secrets. Treat them like credentials.' })}
+            <p class="max-w-prose text-sm text-ink" data-config-backup-scope>
+                {$_('settings.data.config_backup_scope_note', {
+                    default: 'Settings only: this backup saves /config/config.json. It does not include visit history or statistics (speciesid.db), custom species names (species_catalog.db), archived favourites (/config/archive), OAuth tokens, downloaded models, Garden captures, feeder refills, manual observations, or your owner avatar.'
+                })}
+            </p>
+
+            <p class="max-w-prose text-sm font-medium text-strong">
+                {$_('settings.data.config_backup_secret_warning', {
+                    default: 'Full backups include passwords, API keys, webhooks, and tokens. Treat them like credentials, or export without secrets to share a template.'
+                })}
             </p>
 
             <div class="flex flex-wrap gap-3">
                 <button
                     type="button"
-                    onclick={handleExportConfigBackup}
+                    onclick={() => handleExportConfigBackup(true)}
                     disabled={exportingConfigBackup || importingConfigBackup}
-                    aria-label={$_('settings.data.config_backup_export', { default: 'Export config JSON' })}
+                    aria-label={$_('settings.data.config_backup_export', { default: 'Export settings' })}
                     class="w-full sm:w-auto {buttonNeutralClass}"
+                    data-config-backup-export
                 >
                     {#if exportingConfigBackup}
                         {@render spinner()}
@@ -659,16 +679,35 @@
                         </svg>
                     {/if}
                     {exportingConfigBackup
-                        ? $_('settings.data.config_backup_exporting', { default: 'Exporting...' })
-                        : $_('settings.data.config_backup_export', { default: 'Export Config' })}
+                        ? $_('settings.data.config_backup_exporting', { default: 'Exporting…' })
+                        : $_('settings.data.config_backup_export', { default: 'Export settings' })}
+                </button>
+
+                <button
+                    type="button"
+                    onclick={() => handleExportConfigBackup(false)}
+                    disabled={exportingConfigBackup || importingConfigBackup}
+                    aria-label={$_('settings.data.config_backup_export_redacted', { default: 'Export without secrets' })}
+                    class="w-full sm:w-auto {buttonNeutralClass}"
+                    data-config-backup-export-redacted
+                >
+                    {#if exportingConfigBackup}
+                        {@render spinner()}
+                    {:else}
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                        </svg>
+                    {/if}
+                    {$_('settings.data.config_backup_export_redacted', { default: 'Export without secrets' })}
                 </button>
 
                 <button
                     type="button"
                     onclick={openConfigImportPicker}
                     disabled={exportingConfigBackup || importingConfigBackup}
-                    aria-label={$_('settings.data.config_backup_import', { default: 'Import config JSON' })}
+                    aria-label={$_('settings.data.config_backup_import', { default: 'Import settings' })}
                     class="w-full sm:w-auto {buttonDangerOutlineClass}"
+                    data-config-backup-import
                 >
                     {#if importingConfigBackup}
                         {@render spinner()}
@@ -678,8 +717,8 @@
                         </svg>
                     {/if}
                     {importingConfigBackup
-                        ? $_('settings.data.config_backup_importing', { default: 'Importing...' })
-                        : $_('settings.data.config_backup_import', { default: 'Import Config' })}
+                        ? $_('settings.data.config_backup_importing', { default: 'Importing…' })
+                        : $_('settings.data.config_backup_import', { default: 'Import settings' })}
                 </button>
             </div>
 
@@ -689,11 +728,48 @@
                 accept="application/json,.json"
                 class="sr-only"
                 onchange={handleConfigImportChange}
-                aria-label={$_('settings.data.config_backup_import_file', { default: 'Select YA-WAMF config backup JSON' })}
+                aria-label={$_('settings.data.config_backup_import_file', { default: 'Select YA-WAMF settings backup JSON' })}
             />
 
-            <p class="max-w-prose text-sm text-slate-600 dark:text-slate-400">
-                {$_('settings.data.config_backup_restore_note', { default: 'After importing on a fresh install, run a detection backfill to rebuild the event history from Frigate.' })}
+            {#if hasConfigImportNotes && configImportFeedback}
+                <div
+                    class="rounded-xl border border-line-soft bg-status-attention-soft p-4 space-y-2 text-sm text-strong"
+                    role="status"
+                    data-config-backup-import-notes
+                >
+                    <p class="font-semibold">
+                        {$_('settings.data.config_backup_warnings_heading', { default: 'Import notes' })}
+                    </p>
+                    {#if (configImportFeedback.warnings?.length ?? 0) > 0}
+                        <ul class="list-disc pl-5 space-y-1 text-ink">
+                            {#each configImportFeedback.warnings ?? [] as warning}
+                                <li>{warning}</li>
+                            {/each}
+                        </ul>
+                    {/if}
+                    {#if (configImportFeedback.restart_required_fields?.length ?? 0) > 0}
+                        <p class="text-ink">
+                            {$_('settings.data.config_backup_restart_required', {
+                                values: { fields: (configImportFeedback.restart_required_fields ?? []).join(', ') },
+                                default: 'Restart YA-WAMF to apply these startup settings: {fields}'
+                            })}
+                        </p>
+                    {/if}
+                    {#if (configImportFeedback.env_overridden_fields?.length ?? 0) > 0}
+                        <p class="text-ink">
+                            {$_('settings.data.config_backup_env_overridden', {
+                                values: { fields: (configImportFeedback.env_overridden_fields ?? []).join(', ') },
+                                default: 'These imported settings are currently pinned by environment variables and will be overridden on the next restart: {fields}'
+                            })}
+                        </p>
+                    {/if}
+                </div>
+            {/if}
+
+            <p class="max-w-prose text-sm text-muted">
+                {$_('settings.data.config_backup_restore_note', {
+                    default: 'Importing a backup without secrets keeps the passwords and tokens already saved on this install. After importing on a fresh install, run Missed visits to rebuild your history from Frigate.'
+                })}
             </p>
         </div>
     </SettingsCard>

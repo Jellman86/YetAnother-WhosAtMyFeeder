@@ -1883,16 +1883,27 @@ return 422. It does not reclassify saved detections or wait indefinitely for an 
 - `POST /api/settings/llm/test` (owner) — returns structured AI diagnostic metadata (`provider`,
   `model`, `frame_count`, `failure_stage`, `retryable`, and optional `retry_after_seconds`) for the
   Settings multi-stage test panel. Provider 429 and 503 statuses are preserved.
-- `GET /api/settings/export` (owner) — downloads the whole persisted configuration as one JSON
-  file. **This export contains your secrets in the clear** (API keys, tokens, MQTT and SMTP
-  passwords) because it has to restore them. Treat the file like a password.
-- `POST /api/settings/import` (owner) — restores a configuration backup. The payload is validated
-  before anything is written (`422` on a bad shape), and enabling authentication without a password
-  hash is refused. A successful import replaces the current configuration and broadcasts the
-  changed fields. It keeps this installation's `auth.session_secret` and `auth.oauth_token_secret`,
-  which sign current logins and decrypt OAuth tokens stored in this database, and it applies the
-  same follow-up as a settings save: a classifier reload when the model, provider, execution
-  mode or saved feeder coordinates change, and forgetting the telemetry installation when telemetry is turned off.
+- `GET /api/settings/export` (owner): downloads `/config/config.json` as one JSON backup envelope.
+  Installation-bound keys (`auth.session_secret`, `auth.oauth_token_secret`, `auth.session_version`,
+  `telemetry.installation_id`, and env-only `api_key`) are never exported. Pass
+  `include_secrets=false` to redact passwords, API keys, webhooks, tokens, and `auth.password_hash`
+  as `"***REDACTED***"` (with a `-redacted.json` filename) so a backup can be shared safely as a
+  template. With the default `include_secrets=true`, **the export contains your secrets in the
+  clear** so it can restore them on a new install; treat the file like a password.
+- `POST /api/settings/import` (owner): restores a settings backup envelope (or raw config JSON).
+  Unknown envelope `format` or unsupported `format_version` values are refused (`422`), legacy
+  config migrations run before validation, and the same URL, MQTT topic, range, enum, and
+  second-opinion checks as `POST /api/settings` apply. Host-bound keys (`auth.session_secret`,
+  `auth.oauth_token_secret`, `telemetry.installation_id`, and `api_key`) are always preserved, and
+  any secret carrying `"***REDACTED***"` (or omitted when `includes_secrets` is `false`) keeps the
+  existing live value on this host. Enabling authentication requires a valid bcrypt `password_hash`
+  and valid `username` (`422` otherwise) so a redacted or corrupted backup cannot lock out the
+  owner. If the imported `classification.model` is installed on disk it is activated via the model
+  manager (`active_model.json`); otherwise the current active model is kept with a warning.
+  Unavailable accelerator providers fall back to `"auto"` with a warning. Post-import hooks refresh
+  telemetry, localized names, range filtering, MQTT connections, classifier reloads, second-opinion
+  state, and camera health monitoring. Returns `changed_fields`, `reauth_required`,
+  `restart_required_fields`, `env_overridden_fields`, and `warnings`.
 - `GET /api/maintenance/taxonomy/status` (owner)
 - `POST /api/maintenance/taxonomy/sync` (owner)
 - `GET /api/maintenance/last-runs` (owner) — the newest recorded run of each Maintenance job, so

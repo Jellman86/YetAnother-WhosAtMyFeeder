@@ -142,6 +142,10 @@ def ensure_catalog_ready(catalog_path: Path | None = None, seed_path: Path | Non
 
     try:
         if path.is_file():
+            from app.database import _backup_db, _has_pending_catalog_migrations
+
+            if _has_pending_catalog_migrations(str(path)):
+                _backup_db(str(path))
             upgrade_catalog(path)
             if seed.is_file() and _is_empty_shell(path) and _seed_digest_ok(seed):
                 _copy_seed_atomically(seed, path)

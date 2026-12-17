@@ -105,6 +105,11 @@ class MQTTService:
         self._last_handler_slot_wait_exhausted_monotonic: float | None = None
         self._frigate_availability: str | None = None  # "online", "offline", or None (never seen)
         self._frigate_availability_monotonic: float | None = None  # monotonic time of last payload
+        self._event_processor: object | None = None
+        self._runner_task: asyncio.Task | None = None
+        self._backoff_sleep_task: asyncio.Task | None = None
+        self._reconnect_event: asyncio.Event | None = None
+        self._stopped: bool = False
         # Simplified Client ID: yawamf-{git_hash}
         # version format is usually "2.0.0+abc1234"
         git_hash = version.split("+")[-1] if "+" in version else "unknown"
@@ -820,8 +825,8 @@ class MQTTService:
                     stale_threshold_seconds=MQTT_FRIGATE_TOPIC_STALE_SECONDS,
                 )
                 self._intentional_reconnect = True
-                with contextlib.suppress(Exception):
-                    await client.disconnect()
+                if self._reconnect_event is not None:
+                    self._reconnect_event.set()
                 return
 
     async def _drain_in_flight_tasks(self) -> None:
@@ -851,18 +856,76 @@ class MQTTService:
             self._audio_pending_task.cancel()
         self._audio_pending_task = None
 
+    async def _sleep_backoff(self, delay: float) -> None:
+        """Sleep for the reconnect backoff interval while remaining interruptible by request_reconnect."""
+        sleep_task = asyncio.create_task(asyncio.sleep(delay))
+        self._backoff_sleep_task = sleep_task
+        try:
+            await sleep_task
+        except asyncio.CancelledError:
+            if not self._intentional_reconnect:
+                raise
+        finally:
+            if self._backoff_sleep_task is sleep_task:
+                self._backoff_sleep_task = None
+
+    async def request_reconnect(self, reason: str = "settings_changed") -> None:
+        """Reconnect with updated broker or topic settings, or start the loop if it exited unconfigured."""
+        if self._stopped:
+            return
+        self._last_reconnect_reason = reason
+        self._reset_backoff()
+
+        runner_alive = self._runner_task is not None and not self._runner_task.done()
+        if runner_alive:
+            self._intentional_reconnect = True
+            if self._reconnect_event is not None:
+                self._reconnect_event.set()
+            if self._backoff_sleep_task is not None and not self._backoff_sleep_task.done():
+                self._backoff_sleep_task.cancel()
+            return
+
+        if not settings.frigate.mqtt_server:
+            self.connection.not_configured()
+            return
+
+        if self._event_processor is not None:
+            log.info("Starting MQTT service after settings update", reason=reason)
+            self._runner_task = create_background_task(
+                self.start(self._event_processor),
+                name="mqtt_service_start",
+            )
+
     async def start(self, event_processor):
-        self.running = True
+        self._stopped = False
+        self._event_processor = event_processor
 
         # Validate MQTT settings
         if not settings.frigate.mqtt_server:
+            self.running = False
             log.error("MQTT server not configured. Set FRIGATE__MQTT_SERVER environment variable.")
             self.connection.not_configured()
             return
 
+        self.running = True
+        current_task = asyncio.current_task()
+        self._runner_task = current_task
         log.info("Starting MQTT Service", client_id=self.client_id)
 
+        try:
+            await self._run_loop(event_processor)
+        finally:
+            if self._runner_task is current_task:
+                self._runner_task = None
+
+    async def _run_loop(self, event_processor):
         while self.running:
+            if not settings.frigate.mqtt_server:
+                self.running = False
+                self.connection.not_configured()
+                return
+            reconnect_event = asyncio.Event()
+            self._reconnect_event = reconnect_event
             try:
                 # Only pass credentials if auth is enabled and credentials are provided
                 client_kwargs = {
@@ -926,10 +989,35 @@ class MQTTService:
                         self._connection_watchdog(client, frigate_topic),
                         name="mqtt_connection_watchdog",
                     )
+                    messages_iter = aiter(client.messages)
                     try:
-                        async for message in client.messages:
-                            # Watchdog requested a reconnect; bail out of the loop cleanly.
-                            if self._intentional_reconnect:
+                        while self.running and not self._intentional_reconnect and not reconnect_event.is_set():
+                            next_msg_task = asyncio.create_task(anext(messages_iter))
+                            wake_task = asyncio.create_task(reconnect_event.wait())
+                            try:
+                                _done, pending = await asyncio.wait(
+                                    {next_msg_task, wake_task},
+                                    return_when=asyncio.FIRST_COMPLETED,
+                                )
+                                for task in pending:
+                                    task.cancel()
+                                if pending:
+                                    await asyncio.gather(*pending, return_exceptions=True)
+                            except asyncio.CancelledError:
+                                next_msg_task.cancel()
+                                wake_task.cancel()
+                                await asyncio.gather(next_msg_task, wake_task, return_exceptions=True)
+                                raise
+
+                            if self._intentional_reconnect or not self.running or reconnect_event.is_set():
+                                if next_msg_task.done() and not next_msg_task.cancelled():
+                                    with contextlib.suppress(BaseException):
+                                        next_msg_task.result()
+                                break
+
+                            try:
+                                message = next_msg_task.result()
+                            except StopAsyncIteration:
                                 break
                             current_birdnet_enabled = bool(settings.frigate.birdnet_enabled)
                             if current_birdnet_enabled != birdnet_enabled:
@@ -1035,19 +1123,29 @@ class MQTTService:
                                     break
                         self.client = None
                     finally:
+                        aclose = getattr(messages_iter, "aclose", None)
+                        if callable(aclose):
+                            with contextlib.suppress(Exception):
+                                await aclose()
                         watchdog_task.cancel()
                         with contextlib.suppress(asyncio.CancelledError):
                             await watchdog_task
                     if self._intentional_reconnect:
                         self._intentional_reconnect = False
-                        log.info("MQTT session ended by stall-recovery watchdog; reconnecting immediately")
+                        log.info(
+                            "MQTT session ended for reconnect; reconnecting immediately",
+                            reason=self._last_reconnect_reason,
+                        )
                         continue
 
             except MqttError as e:
                 self.client = None
                 if self._intentional_reconnect:
                     self._intentional_reconnect = False
-                    log.info("MQTT session ended by stall-recovery watchdog; reconnecting immediately")
+                    log.info(
+                        "MQTT session ended for reconnect; reconnecting immediately",
+                        reason=self._last_reconnect_reason,
+                    )
                     continue
                 error = redact_connection_error(str(e), configured_secrets())
                 self.connection.failed(datetime.now(timezone.utc), error, cause=classify_connection_failure(e))
@@ -1058,11 +1156,20 @@ class MQTTService:
                     retry_delay=f"{delay:.1f}s",
                     backoff_level=self.reconnect_delay,
                 )
-                await asyncio.sleep(delay)
+                await self._sleep_backoff(delay)
+                if self._intentional_reconnect:
+                    self._intentional_reconnect = False
+                    continue
                 self._increase_backoff()
             except Exception as e:
                 self.client = None
-                self._intentional_reconnect = False
+                if self._intentional_reconnect:
+                    self._intentional_reconnect = False
+                    log.info(
+                        "MQTT session ended for reconnect; reconnecting immediately",
+                        reason=self._last_reconnect_reason,
+                    )
+                    continue
                 error = redact_connection_error(str(e), configured_secrets())
                 self.connection.failed(datetime.now(timezone.utc), error, cause=classify_connection_failure(e))
                 delay = self._calculate_backoff()
@@ -1072,7 +1179,10 @@ class MQTTService:
                     retry_delay=f"{delay:.1f}s",
                     backoff_level=self.reconnect_delay,
                 )
-                await asyncio.sleep(delay)
+                await self._sleep_backoff(delay)
+                if self._intentional_reconnect:
+                    self._intentional_reconnect = False
+                    continue
                 self._increase_backoff()
 
     async def diagnose_connection(
@@ -1141,7 +1251,14 @@ class MQTTService:
             return False
 
     async def stop(self):
+        self._stopped = True
         self.running = False
+        self._intentional_reconnect = False
+        self._event_processor = None
+        if self._reconnect_event is not None:
+            self._reconnect_event.set()
+        if self._backoff_sleep_task is not None and not self._backoff_sleep_task.done():
+            self._backoff_sleep_task.cancel()
         await self._drain_in_flight_tasks()
         self.client = None
         self.connection.stopped()

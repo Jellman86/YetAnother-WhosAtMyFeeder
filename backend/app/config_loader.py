@@ -1,6 +1,7 @@
 import json
 import os
 import secrets as secrets_lib
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -80,7 +81,7 @@ def _legacy_switch_on(value: Any) -> bool:
     return value is not False and str(value).strip().lower() != "false"
 
 
-def migrate_imported_media_controls(config: dict[str, Any]) -> None:
+def migrate_imported_media_controls(config: dict[str, Any], *, origin: str = "the restored backup") -> None:
     """Apply the same one-time media migration to a restored backup (#622).
 
     A backup taken before the upgrade carries the removed switches and no marker; restored as it
@@ -89,12 +90,15 @@ def migrate_imported_media_controls(config: dict[str, Any]) -> None:
     media = config.get("media_cache")
     if not isinstance(media, dict):
         return
-    frigate = config.get("frigate")
-    if not isinstance(frigate, dict):
-        frigate = {}
+    if "frigate" not in config:
+        frigate: dict[str, Any] = {}
         config["frigate"] = frigate
+    else:
+        frigate = config["frigate"]
+        if not isinstance(frigate, dict):
+            return
     legacy = {key: _legacy_switch_on(media.pop(key)) for key in list(LEGACY_MEDIA_SWITCH_ENV) if key in media}
-    _migrate_media_storage_controls(media, frigate, legacy, origin="the restored backup")
+    _migrate_media_storage_controls(media, frigate, legacy, origin=origin)
 
 
 RETIRED_MEDIA_SWITCH_HINT = (
@@ -383,6 +387,172 @@ def _legacy_config_implies_completed_setup(file_data: Any) -> bool:
     # Fresh containers may contain only auto-persisted auth secrets. Older real
     # configs have at least one app settings section beyond those secrets.
     return any(key != "auth" for key in file_data)
+
+
+def _migrate_classification_use_cuda(classification_data: dict[str, Any]) -> None:
+    """Back-compat mapping for older configs predating the inference_provider selector."""
+    if "inference_provider" not in classification_data and "use_cuda" in classification_data:
+        classification_data["inference_provider"] = "cuda" if bool(classification_data.get("use_cuda")) else "cpu"
+
+
+def _migrate_llm_legacy_prompts(llm_data: dict[str, Any]) -> None:
+    """Upgrade untouched legacy LLM default prompt templates to the paragraph defaults."""
+    if llm_data.get("analysis_prompt_template") == LEGACY_DEFAULT_AI_ANALYSIS_PROMPT:
+        llm_data["analysis_prompt_template"] = DEFAULT_AI_ANALYSIS_PROMPT
+    if llm_data.get("conversation_prompt_template") == LEGACY_DEFAULT_AI_CONVERSATION_PROMPT:
+        llm_data["conversation_prompt_template"] = DEFAULT_AI_CONVERSATION_PROMPT
+
+
+def _migrate_color_theme_default(appearance_data: dict[str, Any]) -> None:
+    """Migrate the legacy teal 'default' colour theme to 'bluetit' once."""
+    if not appearance_data.get("color_theme_default_migrated"):
+        if appearance_data.get("color_theme") == "default":
+            appearance_data["color_theme"] = "bluetit"
+        appearance_data["color_theme_default_migrated"] = True
+
+
+def _legacy_enrichment_summary_source(species_info_source: Any) -> str:
+    if species_info_source == "wikipedia":
+        return "wikipedia"
+    return "inaturalist"
+
+
+def migrate_legacy_config_dict(config: dict[str, Any], *, origin: str = "the restored backup") -> None:
+    """Apply the same legacy config migrations as startup before validating an imported backup."""
+    migrate_imported_media_controls(config, origin=origin)
+
+    classification = config.get("classification")
+    if isinstance(classification, dict):
+        _migrate_classification_use_cuda(classification)
+
+    llm = config.get("llm")
+    if isinstance(llm, dict):
+        _migrate_llm_legacy_prompts(llm)
+
+    telemetry = config.get("telemetry")
+    if isinstance(telemetry, dict):
+        for key, value in list(telemetry.items()):
+            if key.endswith("url") and isinstance(value, str):
+                telemetry[key] = telemetry_service_url(value)
+
+    notifications = config.get("notifications")
+    if isinstance(notifications, dict):
+        filters = notifications.get("filters")
+        if isinstance(filters, dict):
+            filters["species_mode"] = _infer_notification_species_mode(filters)
+
+    auth = config.get("auth")
+    if isinstance(auth, dict):
+        if "initial_setup_complete" not in auth:
+            auth["initial_setup_complete"] = _legacy_config_implies_completed_setup(config)
+    elif "auth" not in config:
+        config["auth"] = {"initial_setup_complete": _legacy_config_implies_completed_setup(config)}
+
+    if "species_info_source" in config and "enrichment" not in config:
+        config["enrichment"] = {"summary_source": _legacy_enrichment_summary_source(config.get("species_info_source"))}
+
+    appearance = config.get("appearance")
+    if isinstance(appearance, dict):
+        _migrate_color_theme_default(appearance)
+    elif "appearance" not in config:
+        config["appearance"] = {"color_theme_default_migrated": True}
+
+
+_FLAT_ENV_SECTIONS: tuple[str, ...] = (
+    "frigate",
+    "maintenance",
+    "media_cache",
+    "birdweather",
+    "ha_weather",
+    "ebird",
+    "inaturalist",
+    "enrichment",
+    "llm",
+    "telemetry",
+    "accessibility",
+    "auth",
+    "public_access",
+    "system",
+    "appearance",
+    "visits",
+)
+
+_NOTIFICATION_TOP_ENV_KEYS: frozenset[str] = frozenset(
+    {
+        "notification_language",
+        "instance_url",
+        "link_target",
+        "mode",
+        "notify_on_insert",
+        "notify_on_update",
+        "delay_until_video",
+        "video_fallback_timeout",
+        "notification_cooldown_minutes",
+        "camera_offline_enabled",
+        "camera_offline_grace_seconds",
+        "camera_offline_notify_recovery",
+    }
+)
+
+_TOP_LEVEL_ENV_MAP: dict[str, str] = {
+    "species_info_source": "SPECIES_INFO__SOURCE",
+    "date_format": "DISPLAY__DATE_FORMAT",
+    "time_format": "DISPLAY__TIME_FORMAT",
+}
+
+
+def find_env_overridden_fields(config: dict[str, Any], environ: Mapping[str, str] | None = None) -> list[str]:
+    """Return dotted config field paths currently pinned by environment variables.
+
+    Environment variables take precedence over config.json on startup, so an
+    import reports any overlapping fields to the owner.
+    """
+    env = os.environ if environ is None else environ
+    overridden: set[str] = set()
+
+    for field, env_key in _TOP_LEVEL_ENV_MAP.items():
+        if field in config and env_key in env:
+            overridden.add(field)
+
+    for section in _FLAT_ENV_SECTIONS:
+        section_data = config.get(section)
+        if not isinstance(section_data, dict):
+            continue
+        prefix = section.upper()
+        for key in section_data:
+            if section == "frigate" and key == "camera_audio_mapping":
+                continue
+            if section == "auth" and key == "session_version":
+                continue
+            if section == "frigate" and key == "recording_frame_delay_seconds":
+                if "FRIGATE__RECORDING_FRAME_DELAY_SECONDS" in env or "RECORDING_FRAME_READY_SECONDS" in env:
+                    overridden.add("frigate.recording_frame_delay_seconds")
+                continue
+            if f"{prefix}__{key.upper()}" in env:
+                overridden.add(f"{section}.{key}")
+
+    classification = config.get("classification")
+    if isinstance(classification, dict):
+        for key in classification:
+            env_keys = CLASSIFICATION_ENV_OVERRIDES.get(key, ())
+            if any(env_key in env for env_key in env_keys):
+                overridden.add(f"classification.{key}")
+
+    notifications = config.get("notifications")
+    if isinstance(notifications, dict):
+        for sub in ("discord", "pushover", "telegram", "email"):
+            sub_data = notifications.get(sub)
+            if not isinstance(sub_data, dict):
+                continue
+            sub_prefix = f"NOTIFICATIONS__{sub.upper()}"
+            for key in sub_data:
+                if f"{sub_prefix}__{key.upper()}" in env:
+                    overridden.add(f"notifications.{sub}.{key}")
+        for key in _NOTIFICATION_TOP_ENV_KEYS:
+            if key in notifications and f"NOTIFICATIONS__{key.upper()}" in env:
+                overridden.add(f"notifications.{key}")
+
+    return sorted(overridden)
 
 
 def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
@@ -845,11 +1015,8 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
                         maintenance_data[key] = value
 
             if "classification" in file_data:
-                cls_file = file_data["classification"]
-                if "inference_provider" not in cls_file and "use_cuda" in cls_file:
-                    # Back-compat mapping for older configs (pre-provider selector).
-                    cls_file = dict(cls_file)
-                    cls_file["inference_provider"] = "cuda" if bool(cls_file.get("use_cuda")) else "cpu"
+                cls_file = dict(file_data["classification"])
+                _migrate_classification_use_cuda(cls_file)
                 for key, value in cls_file.items():
                     if value is None:  # Guard against null values in config
                         continue
@@ -923,10 +1090,7 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
 
             # If the user never customized prompts and is still on our legacy defaults,
             # upgrade them to the newer paragraph-based defaults.
-            if llm_data.get("analysis_prompt_template") == LEGACY_DEFAULT_AI_ANALYSIS_PROMPT:
-                llm_data["analysis_prompt_template"] = DEFAULT_AI_ANALYSIS_PROMPT
-            if llm_data.get("conversation_prompt_template") == LEGACY_DEFAULT_AI_CONVERSATION_PROMPT:
-                llm_data["conversation_prompt_template"] = DEFAULT_AI_CONVERSATION_PROMPT
+            _migrate_llm_legacy_prompts(llm_data)
 
             if "telemetry" in file_data:
                 for key, value in file_data["telemetry"].items():
@@ -1085,12 +1249,7 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
                 species_info_source = file_data["species_info_source"]
                 # Back-compat: if enrichment isn't explicitly configured, map species_info_source to summary source.
                 if "enrichment" not in file_data and "ENRICHMENT__SUMMARY_SOURCE" not in os.environ:
-                    if species_info_source == "inat":
-                        enrichment_data["summary_source"] = "inaturalist"
-                    elif species_info_source == "wikipedia":
-                        enrichment_data["summary_source"] = "wikipedia"
-                    else:
-                        enrichment_data["summary_source"] = "inaturalist"
+                    enrichment_data["summary_source"] = _legacy_enrichment_summary_source(species_info_source)
 
             if "date_format" in file_data and "DISPLAY__DATE_FORMAT" not in os.environ:
                 date_format = file_data["date_format"]
@@ -1108,10 +1267,8 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
     # deliberate later choice of the teal "default" theme is preserved (the marker is
     # persisted via Settings.save). An explicit APPEARANCE__COLOR_THEME env var is
     # always authoritative and never migrated.
-    if "APPEARANCE__COLOR_THEME" not in os.environ and not appearance_data.get("color_theme_default_migrated"):
-        if appearance_data.get("color_theme") == "default":
-            appearance_data["color_theme"] = "bluetit"
-        appearance_data["color_theme_default_migrated"] = True
+    if "APPEARANCE__COLOR_THEME" not in os.environ:
+        _migrate_color_theme_default(appearance_data)
 
     _migrate_media_storage_controls(media_cache_data, frigate_data, legacy_media_switches)
 

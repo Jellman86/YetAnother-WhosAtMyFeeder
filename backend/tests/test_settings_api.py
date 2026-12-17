@@ -2054,30 +2054,43 @@ async def test_settings_import_keeps_this_installations_session_and_token_keys(
 @pytest.mark.parametrize(
     ("field", "value", "full_restart"),
     [
-        ("inference_provider", "intel_npu", False),
-        ("bird_crop_inference_provider", "intel_npu", False),
+        ("inference_provider", "cpu", False),
+        ("bird_crop_inference_provider", "cpu", False),
         ("bird_crop_accurate_detector", "rfdetr_nano", False),
-        ("model", "some_other_model", False),
+        ("model", "convnext_large_inat21", False),
         ("image_execution_mode", "in_process", True),
+        ("live_worker_count", 2, True),
+        ("background_worker_count", 2, True),
+        ("bird_model_region_override", "eu", False),
+        ("strict_non_finite_output", False, False),
     ],
 )
 async def test_settings_import_reloads_the_classifier_like_a_save_does(
     client: httpx.AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
     field: str,
-    value: str,
+    value: object,
     full_restart: bool,
 ):
+    from app.services.model_manager import model_manager
+
     snapshot = settings.model_copy(deep=True)
     monkeypatch.setattr(Settings, "save", AsyncMock())
     reload = AsyncMock()
     monkeypatch.setattr("app.services.classifier_service.reload_classifier_out_of_band", reload)
+    monkeypatch.setattr(model_manager, "is_classifier_installed", lambda _m: True)
+    monkeypatch.setattr(model_manager, "activate_model", AsyncMock(return_value=True))
     settings.auth.enabled = False
     settings.public_access.enabled = False
     try:
         backup = _backup_of_current_settings()
         if backup["config"]["classification"][field] == value:
-            value = f"{value}-changed"
+            if isinstance(value, bool):
+                value = not value
+            elif isinstance(value, int):
+                value = value + 1
+            else:
+                value = "na" if field == "bird_model_region_override" else "auto"
         backup["config"]["classification"][field] = value
 
         response = await client.post("/api/settings/import", json=backup)
@@ -2085,6 +2098,385 @@ async def test_settings_import_reloads_the_classifier_like_a_save_does(
         assert response.status_code == 200, response.text
         reload.assert_awaited_once_with(full_restart=full_restart)
     finally:
+        publish_settings(settings, snapshot)
+
+
+@pytest.mark.asyncio
+async def test_settings_export_strips_installation_keys_and_supports_redacted_mode(client: httpx.AsyncClient):
+    from app.auth import hash_password
+
+    snapshot = settings.model_copy(deep=True)
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+    settings.auth.session_secret = "host-only-session-secret"
+    settings.auth.oauth_token_secret = "host-only-oauth-secret"
+    settings.auth.session_version = 4
+    settings.auth.password_hash = hash_password("OwnerSecret1")
+    settings.telemetry.installation_id = "host-install-id"
+    settings.api_key = "host-env-api-key"
+    settings.frigate.mqtt_password = "mqtt-secret-password"
+    settings.llm.api_key = "llm-secret-key"
+    try:
+        full_resp = await client.get("/api/settings/export")
+        assert full_resp.status_code == 200, full_resp.text
+        assert "-redacted.json" not in full_resp.headers["Content-Disposition"]
+        full_payload = full_resp.json()
+        assert full_payload["includes_secrets"] is True
+        assert "session_secret" not in full_payload["config"]["auth"]
+        assert "oauth_token_secret" not in full_payload["config"]["auth"]
+        assert "session_version" not in full_payload["config"]["auth"]
+        assert "installation_id" not in full_payload["config"]["telemetry"]
+        assert "api_key" not in full_payload["config"]
+        assert full_payload["config"]["frigate"]["mqtt_password"] == "mqtt-secret-password"
+        assert full_payload["config"]["auth"]["password_hash"] == settings.auth.password_hash
+
+        redacted_resp = await client.get("/api/settings/export?include_secrets=false")
+        assert redacted_resp.status_code == 200, redacted_resp.text
+        assert "-redacted.json" in redacted_resp.headers["Content-Disposition"]
+        redacted_payload = redacted_resp.json()
+        assert redacted_payload["includes_secrets"] is False
+        assert redacted_payload["config"]["frigate"]["mqtt_password"] == "***REDACTED***"
+        assert redacted_payload["config"]["llm"]["api_key"] == "***REDACTED***"
+        assert redacted_payload["config"]["auth"]["password_hash"] == "***REDACTED***"
+    finally:
+        publish_settings(settings, snapshot)
+
+
+@pytest.mark.asyncio
+async def test_settings_import_redacted_backup_preserves_live_secrets_and_valid_auth(
+    client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from app.auth import create_access_token, hash_password
+
+    snapshot = settings.model_copy(deep=True)
+    monkeypatch.setattr(Settings, "save", AsyncMock())
+    settings.auth.enabled = True
+    settings.auth.username = "owner"
+    expected_hash = hash_password("OwnerSecret1")
+    settings.auth.password_hash = expected_hash
+    settings.frigate.mqtt_password = "live-mqtt-password"
+    settings.llm.api_key = "live-llm-key"
+    settings.telemetry.installation_id = "host-install-999"
+    settings.api_key = "host-api-key"
+    token = create_access_token("owner")
+    headers = {"Authorization": f"Bearer {token}"}
+    try:
+        export_resp = await client.get("/api/settings/export?include_secrets=false", headers=headers)
+        assert export_resp.status_code == 200, export_resp.text
+        redacted_backup = export_resp.json()
+        redacted_backup["config"]["maintenance"]["retention_days"] = 45
+        redacted_backup["config"]["telemetry"]["installation_id"] = "cloned-id"
+        redacted_backup["config"]["api_key"] = "cloned-api-key"
+
+        import_resp = await client.post("/api/settings/import", json=redacted_backup, headers=headers)
+        assert import_resp.status_code == 200, import_resp.text
+        body = import_resp.json()
+        assert body["reauth_required"] is False
+        assert settings.frigate.mqtt_password == "live-mqtt-password"
+        assert settings.llm.api_key == "live-llm-key"
+        assert settings.auth.password_hash == expected_hash
+        assert settings.telemetry.installation_id == "host-install-999"
+        assert settings.api_key == "host-api-key"
+        assert settings.maintenance.retention_days == 45
+    finally:
+        publish_settings(settings, snapshot)
+
+
+@pytest.mark.asyncio
+async def test_settings_import_rejects_invalid_auth_hash_and_username(
+    client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from app.auth import hash_password
+
+    snapshot = settings.model_copy(deep=True)
+    monkeypatch.setattr(Settings, "save", AsyncMock())
+    settings.auth.enabled = False
+    settings.auth.password_hash = None
+    settings.public_access.enabled = False
+    try:
+        # Redacted password hash when host has no live hash -> 422
+        backup = _backup_of_current_settings()
+        backup["config"]["auth"]["enabled"] = True
+        backup["config"]["auth"]["password_hash"] = "***REDACTED***"
+        resp = await client.post("/api/settings/import", json=backup)
+        assert resp.status_code == 422
+
+        # Corrupted non-bcrypt password hash -> 422
+        backup = _backup_of_current_settings()
+        backup["config"]["auth"]["enabled"] = True
+        backup["config"]["auth"]["password_hash"] = "plaintext-not-bcrypt"
+        resp = await client.post("/api/settings/import", json=backup)
+        assert resp.status_code == 422
+
+        # Invalid username characters -> 422
+        backup = _backup_of_current_settings()
+        backup["config"]["auth"]["enabled"] = True
+        backup["config"]["auth"]["password_hash"] = hash_password("OwnerSecret1")
+        backup["config"]["auth"]["username"] = "bad user!"
+        resp = await client.post("/api/settings/import", json=backup)
+        assert resp.status_code == 422
+    finally:
+        publish_settings(settings, snapshot)
+
+
+@pytest.mark.asyncio
+async def test_settings_import_syncs_installed_model_and_warns_for_uninstalled_model(
+    client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from app.services.model_manager import model_manager
+
+    snapshot = settings.model_copy(deep=True)
+    monkeypatch.setattr(Settings, "save", AsyncMock())
+    monkeypatch.setattr("app.services.classifier_service.reload_classifier_out_of_band", AsyncMock())
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+    original_active = model_manager.active_model_id
+    try:
+        # Installed model -> activates via model_manager and updates active model.
+        activate = AsyncMock(return_value=True)
+        monkeypatch.setattr(model_manager, "active_model_id", "mobilenet_v2_birds")
+        monkeypatch.setattr(model_manager, "is_classifier_installed", lambda m: m == "convnext_large_inat21")
+        monkeypatch.setattr(model_manager, "activate_model", activate)
+
+        backup = _backup_of_current_settings()
+        backup["config"]["classification"]["model"] = "convnext_large_inat21"
+        resp = await client.post("/api/settings/import", json=backup)
+        assert resp.status_code == 200, resp.text
+        activate.assert_awaited_once_with("convnext_large_inat21")
+        assert settings.classification.model == "convnext_large_inat21"
+        assert resp.json()["warnings"] == []
+
+        # Uninstalled model -> keeps current active model and emits clear warning.
+        activate_uninstalled = AsyncMock(return_value=True)
+        monkeypatch.setattr(model_manager, "is_classifier_installed", lambda _m: False)
+        monkeypatch.setattr(model_manager, "activate_model", activate_uninstalled)
+
+        backup = _backup_of_current_settings()
+        backup["config"]["classification"]["model"] = "eva02_large_inat21"
+        resp = await client.post("/api/settings/import", json=backup)
+        assert resp.status_code == 200, resp.text
+        activate_uninstalled.assert_not_awaited()
+        assert settings.classification.model == "convnext_large_inat21"
+        assert any("eva02_large_inat21" in w and "not installed" in w for w in resp.json()["warnings"])
+    finally:
+        model_manager.active_model_id = original_active
+        publish_settings(settings, snapshot)
+
+
+@pytest.mark.asyncio
+async def test_settings_import_falls_back_unavailable_providers_to_auto_with_warnings(
+    client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    snapshot = settings.model_copy(deep=True)
+    monkeypatch.setattr(Settings, "save", AsyncMock())
+    monkeypatch.setattr("app.services.classifier_service.reload_classifier_out_of_band", AsyncMock())
+
+    class FakeClassifier:
+        def get_status(self):
+            return {"available_providers": ["cpu"]}
+
+    monkeypatch.setattr("app.services.classifier_service.get_classifier", lambda: FakeClassifier())
+    monkeypatch.setattr("app.services.model_validation.host_eligible_providers", lambda *_a, **_kw: ["cpu"])
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+    try:
+        backup = _backup_of_current_settings()
+        backup["config"]["classification"]["inference_provider"] = "cuda"
+        backup["config"]["classification"]["bird_crop_inference_provider"] = "intel_npu"
+
+        resp = await client.post("/api/settings/import", json=backup)
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert settings.classification.inference_provider == "auto"
+        assert settings.classification.bird_crop_inference_provider == "auto"
+        assert any("cuda" in w and "auto" in w for w in body["warnings"])
+        assert any("intel_npu" in w and "auto" in w for w in body["warnings"])
+    finally:
+        publish_settings(settings, snapshot)
+
+
+@pytest.mark.asyncio
+async def test_settings_import_triggers_range_filter_mqtt_and_reports_metadata(
+    client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from app.auth import hash_password
+    from app.services.mqtt_service import mqtt_service
+    from app.services.range_filter_service import range_filter_service
+
+    snapshot = settings.model_copy(deep=True)
+    monkeypatch.setattr(Settings, "save", AsyncMock())
+    range_hook = AsyncMock()
+    mqtt_hook = AsyncMock()
+    monkeypatch.setattr(range_filter_service, "settings_changed", range_hook)
+    monkeypatch.setattr(mqtt_service, "request_reconnect", mqtt_hook)
+    monkeypatch.setenv("FRIGATE__FRIGATE_URL", "http://env-pinned-frigate:5000")
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+    try:
+        backup = _backup_of_current_settings()
+        backup["config"]["frigate"]["mqtt_server"] = "broker.local"
+        backup["config"]["system"]["trusted_proxy_hosts"] = ["10.0.0.5"]
+        backup["config"]["classification"]["live_event_stale_drop_seconds"] = 90.0
+        backup["config"]["auth"]["enabled"] = True
+        backup["config"]["auth"]["username"] = "feeder_owner"
+        backup["config"]["auth"]["password_hash"] = hash_password("NewPass123")
+
+        resp = await client.post("/api/settings/import", json=backup)
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["reauth_required"] is True
+        assert "system.trusted_proxy_hosts" in body["restart_required_fields"]
+        assert "classification.live_event_stale_drop_seconds" in body["restart_required_fields"]
+        assert "frigate.frigate_url" in body["env_overridden_fields"]
+        range_hook.assert_awaited_once()
+        mqtt_hook.assert_awaited_once_with(reason="settings_imported")
+    finally:
+        publish_settings(settings, snapshot)
+
+
+@pytest.mark.asyncio
+async def test_settings_import_rejects_bad_envelope_and_invalid_fields(
+    client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    snapshot = settings.model_copy(deep=True)
+    monkeypatch.setattr(Settings, "save", AsyncMock())
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+    try:
+        bad_format = _backup_of_current_settings()
+        bad_format["format"] = "unknown.format"
+        assert (await client.post("/api/settings/import", json=bad_format)).status_code == 422
+
+        bad_version = _backup_of_current_settings()
+        bad_version["format_version"] = 99
+        assert (await client.post("/api/settings/import", json=bad_version)).status_code == 422
+
+        bad_birdnet = _backup_of_current_settings()
+        bad_birdnet["config"]["frigate"]["birdnet_url"] = "http://user:pass@birdnet:8080"
+        assert (await client.post("/api/settings/import", json=bad_birdnet)).status_code == 422
+
+        bad_refill = _backup_of_current_settings()
+        bad_refill["config"]["frigate"]["refill_topic"] = "yawamf/#/refill"
+        assert (await client.post("/api/settings/import", json=bad_refill)).status_code == 422
+
+        bad_auth_section = _backup_of_current_settings()
+        bad_auth_section["config"]["auth"] = None
+        assert (await client.post("/api/settings/import", json=bad_auth_section)).status_code == 422
+
+        bad_telemetry_url = _backup_of_current_settings()
+        bad_telemetry_url["config"]["telemetry"]["url"] = 123
+        assert (await client.post("/api/settings/import", json=bad_telemetry_url)).status_code == 422
+
+        oversized = _backup_of_current_settings()
+        oversized["config"]["llm"]["analysis_prompt_template"] = "x" * (2 * 1024 * 1024 + 64)
+        assert (await client.post("/api/settings/import", json=oversized)).status_code == 413
+    finally:
+        publish_settings(settings, snapshot)
+
+
+@pytest.mark.asyncio
+async def test_settings_import_hardening_model_rollback_target_provider_workers_and_unchanged_auth(
+    client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from app.services.model_manager import model_manager
+
+    snapshot = settings.model_copy(deep=True)
+    original_active = model_manager.active_model_id
+    save_mock = AsyncMock()
+    reload_mock = AsyncMock()
+    monkeypatch.setattr(Settings, "save", save_mock)
+    monkeypatch.setattr("app.services.classifier_service.reload_classifier_out_of_band", reload_mock)
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+    settings.auth.session_version = 5
+    settings.classification.model = "mobilenet_v2_birds"
+    model_manager.active_model_id = "mobilenet_v2_birds"
+
+    class FakeClassifier:
+        def get_status(self):
+            return {
+                "available_providers": ["cpu"],
+                "host_available_providers": ["cuda", "cpu"],
+            }
+
+    monkeypatch.setattr("app.services.classifier_service.get_classifier", lambda: FakeClassifier())
+    try:
+        # Unchanged round-trip with session_version > 0 reports no changed_fields.
+        unchanged = _backup_of_current_settings()
+        resp = await client.post("/api/settings/import", json=unchanged)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["changed_fields"] == []
+
+        # Empty and retired classification.model keep active model with distinct warnings.
+        empty_model = _backup_of_current_settings()
+        empty_model["config"]["classification"]["model"] = "   "
+        resp = await client.post("/api/settings/import", json=empty_model)
+        assert resp.status_code == 200, resp.text
+        assert settings.classification.model == "mobilenet_v2_birds"
+        assert any("empty classifier model" in w for w in resp.json()["warnings"])
+
+        retired_model = _backup_of_current_settings()
+        retired_model["config"]["classification"]["model"] = "moganet_s_eu_common"
+        resp = await client.post("/api/settings/import", json=retired_model)
+        assert resp.status_code == 200, resp.text
+        assert settings.classification.model == "mobilenet_v2_birds"
+        assert any("retired" in w for w in resp.json()["warnings"])
+        assert not any("Download" in w for w in resp.json()["warnings"])
+
+        # Switching to an installed model validates inference_provider against the target model.
+        monkeypatch.setattr(model_manager, "is_classifier_installed", lambda m: m == "convnext_large_inat21")
+        monkeypatch.setattr(
+            "app.services.model_validation.host_eligible_providers",
+            lambda model_id, **_kw: ["cuda", "cpu"] if model_id == "convnext_large_inat21" else ["cpu"],
+        )
+        activate_ok = AsyncMock(return_value=True)
+        monkeypatch.setattr(model_manager, "activate_model", activate_ok)
+
+        switch_ok = _backup_of_current_settings()
+        switch_ok["config"]["classification"]["model"] = "convnext_large_inat21"
+        switch_ok["config"]["classification"]["inference_provider"] = "cuda"
+        resp = await client.post("/api/settings/import", json=switch_ok)
+        assert resp.status_code == 200, resp.text
+        assert settings.classification.model == "convnext_large_inat21"
+        assert settings.classification.inference_provider == "cuda"
+        assert resp.json()["warnings"] == []
+
+        # Reset to mobilenet_v2_birds and verify activation failure rolls back model and incompatible provider.
+        settings.classification.model = "mobilenet_v2_birds"
+        settings.classification.inference_provider = "auto"
+        model_manager.active_model_id = "mobilenet_v2_birds"
+        activate_fail = AsyncMock(return_value=False)
+        monkeypatch.setattr(model_manager, "activate_model", activate_fail)
+        save_mock.reset_mock()
+
+        switch_backup = _backup_of_current_settings()
+        switch_backup["config"]["classification"]["model"] = "convnext_large_inat21"
+        switch_backup["config"]["classification"]["inference_provider"] = "cuda"
+        resp = await client.post("/api/settings/import", json=switch_backup)
+        assert resp.status_code == 200, resp.text
+        assert settings.classification.model == "mobilenet_v2_birds"
+        assert settings.classification.inference_provider == "auto"
+        assert save_mock.await_count >= 2
+        assert any("could not be activated" in w for w in resp.json()["warnings"])
+
+        # Worker-count changes trigger full_restart=True.
+        reload_mock.reset_mock()
+        worker_backup = _backup_of_current_settings()
+        worker_backup["config"]["classification"]["live_worker_count"] = (
+            settings.classification.live_worker_count or 1
+        ) + 1
+        resp = await client.post("/api/settings/import", json=worker_backup)
+        assert resp.status_code == 200, resp.text
+        reload_mock.assert_awaited_once_with(full_restart=True)
+    finally:
+        model_manager.active_model_id = original_active
         publish_settings(settings, snapshot)
 
 

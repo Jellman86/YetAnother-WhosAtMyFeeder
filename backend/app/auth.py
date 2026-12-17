@@ -25,6 +25,23 @@ api_key_query = APIKeyQuery(name="api_key", auto_error=False)
 
 BCRYPT_MAX_PASSWORD_BYTES = 72
 BCRYPT_PASSWORD_MAX_BYTES_MESSAGE = "Password must use 72 UTF-8 bytes or fewer"
+AUTH_USERNAME_PATTERN = re.compile(r"^[a-zA-Z0-9_.-]+$")
+BCRYPT_HASH_PATTERN = re.compile(r"^\$2[aby]\$(?:0[4-9]|[12][0-9]|3[01])\$[./A-Za-z0-9]{21}[.Oeu][./A-Za-z0-9]{31}$")
+
+
+def is_valid_auth_username(username: Optional[str]) -> bool:
+    """Return True when username is non-empty, bounded, and contains only allowed characters."""
+    if not isinstance(username, str):
+        return False
+    stripped = username.strip()
+    return 1 <= len(stripped) <= 50 and bool(AUTH_USERNAME_PATTERN.fullmatch(stripped))
+
+
+def is_valid_bcrypt_hash(password_hash: Optional[str]) -> bool:
+    """Return True when password_hash is a well-formed 60-character bcrypt hash ($2a$, $2b$, or $2y$)."""
+    if not isinstance(password_hash, str):
+        return False
+    return bool(BCRYPT_HASH_PATTERN.fullmatch(password_hash))
 
 
 def validate_bcrypt_password_length(password: str) -> str:

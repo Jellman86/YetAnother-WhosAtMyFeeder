@@ -2708,7 +2708,11 @@ export interface components {
 };
     SettingsImportResponse: {
     changed_fields: Array<string>;
+    env_overridden_fields?: Array<string>;
+    reauth_required?: boolean;
+    restart_required_fields?: Array<string>;
     status: "imported";
+    warnings?: Array<string>;
 };
     SettingsResponse: {
     accessibility_dyslexia_font?: boolean | null;
@@ -6126,7 +6130,9 @@ export interface paths {
     get: {
       operationId: "export_settings_api_settings_export_get";
       path: never;
-      query: never;
+      query: {
+    include_secrets?: boolean;
+};
       requestBody: unknown;
       response: unknown;
     };

@@ -1251,3 +1251,184 @@ async def test_a_flood_on_the_refill_topic_is_dropped_beyond_a_few_in_flight(mon
     assert 0 < len(started) <= mqtt_module.MAX_REFILL_MESSAGES_IN_FLIGHT
     assert service.refill_messages_dropped == 50 - len(started)
     release.set()
+
+
+@pytest.mark.asyncio
+async def test_request_reconnect_interrupts_live_client_without_disconnect_method(monkeypatch):
+    service = MQTTService("test+reconnect-live")
+    exited_first = asyncio.Event()
+    connect_hosts: list[str] = []
+    connected_second = asyncio.Event()
+
+    class _FakeClient:
+        """Matches real aiomqtt.Client surface: no disconnect() method, cleanup via __aexit__."""
+
+        def __init__(self, **kwargs):
+            self.hostname = kwargs["hostname"]
+            self._never = asyncio.Event()
+
+        async def __aenter__(self):
+            connect_hosts.append(self.hostname)
+            if len(connect_hosts) == 2:
+                connected_second.set()
+            return self
+
+        async def __aexit__(self, *_exc):
+            if self.hostname == "broker-one":
+                exited_first.set()
+            return False
+
+        async def subscribe(self, _topic):
+            return None
+
+        @property
+        def messages(self):
+            async def _gen():
+                await self._never.wait()
+                if False:
+                    yield None
+
+            return _gen()
+
+    monkeypatch.setattr(mqtt_module, "Client", _FakeClient)
+    monkeypatch.setattr(mqtt_module.settings.frigate, "mqtt_server", "broker-one", raising=False)
+    monkeypatch.setattr(mqtt_module.settings.frigate, "mqtt_port", 1883, raising=False)
+    monkeypatch.setattr(mqtt_module.settings.frigate, "mqtt_auth", False, raising=False)
+    monkeypatch.setattr(mqtt_module.settings.frigate, "main_topic", "frigate", raising=False)
+    monkeypatch.setattr(mqtt_module.settings.frigate, "birdnet_enabled", False, raising=False)
+    monkeypatch.setattr(mqtt_module.settings.frigate, "refill_topic", "", raising=False)
+
+    runner = asyncio.create_task(service.start(event_processor=object()))
+    try:
+        while service.client is None:
+            await asyncio.sleep(0.01)
+        assert not hasattr(service.client, "disconnect")
+        monkeypatch.setattr(mqtt_module.settings.frigate, "mqtt_server", "broker-two", raising=False)
+        await service.request_reconnect(reason="settings_imported")
+        await asyncio.wait_for(exited_first.wait(), timeout=1.0)
+        await asyncio.wait_for(connected_second.wait(), timeout=1.0)
+        assert connect_hosts == ["broker-one", "broker-two"]
+        assert service._runner_task is runner
+    finally:
+        await service.stop()
+        await asyncio.wait_for(runner, timeout=1.0)
+
+
+@pytest.mark.asyncio
+async def test_request_reconnect_during_in_flight_connect_still_reconnects(monkeypatch):
+    service = MQTTService("test+reconnect-inflight")
+    connect_hosts: list[str] = []
+    first_subscribing = asyncio.Event()
+    allow_subscribe_finish = asyncio.Event()
+    connected_second = asyncio.Event()
+
+    class _FakeClient:
+        def __init__(self, **kwargs):
+            self.hostname = kwargs["hostname"]
+            self._never = asyncio.Event()
+
+        async def __aenter__(self):
+            connect_hosts.append(self.hostname)
+            if len(connect_hosts) == 2:
+                connected_second.set()
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+        async def subscribe(self, _topic):
+            if self.hostname == "broker-one" and not first_subscribing.is_set():
+                first_subscribing.set()
+                await allow_subscribe_finish.wait()
+            return None
+
+        @property
+        def messages(self):
+            async def _gen():
+                await self._never.wait()
+                if False:
+                    yield None
+
+            return _gen()
+
+    monkeypatch.setattr(mqtt_module, "Client", _FakeClient)
+    monkeypatch.setattr(mqtt_module.settings.frigate, "mqtt_server", "broker-one", raising=False)
+    monkeypatch.setattr(mqtt_module.settings.frigate, "mqtt_port", 1883, raising=False)
+    monkeypatch.setattr(mqtt_module.settings.frigate, "mqtt_auth", False, raising=False)
+    monkeypatch.setattr(mqtt_module.settings.frigate, "main_topic", "frigate", raising=False)
+    monkeypatch.setattr(mqtt_module.settings.frigate, "birdnet_enabled", False, raising=False)
+    monkeypatch.setattr(mqtt_module.settings.frigate, "refill_topic", "", raising=False)
+
+    runner = asyncio.create_task(service.start(event_processor=object()))
+    try:
+        await asyncio.wait_for(first_subscribing.wait(), timeout=1.0)
+        monkeypatch.setattr(mqtt_module.settings.frigate, "mqtt_server", "broker-two", raising=False)
+        await service.request_reconnect(reason="settings_imported")
+        allow_subscribe_finish.set()
+        await asyncio.wait_for(connected_second.wait(), timeout=1.0)
+        assert connect_hosts == ["broker-one", "broker-two"]
+    finally:
+        await service.stop()
+        await asyncio.wait_for(runner, timeout=1.0)
+
+
+@pytest.mark.asyncio
+async def test_request_reconnect_starts_service_after_initial_empty_broker_and_ignores_after_stop(monkeypatch):
+    service = MQTTService("test+reconnect-start")
+    started_event = asyncio.Event()
+    processor = object()
+
+    class _FakeClient:
+        def __init__(self, **_kwargs):
+            self._never = asyncio.Event()
+
+        async def __aenter__(self):
+            started_event.set()
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+        async def subscribe(self, _topic):
+            return None
+
+        @property
+        def messages(self):
+            async def _gen():
+                await self._never.wait()
+                if False:
+                    yield None
+
+            return _gen()
+
+    monkeypatch.setattr(mqtt_module, "Client", _FakeClient)
+    monkeypatch.setattr(mqtt_module.settings.frigate, "mqtt_server", "", raising=False)
+    monkeypatch.setattr(mqtt_module.settings.frigate, "mqtt_port", 1883, raising=False)
+    monkeypatch.setattr(mqtt_module.settings.frigate, "mqtt_auth", False, raising=False)
+    monkeypatch.setattr(mqtt_module.settings.frigate, "main_topic", "frigate", raising=False)
+    monkeypatch.setattr(mqtt_module.settings.frigate, "birdnet_enabled", False, raising=False)
+    monkeypatch.setattr(mqtt_module.settings.frigate, "refill_topic", "", raising=False)
+
+    # Initial start exits cleanly when mqtt_server is empty.
+    await service.start(event_processor=processor)
+    assert service.connection.state == "not_configured"
+    assert service._runner_task is None
+
+    # After import populates mqtt_server, request_reconnect starts the loop cleanly.
+    monkeypatch.setattr(mqtt_module.settings.frigate, "mqtt_server", "broker-restored", raising=False)
+    await service.request_reconnect(reason="settings_imported")
+    try:
+        await asyncio.wait_for(started_event.wait(), timeout=1.0)
+        assert service._runner_task is not None
+        assert not service._runner_task.done()
+    finally:
+        runner = service._runner_task
+        await service.stop()
+        if runner is not None:
+            await asyncio.wait_for(runner, timeout=1.0)
+
+    # Once stopped, a late request_reconnect must not restart the MQTT loop.
+    started_event.clear()
+    await service.request_reconnect(reason="late_after_stop")
+    assert service._runner_task is None
+    assert not started_event.is_set()
