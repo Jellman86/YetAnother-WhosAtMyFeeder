@@ -2539,10 +2539,10 @@
                 {$_('common.retry')}
             </button>
         </div>
+    {:else if loadedSpan === null && span === 'custom' && !activeCustomRange && !error}
+        <!-- Waiting for a valid custom range before the first measurement; avoid claiming zero visits. -->
     {:else if error && leaderboardRows.length === 0}
         <!-- The alert above says the rankings did not load; an empty board would claim they were measured. -->
-    {:else if loadedSpan === null && span === 'custom' && !activeCustomRange}
-        <!-- Waiting for a valid custom range before the first measurement; avoid claiming zero visits. -->
     {:else if leaderboardRows.length === 0}
         <!-- One block, so what follows the empty state sits under its rule, not a page gap and a second rule. -->
         <div data-leaderboard-empty-window>
