@@ -182,7 +182,7 @@ could not be asked. `frigate_event_check` says which, and the record words each 
 | `not_found` | Frigate answered 404. | "Frigate no longer has this event or media." |
 | `unreachable` | A connection to Frigate could not be made. | That it could not reach Frigate; check that Frigate is running. |
 | `timed_out` | Frigate did not answer in time. | That Frigate did not answer in time; reopen the record. |
-| `unauthorized` | Frigate answered 401 or 403. | That Frigate refused YA-WAMF's credentials; check `FRIGATE_AUTH_TOKEN`. |
+| `unauthorized` | Frigate answered 401 or 403. | That Frigate refused YA-WAMF's credentials; check `FRIGATE__FRIGATE_AUTH_TOKEN`. |
 | `failed` | Frigate answered with another error, such as a 5xx. | That Frigate answered with an error; check Frigate's log. |
 | `not_checked` | Frigate was not asked for this response. | That Frigate has not been asked yet; reopen the record. |
 

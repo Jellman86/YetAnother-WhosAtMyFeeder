@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SetupSectionState } from '../../api/setup';
-import { reviewStatusLabel, reviewStatusTone } from './review-status';
+import { reviewSettingsTargets, reviewStatusLabel, reviewStatusTone } from './review-status';
 
 const t = (key: string, options?: { default?: string }): string => options?.default ?? key;
 const section = (overrides: Partial<SetupSectionState>): SetupSectionState => ({ id: 'model', status: 'ok', detail_values: {}, ...overrides });
@@ -93,5 +93,42 @@ describe("the review's word for each section", () => {
         expect(reviewStatusLabel(row, t, 'queued')).toBe('Downloading');
         expect(reviewStatusTone(row, 'queued')).toBe('optional');
         expect(reviewStatusLabel(row, t, 'validating')).toBe('Being checked on this hardware');
+    });
+
+    it('surfaces direct Settings targets for incomplete credentialed integrations and notifications', () => {
+        expect(reviewSettingsTargets(section({
+            id: 'integrations',
+            status: 'attention',
+            detail_code: 'integrations_incomplete',
+            detail_values: { incomplete: 'eBird', settings_targets: 'integrations' }
+        }))).toEqual(['integrations']);
+
+        expect(reviewSettingsTargets(section({
+            id: 'integrations',
+            status: 'attention',
+            detail_code: 'integrations_incomplete',
+            detail_values: { incomplete: 'Notifications, Home Assistant weather', settings_targets: 'integrations,notifications' }
+        }))).toEqual(['integrations', 'notifications']);
+
+        // Fallback inference when settings_targets is absent.
+        expect(reviewSettingsTargets(section({
+            id: 'integrations',
+            status: 'attention',
+            detail_code: 'integrations_incomplete',
+            detail_values: { incomplete: 'Notifications' }
+        }))).toEqual(['notifications']);
+
+        expect(reviewSettingsTargets(section({
+            id: 'integrations',
+            status: 'attention',
+            detail_code: 'integrations_incomplete',
+            detail_values: { incomplete: 'BirdNET-Go' }
+        }))).toEqual([]);
+
+        expect(reviewSettingsTargets(section({
+            id: 'integrations',
+            status: 'ok',
+            detail_code: 'integrations_configured'
+        }))).toEqual([]);
     });
 });

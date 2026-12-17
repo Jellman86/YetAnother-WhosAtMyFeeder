@@ -4,16 +4,18 @@
     import { fetchSettings, updateSettings, type SettingsUpdate } from '../../api/settings';
     import { checkBirdNetReachability, testBirdNET, testMQTTPublish } from '../../api/maintenance';
     import { setupWizardStore } from '../../stores/setup_wizard.svelte';
+    import { settingsSectionPlace } from '../../settings/settings-place';
     import { runSequentialDiagnostic, type DiagnosticResult, type DiagnosticStage, type DiagnosticStep } from '../../utils/diagnostic-runner';
     import DiagnosticDialog from '../DiagnosticDialog.svelte';
     import WizardStepLayout from './WizardStepLayout.svelte';
     import { loadBlockedReason } from './continue-blocked';
     import WizardLoadState, { type WizardLoadStatus } from './WizardLoadState.svelte';
 
-    type IntegrationId = 'birdnet' | 'ebird' | 'inaturalist' | 'birdweather' | 'ai';
+    type IntegrationId = 'birdnet' | 'ha_weather' | 'ebird' | 'inaturalist' | 'birdweather' | 'ai';
 
     let birdnetEnabled = $state(false);
     let birdnetUrl = $state('');
+    let haWeatherEnabled = $state(false);
     let ebirdEnabled = $state(false);
     let inaturalistEnabled = $state(false);
     let birdweatherEnabled = $state(false);
@@ -28,6 +30,7 @@
 
     let integrations = $derived([
         { id: 'birdnet' as const, name: 'BirdNET-Go', get: () => birdnetEnabled, set: (value: boolean) => (birdnetEnabled = value), note: $_('setup.integrations.note_birdnet', { default: 'Confirms what the camera saw with what the microphone heard.' }) },
+        { id: 'ha_weather' as const, name: $_('settings.integrations.ha_weather.title', { default: 'Home Assistant weather' }), get: () => haWeatherEnabled, set: (value: boolean) => (haWeatherEnabled = value), note: $_('setup.integrations.note_ha_weather', { default: 'Use weather and light sensors from Home Assistant. Add the URL, token and entity in Settings.' }) },
         { id: 'ebird' as const, name: 'eBird', get: () => ebirdEnabled, set: (value: boolean) => (ebirdEnabled = value), note: $_('setup.integrations.note_ebird', { default: 'Nearby sightings, maps and an optional range filter. Add an API key in Settings.' }) },
         { id: 'inaturalist' as const, name: 'iNaturalist', get: () => inaturalistEnabled, set: (value: boolean) => (inaturalistEnabled = value), note: $_('setup.integrations.note_inat', { default: 'Owner-reviewed submissions. Connect your account in Settings.' }) },
         { id: 'birdweather' as const, name: 'BirdWeather', get: () => birdweatherEnabled, set: (value: boolean) => (birdweatherEnabled = value), note: $_('setup.integrations.note_bw', { default: 'Report to community stations. Add a station token in Settings.' }) },
@@ -40,6 +43,7 @@
             const settings = await fetchSettings();
             birdnetEnabled = settings.birdnet_enabled ?? false;
             birdnetUrl = settings.birdnet_url ?? '';
+            haWeatherEnabled = settings.ha_weather_enabled ?? false;
             ebirdEnabled = settings.ebird_enabled ?? false;
             inaturalistEnabled = settings.inaturalist_enabled ?? false;
             birdweatherEnabled = settings.birdweather_enabled ?? false;
@@ -92,6 +96,7 @@
             const payload: SettingsUpdate = {
                 birdnet_enabled: birdnetEnabled,
                 birdnet_url: birdnetUrl.trim(),
+                ha_weather_enabled: haWeatherEnabled,
                 ebird_enabled: ebirdEnabled,
                 inaturalist_enabled: inaturalistEnabled,
                 birdweather_enabled: birdweatherEnabled,
@@ -109,6 +114,8 @@
 {#snippet integrationIcon(id: IntegrationId)}
     {#if id === 'birdnet'}
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 12h2m2-4v8m4-11v14m4-11v8m4-6v4m2-2h-2" /></svg>
+    {:else if id === 'ha_weather'}
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5" /><path d="M5 10v9h14v-9" /><path d="M10 19v-5h4v5" /></svg>
     {:else if id === 'ebird'}
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19c5-1 9-5 10-10 2 0 4-1 5-3-4-1-7 0-9 2-2-1-5-1-7 1 2 1 3 3 3 5 0 2-1 4-2 5Z" /><path d="M14 10h.01" /></svg>
     {:else if id === 'inaturalist'}
@@ -164,7 +171,10 @@
 
         <p class="flex items-start gap-2 text-xs leading-relaxed text-muted">
             <svg class="mt-0.5 h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M10.3 3.7 2.6 17a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 3.7a2 2 0 0 0-3.4 0Z" /></svg>
-            <span>{$_('setup.integrations.notifications_note', { default: 'Notification channels are configured under Settings → Notifications. Home Assistant is installed and configured externally; see the integration guide.' })}</span>
+            <span>{$_('setup.integrations.notifications_note', {
+                values: { place: settingsSectionPlace('notifications', $_) },
+                default: 'Notification channels are configured under {place}.'
+            })}</span>
         </p>
     </WizardLoadState>
 </WizardStepLayout>

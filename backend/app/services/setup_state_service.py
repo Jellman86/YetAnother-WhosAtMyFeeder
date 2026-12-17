@@ -13,6 +13,7 @@ Frigate/MQTT/model.
 
 from __future__ import annotations
 
+import math
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -22,7 +23,7 @@ from app.services.model_manager import is_retired_model, registry_artifact_kind,
 from app.services.model_readiness import ModelReadiness
 
 # Section ids line up with the wizard steps (welcome/language is not a config section).
-SETUP_SECTION_IDS = ("account", "connection", "cameras", "model", "quality", "integrations")
+SETUP_SECTION_IDS = ("account", "connection", "cameras", "location", "model", "quality", "integrations")
 
 SectionStatus = Literal["ok", "attention", "optional"]
 
@@ -131,6 +132,60 @@ def _cameras(settings) -> SetupSectionState:
             id="cameras", status="ok", detail=label, detail_code="cameras_count", detail_values={"count": len(cameras)}
         )
     return SetupSectionState(id="cameras", status="ok", detail="All cameras", detail_code="cameras_all")
+
+
+def _valid_coordinates(latitude: float | None, longitude: float | None) -> bool:
+    if latitude is None or longitude is None:
+        return False
+    return (
+        math.isfinite(latitude)
+        and math.isfinite(longitude)
+        and -90.0 <= latitude <= 90.0
+        and -180.0 <= longitude <= 180.0
+    )
+
+
+def _location(settings) -> SetupSectionState:
+    location = settings.location
+    place = ", ".join(part for part in ((location.state or "").strip(), (location.country or "").strip()) if part)
+    if location.automatic:
+        if place:
+            return SetupSectionState(
+                id="location",
+                status="ok",
+                detail=f"Auto-detect ({place})",
+                detail_code="location_auto_resolved",
+                detail_values={"place": place},
+            )
+        return SetupSectionState(
+            id="location",
+            status="ok",
+            detail="Auto-detect",
+            detail_code="location_auto",
+        )
+    if _valid_coordinates(location.latitude, location.longitude):
+        if place:
+            return SetupSectionState(
+                id="location",
+                status="ok",
+                detail=place,
+                detail_code="location_manual_place",
+                detail_values={"place": place},
+            )
+        coords = f"{location.latitude:.2f}, {location.longitude:.2f}"
+        return SetupSectionState(
+            id="location",
+            status="ok",
+            detail=coords,
+            detail_code="location_manual_coords",
+            detail_values={"coords": coords},
+        )
+    return SetupSectionState(
+        id="location",
+        status="attention",
+        detail="Enter latitude and longitude",
+        detail_code="location_missing",
+    )
 
 
 def _model(settings, active_model_id: str | None, readiness: ModelReadiness | None) -> SetupSectionState:
@@ -258,6 +313,11 @@ def _integrations(settings) -> SetupSectionState:
                 )
         (configured if notification_ready else incomplete).append("Notifications")
 
+    if settings.ha_weather.enabled:
+        ha_ready = settings.ha_weather.is_usable() and (
+            settings.ha_weather.has_weather_source() or bool((settings.ha_weather.illuminance_entity or "").strip())
+        )
+        (configured if ha_ready else incomplete).append("Home Assistant weather")
     if settings.ebird.enabled:
         (configured if settings.ebird.api_key else incomplete).append("eBird")
     if settings.inaturalist.enabled:
@@ -273,12 +333,26 @@ def _integrations(settings) -> SetupSectionState:
         detail = f"Needs setup: {', '.join(incomplete)}"
         if configured:
             detail += f" · Configured: {', '.join(configured)}"
+        settings_targets: list[str] = []
+        if any(
+            name in incomplete
+            for name in ("Home Assistant weather", "eBird", "iNaturalist", "BirdWeather", "AI analysis")
+        ):
+            settings_targets.append("integrations")
+        if "Notifications" in incomplete:
+            settings_targets.append("notifications")
+        detail_values: dict[str, str | int] = {
+            "incomplete": ", ".join(incomplete),
+            "configured": ", ".join(configured),
+        }
+        if settings_targets:
+            detail_values["settings_targets"] = ",".join(settings_targets)
         return SetupSectionState(
             id="integrations",
             status="attention",
             detail=detail,
             detail_code="integrations_incomplete",
-            detail_values={"incomplete": ", ".join(incomplete), "configured": ", ".join(configured)},
+            detail_values=detail_values,
         )
     if configured:
         return SetupSectionState(
@@ -315,6 +389,7 @@ def compute_setup_state(
             _account(settings),
             _connection(settings, connections),
             _cameras(settings),
+            _location(settings),
             _model(settings, active_model_id, model_readiness),
             _quality(settings),
             _integrations(settings),

@@ -1,18 +1,20 @@
 <script lang="ts">
     import DialogCloseButton from '../DialogCloseButton.svelte';
     import { onMount } from 'svelte';
-    import { _ } from 'svelte-i18n';
+    import { _, locale } from 'svelte-i18n';
     import { fade } from 'svelte/transition';
     import { trapFocus } from '../../utils/focus-trap';
     import { registerModalHistory } from '../../utils/modal-history';
     import { portal } from '../../utils/portal';
     import { setupWizardStore } from '../../stores/setup_wizard.svelte';
     import { authStore } from '../../stores/auth.svelte';
+    import { settingsSectionPlace } from '../../settings/settings-place';
     import BrandMark from '../BrandMark.svelte';
     import WelcomeStep from './WelcomeStep.svelte';
     import AccountStep from './AccountStep.svelte';
     import ConnectionStep from './ConnectionStep.svelte';
     import CamerasStep from './CamerasStep.svelte';
+    import LocationStep from './LocationStep.svelte';
     import ModelStep from './ModelStep.svelte';
     import QualityStep from './QualityStep.svelte';
     import IntegrationsStep from './IntegrationsStep.svelte';
@@ -34,6 +36,8 @@
         return $_(`setup.step_names.${id}`, { default: id });
     }
 
+    let wizardPlace = $derived(`${$_('nav.settings', { default: 'Settings' })} → ${$_('nav.setup_wizard', { default: 'Setup wizard' })}`);
+
     // Skipping is honest about its one consequence: leaving first-run before
     // the account step runs the app without a password until one is set in
     // Settings. Everything else the wizard covers is configurable later, and
@@ -43,7 +47,9 @@
         skipError = null;
         try {
             if (authStore.needsInitialSetup) {
+                if ($locale) setupWizardStore.recordFirstRunLocale($locale);
                 await authStore.completeInitialSetup({ username: 'admin', password: null, enableAuth: false });
+                await setupWizardStore.syncFirstRunLocaleDefaults();
             }
             setupWizardStore.close();
         } catch (err) {
@@ -158,9 +164,15 @@
                     </p>
                     <p id="skip-setup-body" class="mt-1 text-sm leading-relaxed text-muted">
                         {#if authStore.needsInitialSetup}
-                            {$_('setup.skip_confirm_body_no_account', { default: 'The app will run without a password until you set one under Settings → Access & privacy. Everything this wizard covers can be configured later, and you can re-run it any time from Settings → Setup wizard.' })}
+                            {$_('setup.skip_confirm_body_no_account', {
+                                values: { access: settingsSectionPlace('access', $_), wizard: wizardPlace },
+                                default: 'The app will run without a password until you set one under {access}. Everything this wizard covers can be configured later, and you can re-run it any time from {wizard}.'
+                            })}
                         {:else}
-                            {$_('setup.skip_confirm_body', { default: 'Everything this wizard covers can be configured later, and you can re-run it any time from Settings → Setup wizard.' })}
+                            {$_('setup.skip_confirm_body', {
+                                values: { wizard: wizardPlace },
+                                default: 'Everything this wizard covers can be configured later, and you can re-run it any time from {wizard}.'
+                            })}
                         {/if}
                     </p>
                 </div>
@@ -194,6 +206,8 @@
                         <ConnectionStep />
                     {:else if step.id === 'cameras'}
                         <CamerasStep />
+                    {:else if step.id === 'location'}
+                        <LocationStep />
                     {:else if step.id === 'model'}
                         <ModelStep />
                     {:else if step.id === 'quality'}

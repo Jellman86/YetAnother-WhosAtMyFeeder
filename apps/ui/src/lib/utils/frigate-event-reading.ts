@@ -50,7 +50,7 @@ export function frigateEventNotice(reading: FrigateEventReading, t: Translate): 
             });
         case 'unauthorized':
             return t('detection.upstream_check.unauthorized', {
-                default: 'Frigate refused YA-WAMF’s credentials, so it is not known whether it still has this event. Check FRIGATE_AUTH_TOKEN in the environment YA-WAMF starts with, restart it, then reopen this record.'
+                default: 'Frigate refused YA-WAMF’s credentials, so it is not known whether it still has this event. Check FRIGATE__FRIGATE_AUTH_TOKEN in the environment YA-WAMF starts with, restart it, then reopen this record.'
             });
         case 'failed':
             return t('detection.upstream_check.failed', {

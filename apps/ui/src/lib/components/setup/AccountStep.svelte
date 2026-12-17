@@ -4,6 +4,7 @@
     import { authStore } from '../../stores/auth.svelte';
     import { setupWizardStore } from '../../stores/setup_wizard.svelte';
     import { AUTH_PASSWORD_REQUIREMENTS, passwordProblemMessage, validateAuthPasswordPolicy } from '../../auth-password-policy';
+    import { settingsSectionPlace } from '../../settings/settings-place';
     import WizardStepLayout from './WizardStepLayout.svelte';
 
     let alreadyConfigured = $derived(!authStore.needsInitialSetup);
@@ -18,6 +19,7 @@
     async function save() {
         error = null;
         if (alreadyConfigured) {
+            await setupWizardStore.syncFirstRunLocaleDefaults();
             setupWizardStore.completeStep();
             return;
         }
@@ -40,6 +42,7 @@
                 password: skipAuth ? null : password,
                 enableAuth: !skipAuth
             });
+            await setupWizardStore.syncFirstRunLocaleDefaults();
             await setupWizardStore.refresh();
             setupWizardStore.completeStep();
         } catch (err) {
@@ -51,7 +54,7 @@
 </script>
 
 <WizardStepLayout
-    title={$_('setup.account.title', { default: 'Owner account and access' })}
+    title={$_('setup.account.title', { default: 'Owner account' })}
     description={$_('setup.account.description', {
         default: 'Protect the dashboard with an owner password, or run without authentication on a trusted network.'
     })}
@@ -60,7 +63,10 @@
 >
     {#if alreadyConfigured}
         <div class="rounded-md bg-accent-soft p-3 text-sm text-accent-ink">
-            {$_('setup.account.already', { default: 'Authentication is already configured. Manage it in Settings → Access & privacy.' })}
+            {$_('setup.account.already', {
+                values: { place: settingsSectionPlace('access', $_) },
+                default: 'Authentication is already configured. Manage it in {place}.'
+            })}
         </div>
     {:else}
         {#if !skipAuth}

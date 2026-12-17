@@ -20,8 +20,8 @@
     "model_chosen": "Elegido"
   },
   "account": {
-    "title": "Cuenta de administrador y acceso",
-    "already": "La autenticación ya está configurada. Gestiónala en Ajustes → Acceso y privacidad.",
+    "title": "Cuenta del propietario",
+    "already": "La autenticación ya está configurada. Gestiónala en {place}.",
     "description": "Protege el panel con una contraseña de propietario o úsalo sin autenticación en una red de confianza."
   },
   "connection": {
@@ -33,7 +33,7 @@
     "mqtt_password": "Contraseña",
     "mqtt_password_saved": "La contraseña guardada se conservará salvo que introduzcas otra.",
     "description": "YA-WAMF lee las detecciones de Frigate por MQTT y obtiene las instantáneas de su API. Indica la dirección de ambos y luego haz la prueba.",
-    "frigate_auth_hint": "Si tu Frigate requiere iniciar sesión, define FRIGATE_AUTH_TOKEN en el entorno con el que arranca YA-WAMF, reinícialo y vuelve a probar.",
+    "frigate_auth_hint": "Si tu Frigate requiere iniciar sesión, define FRIGATE__FRIGATE_AUTH_TOKEN en el entorno con el que arranca YA-WAMF, reinícialo y vuelve a probar.",
     "frigate_auth_link": "Variables de entorno",
     "frigate_fail": "No se pudo contactar con Frigate",
     "frigate_url": "URL de Frigate",
@@ -44,13 +44,14 @@
     "frigate_ok": "Conectado a Frigate {version}",
     "blocked": "Guarda y prueba la conexión para continuar, o elige «Configurar más tarde».",
     "later": "Configurar más tarde",
-    "later_note": "¿No tienes Frigate o el broker a mano? Elige «Configurar más tarde». Hasta que ambos estén conectados en Ajustes → Cámaras y conexión, no llegarán visitas, no se podrán obtener fotos ni clips, y el paso de cámaras no podrá mostrar tus cámaras.",
+    "later_note": "¿No tienes Frigate o el broker a mano? Elige «Configurar más tarde». Hasta que ambos estén conectados en {place}, no llegarán visitas, no se podrán obtener fotos ni clips, y el paso de cámaras no podrá mostrar tus cámaras.",
     "check_frigate": "API de Frigate",
-    "check_mqtt": "Broker MQTT"
+    "check_mqtt": "Broker MQTT",
+    "external_url_toggle": "Opcional: enlace del navegador a Frigate"
   },
   "cameras": {
     "title": "Cámaras y detección",
-    "description": "Elige las cámaras de Frigate que vigilará YA-WAMF. Los filtros avanzados de detección y clasificación permanecen en los ajustes de Detección.",
+    "description": "Elige las cámaras de Frigate que vigilará YA-WAMF. El control más fino sobre lo que se guarda está en {place}.",
     "gates_hint": "¿Faltan detecciones? Los propios filtros min_score / threshold / min_initialized de Frigate deciden si una instantánea llega alguna vez a YA-WAMF.",
     "gates_link": "Guía de ajuste →",
     "list": "Cámaras (separadas por comas)",
@@ -85,9 +86,8 @@
     "validation_success": "La validación de hardware se completó correctamente.",
     "verified": "Proveedores validados: {list}",
     "location_title": "Ubicación del comedero",
-    "location_hint": "Al validar o continuar se guardan primero estas coordenadas, las mismas de {place}. Este modelo no utiliza la fecha ni un radio de precisión.",
-    "location_incomplete": "Introduce la latitud y la longitud, o deja ambos campos vacíos.",
-    "location_empty": "No se utilizará la ubicación: este modelo identifica aves sin ella.",
+    "location_hint": "Este modelo utiliza las coordenadas guardadas del comedero (la misma ubicación que en {place}). No usa la fecha ni un radio de precisión.",
+    "location_empty": "Todavía no hay coordenadas guardadas, por lo que este modelo identificará aves sin ubicación hasta que las añadas.",
     "ram_note": "Se recomiendan unos {ram} MB de RAM.",
     "phase_starting": "Iniciando la comprobación…",
     "phase_preparing": "Preparando la comprobación…",
@@ -108,13 +108,23 @@
     "blocked_no_model": "Elige un modelo para continuar, u omite este paso para conservar el modelo que se usa ahora.",
     "blocked_download": "Descarga este modelo para continuar, u omite este paso para conservar el modelo que se usa ahora.",
     "blocked_check": "Comprueba este modelo en este hardware para continuar, u omite este paso para conservar el modelo que se usa ahora.",
-    "blocked_location": "Introduce la latitud y la longitud del comedero para continuar, o deja ambas vacías.",
     "blocked_provider": "Este equipo no tiene el dispositivo elegido. Elige otro, o Automático, para continuar.",
-    "download_needed": "requiere descarga"
+    "download_needed": "requiere descarga",
+    "location_saved": "Ubicación del comedero guardada: {location}.",
+    "set_location": "Configurar ubicación del comedero",
+    "change_location": "Cambiar ubicación"
   },
   "quality": {
     "title": "Mejores capturas disponibles",
-    "description": "YA-WAMF puede elegir automáticamente el fotograma grabado más nítido y el mejor recorte fiable del ave tras cada evento."
+    "description": "YA-WAMF puede elegir automáticamente el fotograma grabado más nítido y el mejor recorte fiable del ave tras cada evento.",
+    "storage_limit_label": "Límite de almacenamiento de fotos y vídeos",
+    "storage_limit_help": "Opcional. Cuando las fotos y vídeos guardados superan este tamaño, se eliminan primero los más antiguos.",
+    "storage_unlimited": "Sin límite",
+    "storage_preset_gb": "{gb} GB",
+    "storage_custom_gb": "{gb} GB (actual)",
+    "finder_installed": "Hay un localizador de aves instalado y listo para recortar primeros planos junto con las pistas de seguimiento de Frigate.",
+    "finder_missing": "Aún no hay ningún localizador de aves instalado, así que las mejores capturas usarán las pistas de Frigate hasta que descargues uno en {place}.",
+    "open_models": "Abrir Modelos en Ajustes"
   },
   "integrations": {
     "title": "Integraciones",
@@ -127,7 +137,8 @@
     "note_bw": "Envía informes a estaciones comunitarias. Añade un token de estación en Ajustes.",
     "note_ebird": "Avistamientos cercanos, mapas y un filtro de área opcional. Añade una clave de API en Ajustes.",
     "note_inat": "Envíos revisados por el propietario. Conecta tu cuenta en Ajustes.",
-    "notifications_note": "Los canales de notificación se configuran en Ajustes → Notificaciones. Home Assistant se instala y configura por separado; consulta la guía de integración."
+    "notifications_note": "Los canales de notificación se configuran en {place}.",
+    "note_ha_weather": "Usa sensores de clima y luz de Home Assistant. Añade la URL, el token y la entidad en Ajustes."
   },
   "history": {
     "title": "Importar detecciones existentes",
@@ -171,19 +182,24 @@
       "integrations_birdnet_listening": "BirdNET-Go escucha por MQTT, sin URL para comprobarlo",
       "integrations_none": "Ninguna activada",
       "frigate": "Frigate",
-      "connection_unreachable": "No se pudo conectar con: {items}. Comprueba las direcciones y que ambos estén en marcha."
+      "connection_unreachable": "No se pudo conectar con: {items}. Comprueba las direcciones y que ambos estén en marcha.",
+      "location_auto": "Detección automática",
+      "location_auto_resolved": "Detección automática ({place})",
+      "location_missing": "Introduce latitud y longitud"
     },
     "description": "Este es el estado de cada sección. Entra en cualquiera para cambiarla; no afecta a nada más.",
     "done": "Listo",
     "edit": "Revisar",
     "finish": "Finalizar",
-    "title": "Revisar configuración"
+    "title": "Revisar configuración",
+    "open_in_settings": "Abrir en Ajustes",
+    "open_section_in_settings": "Abrir {section}"
   },
   "skip": "Omitir configuración",
   "skip_failed": "No se pudo omitir: no se pudo contactar con el servidor.",
   "skip_confirm_title": "¿Omitir la configuración y abrir la aplicación?",
-  "skip_confirm_body_no_account": "La aplicación funcionará sin contraseña hasta que definas una en Ajustes → Acceso y privacidad. Todo lo que cubre este asistente puede configurarse después, y puedes volver a ejecutarlo desde Ajustes → Asistente de configuración.",
-  "skip_confirm_body": "Todo lo que cubre este asistente puede configurarse después, y puedes volver a ejecutarlo desde Ajustes → Asistente de configuración.",
+  "skip_confirm_body_no_account": "La aplicación funcionará sin contraseña hasta que definas una en {access}. Todo lo que cubre este asistente puede configurarse después, y puedes volver a ejecutarlo en cualquier momento desde {wizard}.",
+  "skip_confirm_body": "Todo lo que cubre este asistente puede configurarse después, y puedes volver a ejecutarlo en cualquier momento desde {wizard}.",
   "skip_confirm_action": "Omitir y abrir la aplicación",
   "back": "Atrás",
   "continue": "Continuar",
@@ -216,7 +232,8 @@
     "quality": "Instantáneas",
     "integrations": "Integraciones",
     "history": "Opcionales",
-    "review": "Revisión"
+    "review": "Revisión",
+    "location": "Ubicación"
   },
   "blocked": {
     "loading": "Podrás continuar cuando se hayan cargado los ajustes actuales.",
@@ -225,5 +242,15 @@
   "extras": {
     "title": "Extras opcionales",
     "description": "Dos opciones antes de terminar. Ambas están desactivadas salvo que las actives, y ambas se pueden cambiar después en Ajustes."
+  },
+  "location": {
+    "title": "Ubicación y unidades",
+    "description": "Se usa para el clima de cada visita, las listas regionales de aves y los modelos que usan la ubicación.",
+    "mode_manual": "Coordenadas manuales",
+    "coordinates_title": "Coordenadas del comedero",
+    "manual_required": "Introduce latitud y longitud, o cambia a Detección automática.",
+    "blocked_manual": "Introduce latitud y longitud para continuar, o elige Detección automática.",
+    "resolved_place": "Región detectada: {place}",
+    "resolve_offline": "No se pudo consultar el nombre de la región ahora. Tus coordenadas se guardarán igualmente."
   }
 }

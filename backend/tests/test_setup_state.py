@@ -11,8 +11,10 @@ from app.config_models import (
     ClassificationSettings,
     EbirdSettings,
     FrigateSettings,
+    HomeAssistantWeatherSettings,
     InaturalistSettings,
     LLMSettings,
+    LocationSettings,
     NotificationSettings,
 )
 from app.models.service_connections import FrigateApiStatus, MqttConnectionStatus, ServiceConnectionsResponse
@@ -155,6 +157,59 @@ def test_cameras_ok_and_counts():
     assert cameras.detail_values == {"count": 2}
 
 
+def test_location_ok_when_automatic_with_or_without_resolved_place():
+    auto_only = _by_id(compute_setup_state(_settings(location=LocationSettings(automatic=True))))["location"]
+    assert auto_only.status == "ok"
+    assert auto_only.detail_code == "location_auto"
+
+    auto_resolved = _by_id(
+        compute_setup_state(
+            _settings(location=LocationSettings(automatic=True, state="Oregon", country="United States"))
+        )
+    )["location"]
+    assert auto_resolved.status == "ok"
+    assert auto_resolved.detail_code == "location_auto_resolved"
+    assert auto_resolved.detail_values == {"place": "Oregon, United States"}
+
+
+def test_location_ok_when_manual_with_valid_coordinates():
+    with_place = _by_id(
+        compute_setup_state(
+            _settings(
+                location=LocationSettings(
+                    automatic=False,
+                    latitude=51.5,
+                    longitude=-0.12,
+                    state="England",
+                    country="United Kingdom",
+                )
+            )
+        )
+    )["location"]
+    assert with_place.status == "ok"
+    assert with_place.detail_code == "location_manual_place"
+    assert with_place.detail_values == {"place": "England, United Kingdom"}
+
+    coords_only = _by_id(
+        compute_setup_state(_settings(location=LocationSettings(automatic=False, latitude=12.5, longitude=-45.25)))
+    )["location"]
+    assert coords_only.status == "ok"
+    assert coords_only.detail_code == "location_manual_coords"
+    assert coords_only.detail_values == {"coords": "12.50, -45.25"}
+
+
+def test_location_needs_attention_when_manual_without_valid_coordinates():
+    missing = _by_id(compute_setup_state(_settings(location=LocationSettings(automatic=False))))["location"]
+    assert missing.status == "attention"
+    assert missing.detail_code == "location_missing"
+
+    out_of_range = _by_id(
+        compute_setup_state(_settings(location=LocationSettings(automatic=False, latitude=95.0, longitude=10.0)))
+    )["location"]
+    assert out_of_range.status == "attention"
+    assert out_of_range.detail_code == "location_missing"
+
+
 def test_a_model_that_is_naming_birds_is_ok_and_says_running():
     state = compute_setup_state(_settings(), active_model_id="small_birds", model_readiness="running")
 
@@ -295,6 +350,60 @@ def test_integrations_need_attention_when_enabled_without_required_credentials()
     assert integrations.detail_code == "integrations_incomplete"
     for name in ("BirdNET-Go", "eBird", "BirdWeather", "AI analysis"):
         assert name in integrations.detail
+    assert integrations.detail_values["settings_targets"] == "integrations"
+
+
+def test_integrations_ha_weather_readiness_and_settings_targets():
+    frigate = FrigateSettings(frigate_url="http://frigate:5000", camera=["front"], birdnet_enabled=False)
+
+    incomplete_ha = compute_setup_state(
+        _settings(
+            frigate=frigate,
+            ha_weather=HomeAssistantWeatherSettings(enabled=True, base_url="http://ha:8123", access_token="tok"),
+        )
+    )
+    section = _by_id(incomplete_ha)["integrations"]
+    assert section.status == "attention"
+    assert "Home Assistant weather" in section.detail
+    assert section.detail_values["settings_targets"] == "integrations"
+
+    ready_ha = compute_setup_state(
+        _settings(
+            frigate=frigate,
+            ha_weather=HomeAssistantWeatherSettings(
+                enabled=True,
+                base_url="http://ha:8123",
+                access_token="tok",
+                weather_entity="weather.home",
+            ),
+        )
+    )
+    ready_section = _by_id(ready_ha)["integrations"]
+    assert ready_section.status == "ok"
+    assert "Home Assistant weather" in ready_section.detail
+
+    notifications = NotificationSettings()
+    notifications.discord.enabled = True
+    notif_only = compute_setup_state(_settings(frigate=frigate, notifications=notifications))
+    assert _by_id(notif_only)["integrations"].detail_values["settings_targets"] == "notifications"
+
+    both = compute_setup_state(
+        _settings(
+            frigate=frigate,
+            notifications=notifications,
+            ebird=EbirdSettings(enabled=True),
+        )
+    )
+    assert _by_id(both)["integrations"].detail_values["settings_targets"] == "integrations,notifications"
+
+    birdnet_only = compute_setup_state(
+        _settings(
+            frigate=FrigateSettings(
+                frigate_url="http://frigate:5000", camera=["front"], birdnet_enabled=True, audio_topic=""
+            )
+        )
+    )
+    assert "settings_targets" not in _by_id(birdnet_only)["integrations"].detail_values
 
 
 def test_integrations_ok_only_when_enabled_integrations_have_required_configuration():
