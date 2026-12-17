@@ -95,6 +95,7 @@ class ClassifierWorkerClient:
         self._busy = False
         self._current_request_id: str | None = None
         self._exit_code: int | None = None
+        self._signalled_by_owner = False
         # A decoded retirement record the supervisor has not consumed yet.
         # The watchdog leaves such a worker to the consumer: replacing it
         # first would drop the assignment the record is validated against.
@@ -184,15 +185,18 @@ class ClassifierWorkerClient:
         if cancelled:
             raise asyncio.CancelledError
 
-    def _signal_process(self, *, kill: bool) -> None:
+    def _signal_process(self, *, kill: bool) -> bool:
         try:
             if kill:
-                kill_child(self._process)
+                signalled = kill_child(self._process)
             else:
-                terminate_child(self._process)
+                signalled = terminate_child(self._process)
         except ProcessLookupError:
             # The process may exit between checking returncode and signalling.
-            pass
+            return False
+        if signalled:
+            self._signalled_by_owner = True
+        return signalled
 
     async def _stop_process(self, *, kill: bool) -> None:
         self._signal_process(kill=kill)
@@ -217,6 +221,7 @@ class ClassifierWorkerClient:
             "last_stderr_monotonic": self._last_stderr_monotonic,
             "heartbeat_timeout_seconds": self.heartbeat_timeout_seconds,
             "exit_code": self._exit_code,
+            "signalled_by_owner": self._signalled_by_owner,
             "pending_retirement": self._pending_retirement,
             "recent_stderr_excerpt": self._stderr_excerpt(),
             "stderr_truncated_bytes": self._stderr_truncated_bytes,

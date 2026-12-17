@@ -49,7 +49,7 @@ async def test_cleanup_signal_after_a_native_fault_keeps_the_real_exit_status(mo
         _block_until_exited_unreaped(process.pid)
         assert process.returncode is None
 
-        stop(process)
+        assert stop(process) is False
 
         release.set()
         assert await asyncio.wait_for(process.wait(), 10) == -signal.SIGABRT
@@ -65,7 +65,7 @@ async def test_cleanup_signal_after_a_native_fault_keeps_the_real_exit_status(mo
 async def test_cleanup_signal_reaches_a_running_child(stop, expected):
     process = await asyncio.create_subprocess_exec(sys.executable, "-c", "import time; time.sleep(30)")
     try:
-        stop(process)
+        assert stop(process) is True
         assert await asyncio.wait_for(process.wait(), 10) == expected
     finally:
         if process.returncode is None:
@@ -78,8 +78,8 @@ async def test_cleanup_signal_is_a_no_op_once_the_exit_is_collected():
     process = await asyncio.create_subprocess_exec(sys.executable, "-c", "pass")
     assert await asyncio.wait_for(process.wait(), 10) == 0
 
-    kill_child(process)
-    terminate_child(process)
+    assert kill_child(process) is False
+    assert terminate_child(process) is False
 
     assert process.returncode == 0
 
@@ -100,7 +100,7 @@ class _ProcessDouble:
 def test_cleanup_signal_delegates_to_a_process_double():
     process = _ProcessDouble()
 
-    kill_child(process)
-    terminate_child(process)
+    assert kill_child(process) is True
+    assert terminate_child(process) is True
 
     assert process.calls == ["kill", "terminate"]

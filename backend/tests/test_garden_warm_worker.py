@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import sys
 import textwrap
 
 import numpy as np
@@ -622,9 +623,9 @@ async def test_an_unusable_recording_is_a_result_and_keeps_the_motion_worker(mot
 
 
 @pytest.mark.asyncio
-async def test_garden_worker_exits_zero_on_sigterm_without_running_atexit_hooks(tmp_path):
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX SIGTERM handling")
+async def test_garden_worker_terminates_cleanly_on_sigterm_without_running_atexit_hooks(tmp_path):
     import signal
-    import sys
 
     script = tmp_path / "garden_sigterm.py"
     script.write_text(
@@ -657,7 +658,7 @@ async def test_garden_worker_exits_zero_on_sigterm_without_running_atexit_hooks(
         line = await asyncio.wait_for(process.stdout.readline(), 5)
         assert line.startswith(b"GARDEN_RESULT:")
         process.send_signal(signal.SIGTERM)
-        assert await asyncio.wait_for(process.wait(), 5) == 0
+        assert await asyncio.wait_for(process.wait(), 5) == -signal.SIGTERM
     finally:
         if process.returncode is None:
             process.kill()

@@ -239,7 +239,7 @@ class _Session:
     async def record_fault(self) -> None:
         if self.process is not None and self.process.returncode is not None and not self.fault_recorded:
             self.fault_recorded = True
-            if self._terminated_by_owner:
+            if self._terminated_by_owner or not _runtime().accepting:
                 return
             self.quarantine.remember(self.profile, self.process.returncode)
             await asyncio.to_thread(self.quarantine.record, self.profile, self.process.returncode)

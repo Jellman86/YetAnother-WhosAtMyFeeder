@@ -490,21 +490,20 @@ def _build_default_classify_fn() -> Callable[..., list[dict[str, Any]]]:
 
 
 def _install_clean_sigterm_handler() -> None:
-    """Exit immediately on intentional SIGTERM without running native C++ teardown.
+    """Restore default SIGTERM termination so native teardown hooks never run.
 
     OpenVINO Intel GPU / OpenCL / Level Zero runtimes can register native
     teardown or signal hooks that abort with SIGABRT (longjmp) when a live
-    worker is stopped during container shutdown (#1306). Fault signals
+    worker is stopped during container shutdown (#1306). Using SIG_DFL
+    overwrites any vendor C SIGTERM handler via sigaction, terminates
+    immediately in kernel space even while the main thread is inside native
+    C++ code, and runs zero Python or C++ atexit destructors. Fault signals
     (SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE) are intentionally untouched so
     genuine runtime crashes still report their real exit code.
     """
     if not hasattr(signal, "SIGTERM"):
         return
-
-    def _handle_sigterm(_signum: int, _frame: Any) -> None:
-        os._exit(0)
-
-    signal.signal(signal.SIGTERM, _handle_sigterm)
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
 
 
 def main() -> None:

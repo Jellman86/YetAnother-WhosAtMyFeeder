@@ -2464,3 +2464,142 @@ async def test_shutdown_suppresses_concurrent_retirement_event_quarantine(tmp_pa
 
     assert list(tmp_path.glob("*.json")) == []
     assert policy.guard() == profile
+
+
+@pytest.mark.asyncio
+async def test_concurrent_start_and_classify_during_shutdown_do_not_clear_shutdown_guard(tmp_path):
+    profile = {"model_id": "bird", "provider": "intel_gpu"}
+    policy = NativeCrashQuarantine(lambda: dict(profile), root=tmp_path)
+    created: list[_FakeWorker] = []
+    terminate_started = asyncio.Event()
+    release_terminate = asyncio.Event()
+
+    class _SlowAbortOnTerminateWorker(_FakeWorker):
+        async def terminate(self) -> None:
+            terminate_started.set()
+            await release_terminate.wait()
+            self.exit_code = -signal.SIGABRT
+            await super().terminate()
+
+    async def factory(**kwargs):
+        worker = _SlowAbortOnTerminateWorker(kwargs["worker_name"], kwargs["worker_generation"])
+        created.append(worker)
+        return worker
+
+    supervisor = ClassifierSupervisor(
+        live_worker_count=1,
+        background_worker_count=0,
+        heartbeat_timeout_seconds=5,
+        hard_deadline_seconds=10,
+        worker_factory=factory,
+        crash_quarantine=policy,
+    )
+    await supervisor.start("live")
+    shutdown_task = asyncio.create_task(supervisor.shutdown())
+    await asyncio.wait_for(terminate_started.wait(), 2)
+
+    with pytest.raises(ClassifierWorkerExitedError, match="shutting down"):
+        await supervisor.start("live")
+    with pytest.raises(ClassifierWorkerExitedError, match="shutting down"):
+        await supervisor.classify(
+            priority="live",
+            work_id="during-shutdown",
+            lease_token=1,
+            image_b64="payload",
+            camera_name=None,
+            model_id=None,
+        )
+    assert supervisor._shutting_down is True
+
+    release_terminate.set()
+    await asyncio.wait_for(shutdown_task, 2)
+    assert len(created) == 1
+    assert list(tmp_path.glob("*.json")) == []
+    assert policy.guard() == profile
+
+
+@pytest.mark.asyncio
+async def test_shutdown_still_closes_workers_if_consumer_task_failed_with_exception():
+    created: list[_FakeWorker] = []
+
+    async def factory(**kwargs):
+        worker = _FakeWorker(kwargs["worker_name"], kwargs["worker_generation"])
+        created.append(worker)
+        return worker
+
+    supervisor = ClassifierSupervisor(
+        live_worker_count=1,
+        background_worker_count=0,
+        heartbeat_timeout_seconds=5,
+        hard_deadline_seconds=10,
+        worker_factory=factory,
+    )
+    await supervisor.start("live")
+
+    async def failing_consumer():
+        raise RuntimeError("boom in consumer")
+
+    bad_task = asyncio.create_task(failing_consumer())
+    supervisor._consumer_tasks.add(bad_task)
+    await asyncio.sleep(0)
+
+    await supervisor.shutdown()
+    assert created[0].closed is True
+    assert not supervisor._cleanup_pending
+
+
+@pytest.mark.asyncio
+async def test_handle_worker_retirement_returns_early_when_shutting_down(tmp_path):
+    from app.services.classifier_worker_protocol import build_retirement_event
+
+    profile = {"model_id": "bird", "provider": "intel_gpu"}
+    policy = NativeCrashQuarantine(lambda: dict(profile), root=tmp_path)
+    created: list[_FakeWorker] = []
+
+    async def factory(**kwargs):
+        worker = _FakeWorker(kwargs["worker_name"], kwargs["worker_generation"])
+        created.append(worker)
+        return worker
+
+    supervisor = ClassifierSupervisor(
+        live_worker_count=1,
+        background_worker_count=0,
+        heartbeat_timeout_seconds=5,
+        hard_deadline_seconds=10,
+        worker_factory=factory,
+        crash_quarantine=policy,
+    )
+    await supervisor.start("live")
+    request = asyncio.create_task(
+        supervisor.classify(
+            priority="live",
+            work_id="retire-during-shutdown",
+            lease_token=1,
+            image_b64="payload",
+            camera_name=None,
+            model_id=None,
+        )
+    )
+    await _wait_for_sent(created)
+    slot = supervisor._slots["live"][0]
+    assignment = supervisor._assignments[slot.worker_name]
+    supervisor._shutting_down = True
+    await supervisor._handle_worker_retirement(
+        slot,
+        slot.worker_generation,
+        slot.worker,
+        assignment,
+        build_retirement_event(
+            worker_generation=slot.worker_generation,
+            request_id=assignment.request_id,
+            work_id="retire-during-shutdown",
+            lease_token=1,
+            error_code="CL_OUT_OF_RESOURCES",
+            error="shutdown race",
+        ),
+    )
+    await supervisor.shutdown()
+    request.cancel()
+    await asyncio.gather(request, return_exceptions=True)
+    assert list(tmp_path.glob("*.json")) == []
+    assert policy.guard() == profile

@@ -182,8 +182,7 @@ class NativeCpuRecovery:
                 self._source_profile is not None
                 and await asyncio.to_thread(self._profile_getter) != self._source_profile
             ):
-                pre_exit_code = self._worker.get_status().get("exit_code") if self._worker is not None else None
-                await self._close_worker(record_fault=pre_exit_code is not None)
+                await self._close_worker(suppress_if_live=True)
                 self._clear_state()
 
     async def retire_released(self, profile: dict[str, Any]) -> bool:
@@ -215,17 +214,33 @@ class NativeCpuRecovery:
             raise NativeCpuRecoveryUnavailable("CPU worker artifact identity is unavailable")
         return dict(runtime)
 
-    async def _close_worker(self, *, record_fault: bool = True) -> None:
+    async def _close_worker(self, *, record_fault: bool = True, suppress_if_live: bool = False) -> None:
         worker = self._worker
         if worker is None:
             return
+        if not record_fault or self._closed:
+            worker._suppress_fault_record = True
+        if suppress_if_live:
+            worker._suppress_if_signalled = True
+            if not hasattr(worker, "_pre_stop_live"):
+                pre_status = worker.get_status()
+                worker._pre_stop_live = pre_status.get("exit_code") is None and not bool(
+                    pre_status.get("transport_closed")
+                )
         # Keep ownership on failed cleanup, so another request cannot replace
         # an unreaped native process. Client.kill is bounded and cancellation-safe.
         self._cleanup_pending = True
         await worker.kill()
         await worker.wait_closed()
-        exit_code = worker.get_status().get("exit_code")
-        native_fault = record_fault and not self._closed and self._quarantine.remember(self._profile, exit_code)
+        status = worker.get_status()
+        exit_code = status.get("exit_code")
+        suppressed = getattr(worker, "_suppress_fault_record", False) or self._closed
+        if not suppressed and getattr(worker, "_suppress_if_signalled", False):
+            if "signalled_by_owner" in status:
+                suppressed = bool(status["signalled_by_owner"])
+            else:
+                suppressed = bool(getattr(worker, "_pre_stop_live", False))
+        native_fault = not suppressed and self._quarantine.remember(self._profile, exit_code)
         self._worker = None
         self._cleanup_pending = False
         if native_fault:
@@ -307,8 +322,7 @@ class NativeCpuRecovery:
                         raise NativeCpuRecoveryUnavailable("Native profile was released after revalidation")
                 cpu_profile = await asyncio.to_thread(self._cpu_profile, profile)
                 if cpu_profile != self._profile:
-                    pre_exit_code = self._worker.get_status().get("exit_code") if self._worker is not None else None
-                    await self._close_worker(record_fault=pre_exit_code is not None)
+                    await self._close_worker(suppress_if_live=True)
                     self._profile = cpu_profile
                     self._source_profile = profile
                     self._states.clear()

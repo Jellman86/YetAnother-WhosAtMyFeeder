@@ -34,14 +34,10 @@ class BoundModel(Generic[Model]):
 
 
 def _install_clean_sigterm_handler() -> None:
-    """Exit immediately on SIGTERM without triggering native GPU teardown."""
+    """Restore default SIGTERM termination without triggering native GPU teardown."""
     if not hasattr(signal, "SIGTERM") or signal.getsignal(signal.SIGTERM) == signal.SIG_IGN:
         return
-
-    def _handle_sigterm(_signum: int, _frame: Any) -> None:
-        os._exit(0)
-
-    signal.signal(signal.SIGTERM, _handle_sigterm)
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
 
 
 def serve(prefix: str, handle: Callable[[dict[str, Any]], dict[str, Any]]) -> None:

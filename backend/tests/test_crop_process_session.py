@@ -794,20 +794,27 @@ while True:
     }
     guard = NativeCrashQuarantine(lambda: profile, root=tmp_path / "incidents")
     detector = _Session(tmp_path / "dispose-sigterm", "intel_gpu", [sys.executable, str(script)], profile, guard, 5, 10)
-    await detector.start()
-    infer_task = asyncio.create_task(detector.infer({"images": np.zeros((1, 3, 2, 2), dtype=np.float32)}))
-    async with asyncio.timeout(5):
-        while not script.with_suffix(".running").exists():
-            await asyncio.sleep(0.01)
-    await detector.dispose()
-    with pytest.raises(CropProcessError):
-        await infer_task
-    assert list((tmp_path / "incidents").glob("*.json")) == []
+    infer_task = None
+    try:
+        await detector.start()
+        infer_task = asyncio.create_task(detector.infer({"images": np.zeros((1, 3, 2, 2), dtype=np.float32)}))
+        async with asyncio.timeout(5):
+            while not script.with_suffix(".running").exists():
+                await asyncio.sleep(0.01)
+        await detector.dispose()
+        with pytest.raises(CropProcessError):
+            await infer_task
+        assert list((tmp_path / "incidents").glob("*.json")) == []
+    finally:
+        await detector.dispose()
+        if infer_task is not None and not infer_task.done():
+            infer_task.cancel()
+            await asyncio.gather(infer_task, return_exceptions=True)
 
 
 @pytest.mark.asyncio
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX SIGTERM handling")
-async def test_crop_worker_exits_zero_on_sigterm_even_if_native_runtime_installed_bad_handler(tmp_path):
+async def test_crop_worker_terminates_cleanly_on_sigterm_even_if_native_runtime_installed_bad_handler(tmp_path):
     import asyncio
     import signal
     from app.services.crop_process_protocol import message_bytes, parse_message
@@ -844,7 +851,7 @@ main()
         ready = parse_message(await asyncio.wait_for(process.stdout.readline(), 10))
         assert ready["ready"]
         process.send_signal(signal.SIGTERM)
-        assert await asyncio.wait_for(process.wait(), 5) == 0
+        assert await asyncio.wait_for(process.wait(), 5) == -signal.SIGTERM
     finally:
         if process.returncode is None:
             process.kill()
