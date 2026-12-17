@@ -22,14 +22,17 @@ describe('standardised custom date range across Leaderboard and Audio history (#
         expect(audioHistorySource).toContain('max={todayYmd}');
     });
 
-    it('validates custom dates before requesting and explains incomplete or inverted ranges', () => {
+    it('validates custom dates before requesting and explains incomplete, inverted, or over-limit ranges', () => {
         expect(speciesSource).toContain('validateCustomDateRange(customStartDate, customEndDate)');
         expect(speciesSource).toContain("$_('events.filters.custom_range_inverted'");
         expect(speciesSource).toContain("$_('events.filters.custom_range_incomplete'");
+        expect(speciesSource).toContain("$_('events.filters.custom_range_too_long'");
+        expect(speciesSource).toContain("dateRange={loadedSpan === 'custom' && leaderboardWindow");
 
         expect(audioHistorySource).toContain('validateCustomDateRange(customStartDate, customEndDate)');
         expect(audioHistorySource).toContain("$_('events.filters.custom_range_inverted'");
         expect(audioHistorySource).toContain("$_('events.filters.custom_range_incomplete'");
+        expect(audioHistorySource).toContain("$_('events.filters.custom_range_too_long'");
     });
 
     it('names custom visits in the species detail modal when opened from a custom Leaderboard row', () => {

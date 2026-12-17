@@ -299,15 +299,18 @@ async def test_custom_span_clamps_guest_window_and_blocks_older_history(client: 
     [
         {"span": "custom", "start_date": "2033-01-01", "end_date": "2034-01-02"},
         {"span": "custom", "start_date": "0001-01-01", "end_date": "0001-01-01"},
+        {"span": "custom", "start_date": "0001-01-02", "end_date": "0001-01-02"},
         {"span": "custom", "start_date": "0001-01-02", "end_date": "0001-01-05"},
+        {"span": "custom", "start_date": "9999-12-30", "end_date": "9999-12-30"},
         {"span": "custom", "start_date": "9999-12-31", "end_date": "9999-12-31"},
     ],
 )
 async def test_custom_span_rejects_over_limit_and_boundary_dates_with_422(
     client: httpx.AsyncClient, monkeypatch, endpoint: str, params: dict
 ):
+    monkeypatch.setenv("TZ", "Asia/Tokyo")
     _as_guest(monkeypatch, historical_days=7)
-    response = await client.get(endpoint, params=params, headers={"X-Timezone": "Asia/Tokyo"})
+    response = await client.get(endpoint, params=params, headers={"X-Timezone": "UTC"})
     assert response.status_code == 422
 
 
@@ -387,15 +390,19 @@ async def test_custom_portraits_cache_hits_for_range_touching_today_and_is_bound
     assert second.status_code == 200
     assert len(species_router._portraits_cache) == 1
 
-    # Fill past PORTRAITS_CACHE_MAX_ENTRIES and verify eviction keeps cache bounded.
+    # Fill past PORTRAITS_CACHE_MAX_ENTRIES with live (unexpired) timestamps to prove cap eviction.
+    import asyncio
+
+    live_base = asyncio.get_running_loop().time() - 10.0
     for day in range(1, species_router.PORTRAITS_CACHE_MAX_ENTRIES + 10):
-        species_router._portraits_cache[("custom", 9, False, f"synthetic-{day}")] = (float(day), [])
+        species_router._portraits_cache[("custom", 9, False, f"synthetic-{day}")] = (live_base + day * 0.01, [])
     third = await client.get(
         "/api/leaderboard/portraits",
         params={"span": "custom", "start_date": "2034-04-02", "end_date": "2034-04-14"},
     )
     assert third.status_code == 200
-    assert len(species_router._portraits_cache) <= species_router.PORTRAITS_CACHE_MAX_ENTRIES
+    assert len(species_router._portraits_cache) == species_router.PORTRAITS_CACHE_MAX_ENTRIES
+    assert ("custom", 9, False, "synthetic-1") not in species_router._portraits_cache
 
 
 @pytest.mark.asyncio

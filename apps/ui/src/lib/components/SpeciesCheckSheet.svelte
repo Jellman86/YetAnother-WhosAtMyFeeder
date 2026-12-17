@@ -46,12 +46,14 @@
         /** The species the owner opened the sheet on; the rest follow in leaderboard order. */
         startKey: string;
         window: { start: string; end: string } | null;
+        /** Calendar-day bounds for custom spans, so 365-day / DST ranges use date filters instead of exact timestamps. */
+        dateRange?: { start: string; end: string } | null;
         nearbyRadiusKm: number | null;
         onclose: () => void;
         /** A visit was renamed, confirmed or hidden; the rankings should be read again. */
         onchanged: () => void;
     }
-    let { checks, startKey, window: span, nearbyRadiusKm, onclose, onchanged }: Props = $props();
+    let { checks, startKey, window: span, dateRange = null, nearbyRadiusKm, onclose, onchanged }: Props = $props();
 
     interface CheckVisit {
         visit: DetectionVisit;
@@ -136,8 +138,11 @@
         // Each species starts at its photographs, not where the last one was answered.
         scroller?.scrollTo({ top: 0 });
         try {
+            const visitBounds = dateRange
+                ? { startDate: dateRange.start, endDate: dateRange.end }
+                : { startTime: span?.start, endTime: span?.end };
             const [page, lineage] = await Promise.all([
-                fetchVisits({ species: species.key, startTime: span?.start, endTime: span?.end, limit: 48, sort: 'newest', requestKey: `species-check:${species.key}` }),
+                fetchVisits({ species: species.key, ...visitBounds, limit: 48, sort: 'newest', requestKey: `species-check:${species.key}` }),
                 species.scientificName
                     ? fetchSpeciesLineage(species.scientificName).then((result) => result.lineage).catch((error: unknown) =>
                           // The catalogue holds birds: "not in the catalogue" is an answer, an outage is not.
@@ -189,8 +194,11 @@
             }
             // Every capture of the visit moves with it, or the visit would split in two. The route
             // serves at most CAPTURE_PAGE at a time, so a long visit is read page by page.
+            const captureBounds = dateRange
+                ? { startDate: dateRange.start, endDate: dateRange.end }
+                : { startTime: span?.start, endTime: span?.end };
             for (let offset = 0; ; offset += CAPTURE_PAGE) {
-                const page = await fetchVisitCaptures(visit.visit_id, { startTime: span?.start, endTime: span?.end, limit: CAPTURE_PAGE, offset, requestKey: `species-check-captures:${visit.visit_id}` });
+                const page = await fetchVisitCaptures(visit.visit_id, { ...captureBounds, limit: CAPTURE_PAGE, offset, requestKey: `species-check-captures:${visit.visit_id}` });
                 ids.push(...page.captures.map((capture) => capture.frigate_event));
                 if (page.captures.length < CAPTURE_PAGE || offset + CAPTURE_PAGE >= page.total) break;
             }

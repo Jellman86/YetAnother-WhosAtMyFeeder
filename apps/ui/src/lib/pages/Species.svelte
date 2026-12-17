@@ -2943,6 +2943,7 @@
         checks={showcaseRows.filter((row) => row.flagged).map((row) => ({ key: row.key, displayName: row.displayName, scientificName: row.scientificName }))}
         startKey={checkStart}
         window={leaderboardWindow}
+        dateRange={loadedSpan === 'custom' && leaderboardWindow ? { start: toLocalYMD(leaderboardWindow.start), end: toLocalYMD(leaderboardWindow.end) } : null}
         nearbyRadiusKm={nearbyCheck?.radiusKm ?? null}
         onclose={() => (checkStart = null)}
         onchanged={() => void loadLeaderboard()}

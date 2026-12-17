@@ -637,7 +637,16 @@
             audioHistoryLoader.cancel();
             return;
         }
-        if (applied.window === 'custom' && applied.customStartDate === check.range.start && applied.customEndDate === check.range.end) return;
+        if (
+            applied.window === 'custom' &&
+            applied.customStartDate === check.range.start &&
+            applied.customEndDate === check.range.end &&
+            shownRequest?.window === 'custom' &&
+            shownRequest.aggregate.start_date === check.range.start &&
+            shownRequest.aggregate.end_date === check.range.end
+        ) {
+            return;
+        }
         applied = { ...applied, window: 'custom', customStartDate: check.range.start, customEndDate: check.range.end };
         offset = 0;
         selectedIds = [];

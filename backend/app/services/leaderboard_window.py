@@ -121,10 +121,19 @@ def leaderboard_windows(
             return leaderboard_windows("today", now=now, zone=zone, floor=floor, ceiling=ceiling)
         effective_end_d = min(end_d, local_today) if start_d <= local_today < end_d else end_d
         n_days = (effective_end_d - start_d).days + 1
+        # Keep a 2-day buffer from Python date.min/date.max so cross-zone TZ vs X-Timezone
+        # conversions (e.g. first_whole_day in UTC+14 / UTC-12) can never raise OverflowError.
+        min_safe_day = date.min + timedelta(days=2)
+        max_safe_day = date.max - timedelta(days=2)
+        if start_d < min_safe_day or end_d > max_safe_day:
+            raise CustomWindowError("Date is out of supported range")
         try:
+            prev_start_d = start_d - timedelta(days=n_days)
+            if prev_start_d < min_safe_day:
+                raise CustomWindowError("Date is out of supported range")
             start = local_midnight_utc(start_d, zone)
             day_after_end = local_midnight_utc(end_d + timedelta(days=1), zone)
-            prev_start = local_midnight_utc(start_d - timedelta(days=n_days), zone)
+            prev_start = local_midnight_utc(prev_start_d, zone)
         except (OverflowError, ValueError) as exc:
             raise CustomWindowError("Date is out of supported range") from exc
         now_utc = now.astimezone(timezone.utc).replace(tzinfo=None)
