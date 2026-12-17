@@ -120,7 +120,8 @@
     "storage_limit_label": "Plafond de stockage des photos et vidéos",
     "storage_limit_help": "Facultatif. Lorsque les photos et vidéos enregistrées dépassent cette taille, les plus anciennes sont supprimées en premier.",
     "storage_unlimited": "Illimité",
-    "storage_custom_gb": "{gb} GB (actuel)",
+    "storage_preset_gb": "{gb} Go",
+    "storage_custom_gb": "{gb} Go (actuel)",
     "finder_installed": "Un détecteur de recadrage est installé et prêt à recadrer les gros plans avec les indices de suivi de Frigate.",
     "finder_missing": "Aucun détecteur de recadrage n’est encore installé : les meilleurs clichés utiliseront les indices de Frigate jusqu’à ce que vous en téléchargiez un dans {place}.",
     "open_models": "Ouvrir Modèles dans Paramètres"

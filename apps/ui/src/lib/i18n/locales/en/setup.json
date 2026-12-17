@@ -120,6 +120,7 @@
     "storage_limit_label": "Photo and video storage cap",
     "storage_limit_help": "Optional. When stored photos and video pass this size, the oldest are removed first.",
     "storage_unlimited": "Unlimited",
+    "storage_preset_gb": "{gb} GB",
     "storage_custom_gb": "{gb} GB (current)",
     "finder_installed": "A bird finder is installed and ready to crop close-ups alongside Frigate’s tracking hints.",
     "finder_missing": "No bird finder is installed yet, so best-available snapshots will use Frigate’s tracking hints until you download one under {place}.",

@@ -27,7 +27,10 @@
             value: mb,
             label: mb === 0
                 ? $_('setup.quality.storage_unlimited', { default: 'Unlimited' })
-                : `${storedMegabytesToGigabytes(mb)}\u00a0GB`
+                : $_('setup.quality.storage_preset_gb', {
+                    values: { gb: storedMegabytesToGigabytes(mb) },
+                    default: '{gb}\u00a0GB'
+                })
         }));
         if (savedCacheMaxSizeMb > 0 && !(STORAGE_PRESETS_MB as readonly number[]).includes(savedCacheMaxSizeMb)) {
             const custom = {
@@ -79,11 +82,14 @@
             const payload: SettingsUpdate = {
                 media_cache_high_quality_event_snapshots: hqSnapshots
             };
-            if (hqSnapshots && cacheMaxSizeMb !== savedCacheMaxSizeMb) {
+            const updatingCap = hqSnapshots && cacheMaxSizeMb !== savedCacheMaxSizeMb;
+            if (updatingCap) {
                 payload.media_cache_max_size_mb = cacheMaxSizeMb;
             }
             await updateSettings(payload);
-            savedCacheMaxSizeMb = cacheMaxSizeMb;
+            if (updatingCap) {
+                savedCacheMaxSizeMb = cacheMaxSizeMb;
+            }
             await setupWizardStore.refresh();
             setupWizardStore.completeStep();
         } finally {

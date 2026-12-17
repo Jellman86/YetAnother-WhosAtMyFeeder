@@ -120,6 +120,7 @@
     "storage_limit_label": "Speicherlimit für Fotos und Videos",
     "storage_limit_help": "Optional. Überschreiten gespeicherte Fotos und Videos diese Größe, werden die ältesten zuerst entfernt.",
     "storage_unlimited": "Unbegrenzt",
+    "storage_preset_gb": "{gb} GB",
     "storage_custom_gb": "{gb} GB (aktuell)",
     "finder_installed": "Ein Vogelfinder ist installiert und schneidet zusammen mit den Tracking-Hinweisen von Frigate Nahaufnahmen zu.",
     "finder_missing": "Es ist noch kein Vogelfinder installiert. Bestmögliche Schnappschüsse nutzen daher die Tracking-Hinweise von Frigate, bis Sie unter {place} einen herunterladen.",

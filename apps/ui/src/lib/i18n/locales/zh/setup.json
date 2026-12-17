@@ -120,6 +120,7 @@
     "storage_limit_label": "照片和视频存储上限",
     "storage_limit_help": "可选。当已保存的照片和视频超过此大小时，会优先删除最早的文件。",
     "storage_unlimited": "无限制",
+    "storage_preset_gb": "{gb}GB",
     "storage_custom_gb": "{gb}GB（当前）",
     "finder_installed": "已安装寻鸟器，将与 Frigate 追踪提示配合裁剪特写。",
     "finder_missing": "尚未安装寻鸟器，因此在您于“{place}”下载之前，最佳可用快照将仅使用 Frigate 追踪提示。",

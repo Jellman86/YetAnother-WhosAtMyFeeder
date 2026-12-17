@@ -21,6 +21,13 @@
         languageChanging = false;
     }
 
+    function handleContinue(): void {
+        if ($locale) {
+            setupWizardStore.recordFirstRunLocale($locale);
+        }
+        setupWizardStore.completeStep();
+    }
+
     let covers = $derived([
         { id: 'connection', label: $_('setup.welcome.cover_connect', { default: 'Connect Frigate & MQTT' }) },
         { id: 'cameras', label: $_('setup.welcome.cover_cameras', { default: 'Pick your cameras' }) },
@@ -36,6 +43,7 @@
     })}
     showBack={false}
     continueLabel={$_('setup.welcome.start', { default: 'Get started' })}
+    onContinue={handleContinue}
 >
     <!-- What setup will ask for, as a plain list: tiles here looked like buttons and did nothing. -->
     <div>

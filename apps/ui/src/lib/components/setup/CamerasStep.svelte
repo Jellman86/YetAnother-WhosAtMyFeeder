@@ -45,10 +45,12 @@
         cameraRoles = next;
     }
 
-    function normalizedRoles(roles: Record<string, CameraRole>): Record<string, CameraRole> {
+    function normalizedRoles(roles: Record<string, CameraRole>, allowed?: Set<string>): Record<string, CameraRole> {
         const clean: Record<string, CameraRole> = {};
-        for (const [camera, role] of Object.entries(roles)) {
-            if (role === 'nest') clean[camera] = 'nest';
+        for (const camera of Object.keys(roles).sort()) {
+            if (roles[camera] !== 'nest') continue;
+            if (allowed && !allowed.has(camera)) continue;
+            clean[camera] = 'nest';
         }
         return clean;
     }
@@ -94,7 +96,8 @@
         busy = true;
         try {
             const payload: SettingsUpdate = { cameras: chosen };
-            const nextRoles = normalizedRoles(cameraRoles);
+            const allowed = frigateCameras && chosen.length > 0 ? new Set(chosen) : undefined;
+            const nextRoles = normalizedRoles(cameraRoles, allowed);
             if (JSON.stringify(nextRoles) !== JSON.stringify(savedCameraRoles)) {
                 payload.camera_roles = nextRoles;
             }

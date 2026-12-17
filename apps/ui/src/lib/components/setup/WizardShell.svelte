@@ -48,6 +48,7 @@
         try {
             if (authStore.needsInitialSetup) {
                 await authStore.completeInitialSetup({ username: 'admin', password: null, enableAuth: false });
+                await setupWizardStore.syncFirstRunLocaleDefaults();
             }
             setupWizardStore.close();
         } catch (err) {

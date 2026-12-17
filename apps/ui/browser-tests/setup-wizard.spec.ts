@@ -100,6 +100,7 @@ class FakeBackend {
     connectionReading: 'connected' | 'unreachable' | null = null;
     reverseGeocodeFails = false;
     reverseGeocodeResult: Json = { state: 'Oregon', country: 'United States', place_guess: 'Oregon, United States' };
+    reverseGeocodeDelayMs = 0;
     notificationsIncomplete = false;
 
     constructor(options: FakeOptions = {}) {
@@ -329,6 +330,9 @@ class FakeBackend {
         }
         if (path === '/api/frigate/config') return this.frigateConfigFails ? json({ detail: 'unreachable' }, 502) : json({ cameras: { feeder: {}, nestbox: {} } });
         if (path === '/api/location/reverse-geocode') {
+            if (this.reverseGeocodeDelayMs > 0) {
+                await new Promise((resolve) => setTimeout(resolve, this.reverseGeocodeDelayMs));
+            }
             return this.reverseGeocodeFails ? json({ detail: 'offline' }, 502) : json(this.reverseGeocodeResult);
         }
         if (path === '/api/backfill/status') return json(null);
@@ -647,7 +651,7 @@ test('location step validates manual coordinates, persists automatic=false and g
         location_country: 'United States'
     }]);
 
-    // Offline reverse-geocoding failure must not block saving manual coordinates.
+    // Offline reverse-geocoding failure must not block saving manual coordinates and clears stale region metadata.
     fake.reverseGeocodeFails = true;
     await openSectionFromReview(page, 'Location and units');
     await latitude(page).fill(LAT);
@@ -659,8 +663,30 @@ test('location step validates manual coordinates, persists automatic=false and g
         location_automatic: false,
         location_weather_unit_system: 'imperial',
         location_latitude: 12.5,
-        location_longitude: -45.25
+        location_longitude: -45.25,
+        location_state: null,
+        location_country: null
     });
+
+    // Moving to a state-less country clears any previous state while saving the new country,
+    // and clicking Continue while a new lookup is still in flight never saves the previous region.
+    fake.reverseGeocodeFails = false;
+    fake.reverseGeocodeResult = { state: null, country: 'Singapore', place_guess: 'Singapore' };
+    fake.reverseGeocodeDelayMs = 150;
+    await openSectionFromReview(page, 'Location and units');
+    await latitude(page).fill('1.35');
+    await longitude(page).fill('103.82');
+    await continueButton(page).click();
+    await expectStep(page, 'Review setup');
+    expect(fake.settingsWrites().at(-1)).toEqual({
+        location_automatic: false,
+        location_weather_unit_system: 'imperial',
+        location_latitude: 1.35,
+        location_longitude: 103.82,
+        location_state: null,
+        location_country: 'Singapore'
+    });
+    fake.reverseGeocodeDelayMs = 0;
 
     // Switching back to Auto-detect saves location_automatic: true.
     await openSectionFromReview(page, 'Location and units');
@@ -1507,7 +1533,7 @@ test('quality step defaults off, shows storage cost note, optional storage cap w
     expect(errors).toEqual([]);
 });
 
-test('cameras step configures Feeder and Nest roles for ticked cameras', async ({ page }) => {
+test('cameras step configures Feeder and Nest roles and prunes unticked camera roles', async ({ page }) => {
     const fake = new FakeBackend({ settings: { cameras: ['feeder', 'nestbox'], camera_roles: {} } });
     const errors = await openRerun(page, fake);
     await openSectionFromReview(page, 'Cameras');
@@ -1520,10 +1546,20 @@ test('cameras step configures Feeder and Nest roles for ticked cameras', async (
         cameras: ['feeder', 'nestbox'],
         camera_roles: { nestbox: 'nest' }
     }]);
+
+    // Unticking nestbox while keeping feeder ticked prunes the orphaned nest role.
+    await openSectionFromReview(page, 'Cameras');
+    await wizard(page).locator('[data-setup-camera-card="nestbox"] input[type="checkbox"]').uncheck();
+    await continueButton(page).click();
+    await expectStep(page, 'Review setup');
+    expect(fake.settingsWrites().at(-1)).toEqual({
+        cameras: ['feeder'],
+        camera_roles: {}
+    });
     expect(errors).toEqual([]);
 });
 
-test('first run syncs a non-English UI language chosen on Welcome to backend defaults after Account', async ({ page }) => {
+test('first run syncs a non-English UI language chosen on Welcome to backend defaults after Account or Skip setup', async ({ page }) => {
     const fake = new FakeBackend({ firstRun: true });
     const errors = await openFixture(page, fake);
     await expectStep(page, 'Set up YA-WAMF');
@@ -1535,6 +1571,24 @@ test('first run syncs a non-English UI language chosen on Welcome to backend def
     await dialog.getByRole('button', { name: 'Weiter' }).click();
 
     await expect(dialog.getByRole('heading', { level: 2, name: /Frigate/ })).toBeVisible();
+    expect(fake.settingsWrites()).toContainEqual({
+        notification_language: 'de',
+        ebird_locale: 'de'
+    });
+    expect(errors).toEqual([]);
+});
+
+test('first run Skip setup still syncs a non-English language chosen on Welcome', async ({ page }) => {
+    const fake = new FakeBackend({ firstRun: true });
+    const errors = await openFixture(page, fake);
+    await expectStep(page, 'Set up YA-WAMF');
+    await wizard(page).locator('#setup-language').selectOption('de');
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('heading', { level: 2, name: 'YA-WAMF einrichten' })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Einrichtung überspringen' }).click();
+    await dialog.getByRole('button', { name: 'Überspringen und App öffnen' }).click();
+
+    await expect(dialog).toHaveCount(0);
     expect(fake.settingsWrites()).toContainEqual({
         notification_language: 'de',
         ebird_locale: 'de'

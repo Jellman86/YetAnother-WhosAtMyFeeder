@@ -120,6 +120,7 @@
     "storage_limit_label": "Limite di spazio per foto e video",
     "storage_limit_help": "Facoltativo. Quando foto e video salvati superano questa dimensione, vengono rimossi prima i più vecchi.",
     "storage_unlimited": "Illimitato",
+    "storage_preset_gb": "{gb} GB",
     "storage_custom_gb": "{gb} GB (attuale)",
     "finder_installed": "Un cercatore di uccelli è installato e pronto a ritagliare i primi piani insieme agli indizi di tracciamento di Frigate.",
     "finder_missing": "Non è ancora installato alcun cercatore di uccelli, quindi le istantanee migliori useranno gli indizi di Frigate finché non ne scarichi uno in {place}.",

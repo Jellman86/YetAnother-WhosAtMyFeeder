@@ -2577,8 +2577,18 @@
         adopt('telemetry_health_enabled', telemetryHealthEnabled, baseline.telemetry_health_enabled ?? false, value => telemetryHealthEnabled = value ?? false);
         adopt('notification_language', notificationLanguage, baseline.notification_language ?? 'en', value => notificationLanguage = value);
         adopt('location_automatic', locationAuto, baseline.location_automatic ?? true, value => locationAuto = value ?? true);
-        adopt('location_state', locationState, baseline.location_state || '', value => locationState = value || '');
-        adopt('location_country', locationCountry, baseline.location_country || '', value => locationCountry = value || '');
+        if (patch.location_state !== undefined) {
+            if (locationState === (baseline.location_state || '')) {
+                locationState = patch.location_state || '';
+            }
+            confirmed.location_state = patch.location_state;
+        }
+        if (patch.location_country !== undefined) {
+            if (locationCountry === (baseline.location_country || '')) {
+                locationCountry = patch.location_country || '';
+            }
+            confirmed.location_country = patch.location_country;
+        }
         adopt('location_weather_unit_system', locationWeatherUnitSystem, baseline.location_weather_unit_system ?? 'metric', value => locationWeatherUnitSystem = (value === 'imperial' || value === 'british' ? value : 'metric'));
         // Coordinates form one input: never combine half an unsaved pair with setup.
         if (patch.location_latitude !== undefined && patch.location_longitude !== undefined) {

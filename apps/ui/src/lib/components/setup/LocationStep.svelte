@@ -26,7 +26,8 @@
     let geocodeLoading = $state(false);
     let geocodePlace = $state<string | null>(null);
     let geocodeFailed = $state(false);
-    let resolvedKey = $state<string | null>(null);
+    let lookupKey: string | null = null;
+    let completedKey: string | null = null;
     let resolvedState = $state('');
     let resolvedCountry = $state('');
     let loadState = $state<WizardLoadStatus>('loading');
@@ -66,11 +67,29 @@
             savedState = (s.location_state ?? '').trim();
             savedCountry = (s.location_country ?? '').trim();
             weatherUnitSystem = normalizeUnits(s.location_weather_unit_system);
-            geocodePlace = savedPlace || null;
+            const initialPlace = [savedState, savedCountry].filter(Boolean).join(', ');
+            geocodePlace = initialPlace || null;
             geocodeFailed = false;
-            resolvedKey = null;
-            resolvedState = '';
-            resolvedCountry = '';
+            geocodeLoading = false;
+            if (
+                !locationAuto
+                && savedLat !== null
+                && savedLon !== null
+                && Number.isFinite(savedLat)
+                && Number.isFinite(savedLon)
+                && initialPlace
+            ) {
+                const initialKey = `${savedLat.toFixed(2)},${savedLon.toFixed(2)}`;
+                lookupKey = initialKey;
+                completedKey = initialKey;
+                resolvedState = savedState;
+                resolvedCountry = savedCountry;
+            } else {
+                lookupKey = null;
+                completedKey = null;
+                resolvedState = '';
+                resolvedCountry = '';
+            }
         } catch {
             loadState = 'error';
             return;
@@ -83,39 +102,56 @@
     });
 
     $effect(() => {
-        if (loadState !== 'ready' || !coordKey || coordinates.latitude === null || coordinates.longitude === null) {
-            if (locationAuto || !coordKey) {
-                geocodeLoading = false;
-                geocodeFailed = false;
-            }
+        if (loadState !== 'ready') return;
+        if (locationAuto || !coordKey || coordinates.latitude === null || coordinates.longitude === null) {
+            lookupKey = null;
+            completedKey = null;
+            resolvedState = '';
+            resolvedCountry = '';
+            geocodePlace = null;
+            geocodeLoading = false;
+            geocodeFailed = false;
             return;
         }
-        if (coordKey === resolvedKey) return;
+        if (coordKey === lookupKey) return;
         const key = coordKey;
         const lat = coordinates.latitude;
         const lon = coordinates.longitude;
-        resolvedKey = key;
-        geocodeLoading = true;
+        lookupKey = key;
+        completedKey = null;
+        resolvedState = '';
+        resolvedCountry = '';
+        geocodePlace = null;
         geocodeFailed = false;
-        reverseGeocode(lat, lon)
-            .then((result) => {
-                if (resolvedKey !== key) return;
-                resolvedState = (result.state ?? '').trim();
-                resolvedCountry = (result.country ?? '').trim();
-                geocodePlace = result.place_guess
-                    || [resolvedState, resolvedCountry].filter(Boolean).join(', ')
-                    || null;
-            })
-            .catch(() => {
-                if (resolvedKey !== key) return;
-                geocodeFailed = true;
-                geocodePlace = null;
-                resolvedState = '';
-                resolvedCountry = '';
-            })
-            .finally(() => {
-                if (resolvedKey === key) geocodeLoading = false;
-            });
+        geocodeLoading = true;
+        let cancelled = false;
+        const timer = setTimeout(() => {
+            reverseGeocode(lat, lon)
+                .then((result) => {
+                    if (cancelled || lookupKey !== key) return;
+                    resolvedState = (result.state ?? '').trim();
+                    resolvedCountry = (result.country ?? '').trim();
+                    geocodePlace = result.place_guess
+                        || [resolvedState, resolvedCountry].filter(Boolean).join(', ')
+                        || null;
+                    completedKey = key;
+                })
+                .catch(() => {
+                    if (cancelled || lookupKey !== key) return;
+                    geocodeFailed = true;
+                    geocodePlace = null;
+                    resolvedState = '';
+                    resolvedCountry = '';
+                    completedKey = key;
+                })
+                .finally(() => {
+                    if (!cancelled && lookupKey === key) geocodeLoading = false;
+                });
+        }, 250);
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+        };
     });
 
     async function save(): Promise<void> {
@@ -131,25 +167,31 @@
                 payload.location_latitude = coordinates.latitude;
                 payload.location_longitude = coordinates.longitude;
 
-                let state = resolvedState;
-                let country = resolvedCountry;
                 const moved = coordinates.latitude !== savedLat || coordinates.longitude !== savedLon;
+                const hasFreshLookup = coordKey !== null && completedKey === coordKey;
+                let state = hasFreshLookup ? resolvedState : '';
+                let country = hasFreshLookup ? resolvedCountry : '';
 
-                if (moved && !state && !country && !geocodeFailed) {
+                if (moved && !hasFreshLookup) {
                     try {
                         const result = await reverseGeocode(coordinates.latitude, coordinates.longitude);
                         state = (result.state ?? '').trim();
                         country = (result.country ?? '').trim();
                     } catch {
-                        // Offline or geocoding unavailable: save manual coordinates anyway.
+                        // Offline or geocoding unavailable: save manual coordinates anyway and clear stale region.
                     }
-                } else if (!moved && !state && !country) {
+                } else if (!moved && !hasFreshLookup) {
                     state = savedState;
                     country = savedCountry;
                 }
 
-                if (state) payload.location_state = state;
-                if (country) payload.location_country = country;
+                if (moved) {
+                    payload.location_state = state || null;
+                    payload.location_country = country || null;
+                } else {
+                    if (state) payload.location_state = state;
+                    if (country) payload.location_country = country;
+                }
             }
 
             await updateSettings(payload);

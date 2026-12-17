@@ -120,6 +120,7 @@
     "storage_limit_label": "Limite de armazenamento de fotos e vídeos",
     "storage_limit_help": "Opcional. Quando as fotos e vídeos guardados ultrapassam este tamanho, os mais antigos são removidos primeiro.",
     "storage_unlimited": "Sem limite",
+    "storage_preset_gb": "{gb} GB",
     "storage_custom_gb": "{gb} GB (atual)",
     "finder_installed": "Um localizador de aves está instalado e pronto para recortar grandes planos em conjunto com as pistas de seguimento do Frigate.",
     "finder_missing": "Ainda não há nenhum localizador de aves instalado, pelo que as melhores capturas usarão as pistas do Frigate até descarregar um em {place}.",

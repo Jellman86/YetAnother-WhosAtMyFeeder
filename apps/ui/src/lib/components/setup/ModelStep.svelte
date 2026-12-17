@@ -97,6 +97,7 @@
     let hasSavedCoordinates = $derived(
         typeof savedLatitude === 'number' && typeof savedLongitude === 'number'
         && Number.isFinite(savedLatitude) && Number.isFinite(savedLongitude)
+        && Math.abs(savedLatitude) <= 90 && Math.abs(savedLongitude) <= 180
     );
     let savedLocationSummary = $derived.by(() => {
         const place = [savedState, savedCountry].map((part) => (part ?? '').trim()).filter(Boolean).join(', ');

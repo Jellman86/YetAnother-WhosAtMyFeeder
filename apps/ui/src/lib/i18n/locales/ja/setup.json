@@ -44,7 +44,7 @@
     "frigate_ok": "Frigate {version} に接続しました",
     "blocked": "続行するには接続を保存してテストするか、「あとで設定」を選んでください。",
     "later": "あとで設定",
-    "later_note": "Frigate やブローカーがまだ手元にありませんか？「後で設定」を選んでください。{place}で両方接続されるまで、訪問は届かず、写真やクリップも取得できず、カメラ手順ではカメラ一覧を表示できません。",
+    "later_note": "Frigate やブローカーがまだ手元にありませんか？「あとで設定」を選んでください。{place}で両方接続されるまで、訪問は届かず、写真やクリップも取得できず、カメラ手順ではカメラ一覧を表示できません。",
     "check_frigate": "Frigate の API",
     "check_mqtt": "MQTT ブローカー",
     "external_url_toggle": "任意: ブラウザから開く別の Frigate URL"
@@ -120,6 +120,7 @@
     "storage_limit_label": "写真と動画の保存容量上限",
     "storage_limit_help": "任意。保存された写真と動画がこのサイズを超えると、古いものから順に削除されます。",
     "storage_unlimited": "無制限",
+    "storage_preset_gb": "{gb}GB",
     "storage_custom_gb": "{gb}GB（現在）",
     "finder_installed": "野鳥ファインダーがインストール済みで、Frigate の追跡情報とあわせてクローズアップ切り抜きに使用できます。",
     "finder_missing": "野鳥ファインダーがまだインストールされていないため、{place}からダウンロードするまで最適スナップショットは Frigate の追跡情報を使用します。",
