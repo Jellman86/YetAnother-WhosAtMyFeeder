@@ -92,7 +92,7 @@
   "trend_off": "Désactivé",
   "trend_smooth": "Lissée uniquement",
   "weather_overlay_no_data": "Aucune donnée météo dans cette plage.",
-  "weather_overlay_range_limited": "Les superpositions météo ne sont disponibles que pour les plages jour, semaine ou mois.",
+  "weather_overlay_range_limited": "Les superpositions météo sont disponibles pour les périodes jusqu'à 31 jours.",
   "weather_overlays": "Superpositions météo",
   "detection_breakdown_subtitle": "Composition des espèces",
   "other_species": "Autres",

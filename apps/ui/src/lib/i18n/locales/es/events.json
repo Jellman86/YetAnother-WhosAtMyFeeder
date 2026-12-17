@@ -48,7 +48,8 @@
     "history_days": "{days, plural, one {# día} other {# días}}",
     "no_species": "Aún no hay especies registradas.",
     "custom_range_inverted": "Elija una fecha de inicio anterior o igual a la fecha de fin.",
-    "custom_range_incomplete": "Elija ambas fechas para cargar este período."
+    "custom_range_incomplete": "Elija ambas fechas para cargar este período.",
+    "custom_range_too_long": "Elige un intervalo de como máximo {days} días."
   },
   "sort": {
     "newest": "Más reciente",

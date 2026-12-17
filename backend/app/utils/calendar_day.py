@@ -37,6 +37,11 @@ def parse_calendar_day_or_datetime(value: object) -> CalendarDay | datetime:
     can expand them to local day bounds in the viewer's zone while preserving exact instants.
     """
     if isinstance(value, datetime):
+        if value.tzinfo is not None:
+            try:
+                value.astimezone(timezone.utc)
+            except OverflowError as exc:
+                raise ValueError("Datetime is out of supported UTC range") from exc
         return value
     if isinstance(value, date):
         return value
@@ -47,9 +52,15 @@ def parse_calendar_day_or_datetime(value: object) -> CalendarDay | datetime:
         if _ISO_DATE_ONLY.fullmatch(text):
             return date.fromisoformat(text)
         try:
-            return datetime.fromisoformat(text.replace("Z", "+00:00"))
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
         except ValueError as exc:
             raise ValueError("Expected YYYY-MM-DD, 'today', or an ISO 8601 datetime") from exc
+        if parsed.tzinfo is not None:
+            try:
+                parsed.astimezone(timezone.utc)
+            except OverflowError as exc:
+                raise ValueError("Datetime is out of supported UTC range") from exc
+        return parsed
     raise ValueError("Expected YYYY-MM-DD, 'today', or an ISO 8601 datetime")
 
 
@@ -122,7 +133,10 @@ def resolve_calendar_day(day: CalendarDay, *, now: datetime, zone: tzinfo) -> da
 
 def _local_midnight_utc(day: date, zone: tzinfo) -> datetime:
     # fold=0 takes the first midnight on a repeated hour, and the first real instant after a skipped one.
-    return datetime.combine(day, time.min, tzinfo=zone).astimezone(timezone.utc).replace(tzinfo=None)
+    try:
+        return datetime.combine(day, time.min, tzinfo=zone).astimezone(timezone.utc).replace(tzinfo=None)
+    except OverflowError as exc:
+        raise ValueError("Date is out of supported range") from exc
 
 
 def calendar_window(
@@ -138,11 +152,14 @@ def calendar_window(
         if start_day is not None
         else None
     )
-    end = (
-        _local_midnight_utc(resolve_calendar_day(end_day, now=now, zone=zone) + timedelta(days=1), zone) - _LAST_INSTANT
-        if end_day is not None
-        else None
-    )
+    end: datetime | None = None
+    if end_day is not None:
+        resolved_end = resolve_calendar_day(end_day, now=now, zone=zone)
+        try:
+            next_day = resolved_end + timedelta(days=1)
+        except OverflowError as exc:
+            raise ValueError("Date is out of supported range") from exc
+        end = _local_midnight_utc(next_day, zone) - _LAST_INSTANT
     return start, end
 
 

@@ -23,7 +23,7 @@ describe('custom date range helpers', () => {
         });
     });
 
-    it('validates complete, single-day, incomplete, and inverted ranges', () => {
+    it('validates complete, single-day, incomplete, inverted, and over-limit ranges', () => {
         expect(validateCustomDateRange('2026-10-01', '2026-10-15')).toEqual({
             status: 'valid',
             range: { start: '2026-10-01', end: '2026-10-15' }
@@ -31,6 +31,14 @@ describe('custom date range helpers', () => {
         expect(validateCustomDateRange('2026-10-15', '2026-10-15')).toEqual({
             status: 'valid',
             range: { start: '2026-10-15', end: '2026-10-15' }
+        });
+        expect(validateCustomDateRange('2025-01-01', '2026-01-01')).toEqual({
+            status: 'valid',
+            range: { start: '2025-01-01', end: '2026-01-01' }
+        });
+        expect(validateCustomDateRange('2025-01-01', '2026-01-02')).toEqual({
+            status: 'too_long',
+            maxDays: 365
         });
         expect(validateCustomDateRange('2026-10-01', '')).toEqual({ status: 'incomplete' });
         expect(validateCustomDateRange('', '2026-10-15')).toEqual({ status: 'incomplete' });

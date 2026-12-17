@@ -1360,7 +1360,7 @@ Notes:
   hours, kept under that name for existing links), `week` (the last 7 days), `month` (the last 30
   days), `all` (the whole history a viewer may see) and `custom` (inclusive local calendar days
   from `start_date` through `end_date`, both required and validated with `start_date <= end_date`
-  or `422`). Seen and heard counts for one `span` and
+  and at most 365 days apart, else `422`). Seen and heard counts for one `span` and
   one zone cover the same window. On the two rankings `all` has an empty previous window, so its
   previous counts are 0 and `previous_window_complete` is false; `/api/leaderboard/species`
   counts its visits with the same visit rule as the other spans, in one pass over the history, so
@@ -2131,7 +2131,7 @@ snapshot, not a destructive queue-control API.
     explicit `start_date`/`end_date` pair in place of `days`. Each bound accepts either an ISO 8601
     timestamp or a calendar day (`YYYY-MM-DD` or `today`, expanded to inclusive local day bounds in
     the zone `X-Timezone` names, else `TZ`, else UTC). Inverted ranges (`start_date > end_date`)
-    return `422`. Both requested ends are inclusive: a
+    or custom pairs longer than 365 days return `422`. Both requested ends are inclusive: a
     call at exactly `start_date` or exactly `end_date` is counted. A guest's window is then cut to the
     public history. Its start is an inclusive UTC midnight; in today-only mode its end is the next UTC
     midnight and is exclusive, so a call at exactly that midnight is never shared, whatever `end_date`

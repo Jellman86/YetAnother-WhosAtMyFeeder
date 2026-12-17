@@ -613,7 +613,10 @@
                 customEndDate = defaults.end;
             }
             const check = validateCustomDateRange(customStartDate, customEndDate);
-            if (check.status !== 'valid') return;
+            if (check.status !== 'valid') {
+                audioHistoryLoader.cancel();
+                return;
+            }
             applied = { ...applied, window: 'custom', customStartDate: check.range.start, customEndDate: check.range.end };
             offset = 0;
             selectedIds = [];
@@ -630,7 +633,10 @@
         if (next.start !== undefined) customStartDate = next.start;
         if (next.end !== undefined) customEndDate = next.end;
         const check = validateCustomDateRange(customStartDate, customEndDate);
-        if (check.status !== 'valid') return;
+        if (check.status !== 'valid') {
+            audioHistoryLoader.cancel();
+            return;
+        }
         if (applied.window === 'custom' && applied.customStartDate === check.range.start && applied.customEndDate === check.range.end) return;
         applied = { ...applied, window: 'custom', customStartDate: check.range.start, customEndDate: check.range.end };
         offset = 0;
@@ -952,7 +958,7 @@
                         class="input-base min-h-11 text-sm focus-visible:ring-2 focus-visible:ring-focus"
                         type="date"
                         value={customEndDate}
-                        min={customStartDate || undefined}
+                        min={customStartDate && customStartDate <= todayYmd ? customStartDate : undefined}
                         max={todayYmd}
                         aria-describedby={customRangeState.status !== 'valid' ? 'audio-custom-range-hint' : undefined}
                         onchange={(event) => updateCustomDates({ end: event.currentTarget.value })}
@@ -962,6 +968,10 @@
                 {#if customRangeState.status === 'inverted'}
                     <p id="audio-custom-range-hint" class="w-full text-xs font-semibold text-status-fail sm:w-auto sm:pb-3" role="status" data-audio-custom-hint>
                         {$_('events.filters.custom_range_inverted', { default: 'Choose a start date on or before the end date.' })}
+                    </p>
+                {:else if customRangeState.status === 'too_long'}
+                    <p id="audio-custom-range-hint" class="w-full text-xs font-semibold text-status-fail sm:w-auto sm:pb-3" role="status" data-audio-custom-hint>
+                        {$_('events.filters.custom_range_too_long', { values: { days: customRangeState.maxDays }, default: 'Choose a range of at most {days} days.' })}
                     </p>
                 {:else if customRangeState.status === 'incomplete'}
                     <p id="audio-custom-range-hint" class="w-full text-xs text-muted sm:w-auto sm:pb-3" role="status" data-audio-custom-hint>

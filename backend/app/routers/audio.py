@@ -18,6 +18,7 @@ from app.services.broadcaster import broadcaster
 from app.services.leaderboard_window import (
     CustomWindowError,
     LEADERBOARD_SPAN_DESCRIPTION,
+    MAX_CUSTOM_RANGE_DAYS,
     LeaderboardSpan,
     WindowMismatch,
     previous_window_is_complete,
@@ -38,6 +39,7 @@ from app.utils.calendar_day import (
     CalendarDay,
     CalendarDayOrDatetime,
     calendar_window,
+    resolve_calendar_day,
 )
 from app.utils.language import get_user_language
 from app.utils.timezone import calendar_timezone
@@ -290,15 +292,18 @@ def _resolve_audio_bound(
         return None
     # Calendar days are either the literal "today" or a bare date (not a datetime subclass);
     # checking exact type avoids depending on module-level datetime when tests freeze the clock.
-    if value == TODAY or type(value) is date:
-        if is_end:
-            _, end_utc = calendar_window(None, value, now=now, zone=zone)
-            assert end_utc is not None
-            return end_utc.replace(tzinfo=timezone.utc)
-        start_utc, _ = calendar_window(value, None, now=now, zone=zone)
-        assert start_utc is not None
-        return start_utc.replace(tzinfo=timezone.utc)
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+    try:
+        if value == TODAY or type(value) is date:
+            if is_end:
+                _, end_utc = calendar_window(None, value, now=now, zone=zone)
+                assert end_utc is not None
+                return end_utc.replace(tzinfo=timezone.utc)
+            start_utc, _ = calendar_window(value, None, now=now, zone=zone)
+            assert start_utc is not None
+            return start_utc.replace(tzinfo=timezone.utc)
+        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+    except (OverflowError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 def _history_window(
@@ -315,10 +320,32 @@ def _history_window(
 
     resolved_start = _resolve_audio_bound(start_date, is_end=False, now=now, zone=zone)
     if resolved_start is None:
-        resolved_start = resolved_end - timedelta(days=days)
+        try:
+            resolved_start = resolved_end - timedelta(days=days)
+        except OverflowError as exc:
+            raise HTTPException(status_code=422, detail="Date is out of supported range") from exc
 
-    if start_date is not None and end_date is not None and resolved_start > resolved_end:
-        raise HTTPException(status_code=422, detail="start_date must be on or before end_date")
+    if start_date is not None and end_date is not None:
+        if resolved_start > resolved_end:
+            raise HTTPException(status_code=422, detail="start_date must be on or before end_date")
+        both_calendar_days = (start_date == TODAY or type(start_date) is date) and (
+            end_date == TODAY or type(end_date) is date
+        )
+        if both_calendar_days:
+            start_d = resolve_calendar_day(start_date, now=now, zone=zone)
+            end_d = resolve_calendar_day(end_date, now=now, zone=zone)
+            if (end_d - start_d).days > MAX_CUSTOM_RANGE_DAYS:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"The end date must be at most {MAX_CUSTOM_RANGE_DAYS} days after the start date",
+                )
+        elif (resolved_end - resolved_start) > timedelta(days=MAX_CUSTOM_RANGE_DAYS + 1):
+            raise HTTPException(
+                status_code=422,
+                detail=f"The end date must be at most {MAX_CUSTOM_RANGE_DAYS} days after the start date",
+            )
+    elif start_date is not None and (resolved_end - resolved_start) > timedelta(days=3650):
+        raise HTTPException(status_code=422, detail="The date range must be at most 3650 days")
 
     public_start, public_end = (None, None) if auth.is_owner else public_events_window(now)
     if not auth.is_owner:

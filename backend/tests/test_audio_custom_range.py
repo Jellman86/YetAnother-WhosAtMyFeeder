@@ -182,3 +182,41 @@ async def test_guest_custom_range_is_clamped_and_never_leaks_before_shared_windo
     if surface != "history":
         body = guest_old.json()
         assert body["window_start"] <= body["window_end"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("surface", SURFACES)
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"start_date": "2025-01-01", "end_date": "2026-01-02"},
+        {"start_date": "0001-01-01", "end_date": "0001-01-01"},
+        {"start_date": "9999-12-31", "end_date": "9999-12-31"},
+        {"start_date": "2026-11-01", "end_date": "9999-12-31T23:00:00-05:00"},
+    ],
+)
+async def test_over_limit_and_boundary_audio_dates_return_422(audio_rows, monkeypatch, surface, params):
+    _owner_without_sign_in(monkeypatch)
+
+    resp = await _get(surface, params, {"X-Timezone": "Asia/Tokyo"})
+
+    assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("surface", SURFACES)
+async def test_guest_today_only_custom_range_clamps_non_utc_viewer(audio_rows, monkeypatch, surface):
+    # Today-only sharing on 2026-11-25: [2026-11-25 00:00Z, 2026-11-26 00:00Z).
+    _guests_see_history_days(monkeypatch, 0)
+    audio_rows(
+        [
+            (datetime(2026, 11, 24, 23, 30, tzinfo=timezone.utc), "BeforeUtcToday"),
+            (datetime(2026, 11, 25, 10, 0, tzinfo=timezone.utc), "InsideUtcToday"),
+            (datetime(2026, 11, 26, 0, 0, tzinfo=timezone.utc), "NextUtcMidnight"),
+        ]
+    )
+
+    for tz in ("America/New_York", "Asia/Tokyo"):
+        resp = await _get(surface, {"start_date": "2026-11-24", "end_date": "2026-11-26"}, {"X-Timezone": tz})
+        assert resp.status_code == 200, resp.text
+        assert _counted(surface, resp.json()) == 1

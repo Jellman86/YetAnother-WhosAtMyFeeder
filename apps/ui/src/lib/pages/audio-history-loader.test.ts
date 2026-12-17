@@ -234,3 +234,40 @@ it('aborts in-flight requests immediately when a new load starts or the loader i
     loader.dispose();
     expect(signals[1].aborted).toBe(true);
 });
+
+it('cancel() aborts in-flight requests, drops late responses, and calls finish()', async () => {
+    let resolveHistory!: (value: AudioHistoryResponse) => void;
+    const signals: AbortSignal[] = [];
+    const apply = vi.fn();
+    const fail = vi.fn();
+    const finish = vi.fn();
+    const loader = createAudioHistoryLoader({
+        fetchHistory: (_request, signal) => {
+            if (signal) signals.push(signal);
+            return new Promise<AudioHistoryResponse>((resolve) => {
+                resolveHistory = resolve;
+            });
+        },
+        fetchSummary: async () => summary('Robin'),
+        fetchHeatmap: async () => grid(1),
+        begin: vi.fn(),
+        apply,
+        clear: vi.fn(),
+        fail,
+        finish
+    });
+
+    const pending = loader.load();
+    expect(signals).toHaveLength(1);
+    expect(signals[0].aborted).toBe(false);
+
+    loader.cancel();
+    expect(signals[0].aborted).toBe(true);
+    expect(finish).toHaveBeenCalledTimes(1);
+
+    resolveHistory(history('Robin'));
+    await pending;
+    expect(apply).not.toHaveBeenCalled();
+    expect(fail).not.toHaveBeenCalled();
+    expect(finish).toHaveBeenCalledTimes(1);
+});

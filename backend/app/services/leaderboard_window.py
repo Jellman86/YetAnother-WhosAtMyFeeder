@@ -20,10 +20,13 @@ LEADERBOARD_SPAN_DESCRIPTION = (
 )
 
 _LAST_INSTANT = timedelta(microseconds=1)
+# Matches Explorer's MAX_FILTER_DATE_RANGE_DAYS so Leaderboard Capture Wall and check-sheet queries
+# never reject a valid custom range, and bounds timeline/heatmap work cleanly.
+MAX_CUSTOM_RANGE_DAYS = 365
 
 
 class CustomWindowError(ValueError):
-    """Raised when a custom date range is missing bounds or ends before it begins."""
+    """Raised when a custom date range is missing bounds, inverted, out of range, or too long."""
 
 
 _ROLLING: dict[str, timedelta] = {
@@ -49,6 +52,8 @@ class LeaderboardWindows:
     # Inclusive end for API reporting and timeline point generation when `end` is an exclusive
     # next-day midnight (completed custom ranges); None means `end` itself is already on the last day.
     display_end: datetime | None = None
+    # True for "today" (including a custom range of today..today) where sealed daily totals are skipped.
+    single_day_today: bool = False
 
     @property
     def comparable(self) -> bool:
@@ -101,6 +106,7 @@ def leaderboard_windows(
         raise ValueError("Leaderboard windows are resolved from an aware instant")
     clocks_agree = True
     exclusive_calendar_end: datetime | None = None
+    single_day_today = False
     if span == "custom":
         if start_date is None or end_date is None:
             raise CustomWindowError("start_date and end_date are both required when span is custom")
@@ -108,12 +114,19 @@ def leaderboard_windows(
         end_d = resolve_calendar_day(end_date, now=now, zone=zone)
         if start_d > end_d:
             raise CustomWindowError("start_date must be on or before end_date")
+        if (end_d - start_d).days > MAX_CUSTOM_RANGE_DAYS:
+            raise CustomWindowError(f"The end date must be at most {MAX_CUSTOM_RANGE_DAYS} days after the start date")
         local_today = now.astimezone(zone).date()
         if start_d == local_today and end_d == local_today:
             return leaderboard_windows("today", now=now, zone=zone, floor=floor, ceiling=ceiling)
-        n_days = (end_d - start_d).days + 1
-        start = local_midnight_utc(start_d, zone)
-        day_after_end = local_midnight_utc(end_d + timedelta(days=1), zone)
+        effective_end_d = min(end_d, local_today) if start_d <= local_today < end_d else end_d
+        n_days = (effective_end_d - start_d).days + 1
+        try:
+            start = local_midnight_utc(start_d, zone)
+            day_after_end = local_midnight_utc(end_d + timedelta(days=1), zone)
+            prev_start = local_midnight_utc(start_d - timedelta(days=n_days), zone)
+        except (OverflowError, ValueError) as exc:
+            raise CustomWindowError("Date is out of supported range") from exc
         now_utc = now.astimezone(timezone.utc).replace(tzinfo=None)
         if start_d <= local_today <= end_d:
             end = min(day_after_end, now_utc)
@@ -121,9 +134,11 @@ def leaderboard_windows(
             end = day_after_end
         if end == day_after_end:
             exclusive_calendar_end = day_after_end
-        prev_start = local_midnight_utc(start_d - timedelta(days=n_days), zone)
         prev_end = start
+        if n_days == 1 and end == day_after_end:
+            clocks_agree = (end - start) == (prev_end - prev_start)
     elif span == "today":
+        single_day_today = True
         start, end = today_so_far(now=now, zone=zone)
         local_now = now.astimezone(zone)
         yesterday = local_now.date() - timedelta(days=1)
@@ -169,6 +184,7 @@ def leaderboard_windows(
         mismatch=mismatch,
         shortened=clamped_start > start,
         display_end=display_end,
+        single_day_today=single_day_today,
     )
 
 

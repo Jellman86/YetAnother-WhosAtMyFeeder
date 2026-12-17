@@ -48,7 +48,8 @@
     "history_days": "{days, plural, other {# 天}}",
     "no_species": "尚未记录任何物种。",
     "custom_range_inverted": "请选择早于或等于结束日期的开始日期。",
-    "custom_range_incomplete": "请选择开始和结束日期以加载此范围。"
+    "custom_range_incomplete": "请选择开始和结束日期以加载此范围。",
+    "custom_range_too_long": "请选择不超过 {days} 天的日期范围。"
   },
   "sort": {
     "newest": "最新",

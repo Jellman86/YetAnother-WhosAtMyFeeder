@@ -77,7 +77,7 @@
   "metric_avg": "Avg",
   "weather_overlays": "Weather overlays",
   "weather_overlay_no_data": "No weather data in this range yet.",
-  "weather_overlay_range_limited": "Weather overlays are available for the day, week and month spans.",
+  "weather_overlay_range_limited": "Weather overlays are available for spans up to 31 days.",
   "load_failed": "The leaderboard could not be loaded. Check that YA-WAMF is reachable, then try again.",
   "today_changed": "The day changed while the Leaderboard was loading, so nothing new is shown. Retry to count the new day.",
   "charts_day_changed": "The day changed while the charts were loading, so they are not shown. Retry to draw the new day.",

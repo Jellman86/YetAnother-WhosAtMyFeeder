@@ -281,3 +281,135 @@ async def test_custom_span_clamps_guest_window_and_blocks_older_history(client: 
         res = await client.get(endpoint, params=too_old)
         assert res.status_code == 200, res.text
         assert res.json()["total_count"] == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "/api/leaderboard/species",
+        "/api/leaderboard/portraits",
+        "/api/stats/detections/timeline",
+        "/api/stats/detections/activity-heatmap",
+        "/api/audio/species",
+    ],
+)
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"span": "custom", "start_date": "2033-01-01", "end_date": "2034-01-02"},
+        {"span": "custom", "start_date": "0001-01-01", "end_date": "0001-01-01"},
+        {"span": "custom", "start_date": "0001-01-02", "end_date": "0001-01-05"},
+        {"span": "custom", "start_date": "9999-12-31", "end_date": "9999-12-31"},
+    ],
+)
+async def test_custom_span_rejects_over_limit_and_boundary_dates_with_422(
+    client: httpx.AsyncClient, monkeypatch, endpoint: str, params: dict
+):
+    _as_guest(monkeypatch, historical_days=7)
+    response = await client.get(endpoint, params=params, headers={"X-Timezone": "Asia/Tokyo"})
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_custom_timeline_sealed_days_match_species_across_viewer_timezones(client: httpx.AsyncClient):
+    # Instance TZ is UTC (unset). Seal Jan 11, Jan 12, and Jan 13; insert live captures on
+    # Jan 13 02:00Z (= Jan 12 21:00 EST) and Jan 12 18:00Z (= Jan 13 03:00 JST).
+    async with get_db() as db:
+        for day in ("2034-01-11", "2034-01-12", "2034-01-13"):
+            await db.execute(
+                "INSERT INTO daily_totals_days (day, sealed_at, complete) VALUES (?, '2034-01-15 01:00:00', 1)",
+                (day,),
+            )
+        await db.execute(
+            """INSERT INTO species_daily_totals (day, species_key, scientific_name, common_name, display_name,
+                capture_count, visit_count) VALUES
+                ('2034-01-11', 'name:prunella modularis', ?, ?, ?, 4, 2),
+                ('2034-01-12', 'name:prunella modularis', ?, ?, ?, 6, 3),
+                ('2034-01-13', 'name:prunella modularis', ?, ?, ?, 9, 4)""",
+            (DUNNOCK, DUNNOCK, DUNNOCK, DUNNOCK, DUNNOCK, DUNNOCK, DUNNOCK, DUNNOCK, DUNNOCK),
+        )
+        await db.commit()
+
+    await _insert(
+        {
+            "tz-est-late-jan12": ("2034-01-13 02:00:00", ROBIN),
+            "tz-jst-early-jan13": ("2034-01-12 18:00:00", TIT),
+        }
+    )
+
+    params = {"span": "custom", "start_date": "2034-01-10", "end_date": "2034-01-12"}
+
+    # America/New_York (UTC-5): window is [Jan 10 05:00Z, Jan 13 05:00Z).
+    # Whole sealed UTC days inside window: Jan 11 (4) + Jan 12 (6) = 10.
+    # Jan 13 is only partially inside, so its sealed total (9) is NOT used and the live capture at
+    # Jan 13 02:00Z (Jan 12 21:00 EST) must survive on Jan 12 EST -> total = 11.
+    ny_board = (
+        await client.get("/api/leaderboard/species", params=params, headers={"X-Timezone": "America/New_York"})
+    ).json()
+    ny_timeline = (
+        await client.get("/api/stats/detections/timeline", params=params, headers={"X-Timezone": "America/New_York"})
+    ).json()
+    assert sum(row["window_count"] for row in ny_board["species"]) == 11
+    assert ny_timeline["total_count"] == 11
+
+    # Asia/Tokyo (UTC+9): window is [Jan 9 15:00Z, Jan 12 15:00Z).
+    # Whole sealed UTC days inside window: Jan 10 (not sealed) + Jan 11 (4).
+    # Jan 12 UTC extends 9h past window_end into Jan 13 JST, so it must NOT be counted from sealed totals.
+    tokyo_board = (
+        await client.get("/api/leaderboard/species", params=params, headers={"X-Timezone": "Asia/Tokyo"})
+    ).json()
+    tokyo_timeline = (
+        await client.get("/api/stats/detections/timeline", params=params, headers={"X-Timezone": "Asia/Tokyo"})
+    ).json()
+    assert sum(row["window_count"] for row in tokyo_board["species"]) == 4
+    assert tokyo_timeline["total_count"] == 4
+
+
+@pytest.mark.asyncio
+async def test_custom_portraits_cache_hits_for_range_touching_today_and_is_bounded(
+    client: httpx.AsyncClient, monkeypatch
+):
+    monkeypatch.setattr(
+        media_cache_module.media_cache,
+        "get_snapshot_metadata",
+        AsyncMock(return_value={"source": "bird_crop"}),
+    )
+    params = {"span": "custom", "start_date": "2034-04-01", "end_date": "2034-04-15"}
+
+    first = await client.get("/api/leaderboard/portraits", params=params)
+    assert first.status_code == 200
+    assert len(species_router._portraits_cache) == 1
+
+    # Advance the clock within the same day: cache key must remain stable so it hits cache.
+    monkeypatch.setattr(Clock, "now", NOW.replace(second=42, microsecond=123456))
+    second = await client.get("/api/leaderboard/portraits", params=params)
+    assert second.status_code == 200
+    assert len(species_router._portraits_cache) == 1
+
+    # Fill past PORTRAITS_CACHE_MAX_ENTRIES and verify eviction keeps cache bounded.
+    for day in range(1, species_router.PORTRAITS_CACHE_MAX_ENTRIES + 10):
+        species_router._portraits_cache[("custom", 9, False, f"synthetic-{day}")] = (float(day), [])
+    third = await client.get(
+        "/api/leaderboard/portraits",
+        params={"span": "custom", "start_date": "2034-04-02", "end_date": "2034-04-14"},
+    )
+    assert third.status_code == 200
+    assert len(species_router._portraits_cache) <= species_router.PORTRAITS_CACHE_MAX_ENTRIES
+
+
+@pytest.mark.asyncio
+async def test_custom_span_guest_today_only_clamps_non_utc_viewer(client: httpx.AsyncClient, monkeypatch):
+    # Today-only sharing: public_events_window has non-null ceiling [2034-04-15 00:00Z, 2034-04-16 00:00Z).
+    _as_guest(monkeypatch, historical_days=0)
+    await _insert({"lbc-apr-14-late": ("2034-04-14 23:30:00", TIT)})
+
+    params = {"span": "custom", "start_date": "2034-04-14", "end_date": "2034-04-15"}
+    for tz in ("America/New_York", "Asia/Tokyo"):
+        board = (await client.get("/api/leaderboard/species", params=params, headers={"X-Timezone": tz})).json()
+        timeline = (
+            await client.get("/api/stats/detections/timeline", params=params, headers={"X-Timezone": tz})
+        ).json()
+        # Only lbc-apr-15 (2034-04-15 11:00Z) is inside the UTC shared day; Apr 14 23:30Z must never leak.
+        assert [(r["species"], r["window_count"]) for r in board["species"]] == [(ROBIN, 1)]
+        assert timeline["total_count"] == 1

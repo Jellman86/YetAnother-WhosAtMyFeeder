@@ -2386,7 +2386,7 @@
                             <span class="text-xs text-muted">
                                 {weatherOverlayEligible()
                                     ? $_('leaderboard.weather_overlay_no_data', { default: 'No weather data in this range yet.' })
-                                    : $_('leaderboard.weather_overlay_range_limited', { default: 'Weather overlays are available for the day, week and month spans.' })}
+                                    : $_('leaderboard.weather_overlay_range_limited', { default: 'Weather overlays are available for spans up to 31 days.' })}
                             </span>
                         {/if}
                     </div>
@@ -2488,7 +2488,7 @@
                         class="input-base min-h-11 text-sm focus-visible:ring-2 focus-visible:ring-focus"
                         type="date"
                         value={customEndDate}
-                        min={customStartDate || undefined}
+                        min={customStartDate && customStartDate <= todayYmd ? customStartDate : undefined}
                         max={todayYmd}
                         aria-describedby={customRangeState.status !== 'valid' ? 'leaderboard-custom-range-hint' : undefined}
                         onchange={(event) => updateCustomDates({ end: event.currentTarget.value })}
@@ -2498,6 +2498,10 @@
                 {#if customRangeState.status === 'inverted'}
                     <p id="leaderboard-custom-range-hint" class="w-full text-xs font-semibold text-status-fail sm:w-auto sm:pb-3" role="status" data-leaderboard-custom-hint>
                         {$_('events.filters.custom_range_inverted', { default: 'Choose a start date on or before the end date.' })}
+                    </p>
+                {:else if customRangeState.status === 'too_long'}
+                    <p id="leaderboard-custom-range-hint" class="w-full text-xs font-semibold text-status-fail sm:w-auto sm:pb-3" role="status" data-leaderboard-custom-hint>
+                        {$_('events.filters.custom_range_too_long', { values: { days: customRangeState.maxDays }, default: 'Choose a range of at most {days} days.' })}
                     </p>
                 {:else if customRangeState.status === 'incomplete'}
                     <p id="leaderboard-custom-range-hint" class="w-full text-xs text-muted sm:w-auto sm:pb-3" role="status" data-leaderboard-custom-hint>
@@ -2537,6 +2541,8 @@
         </div>
     {:else if error && leaderboardRows.length === 0}
         <!-- The alert above says the rankings did not load; an empty board would claim they were measured. -->
+    {:else if loadedSpan === null && span === 'custom' && !activeCustomRange}
+        <!-- Waiting for a valid custom range before the first measurement; avoid claiming zero visits. -->
     {:else if leaderboardRows.length === 0}
         <!-- One block, so what follows the empty state sits under its rule, not a page gap and a second rule. -->
         <div data-leaderboard-empty-window>

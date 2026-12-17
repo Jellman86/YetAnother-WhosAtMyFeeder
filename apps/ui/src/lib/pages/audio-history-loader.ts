@@ -103,6 +103,11 @@ export function createAudioHistoryLoader<Request = undefined>(options: {
             clearReading();
             options.begin({ refreshing: false });
         },
+        cancel() {
+            generation += 1;
+            abortInFlight();
+            options.finish();
+        },
         dispose() {
             generation += 1;
             abortInFlight();

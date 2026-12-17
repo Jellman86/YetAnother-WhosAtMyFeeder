@@ -48,7 +48,8 @@
     "history_days": "{days, plural, one {# день} few {# дня} many {# дней} other {# дня}}",
     "no_species": "Виды пока не записаны.",
     "custom_range_inverted": "Выберите дату начала не позже даты окончания.",
-    "custom_range_incomplete": "Выберите обе даты, чтобы загрузить этот период."
+    "custom_range_incomplete": "Выберите обе даты, чтобы загрузить этот период.",
+    "custom_range_too_long": "Выберите период не длиннее {days} дней."
   },
   "sort": {
     "newest": "Сначала новые",

@@ -31,7 +31,7 @@
   "ebird_show_fewer_locations": "Afficher moins de lieux",
   "ebird_notable_label": "Notable",
   "ebird_notable_count": "{count, plural, one {# notable} other {# notables}}",
-  "ebird_fallback_notable_only": "Impossible d'associer cette espèce sur eBird ; seuls les signalements d'Observations notables à proximité sont affichés.",
+  "ebird_fallback_notable_only": "Impossible d'associer cette espèce sur eBird\u00a0; seuls les signalements d'Observations notables à proximité sont affichés.",
   "inat_observations": "Observations iNaturalist",
   "time_of_day": "Heure de la journée",
   "day_of_week": "Jour de la semaine",

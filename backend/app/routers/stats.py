@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import Field
 import os
 import asyncio
-from datetime import datetime, timedelta, timezone, tzinfo
+from datetime import date, datetime, timedelta, timezone, tzinfo
 from typing import Awaitable, Callable, List, Optional, Literal
 from collections import Counter
 from app.database import get_db
@@ -68,6 +68,7 @@ from app.services.daily_history import (
     subtract_counts,
 )
 from app.services.daily_totals_lookup import species_history_keys
+from app.services.sealed_species_counts import CountWindow, whole_days
 
 router = APIRouter()
 
@@ -563,21 +564,54 @@ def _build_local_timeline_points(
     detailed_hour_label: bool = False,
 ) -> list[DetectionsTimelinePoint]:
     points_by_key: dict[str, DetectionsTimelinePoint] = {}
-    # One instant in every local hour of the window, the half hour a clock change leaves included;
-    # flooring to the UTC hour first would add the local hour before the window in Kolkata.
-    for instant in local_hour_starts(window_start, window_end, user_tz):
+    if bucket == "hour":
+        # One instant in every local hour of the window, the half hour a clock change leaves included;
+        # flooring to the UTC hour first would add the local hour before the window in Kolkata.
+        for instant in local_hour_starts(window_start, window_end, user_tz):
+            key, label = _localized_bucket_key_and_label(
+                instant,
+                bucket,
+                user_tz,
+                detailed_hour_label=detailed_hour_label,
+            )
+            if key not in points_by_key:
+                points_by_key[key] = DetectionsTimelinePoint(
+                    bucket_start=key,
+                    label=label,
+                    count=0,
+                )
+        return list(points_by_key.values())
+
+    start_d = local_date(window_start, zone=user_tz)
+    end_d = local_date(window_end, zone=user_tz)
+    if start_d is None or end_d is None or start_d > end_d:
+        return []
+
+    if bucket == "day":
+        current_d = start_d
+        while current_d <= end_d:
+            key, label = _localized_bucket_key_and_label(local_midnight_utc(current_d, user_tz), "day", user_tz)
+            if key not in points_by_key:
+                points_by_key[key] = DetectionsTimelinePoint(bucket_start=key, label=label, count=0)
+            if current_d == date.max:
+                break
+            current_d += timedelta(days=1)
+        return list(points_by_key.values())
+
+    year, month = start_d.year, start_d.month
+    while (year, month) <= (end_d.year, end_d.month):
         key, label = _localized_bucket_key_and_label(
-            instant,
-            bucket,
-            user_tz,
-            detailed_hour_label=detailed_hour_label,
+            local_midnight_utc(date(year, month, 1), user_tz), "month", user_tz
         )
         if key not in points_by_key:
-            points_by_key[key] = DetectionsTimelinePoint(
-                bucket_start=key,
-                label=label,
-                count=0,
-            )
+            points_by_key[key] = DetectionsTimelinePoint(bucket_start=key, label=label, count=0)
+        if month == 12:
+            if year == date.max.year:
+                break
+            year += 1
+            month = 1
+        else:
+            month += 1
     return list(points_by_key.values())
 
 
@@ -1052,21 +1086,22 @@ async def get_detection_timeline_span(
     user_tz = calendar_timezone(request)
     response.headers["Cache-Control"] = "no-store"
 
+    bounds = {} if auth.is_owner else public_event_query_bounds(now.replace(tzinfo=timezone.utc))
+    zone = instance_timezone()
+    # A guest sees no sealed day that began before their window, not even its boundary day.
+    history_floor = None if auth.is_owner else first_whole_day(bounds["start_date"].replace(tzinfo=None), zone)
+
+    reported_end: datetime
+    if span != "all":
+        windows = _bounded_span_window(span, now, user_tz, bounds, start_date=start_date, end_date=end_date)
+        window_start, window_end, reported_end = windows.start, windows.end, windows.reported_end
+
     # Everything below is annotation from an external weather API and pure
     # shaping of rows already read. The connection is released first so a
     # slow or unreachable weather host cannot hold pool capacity.
     async with get_db() as db:
         repo = DetectionRepository(db)
         totals_repo = DailyTotalsRepository(db)
-        bounds = {} if auth.is_owner else public_event_query_bounds(now.replace(tzinfo=timezone.utc))
-        zone = instance_timezone()
-        # A guest sees no sealed day that began before their window, not even its boundary day.
-        history_floor = None if auth.is_owner else first_whole_day(bounds["start_date"].replace(tzinfo=None), zone)
-
-        reported_end: datetime
-        if span != "all":
-            windows = _bounded_span_window(span, now, user_tz, bounds, start_date=start_date, end_date=end_date)
-            window_start, window_end, reported_end = windows.start, windows.end, windows.reported_end
 
         if span in ("today", "day"):
             bucket = "hour"
@@ -1173,13 +1208,10 @@ async def get_detection_timeline_span(
         # A sealed day is counted from its daily totals alone; an hour bucket cannot hold a day's total.
         sealed: dict = {}
         if bucket != "hour" and window_end > window_start:
-            # Only days wholly inside the window: a rolling window that opens mid-day keeps that
-            # day's stored captures rather than gaining its whole total.
-            first_day = first_whole_day(window_start, zone)
-            if history_floor is not None:
-                first_day = max(first_day, history_floor)
-            last_day = local_date(reported_end, zone=zone)
-            sealed = await totals_repo.sealed_days(first_day, last_day) if last_day else {}
+            # Only days wholly inside [window_start, window_end): matches leaderboard species so
+            # viewer timezones differing from TZ never drop or over-count partial sealed end-days.
+            whole = whole_days(CountWindow(window_start, window_end), zone, history_floor)
+            sealed = await totals_repo.sealed_days(whole[0], whole[1]) if whole is not None else {}
         # Stored captures inside a sealed day's exact UTC range are already in its total.
         ranges = [
             (max(range_start, window_start), min(range_end, window_end))
@@ -1588,14 +1620,15 @@ async def get_detection_activity_heatmap(
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     user_tz = calendar_timezone(request)
 
+    bounds = {} if auth.is_owner else public_event_query_bounds(now.replace(tzinfo=timezone.utc))
+    if span != "all":
+        windows = _bounded_span_window(span, now, user_tz, bounds, start_date=start_date, end_date=end_date)
+        window_start, window_end, reported_end = windows.start, windows.end, windows.reported_end
+
     async with get_db() as db:
         repo = DetectionRepository(db)
-        bounds = {} if auth.is_owner else public_event_query_bounds(now.replace(tzinfo=timezone.utc))
 
-        if span != "all":
-            windows = _bounded_span_window(span, now, user_tz, bounds, start_date=start_date, end_date=end_date)
-            window_start, window_end, reported_end = windows.start, windows.end, windows.reported_end
-        else:
+        if span == "all":
             oldest, _newest = await repo.get_detection_time_bounds(**bounds)
             if oldest:
                 window_start = oldest.replace(tzinfo=None)
