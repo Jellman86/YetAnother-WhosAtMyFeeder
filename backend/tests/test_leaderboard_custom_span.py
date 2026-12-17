@@ -124,7 +124,7 @@ async def test_custom_start_of_month_to_today_counts_all_surfaces_and_previous_w
     assert board["window_start"].startswith("2034-04-01T00:00:00")
     assert board["window_end"].startswith("2034-04-15T14:30:00")
     assert board["previous_window_complete"] is True
-    by_species = {row["species"]: row for row in board["species"]}
+    by_species = {row["scientific_name"]: row for row in board["species"]}
     assert by_species[ROBIN]["window_count"] == 3
     # Preceding 15 days (March 17..31) held 2 Robin detections.
     assert by_species[ROBIN]["window_prev_count"] == 2
@@ -132,7 +132,7 @@ async def test_custom_start_of_month_to_today_counts_all_surfaces_and_previous_w
     assert by_species[TIT]["window_prev_count"] == 0
 
     assert audio_board["span"] == "custom"
-    audio_by_species = {row["species"]: row for row in audio_board["species"]}
+    audio_by_species = {row["scientific_name"]: row for row in audio_board["species"]}
     assert audio_by_species[ROBIN]["heard_count"] == 3
     assert audio_by_species[ROBIN]["heard_prev_count"] == 2
 
@@ -155,7 +155,7 @@ async def test_custom_single_day_uses_hourly_timeline_and_excludes_adjacent_days
 
     assert board["window_start"].startswith("2034-04-05T00:00:00")
     assert board["window_end"].startswith("2034-04-05T23:59:59")
-    assert {(r["species"], r["window_count"]) for r in board["species"]} == {(ROBIN, 1), (TIT, 1)}
+    assert {(r["scientific_name"], r["window_count"]) for r in board["species"]} == {(ROBIN, 1), (TIT, 1)}
 
     assert timeline["bucket"] == "hour"
     assert len(timeline["points"]) == 24
@@ -190,7 +190,7 @@ async def test_custom_portraits_only_picks_crops_inside_custom_range(client: htt
     assert resp.status_code == 200, resp.text
     payload = resp.json()
     assert payload["span"] == "custom"
-    events = {p["species"]: p["frigate_event"] for p in payload["portraits"]}
+    events = {p["scientific_name"]: p["frigate_event"] for p in payload["portraits"]}
     assert events == {ROBIN: "lbc-apr-5", TIT: "lbc-apr-5-b"}
 
 
@@ -238,7 +238,7 @@ async def test_custom_span_includes_sealed_daily_totals(client: httpx.AsyncClien
     board = (await client.get("/api/leaderboard/species", params=params)).json()
     timeline = (await client.get("/api/stats/detections/timeline", params=params)).json()
 
-    by_species = {row["species"]: row for row in board["species"]}
+    by_species = {row["scientific_name"]: row for row in board["species"]}
     assert by_species[DUNNOCK]["window_count"] == 5
     assert by_species[DUNNOCK]["window_visit_count"] == 3
     # Live captures on Apr 1 (1) + Apr 5 (2) + sealed on Apr 3 (5) = 8.
@@ -262,8 +262,8 @@ async def test_custom_span_clamps_guest_window_and_blocks_older_history(client: 
     assert board["previous_window_mismatch"] == "shared_window"
     assert board["previous_window_complete"] is False
     assert board["window_start"].startswith("2034-04-08T00:00:00")
-    assert [(r["species"], r["window_count"]) for r in board["species"]] == [(ROBIN, 1)]
-    assert [(r["species"], r["heard_count"]) for r in audio_board["species"]] == [(ROBIN, 1)]
+    assert [(r["scientific_name"], r["window_count"]) for r in board["species"]] == [(ROBIN, 1)]
+    assert [(r["scientific_name"], r["heard_count"]) for r in audio_board["species"]] == [(ROBIN, 1)]
     assert timeline["total_count"] == 1
     assert heatmap["total_count"] == 1
 
@@ -418,5 +418,5 @@ async def test_custom_span_guest_today_only_clamps_non_utc_viewer(client: httpx.
             await client.get("/api/stats/detections/timeline", params=params, headers={"X-Timezone": tz})
         ).json()
         # Only lbc-apr-15 (2034-04-15 11:00Z) is inside the UTC shared day; Apr 14 23:30Z must never leak.
-        assert [(r["species"], r["window_count"]) for r in board["species"]] == [(ROBIN, 1)]
+        assert [(r["scientific_name"], r["window_count"]) for r in board["species"]] == [(ROBIN, 1)]
         assert timeline["total_count"] == 1
