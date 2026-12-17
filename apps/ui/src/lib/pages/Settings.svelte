@@ -2299,7 +2299,16 @@
         }
     }
 
+    const MAX_CONFIG_BACKUP_BYTES = 2 * 1024 * 1024;
+
     async function handleImportConfigBackup(file: File) {
+        if (file.size > MAX_CONFIG_BACKUP_BYTES) {
+            configImportFeedback = null;
+            notify('error', $_('settings.data.config_backup_import_error', {
+                default: 'Could not import the settings backup. Check the file and try again.'
+            }));
+            return;
+        }
         const confirmed = await confirmAction({
             title: $_('settings.data.config_backup_import', { default: 'Import settings' }),
             message: $_('settings.data.config_backup_import_confirm', {
@@ -2310,6 +2319,7 @@
         if (!confirmed) return;
 
         importingConfigBackup = true;
+        configImportFeedback = null;
         try {
             const payload = JSON.parse(await file.text());
             const result = await importConfigBackup(payload);
@@ -2319,11 +2329,11 @@
             forgetKeptDraft();
 
             if (result.reauth_required) {
+                settingsStore.clear();
                 notify('success', $_('settings.data.config_backup_imported_reauth', {
                     default: 'Settings imported. Please sign in with the imported credentials.'
                 }));
-                authStore.handleAuthError();
-                await authStore.loadStatus();
+                await authStore.handleAuthError();
                 if (authStore.authRequired && !authStore.isAuthenticated) {
                     authStore.requestLogin();
                 }
@@ -2333,13 +2343,14 @@
             try {
                 await authStore.loadStatus();
                 if (authStore.authRequired && !authStore.isAuthenticated) {
+                    settingsStore.clear();
                     notify('success', $_('settings.data.config_backup_imported_reauth', {
                         default: 'Settings imported. Please sign in with the imported credentials.'
                     }));
                     authStore.requestLogin();
                     return;
                 }
-                await loadSettings(true);
+                await loadSettings(true, false, true);
                 rereadAfterSave();
                 await Promise.all([loadMaintenanceStats(), loadCacheStats(), loadClassifierStatus()]);
                 notify('success', $_('settings.data.config_backup_imported', {
@@ -2348,11 +2359,11 @@
                 }));
             } catch (refreshError) {
                 if (refreshError instanceof ApiRequestError && refreshError.status === 401) {
+                    settingsStore.clear();
                     notify('success', $_('settings.data.config_backup_imported_reauth', {
                         default: 'Settings imported. Please sign in with the imported credentials.'
                     }));
-                    authStore.handleAuthError();
-                    await authStore.loadStatus();
+                    await authStore.handleAuthError();
                     if (authStore.authRequired && !authStore.isAuthenticated) {
                         authStore.requestLogin();
                     }
@@ -3095,7 +3106,7 @@
         untrack(followWaitingBlockedListsNotice);
     });
 
-    async function loadSettings(silent = false, shareShellRead = false) {
+    async function loadSettings(silent = false, shareShellRead = false, rethrowAuthError = false) {
         if (!silent) loading = true;
         const blockedListsTurn = ++blockedListsReads;
         formReadsInFlight += 1;
@@ -3114,6 +3125,9 @@
             if (blockedListsTurn === blockedListsReads) showBlockedLists(read);
             settingsLoadFailed = false;
         } catch (e) {
+            if (rethrowAuthError && e instanceof ApiRequestError && e.status === 401) {
+                throw e;
+            }
             // A page-opening read that failed leaves nothing trustworthy to edit; the page says so
             // and offers the read again. A refresh behind a form already shown only reports itself.
             if (silent) notify('error', $_('notifications.settings_load_failed'));

@@ -81,7 +81,7 @@ def _legacy_switch_on(value: Any) -> bool:
     return value is not False and str(value).strip().lower() != "false"
 
 
-def migrate_imported_media_controls(config: dict[str, Any]) -> None:
+def migrate_imported_media_controls(config: dict[str, Any], *, origin: str = "the restored backup") -> None:
     """Apply the same one-time media migration to a restored backup (#622).
 
     A backup taken before the upgrade carries the removed switches and no marker; restored as it
@@ -90,12 +90,15 @@ def migrate_imported_media_controls(config: dict[str, Any]) -> None:
     media = config.get("media_cache")
     if not isinstance(media, dict):
         return
-    frigate = config.get("frigate")
-    if not isinstance(frigate, dict):
-        frigate = {}
+    if "frigate" not in config:
+        frigate: dict[str, Any] = {}
         config["frigate"] = frigate
+    else:
+        frigate = config["frigate"]
+        if not isinstance(frigate, dict):
+            return
     legacy = {key: _legacy_switch_on(media.pop(key)) for key in list(LEGACY_MEDIA_SWITCH_ENV) if key in media}
-    _migrate_media_storage_controls(media, frigate, legacy, origin="the restored backup")
+    _migrate_media_storage_controls(media, frigate, legacy, origin=origin)
 
 
 RETIRED_MEDIA_SWITCH_HINT = (
@@ -416,7 +419,7 @@ def _legacy_enrichment_summary_source(species_info_source: Any) -> str:
 
 def migrate_legacy_config_dict(config: dict[str, Any], *, origin: str = "the restored backup") -> None:
     """Apply the same legacy config migrations as startup before validating an imported backup."""
-    migrate_imported_media_controls(config)
+    migrate_imported_media_controls(config, origin=origin)
 
     classification = config.get("classification")
     if isinstance(classification, dict):
@@ -429,7 +432,7 @@ def migrate_legacy_config_dict(config: dict[str, Any], *, origin: str = "the res
     telemetry = config.get("telemetry")
     if isinstance(telemetry, dict):
         for key, value in list(telemetry.items()):
-            if key.endswith("url"):
+            if key.endswith("url") and isinstance(value, str):
                 telemetry[key] = telemetry_service_url(value)
 
     notifications = config.get("notifications")
@@ -442,7 +445,7 @@ def migrate_legacy_config_dict(config: dict[str, Any], *, origin: str = "the res
     if isinstance(auth, dict):
         if "initial_setup_complete" not in auth:
             auth["initial_setup_complete"] = _legacy_config_implies_completed_setup(config)
-    else:
+    elif "auth" not in config:
         config["auth"] = {"initial_setup_complete": _legacy_config_implies_completed_setup(config)}
 
     if "species_info_source" in config and "enrichment" not in config:
@@ -451,7 +454,7 @@ def migrate_legacy_config_dict(config: dict[str, Any], *, origin: str = "the res
     appearance = config.get("appearance")
     if isinstance(appearance, dict):
         _migrate_color_theme_default(appearance)
-    else:
+    elif "appearance" not in config:
         config["appearance"] = {"color_theme_default_migrated": True}
 
 

@@ -326,21 +326,12 @@ async def test_init_db_backs_up_paired_species_catalog_db_with_wal_overrides(
 def test_ensure_catalog_ready_backs_up_species_catalog_when_catalog_migrations_pending(
     tmp_path: Path,
 ) -> None:
-    from app.services.species_catalog_migrations import upgrade_catalog
     from app.services.species_catalog_store import ensure_catalog_ready
 
     catalog_path = tmp_path / "species_catalog.db"
     missing_seed = tmp_path / "no-seed.db"
 
-    # Build a migrated catalogue at head first.
-    upgrade_catalog(catalog_path, "head")
-    with closing(sqlite3.connect(catalog_path)) as conn, conn:
-        conn.execute("DELETE FROM alembic_version")
-        conn.execute("INSERT INTO alembic_version (version_num) VALUES ('0000_fake_old')")
-
-    # Because alembic_version is not at head, ensure_catalog_ready backs it up before migrating.
-    # Use a real empty DB without alembic_version so upgrade_catalog succeeds cleanly.
-    catalog_path.unlink()
+    # Existing catalog DB without alembic_version triggers a pre-migration backup before upgrading.
     with closing(sqlite3.connect(catalog_path)) as conn, conn:
         conn.execute("CREATE TABLE legacy_note (note TEXT)")
         conn.execute("INSERT INTO legacy_note VALUES ('keep me')")

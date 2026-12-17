@@ -27,6 +27,7 @@ from app.config_loader import find_env_overridden_fields, migrate_legacy_config_
 from app.services.settings_backup import (
     CONFIG_BACKUP_FORMAT as CONFIG_BACKUP_FORMAT,
     CONFIG_BACKUP_FORMAT_VERSION as CONFIG_BACKUP_FORMAT_VERSION,
+    MAX_CONFIG_BACKUP_BYTES,
     build_config_backup_payload,
     diff_restart_required_fields,
     extract_import_config,
@@ -1557,13 +1558,36 @@ async def export_settings(
     )
 
 
-@router.post("/settings/import", response_model=SettingsImportResponse)
+def _enforce_import_body_limit(request: Request) -> None:
+    raw_content_length = request.headers.get("content-length")
+    if raw_content_length is not None:
+        try:
+            content_length = int(raw_content_length)
+        except ValueError:
+            content_length = 0
+        if content_length > MAX_CONFIG_BACKUP_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail="Settings backup file is too large (maximum 2 MiB)",
+            )
+
+
+@router.post(
+    "/settings/import",
+    response_model=SettingsImportResponse,
+    dependencies=[Depends(_enforce_import_body_limit)],
+)
 async def import_settings(
     background_tasks: BackgroundTasks,
     payload: dict[str, Any] = Body(...),
     auth: AuthContext = Depends(require_owner),
 ) -> SettingsImportResponse:
     """Import a full configuration backup. Owner only."""
+    if len(json.dumps(payload, separators=(",", ":")).encode("utf-8")) > MAX_CONFIG_BACKUP_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="Settings backup file is too large (maximum 2 MiB)",
+        )
 
     async def write() -> SettingsImportResponse:
         return await _import_settings(background_tasks, payload, auth)
@@ -1632,26 +1656,40 @@ async def _import_settings(
     warnings: list[str] = []
 
     # Check whether the imported active model is installed before mutating anything.
-    requested_model_raw = imported.classification.model
+    requested_model_raw = (imported.classification.model or "").strip()
     canonical_requested_model = canonical_model_id(requested_model_raw)
     current_active_raw = getattr(model_manager, "active_model_id", None) or settings.classification.model
     canonical_current_model = canonical_model_id(current_active_raw)
     model_to_activate: Optional[str] = None
     effective_active_model_id = canonical_current_model
 
-    if canonical_requested_model and canonical_requested_model != canonical_current_model:
-        is_installed = await asyncio.to_thread(model_manager.is_classifier_installed, canonical_requested_model)
-        if is_installed:
-            model_to_activate = canonical_requested_model
-            imported.classification.model = canonical_requested_model
-            effective_active_model_id = canonical_requested_model
-        else:
+    if not canonical_requested_model:
+        imported.classification.model = settings.classification.model
+        effective_active_model_id = canonical_current_model
+        warnings.append(f"Backup specified an empty classifier model. Keeping active model '{current_active_raw}'.")
+    elif canonical_requested_model != canonical_current_model:
+        if is_retired_model(canonical_requested_model):
             imported.classification.model = settings.classification.model
             effective_active_model_id = canonical_current_model
             warnings.append(
-                f"Model '{requested_model_raw}' is not installed on this host. Keeping active model "
-                f"'{current_active_raw}'. Download '{requested_model_raw}' in Model Manager to use it."
+                f"Model '{requested_model_raw}' has been retired and is no longer available. "
+                f"Keeping active model '{current_active_raw}'."
             )
+        else:
+            is_installed = await asyncio.to_thread(model_manager.is_classifier_installed, canonical_requested_model)
+            if is_installed:
+                model_to_activate = canonical_requested_model
+                imported.classification.model = canonical_requested_model
+                effective_active_model_id = canonical_requested_model
+            else:
+                imported.classification.model = settings.classification.model
+                effective_active_model_id = canonical_current_model
+                warnings.append(
+                    f"Model '{requested_model_raw}' is not installed on this host. Keeping active model "
+                    f"'{current_active_raw}'. Download '{requested_model_raw}' in Model Manager to use it."
+                )
+    else:
+        imported.classification.model = canonical_requested_model
 
     warnings.extend(
         validate_and_normalize_imported_settings(
@@ -1669,18 +1707,44 @@ async def _import_settings(
     requested_provider = imported.classification.inference_provider
     if requested_provider not in {"auto", "cpu"}:
         from app.services.classifier_service import get_classifier
+        from app.services.model_validation import host_eligible_providers
 
         status = get_classifier().get_status()
-        selectable = {
-            str(provider or "").strip().lower()
-            for provider in (status.get("available_providers") or [])
-            if str(provider or "").strip()
-        }
+        if effective_active_model_id == canonical_current_model:
+            selectable = {
+                str(provider or "").strip().lower()
+                for provider in (status.get("available_providers") or [])
+                if str(provider or "").strip()
+            }
+        else:
+            host_providers = status.get("host_available_providers")
+            if host_providers is None:
+                host_providers = status.get("available_providers") or []
+            host_selectable = {
+                str(provider or "").strip().lower() for provider in host_providers if str(provider or "").strip()
+            }
+            target_meta = model_manager._get_registry_model_meta(effective_active_model_id) or {}
+            target_validated = {
+                str(provider or "").strip().lower()
+                for provider in host_eligible_providers(
+                    effective_active_model_id,
+                    artifact_sha256=target_meta.get("sha256"),
+                )
+                if str(provider or "").strip()
+            }
+            raw_supported = target_meta.get("supported_inference_providers")
+            if isinstance(raw_supported, (list, tuple, set)) and raw_supported:
+                packaged_supported = {
+                    str(provider or "").strip().lower() for provider in raw_supported if str(provider or "").strip()
+                }
+                selectable = host_selectable & target_validated & packaged_supported
+            else:
+                selectable = host_selectable & target_validated
         if requested_provider not in selectable:
             imported.classification.inference_provider = "auto"
             warnings.append(
-                f"Inference provider '{requested_provider}' is not available or validated on this host; "
-                "fell back to 'auto'."
+                f"Inference provider '{requested_provider}' is not available or validated for "
+                f"'{effective_active_model_id}' on this host; fell back to 'auto'."
             )
 
     requested_crop_provider = imported.classification.bird_crop_inference_provider
@@ -1722,6 +1786,19 @@ async def _import_settings(
     if model_to_activate is not None:
         model_activated = await model_manager.activate_model(model_to_activate)
         if not model_activated:
+            settings.classification.model = previous_settings.classification.model
+            if settings.classification.inference_provider not in {"auto", "cpu"}:
+                from app.services.classifier_service import get_classifier
+
+                current_status = get_classifier().get_status()
+                current_selectable = {
+                    str(provider or "").strip().lower()
+                    for provider in (current_status.get("available_providers") or [])
+                    if str(provider or "").strip()
+                }
+                if settings.classification.inference_provider not in current_selectable:
+                    settings.classification.inference_provider = "auto"
+            await settings.save()
             warnings.append(
                 f"Model '{model_to_activate}' could not be activated on this host. Keeping active model "
                 f"'{current_active_raw}'."
@@ -1762,8 +1839,13 @@ async def _import_settings(
     if current_classifier != previous_classifier or model_activated:
         from app.services.classifier_service import reload_classifier_out_of_band
 
-        execution_mode_changed = current_classifier[2] != previous_classifier[2]
-        background_tasks.add_task(reload_classifier_out_of_band, full_restart=execution_mode_changed)
+        full_restart = (
+            settings.classification.image_execution_mode != previous_settings.classification.image_execution_mode
+            or settings.classification.live_worker_count != previous_settings.classification.live_worker_count
+            or settings.classification.background_worker_count
+            != previous_settings.classification.background_worker_count
+        )
+        background_tasks.add_task(reload_classifier_out_of_band, full_restart=full_restart)
 
     if (
         previous_secondary_model_id != settings.classification.secondary_model_id

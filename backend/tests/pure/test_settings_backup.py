@@ -144,10 +144,13 @@ def test_preserve_installation_and_redacted_secrets_keeps_host_keys_and_live_sec
     imported.llm.api_key = None
     imported.notifications.discord.webhook_url = ""
 
+    current.auth.session_version = 4
+    imported.auth.session_version = 0
     preserve_installation_and_redacted_secrets(imported, current, includes_secrets=False)
 
     assert imported.auth.session_secret == "host-session-secret"
     assert imported.auth.oauth_token_secret == "host-oauth-secret"
+    assert imported.auth.session_version == 4
     assert imported.auth.password_hash == current.auth.password_hash
     assert imported.telemetry.installation_id == "host-install-id"
     assert imported.api_key == "host-env-api-key"
@@ -157,10 +160,19 @@ def test_preserve_installation_and_redacted_secrets_keeps_host_keys_and_live_sec
 
 
 def test_bcrypt_and_username_validation_helpers():
+    import bcrypt
+
     real_hash = hash_password("StrongPass123")
+    valid_2a = "$2a$12$" + "a" * 21 + "." + "a" * 31
+    valid_2y = "$2y$10$" + "b" * 21 + "O" + "b" * 31
     assert is_valid_bcrypt_hash(real_hash) is True
-    assert is_valid_bcrypt_hash("$2a$12$" + "a" * 53) is True
-    assert is_valid_bcrypt_hash("$2y$10$" + "b" * 53) is True
+    assert is_valid_bcrypt_hash(valid_2a) is True
+    assert is_valid_bcrypt_hash(valid_2y) is True
+    # Confirm bcrypt.checkpw accepts our synthetic valid salts without ValueError.
+    assert bcrypt.checkpw(b"probe", valid_2a.encode("utf-8")) is False
+    # 22nd salt character outside [.Oeu] is rejected by bcrypt.checkpw and must be rejected here.
+    assert is_valid_bcrypt_hash("$2a$12$" + "a" * 53) is False
+    assert is_valid_bcrypt_hash("$2y$10$" + "b" * 53) is False
     assert is_valid_bcrypt_hash(REDACTED_VALUE) is False
     assert is_valid_bcrypt_hash("plaintext-password") is False
     assert is_valid_bcrypt_hash("$2b$12$too-short") is False
@@ -197,6 +209,27 @@ def test_validate_imported_settings_rejects_invalid_auth_urls_enums_and_ranges()
     with pytest.raises(HTTPException) as exc:
         _validate(lambda s: (setattr(s.auth, "enabled", True), setattr(s.auth, "password_hash", "not-bcrypt")))
     assert exc.value.status_code == 422
+
+    # Corrupted bcrypt hash or bad username even when auth disabled -> 422 (prevents delayed lockout)
+    with pytest.raises(HTTPException) as exc:
+        _validate(lambda s: (setattr(s.auth, "enabled", False), setattr(s.auth, "password_hash", "corrupted")))
+    assert exc.value.status_code == 422
+
+    with pytest.raises(HTTPException) as exc:
+        _validate(lambda s: (setattr(s.auth, "enabled", False), setattr(s.auth, "username", "bad user!")))
+    assert exc.value.status_code == 422
+
+    # Empty password_hash when auth disabled normalizes to None
+    disabled_empty_hash = _sample_settings()
+    disabled_empty_hash.auth.enabled = False
+    disabled_empty_hash.auth.password_hash = ""
+    validate_and_normalize_imported_settings(
+        disabled_empty_hash,
+        disabled_empty_hash.model_dump(mode="json"),
+        requested_model_id=disabled_empty_hash.classification.model,
+        effective_active_model_id=disabled_empty_hash.classification.model,
+    )
+    assert disabled_empty_hash.auth.password_hash is None
 
     # Invalid username when auth enabled -> 422
     with pytest.raises(HTTPException) as exc:
@@ -298,6 +331,23 @@ def test_migrate_legacy_config_dict_upgrades_pre_migration_backups():
     assert validated.llm.conversation_prompt_template == DEFAULT_AI_CONVERSATION_PROMPT
     assert validated.media_cache.high_quality_event_snapshots is False
     assert validated.frigate.recording_clip_enabled is False
+
+
+def test_migrate_legacy_config_dict_preserves_malformed_sections_for_validation():
+    malformed = {
+        "auth": None,
+        "appearance": "corrupted",
+        "frigate": "corrupted",
+        "media_cache": {"enabled": False},
+        "telemetry": {"url": 123},
+    }
+
+    migrate_legacy_config_dict(malformed)
+
+    assert malformed["auth"] is None
+    assert malformed["appearance"] == "corrupted"
+    assert malformed["frigate"] == "corrupted"
+    assert malformed["telemetry"]["url"] == 123
 
 
 def test_find_env_overridden_fields_and_restart_required_diff():

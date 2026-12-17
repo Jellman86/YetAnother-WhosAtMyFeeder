@@ -23,6 +23,7 @@ from app.utils.integration_url import validated_http_base_url
 
 CONFIG_BACKUP_FORMAT = "yawamf.config.backup"
 CONFIG_BACKUP_FORMAT_VERSION = 1
+MAX_CONFIG_BACKUP_BYTES = 2 * 1024 * 1024
 
 AUTH_PASSWORD_REQUIRED_TO_ENABLE_MESSAGE = "Password is required when enabling authentication"
 
@@ -69,7 +70,6 @@ BACKUP_SECRET_PATHS: tuple[tuple[str, ...], ...] = (
 RESTART_REQUIRED_PATHS: tuple[tuple[str, ...], ...] = (
     ("system", "trusted_proxy_hosts"),
     ("system", "broadcaster_max_queue_size"),
-    ("system", "broadcaster_max_consecutive_full"),
     ("classification", "live_event_stale_drop_seconds"),
 )
 
@@ -185,6 +185,7 @@ def preserve_installation_and_redacted_secrets(
     """Keep host-bound keys and preserve live secrets when the import carries redacted or omitted values."""
     imported.auth.session_secret = current.auth.session_secret
     imported.auth.oauth_token_secret = current.auth.oauth_token_secret
+    imported.auth.session_version = current.auth.session_version
     imported.telemetry.installation_id = current.telemetry.installation_id
     imported.api_key = current.api_key
 
@@ -256,21 +257,24 @@ def validate_and_normalize_imported_settings(
     """
     warnings: list[str] = []
 
-    # Auth lockout protection: never allow enabling auth without a valid bcrypt hash and username.
-    if imported.auth.enabled:
-        if not imported.auth.password_hash:
-            raise HTTPException(status_code=422, detail=AUTH_PASSWORD_REQUIRED_TO_ENABLE_MESSAGE)
-        if not is_valid_bcrypt_hash(imported.auth.password_hash):
-            raise HTTPException(
-                status_code=422,
-                detail="Invalid auth.password_hash: authentication requires a valid bcrypt password hash",
-            )
-        if not is_valid_auth_username(imported.auth.username):
-            raise HTTPException(
-                status_code=422,
-                detail="Username must contain only letters, numbers, underscore, hyphen, and period",
-            )
-        imported.auth.username = imported.auth.username.strip()
+    # Auth lockout protection: always validate stored credentials and username so
+    # an invalid hash cannot sneak in disabled and lock out the owner once enabled.
+    if imported.auth.password_hash == "":
+        imported.auth.password_hash = None
+    if imported.auth.password_hash is not None and not is_valid_bcrypt_hash(imported.auth.password_hash):
+        raise HTTPException(
+            status_code=422,
+            detail="Invalid auth.password_hash: authentication requires a valid bcrypt password hash",
+        )
+    if not is_valid_auth_username(imported.auth.username):
+        raise HTTPException(
+            status_code=422,
+            detail="Username must contain only letters, numbers, underscore, hyphen, and period",
+        )
+    imported.auth.username = imported.auth.username.strip()
+
+    if imported.auth.enabled and not imported.auth.password_hash:
+        raise HTTPException(status_code=422, detail=AUTH_PASSWORD_REQUIRED_TO_ENABLE_MESSAGE)
 
     # URL validations matching SettingsUpdate / prepare_update.
     imported.frigate.frigate_url = _validate_http_url_value(
