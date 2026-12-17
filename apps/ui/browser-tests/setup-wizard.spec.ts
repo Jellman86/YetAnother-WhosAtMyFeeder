@@ -9,6 +9,7 @@ import { test, expect, type Page, type Route } from '@playwright/test';
 const DINO = 'dinov2_b14_inat21_metadata_336';
 const MOBILENET = 'mobilenet_v2_birds';
 const BROKEN = 'broken_install';
+const CROP_DETECTOR = 'bird_crop_detector';
 const RUN_ID = '20261010-120000';
 // Fictional mid-ocean coordinates: never a real feeder.
 const LAT = '12.5';
@@ -38,6 +39,7 @@ const MODELS: Record<string, Json> = {
         preprocessing: { metadata_input: 'inat2021_location_v1' }
     }),
     [BROKEN]: metadata(BROKEN, { name: 'Broken install', tier: 'medium' }),
+    [CROP_DETECTOR]: metadata(CROP_DETECTOR, { name: 'Bird Crop Detector', artifact_kind: 'crop_detector' }),
     small_birds: metadata('small_birds', { name: 'Small Birds', region_variants: { eu: {}, na: {} }, default_region: 'na' })
 };
 
@@ -96,6 +98,9 @@ class FakeBackend {
     downloadError: string | null = null;
     /** What the server last measured of the saved broker and Frigate: null when not yet measured. */
     connectionReading: 'connected' | 'unreachable' | null = null;
+    reverseGeocodeFails = false;
+    reverseGeocodeResult: Json = { state: 'Oregon', country: 'United States', place_guess: 'Oregon, United States' };
+    notificationsIncomplete = false;
 
     constructor(options: FakeOptions = {}) {
         this.needsInitialSetup = options.firstRun ?? false;
@@ -111,12 +116,16 @@ class FakeBackend {
             ...entry
         }));
         this.settings = {
-            frigate_url: '', mqtt_server: '', mqtt_port: 1883, mqtt_auth: false, mqtt_username: '',
-            cameras: [], inference_provider: 'auto', classification_threshold: 0.6,
-            location_latitude: null, location_longitude: null, location_automatic: true,
-            birdweather_station_token: '***REDACTED***', media_cache_high_quality_event_snapshots: true,
-            birdnet_enabled: false, birdnet_url: '', ebird_enabled: false, inaturalist_enabled: false,
-            birdweather_enabled: false, llm_enabled: false, telemetry_enabled: false,
+            frigate_url: '', frigate_external_url: '', mqtt_server: '', mqtt_port: 1883, mqtt_auth: false, mqtt_username: '',
+            cameras: [], camera_roles: {}, inference_provider: 'auto', classification_threshold: 0.6,
+            location_latitude: null, location_longitude: null, location_state: null, location_country: null,
+            location_automatic: true, location_weather_unit_system: 'metric',
+            birdweather_station_token: '***REDACTED***',
+            media_cache_high_quality_event_snapshots: true, media_cache_max_size_mb: 0,
+            birdnet_enabled: false, birdnet_url: '', ha_weather_enabled: false,
+            ebird_enabled: false, ebird_locale: 'en', notification_language: 'en',
+            inaturalist_enabled: false, birdweather_enabled: false, llm_enabled: false,
+            telemetry_enabled: false, telemetry_health_enabled: false,
             ...options.settings
         };
     }
@@ -189,6 +198,44 @@ class FakeBackend {
     private setupState(): Json {
         const s = this.settings;
         const cameras = (s.cameras as string[]) ?? [];
+        const place = [s.location_state, s.location_country].filter((v): v is string => typeof v === 'string' && v.trim() !== '').join(', ');
+        const hasCoords = typeof s.location_latitude === 'number' && typeof s.location_longitude === 'number';
+        const locationSection = s.location_automatic !== false
+            ? place
+                ? { id: 'location', status: 'ok', detail_code: 'location_auto_resolved', detail_values: { place } }
+                : { id: 'location', status: 'ok', detail_code: 'location_auto' }
+            : hasCoords
+                ? place
+                    ? { id: 'location', status: 'ok', detail_code: 'location_manual_place', detail_values: { place } }
+                    : { id: 'location', status: 'ok', detail_code: 'location_manual_coords', detail_values: { coords: `${Number(s.location_latitude).toFixed(2)}, ${Number(s.location_longitude).toFixed(2)}` } }
+                : { id: 'location', status: 'attention', detail_code: 'location_missing' };
+
+        const incompleteIntegrations: string[] = [];
+        const settingsTargets: string[] = [];
+        if (this.notificationsIncomplete) incompleteIntegrations.push('Notifications');
+        if (s.ha_weather_enabled && !(s.ha_weather_base_url && s.ha_weather_access_token && s.ha_weather_entity)) {
+            incompleteIntegrations.push('Home Assistant weather');
+        }
+        if (s.ebird_enabled && !s.ebird_api_key) incompleteIntegrations.push('eBird');
+        if (s.inaturalist_enabled && !(s.inaturalist_client_id && s.inaturalist_client_secret)) incompleteIntegrations.push('iNaturalist');
+        if (s.birdweather_enabled && !s.birdweather_station_token) incompleteIntegrations.push('BirdWeather');
+        if (s.llm_enabled && !s.llm_api_key) incompleteIntegrations.push('AI analysis');
+        if (incompleteIntegrations.some((name) => name !== 'Notifications')) settingsTargets.push('integrations');
+        if (incompleteIntegrations.includes('Notifications')) settingsTargets.push('notifications');
+
+        const integrationsSection = incompleteIntegrations.length > 0
+            ? {
+                id: 'integrations',
+                status: 'attention',
+                detail_code: 'integrations_incomplete',
+                detail_values: {
+                    incomplete: incompleteIntegrations.join(', '),
+                    configured: '',
+                    ...(settingsTargets.length ? { settings_targets: settingsTargets.join(',') } : {})
+                }
+            }
+            : { id: 'integrations', status: 'optional', detail_code: 'integrations_none' };
+
         return {
             initial_setup_complete: !this.needsInitialSetup,
             sections: [
@@ -207,13 +254,14 @@ class FakeBackend {
                 cameras.length
                     ? { id: 'cameras', status: 'ok', detail_code: 'cameras_count', detail_values: { count: cameras.length } }
                     : { id: 'cameras', status: 'ok', detail_code: 'cameras_all' },
+                locationSection,
                 this.modelFailedToLoad
                     ? { id: 'model', status: 'attention', detail_code: 'model_failed', detail_values: { model: String(MODELS[this.activeModelId]?.name ?? this.activeModelId) }, detail: this.activeModelId }
                     : this.activeModelInstalled()
                     ? { id: 'model', status: 'ok', detail_code: 'model_running', detail_values: { model: String(MODELS[this.activeModelId]?.name ?? this.activeModelId) }, detail: this.activeModelId }
                     : { id: 'model', status: 'attention', detail_code: 'model_missing', detail_values: { model: String(MODELS[this.activeModelId]?.name ?? this.activeModelId) }, detail: this.activeModelId },
                 { id: 'quality', status: 'optional', detail_code: s.media_cache_high_quality_event_snapshots ? 'quality_best' : 'quality_standard' },
-                { id: 'integrations', status: 'optional', detail_code: 'integrations_none' }
+                integrationsSection
             ]
         };
     }
@@ -280,6 +328,9 @@ class FakeBackend {
             return route.abort().catch(() => undefined);
         }
         if (path === '/api/frigate/config') return this.frigateConfigFails ? json({ detail: 'unreachable' }, 502) : json({ cameras: { feeder: {}, nestbox: {} } });
+        if (path === '/api/location/reverse-geocode') {
+            return this.reverseGeocodeFails ? json({ detail: 'offline' }, 502) : json(this.reverseGeocodeResult);
+        }
         if (path === '/api/backfill/status') return json(null);
         if (path === '/api/backfill/async' && method === 'POST') return json({ id: 'history-job', status: 'running', processed: 0, total: 20, message: 'Scanning Frigate event history' });
         if (path.startsWith('/api/frigate/camera/')) return route.fulfill({ status: 404, body: '' });
@@ -405,7 +456,7 @@ test(`first run walks every step to Finish with history import ${importHistory} 
     await expectStep(page, 'Set up YA-WAMF');
     await wizard(page).getByRole('button', { name: 'Get started' }).click();
 
-    await expectStep(page, 'Owner account and access');
+    await expectStep(page, 'Owner account');
     await wizard(page).getByLabel('Password', { exact: true }).fill('feeder2026');
     await wizard(page).getByLabel('Confirm password').fill('feeder2026');
     await continueButton(page).click();
@@ -413,7 +464,7 @@ test(`first run walks every step to Finish with history import ${importHistory} 
     await expectStep(page, 'Frigate & MQTT connection');
     expect(fake.posts('/api/auth/initial-setup')).toEqual([{ username: 'admin', password: 'feeder2026', enable_auth: true }]);
     await expect(continueButton(page)).toBeDisabled();
-    await wizard(page).getByLabel('Frigate URL').fill('http://frigate:5000');
+    await wizard(page).getByLabel('Frigate URL', { exact: true }).fill('http://frigate:5000');
     await wizard(page).getByLabel('MQTT broker').fill('mqtt');
     await wizard(page).getByRole('button', { name: 'Save & test connection' }).click();
     await expect(wizard(page).getByText('Connected to Frigate 0.16.0')).toBeVisible();
@@ -424,11 +475,18 @@ test(`first run walks every step to Finish with history import ${importHistory} 
     await wizard(page).getByRole('checkbox', { name: 'nestbox', exact: true }).check();
     await continueButton(page).click();
 
+    await expectStep(page, 'Location and units');
+    await wizard(page).getByText('Manual coordinates', { exact: true }).click();
+    await latitude(page).fill(LAT);
+    await longitude(page).fill(LON);
+    await expect(wizard(page).locator('[data-setup-location-status]')).toContainText('Oregon, United States');
+    await continueButton(page).click();
+
     await expectStep(page, 'Model and hardware');
     await modelSelect(page).selectOption(DINO);
     await expect(wizard(page).getByText('Download this model first. Then check that it runs on this machine.')).toBeVisible();
     await expect(continueButton(page)).toBeDisabled();
-    await expect(wizard(page).getByRole('group', { name: 'Feeder location' })).toBeVisible();
+    await expect(wizard(page).locator('[data-setup-model-location-status]')).toContainText('Oregon, United States');
 
     await wizard(page).getByRole('button', { name: 'Download model' }).click();
     await expect(wizard(page).getByRole('progressbar', { name: 'Download model' })).toBeVisible();
@@ -438,8 +496,6 @@ test(`first run walks every step to Finish with history import ${importHistory} 
     await expect(wizard(page).getByText('Check that this model runs on this machine before continuing.')).toBeVisible();
     await expect(continueButton(page)).toBeDisabled();
 
-    await latitude(page).fill(LAT);
-    await longitude(page).fill(LON);
     await validateButton(page).click();
     await expect(wizard(page).getByRole('progressbar', { name: 'Check it runs on this machine' })).toBeVisible();
     await expect(continueButton(page)).toBeDisabled();
@@ -447,16 +503,23 @@ test(`first run walks every step to Finish with history import ${importHistory} 
     await expect(wizard(page).getByText('Leaving this step does not stop the check.', { exact: false })).toBeVisible();
 
     await expect.poll(() => fake.evalState).toBe('running');
-    // The coordinates are saved before the check starts, so the check uses them.
+    // The coordinates were already saved on the Location step before the check starts.
     const locationWrite = fake.requestIndex((r) => r.path === '/api/settings' && r.method === 'POST' && r.body?.location_latitude !== undefined);
     const runStart = fake.requestIndex((r) => r.path === '/api/diagnostics/model-eval/runs' && r.method === 'POST');
     expect(locationWrite).toBeGreaterThanOrEqual(0);
     expect(locationWrite).toBeLessThan(runStart);
-    expect(fake.requests[locationWrite].body).toEqual({ location_latitude: 12.5, location_longitude: -45.25 });
+    expect(fake.requests[locationWrite].body).toEqual({
+        location_automatic: false,
+        location_weather_unit_system: 'metric',
+        location_latitude: 12.5,
+        location_longitude: -45.25,
+        location_state: 'Oregon',
+        location_country: 'United States'
+    });
     expect(fake.requests[runStart].body).toMatchObject({ sweep_devices: true, compat_only: true, model_ids: [DINO] });
 
     fake.finishEval();
-    await expect(wizard(page).getByText('Best device that passed: Intel NPU (OpenVINO), 42 ms a photo')).toBeVisible({ timeout: 10_000 });
+    await expect(wizard(page).getByText('Best device that passed: Intel NPU (OpenVINO), 42\u00a0ms a photo')).toBeVisible({ timeout: 10_000 });
     await expect(wizard(page).getByText('It did not measure accuracy', { exact: false })).toBeVisible();
     await expect(wizard(page).getByText('999')).toHaveCount(0);
     await expect(providerSelect(page)).toHaveValue('intel_npu');
@@ -467,8 +530,10 @@ test(`first run walks every step to Finish with history import ${importHistory} 
     expect(fake.posts(`/api/models/${DINO}/activate`)).toHaveLength(1);
     expect(fake.activeModelId).toBe(DINO);
     expect(fake.settings.inference_provider).toBe('intel_npu');
+    expect(fake.settings.location_automatic).toBe(false);
     expect(fake.settings.location_latitude).toBe(12.5);
     expect(fake.settings.location_longitude).toBe(-45.25);
+    expect(fake.settings.location_country).toBe('United States');
     await continueButton(page).click();
 
     await expectStep(page, 'Integrations');
@@ -476,6 +541,7 @@ test(`first run walks every step to Finish with history import ${importHistory} 
     // The two optional closing questions share one screen.
     await expectStep(page, 'Optional extras');
     await expect(wizard(page).getByRole('checkbox', { name: /share anonymous usage stats/i })).not.toBeChecked();
+    await expect(wizard(page).getByRole('checkbox', { name: /health/i })).not.toBeChecked();
     if (importHistory) {
         await wizard(page).getByRole('checkbox', { name: 'Import the bird events Frigate still keeps' }).check();
         await wizard(page).getByText('Last week', { exact: true }).click();
@@ -485,6 +551,7 @@ test(`first run walks every step to Finish with history import ${importHistory} 
     }
 
     await expectStep(page, 'Review setup');
+    await expect(wizard(page).getByRole('listitem').filter({ hasText: 'Location and units' })).toContainText('Oregon, United States');
     await expect(wizard(page).getByRole('listitem').filter({ hasText: 'Model and hardware' })).toContainText('DINOv2 B/14 with location');
     await wizard(page).getByRole('button', { name: 'Finish' }).click();
     await expect(page.getByRole('heading', { name: 'App opened' })).toBeVisible();
@@ -493,11 +560,18 @@ test(`first run walks every step to Finish with history import ${importHistory} 
     expect(fake.settingsWrites()).toEqual([
         { frigate_url: 'http://frigate:5000', mqtt_server: 'mqtt', mqtt_port: 1883, mqtt_auth: false, mqtt_username: '' },
         { cameras: ['feeder', 'nestbox'] },
-        { location_latitude: 12.5, location_longitude: -45.25 },
+        {
+            location_automatic: false,
+            location_weather_unit_system: 'metric',
+            location_latitude: 12.5,
+            location_longitude: -45.25,
+            location_state: 'Oregon',
+            location_country: 'United States'
+        },
         { inference_provider: 'intel_npu' },
         { media_cache_high_quality_event_snapshots: true },
-        { birdnet_enabled: false, birdnet_url: '', ebird_enabled: false, inaturalist_enabled: false, birdweather_enabled: false, llm_enabled: false },
-        { telemetry_enabled: false }
+        { birdnet_enabled: false, birdnet_url: '', ha_weather_enabled: false, ebird_enabled: false, inaturalist_enabled: false, birdweather_enabled: false, llm_enabled: false },
+        { telemetry_enabled: false, telemetry_health_enabled: false }
     ]);
     expect(fake.settings.classification_threshold).toBe(0.6);
     expect(fake.settings.birdweather_station_token).toBe('***REDACTED***');
@@ -514,8 +588,8 @@ test('a re-run edits one section and leaves every other setting alone', async ({
     await openSectionFromReview(page, 'Model and hardware');
     await expectStep(page, 'Model and hardware');
     await expect(modelSelect(page)).toHaveValue(MOBILENET);
-    // Location input is offered only for a model that reads it.
-    await expect(wizard(page).getByRole('group', { name: 'Feeder location' })).toHaveCount(0);
+    // Location note is offered only for a model that reads it.
+    await expect(wizard(page).locator('[data-setup-model-location-note]')).toHaveCount(0);
     await expect(providerSelect(page)).toHaveValue('auto');
     await providerSelect(page).selectOption('cpu');
     await continueButton(page).click();
@@ -537,23 +611,19 @@ test('a re-run edits one section and leaves every other setting alone', async ({
     expect(errors).toEqual([]);
 });
 
-test('feeder coordinates must be a whole valid pair; zero is valid and empty means no location', async ({ page }) => {
+test('location step validates manual coordinates, persists automatic=false and geocoded region, and degrades gracefully offline', async ({ page }) => {
     const fake = new FakeBackend({
-        activeModelId: DINO,
-        installed: [{ id: MOBILENET }, { id: DINO, validated_inference_providers: ['cpu', 'intel_npu'], provider_preference_order: ['intel_npu', 'cpu'], preferred_inference_provider: 'intel_npu' }],
-        settings: { location_latitude: 10, location_longitude: 20, inference_provider: 'intel_npu' }
+        settings: { location_automatic: false, location_latitude: 10, location_longitude: 20, location_weather_unit_system: 'metric' }
     });
     const errors = await openRerun(page, fake);
-    await openSectionFromReview(page, 'Model and hardware');
-    await expect(modelSelect(page)).toHaveValue(DINO);
+    await openSectionFromReview(page, 'Location and units');
+    await expectStep(page, 'Location and units');
     await expect(latitude(page)).toHaveValue('10');
     await expect(longitude(page)).toHaveValue('20');
-    await expect(wizard(page).getByText('Checking or continuing saves these coordinates first', { exact: false })).toBeVisible();
 
     await latitude(page).fill('');
-    await expect(wizard(page).getByRole('alert').filter({ hasText: 'Enter both latitude and longitude, or leave both empty.' })).toBeVisible();
+    await expect(wizard(page).getByRole('alert').filter({ hasText: 'Enter both latitude and longitude, or switch to Auto-detect.' })).toBeVisible();
     await expect(continueButton(page)).toBeDisabled();
-    await expect(validateButton(page)).toBeDisabled();
 
     await latitude(page).fill('91');
     await expect(wizard(page).getByRole('alert').filter({ hasText: 'Latitude must be −90 to 90 and longitude −180 to 180.' })).toBeVisible();
@@ -565,23 +635,42 @@ test('feeder coordinates must be a whole valid pair; zero is valid and empty mea
     await latitude(page).fill('0');
     await longitude(page).fill('0');
     await expect(wizard(page).getByRole('alert')).toHaveCount(0);
+    await wizard(page).getByLabel('Display units').selectOption('imperial');
     await continueButton(page).click();
     await expectStep(page, 'Review setup');
-    expect(fake.settingsWrites()).toEqual([{ location_latitude: 0, location_longitude: 0 }]);
-    expect(fake.posts(`/api/models/${DINO}/activate`)).toEqual([]);
+    expect(fake.settingsWrites()).toEqual([{
+        location_automatic: false,
+        location_weather_unit_system: 'imperial',
+        location_latitude: 0,
+        location_longitude: 0,
+        location_state: 'Oregon',
+        location_country: 'United States'
+    }]);
 
-    await openSectionFromReview(page, 'Model and hardware');
-    await expect(latitude(page)).toHaveValue('0');
-    await latitude(page).fill('');
-    await longitude(page).fill('');
-    await expect(wizard(page).getByText('No location will be used: this model identifies birds without it.')).toBeVisible();
+    // Offline reverse-geocoding failure must not block saving manual coordinates.
+    fake.reverseGeocodeFails = true;
+    await openSectionFromReview(page, 'Location and units');
+    await latitude(page).fill(LAT);
+    await longitude(page).fill(LON);
+    await expect(wizard(page).locator('[data-setup-location-status]')).toContainText('Your coordinates will still be saved.');
     await continueButton(page).click();
     await expectStep(page, 'Review setup');
-    expect(fake.settingsWrites()).toEqual([
-        { location_latitude: 0, location_longitude: 0 },
-        { location_latitude: null, location_longitude: null }
-    ]);
-    expect(fake.settings.inference_provider).toBe('intel_npu');
+    expect(fake.settingsWrites().at(-1)).toEqual({
+        location_automatic: false,
+        location_weather_unit_system: 'imperial',
+        location_latitude: 12.5,
+        location_longitude: -45.25
+    });
+
+    // Switching back to Auto-detect saves location_automatic: true.
+    await openSectionFromReview(page, 'Location and units');
+    await wizard(page).getByText('Auto-detect', { exact: true }).click();
+    await continueButton(page).click();
+    await expectStep(page, 'Review setup');
+    expect(fake.settingsWrites().at(-1)).toEqual({
+        location_automatic: true,
+        location_weather_unit_system: 'imperial'
+    });
     expect(errors).toEqual([]);
 });
 
@@ -590,7 +679,8 @@ test('a failed check is said in words and keeps Continue disabled', async ({ pag
     const errors = await openRerun(page, fake);
     await openSectionFromReview(page, 'Model and hardware');
     await modelSelect(page).selectOption(DINO);
-    await expect(wizard(page).getByText('No location will be used: this model identifies birds without it.')).toBeVisible();
+    await expect(wizard(page).locator('[data-setup-model-location-status]')).toContainText('No coordinates are saved yet');
+    await expect(wizard(page).getByRole('button', { name: 'Set feeder location' })).toBeVisible();
     await expect(continueButton(page)).toBeDisabled();
     await validateButton(page).click();
     await expect(wizard(page).getByText('Continue is available when the check finishes.', { exact: false })).toBeVisible();
@@ -650,21 +740,18 @@ test('a failed activation stays on the model step and can be retried', async ({ 
     const errors = await openRerun(page, fake);
     await openSectionFromReview(page, 'Model and hardware');
     await modelSelect(page).selectOption(DINO);
-    await latitude(page).fill(LAT);
-    await longitude(page).fill(LON);
     await continueButton(page).click();
     await expect(wizard(page).getByRole('alert').filter({ hasText: 'The model files are locked by another process.' })).toBeVisible();
     await expectStep(page, 'Model and hardware');
     expect(fake.activeModelId).toBe(MOBILENET);
-    // The location was saved first; the provider is not written for a model that did not activate.
-    expect(fake.settingsWrites()).toEqual([{ location_latitude: 12.5, location_longitude: -45.25 }]);
+    // The provider is not written for a model that did not activate.
+    expect(fake.settingsWrites()).toEqual([]);
 
     fake.activationError = null;
     await continueButton(page).click();
     await expectStep(page, 'Review setup');
     expect(fake.activeModelId).toBe(DINO);
     expect(fake.settingsWrites()).toEqual([
-        { location_latitude: 12.5, location_longitude: -45.25 },
         { inference_provider: 'intel_npu' }
     ]);
     expect(errors).toEqual([]);
@@ -726,23 +813,23 @@ test('an explicit Auto choice is saved instead of the activation recommendation'
     expect(errors).toEqual([]);
 });
 
-test('a failed location save prevents validation and keeps the entered coordinates for retry', async ({ page }) => {
-    const fake = new FakeBackend({ installed: [{ id: MOBILENET }, { id: DINO, validated: false }] });
+test('a failed location save stays on the location step and keeps entered coordinates for retry', async ({ page }) => {
+    const fake = new FakeBackend({});
     fake.settingsError = 'The configuration volume is read-only.';
     const errors = await openRerun(page, fake);
-    await openSectionFromReview(page, 'Model and hardware');
-    await modelSelect(page).selectOption(DINO);
+    await openSectionFromReview(page, 'Location and units');
+    await wizard(page).getByText('Manual coordinates', { exact: true }).click();
     await latitude(page).fill(LAT);
     await longitude(page).fill(LON);
-    await validateButton(page).click();
+    await continueButton(page).click();
     await expect(wizard(page).getByRole('alert').filter({ hasText: fake.settingsError })).toBeVisible();
-    expect(fake.posts('/api/diagnostics/model-eval/runs')).toEqual([]);
     expect(fake.settings.location_latitude).toBeNull();
     await expect(latitude(page)).toHaveValue(LAT);
     await expect(longitude(page)).toHaveValue(LON);
     fake.settingsError = null;
-    await validateButton(page).click();
-    await expect.poll(() => fake.posts('/api/diagnostics/model-eval/runs').length).toBe(1);
+    await continueButton(page).click();
+    await expectStep(page, 'Review setup');
+    expect(fake.settings.location_automatic).toBe(false);
     expect(fake.settings.location_latitude).toBe(12.5);
     expect(fake.settings.location_longitude).toBe(-45.25);
     expect(errors).toEqual([]);
@@ -822,7 +909,8 @@ for (const change of ['location', 'cameras', 'quality', 'integrations'] as const
         await slider.fill('0.75');
         await page.locator('[data-setup-wizard-action]:visible').click();
         if (change === 'location') {
-            await openSectionFromReview(page, 'Model and hardware');
+            await openSectionFromReview(page, 'Location and units');
+            await wizard(page).getByText('Manual coordinates', { exact: true }).click();
             await latitude(page).fill(LAT);
             await longitude(page).fill(LON);
         } else if (change === 'cameras') {
@@ -844,7 +932,7 @@ for (const change of ['location', 'cameras', 'quality', 'integrations'] as const
         await expect.poll(() => fake.settingsWrites().length).toBeGreaterThan(1);
         const save = fake.settingsWrites().at(-1);
         expect(save?.classification_threshold).toBe(0.75);
-        if (change === 'location') expect(save).toMatchObject({ location_latitude: 12.5, location_longitude: -45.25 });
+        if (change === 'location') expect(save).toMatchObject({ location_automatic: false, location_latitude: 12.5, location_longitude: -45.25, location_country: 'United States', location_state: 'Oregon' });
         if (change === 'cameras') expect(save?.cameras).toEqual(['feeder', 'nestbox']);
         if (change === 'quality') expect(save?.media_cache_high_quality_event_snapshots).toBe(false);
         if (change === 'integrations') expect(save?.ebird_enabled).toBe(true);
@@ -860,13 +948,15 @@ test('in first run, a section opened from Review goes straight back to Review', 
     await wizard(page).getByRole('checkbox').check();
     await continueButton(page).click();
     await expectStep(page, 'Frigate & MQTT connection');
-    await wizard(page).getByLabel('Frigate URL').fill('http://frigate:5000');
+    await wizard(page).getByLabel('Frigate URL', { exact: true }).fill('http://frigate:5000');
     await wizard(page).getByLabel('MQTT broker').fill('mqtt');
     await wizard(page).getByRole('button', { name: 'Save & test connection' }).click();
     await expect(wizard(page).getByText('Connected to Frigate 0.16.0')).toBeVisible();
     await continueButton(page).click();
     await expectStep(page, 'Cameras');
     await continueButton(page).click();
+    await expectStep(page, 'Location and units');
+    await wizard(page).getByRole('button', { name: 'Skip step' }).click();
     await expectStep(page, 'Model and hardware');
     await wizard(page).getByRole('button', { name: 'Skip step' }).click();
     await wizard(page).getByRole('button', { name: 'Skip step' }).click();
@@ -907,10 +997,10 @@ test('a failed Frigate test says how to give it a token', async ({ page }) => {
     await openRerun(page, fake);
     await openSectionFromReview(page, 'Frigate & MQTT connection');
     await expect(wizard(page).locator('[data-setup-frigate-auth-hint]')).toHaveCount(0);
-    await wizard(page).getByLabel('Frigate URL').fill('http://frigate:5000');
+    await wizard(page).getByLabel('Frigate URL', { exact: true }).fill('http://frigate:5000');
     await wizard(page).getByLabel('MQTT broker').fill('mqtt');
     await wizard(page).getByRole('button', { name: 'Save & test connection' }).click();
-    await expect(wizard(page).locator('[data-setup-frigate-auth-hint]')).toContainText('FRIGATE_AUTH_TOKEN');
+    await expect(wizard(page).locator('[data-setup-frigate-auth-hint]')).toContainText('FRIGATE__FRIGATE_AUTH_TOKEN');
 });
 
 test('a failed check is not also reported as a green completion', async ({ page }) => {
@@ -998,7 +1088,7 @@ test('the review names what it measured: no password is a choice, and a saved co
     const fake = new FakeBackend({ settings: { frigate_url: 'http://frigate:5000', mqtt_server: 'mqtt' } });
     fake.connectionReading = 'unreachable';
     const errors = await openRerun(page, fake);
-    const account = wizard(page).getByRole('listitem').filter({ hasText: 'Owner account and access' });
+    const account = wizard(page).getByRole('listitem').filter({ hasText: 'Owner account' });
     await expect(account.locator('[data-setup-status]')).toHaveText('No password');
     await expect(account).toContainText('Authentication disabled');
     await expect(account).not.toContainText('Configured');
@@ -1043,7 +1133,7 @@ test('a disabled Continue says why, and an unreachable Frigate can be set up lat
     await expect(wizard(page).locator('[data-setup-connection-later]')).toContainText('no visits arrive, no photos or clips can be fetched');
 
     // A failed test is a red row that states its outcome in a word, not a colour alone.
-    await wizard(page).getByLabel('Frigate URL').fill('http://frigate.invalid:5000');
+    await wizard(page).getByLabel('Frigate URL', { exact: true }).fill('http://frigate.invalid:5000');
     await wizard(page).getByLabel('MQTT broker').fill('mqtt.invalid');
     await wizard(page).getByRole('button', { name: 'Save & test connection' }).click();
     const failed = wizard(page).locator('[data-setup-connection-result="failed"]');
@@ -1191,13 +1281,13 @@ test('the step bar marks the steps done, the current one and those ahead differe
     await openSectionFromReview(page, 'Cameras');
     await expectStep(page, 'Cameras');
     const segments = wizard(page).getByRole('list', { name: 'Setup steps' }).getByRole('listitem');
-    await expect(segments).toHaveCount(9);
+    await expect(segments).toHaveCount(10);
     await expect(segments.nth(3)).toHaveAttribute('aria-current', 'step');
     // Colours settle after a 300ms transition; read them once they stop changing.
     const colours = async (): Promise<string[]> => segments.evaluateAll((items) => items.map((item) => getComputedStyle(item).backgroundColor));
     await expect.poll(async () => new Set((await colours()).slice(4)).size).toBe(1);
     const drawn = await colours();
-    // Step 4 of 9: three done, one current, five ahead. The ones ahead are not filled like the rest.
+    // Step 4 of 10: three done, one current, six ahead. The ones ahead are not filled like the rest.
     expect(new Set(drawn.slice(0, 3)).size).toBe(1);
     expect(drawn[4]).not.toBe(drawn[3]);
     expect(drawn[4]).not.toBe(drawn[0]);
@@ -1270,7 +1360,7 @@ for (const size of [{ width: 1024, height: 600 }, { width: 844, height: 390 }]) 
         await expectStep(page, 'Set up YA-WAMF');
         await expectActionsInView(page, 'welcome');
         await wizard(page).getByRole('button', { name: 'Get started' }).click();
-        await expectStep(page, 'Owner account and access');
+        await expectStep(page, 'Owner account');
         await expectActionsInView(page, 'account');
         await wizard(page).getByLabel('Password', { exact: true }).fill('feeder2026');
         await wizard(page).getByLabel('Confirm password').fill('feeder2026');
@@ -1339,4 +1429,138 @@ test('at 844 × 390 with larger text a failed skip says so in view, above the bu
     expect(await words.locator('[role="alert"]').count()).toBe(0);
     // The wizard stays open on the step it was on.
     await expectStep(page, 'Set up YA-WAMF');
+});
+
+test('model step jumps to location step for unset coordinates and returns to model after saving', async ({ page }) => {
+    const fake = new FakeBackend({
+        installed: [{ id: MOBILENET }, { id: DINO, validated_inference_providers: ['cpu'], provider_preference_order: ['cpu'], preferred_inference_provider: 'cpu' }]
+    });
+    const errors = await openRerun(page, fake);
+    await openSectionFromReview(page, 'Model and hardware');
+    await modelSelect(page).selectOption(DINO);
+    await wizard(page).getByRole('button', { name: 'Set feeder location' }).click();
+    await expectStep(page, 'Location and units');
+
+    await wizard(page).getByText('Manual coordinates', { exact: true }).click();
+    await latitude(page).fill(LAT);
+    await longitude(page).fill(LON);
+    await continueButton(page).click();
+
+    await expectStep(page, 'Model and hardware');
+    await modelSelect(page).selectOption(DINO);
+    await expect(wizard(page).locator('[data-setup-model-location-status]')).toContainText('Oregon, United States');
+    expect(errors).toEqual([]);
+});
+
+test('review offers direct Open in Settings links for incomplete integrations and notifications', async ({ page }) => {
+    const fake = new FakeBackend({ settings: { ha_weather_enabled: true } });
+    const errors = await openRerun(page, fake);
+    const row = wizard(page).locator('ul li').filter({ hasText: 'Integrations' });
+    await expect(row).toContainText('Home Assistant weather');
+    const openBtn = row.locator('[data-setup-open-settings="/settings/integrations"]');
+    await expect(openBtn).toHaveText('Open in Settings');
+    await openBtn.click();
+
+    await expect(wizard(page)).toHaveCount(0);
+    await expect(page.locator('[data-fixture-navigated="/settings/integrations"]')).toBeVisible();
+
+    // When both integrations and notifications need setup, both direct Settings buttons are offered.
+    fake.notificationsIncomplete = true;
+    await page.getByRole('button', { name: 'Open setup wizard' }).click();
+    await expectStep(page, 'Review setup');
+    await expect(wizard(page).locator('[data-setup-open-settings="/settings/integrations"]')).toBeVisible();
+    await wizard(page).locator('[data-setup-open-settings="/settings/notifications"]').click();
+    await expect(page.locator('[data-fixture-navigated="/settings/notifications"]')).toBeVisible();
+    expect(errors).toEqual([]);
+});
+
+test('quality step defaults off, shows storage cost note, optional storage cap with custom preservation, and bird finder status', async ({ page }) => {
+    const fake = new FakeBackend({
+        settings: { media_cache_high_quality_event_snapshots: undefined, media_cache_max_size_mb: 15360 }
+    });
+    const errors = await openRerun(page, fake);
+    await openSectionFromReview(page, 'Best available snapshots');
+    const toggle = wizard(page).getByRole('checkbox', { name: /Best available event snapshots/ });
+    await expect(toggle).not.toBeChecked();
+    await expect(wizard(page).locator('[data-setup-quality-storage-note]')).toContainText('full-resolution frames');
+    await expect(wizard(page).locator('[data-setup-quality-storage-cap]')).toHaveCount(0);
+    await expect(wizard(page).locator('[data-setup-quality-finder="missing"]')).toContainText('No bird finder is installed yet');
+
+    await toggle.check();
+    const capSelect = wizard(page).getByLabel('Photo and video storage cap');
+    await expect(capSelect).toHaveValue('15360');
+    await capSelect.selectOption('10240');
+    await continueButton(page).click();
+    await expectStep(page, 'Review setup');
+    expect(fake.settingsWrites()).toEqual([{
+        media_cache_high_quality_event_snapshots: true,
+        media_cache_max_size_mb: 10240
+    }]);
+
+    // When a crop detector is installed, Quality reports it honestly.
+    fake.installed.push({
+        id: CROP_DETECTOR, ready: true, reason: 'ready', validated: true,
+        validated_inference_providers: ['cpu'], provider_preference_order: ['cpu'], preferred_inference_provider: 'cpu'
+    });
+    await openSectionFromReview(page, 'Best available snapshots');
+    await expect(wizard(page).locator('[data-setup-quality-finder="installed"]')).toContainText('A bird finder is installed');
+    expect(errors).toEqual([]);
+});
+
+test('cameras step configures Feeder and Nest roles for ticked cameras', async ({ page }) => {
+    const fake = new FakeBackend({ settings: { cameras: ['feeder', 'nestbox'], camera_roles: {} } });
+    const errors = await openRerun(page, fake);
+    await openSectionFromReview(page, 'Cameras');
+    const nestRole = wizard(page).getByLabel('nestbox: bird role');
+    await expect(nestRole).toHaveValue('feeder');
+    await nestRole.selectOption('nest');
+    await continueButton(page).click();
+    await expectStep(page, 'Review setup');
+    expect(fake.settingsWrites()).toEqual([{
+        cameras: ['feeder', 'nestbox'],
+        camera_roles: { nestbox: 'nest' }
+    }]);
+    expect(errors).toEqual([]);
+});
+
+test('first run syncs a non-English UI language chosen on Welcome to backend defaults after Account', async ({ page }) => {
+    const fake = new FakeBackend({ firstRun: true });
+    const errors = await openFixture(page, fake);
+    await expectStep(page, 'Set up YA-WAMF');
+    await wizard(page).locator('#setup-language').selectOption('de');
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('heading', { level: 2, name: 'YA-WAMF einrichten' })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Loslegen' }).click();
+    await dialog.getByRole('checkbox').check();
+    await dialog.getByRole('button', { name: 'Weiter' }).click();
+
+    await expect(dialog.getByRole('heading', { level: 2, name: /Frigate/ })).toBeVisible();
+    expect(fake.settingsWrites()).toContainEqual({
+        notification_language: 'de',
+        ebird_locale: 'de'
+    });
+    expect(errors).toEqual([]);
+});
+
+test('connection step saves optional browser link to Frigate and refreshes setup state', async ({ page }) => {
+    const fake = new FakeBackend({ settings: { frigate_url: 'http://frigate:5000', mqtt_server: 'mqtt' } });
+    const errors = await openRerun(page, fake);
+    await openSectionFromReview(page, 'Frigate & MQTT connection');
+    const stateReadsBefore = fake.requests.filter((r) => r.path === '/api/setup/state').length;
+
+    await wizard(page).locator('[data-setup-frigate-external-disclosure] summary').click();
+    await wizard(page).getByLabel('Public Frigate URL').fill('https://frigate.example.com');
+    await wizard(page).getByRole('button', { name: 'Save & test connection' }).click();
+    await expect(wizard(page).getByText('Connected to Frigate 0.16.0')).toBeVisible();
+
+    expect(fake.settingsWrites()).toEqual([{
+        frigate_url: 'http://frigate:5000',
+        frigate_external_url: 'https://frigate.example.com',
+        mqtt_server: 'mqtt',
+        mqtt_port: 1883,
+        mqtt_auth: false,
+        mqtt_username: ''
+    }]);
+    await expect.poll(() => fake.requests.filter((r) => r.path === '/api/setup/state').length).toBeGreaterThan(stateReadsBefore);
+    expect(errors).toEqual([]);
 });

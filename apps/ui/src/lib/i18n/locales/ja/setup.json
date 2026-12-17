@@ -20,8 +20,8 @@
     "model_chosen": "選択済み"
   },
   "account": {
-    "title": "管理者アカウントとアクセス",
-    "already": "認証はすでに設定されています。設定 → アクセスとプライバシーで管理してください。",
+    "title": "オーナーアカウント",
+    "already": "認証は設定済みです。{place}で管理できます。",
     "description": "所有者パスワードでダッシュボードを保護するか、信頼できるネットワーク上で認証なしで実行します。"
   },
   "connection": {
@@ -33,7 +33,7 @@
     "mqtt_password": "パスワード",
     "mqtt_password_saved": "新しい値を入力しない限り、保存済みパスワードが保持されます。",
     "description": "YA-WAMF は MQTT 経由で Frigate から検出を読み取り、その API からスナップショットを取得します。両方の接続先を指定してからテストしてください。",
-    "frigate_auth_hint": "Frigate でサインインが必要な場合は、YA-WAMF の起動環境に FRIGATE_AUTH_TOKEN を設定して再起動し、もう一度テストしてください。",
+    "frigate_auth_hint": "Frigate でサインインが必要な場合は、YA-WAMF の起動環境に FRIGATE__FRIGATE_AUTH_TOKEN を設定して再起動し、もう一度テストしてください。",
     "frigate_auth_link": "環境変数",
     "frigate_fail": "Frigate に接続できませんでした",
     "frigate_url": "Frigate の URL",
@@ -44,13 +44,14 @@
     "frigate_ok": "Frigate {version} に接続しました",
     "blocked": "続行するには接続を保存してテストするか、「あとで設定」を選んでください。",
     "later": "あとで設定",
-    "later_note": "Frigate やブローカーがまだ用意できていませんか。「あとで設定」を選んでください。設定 → カメラと接続で両方がつながるまで、訪問は届かず、写真やクリップは取得できず、カメラの手順でカメラを一覧表示できません。",
+    "later_note": "Frigate やブローカーがまだ手元にありませんか？「後で設定」を選んでください。{place}で両方接続されるまで、訪問は届かず、写真やクリップも取得できず、カメラ手順ではカメラ一覧を表示できません。",
     "check_frigate": "Frigate の API",
-    "check_mqtt": "MQTT ブローカー"
+    "check_mqtt": "MQTT ブローカー",
+    "external_url_toggle": "任意: ブラウザから開く別の Frigate URL"
   },
   "cameras": {
     "title": "カメラと検出",
-    "description": "YA-WAMF が監視する Frigate カメラを選択します。高度な検出・分類ゲートは「検出」設定で管理します。",
+    "description": "YA-WAMF が監視する Frigate カメラを選びます。何を保存するかの細かい設定は{place}にあります。",
     "gates_hint": "検出が届かない場合は、Frigate 側の min_score / threshold / min_initialized ゲートを確認してください。スナップショットが YA-WAMF に届くかどうかはこれらで決まります。",
     "gates_link": "調整ガイド →",
     "list": "カメラ（カンマ区切り）",
@@ -85,9 +86,8 @@
     "validation_success": "ハードウェア検証が正常に完了しました。",
     "verified": "検証済みプロバイダー: {list}",
     "location_title": "給餌台の位置",
-    "location_hint": "検証または続行すると、まずこの座標を保存します。{place}と同じ給餌台の位置です。このモデルは日付や位置の精度半径を使用しません。",
-    "location_incomplete": "緯度と経度の両方を入力するか、両方を空欄にしてください。",
-    "location_empty": "位置情報は使用しません。このモデルは位置情報なしでも鳥を識別します。",
+    "location_hint": "このモデルは保存済みの給餌台の座標（{place}と同じ場所）を使用します。日付や位置の精度半径は使用しません。",
+    "location_empty": "座標がまだ保存されていないため、追加するまでこのモデルは位置情報なしで鳥を識別します。",
     "ram_note": "約 {ram} MB の RAM を推奨します。",
     "phase_starting": "チェックを開始しています…",
     "phase_preparing": "チェックを準備しています…",
@@ -108,13 +108,22 @@
     "blocked_no_model": "続行するにはモデルを選ぶか、この手順をスキップして現在使用中のモデルをそのまま使ってください。",
     "blocked_download": "続行するにはこのモデルをダウンロードするか、この手順をスキップして現在使用中のモデルをそのまま使ってください。",
     "blocked_check": "続行するにはこのハードウェアでモデルを確認するか、この手順をスキップして現在使用中のモデルをそのまま使ってください。",
-    "blocked_location": "続行するには餌台の緯度と経度を入力するか、両方を空のままにしてください。",
     "blocked_provider": "このホストには選択したデバイスがありません。続行するには別のデバイスか自動を選んでください。",
-    "download_needed": "ダウンロードが必要"
+    "download_needed": "ダウンロードが必要",
+    "location_saved": "保存済みの給餌台の場所を使用: {location}。",
+    "set_location": "給餌台の場所を設定",
+    "change_location": "場所を変更"
   },
   "quality": {
     "title": "利用可能な最良のスナップショット",
-    "description": "YA-WAMF は各イベントの後に、最も鮮明な録画フレームと、信頼できる最適な鳥のクロップを自動的に選択できます。"
+    "description": "YA-WAMF は各イベントの後に、最も鮮明な録画フレームと、信頼できる最適な鳥のクロップを自動的に選択できます。",
+    "storage_limit_label": "写真と動画の保存容量上限",
+    "storage_limit_help": "任意。保存された写真と動画がこのサイズを超えると、古いものから順に削除されます。",
+    "storage_unlimited": "無制限",
+    "storage_custom_gb": "{gb}GB（現在）",
+    "finder_installed": "野鳥ファインダーがインストール済みで、Frigate の追跡情報とあわせてクローズアップ切り抜きに使用できます。",
+    "finder_missing": "野鳥ファインダーがまだインストールされていないため、{place}からダウンロードするまで最適スナップショットは Frigate の追跡情報を使用します。",
+    "open_models": "設定でモデルを開く"
   },
   "integrations": {
     "title": "連携",
@@ -127,7 +136,8 @@
     "note_bw": "コミュニティのステーションに報告します。ステーション・トークンは設定で追加してください。",
     "note_ebird": "周辺の観察記録、地図、任意の分布域フィルター。API キーは設定で追加してください。",
     "note_inat": "所有者が確認してから投稿します。アカウントは設定で接続してください。",
-    "notifications_note": "通知チャンネルは設定 → 通知で構成します。Home Assistant は外部でインストール・設定します。連携ガイドを参照してください。"
+    "notifications_note": "通知チャンネルは{place}で設定します。",
+    "note_ha_weather": "Home Assistant の天気・照度センサーを利用します。設定で URL、トークン、エンティティを追加してください。"
   },
   "history": {
     "title": "既存の検出をインポート",
@@ -171,19 +181,24 @@
       "integrations_birdnet_listening": "BirdNET-Go は MQTT で受信中ですが、確認用の URL がありません",
       "integrations_none": "有効な連携なし",
       "frigate": "Frigate",
-      "connection_unreachable": "到達できません: {items}。アドレスと、両方が動作していることを確認してください。"
+      "connection_unreachable": "到達できません: {items}。アドレスと、両方が動作していることを確認してください。",
+      "location_auto": "自動検出",
+      "location_auto_resolved": "自動検出（{place}）",
+      "location_missing": "緯度と経度を入力"
     },
     "description": "各セクションの状況です。いずれかを開いて変更できます。他のセクションには影響しません。",
     "done": "完了",
     "edit": "確認",
     "finish": "完了する",
-    "title": "セットアップの確認"
+    "title": "セットアップの確認",
+    "open_in_settings": "設定で開く",
+    "open_section_in_settings": "{section}を開く"
   },
   "skip": "セットアップをスキップ",
   "skip_failed": "スキップできませんでした。サーバーに接続できません。",
   "skip_confirm_title": "セットアップをスキップしてアプリを開きますか?",
-  "skip_confirm_body_no_account": "設定 → アクセスとプライバシーでパスワードを設定するまで、アプリはパスワードなしで動作します。このウィザードの内容は後から設定でき、設定 → セットアップウィザードからいつでも再実行できます。",
-  "skip_confirm_body": "このウィザードの内容は後から設定でき、設定 → セットアップウィザードからいつでも再実行できます。",
+  "skip_confirm_body_no_account": "{access}でパスワードを設定するまで、アプリはパスワードなしで動作します。このウィザードの内容はすべて後から変更でき、いつでも{wizard}からやり直せます。",
+  "skip_confirm_body": "このウィザードの内容はすべて後から変更でき、いつでも{wizard}からやり直せます。",
   "skip_confirm_action": "スキップしてアプリを開く",
   "back": "戻る",
   "continue": "続行",
@@ -216,7 +231,8 @@
     "quality": "スナップショット",
     "integrations": "連携",
     "history": "追加設定",
-    "review": "確認"
+    "review": "確認",
+    "location": "場所"
   },
   "blocked": {
     "loading": "現在の設定の読み込みが終わると続行できます。",
@@ -225,5 +241,15 @@
   "extras": {
     "title": "任意の追加設定",
     "description": "完了前の2つの選択です。どちらもオンにしない限りオフのままで、あとから設定で変更できます。"
+  },
+  "location": {
+    "title": "場所と単位",
+    "description": "各訪問に記録する天気、地域別の野鳥リスト、位置情報対応モデルに使用します。",
+    "mode_manual": "手動で座標を入力",
+    "coordinates_title": "給餌台の座標",
+    "manual_required": "緯度と経度の両方を入力するか、自動検出に切り替えてください。",
+    "blocked_manual": "続行するには緯度と経度の両方を入力するか、自動検出を選んでください。",
+    "resolved_place": "判定された地域: {place}",
+    "resolve_offline": "現在地域名を取得できませんでした。座標はそのまま保存されます。"
   }
 }

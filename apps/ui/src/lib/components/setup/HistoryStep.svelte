@@ -17,13 +17,16 @@
     let busy = $state(false);
     // Opt-in, off by default. This is the only place first run asks.
     let shareUsage = $state(false);
+    let shareHealth = $state(false);
     let usageLoad = $state<WizardLoadStatus>('loading');
     let continueLabel = $derived(importHistory ? $_('setup.history.import_continue', { default: 'Import & continue' }) : '');
 
     async function loadUsageChoice(): Promise<void> {
         usageLoad = 'loading';
         try {
-            shareUsage = (await fetchSettings()).telemetry_enabled ?? false;
+            const settings = await fetchSettings();
+            shareUsage = settings.telemetry_enabled ?? false;
+            shareHealth = settings.telemetry_health_enabled ?? false;
             usageLoad = 'ready';
         } catch {
             usageLoad = 'error';
@@ -39,7 +42,7 @@
         try {
             // A choice that never loaded is not saved: writing it would overwrite what is stored.
             if (usageLoad === 'ready') {
-                await updateSettings({ telemetry_enabled: shareUsage });
+                await updateSettings({ telemetry_enabled: shareUsage, telemetry_health_enabled: shareHealth });
                 await setupWizardStore.refresh();
             }
             if (!importHistory) {
@@ -53,7 +56,7 @@
                 kind: 'backfill',
                 title: $_('setup.history.job_title', { default: 'Import of visit history' }),
                 message: job.message || $_('setup.history.job_starting', { default: 'Scanning Frigate event history' }),
-                route: '/jobs',
+                route: '/notifications',
                 current: job.processed,
                 total: job.total,
                 source: 'ui'
@@ -120,15 +123,26 @@
     <h3 class="border-t border-line pt-4 text-sm font-bold text-strong">{$_('telemetry_banner.title', { default: 'Share anonymous usage stats?' })}</h3>
     <p class="text-sm text-muted">{$_('telemetry_banner.body', { default: 'They show which features actually get used, so time goes to the parts people rely on. Opt-in, no personal data, off by default.' })}</p>
     <WizardLoadState state={usageLoad} onRetry={loadUsageChoice}>
-        <label class="flex min-h-12 items-start gap-3 border-y border-line py-3 text-sm text-ink">
-            <input type="checkbox" bind:checked={shareUsage} class="mt-0.5 h-5 w-5 rounded-sm border-line-strong text-accent focus:ring-focus" />
-            <span>
-                <span class="block font-semibold text-strong">{$_('setup.telemetry.opt_in', { default: 'Yes, share anonymous usage stats to help guide development.' })}</span>
-                <span class="mt-1 block leading-relaxed text-muted">
-                    {$_('setup.telemetry.note', { default: 'No personal data is collected, and you can change this any time in Settings.' })}
+        <div class="divide-y divide-line border-y border-line">
+            <label class="flex min-h-12 items-start gap-3 py-3 text-sm text-ink">
+                <input type="checkbox" bind:checked={shareUsage} class="mt-0.5 h-5 w-5 shrink-0 rounded-sm border-line-strong text-accent focus:ring-focus" />
+                <span>
+                    <span class="block font-semibold text-strong">{$_('setup.telemetry.opt_in', { default: 'Yes, share anonymous usage stats to help guide development.' })}</span>
+                    <span class="mt-1 block leading-relaxed text-muted">
+                        {$_('setup.telemetry.note', { default: 'No personal data is collected, and you can change this any time in Settings.' })}
+                    </span>
                 </span>
-            </span>
-        </label>
+            </label>
+            <label class="flex min-h-12 items-start gap-3 py-3 text-sm text-ink">
+                <input type="checkbox" bind:checked={shareHealth} class="mt-0.5 h-5 w-5 shrink-0 rounded-sm border-line-strong text-accent focus:ring-focus" />
+                <span>
+                    <span class="block font-semibold text-strong">{$_('settings.telemetry.health_title', { default: 'Anonymous health issue diagnostics' })}</span>
+                    <span class="mt-1 block leading-relaxed text-muted">
+                        {$_('settings.telemetry.health_desc', { default: 'Share anonymous crash and runtime health diagnostics to help spot stability issues.' })}
+                    </span>
+                </span>
+            </label>
+        </div>
         <a
             href="https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/blob/main/docs/TELEMETRY_SPEC.md"
             target="_blank"

@@ -9,6 +9,8 @@
         <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12h8M6.5 8.5l-2 2a4 4 0 0 0 5.7 5.7l2-2m5.3 1.3 2-2a4 4 0 0 0-5.7-5.7l-2 2" /></svg>
     {:else if step === 'cameras'}
         <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h4l1.5-2h5L16 7h4v12H4Z" /><circle cx="12" cy="13" r="3" /></svg>
+    {:else if step === 'location'}
+        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11Z" /><circle cx="12" cy="10" r="2.5" /></svg>
     {:else if step === 'model'}
         <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="2" /><path d="M9 9h6v6H9Zm3-7v3m0 14v3M2 12h3m14 0h3M4 4l2 2m12 12 2 2M20 4l-2 2M6 18l-2 2" /></svg>
     {:else if step === 'quality'}

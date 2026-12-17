@@ -8,11 +8,13 @@ import settingsTabsSource from '../settings/SettingsTabs.svelte?raw';
 import sidebarSource from '../Sidebar.svelte?raw';
 import appSource from '../../../App.svelte?raw';
 import camerasStepSource from './CamerasStep.svelte?raw';
+import locationStepSource from './LocationStep.svelte?raw';
 import connectionStepSource from './ConnectionStep.svelte?raw';
 import integrationsStepSource from './IntegrationsStep.svelte?raw';
 import historyStepSource from './HistoryStep.svelte?raw';
 import accountStepSource from './AccountStep.svelte?raw';
 import welcomeStepSource from './WelcomeStep.svelte?raw';
+import reviewStepSource from './ReviewStep.svelte?raw';
 import { WIZARD_STEPS } from '../../stores/setup_wizard.svelte';
 import enSetup from '../../i18n/locales/en/setup.json';
 
@@ -124,8 +126,12 @@ describe('setup wizard wiring', () => {
         expect(modelStepSource).toContain('getVisibleTieredModelLineup');
     });
 
-    it('treats best-image selection as one automatic policy', () => {
+    it('treats best-image selection as one automatic policy with honest defaults and storage cap', () => {
+        expect(qualityStepSource).toContain('let hqSnapshots = $state(false)');
+        expect(qualityStepSource).toContain('s.media_cache_high_quality_event_snapshots ?? false');
         expect(qualityStepSource).toContain('media_cache_high_quality_event_snapshots: hqSnapshots');
+        expect(qualityStepSource).toContain('media_cache_max_size_mb');
+        expect(qualityStepSource).toContain('cache_high_quality_storage_note');
         expect(qualityStepSource).not.toContain('media_cache_high_quality_event_snapshot_bird_crop');
         expect(qualityStepSource).toContain('the best close-up of the bird');
     });
@@ -133,6 +139,7 @@ describe('setup wizard wiring', () => {
     it('blocks writes until each settings-backed step has loaded the saved configuration', () => {
         for (const source of [
             camerasStepSource,
+            locationStepSource,
             connectionStepSource,
             modelStepSource,
             qualityStepSource,
@@ -166,14 +173,14 @@ describe('setup wizard wiring', () => {
     it('offers a consent-based background history import during setup', () => {
         expect(historyStepSource).toContain('startBackfillJob');
         expect(historyStepSource).toContain('importHistory = $state(false)');
-        expect(historyStepSource).toContain("route: '/jobs'");
+        expect(historyStepSource).toContain("route: '/notifications'");
         expect(historyStepSource).toContain('not BirdNET-Go audio that was never stored');
     });
 
     it('says why Continue is disabled, and ties the reason to the button', () => {
         expect(wizardStepLayoutSource).toContain('data-setup-continue-blocked');
         expect(wizardStepLayoutSource).toContain("aria-describedby={blocked ? 'setup-continue-blocked' : undefined}");
-        for (const source of [camerasStepSource, connectionStepSource, modelStepSource, qualityStepSource, integrationsStepSource]) {
+        for (const source of [camerasStepSource, locationStepSource, connectionStepSource, modelStepSource, qualityStepSource, integrationsStepSource]) {
             expect(source).toMatch(/blockedReason/);
         }
     });
@@ -181,16 +188,31 @@ describe('setup wizard wiring', () => {
     it('offers an honest way past a Frigate that is not up yet', () => {
         expect(connectionStepSource).toContain("skipLabel={$_('setup.connection.later'");
         expect(connectionStepSource).toContain('data-setup-connection-later');
+        expect(connectionStepSource).toContain('FRIGATE__FRIGATE_AUTH_TOKEN');
+        expect(connectionStepSource).toContain('await setupWizardStore.refresh()');
+        expect(connectionStepSource).toContain('frigate_external_url');
         // The note names what waits on the connection, rather than a vague "fix it later".
         expect(en.setup.connection.later_note).toMatch(/no visits arrive, no photos or clips can be fetched/);
     });
 
     it('asks the two optional closing questions on one screen', () => {
         expect(WIZARD_STEPS.map((step) => step.id)).not.toContain('telemetry');
-        expect(WIZARD_STEPS).toHaveLength(9);
-        expect(historyStepSource).toContain("updateSettings({ telemetry_enabled: shareUsage })");
+        expect(WIZARD_STEPS).toHaveLength(10);
+        expect(WIZARD_STEPS.map((step) => step.id)).toContain('location');
+        expect(historyStepSource).toContain('updateSettings({ telemetry_enabled: shareUsage, telemetry_health_enabled: shareHealth })');
         // A choice that never loaded is never written over the stored one.
         expect(historyStepSource).toContain("if (usageLoad === 'ready')");
+    });
+
+    it('derives Settings paths from settings-place helpers rather than hardcoding them', () => {
+        for (const source of [wizardShellSource, accountStepSource, connectionStepSource, camerasStepSource, integrationsStepSource]) {
+            expect(source).toContain('settingsSectionPlace');
+            expect(source).not.toContain('Settings →');
+        }
+        expect(integrationsStepSource).toContain('ha_weather_enabled');
+        expect(reviewStepSource).toContain("default: 'Model and hardware'");
+        expect(reviewStepSource).toContain("default: 'Owner account'");
+        expect(accountStepSource).toContain("default: 'Owner account'");
     });
 
     it('lists what setup covers as text, not as tiles that look like buttons', () => {

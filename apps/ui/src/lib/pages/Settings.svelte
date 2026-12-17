@@ -2556,19 +2556,30 @@
             confirmed[key] = value;
         }
         adopt('frigate_url', frigateUrl, baseline.frigate_url, value => frigateUrl = value);
+        adopt('frigate_external_url', frigateExternalUrl, baseline.frigate_external_url || '', value => frigateExternalUrl = value || '');
         adopt('mqtt_server', mqttServer, baseline.mqtt_server, value => mqttServer = value);
         adopt('mqtt_port', mqttPort, baseline.mqtt_port, value => mqttPort = value);
         adopt('mqtt_auth', mqttAuth, baseline.mqtt_auth, value => mqttAuth = value);
         adopt('mqtt_username', mqttUsername, baseline.mqtt_username || '', value => mqttUsername = value || '');
         adopt('cameras', selectedCameras, baseline.cameras || [], value => selectedCameras = value);
+        adopt('camera_roles', cameraRoles, baseline.camera_roles || {}, value => cameraRoles = { ...value });
         adopt('media_cache_high_quality_event_snapshots', cacheHighQualityEventSnapshots, baseline.media_cache_high_quality_event_snapshots ?? false, value => cacheHighQualityEventSnapshots = value);
+        adopt('media_cache_max_size_mb', cacheMaxSizeMb, baseline.media_cache_max_size_mb ?? 0, value => cacheMaxSizeMb = value);
         adopt('birdnet_enabled', birdnetEnabled, baseline.birdnet_enabled ?? true, value => birdnetEnabled = value);
         adopt('birdnet_url', birdnetUrl, baseline.birdnet_url || '', value => birdnetUrl = value);
+        adopt('ha_weather_enabled', haWeatherEnabled, baseline.ha_weather_enabled ?? false, value => haWeatherEnabled = value ?? false);
         adopt('ebird_enabled', ebirdEnabled, baseline.ebird_enabled ?? false, value => ebirdEnabled = value ?? false);
+        adopt('ebird_locale', ebirdLocale, baseline.ebird_locale ?? 'en', value => ebirdLocale = value ?? 'en');
         adopt('inaturalist_enabled', inaturalistEnabled, baseline.inaturalist_enabled ?? false, value => inaturalistEnabled = value ?? false);
         adopt('birdweather_enabled', birdweatherEnabled, baseline.birdweather_enabled ?? false, value => birdweatherEnabled = value);
         adopt('llm_enabled', aiDraft.llmEnabled, baseline.llm_enabled ?? false, value => aiDraft = { ...aiDraft, llmEnabled: value });
         adopt('telemetry_enabled', telemetryEnabled, baseline.telemetry_enabled ?? true, value => telemetryEnabled = value);
+        adopt('telemetry_health_enabled', telemetryHealthEnabled, baseline.telemetry_health_enabled ?? false, value => telemetryHealthEnabled = value ?? false);
+        adopt('notification_language', notificationLanguage, baseline.notification_language ?? 'en', value => notificationLanguage = value);
+        adopt('location_automatic', locationAuto, baseline.location_automatic ?? true, value => locationAuto = value ?? true);
+        adopt('location_state', locationState, baseline.location_state || '', value => locationState = value || '');
+        adopt('location_country', locationCountry, baseline.location_country || '', value => locationCountry = value || '');
+        adopt('location_weather_unit_system', locationWeatherUnitSystem, baseline.location_weather_unit_system ?? 'metric', value => locationWeatherUnitSystem = (value === 'imperial' || value === 'british' ? value : 'metric'));
         // Coordinates form one input: never combine half an unsaved pair with setup.
         if (patch.location_latitude !== undefined && patch.location_longitude !== undefined) {
             if (locationLat === (baseline.location_latitude ?? null) && locationLon === (baseline.location_longitude ?? null)) {

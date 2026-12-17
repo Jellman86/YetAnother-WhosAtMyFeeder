@@ -3,6 +3,7 @@
     import WizardStepLayout from './WizardStepLayout.svelte';
     import { setAppLocale } from '../../i18n';
     import { LANGUAGE_CHOICES } from '../../i18n/language-choices';
+    import { setupWizardStore } from '../../stores/setup_wizard.svelte';
 
     const supportedLocales = LANGUAGE_CHOICES.map(({ code, name }) => ({ value: code, label: name }));
 
@@ -12,7 +13,11 @@
     async function setLanguage(lang: string): Promise<void> {
         if (languageChanging) return;
         languageChanging = true;
-        languageError = !(await setAppLocale(lang));
+        const ok = await setAppLocale(lang);
+        languageError = !ok;
+        if (ok) {
+            setupWizardStore.recordFirstRunLocale(lang);
+        }
         languageChanging = false;
     }
 

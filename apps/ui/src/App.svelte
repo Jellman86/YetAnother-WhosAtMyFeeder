@@ -254,6 +254,9 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
 
   // Setup left unfinished comes back for the owner, who may have had to sign in first.
   $effect(() => {
+      return setupWizardStore.registerNavigator(navigate);
+  });
+  $effect(() => {
       if (authStore.statusLoaded && !authStore.needsInitialSetup && authStore.hasOwnerAccess) {
           untrack(() => setupWizardStore.resumeInterrupted());
       }

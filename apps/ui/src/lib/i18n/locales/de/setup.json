@@ -20,8 +20,8 @@
     "model_chosen": "Gewählt"
   },
   "account": {
-    "title": "Besitzerkonto und Zugriff",
-    "already": "Die Authentifizierung ist bereits eingerichtet. Verwalten Sie sie unter Einstellungen → Zugriff & Datenschutz.",
+    "title": "Besitzerkonto",
+    "already": "Die Authentifizierung ist bereits eingerichtet. Verwalten Sie sie unter {place}.",
     "description": "Schützen Sie das Dashboard mit einem Besitzer-Passwort oder betreiben Sie es ohne Authentifizierung in einem vertrauenswürdigen Netzwerk."
   },
   "connection": {
@@ -33,7 +33,7 @@
     "mqtt_password": "Passwort",
     "mqtt_password_saved": "Das gespeicherte Passwort bleibt erhalten, solange kein Ersatz eingegeben wird.",
     "description": "YA-WAMF erfährt über MQTT von Frigate von jedem Vogel und ruft dessen Snapshot über die Frigate-API ab. Geben Sie beide Adressen ein und testen Sie dann.",
-    "frigate_auth_hint": "Wenn Ihr Frigate eine Anmeldung verlangt, setzen Sie FRIGATE_AUTH_TOKEN in der Umgebung, mit der YA-WAMF startet, starten Sie es neu und testen Sie erneut.",
+    "frigate_auth_hint": "Wenn Ihr Frigate eine Anmeldung verlangt, setzen Sie FRIGATE__FRIGATE_AUTH_TOKEN in der Umgebung, mit der YA-WAMF startet, starten Sie es neu und testen Sie erneut.",
     "frigate_auth_link": "Umgebungsvariablen",
     "frigate_fail": "Frigate nicht erreichbar",
     "frigate_url": "Frigate-URL",
@@ -44,13 +44,14 @@
     "frigate_ok": "Mit Frigate {version} verbunden",
     "blocked": "Speichern und testen Sie die Verbindung, um fortzufahren, oder wählen Sie „Später einrichten“.",
     "later": "Später einrichten",
-    "later_note": "Kein Frigate oder Broker zur Hand? Wählen Sie „Später einrichten“. Bis beide unter Einstellungen → Kameras & Verbindung verbunden sind, kommen keine Besuche an, es können keine Fotos oder Clips abgerufen werden, und der Kameraschritt kann Ihre Kameras nicht auflisten.",
+    "later_note": "Kein Frigate oder Broker zur Hand? Wählen Sie „Später einrichten“. Bis beide unter {place} verbunden sind, kommen keine Besuche an, es können keine Fotos oder Clips abgerufen werden, und der Kameraschritt kann Ihre Kameras nicht auflisten.",
     "check_frigate": "Frigate-API",
-    "check_mqtt": "MQTT-Broker"
+    "check_mqtt": "MQTT-Broker",
+    "external_url_toggle": "Optional: separater Browser-Link zu Frigate"
   },
   "cameras": {
     "title": "Kameras",
-    "description": "Wählen Sie, welche Frigate-Kameras YA-WAMF beobachtet. Genauere Kontrolle darüber, was behalten wird, finden Sie unter Einstellungen → Vögel bestimmen.",
+    "description": "Wählen Sie, welche Frigate-Kameras YA-WAMF beobachtet. Genauere Kontrolle darüber, was behalten wird, finden Sie unter {place}.",
     "gates_hint": "Sehen Sie hier weniger Vögel als in Frigate? Frigate entscheidet, welche Snapshots es sendet, bevor YA-WAMF etwas sieht.",
     "gates_link": "Leitfaden zur Feineinstellung →",
     "list": "Kameras (kommagetrennt)",
@@ -85,9 +86,8 @@
     "validation_success": "Die Prüfung ist abgeschlossen: Dieses Modell läuft auf diesem Rechner.",
     "verified": "Läuft auf: {list}",
     "location_title": "Standort der Futterstelle",
-    "location_hint": "Beim Prüfen oder Fortfahren werden zuerst diese Koordinaten gespeichert. Es ist derselbe Standort wie unter {place}. Das Modell verwendet weder Datum noch Genauigkeitsradius.",
-    "location_incomplete": "Geben Sie Breiten- und Längengrad ein oder lassen Sie beide Felder leer.",
-    "location_empty": "Es wird kein Standort verwendet: Dieses Modell erkennt Vögel auch ohne ihn.",
+    "location_hint": "Dieses Modell nutzt Ihre gespeicherten Koordinaten der Futterstelle (derselbe Standort wie unter {place}). Es verwendet weder Datum noch Genauigkeitsradius.",
+    "location_empty": "Es sind noch keine Koordinaten gespeichert. Dieses Modell bestimmt Vögel daher ohne Standort, bis Sie welche hinzufügen.",
     "ram_note": "Etwa {ram} MB Arbeitsspeicher empfohlen.",
     "phase_starting": "Prüfung wird gestartet…",
     "phase_preparing": "Prüfung wird vorbereitet…",
@@ -108,13 +108,22 @@
     "blocked_no_model": "Wählen Sie ein Modell, um fortzufahren, oder überspringen Sie diesen Schritt, um das aktuell verwendete Modell zu behalten.",
     "blocked_download": "Laden Sie dieses Modell herunter, um fortzufahren, oder überspringen Sie diesen Schritt, um das aktuell verwendete Modell zu behalten.",
     "blocked_check": "Prüfen Sie zum Fortfahren, ob dieses Modell auf diesem Rechner läuft, oder überspringen Sie diesen Schritt, um das jetzt verwendete Modell zu behalten.",
-    "blocked_location": "Geben Sie Breiten- und Längengrad der Futterstelle ein, um fortzufahren, oder lassen Sie beide Felder leer.",
     "blocked_provider": "Dieser Host hat das gewählte Gerät nicht. Wählen Sie ein anderes oder Automatisch, um fortzufahren.",
-    "download_needed": "Download nötig"
+    "download_needed": "Download nötig",
+    "location_saved": "Gespeicherter Standort der Futterstelle: {location}.",
+    "set_location": "Standort festlegen",
+    "change_location": "Standort ändern"
   },
   "quality": {
     "title": "Bestmögliche Schnappschüsse",
-    "description": "Nach jedem Besuch kann YA-WAMF das klarste Bild aus der Aufzeichnung und die beste Nahaufnahme des Vogels auswählen."
+    "description": "Nach jedem Besuch kann YA-WAMF das klarste Bild aus der Aufzeichnung und die beste Nahaufnahme des Vogels auswählen.",
+    "storage_limit_label": "Speicherlimit für Fotos und Videos",
+    "storage_limit_help": "Optional. Überschreiten gespeicherte Fotos und Videos diese Größe, werden die ältesten zuerst entfernt.",
+    "storage_unlimited": "Unbegrenzt",
+    "storage_custom_gb": "{gb} GB (aktuell)",
+    "finder_installed": "Ein Vogelfinder ist installiert und schneidet zusammen mit den Tracking-Hinweisen von Frigate Nahaufnahmen zu.",
+    "finder_missing": "Es ist noch kein Vogelfinder installiert. Bestmögliche Schnappschüsse nutzen daher die Tracking-Hinweise von Frigate, bis Sie unter {place} einen herunterladen.",
+    "open_models": "Modelle in den Einstellungen öffnen"
   },
   "integrations": {
     "title": "Integrationen",
@@ -127,7 +136,8 @@
     "note_bw": "Meldungen an Community-Stationen. Hinterlegen Sie ein Stations-Token in den Einstellungen.",
     "note_ebird": "Sichtungen in der Nähe, Karten und ein optionaler Verbreitungsfilter. Hinterlegen Sie einen API-Schlüssel in den Einstellungen.",
     "note_inat": "Vom Besitzer geprüfte Übermittlungen. Verbinden Sie Ihr Konto in den Einstellungen.",
-    "notifications_note": "Benachrichtigungskanäle werden unter Einstellungen → Benachrichtigungen eingerichtet. Home Assistant wird extern installiert und konfiguriert; siehe den Integrationsleitfaden."
+    "notifications_note": "Benachrichtigungskanäle werden unter {place} eingerichtet.",
+    "note_ha_weather": "Wetter- und Lichtsensoren aus Home Assistant nutzen. Fügen Sie URL, Token und Entität in den Einstellungen hinzu."
   },
   "history": {
     "title": "Besuche importieren, die Frigate noch hat",
@@ -171,19 +181,24 @@
       "integrations_birdnet_listening": "BirdNET-Go lauscht über MQTT, ohne URL zur Überprüfung",
       "integrations_none": "Keine aktiviert",
       "frigate": "Frigate",
-      "connection_unreachable": "Nicht erreichbar: {items}. Prüfen Sie die Adressen und ob beide laufen."
+      "connection_unreachable": "Nicht erreichbar: {items}. Prüfen Sie die Adressen und ob beide laufen.",
+      "location_auto": "Automatisch",
+      "location_auto_resolved": "Automatisch ({place})",
+      "location_missing": "Breiten- und Längengrad eingeben"
     },
     "description": "Hier sehen Sie den Stand jedes Bereichs. Öffnen Sie einen beliebigen Bereich, um ihn zu ändern; alles andere bleibt unverändert.",
     "done": "Fertig",
     "edit": "Prüfen",
     "finish": "Abschließen",
-    "title": "Einrichtung prüfen"
+    "title": "Einrichtung prüfen",
+    "open_in_settings": "In den Einstellungen öffnen",
+    "open_section_in_settings": "{section} öffnen"
   },
   "skip": "Einrichtung überspringen",
   "skip_failed": "Die Einrichtung konnte nicht übersprungen werden, weil YA-WAMF nicht antwortete. Prüfen Sie, ob es läuft, und versuchen Sie es erneut.",
   "skip_confirm_title": "Einrichtung überspringen und die App öffnen?",
-  "skip_confirm_body_no_account": "Die App läuft ohne Passwort, bis Sie eines unter Einstellungen → Zugriff & Datenschutz festlegen. Alles aus diesem Assistenten lässt sich später konfigurieren, und Sie können ihn jederzeit über Einstellungen → Einrichtungsassistent erneut starten.",
-  "skip_confirm_body": "Alles aus diesem Assistenten lässt sich später konfigurieren, und Sie können ihn jederzeit über Einstellungen → Einrichtungsassistent erneut starten.",
+  "skip_confirm_body_no_account": "Die App läuft ohne Passwort, bis Sie eines unter {access} festlegen. Alles aus diesem Assistenten lässt sich später konfigurieren, und Sie können ihn jederzeit über {wizard} erneut starten.",
+  "skip_confirm_body": "Alles aus diesem Assistenten lässt sich später konfigurieren, und Sie können ihn jederzeit über {wizard} erneut starten.",
   "skip_confirm_action": "Überspringen und App öffnen",
   "back": "Zurück",
   "continue": "Weiter",
@@ -216,7 +231,8 @@
     "quality": "Schnappschüsse",
     "integrations": "Integrationen",
     "history": "Zusätze",
-    "review": "Überprüfen"
+    "review": "Überprüfen",
+    "location": "Standort"
   },
   "blocked": {
     "loading": "Weiter ist verfügbar, sobald die aktuellen Einstellungen geladen sind.",
@@ -225,5 +241,15 @@
   "extras": {
     "title": "Optionale Extras",
     "description": "Zwei Entscheidungen vor dem Abschluss. Beide sind aus, solange Sie sie nicht einschalten, und beide lassen sich später in den Einstellungen ändern."
+  },
+  "location": {
+    "title": "Standort und Einheiten",
+    "description": "Wird für das Wetter jedes Besuchs, regionale Artenlisten und standortbezogene Modelle verwendet.",
+    "mode_manual": "Manuelle Koordinaten",
+    "coordinates_title": "Koordinaten der Futterstelle",
+    "manual_required": "Geben Sie Breiten- und Längengrad ein oder wechseln Sie zu Automatisch.",
+    "blocked_manual": "Geben Sie Breiten- und Längengrad ein, um fortzufahren, oder wählen Sie Automatisch.",
+    "resolved_place": "Ermittelte Region: {place}",
+    "resolve_offline": "Der Regionsname konnte gerade nicht abgefragt werden. Ihre Koordinaten werden trotzdem gespeichert."
   }
 }

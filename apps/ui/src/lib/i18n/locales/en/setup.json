@@ -20,8 +20,8 @@
     "model_chosen": "Chosen"
   },
   "account": {
-    "title": "Owner account and access",
-    "already": "Authentication is already configured. Manage it in Settings → Access & privacy.",
+    "title": "Owner account",
+    "already": "Authentication is already configured. Manage it in {place}.",
     "description": "Protect the dashboard with an owner password, or run without authentication on a trusted network."
   },
   "connection": {
@@ -33,7 +33,7 @@
     "mqtt_password": "Password",
     "mqtt_password_saved": "A saved password will be kept unless you enter a replacement.",
     "description": "YA-WAMF hears about each bird from Frigate over MQTT, and fetches its snapshot from Frigate’s API. Enter both addresses, then test.",
-    "frigate_auth_hint": "If your Frigate requires a sign-in, set FRIGATE_AUTH_TOKEN in the environment YA-WAMF starts with, restart it, then test again.",
+    "frigate_auth_hint": "If your Frigate requires a sign-in, set FRIGATE__FRIGATE_AUTH_TOKEN in the environment YA-WAMF starts with, restart it, then test again.",
     "frigate_auth_link": "Environment variables",
     "frigate_fail": "Could not reach Frigate",
     "frigate_ok": "Connected to Frigate {version}",
@@ -44,13 +44,14 @@
     "save_test": "Save & test connection",
     "blocked": "Save and test the connection to continue, or choose “Set up later”.",
     "later": "Set up later",
-    "later_note": "No Frigate or broker to hand? Choose “Set up later”. Until both are connected under Settings → Cameras & connection, no visits arrive, no photos or clips can be fetched, and the cameras step cannot list your cameras.",
+    "later_note": "No Frigate or broker to hand? Choose “Set up later”. Until both are connected under {place}, no visits arrive, no photos or clips can be fetched, and the cameras step cannot list your cameras.",
     "check_frigate": "Frigate API",
-    "check_mqtt": "MQTT broker"
+    "check_mqtt": "MQTT broker",
+    "external_url_toggle": "Optional: separate browser link to Frigate"
   },
   "cameras": {
     "title": "Cameras",
-    "description": "Choose which Frigate cameras YA-WAMF watches. Finer control over what is kept is in Settings → Identifying birds.",
+    "description": "Choose which Frigate cameras YA-WAMF watches. Finer control over what is kept is in {place}.",
     "gates_hint": "Seeing fewer birds here than in Frigate? Frigate decides which snapshots it sends, before YA-WAMF sees anything.",
     "gates_link": "Tuning guide →",
     "list": "Cameras (comma-separated)",
@@ -85,9 +86,8 @@
     "validation_success": "The check finished: this model runs on this machine.",
     "verified": "Runs on: {list}",
     "location_title": "Feeder location",
-    "location_hint": "Checking or continuing saves these coordinates first. They are the same feeder location as {place}. This model does not use the date or an accuracy radius.",
-    "location_incomplete": "Enter both latitude and longitude, or leave both empty.",
-    "location_empty": "No location will be used: this model identifies birds without it.",
+    "location_hint": "This model uses your saved feeder coordinates (the same location as {place}). It does not use the date or an accuracy radius.",
+    "location_empty": "No coordinates are saved yet, so this model will identify birds without location until you add them.",
     "ram_note": "About {ram} MB of memory recommended.",
     "phase_starting": "Starting the check…",
     "phase_preparing": "Preparing the check…",
@@ -108,13 +108,22 @@
     "blocked_no_model": "Choose a model to continue, or skip this step to keep the model in use now.",
     "blocked_download": "Download this model to continue, or skip this step to keep the model in use now.",
     "blocked_check": "Check that this model runs on this machine to continue, or skip this step to keep the model in use now.",
-    "blocked_location": "Enter the feeder’s latitude and longitude to continue, or leave both empty.",
     "blocked_provider": "This host does not have the chosen device. Choose another, or Auto, to continue.",
-    "download_needed": "download needed"
+    "download_needed": "download needed",
+    "location_saved": "Using saved feeder location: {location}.",
+    "set_location": "Set feeder location",
+    "change_location": "Change location"
   },
   "quality": {
     "title": "Best available snapshots",
-    "description": "After each visit, YA-WAMF can choose the clearest frame from the recording and the best close-up of the bird."
+    "description": "After each visit, YA-WAMF can choose the clearest frame from the recording and the best close-up of the bird.",
+    "storage_limit_label": "Photo and video storage cap",
+    "storage_limit_help": "Optional. When stored photos and video pass this size, the oldest are removed first.",
+    "storage_unlimited": "Unlimited",
+    "storage_custom_gb": "{gb} GB (current)",
+    "finder_installed": "A bird finder is installed and ready to crop close-ups alongside Frigate’s tracking hints.",
+    "finder_missing": "No bird finder is installed yet, so best-available snapshots will use Frigate’s tracking hints until you download one under {place}.",
+    "open_models": "Open Models in Settings"
   },
   "integrations": {
     "title": "Integrations",
@@ -127,7 +136,8 @@
     "note_bw": "Report to community stations. Add a station token in Settings.",
     "note_ebird": "Nearby sightings, maps and an optional range filter. Add an API key in Settings.",
     "note_inat": "Owner-reviewed submissions. Connect your account in Settings.",
-    "notifications_note": "Notification channels are configured under Settings → Notifications. Home Assistant is installed and configured externally; see the integration guide."
+    "notifications_note": "Notification channels are configured under {place}.",
+    "note_ha_weather": "Use weather and light sensors from Home Assistant. Add the URL, token and entity in Settings."
   },
   "history": {
     "title": "Import visits Frigate still has",
@@ -171,19 +181,24 @@
       "integrations_birdnet_listening": "BirdNET-Go is listening over MQTT, with no URL to check it",
       "integrations_none": "None enabled",
       "frigate": "Frigate",
-      "connection_unreachable": "Could not reach: {items}. Check the addresses and that both are running."
+      "connection_unreachable": "Could not reach: {items}. Check the addresses and that both are running.",
+      "location_auto": "Auto-detect",
+      "location_auto_resolved": "Auto-detect ({place})",
+      "location_missing": "Enter latitude and longitude"
     },
     "description": "Here is where each section stands. Jump into any one to change it; nothing else is affected.",
     "done": "Done",
     "edit": "Review",
     "finish": "Finish",
-    "title": "Review setup"
+    "title": "Review setup",
+    "open_in_settings": "Open in Settings",
+    "open_section_in_settings": "Open {section}"
   },
   "skip": "Skip setup",
   "skip_failed": "Setup could not be skipped because YA-WAMF did not answer. Check that it is running, then try again.",
   "skip_confirm_title": "Skip setup and open the app?",
-  "skip_confirm_body_no_account": "The app will run without a password until you set one under Settings → Access & privacy. Everything this wizard covers can be configured later, and you can re-run it any time from Settings → Setup wizard.",
-  "skip_confirm_body": "Everything this wizard covers can be configured later, and you can re-run it any time from Settings → Setup wizard.",
+  "skip_confirm_body_no_account": "The app will run without a password until you set one under {access}. Everything this wizard covers can be configured later, and you can re-run it any time from {wizard}.",
+  "skip_confirm_body": "Everything this wizard covers can be configured later, and you can re-run it any time from {wizard}.",
   "skip_confirm_action": "Skip and open the app",
   "back": "Back",
   "continue": "Continue",
@@ -216,7 +231,8 @@
     "quality": "Snapshots",
     "integrations": "Integrations",
     "history": "Extras",
-    "review": "Review"
+    "review": "Review",
+    "location": "Location"
   },
   "blocked": {
     "loading": "Continue is available once the current settings have loaded.",
@@ -225,5 +241,15 @@
   "extras": {
     "title": "Optional extras",
     "description": "Two choices before you finish. Both are off unless you turn them on, and both can be changed later in Settings."
+  },
+  "location": {
+    "title": "Location and units",
+    "description": "Used for weather recorded with each visit, regional bird lists and location-aware models.",
+    "mode_manual": "Manual coordinates",
+    "coordinates_title": "Feeder coordinates",
+    "manual_required": "Enter both latitude and longitude, or switch to Auto-detect.",
+    "blocked_manual": "Enter both latitude and longitude to continue, or choose Auto-detect.",
+    "resolved_place": "Resolved region: {place}",
+    "resolve_offline": "Region name could not be looked up right now. Your coordinates will still be saved."
   }
 }

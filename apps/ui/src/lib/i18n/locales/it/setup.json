@@ -20,8 +20,8 @@
     "model_chosen": "Scelto"
   },
   "account": {
-    "title": "Account amministratore e accesso",
-    "already": "L’autenticazione è già configurata. Gestiscila in Impostazioni → Accesso e privacy.",
+    "title": "Account proprietario",
+    "already": "L’autenticazione è già configurata. Gestiscila in {place}.",
     "description": "Proteggi la dashboard con una password del proprietario, oppure usala senza autenticazione su una rete fidata."
   },
   "connection": {
@@ -33,7 +33,7 @@
     "mqtt_password": "Parola d’accesso",
     "mqtt_password_saved": "La password salvata verrà mantenuta finché non ne inserisci una nuova.",
     "description": "YA-WAMF legge i rilevamenti da Frigate tramite MQTT e scarica le istantanee dalla sua API. Indica gli indirizzi di entrambi, poi esegui il test.",
-    "frigate_auth_hint": "Se il tuo Frigate richiede l’accesso, imposta FRIGATE_AUTH_TOKEN nell’ambiente con cui si avvia YA-WAMF, riavvialo e prova di nuovo.",
+    "frigate_auth_hint": "Se il tuo Frigate richiede l’accesso, imposta FRIGATE__FRIGATE_AUTH_TOKEN nell’ambiente con cui si avvia YA-WAMF, riavvialo e prova di nuovo.",
     "frigate_auth_link": "Variabili d’ambiente",
     "frigate_fail": "Impossibile raggiungere Frigate",
     "frigate_url": "URL Frigate",
@@ -44,13 +44,14 @@
     "frigate_ok": "Connesso a Frigate {version}",
     "blocked": "Salva e prova la connessione per continuare, oppure scegli «Configura più tardi».",
     "later": "Configura più tardi",
-    "later_note": "Non hai Frigate o il broker a portata di mano? Scegli «Configura più tardi». Finché entrambi non sono collegati in Impostazioni → Telecamere e connessione, non arrivano visite, non si possono recuperare foto o clip e il passaggio delle telecamere non può elencare le tue telecamere.",
+    "later_note": "Non hai Frigate o il broker a portata di mano? Scegli «Configura più tardi». Finché entrambi non sono collegati in {place}, non arrivano visite, non è possibile scaricare foto o clip e il passaggio delle telecamere non può elencare le tue telecamere.",
     "check_frigate": "API di Frigate",
-    "check_mqtt": "Broker MQTT"
+    "check_mqtt": "Broker MQTT",
+    "external_url_toggle": "Facoltativo: indirizzo browser separato per Frigate"
   },
   "cameras": {
     "title": "Telecamere e rilevamento",
-    "description": "Scegli le telecamere Frigate che YA-WAMF deve monitorare. Le soglie avanzate di rilevamento e classificazione restano nelle impostazioni Rilevamento.",
+    "description": "Scegli quali telecamere di Frigate monitora YA-WAMF. Il controllo più fine su ciò che viene conservato si trova in {place}.",
     "gates_hint": "Mancano rilevamenti? Sono i filtri min_score / threshold / min_initialized di Frigate a decidere se un’istantanea arriva a YA-WAMF.",
     "gates_link": "Guida alla regolazione →",
     "list": "Telecamere (separate da virgole)",
@@ -85,9 +86,8 @@
     "validation_success": "Convalida hardware completata correttamente.",
     "verified": "Provider convalidati: {list}",
     "location_title": "Posizione della mangiatoia",
-    "location_hint": "La verifica o il proseguimento salva prima queste coordinate, le stesse di {place}. Questo modello non usa la data né un raggio di precisione.",
-    "location_incomplete": "Inserisci latitudine e longitudine, oppure lascia vuoti entrambi i campi.",
-    "location_empty": "La posizione non verrà usata: questo modello identifica gli uccelli anche senza.",
+    "location_hint": "Questo modello usa le coordinate salvate della mangiatoia (la stessa posizione di {place}). Non usa la data né un raggio di precisione.",
+    "location_empty": "Non ci sono ancora coordinate salvate, quindi questo modello identificherà gli uccelli senza posizione finché non le aggiungi.",
     "ram_note": "Circa {ram} MB di RAM consigliati.",
     "phase_starting": "Avvio del controllo…",
     "phase_preparing": "Preparazione del controllo…",
@@ -108,13 +108,22 @@
     "blocked_no_model": "Scegli un modello per continuare, oppure salta questo passaggio per mantenere il modello in uso ora.",
     "blocked_download": "Scarica questo modello per continuare, oppure salta questo passaggio per mantenere il modello in uso ora.",
     "blocked_check": "Verifica questo modello su questo hardware per continuare, oppure salta questo passaggio per mantenere il modello in uso ora.",
-    "blocked_location": "Inserisci latitudine e longitudine della mangiatoia per continuare, oppure lascia entrambe vuote.",
     "blocked_provider": "Questo host non dispone del dispositivo scelto. Scegline un altro, o Automatico, per continuare.",
-    "download_needed": "download necessario"
+    "download_needed": "download necessario",
+    "location_saved": "Posizione salvata della mangiatoia: {location}.",
+    "set_location": "Imposta posizione",
+    "change_location": "Cambia posizione"
   },
   "quality": {
     "title": "Migliori istantanee disponibili",
-    "description": "YA-WAMF può scegliere automaticamente il fotogramma registrato più nitido e il miglior ritaglio affidabile dell’uccello dopo ogni evento."
+    "description": "YA-WAMF può scegliere automaticamente il fotogramma registrato più nitido e il miglior ritaglio affidabile dell’uccello dopo ogni evento.",
+    "storage_limit_label": "Limite di spazio per foto e video",
+    "storage_limit_help": "Facoltativo. Quando foto e video salvati superano questa dimensione, vengono rimossi prima i più vecchi.",
+    "storage_unlimited": "Illimitato",
+    "storage_custom_gb": "{gb} GB (attuale)",
+    "finder_installed": "Un cercatore di uccelli è installato e pronto a ritagliare i primi piani insieme agli indizi di tracciamento di Frigate.",
+    "finder_missing": "Non è ancora installato alcun cercatore di uccelli, quindi le istantanee migliori useranno gli indizi di Frigate finché non ne scarichi uno in {place}.",
+    "open_models": "Apri Modelli in Impostazioni"
   },
   "integrations": {
     "title": "Integrazioni",
@@ -127,7 +136,8 @@
     "note_bw": "Segnalazioni alle stazioni della comunità. Aggiungi un token stazione in Impostazioni.",
     "note_ebird": "Avvistamenti vicini, mappe e un filtro di areale facoltativo. Aggiungi una chiave API in Impostazioni.",
     "note_inat": "Invii verificati dal proprietario. Collega il tuo account in Impostazioni.",
-    "notifications_note": "I canali di notifica si configurano in Impostazioni → Notifiche. Home Assistant si installa e si configura esternamente; consulta la guida all’integrazione."
+    "notifications_note": "I canali di notifica si configurano in {place}.",
+    "note_ha_weather": "Usa i sensori meteo e di luce di Home Assistant. Aggiungi URL, token ed entità in Impostazioni."
   },
   "history": {
     "title": "Importa rilevamenti esistenti",
@@ -171,19 +181,24 @@
       "integrations_birdnet_listening": "BirdNET-Go è in ascolto tramite MQTT, senza URL per controllarlo",
       "integrations_none": "Nessuna attivata",
       "frigate": "Frigate",
-      "connection_unreachable": "Non raggiungibile: {items}. Controlla gli indirizzi e che entrambi siano in esecuzione."
+      "connection_unreachable": "Non raggiungibile: {items}. Controlla gli indirizzi e che entrambi siano in esecuzione.",
+      "location_auto": "Rilevamento automatico",
+      "location_auto_resolved": "Rilevamento automatico ({place})",
+      "location_missing": "Inserisci latitudine e longitudine"
     },
     "description": "Ecco lo stato di ogni sezione. Aprine una per modificarla; il resto non viene toccato.",
     "done": "Fatto",
     "edit": "Rivedi",
     "finish": "Fine",
-    "title": "Riepilogo della configurazione"
+    "title": "Riepilogo della configurazione",
+    "open_in_settings": "Apri in Impostazioni",
+    "open_section_in_settings": "Apri {section}"
   },
   "skip": "Salta la configurazione",
   "skip_failed": "Impossibile saltare: il server non è raggiungibile.",
   "skip_confirm_title": "Saltare la configurazione e aprire l'app?",
-  "skip_confirm_body_no_account": "L'app funzionerà senza password finché non ne imposti una in Impostazioni → Accesso e privacy. Tutto ciò che copre questa procedura può essere configurato in seguito, e puoi rieseguirla in qualsiasi momento da Impostazioni → Configurazione guidata.",
-  "skip_confirm_body": "Tutto ciò che copre questa procedura può essere configurato in seguito, e puoi rieseguirla in qualsiasi momento da Impostazioni → Configurazione guidata.",
+  "skip_confirm_body_no_account": "L’app funzionerà senza password finché non ne imposti una in {access}. Tutto ciò che riguarda questa procedura guidata può essere configurato in seguito e puoi riavviarla in qualsiasi momento da {wizard}.",
+  "skip_confirm_body": "Tutto ciò che riguarda questa procedura guidata può essere configurato in seguito e puoi riavviarla in qualsiasi momento da {wizard}.",
   "skip_confirm_action": "Salta e apri l'app",
   "back": "Indietro",
   "continue": "Continua",
@@ -216,7 +231,8 @@
     "quality": "Istantanee",
     "integrations": "Integrazioni",
     "history": "Extra",
-    "review": "Riepilogo"
+    "review": "Riepilogo",
+    "location": "Posizione"
   },
   "blocked": {
     "loading": "Potrai continuare quando le impostazioni attuali saranno caricate.",
@@ -225,5 +241,15 @@
   "extras": {
     "title": "Extra facoltativi",
     "description": "Due scelte prima di finire. Entrambe sono disattivate finché non le attivi, ed entrambe si possono cambiare in seguito nelle Impostazioni."
+  },
+  "location": {
+    "title": "Posizione e unità",
+    "description": "Usata per il meteo registrato a ogni visita, gli elenchi regionali di uccelli e i modelli sensibili alla posizione.",
+    "mode_manual": "Coordinate manuali",
+    "coordinates_title": "Coordinate della mangiatoia",
+    "manual_required": "Inserisci sia latitudine sia longitudine, oppure passa al rilevamento automatico.",
+    "blocked_manual": "Inserisci latitudine e longitudine per continuare, oppure scegli il rilevamento automatico.",
+    "resolved_place": "Regione rilevata: {place}",
+    "resolve_offline": "Impossibile cercare il nome della regione in questo momento. Le coordinate verranno comunque salvate."
   }
 }

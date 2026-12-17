@@ -20,8 +20,8 @@
     "model_chosen": "已选择"
   },
   "account": {
-    "title": "管理员账户与访问权限",
-    "already": "身份验证已配置。可在“设置 → 访问与隐私”中管理。",
+    "title": "所有者账户",
+    "already": "身份验证已配置。可在“{place}”中管理。",
     "description": "使用管理员密码保护仪表盘，或在受信任的网络中不启用身份验证运行。"
   },
   "connection": {
@@ -33,7 +33,7 @@
     "mqtt_password": "密码",
     "mqtt_password_saved": "除非输入新密码，否则将保留已保存的密码。",
     "description": "YA-WAMF 通过 MQTT 从 Frigate 读取检测，并通过其 API 获取快照。请填写这两项的地址，然后进行测试。",
-    "frigate_auth_hint": "如果您的 Frigate 需要登录，请在 YA-WAMF 的启动环境中设置 FRIGATE_AUTH_TOKEN，重新启动后再次测试。",
+    "frigate_auth_hint": "如果您的 Frigate 需要登录，请在 YA-WAMF 的启动环境中设置 FRIGATE__FRIGATE_AUTH_TOKEN，重新启动后再次测试。",
     "frigate_auth_link": "环境变量",
     "frigate_fail": "无法连接 Frigate",
     "frigate_url": "Frigate 地址",
@@ -44,13 +44,14 @@
     "frigate_ok": "已连接到 Frigate {version}",
     "blocked": "保存并测试连接后即可继续，或选择“稍后设置”。",
     "later": "稍后设置",
-    "later_note": "手边还没有 Frigate 或代理服务器？请选择“稍后设置”。在“设置 → 摄像头与连接”中把两者都连上之前，不会收到到访记录，无法获取照片或片段，摄像头步骤也无法列出你的摄像头。",
+    "later_note": "手边还没有 Frigate 或代理服务器？请选择“稍后设置”。在“{place}”中把两者都连上之前，不会收到到访记录，无法获取照片或片段，摄像头步骤也无法列出您的摄像头。",
     "check_frigate": "Frigate 接口",
-    "check_mqtt": "MQTT 代理服务器"
+    "check_mqtt": "MQTT 代理服务器",
+    "external_url_toggle": "可选：用于浏览器的独立 Frigate 链接"
   },
   "cameras": {
     "title": "摄像头与检测",
-    "description": "选择 YA-WAMF 要监控的 Frigate 摄像头。高级检测和分类阈值仍在“检测”设置中管理。",
+    "description": "选择 YA-WAMF 要监控的 Frigate 摄像头。更细致的保留规则可在“{place}”中调整。",
     "gates_hint": "缺少检测？快照能否到达 YA-WAMF，取决于 Frigate 自身的 min_score / threshold / min_initialized 门槛。",
     "gates_link": "调优指南 →",
     "list": "摄像头（逗号分隔）",
@@ -85,9 +86,8 @@
     "validation_success": "硬件验证已成功完成。",
     "verified": "已验证的提供程序：{list}",
     "location_title": "喂食器位置",
-    "location_hint": "验证或继续时会先保存这些坐标，与{place}中的喂食器位置相同。此模型不使用日期或位置精度半径。",
-    "location_incomplete": "请输入纬度和经度，或将两项都留空。",
-    "location_empty": "不使用位置信息：此模型也能在没有位置的情况下识别鸟类。",
+    "location_hint": "此模型使用您已保存的喂食器坐标（与“{place}”中的位置相同）。它不使用日期或精度半径。",
+    "location_empty": "尚未保存坐标，因此在您添加前，此模型将在不使用位置的情况下识别鸟类。",
     "ram_note": "建议约 {ram} MB 内存。",
     "phase_starting": "正在开始检查…",
     "phase_preparing": "正在准备检查…",
@@ -108,13 +108,22 @@
     "blocked_no_model": "选择一个模型即可继续，或跳过此步骤以保留当前使用的模型。",
     "blocked_download": "下载此模型即可继续，或跳过此步骤以保留当前使用的模型。",
     "blocked_check": "在此硬件上检查该模型后即可继续，或跳过此步骤以保留当前使用的模型。",
-    "blocked_location": "输入喂食器的纬度和经度即可继续，或将两者都留空。",
     "blocked_provider": "此主机没有所选设备。请选择其他设备或“自动”后继续。",
-    "download_needed": "需要下载"
+    "download_needed": "需要下载",
+    "location_saved": "已使用保存的喂食器位置：{location}。",
+    "set_location": "设置喂食器位置",
+    "change_location": "更改位置"
   },
   "quality": {
     "title": "最佳可用快照",
-    "description": "YA-WAMF 可以在每个事件后自动选择最清晰的录像帧和最可靠的鸟类裁剪。"
+    "description": "YA-WAMF 可以在每个事件后自动选择最清晰的录像帧和最可靠的鸟类裁剪。",
+    "storage_limit_label": "照片和视频存储上限",
+    "storage_limit_help": "可选。当已保存的照片和视频超过此大小时，会优先删除最早的文件。",
+    "storage_unlimited": "无限制",
+    "storage_custom_gb": "{gb}GB（当前）",
+    "finder_installed": "已安装寻鸟器，将与 Frigate 追踪提示配合裁剪特写。",
+    "finder_missing": "尚未安装寻鸟器，因此在您于“{place}”下载之前，最佳可用快照将仅使用 Frigate 追踪提示。",
+    "open_models": "在设置中打开模型"
   },
   "integrations": {
     "title": "集成",
@@ -127,7 +136,8 @@
     "note_bw": "向社区电台报告。请在设置中添加电台令牌。",
     "note_ebird": "附近观测、地图以及可选的分布范围筛选。请在设置中添加 API 密钥。",
     "note_inat": "经所有者审核后提交。请在设置中连接您的账号。",
-    "notifications_note": "通知渠道在“设置 → 通知”中配置。Home Assistant 需在外部安装和配置；请参阅集成指南。"
+    "notifications_note": "通知渠道在“{place}”中配置。",
+    "note_ha_weather": "使用来自 Home Assistant 的天气与光照传感器。请在设置中添加地址、令牌和实体。"
   },
   "history": {
     "title": "导入现有检测",
@@ -171,19 +181,24 @@
       "integrations_birdnet_listening": "BirdNET-Go 正在通过 MQTT 监听，但没有可用于检查的 URL",
       "integrations_none": "均未启用",
       "frigate": "Frigate",
-      "connection_unreachable": "无法访问：{items}。请检查地址，并确认两者都在运行。"
+      "connection_unreachable": "无法访问：{items}。请检查地址，并确认两者都在运行。",
+      "location_auto": "自动检测",
+      "location_auto_resolved": "自动检测（{place}）",
+      "location_missing": "请输入纬度和经度"
     },
     "description": "以下是各部分的当前状态。可进入任意部分进行修改，不会影响其他部分。",
     "done": "完成",
     "edit": "检查",
     "finish": "完成设置",
-    "title": "检查设置"
+    "title": "检查设置",
+    "open_in_settings": "在设置中打开",
+    "open_section_in_settings": "打开{section}"
   },
   "skip": "跳过设置",
   "skip_failed": "跳过失败：无法连接服务器。",
   "skip_confirm_title": "跳过设置并打开应用?",
-  "skip_confirm_body_no_account": "在您于设置 → 访问与隐私中设置密码之前,应用将在无密码状态下运行。此向导涵盖的所有内容都可以稍后配置,并且您可以随时从设置 → 设置向导重新运行它。",
-  "skip_confirm_body": "此向导涵盖的所有内容都可以稍后配置,并且您可以随时从设置 → 设置向导重新运行它。",
+  "skip_confirm_body_no_account": "在您于“{access}”中设置密码之前，应用将在无密码状态下运行。此向导涵盖的所有内容都可以稍后配置，并且您可以随时从“{wizard}”重新运行它。",
+  "skip_confirm_body": "此向导涵盖的所有内容都可以稍后配置，并且您可以随时从“{wizard}”重新运行它。",
   "skip_confirm_action": "跳过并打开应用",
   "back": "上一步",
   "continue": "继续",
@@ -216,7 +231,8 @@
     "quality": "快照",
     "integrations": "集成",
     "history": "可选项",
-    "review": "检查"
+    "review": "检查",
+    "location": "位置"
   },
   "blocked": {
     "loading": "当前设置加载完成后即可继续。",
@@ -225,5 +241,15 @@
   "extras": {
     "title": "可选项",
     "description": "完成前还有两个选择。两者默认关闭，除非你开启，之后也都可以在“设置”中更改。"
+  },
+  "location": {
+    "title": "位置与单位",
+    "description": "用于每次到访记录的天气、区域鸟类列表以及支持位置的模型。",
+    "mode_manual": "手动输入坐标",
+    "coordinates_title": "喂食器坐标",
+    "manual_required": "请输入纬度和经度，或切换到自动检测。",
+    "blocked_manual": "请输入纬度和经度以继续，或选择自动检测。",
+    "resolved_place": "解析区域：{place}",
+    "resolve_offline": "暂时无法查询区域名称，但您的坐标仍会被保存。"
   }
 }

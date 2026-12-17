@@ -63,7 +63,7 @@ describe('the words for each reading', () => {
             'Frigate did not answer in time, so it is not known whether it still has this event. Reopen this record in a moment. If it keeps happening, check how busy Frigate is.'
         );
         expect(frigateEventNotice('unauthorized', t)).toBe(
-            'Frigate refused YA-WAMF’s credentials, so it is not known whether it still has this event. Check FRIGATE_AUTH_TOKEN in the environment YA-WAMF starts with, restart it, then reopen this record.'
+            'Frigate refused YA-WAMF’s credentials, so it is not known whether it still has this event. Check FRIGATE__FRIGATE_AUTH_TOKEN in the environment YA-WAMF starts with, restart it, then reopen this record.'
         );
         expect(frigateEventNotice('failed', t)).toBe(
             "Frigate answered with an error, so it is not known whether it still has this event. Check Frigate's log, then reopen this record."
