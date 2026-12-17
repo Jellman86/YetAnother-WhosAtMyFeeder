@@ -1,7 +1,7 @@
 <script lang="ts">
     import DialogCloseButton from '../DialogCloseButton.svelte';
     import { onMount } from 'svelte';
-    import { _ } from 'svelte-i18n';
+    import { _, locale } from 'svelte-i18n';
     import { fade } from 'svelte/transition';
     import { trapFocus } from '../../utils/focus-trap';
     import { registerModalHistory } from '../../utils/modal-history';
@@ -47,6 +47,7 @@
         skipError = null;
         try {
             if (authStore.needsInitialSetup) {
+                if ($locale) setupWizardStore.recordFirstRunLocale($locale);
                 await authStore.completeInitialSetup({ username: 'admin', password: null, enableAuth: false });
                 await setupWizardStore.syncFirstRunLocaleDefaults();
             }

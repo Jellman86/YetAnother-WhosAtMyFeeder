@@ -651,25 +651,8 @@ test('location step validates manual coordinates, persists automatic=false and g
         location_country: 'United States'
     }]);
 
-    // Offline reverse-geocoding failure must not block saving manual coordinates and clears stale region metadata.
-    fake.reverseGeocodeFails = true;
-    await openSectionFromReview(page, 'Location and units');
-    await latitude(page).fill(LAT);
-    await longitude(page).fill(LON);
-    await expect(wizard(page).locator('[data-setup-location-status]')).toContainText('Your coordinates will still be saved.');
-    await continueButton(page).click();
-    await expectStep(page, 'Review setup');
-    expect(fake.settingsWrites().at(-1)).toEqual({
-        location_automatic: false,
-        location_weather_unit_system: 'imperial',
-        location_latitude: 12.5,
-        location_longitude: -45.25,
-        location_state: null,
-        location_country: null
-    });
-
-    // Moving to a state-less country clears any previous state while saving the new country,
-    // and clicking Continue while a new lookup is still in flight never saves the previous region.
+    // Moving from Oregon, United States to a state-less country clears prior state while saving
+    // the new country, and clicking Continue while a lookup is still in flight never leaks Oregon.
     fake.reverseGeocodeFails = false;
     fake.reverseGeocodeResult = { state: null, country: 'Singapore', place_guess: 'Singapore' };
     fake.reverseGeocodeDelayMs = 150;
@@ -687,6 +670,41 @@ test('location step validates manual coordinates, persists automatic=false and g
         location_country: 'Singapore'
     });
     fake.reverseGeocodeDelayMs = 0;
+
+    // Refining extra decimal places within the same 2-decimal coordKey must not wedge Looking up...
+    fake.reverseGeocodeResult = { state: 'England', country: 'United Kingdom', place_guess: 'England, United Kingdom' };
+    await openSectionFromReview(page, 'Location and units');
+    await latitude(page).fill('51.507');
+    await longitude(page).fill('-0.127');
+    await latitude(page).fill('51.5074');
+    await expect(wizard(page).locator('[data-setup-location-status]')).toContainText('England, United Kingdom');
+    await continueButton(page).click();
+    await expectStep(page, 'Review setup');
+    expect(fake.settingsWrites().at(-1)).toEqual({
+        location_automatic: false,
+        location_weather_unit_system: 'imperial',
+        location_latitude: 51.5074,
+        location_longitude: -0.127,
+        location_state: 'England',
+        location_country: 'United Kingdom'
+    });
+
+    // Offline reverse-geocoding failure must not block saving manual coordinates and clears stale region metadata.
+    fake.reverseGeocodeFails = true;
+    await openSectionFromReview(page, 'Location and units');
+    await latitude(page).fill(LAT);
+    await longitude(page).fill(LON);
+    await expect(wizard(page).locator('[data-setup-location-status]')).toContainText('Your coordinates will still be saved.');
+    await continueButton(page).click();
+    await expectStep(page, 'Review setup');
+    expect(fake.settingsWrites().at(-1)).toEqual({
+        location_automatic: false,
+        location_weather_unit_system: 'imperial',
+        location_latitude: 12.5,
+        location_longitude: -45.25,
+        location_state: null,
+        location_country: null
+    });
 
     // Switching back to Auto-detect saves location_automatic: true.
     await openSectionFromReview(page, 'Location and units');

@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { onMount } from 'svelte';
+    import { onMount, untrack } from 'svelte';
     import { _ } from 'svelte-i18n';
     import { fetchSettings, updateSettings, type SettingsUpdate } from '../../api/settings';
     import { reverseGeocode } from '../../api/geocoding';
@@ -103,7 +103,8 @@
 
     $effect(() => {
         if (loadState !== 'ready') return;
-        if (locationAuto || !coordKey || coordinates.latitude === null || coordinates.longitude === null) {
+        const key = locationAuto ? null : coordKey;
+        if (!key) {
             lookupKey = null;
             completedKey = null;
             resolvedState = '';
@@ -113,10 +114,7 @@
             geocodeFailed = false;
             return;
         }
-        if (coordKey === lookupKey) return;
-        const key = coordKey;
-        const lat = coordinates.latitude;
-        const lon = coordinates.longitude;
+        if (key === lookupKey) return;
         lookupKey = key;
         completedKey = null;
         resolvedState = '';
@@ -126,7 +124,12 @@
         geocodeLoading = true;
         let cancelled = false;
         const timer = setTimeout(() => {
-            reverseGeocode(lat, lon)
+            const latest = untrack(() => coordinates);
+            if (cancelled || lookupKey !== key || latest.latitude === null || latest.longitude === null) {
+                if (!cancelled && lookupKey === key) geocodeLoading = false;
+                return;
+            }
+            reverseGeocode(latest.latitude, latest.longitude)
                 .then((result) => {
                     if (cancelled || lookupKey !== key) return;
                     resolvedState = (result.state ?? '').trim();
