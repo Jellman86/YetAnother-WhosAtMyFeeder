@@ -28,18 +28,18 @@ describe('the Leaderboard Today period', () => {
     });
 
     it('asks every source and chart for the selected period', () => {
-        expect(speciesSource).toContain('fetchLeaderboardSpecies(requestedSpan, controller.signal)');
-        expect(speciesSource).toContain('fetchAudioSpeciesLeaderboard(requestedSpan, controller.signal)');
+        expect(speciesSource).toContain('fetchLeaderboardSpecies(requestedSpan, controller.signal, requestedRange)');
+        expect(speciesSource).toContain('fetchAudioSpeciesLeaderboard(requestedSpan, controller.signal, requestedRange)');
         expect(speciesSource).toContain('fetchDetectionsTimelineSpan(requestedSpan, {');
-        expect(speciesSource).toContain('fetchDetectionsActivityHeatmapSpan(requestedSpan, controller.signal)');
-        expect(speciesSource).toContain('fetchDetectionsActivityHeatmapSpan(requestedSpan, controller.signal, requested)');
-        expect(speciesSource).toContain('fetchLeaderboardPortraits(requestedSpan, controller.signal, RANKING_PORTRAITS)');
+        expect(speciesSource).toContain('fetchDetectionsActivityHeatmapSpan(requestedSpan, controller.signal, undefined, requestedRange)');
+        expect(speciesSource).toContain('fetchDetectionsActivityHeatmapSpan(requestedSpan, controller.signal, requested, requestedRange ?? undefined)');
+        expect(speciesSource).toContain('fetchLeaderboardPortraits(requestedSpan, controller.signal, RANKING_PORTRAITS, requestedRange ?? undefined)');
     });
 
     it('drops an answer for a period the reader has already left', () => {
         // Each loader aborts its request when the span changes and ignores what arrives after.
         expect(speciesSource.match(/return \(\) => controller\.abort\(\);/g)?.length ?? 0).toBeGreaterThanOrEqual(3);
-        expect(speciesSource).toContain('if (wallFetched.span !== loadedSpan) return [];');
+        expect(speciesSource).toContain('if (wallFetched.span !== loadedSpan || wallFetched.periodKey !== loadedPeriodKey) return [];');
         expect(speciesSource).toContain('const superseded = () => loadGeneration !== leaderboardLoadGeneration || controller.signal.aborted;');
     });
 
@@ -74,7 +74,7 @@ describe('the Leaderboard Today period', () => {
         expect(speciesSource).toContain("let acceptedTodayStart = $derived(loadedSpan === 'today' ? (leaderboardWindow?.start ?? null) : null);");
         expect(speciesSource).toContain('portraits = todayStart && !windowsAgree([todayStart, response.window_start]) ? [] : response.portraits;');
         expect(speciesSource).toContain('if (todayStart && !windowsAgree([todayStart, response.window_start])) {');
-        expect(speciesSource).toContain('if (wallFetched.span !== loadedSpan) return [];');
+        expect(speciesSource).toContain('if (wallFetched.span !== loadedSpan || wallFetched.periodKey !== loadedPeriodKey) return [];');
     });
 
     it('states the start a guest window was cut to', () => {

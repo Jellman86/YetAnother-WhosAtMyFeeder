@@ -92,7 +92,7 @@
   "trend_off": "关闭",
   "trend_smooth": "仅平滑",
   "weather_overlay_no_data": "此范围内没有天气数据。",
-  "weather_overlay_range_limited": "天气叠加仅适用于日、周或月范围。",
+  "weather_overlay_range_limited": "天气叠加层仅适用于不超过 31 天的范围。",
   "weather_overlays": "天气叠加",
   "detection_breakdown_subtitle": "物种构成",
   "other_species": "其他",

@@ -1358,17 +1358,21 @@ Notes:
   `GET /api/stats/detections/activity-heatmap` take the same `span`: `today` (local midnight to
   now, in the zone of [Calendar days and `today`](#calendar-days-and-today)), `day` (the last 24
   hours, kept under that name for existing links), `week` (the last 7 days), `month` (the last 30
-  days) and `all` (the whole history a viewer may see). Seen and heard counts for one `span` and
+  days), `all` (the whole history a viewer may see) and `custom` (inclusive local calendar days
+  from `start_date` through `end_date`, both required and validated with `start_date <= end_date`
+  and at most 365 days apart, else `422`). Seen and heard counts for one `span` and
   one zone cover the same window. On the two rankings `all` has an empty previous window, so its
   previous counts are 0 and `previous_window_complete` is false; `/api/leaderboard/species`
   counts its visits with the same visit rule as the other spans, in one pass over the history, so
   its cost grows with the number of stored captures. `today` is compared with yesterday from local midnight up to the
-  same local time; the rolling spans with the same length before them. The timeline buckets
-  `today` by the hour. `today` never counts a sealed day from its daily total, even one that lies
+  same local time; the rolling spans with the same length before them; and `custom` with the
+  preceding equal number of local calendar days (or yesterday so far when `start_date` and
+  `end_date` are both today). The timeline buckets `today` by the hour, and `custom` by the hour
+  for 1 day, by day for 2 to 90 days, and by month for longer ranges. `today` never counts a sealed day from its daily total, even one that lies
   wholly inside a day lengthened by a clock change, so its rankings agree with its hourly chart;
   captures Frigate lost still count on their live day in both. The other spans count a sealed day
-  from its total only when the whole day lies inside the window. Today's portraits come from
-  today's captures only, and their `window_start` names the midnight they were chosen for. A guest's window is the requested
+  from its total only when the whole day lies inside the window. Today's and `custom` portraits come from
+  captures inside that window only, and their `window_start` names the start they were chosen for. A guest's window is the requested
   one intersected with the shared window (in today-only sharing, the UTC day, ending before the
   next UTC midnight). On the two rankings, `window_start` is the start actually counted and
   `window_shortened` is true when the shared window moved it later than the span asks for.
@@ -2124,12 +2128,16 @@ snapshot, not a destructive queue-control API.
     scientific name are compared by SQLite, which ignores case for ASCII letters only. All of it is
     read from local files
   - `GET /api/audio/history`, `GET /api/audio/summary` and `GET /api/audio/activity-heatmap` read an
-    explicit `start_date`/`end_date` pair in place of `days`. Both requested ends are inclusive: a
+    explicit `start_date`/`end_date` pair in place of `days`. Each bound accepts either an ISO 8601
+    timestamp or a calendar day (`YYYY-MM-DD` or `today`, expanded to inclusive local day bounds in
+    the zone `X-Timezone` names, else `TZ`, else UTC). Inverted ranges (`start_date > end_date`)
+    or custom pairs longer than 365 days return `422`. Both requested ends are inclusive: a
     call at exactly `start_date` or exactly `end_date` is counted. A guest's window is then cut to the
     public history. Its start is an inclusive UTC midnight; in today-only mode its end is the next UTC
     midnight and is exclusive, so a call at exactly that midnight is never shared, whatever `end_date`
     asks for. `window_end` then reports that exclusive cutoff. Audio history's **Today** sends the
-    viewer's local midnight and the moment of the load, both in UTC, the same pair to all three
+    viewer's local midnight and the moment of the load, both in UTC, and **Custom** sends
+    `YYYY-MM-DD` calendar days, the same pair to all three
   - `GET /api/audio/activity-heatmap` — calls heard by weekday and hour, in the zone the
     `X-Timezone` header names, else the container's `TZ`, else UTC. It takes the summary's window
     (`days`, or `start_date`/`end_date`) and filters (`species`, `source`, `min_confidence`), so its

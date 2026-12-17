@@ -92,7 +92,7 @@
   "trend_off": "Aus",
   "trend_smooth": "Geglättet",
   "weather_overlay_no_data": "In diesem Bereich sind noch keine Wetterdaten vorhanden.",
-  "weather_overlay_range_limited": "Wetter-Overlays sind für Tag-/Woche-/Monat-Bereiche verfügbar.",
+  "weather_overlay_range_limited": "Wetter-Overlays sind für Zeiträume bis zu 31 Tagen verfügbar.",
   "weather_overlays": "Wetter-Overlays",
   "detection_breakdown_subtitle": "Artenzusammensetzung",
   "other_species": "Andere",

@@ -92,7 +92,7 @@
   "trend_off": "Выкл.",
   "trend_smooth": "Только сглаженный",
   "weather_overlay_no_data": "В этом диапазоне нет погодных данных.",
-  "weather_overlay_range_limited": "Погодные наложения доступны только для диапазонов день, неделя или месяц.",
+  "weather_overlay_range_limited": "Наложение погоды доступно для периодов до 31 дня.",
   "weather_overlays": "Погодные наложения",
   "detection_breakdown_subtitle": "Состав видов",
   "other_species": "Другие",

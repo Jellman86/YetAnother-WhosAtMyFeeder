@@ -1,12 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { LEADERBOARD_SPANS, shortenedWindowStart, trendGap, windowsAgree, type WindowReading } from './period';
+import { LEADERBOARD_SPANS, leaderboardPeriodKey, shortenedWindowStart, trendGap, windowsAgree, type WindowReading } from './period';
 
 const whole: WindowReading = { start: '2034-03-10T23:00:00+00:00', shortened: false, complete: true, mismatch: null };
 const cut: WindowReading = { start: '2034-03-11T00:00:00+00:00', shortened: true, complete: false, mismatch: 'shared_window' };
 
 describe('the leaderboard periods', () => {
-    it('runs from Today to All time, keeping day for the last 24 hours', () => {
-        expect(LEADERBOARD_SPANS).toEqual(['today', 'day', 'week', 'month', 'all']);
+    it('runs from Today to All time and Custom, keeping day for the last 24 hours', () => {
+        expect(LEADERBOARD_SPANS).toEqual(['today', 'day', 'week', 'month', 'all', 'custom']);
+    });
+
+    it('keys custom ranges by their start and end dates', () => {
+        expect(leaderboardPeriodKey('week')).toBe('week');
+        expect(leaderboardPeriodKey('custom', { start: '2026-10-01', end: '2026-10-15' })).toBe('custom:2026-10-01:2026-10-15');
+        expect(leaderboardPeriodKey('custom', { start: '2026-10-01', end: '2026-10-10' })).not.toBe(
+            leaderboardPeriodKey('custom', { start: '2026-10-01', end: '2026-10-15' })
+        );
+        expect(leaderboardPeriodKey('custom', null)).toBe('custom:invalid');
     });
 });
 

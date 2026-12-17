@@ -92,7 +92,7 @@
   "trend_off": "オフ",
   "trend_smooth": "平滑化のみ",
   "weather_overlay_no_data": "この範囲には天気データがありません。",
-  "weather_overlay_range_limited": "天気オーバーレイは日・週・月の範囲でのみ利用できます。",
+  "weather_overlay_range_limited": "天気オーバーレイは最大31日間の範囲で利用できます。",
   "weather_overlays": "天気オーバーレイ",
   "detection_breakdown_subtitle": "種の構成",
   "other_species": "その他",

@@ -22,8 +22,10 @@ describe('audio history filters', () => {
     });
 
     it('settles text and numbers as the request sends them', () => {
-        expect(settledAudioHistoryFilters({ window: '7d', species: ' Robin ', source: ' mic ', minConfidence: 0.25 })).toEqual({
+        expect(settledAudioHistoryFilters({ window: '7d', customStartDate: ' 2026-10-01 ', customEndDate: ' 2026-10-15 ', species: ' Robin ', source: ' mic ', minConfidence: 0.25 })).toEqual({
             window: '7d',
+            customStartDate: '2026-10-01',
+            customEndDate: '2026-10-15',
             species: 'Robin',
             source: 'mic',
             minConfidence: 0.25

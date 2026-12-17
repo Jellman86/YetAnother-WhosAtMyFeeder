@@ -36,9 +36,12 @@
         isAudioHistoryWindow,
         msUntilNextLocalMidnight,
         narrowedWindowStart,
+        parseAudioHistoryLink,
         type AudioHistoryRequest,
         type AudioHistoryWindow
     } from './audio-history-window';
+    import { defaultCustomDateRange, validateCustomDateRange } from '../utils/custom-date-range';
+    import { toLocalYMD } from '../utils/date-only';
     import { withAuthParams } from '../api/core';
     import { appApiPath, toAppPath } from '../app/url-base';
     import { formatCalendarDay, formatDate, formatDateTime, formatHour, formatShortDay, formatTime } from '../utils/datetime';
@@ -81,13 +84,38 @@
     let appliedSearch = $state('');
     let searchTimer: ReturnType<typeof setTimeout> | null = null;
 
+    const audioLink = parseAudioHistoryLink(window.location.search);
+    let selectedWindow = $state<AudioHistoryWindow>(audioLink?.window ?? DEFAULT_AUDIO_HISTORY_FILTERS.window);
+    let customStartDate = $state(audioLink?.customRange?.start ?? '');
+    let customEndDate = $state(audioLink?.customRange?.end ?? '');
+    const customRangeState = $derived(validateCustomDateRange(customStartDate, customEndDate));
+    let viewerToday = $state(new Date());
+    $effect(() => {
+        void viewerToday;
+        const timer = setTimeout(() => { viewerToday = new Date(); }, msUntilNextLocalMidnight(new Date()) + 1000);
+        return () => clearTimeout(timer);
+    });
+    const todayYmd = $derived(toLocalYMD(viewerToday));
+
     let speciesFilter = $state(DEFAULT_AUDIO_HISTORY_FILTERS.species);
     let sourceFilter = $state(DEFAULT_AUDIO_HISTORY_FILTERS.source);
     let minConfidence = $state(DEFAULT_AUDIO_HISTORY_FILTERS.minConfidence);
     // The list, charts and paging follow what was applied, never the half-edited form.
-    let applied = $state<AudioHistoryFilters>({ ...DEFAULT_AUDIO_HISTORY_FILTERS });
+    let applied = $state<AudioHistoryFilters>({
+        ...DEFAULT_AUDIO_HISTORY_FILTERS,
+        window: audioLink?.window ?? DEFAULT_AUDIO_HISTORY_FILTERS.window,
+        customStartDate: audioLink?.customRange?.start ?? '',
+        customEndDate: audioLink?.customRange?.end ?? ''
+    });
     const filtersChanged = $derived(
-        audioHistoryFiltersDiffer({ window: applied.window, species: speciesFilter, source: sourceFilter, minConfidence }, applied)
+        audioHistoryFiltersDiffer({
+            window: applied.window,
+            customStartDate: applied.customStartDate,
+            customEndDate: applied.customEndDate,
+            species: speciesFilter,
+            source: sourceFilter,
+            minConfidence
+        }, applied)
     );
     let filterSheetOpen = $state(false);
     const windowOptions = $derived(AUDIO_HISTORY_WINDOWS.map((value) => ({ value, label: windowLabel(value) })));
@@ -276,9 +304,9 @@
             new Date()
         ),
         requestKey: (request) => request.key,
-        fetchHistory: (request) => fetchAudioHistory(request.list),
-        fetchSummary: (request) => fetchAudioSummary(request.aggregate),
-        fetchHeatmap: (request) => fetchAudioActivityHeatmap(request.aggregate),
+        fetchHistory: (request, signal) => fetchAudioHistory(request.list, signal),
+        fetchSummary: (request, signal) => fetchAudioSummary(request.aggregate, signal),
+        fetchHeatmap: (request, signal) => fetchAudioActivityHeatmap(request.aggregate, signal),
         begin: ({ refreshing: sameRequest }) => {
             loading = !sameRequest;
             refreshing = sameRequest;
@@ -536,6 +564,7 @@
         if (window === '7d') return $_('audio.filter.7d', { default: 'Last 7 days' });
         if (window === '30d') return $_('audio.filter.30d', { default: 'Last 30 days' });
         if (window === '90d') return $_('audio.filter.90d', { default: 'Last 90 days' });
+        if (window === 'custom') return $_('events.filters.custom', { default: 'Custom' });
         return $_('audio.filter.1y', { default: 'Last 365 days' });
     }
 
@@ -556,7 +585,7 @@
      */
     function windowRange(): string {
         if (!measured || !summary?.window_start || !summary.window_end) return '';
-        const format = shownRequest?.aggregate.start_date ? formatTime : formatShortDay;
+        const format = shownRequest?.window === 'today' ? formatTime : formatShortDay;
         return `${format(summary.window_start)}-${format(summary.window_end)}`;
     }
 
@@ -575,8 +604,50 @@
 
     /** The window applies as it is chosen, as the Leaderboard's span does; the other filters wait for Apply. */
     function chooseWindow(next: string): void {
-        if (!isAudioHistoryWindow(next) || next === applied.window) return;
+        if (!isAudioHistoryWindow(next) || next === selectedWindow) return;
+        selectedWindow = next;
+        if (next === 'custom') {
+            if (!customStartDate && !customEndDate) {
+                const defaults = defaultCustomDateRange(viewerToday);
+                customStartDate = defaults.start;
+                customEndDate = defaults.end;
+            }
+            const check = validateCustomDateRange(customStartDate, customEndDate);
+            if (check.status !== 'valid') {
+                audioHistoryLoader.cancel();
+                return;
+            }
+            applied = { ...applied, window: 'custom', customStartDate: check.range.start, customEndDate: check.range.end };
+            offset = 0;
+            selectedIds = [];
+            void loadAudioHistory();
+            return;
+        }
         applied = { ...applied, window: next };
+        offset = 0;
+        selectedIds = [];
+        void loadAudioHistory();
+    }
+
+    function updateCustomDates(next: { start?: string; end?: string }): void {
+        if (next.start !== undefined) customStartDate = next.start;
+        if (next.end !== undefined) customEndDate = next.end;
+        const check = validateCustomDateRange(customStartDate, customEndDate);
+        if (check.status !== 'valid') {
+            audioHistoryLoader.cancel();
+            return;
+        }
+        if (
+            applied.window === 'custom' &&
+            applied.customStartDate === check.range.start &&
+            applied.customEndDate === check.range.end &&
+            shownRequest?.window === 'custom' &&
+            shownRequest.aggregate.start_date === check.range.start &&
+            shownRequest.aggregate.end_date === check.range.end
+        ) {
+            return;
+        }
+        applied = { ...applied, window: 'custom', customStartDate: check.range.start, customEndDate: check.range.end };
         offset = 0;
         selectedIds = [];
         void loadAudioHistory();
@@ -602,7 +673,14 @@
 
     function applyFilters(event?: SubmitEvent) {
         event?.preventDefault();
-        applied = settledAudioHistoryFilters({ window: applied.window, species: speciesFilter, source: sourceFilter, minConfidence });
+        applied = settledAudioHistoryFilters({
+            window: applied.window,
+            customStartDate: applied.customStartDate,
+            customEndDate: applied.customEndDate,
+            species: speciesFilter,
+            source: sourceFilter,
+            minConfidence
+        });
         offset = 0;
         void loadAudioHistory();
     }
@@ -626,7 +704,12 @@
             clearTimeout(searchTimer);
             searchTimer = null;
         }
-        applied = { ...DEFAULT_AUDIO_HISTORY_FILTERS, window: applied.window };
+        applied = {
+            ...DEFAULT_AUDIO_HISTORY_FILTERS,
+            window: applied.window,
+            customStartDate: applied.customStartDate,
+            customEndDate: applied.customEndDate
+        };
         selectedIds = [];
         offset = 0;
         void loadAudioHistory();
@@ -842,13 +925,13 @@
         <div class="flex flex-wrap items-center gap-x-4 gap-y-3">
             <label class="md:hidden">
                 <span class="sr-only">{$_('audio.filter.window', { default: 'Window' })}</span>
-                <select class="select-base min-h-11 w-auto py-2 text-sm" value={applied.window} onchange={(event) => chooseWindow(event.currentTarget.value)} data-audio-window-select>
+                <select class="select-base min-h-11 w-auto py-2 text-sm" value={selectedWindow} onchange={(event) => chooseWindow(event.currentTarget.value)} data-audio-window-select>
                     {#each windowOptions as option (option.value)}<option value={option.value}>{option.label}</option>{/each}
                 </select>
             </label>
             <div class="hidden md:block">
                 <Segmented
-                    value={applied.window}
+                    value={selectedWindow}
                     options={windowOptions}
                     onchange={(next) => chooseWindow(next)}
                     label={$_('audio.filter.window', { default: 'Window' })}
@@ -864,13 +947,61 @@
                 </button>
             </div>
         </div>
+        {#if selectedWindow === 'custom'}
+            <div class="mt-3 flex flex-wrap items-end gap-3 border-t border-line-soft pt-3" data-audio-custom-range>
+                <label class="block min-w-0 flex-1 sm:flex-none">
+                    <span class="mb-1 block text-xs font-semibold leading-4 text-muted">{$_('events.filters.start_date', { default: 'From' })}</span>
+                    <input
+                        class="input-base min-h-11 text-sm focus-visible:ring-2 focus-visible:ring-focus"
+                        type="date"
+                        value={customStartDate}
+                        max={customEndDate && customEndDate <= todayYmd ? customEndDate : todayYmd}
+                        aria-describedby={customRangeState.status !== 'valid' ? 'audio-custom-range-hint' : undefined}
+                        onchange={(event) => updateCustomDates({ start: event.currentTarget.value })}
+                        data-audio-custom-start
+                    />
+                </label>
+                <label class="block min-w-0 flex-1 sm:flex-none">
+                    <span class="mb-1 block text-xs font-semibold leading-4 text-muted">{$_('events.filters.end_date', { default: 'To' })}</span>
+                    <input
+                        class="input-base min-h-11 text-sm focus-visible:ring-2 focus-visible:ring-focus"
+                        type="date"
+                        value={customEndDate}
+                        min={customStartDate && customStartDate <= todayYmd ? customStartDate : undefined}
+                        max={todayYmd}
+                        aria-describedby={customRangeState.status !== 'valid' ? 'audio-custom-range-hint' : undefined}
+                        onchange={(event) => updateCustomDates({ end: event.currentTarget.value })}
+                        data-audio-custom-end
+                    />
+                </label>
+                {#if customRangeState.status === 'inverted'}
+                    <p id="audio-custom-range-hint" class="w-full text-xs font-semibold text-status-fail sm:w-auto sm:pb-3" role="status" data-audio-custom-hint>
+                        {$_('events.filters.custom_range_inverted', { default: 'Choose a start date on or before the end date.' })}
+                    </p>
+                {:else if customRangeState.status === 'too_long'}
+                    <p id="audio-custom-range-hint" class="w-full text-xs font-semibold text-status-fail sm:w-auto sm:pb-3" role="status" data-audio-custom-hint>
+                        {$_('events.filters.custom_range_too_long', { values: { days: customRangeState.maxDays }, default: 'Choose a range of at most {days} days.' })}
+                    </p>
+                {:else if customRangeState.status === 'incomplete'}
+                    <p id="audio-custom-range-hint" class="w-full text-xs text-muted sm:w-auto sm:pb-3" role="status" data-audio-custom-hint>
+                        {$_('events.filters.custom_range_incomplete', { default: 'Choose both dates to load this range.' })}
+                    </p>
+                {/if}
+            </div>
+        {/if}
         <form class="mt-4 hidden md:grid md:grid-cols-3 md:gap-4 xl:grid-cols-4" onsubmit={applyFilters}>
             {@render filterFields()}
             <div class="md:col-span-3 xl:col-span-1 xl:self-end">{@render filterActions()}</div>
         </form>
         <p class="{filtersChanged ? 'mt-3' : ''} text-sm font-semibold text-status-attention" role="status" data-audio-filters-changed>{filtersChanged ? $_('audio.filter.changed', { default: 'Filters changed. Apply to update the list.' }) : ''}</p>
         {#if sharedFrom}
-            <p class="mt-3 text-sm text-muted" data-audio-window-narrowed>{$_('audio.filter.shared_from', { values: { time: formatTime(sharedFrom) }, default: 'Shared history starts at {time}, so calls heard earlier today are not shown.' })}</p>
+            <p class="mt-3 text-sm text-muted" data-audio-window-narrowed>
+                {#if shownRequest?.window === 'today'}
+                    {$_('audio.filter.shared_from', { values: { time: formatTime(sharedFrom) }, default: 'Shared history starts at {time}, so calls heard earlier today are not shown.' })}
+                {:else}
+                    {$_('leaderboard.window_shortened_note', { values: { time: formatDateTime(sharedFrom) }, default: 'Counted from {time}, when the history shared with guests begins.' })}
+                {/if}
+            </p>
         {/if}
     </section>
     {#if filterSheetShown}
@@ -1370,8 +1501,8 @@
             {#if !measured}
                 {@render chartPending()}
             {:else if hasDaily}
-                {#key `${applied.window}-${isDark}-${reduceMotion}`}
-                    <div class="relative mt-6 chart-h w-full"><canvas use:chartjs={dailyChartConfig()} aria-label={$_('audio.chart.daily_title', { default: 'Calls heard over time' })}></canvas></div>
+                {#key `${applied.window}-${applied.customStartDate}-${applied.customEndDate}-${isDark}-${reduceMotion}`}
+                    <div class="relative mt-6 chart-h w-full overflow-hidden"><canvas use:chartjs={dailyChartConfig()} aria-label={$_('audio.chart.daily_title', { default: 'Calls heard over time' })}></canvas></div>
                 {/key}
             {:else}
                 <div class="flex h-60 items-center justify-center text-sm text-muted">{$_('audio.chart.empty', { default: 'No calls heard in this window.' })}</div>
@@ -1442,8 +1573,8 @@
                 {#if !measured}
                     {@render chartPending()}
                 {:else if hasSpecies}
-                    {#key `${applied.window}-${isDark}-${reduceMotion}`}
-                        <div class="relative mt-3 chart-h w-full"><canvas use:chartjs={speciesDonutConfig()} bind:this={speciesChartEl} aria-label={$_('audio.chart.species_title', { default: 'Species composition' })}></canvas></div>
+                    {#key `${applied.window}-${applied.customStartDate}-${applied.customEndDate}-${isDark}-${reduceMotion}`}
+                        <div class="relative mt-3 chart-h w-full overflow-hidden"><canvas use:chartjs={speciesDonutConfig()} bind:this={speciesChartEl} aria-label={$_('audio.chart.species_title', { default: 'Species composition' })}></canvas></div>
                         <div class="mt-2 flex flex-wrap justify-center gap-x-1" role="group" aria-label={$_('audio.chart.species_title', { default: 'Species composition' })}>
                             {#each speciesMix as item, index}
                                 <button type="button" class="btn btn-ghost min-h-11 gap-1.5 px-2 text-xs focus-visible:ring-2 focus-visible:ring-focus {hiddenChartSpecies.includes(index) ? 'opacity-45 line-through' : ''}"

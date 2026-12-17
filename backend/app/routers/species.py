@@ -55,6 +55,7 @@ from app.services.reference_identity import (
 )
 from app.services.species_catalog_resolver import species_catalog_resolver
 from app.services.leaderboard_window import (
+    CustomWindowError,
     LEADERBOARD_SPAN_DESCRIPTION,
     WindowMismatch,
     LeaderboardSpan,
@@ -63,6 +64,7 @@ from app.services.leaderboard_window import (
     sealed_history_cuts,
     span_windows,
 )
+from app.utils.calendar_day import CALENDAR_DAY_HELP, CalendarDay, resolve_calendar_day
 from app.services.nearby_species_service import nearby_species_service, reported_nearby
 from app.utils.classifier_labels import collapse_classifier_label
 from app.utils.species_aliases import (
@@ -1230,8 +1232,16 @@ async def get_leaderboard_species(
         "week",
         description=f"{LEADERBOARD_SPAN_DESCRIPTION} `all`: the whole history, with no window before it to compare.",
     ),
+    start_date: CalendarDay | None = Query(
+        None,
+        description=f"First day (inclusive, required when `span` is `custom`): {CALENDAR_DAY_HELP}",
+    ),
+    end_date: CalendarDay | None = Query(
+        None,
+        description=f"Last day (inclusive, required when `span` is `custom`): {CALENDAR_DAY_HELP}",
+    ),
 ):
-    """Leaderboard species stats for a window aligned to the current time.
+    """Leaderboard species stats for a window aligned to the current time or a custom date range.
 
     Span definitions:
     - today: local midnight to now, compared with yesterday up to the same time of day
@@ -1239,17 +1249,23 @@ async def get_leaderboard_species(
     - week: last 7 days
     - month: last 30 days
     - all: the whole history, counted by the same visit rule, with nothing earlier to compare
+    - custom: inclusive local calendar days [start_date, end_date], compared with the preceding N days
     """
     lang = get_user_language(request)
     now = datetime.now(timezone.utc)
     bounds = {} if auth.is_owner else public_event_query_bounds(now)
-    windows = span_windows(
-        span,
-        now=now,
-        zone=calendar_timezone(request),
-        floor=bounds["start_date"].replace(tzinfo=None) if bounds else None,
-        ceiling=bounds["end_date"].replace(tzinfo=None) if bounds.get("end_date") else None,
-    )
+    try:
+        windows = span_windows(
+            span,
+            now=now,
+            zone=calendar_timezone(request),
+            start_date=start_date,
+            end_date=end_date,
+            floor=bounds["start_date"].replace(tzinfo=None) if bounds else None,
+            ceiling=bounds["end_date"].replace(tzinfo=None) if bounds.get("end_date") else None,
+        )
+    except CustomWindowError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     window_start, window_end = windows.start, windows.end
     prev_start, prev_end = windows.prev_start, windows.prev_end
     unknown_labels = settings.classification.unknown_bird_labels
@@ -1266,9 +1282,10 @@ async def get_leaderboard_species(
         guest_start = None if auth.is_owner else bounds["start_date"].replace(tzinfo=None)
         # A guest sees no sealed day that began before their window, not even its boundary day.
         history_floor = first_whole_day(guest_start, zone) if guest_start else None
-        # Today counts stored captures alone, as its hourly chart does: a local day lengthened by a
-        # clock change can hold a whole sealed instance day whose total the chart would not show.
-        totals_count = span != "today"
+        # Today (and custom today..today) counts stored captures alone, as its hourly chart does:
+        # a local day lengthened by a clock change can hold a whole sealed instance day whose total
+        # the chart would not show.
+        totals_count = not windows.single_day_today
         sealed = await sealed_species_counts(
             db,
             [CountWindow(window_start, window_end), CountWindow(prev_start, prev_end)],
@@ -1319,7 +1336,7 @@ async def get_leaderboard_species(
         # A compared window that takes in a sealed day its total cannot stand for counts only the
         # captures cleanup kept, so the trend would compare a part with a whole.
         sealed_nearby = await totals_repo.sealed_days(
-            local_date(min(window_start, prev_start), zone=zone), local_date(window_end, zone=zone)
+            local_date(min(window_start, prev_start), zone=zone), local_date(windows.reported_end, zone=zone)
         )
         cleanup_cut = any(
             sealed_history_cuts(start, end, sealed_nearby, zone, totals_count=totals_count)
@@ -1467,7 +1484,7 @@ async def get_leaderboard_species(
     return {
         "span": span,
         "window_start": window_start.replace(tzinfo=timezone.utc).isoformat(),
-        "window_end": window_end.replace(tzinfo=timezone.utc).isoformat(),
+        "window_end": windows.reported_end.replace(tzinfo=timezone.utc).isoformat(),
         "window_shortened": windows.shortened,
         "previous_window_mismatch": mismatch,
         "history_start": serialize_api_datetime(history_start) if history_start else None,
@@ -3041,7 +3058,17 @@ async def _get_wikipedia_summary(
 PORTRAITS_DEFAULT_LIMIT = 9
 PORTRAIT_CANDIDATES_PER_SPECIES = 8
 PORTRAITS_CACHE_SECONDS = 300
+PORTRAITS_CACHE_MAX_ENTRIES = 64
 _portraits_cache: dict[tuple[str, int, bool, str], tuple[float, list[dict]]] = {}
+
+
+def _prune_portraits_cache(now_monotonic: float) -> None:
+    expired = [k for k, (ts, _) in _portraits_cache.items() if (now_monotonic - ts) >= PORTRAITS_CACHE_SECONDS]
+    for k in expired:
+        _portraits_cache.pop(k, None)
+    while len(_portraits_cache) >= PORTRAITS_CACHE_MAX_ENTRIES:
+        oldest_key = min(_portraits_cache.items(), key=lambda item: item[1][0])[0]
+        _portraits_cache.pop(oldest_key, None)
 
 
 class LeaderboardPortraitResponse(BaseModel):
@@ -3075,17 +3102,30 @@ async def _portrait_responses(portraits: list[dict], *, films_allowed: bool) -> 
 
 
 class LeaderboardPortraitsResponse(BaseModel):
-    span: Literal["today", "day", "week", "month", "all"]
-    # For today, the start of the window the photographs were chosen from, as the rankings count it,
-    # so a page loaded across midnight can compare it with theirs; null for the other spans.
+    span: LeaderboardSpan
+    # For today (and custom ranges), the start of the window the photographs were chosen from, as
+    # the rankings count it, so a page loaded across midnight can compare it with theirs; null for the other spans.
     window_start: str | None = None
     portraits: list[LeaderboardPortraitResponse]
 
 
-def _portraits_window(span: str, now: datetime, zone: tzinfo) -> tuple[datetime, datetime]:
+def _portraits_window(
+    span: LeaderboardSpan,
+    now: datetime,
+    zone: tzinfo,
+    *,
+    start_date: CalendarDay | None = None,
+    end_date: CalendarDay | None = None,
+) -> tuple[datetime, datetime]:
     if span == "all":
         return datetime(2000, 1, 1), now
-    windows = leaderboard_windows(span, now=now.replace(tzinfo=timezone.utc), zone=zone)
+    windows = leaderboard_windows(
+        span,
+        now=now.replace(tzinfo=timezone.utc),
+        zone=zone,
+        start_date=start_date,
+        end_date=end_date,
+    )
     return windows.start, windows.end
 
 
@@ -3093,8 +3133,16 @@ def _portraits_window(span: str, now: datetime, zone: tzinfo) -> tuple[datetime,
 @guest_rate_limit()
 async def get_leaderboard_portraits(
     request: Request,
-    span: Literal["today", "day", "week", "month", "all"] = Query(
+    span: LeaderboardSpan = Query(
         "month", description=f"The leaderboard's window. {LEADERBOARD_SPAN_DESCRIPTION} `all`: every stored capture."
+    ),
+    start_date: CalendarDay | None = Query(
+        None,
+        description=f"First day (inclusive, required when `span` is `custom`): {CALENDAR_DAY_HELP}",
+    ),
+    end_date: CalendarDay | None = Query(
+        None,
+        description=f"Last day (inclusive, required when `span` is `custom`): {CALENDAR_DAY_HELP}",
     ),
     limit: int = Query(PORTRAITS_DEFAULT_LIMIT, ge=1, le=24, description="Ranked species to find a photograph for"),
     auth: AuthContext = Depends(get_auth_context_with_legacy),
@@ -3109,20 +3157,36 @@ async def get_leaderboard_portraits(
     from app.services.media_cache import media_cache
     from app.utils.public_access import public_media_window
 
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    user_tz = calendar_timezone(request)
+    try:
+        window_start, window_end = _portraits_window(span, now, user_tz, start_date=start_date, end_date=end_date)
+    except CustomWindowError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     is_guest = not auth.is_owner and settings.public_access.enabled
     if is_guest and not settings.public_access.show_snapshots:
         return LeaderboardPortraitsResponse(span=span, portraits=[])
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
-    window_start, window_end = _portraits_window(span, now, calendar_timezone(request))
-    # Today begins at the viewer's own midnight, so its cache is keyed by the start that resolved:
-    # another zone, or the same one after midnight, is a different window.
-    cache_key = (span, limit, is_guest, window_start.isoformat() if span == "today" else "")
-    counted_from = window_start if span == "today" else None
+
+    # Today begins at the viewer's own midnight and custom ranges vary by dates, so both key
+    # the cache by their resolved calendar bounds (never microsecond `now_utc`, so custom ranges
+    # touching today still hit cache within the TTL).
+    if span == "custom":
+        assert end_date is not None
+        resolved_end_day = resolve_calendar_day(end_date, now=now.replace(tzinfo=timezone.utc), zone=user_tz)
+        cache_window_key = f"{window_start.isoformat()}|{resolved_end_day.isoformat()}"
+    elif span == "today":
+        cache_window_key = window_start.isoformat()
+    else:
+        cache_window_key = ""
+    cache_key = (span, limit, is_guest, cache_window_key)
+    counted_from = window_start if span in ("today", "custom") else None
     if is_guest and counted_from is not None:
         counted_from = max(counted_from, public_events_window(now.replace(tzinfo=timezone.utc))[0].replace(tzinfo=None))
     reported_start = serialize_api_datetime(counted_from) if counted_from is not None else None
+    now_monotonic = asyncio.get_running_loop().time()
     cached = _portraits_cache.get(cache_key)
-    if not is_guest and cached and (asyncio.get_running_loop().time() - cached[0]) < PORTRAITS_CACHE_SECONDS:
+    if not is_guest and cached and (now_monotonic - cached[0]) < PORTRAITS_CACHE_SECONDS:
         return LeaderboardPortraitsResponse(
             span=span,
             window_start=reported_start,
@@ -3142,13 +3206,16 @@ async def get_leaderboard_portraits(
         if public_end is not None:
             window_end = min(window_end, public_end.replace(tzinfo=None))
 
+    if window_end <= window_start:
+        return LeaderboardPortraitsResponse(span=span, window_start=reported_start, portraits=[])
+
     unknown_labels = settings.classification.unknown_bird_labels
     async with get_db() as db:
         repo = DetectionRepository(db)
         rows = await repo.get_species_leaderboard_window(
             window_start=window_start,
             window_end=window_end,
-            prev_start=window_start - (window_end - window_start),
+            prev_start=window_start,
             prev_end=window_start,
         )
         ranked = [
@@ -3162,9 +3229,9 @@ async def get_leaderboard_portraits(
             r["species"]: await repo.get_recent_by_species(
                 r["species"],
                 limit=PORTRAIT_CANDIDATES_PER_SPECIES,
-                # Today's photograph is one of today's captures, never yesterday's crop.
-                start_date=window_start if is_guest or span == "today" else None,
-                end_date=window_end if is_guest or span == "today" else None,
+                # Today's and custom range's photograph is one of the window's captures, never outside it.
+                start_date=window_start if is_guest or span in ("today", "custom") else None,
+                end_date=window_end if is_guest or span in ("today", "custom") else None,
             )
             for r in ranked
         }
@@ -3189,7 +3256,9 @@ async def get_leaderboard_portraits(
             break
 
     if not is_guest:
-        _portraits_cache[cache_key] = (asyncio.get_running_loop().time(), portraits)
+        write_now = asyncio.get_running_loop().time()
+        _prune_portraits_cache(write_now)
+        _portraits_cache[cache_key] = (write_now, portraits)
     films_allowed = not is_guest or settings.public_access.show_clips
     return LeaderboardPortraitsResponse(
         span=span,

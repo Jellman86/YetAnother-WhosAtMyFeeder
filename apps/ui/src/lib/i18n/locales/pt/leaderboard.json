@@ -92,7 +92,7 @@
   "trend_off": "Desativado",
   "trend_smooth": "Só suavizada",
   "weather_overlay_no_data": "Não há dados meteorológicos neste intervalo.",
-  "weather_overlay_range_limited": "As sobreposições meteorológicas só estão disponíveis nos intervalos dia, semana ou mês.",
+  "weather_overlay_range_limited": "As sobreposições meteorológicas estão disponíveis para períodos de até 31 dias.",
   "weather_overlays": "Sobreposições meteorológicas",
   "detection_breakdown_subtitle": "Composição das espécies",
   "other_species": "Outras",

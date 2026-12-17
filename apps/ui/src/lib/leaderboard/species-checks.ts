@@ -1,5 +1,6 @@
 import type { AudioSpeciesLeaderboardItem, LeaderboardSpan, LeaderboardSpeciesResponse } from '../api';
 import type { ChecksStatus } from '../utils/needs-your-call';
+import { validateCustomDateRange, type CustomDateRange } from '../utils/custom-date-range';
 import { evidenceFor, isUnlikelyHere, type EvidenceContext, type EvidenceRow } from './evidence';
 import { LEADERBOARD_SPANS } from './period';
 import type { DeskWindowKind } from '../utils/desk-window';
@@ -100,13 +101,28 @@ export function speciesChecksLink(window: DeskWindowKind): string {
 
 export interface SpeciesPageLink {
     /** The window the link asks for, or null to keep the page's default. */
-    span: LeaderboardSpan | null;
+    span: NonNullable<LeaderboardSpan> | null;
+    /** Validated custom range from the URL when `span` is `custom`, else null. */
+    customRange: CustomDateRange | null;
     /** Scroll to and focus the checks card once it is shown. */
     focusChecks: boolean;
 }
 
 export function parseSpeciesPageLink(search: string, hash: string): SpeciesPageLink {
-    const requested = new URLSearchParams(search).get('span');
-    const span = LEADERBOARD_SPANS.find((candidate) => candidate === requested) ?? null;
-    return { span, focusChecks: hash.replace(/^#/, '') === CHECKS_ANCHOR };
+    const params = new URLSearchParams(search);
+    const requested = params.get('span');
+    const matched = LEADERBOARD_SPANS.find((candidate) => candidate === requested) ?? null;
+    const focusChecks = hash.replace(/^#/, '') === CHECKS_ANCHOR;
+    const start = params.get('start') ?? '';
+    const end = params.get('end') ?? '';
+    const validated = validateCustomDateRange(start, end);
+    if (matched === 'custom') {
+        return validated.status === 'valid'
+            ? { span: 'custom', customRange: validated.range, focusChecks }
+            : { span: null, customRange: null, focusChecks };
+    }
+    if (matched === null && validated.status === 'valid') {
+        return { span: 'custom', customRange: validated.range, focusChecks };
+    }
+    return { span: matched, customRange: null, focusChecks };
 }
