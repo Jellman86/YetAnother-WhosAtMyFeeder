@@ -1786,8 +1786,9 @@ async def _import_settings(
     if model_to_activate is not None:
         model_activated = await model_manager.activate_model(model_to_activate)
         if not model_activated:
-            settings.classification.model = previous_settings.classification.model
-            if settings.classification.inference_provider not in {"auto", "cpu"}:
+            rollback_candidate = settings.model_copy(deep=True)
+            rollback_candidate.classification.model = previous_settings.classification.model
+            if rollback_candidate.classification.inference_provider not in {"auto", "cpu"}:
                 from app.services.classifier_service import get_classifier
 
                 current_status = get_classifier().get_status()
@@ -1796,9 +1797,9 @@ async def _import_settings(
                     for provider in (current_status.get("available_providers") or [])
                     if str(provider or "").strip()
                 }
-                if settings.classification.inference_provider not in current_selectable:
-                    settings.classification.inference_provider = "auto"
-            await settings.save()
+                if rollback_candidate.classification.inference_provider not in current_selectable:
+                    rollback_candidate.classification.inference_provider = "auto"
+            await apply_update(settings, rollback_candidate)
             warnings.append(
                 f"Model '{model_to_activate}' could not be activated on this host. Keeping active model "
                 f"'{current_active_raw}'."
