@@ -229,7 +229,7 @@ export interface components {
     history_start?: string | null;
     previous_window_complete?: boolean;
     previous_window_mismatch?: "clock_change" | "shared_window" | "cleanup" | null;
-    span: "today" | "day" | "week" | "month" | "all";
+    span: "today" | "day" | "week" | "month" | "all" | "custom";
     species: Array<components['schemas']['AudioSpeciesLeaderboardItemResponse']>;
     window_end: string;
     window_shortened?: boolean;
@@ -2016,7 +2016,7 @@ export interface components {
 };
     LeaderboardPortraitsResponse: {
     portraits: Array<components['schemas']['LeaderboardPortraitResponse']>;
-    span: "today" | "day" | "week" | "month" | "all";
+    span: "today" | "day" | "week" | "month" | "all" | "custom";
     window_start?: string | null;
 };
     LeaderboardSpeciesItemResponse: {
@@ -2045,7 +2045,7 @@ export interface components {
     nearby_radius_km?: number | null;
     previous_window_complete?: boolean;
     previous_window_mismatch?: "clock_change" | "shared_window" | "cleanup" | null;
-    span: "today" | "day" | "week" | "month" | "all";
+    span: "today" | "day" | "week" | "month" | "all" | "custom";
     species: Array<components['schemas']['LeaderboardSpeciesItemResponse']>;
     window_end: string;
     window_shortened?: boolean;
@@ -3800,14 +3800,14 @@ export interface paths {
       path: never;
       query: {
     days?: number;
-    end_date?: string | null;
+    end_date?: string | "today" | null;
     min_confidence?: number | null;
     only_hidden?: boolean;
     scientific_name?: string | null;
     search?: string | null;
     source?: string | null;
     species?: string | null;
-    start_date?: string | null;
+    start_date?: string | "today" | null;
 };
       requestBody: unknown;
       response: components['schemas']['AudioActivityHeatmapResponse'];
@@ -3867,7 +3867,7 @@ export interface paths {
       path: never;
       query: {
     days?: number;
-    end_date?: string | null;
+    end_date?: string | "today" | null;
     limit?: number;
     min_confidence?: number | null;
     offset?: number;
@@ -3875,7 +3875,7 @@ export interface paths {
     search?: string | null;
     source?: string | null;
     species?: string | null;
-    start_date?: string | null;
+    start_date?: string | "today" | null;
 };
       requestBody: unknown;
       response: components['schemas']['AudioHistoryResponse'];
@@ -3937,7 +3937,9 @@ export interface paths {
       operationId: "get_audio_species_leaderboard_api_audio_species_get";
       path: never;
       query: {
-    span?: "today" | "day" | "week" | "month" | "all";
+    end_date?: string | "today" | null;
+    span?: "today" | "day" | "week" | "month" | "all" | "custom";
+    start_date?: string | "today" | null;
 };
       requestBody: unknown;
       response: components['schemas']['AudioSpeciesLeaderboardResponse'];
@@ -3962,13 +3964,13 @@ export interface paths {
       path: never;
       query: {
     days?: number;
-    end_date?: string | null;
+    end_date?: string | "today" | null;
     min_confidence?: number | null;
     only_hidden?: boolean;
     search?: string | null;
     source?: string | null;
     species?: string | null;
-    start_date?: string | null;
+    start_date?: string | "today" | null;
 };
       requestBody: unknown;
       response: components['schemas']['AudioSummaryResponse'];
@@ -5628,8 +5630,10 @@ export interface paths {
       operationId: "get_leaderboard_portraits_api_leaderboard_portraits_get";
       path: never;
       query: {
+    end_date?: string | "today" | null;
     limit?: number;
-    span?: "today" | "day" | "week" | "month" | "all";
+    span?: "today" | "day" | "week" | "month" | "all" | "custom";
+    start_date?: string | "today" | null;
 };
       requestBody: unknown;
       response: components['schemas']['LeaderboardPortraitsResponse'];
@@ -5640,7 +5644,9 @@ export interface paths {
       operationId: "get_leaderboard_species_api_leaderboard_species_get";
       path: never;
       query: {
-    span?: "today" | "day" | "week" | "month" | "all";
+    end_date?: string | "today" | null;
+    span?: "today" | "day" | "week" | "month" | "all" | "custom";
+    start_date?: string | "today" | null;
 };
       requestBody: unknown;
       response: components['schemas']['LeaderboardSpeciesResponse'];
@@ -6339,8 +6345,10 @@ export interface paths {
       operationId: "get_detection_activity_heatmap_api_stats_detections_activity_heatmap_get";
       path: never;
       query: {
-    span?: "all" | "today" | "day" | "week" | "month";
+    end_date?: string | "today" | null;
+    span?: "today" | "day" | "week" | "month" | "all" | "custom";
     species?: string | null;
+    start_date?: string | "today" | null;
 };
       requestBody: unknown;
       response: components['schemas']['DetectionsActivityHeatmapResponse'];
@@ -6363,8 +6371,10 @@ export interface paths {
       path: never;
       query: {
     compare_species?: Array<string> | null;
+    end_date?: string | "today" | null;
     include_weather?: boolean;
-    span?: "all" | "today" | "day" | "week" | "month";
+    span?: "today" | "day" | "week" | "month" | "all" | "custom";
+    start_date?: string | "today" | null;
 };
       requestBody: unknown;
       response: components['schemas']['DetectionsTimelineSpanResponse'];

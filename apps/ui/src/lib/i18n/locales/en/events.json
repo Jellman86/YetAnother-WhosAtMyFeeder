@@ -46,7 +46,9 @@
     "custom_until": "Until {end}",
     "history_hint": "History duration is {duration}, so older days may be incomplete.",
     "history_days": "{days, plural, one {# day} other {# days}}",
-    "no_species": "No species recorded yet."
+    "no_species": "No species recorded yet.",
+    "custom_range_inverted": "Choose a start date on or before the end date.",
+    "custom_range_incomplete": "Choose both dates to load this range."
   },
   "sort": {
     "newest": "Newest",

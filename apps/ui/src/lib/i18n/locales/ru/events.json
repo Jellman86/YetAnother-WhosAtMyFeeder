@@ -46,7 +46,9 @@
     "custom_until": "По {end}",
     "history_hint": "Глубина истории: {duration}, поэтому более ранние дни могут быть неполными.",
     "history_days": "{days, plural, one {# день} few {# дня} many {# дней} other {# дня}}",
-    "no_species": "Виды пока не записаны."
+    "no_species": "Виды пока не записаны.",
+    "custom_range_inverted": "Выберите дату начала не позже даты окончания.",
+    "custom_range_incomplete": "Выберите обе даты, чтобы загрузить этот период."
   },
   "sort": {
     "newest": "Сначала новые",

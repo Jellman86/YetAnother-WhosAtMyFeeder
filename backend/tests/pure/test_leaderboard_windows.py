@@ -5,7 +5,13 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.services.leaderboard_window import leaderboard_windows, sealed_history_cuts, span_windows
+from app.services.leaderboard_window import (
+    CustomWindowError,
+    custom_timeline_bucket,
+    leaderboard_windows,
+    sealed_history_cuts,
+    span_windows,
+)
 
 LONDON = ZoneInfo("Europe/London")
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -236,3 +242,145 @@ def test_a_sealed_day_outside_a_window_does_not_cut_it():
     sealed = {date(2026, 11, 20)}
 
     assert not sealed_history_cuts(naive(2026, 11, 24), naive(2026, 11, 25), sealed, timezone.utc, totals_count=False)
+
+
+def test_custom_past_range_uses_local_day_bounds_and_preceding_calendar_days():
+    now = utc(2026, 11, 25, 15, 30)
+
+    windows = span_windows(
+        "custom",
+        now=now,
+        zone=NEW_YORK,
+        start_date=date(2026, 11, 10),
+        end_date=date(2026, 11, 14),
+    )
+
+    # 5 calendar days in New York (EST = UTC-5): Nov 10 05:00 UTC through Nov 15 05:00 UTC.
+    assert windows.start == naive(2026, 11, 10, 5, 0)
+    assert windows.end == naive(2026, 11, 15, 5, 0)
+    assert windows.reported_end == naive(2026, 11, 15, 4, 59, 59, 999999)
+    # Previous 5 calendar days: Nov 5 through Nov 9.
+    assert windows.prev_start == naive(2026, 11, 5, 5, 0)
+    assert windows.prev_end == naive(2026, 11, 10, 5, 0)
+    assert windows.comparable is True
+    assert windows.shortened is False
+
+
+def test_custom_single_past_day_compares_with_the_day_before():
+    now = utc(2026, 11, 25, 15, 30)
+
+    windows = span_windows(
+        "custom",
+        now=now,
+        zone=timezone.utc,
+        start_date=date(2026, 11, 20),
+        end_date=date(2026, 11, 20),
+    )
+
+    assert windows.start == naive(2026, 11, 20, 0, 0)
+    assert windows.end == naive(2026, 11, 21, 0, 0)
+    assert windows.reported_end == naive(2026, 11, 20, 23, 59, 59, 999999)
+    assert windows.prev_start == naive(2026, 11, 19, 0, 0)
+    assert windows.prev_end == naive(2026, 11, 20, 0, 0)
+    assert windows.comparable is True
+
+
+def test_custom_range_ending_today_caps_end_at_now_and_compares_preceding_days():
+    now = utc(2026, 11, 15, 14, 30)
+
+    windows = span_windows(
+        "custom",
+        now=now,
+        zone=timezone.utc,
+        start_date=date(2026, 11, 1),
+        end_date="today",
+    )
+
+    assert windows.start == naive(2026, 11, 1, 0, 0)
+    assert windows.end == naive(2026, 11, 15, 14, 30)
+    assert windows.reported_end == naive(2026, 11, 15, 14, 30)
+    # Preceding 15 calendar days: Oct 17 .. Oct 31.
+    assert windows.prev_start == naive(2026, 10, 17, 0, 0)
+    assert windows.prev_end == naive(2026, 11, 1, 0, 0)
+    assert windows.comparable is True
+    assert windows.shortened is False
+
+
+def test_custom_single_day_today_matches_today_span():
+    now = utc(2026, 11, 25, 15, 30)
+
+    custom = span_windows("custom", now=now, zone=NEW_YORK, start_date="today", end_date="today")
+    today = span_windows("today", now=now, zone=NEW_YORK)
+
+    assert custom == today
+
+
+@pytest.mark.parametrize(
+    ("start_date", "end_date"),
+    [
+        (None, None),
+        (date(2026, 11, 1), None),
+        (None, date(2026, 11, 10)),
+        (date(2026, 11, 15), date(2026, 11, 10)),
+    ],
+)
+def test_custom_span_rejects_missing_or_inverted_dates(start_date: date | None, end_date: date | None):
+    now = utc(2026, 11, 25, 15, 30)
+
+    with pytest.raises(CustomWindowError):
+        span_windows("custom", now=now, zone=timezone.utc, start_date=start_date, end_date=end_date)
+
+
+def test_custom_span_clamps_to_guest_floor_and_marks_shortened():
+    now = utc(2026, 11, 25, 15, 30)
+    floor = naive(2026, 11, 18, 0, 0)
+
+    windows = span_windows(
+        "custom",
+        now=now,
+        zone=timezone.utc,
+        start_date=date(2026, 11, 1),
+        end_date=date(2026, 11, 25),
+        floor=floor,
+    )
+
+    assert windows.start == floor
+    assert windows.end == naive(2026, 11, 25, 15, 30)
+    assert windows.prev_start >= floor
+    assert windows.shortened is True
+    assert windows.mismatch == "shared_window"
+
+
+def test_custom_span_entirely_before_guest_floor_collapses_to_empty():
+    now = utc(2026, 11, 25, 15, 30)
+    floor = naive(2026, 11, 18, 0, 0)
+
+    windows = span_windows(
+        "custom",
+        now=now,
+        zone=timezone.utc,
+        start_date=date(2026, 11, 1),
+        end_date=date(2026, 11, 5),
+        floor=floor,
+    )
+
+    assert windows.start == floor
+    assert windows.end == floor
+    assert windows.reported_end == floor
+    assert windows.prev_start == windows.prev_end == floor
+    assert windows.shortened is True
+    assert windows.mismatch == "shared_window"
+
+
+@pytest.mark.parametrize(
+    ("start_date", "end_date", "expected"),
+    [
+        (date(2026, 11, 10), date(2026, 11, 10), "hour"),
+        (date(2026, 11, 1), date(2026, 11, 2), "day"),
+        (date(2026, 9, 1), date(2026, 11, 29), "day"),  # 90 days
+        (date(2026, 8, 31), date(2026, 11, 29), "month"),  # 91 days
+    ],
+)
+def test_custom_timeline_bucket_granularity(start_date: date, end_date: date, expected: str):
+    now = utc(2026, 11, 29, 12, 0)
+    assert custom_timeline_bucket(start_date, end_date, now=now, zone=timezone.utc) == expected

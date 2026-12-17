@@ -62,9 +62,10 @@ export function audioHeatmapReading(
     if (pageParams.search) filters.search = pageParams.search;
     if (pageParams.only_hidden) filters.only_hidden = pageParams.only_hidden;
     if (pageParams.min_confidence != null) filters.min_confidence = pageParams.min_confidence;
-    // The page only sends an end as "now", which moves with every reading of the same window, so a
-    // refresh of Today keeps its species grid; the grid itself is still asked for the exact end.
-    return { filters, key: JSON.stringify({ ...filters, end_date: undefined }) };
+    // Today sends an exact instant end as "now", which moves with every reading of the same day,
+    // so a refresh of Today keeps its species grid; a custom calendar-day end stays in the key.
+    const movingEnd = typeof filters.end_date === 'string' && filters.end_date.includes('T');
+    return { filters, key: JSON.stringify(movingEnd ? { ...filters, end_date: undefined } : filters) };
 }
 
 /**

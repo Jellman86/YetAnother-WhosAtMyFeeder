@@ -46,7 +46,9 @@
     "custom_until": "Bis {end}",
     "history_hint": "Die Verlaufsdauer beträgt {duration}, daher können ältere Tage unvollständig sein.",
     "history_days": "{days, plural, one {# Tag} other {# Tage}}",
-    "no_species": "Noch keine Art erfasst."
+    "no_species": "Noch keine Art erfasst.",
+    "custom_range_inverted": "Wählen Sie ein Startdatum, das vor oder am Enddatum liegt.",
+    "custom_range_incomplete": "Wählen Sie beide Daten aus, um diesen Zeitraum zu laden."
   },
   "sort": {
     "newest": "Neueste",

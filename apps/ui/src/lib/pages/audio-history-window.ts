@@ -1,12 +1,13 @@
 import type { AudioHistoryParams } from '../api';
+import { isCalendarDay, validateCustomDateRange, type CustomDateRange } from '../utils/custom-date-range';
 import type { AudioHistoryFilters } from './audio-history-filters';
 
-/** The periods Audio history reads, named as every page names them: Today, then the rolling windows. */
-export const AUDIO_HISTORY_WINDOWS = ['today', '24h', '7d', '30d', '90d', '1y'] as const;
+/** The periods Audio history reads, named as every page names them: Today, the rolling windows, then Custom. */
+export const AUDIO_HISTORY_WINDOWS = ['today', '24h', '7d', '30d', '90d', '1y', 'custom'] as const;
 
 export type AudioHistoryWindow = (typeof AUDIO_HISTORY_WINDOWS)[number];
 
-const ROLLING_WINDOW_DAYS: Readonly<Record<Exclude<AudioHistoryWindow, 'today'>, number>> = {
+const ROLLING_WINDOW_DAYS: Readonly<Record<Exclude<AudioHistoryWindow, 'today' | 'custom'>, number>> = {
     '24h': 1,
     '7d': 7,
     '30d': 30,
@@ -22,13 +23,24 @@ type AudioHistoryAggregateParams = Omit<AudioHistoryParams, 'limit' | 'offset'>;
 
 /** One load's question: the list's page, and the summary's and grids' same window and filters. */
 export interface AudioHistoryRequest {
+    window: AudioHistoryWindow;
     list: AudioHistoryParams;
     aggregate: AudioHistoryAggregateParams;
     /** Tells two questions apart. Today's end is "now", which moves on every read, so only its day counts. */
     key: string;
 }
 
-function windowParams(window: AudioHistoryWindow, now: Date): Pick<AudioHistoryParams, 'days' | 'start_date' | 'end_date'> {
+function windowParams(
+    window: AudioHistoryWindow,
+    custom: CustomDateRange,
+    now: Date
+): Pick<AudioHistoryParams, 'days' | 'start_date' | 'end_date'> {
+    if (window === 'custom') {
+        return {
+            start_date: custom.start || undefined,
+            end_date: custom.end || undefined
+        };
+    }
     if (window !== 'today') return { days: ROLLING_WINDOW_DAYS[window] };
     const localMidnight = new Date(now);
     localMidnight.setHours(0, 0, 0, 0);
@@ -44,7 +56,11 @@ export function audioHistoryRequest(
     now: Date
 ): AudioHistoryRequest {
     const aggregate: AudioHistoryAggregateParams = {
-        ...windowParams(state.applied.window, now),
+        ...windowParams(
+            state.applied.window,
+            { start: state.applied.customStartDate, end: state.applied.customEndDate },
+            now
+        ),
         species: state.applied.species || undefined,
         source: state.applied.source || undefined,
         search: state.search || undefined,
@@ -52,7 +68,25 @@ export function audioHistoryRequest(
         min_confidence: state.applied.minConfidence
     };
     const list: AudioHistoryParams = { ...aggregate, limit: state.pageSize, offset: state.offset };
-    return { list, aggregate, key: JSON.stringify({ ...list, end_date: undefined }) };
+    const keyPayload = state.applied.window === 'today' ? { ...list, end_date: undefined } : list;
+    return { window: state.applied.window, list, aggregate, key: JSON.stringify(keyPayload) };
+}
+
+/** Parse optional URL parameters (`?window=7d` or `?window=custom&start=YYYY-MM-DD&end=YYYY-MM-DD`). */
+export function parseAudioHistoryLink(search: string): { window: AudioHistoryWindow; customRange: CustomDateRange | null } | null {
+    const params = new URLSearchParams(search);
+    const rawWindow = params.get('window');
+    const validated = validateCustomDateRange(params.get('start') ?? '', params.get('end') ?? '');
+    if (rawWindow === 'custom') {
+        return validated.status === 'valid' ? { window: 'custom', customRange: validated.range } : null;
+    }
+    if (rawWindow !== null && isAudioHistoryWindow(rawWindow)) {
+        return { window: rawWindow, customRange: null };
+    }
+    if (rawWindow === null && validated.status === 'valid') {
+        return { window: 'custom', customRange: validated.range };
+    }
+    return null;
 }
 
 /** How long until the viewer's next local midnight, when Today becomes another day. */
@@ -64,9 +98,10 @@ export function msUntilNextLocalMidnight(now: Date): number {
 
 /**
  * The start the server counted from, when it is later than the one asked for: a guest's history
- * starts where the owner's sharing does, which can cut off the start of the viewer's own day.
+ * starts where the owner's sharing does, which can cut off the start of the viewer's own window.
  */
 export function narrowedWindowStart(requested: string | null | undefined, counted: string | null | undefined): string | null {
     if (!requested || !counted) return null;
-    return Date.parse(counted) > Date.parse(requested) ? counted : null;
+    const requestedMs = isCalendarDay(requested) ? new Date(`${requested}T00:00:00`).getTime() : Date.parse(requested);
+    return Date.parse(counted) > requestedMs ? counted : null;
 }

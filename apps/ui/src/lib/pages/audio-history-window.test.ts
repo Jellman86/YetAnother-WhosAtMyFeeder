@@ -4,7 +4,8 @@ import {
     audioHistoryRequest,
     isAudioHistoryWindow,
     msUntilNextLocalMidnight,
-    narrowedWindowStart
+    narrowedWindowStart,
+    parseAudioHistoryLink
 } from './audio-history-window';
 import { DEFAULT_AUDIO_HISTORY_FILTERS, type AudioHistoryFilters } from './audio-history-filters';
 import { createAudioHistoryLoader } from './audio-history-loader';
@@ -23,8 +24,8 @@ function request(window: AudioHistoryFilters['window'], now: Date, offset = 0) {
 }
 
 describe('audio history windows', () => {
-    it('offers Today before the rolling windows and keeps 30 days as the default', () => {
-        expect(AUDIO_HISTORY_WINDOWS).toEqual(['today', '24h', '7d', '30d', '90d', '1y']);
+    it('offers Today before the rolling windows and Custom last, keeping 30 days as the default', () => {
+        expect(AUDIO_HISTORY_WINDOWS).toEqual(['today', '24h', '7d', '30d', '90d', '1y', 'custom']);
         expect(DEFAULT_AUDIO_HISTORY_FILTERS.window).toBe('30d');
     });
 
@@ -85,8 +86,40 @@ describe('audio history windows', () => {
     it('reports a counted start later than the one asked for, and nothing otherwise', () => {
         expect(narrowedWindowStart('2026-11-24T14:00:00.000Z', '2026-11-25T00:00:00Z')).toBe('2026-11-25T00:00:00Z');
         expect(narrowedWindowStart('2026-11-25T05:00:00.000Z', '2026-11-25T05:00:00Z')).toBeNull();
+        expect(narrowedWindowStart('2026-11-01', '2026-11-18T00:00:00Z')).toBe('2026-11-18T00:00:00Z');
         expect(narrowedWindowStart(undefined, '2026-11-25T00:00:00Z')).toBeNull();
         expect(narrowedWindowStart('2026-11-25T05:00:00.000Z', undefined)).toBeNull();
+    });
+
+    it('sends YYYY-MM-DD bounds for custom windows and keys both start and end dates', () => {
+        const now = new Date('2026-11-25T10:30:00Z');
+        const first = audioHistoryRequest(
+            { applied: { ...DEFAULT_AUDIO_HISTORY_FILTERS, window: 'custom', customStartDate: '2026-11-01', customEndDate: '2026-11-10' }, search: '', onlyHidden: false, offset: 0, pageSize: 25 },
+            now
+        );
+        const wider = audioHistoryRequest(
+            { applied: { ...DEFAULT_AUDIO_HISTORY_FILTERS, window: 'custom', customStartDate: '2026-11-01', customEndDate: '2026-11-15' }, search: '', onlyHidden: false, offset: 0, pageSize: 25 },
+            now
+        );
+        expect(first.window).toBe('custom');
+        expect(first.aggregate).toMatchObject({ start_date: '2026-11-01', end_date: '2026-11-10' });
+        expect(first.aggregate.days).toBeUndefined();
+        expect(first.key).not.toBe(wider.key);
+        expect(audioHeatmapReading(first.aggregate).key).not.toBe(audioHeatmapReading(wider.aggregate).key);
+    });
+
+    it('parses URL links for preset and custom audio windows safely', () => {
+        expect(parseAudioHistoryLink('?window=7d')).toEqual({ window: '7d', customRange: null });
+        expect(parseAudioHistoryLink('?window=custom&start=2026-11-01&end=2026-11-15')).toEqual({
+            window: 'custom',
+            customRange: { start: '2026-11-01', end: '2026-11-15' }
+        });
+        expect(parseAudioHistoryLink('?start=2026-11-01&end=2026-11-15')).toEqual({
+            window: 'custom',
+            customRange: { start: '2026-11-01', end: '2026-11-15' }
+        });
+        expect(parseAudioHistoryLink('?window=custom&start=2026-11-15&end=2026-11-01')).toBeNull();
+        expect(parseAudioHistoryLink('?window=custom')).toBeNull();
     });
 });
 

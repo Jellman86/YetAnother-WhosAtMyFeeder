@@ -31,7 +31,7 @@
   "ebird_show_fewer_locations": "Afficher moins de lieux",
   "ebird_notable_label": "Notable",
   "ebird_notable_count": "{count, plural, one {# notable} other {# notables}}",
-  "ebird_fallback_notable_only": "Impossible d'associer cette espèce sur eBird\u00a0; seuls les signalements d'Observations notables à proximité sont affichés.",
+  "ebird_fallback_notable_only": "Impossible d'associer cette espèce sur eBird ; seuls les signalements d'Observations notables à proximité sont affichés.",
   "inat_observations": "Observations iNaturalist",
   "time_of_day": "Heure de la journée",
   "day_of_week": "Jour de la semaine",
@@ -49,5 +49,6 @@
   "detections_note": "Chaque capture identifiée compte une fois. Une visite peut contenir plusieurs captures, les nombres de visites du classement sont donc plus faibles.",
   "recent_captures": "Captures récentes",
   "unknown_bird_actions": "Non identifié jusqu'à l'espèce. Relancez le modèle sur sa photo ou son clip, ou ouvrez-le dans l'Explorateur pour le renommer.",
-  "daily_totals_time_of_day": "L’heure de la journée ne compte que les captures conservées, car un total quotidien n’a pas d’heure."
+  "daily_totals_time_of_day": "L’heure de la journée ne compte que les captures conservées, car un total quotidien n’a pas d’heure.",
+  "visits_custom": "Visites, période personnalisée"
 }

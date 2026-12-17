@@ -23,9 +23,9 @@ export function createAudioHistoryLoader<Request = undefined>(options: {
     resolveRequest?: () => Request;
     /** Identifies what is being asked for, so a failed refresh can tell it apart from a new question. */
     requestKey?: (request: Request) => string;
-    fetchHistory: (request: Request) => Promise<AudioHistoryResponse>;
-    fetchSummary: (request: Request) => Promise<AudioSummaryResponse>;
-    fetchHeatmap: (request: Request) => Promise<AudioActivityHeatmapResponse>;
+    fetchHistory: (request: Request, signal?: AbortSignal) => Promise<AudioHistoryResponse>;
+    fetchSummary: (request: Request, signal?: AbortSignal) => Promise<AudioSummaryResponse>;
+    fetchHeatmap: (request: Request, signal?: AbortSignal) => Promise<AudioActivityHeatmapResponse>;
     /**
      * A load starts. `refreshing` is true when it asks again exactly what the reading on screen
      * answered (a hidden call, a change of language, Refresh): that reading may stay in view while it
@@ -45,12 +45,20 @@ export function createAudioHistoryLoader<Request = undefined>(options: {
 }) {
     let generation = 0;
     let shownKey: string | null = null;
+    let activeController: AbortController | null = null;
+    function abortInFlight(): void {
+        activeController?.abort();
+        activeController = null;
+    }
     function clearReading(): void {
         shownKey = null;
         options.clear();
     }
     const loader = {
         async load(invalidated = false): Promise<void> {
+            abortInFlight();
+            const controller = new AbortController();
+            activeController = controller;
             const requestGeneration = ++generation;
             // Without a resolver there is nothing to settle, and every callback ignores its argument.
             const request = (options.resolveRequest ? options.resolveRequest() : undefined) as Request;
@@ -58,14 +66,17 @@ export function createAudioHistoryLoader<Request = undefined>(options: {
             if (invalidated) clearReading();
             options.begin({ refreshing: shownKey !== null && shownKey === key });
             // Settled on its own, so its failure can neither reject the list's read nor go unhandled.
-            const heatmapRead: Promise<AudioHeatmapRead> = options.fetchHeatmap(request).then(
+            const heatmapRead: Promise<AudioHeatmapRead> = options.fetchHeatmap(request, controller.signal).then(
                 (heatmap) => ({ heatmap }),
                 (error: unknown) => ({ error })
             );
             try {
-                const [history, summary] = await Promise.all([options.fetchHistory(request), options.fetchSummary(request)]);
+                const [history, summary] = await Promise.all([
+                    options.fetchHistory(request, controller.signal),
+                    options.fetchSummary(request, controller.signal)
+                ]);
                 const heatmap = await heatmapRead;
-                if (requestGeneration === generation) {
+                if (requestGeneration === generation && !controller.signal.aborted) {
                     if (options.movedPastEnd?.(history, request)) {
                         // A newer load now owns the page; this one neither applies nor finishes.
                         void loader.load();
@@ -75,20 +86,27 @@ export function createAudioHistoryLoader<Request = undefined>(options: {
                     shownKey = key;
                 }
             } catch (error) {
-                if (requestGeneration !== generation) return;
+                if (requestGeneration !== generation || controller.signal.aborted) return;
                 const stale = shownKey !== null && shownKey === key;
                 if (!stale) clearReading();
                 options.fail(error, { stale });
             } finally {
-                if (requestGeneration === generation) options.finish();
+                if (requestGeneration === generation) {
+                    if (activeController === controller) activeController = null;
+                    options.finish();
+                }
             }
         },
         invalidate() {
             generation += 1;
+            abortInFlight();
             clearReading();
             options.begin({ refreshing: false });
         },
-        dispose() { generation += 1; }
+        dispose() {
+            generation += 1;
+            abortInFlight();
+        }
     };
     return loader;
 }

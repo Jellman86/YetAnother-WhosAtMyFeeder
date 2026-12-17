@@ -46,7 +46,9 @@
     "custom_until": "{end} まで",
     "history_hint": "履歴期間は{duration}のため、それより前の日は不完全な場合があります。",
     "history_days": "{days, plural, other {# 日}}",
-    "no_species": "記録された種はまだありません。"
+    "no_species": "記録された種はまだありません。",
+    "custom_range_inverted": "開始日は終了日以前の日付を選択してください。",
+    "custom_range_incomplete": "この期間を読み込むには開始日と終了日の両方を選択してください。"
   },
   "sort": {
     "newest": "新しい順",

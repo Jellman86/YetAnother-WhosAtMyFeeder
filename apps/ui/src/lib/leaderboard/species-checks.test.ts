@@ -104,22 +104,45 @@ describe('the link to the Species page checks', () => {
         expect(speciesChecksLink('rolling')).toBe('/species?span=day#checks');
         // On Today the Dashboard opens the Leaderboard on Today, the window its checks were read for.
         expect(speciesChecksLink('today')).toBe('/species?span=today#checks');
-        expect(parseSpeciesPageLink('?span=today', '#checks')).toEqual({ span: 'today', focusChecks: true });
-        expect(parseSpeciesPageLink('?span=day', '#checks')).toEqual({ span: 'day', focusChecks: true });
+        expect(parseSpeciesPageLink('?span=today', '#checks')).toEqual({ span: 'today', customRange: null, focusChecks: true });
+        expect(parseSpeciesPageLink('?span=day', '#checks')).toEqual({ span: 'day', customRange: null, focusChecks: true });
     });
 
     it('reads Today and keeps day for the last 24 hours', () => {
-        expect(parseSpeciesPageLink('?span=today', '')).toEqual({ span: 'today', focusChecks: false });
-        expect(parseSpeciesPageLink('?span=day', '')).toEqual({ span: 'day', focusChecks: false });
-        expect(parseSpeciesPageLink('?span=week', '')).toEqual({ span: 'week', focusChecks: false });
-        expect(parseSpeciesPageLink('?span=month', '')).toEqual({ span: 'month', focusChecks: false });
-        expect(parseSpeciesPageLink('?span=Today', '')).toEqual({ span: null, focusChecks: false });
+        expect(parseSpeciesPageLink('?span=today', '')).toEqual({ span: 'today', customRange: null, focusChecks: false });
+        expect(parseSpeciesPageLink('?span=day', '')).toEqual({ span: 'day', customRange: null, focusChecks: false });
+        expect(parseSpeciesPageLink('?span=week', '')).toEqual({ span: 'week', customRange: null, focusChecks: false });
+        expect(parseSpeciesPageLink('?span=month', '')).toEqual({ span: 'month', customRange: null, focusChecks: false });
+        expect(parseSpeciesPageLink('?span=Today', '')).toEqual({ span: null, customRange: null, focusChecks: false });
     });
 
     it('keeps the page default for a missing or unknown span', () => {
-        expect(parseSpeciesPageLink('', '')).toEqual({ span: null, focusChecks: false });
-        expect(parseSpeciesPageLink('?span=decade', '#other')).toEqual({ span: null, focusChecks: false });
-        expect(parseSpeciesPageLink('?span=all', '')).toEqual({ span: 'all', focusChecks: false });
+        expect(parseSpeciesPageLink('', '')).toEqual({ span: null, customRange: null, focusChecks: false });
+        expect(parseSpeciesPageLink('?span=decade', '#other')).toEqual({ span: null, customRange: null, focusChecks: false });
+        expect(parseSpeciesPageLink('?span=all', '')).toEqual({ span: 'all', customRange: null, focusChecks: false });
+    });
+
+    it('reads valid custom date range links and ignores inverted or incomplete ones', () => {
+        expect(parseSpeciesPageLink('?span=custom&start=2026-10-01&end=2026-10-15', '')).toEqual({
+            span: 'custom',
+            customRange: { start: '2026-10-01', end: '2026-10-15' },
+            focusChecks: false
+        });
+        expect(parseSpeciesPageLink('?start=2026-10-01&end=2026-10-15', '')).toEqual({
+            span: 'custom',
+            customRange: { start: '2026-10-01', end: '2026-10-15' },
+            focusChecks: false
+        });
+        expect(parseSpeciesPageLink('?span=custom&start=2026-10-15&end=2026-10-01', '')).toEqual({
+            span: null,
+            customRange: null,
+            focusChecks: false
+        });
+        expect(parseSpeciesPageLink('?span=custom&start=2026-10-01', '')).toEqual({
+            span: null,
+            customRange: null,
+            focusChecks: false
+        });
     });
 });
 

@@ -3,13 +3,27 @@ import type { paths } from './generated/openapi';
 
 export type LeaderboardSpan = paths['/api/leaderboard/species']['get']['query']['span'];
 
+export interface LeaderboardDateRange {
+    startDate?: string;
+    endDate?: string;
+}
+
+function appendCustomRange(params: URLSearchParams, span: LeaderboardSpan, range?: LeaderboardDateRange): void {
+    if (span !== 'custom' || !range) return;
+    if (range.startDate) params.set('start_date', range.startDate);
+    if (range.endDate) params.set('end_date', range.endDate);
+}
+
 export type LeaderboardSpeciesResponse = paths['/api/leaderboard/species']['get']['response'];
 
 export async function fetchLeaderboardSpecies(
     span: LeaderboardSpan = 'week',
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    range?: LeaderboardDateRange
 ): Promise<LeaderboardSpeciesResponse> {
-    const response = await apiFetch(`${API_BASE}/leaderboard/species?span=${encodeURIComponent(span)}`, {
+    const params = new URLSearchParams({ span: span ?? 'week' });
+    appendCustomRange(params, span, range);
+    const response = await apiFetch(`${API_BASE}/leaderboard/species?${params.toString()}`, {
         signal,
         timeoutMs: 15_000
     });
@@ -23,9 +37,11 @@ export type LeaderboardPortrait = LeaderboardPortraitsResponse['portraits'][numb
 export async function fetchLeaderboardPortraits(
     span: LeaderboardSpan = 'month',
     signal?: AbortSignal,
-    limit?: number
+    limit?: number,
+    range?: LeaderboardDateRange
 ): Promise<LeaderboardPortraitsResponse> {
-    const params = new URLSearchParams({ span });
+    const params = new URLSearchParams({ span: span ?? 'month' });
+    appendCustomRange(params, span, range);
     if (limit !== undefined) params.set('limit', String(limit));
     const response = await apiFetch(`${API_BASE}/leaderboard/portraits?${params.toString()}`, {
         signal,
@@ -40,10 +56,11 @@ export type DetectionsActivityHeatmapResponse = paths['/api/stats/detections/act
 
 export async function fetchDetectionsTimelineSpan(
     span: LeaderboardSpan = 'week',
-    opts: { includeWeather?: boolean; compareSpecies?: string[]; signal?: AbortSignal } = {}
+    opts: { includeWeather?: boolean; compareSpecies?: string[]; startDate?: string; endDate?: string; signal?: AbortSignal } = {}
 ): Promise<DetectionsTimelineSpanResponse> {
     const params = new URLSearchParams();
-    params.set('span', span);
+    params.set('span', span ?? 'week');
+    appendCustomRange(params, span, opts);
     if (opts.includeWeather) params.set('include_weather', 'true');
     for (const species of opts.compareSpecies ?? []) {
         if (species) params.append('compare_species', species);
@@ -57,10 +74,12 @@ export async function fetchDetectionsTimelineSpan(
 export async function fetchDetectionsActivityHeatmapSpan(
     span: LeaderboardSpan = 'week',
     signal?: AbortSignal,
-    species?: string | null
+    species?: string | null,
+    range?: LeaderboardDateRange
 ): Promise<DetectionsActivityHeatmapResponse> {
     const params = new URLSearchParams();
-    params.set('span', span);
+    params.set('span', span ?? 'week');
+    appendCustomRange(params, span, range);
     if (species) params.set('species', species);
     const response = await apiFetch(`${API_BASE}/stats/detections/activity-heatmap?${params.toString()}`, {
         signal,

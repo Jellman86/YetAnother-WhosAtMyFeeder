@@ -1,7 +1,17 @@
 import type { LeaderboardSpan, LeaderboardSpeciesResponse } from '../api';
+import type { CustomDateRange } from '../utils/custom-date-range';
 
-/** The Leaderboard's periods, shortest first. `day` is the last 24 hours, kept for old links. */
-export const LEADERBOARD_SPANS: readonly LeaderboardSpan[] = ['today', 'day', 'week', 'month', 'all'];
+/** The Leaderboard's periods, shortest first, with Custom last as in Explorer. `day` is the last 24 hours, kept for old links. */
+export const LEADERBOARD_SPANS: readonly NonNullable<LeaderboardSpan>[] = ['today', 'day', 'week', 'month', 'all', 'custom'];
+
+/** Identifies the chosen window uniquely, including distinct custom date pairs. */
+export function leaderboardPeriodKey(
+    span: NonNullable<LeaderboardSpan>,
+    customRange?: CustomDateRange | null
+): string {
+    if (span !== 'custom') return span;
+    return customRange ? `custom:${customRange.start}:${customRange.end}` : 'custom:invalid';
+}
 
 type SourceMode = 'seen' | 'heard' | 'both';
 

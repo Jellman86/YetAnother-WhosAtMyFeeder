@@ -205,3 +205,32 @@ it('reads the page it is moved to, rather than showing a page past the end', asy
     // The moved request is a new question: its rows replace the empty page's.
     expect(begin).toHaveBeenLastCalledWith({ refreshing: false });
 });
+
+it('aborts in-flight requests immediately when a new load starts or the loader is disposed', async () => {
+    const signals: AbortSignal[] = [];
+    const loader = createAudioHistoryLoader({
+        fetchHistory: (_request, signal) => {
+            if (signal) signals.push(signal);
+            return new Promise(() => undefined);
+        },
+        fetchSummary: async () => summary('Robin'),
+        fetchHeatmap: async () => grid(1),
+        begin: vi.fn(),
+        apply: vi.fn(),
+        clear: vi.fn(),
+        fail: vi.fn(),
+        finish: vi.fn()
+    });
+
+    void loader.load();
+    expect(signals).toHaveLength(1);
+    expect(signals[0].aborted).toBe(false);
+
+    void loader.load();
+    expect(signals).toHaveLength(2);
+    expect(signals[0].aborted).toBe(true);
+    expect(signals[1].aborted).toBe(false);
+
+    loader.dispose();
+    expect(signals[1].aborted).toBe(true);
+});

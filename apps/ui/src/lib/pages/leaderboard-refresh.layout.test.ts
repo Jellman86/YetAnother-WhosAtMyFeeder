@@ -130,7 +130,7 @@ describe('leaderboard field-journal layout', () => {
     });
 
     it('reads All time from the same route as every other range, so the unit never changes (#1148)', () => {
-        expect(leaderboardSource).toContain('fetchLeaderboardSpecies(requestedSpan, controller.signal),');
+        expect(leaderboardSource).toContain('fetchLeaderboardSpecies(requestedSpan, controller.signal, requestedRange),');
         // The older all-species list knows captures only; asking it made All time switch units.
         expect(leaderboardSource).not.toContain('fetchSpecies(');
         expect(leaderboardSource).not.toContain('countsAreVisits = false;');
@@ -181,7 +181,7 @@ describe('leaderboard field-journal layout', () => {
 
     it('can show one species\' weekly pattern, and never labels data it is not showing', () => {
         expect(leaderboardSource).toContain('data-leaderboard-heatmap-species');
-        expect(leaderboardSource).toContain('fetchDetectionsActivityHeatmapSpan(requestedSpan, controller.signal, requested)');
+        expect(leaderboardSource).toContain('fetchDetectionsActivityHeatmapSpan(requestedSpan, controller.signal, requested, requestedRange ?? undefined)');
         expect(leaderboardSource).toContain('let shownHeatmap = $derived(heatmapSpecies ? currentSpeciesHeatmap : activityHeatmap)');
         expect(leaderboardSource).toContain('shownHeatmap?.species');
     });
