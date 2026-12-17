@@ -856,3 +856,32 @@ main()
         if process.returncode is None:
             process.kill()
             await process.wait()
+
+
+@pytest.mark.asyncio
+async def test_crop_record_fault_suppresses_quarantine_when_runtime_not_accepting(tmp_path):
+    from types import SimpleNamespace
+    from app.services.crop_process_session import _Session, _runtime, open_crop_processes
+
+    profile = {
+        "operation": "crop_detector",
+        "model_id": "shutdown-window",
+        "provider": "intel_gpu",
+        "runtime_signature": "test-runtime",
+        "model_sha256": "c" * 64,
+    }
+    guard = NativeCrashQuarantine(lambda: profile, root=tmp_path / "incidents")
+    detector = _Session(tmp_path / "shutdown-window", "intel_gpu", [sys.executable], profile, guard, 5, 10)
+    detector.process = SimpleNamespace(returncode=-6)
+    detector._terminated_by_owner = False
+    rt = _runtime()
+    previous = rt.accepting
+    try:
+        rt.accepting = False
+        await detector.record_fault()
+        assert detector.fault_recorded is True
+        assert list((tmp_path / "incidents").glob("*.json")) == []
+    finally:
+        rt.accepting = previous
+        if previous:
+            open_crop_processes()

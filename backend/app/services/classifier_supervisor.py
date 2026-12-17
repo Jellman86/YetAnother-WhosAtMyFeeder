@@ -728,6 +728,8 @@ class ClassifierSupervisor:
                     raise ClassifierWorkerExitedError("Classifier supervisor is shutting down")
                 await worker.start()
                 await worker.wait_until_ready(timeout_seconds=ready_timeout_seconds)
+            if self._shutting_down:
+                raise ClassifierWorkerExitedError("Classifier supervisor is shutting down")
             self._record_worker_runtime(priority, worker)
             if self._metrics[priority]["last_exit_reason"] == "native_runtime_quarantined":
                 self._metrics[priority]["last_exit_reason"] = None

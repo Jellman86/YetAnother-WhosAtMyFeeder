@@ -253,28 +253,15 @@ classifier_worker_process.main()
 
 
 @pytest.mark.asyncio
-@pytest.mark.skipif(not hasattr(os := __import__("os"), "waitid"), reason="POSIX waitid contract")
-async def test_restart_pool_still_quarantines_unreaped_sigabrt_in_reap_race_window(monkeypatch, tmp_path):
-    import os
-    import threading
-    import time
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal contract")
+async def test_restart_pool_still_quarantines_unreaped_sigabrt_in_reap_race_window(tmp_path):
     from app.services.classifier_worker_client import ClassifierWorkerClient
     from app.services.native_crash_quarantine import NativeCrashQuarantine, NativeCrashQuarantinedError
-
-    release = threading.Event()
-    real_waitpid = os.waitpid
-
-    def gated_waitpid(pid: int, options: int):
-        if options == 0:
-            release.wait(10)
-        return real_waitpid(pid, options)
-
-    monkeypatch.setattr(os, "waitpid", gated_waitpid)
 
     profile = {"model_id": "bird", "provider": "intel_gpu"}
     policy = NativeCrashQuarantine(lambda: dict(profile), root=tmp_path)
     program = """
-import json, os, resource, signal, sys, time
+import json, os, resource, signal, sys
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 sys.stdout.write(json.dumps({"type": "ready", "worker_generation": 1, "runtime": {"active_provider": "intel_gpu"}}) + "\\n")
 sys.stdout.flush()
@@ -282,6 +269,7 @@ sys.stdin.readline()
 os.kill(os.getpid(), signal.SIGABRT)
 """
     spawned: list[asyncio.subprocess.Process] = []
+    release_drain = asyncio.Event()
 
     async def process_factory(**_kwargs):
         proc = await asyncio.create_subprocess_exec(
@@ -295,8 +283,13 @@ os.kill(os.getpid(), signal.SIGABRT)
         spawned.append(proc)
         return proc
 
+    class _GatedDrainClient(ClassifierWorkerClient):
+        async def _stderr_loop(self) -> None:
+            await super()._stderr_loop()
+            await release_drain.wait()
+
     async def worker_factory(*, worker_name: str, worker_generation: int, **_kwargs):
-        return ClassifierWorkerClient(
+        return _GatedDrainClient(
             worker_name=worker_name,
             worker_generation=worker_generation,
             heartbeat_timeout_seconds=5,
@@ -315,13 +308,10 @@ os.kill(os.getpid(), signal.SIGABRT)
     try:
         await supervisor.start("live")
         proc = spawned[0]
-        # Trigger a genuine SIGABRT while the reaper is gated so exit_code stays None.
+        # Trigger a genuine SIGABRT while stderr drain keeps exit_code as None in get_status().
         proc.stdin.write(b"crash\n")
         await proc.stdin.drain()
-        deadline = time.monotonic() + 10
-        while os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
-            assert time.monotonic() < deadline, "child never aborted"
-            await asyncio.sleep(0.01)
+        await asyncio.wait_for(proc.wait(), 5)
 
         worker = supervisor._slots["live"][0].worker
         assert worker is not None
@@ -329,14 +319,15 @@ os.kill(os.getpid(), signal.SIGABRT)
 
         restart_task = asyncio.create_task(supervisor.restart_pool("live"))
         await asyncio.sleep(0.05)
-        release.set()
+        release_drain.set()
         await asyncio.wait_for(restart_task, 10)
 
+        assert worker.get_status()["signalled_by_owner"] is False
         assert list(tmp_path.glob("*.json"))
         with pytest.raises(NativeCrashQuarantinedError):
             policy.guard()
     finally:
-        release.set()
+        release_drain.set()
         await supervisor.shutdown()
 
 
