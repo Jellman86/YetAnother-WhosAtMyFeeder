@@ -1,7 +1,7 @@
 import { toLocalYMD } from './date-only';
 
 /** Maximum day difference between start and end, matching Explorer's backend filter cap. */
-export const MAX_CUSTOM_RANGE_DAYS = 365;
+const MAX_CUSTOM_RANGE_DAYS = 365;
 
 /** Inclusive calendar days (`YYYY-MM-DD`) chosen for a custom date range. */
 export interface CustomDateRange {
