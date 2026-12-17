@@ -1,0 +1,1 @@
+- Stopping, restarting, or updating the container no longer puts Intel GPU inference into CPU recovery on the next start. Classifier, crop, and Garden workers now exit cleanly on shutdown signals without running unstable native GPU teardown hooks, and worker supervisors no longer record crash quarantine files for intentional stops or pool restarts (#1306).

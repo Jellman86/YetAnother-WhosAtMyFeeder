@@ -2,6 +2,7 @@
 
 import os
 import queue
+import signal
 import sys
 import threading
 from typing import Any
@@ -63,7 +64,15 @@ def _disable_vendor_telemetry() -> None:
     OptInChecker.check = decline
 
 
+def _install_clean_sigterm_handler() -> None:
+    """Restore default SIGTERM termination without triggering native GPU teardown."""
+    if not hasattr(signal, "SIGTERM"):
+        return
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
+
 def main() -> None:
+    _install_clean_sigterm_handler()
     writer = os.fdopen(os.dup(sys.stdout.fileno()), "wb", closefd=True)
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
     requests: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=1)
@@ -90,6 +99,9 @@ def main() -> None:
         session = service._create_native_session(
             request["model_path"], provider=request["provider"], model_id="crop-worker"
         )
+        # Re-install after native session init in case a vendor GPU runtime
+        # registered its own SIGTERM handler during model compilation.
+        _install_clean_sigterm_handler()
 
         def ports(values: list[Any]) -> list[dict[str, Any]]:
             return [

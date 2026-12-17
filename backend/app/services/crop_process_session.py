@@ -114,6 +114,7 @@ class _Session:
         self.stderr_task: asyncio.Task | None = None
         self.closed = False
         self.fault_recorded = False
+        self._terminated_by_owner = False
         self.close_task: asyncio.Task[None] | None = None
         self.lock = asyncio.Lock()
         self.metadata: dict[str, Any] = {}
@@ -130,6 +131,7 @@ class _Session:
         self._check_launch_allowed()
         self.closed = False
         self.fault_recorded = False
+        self._terminated_by_owner = False
         self.close_task = None
         self.process = None
         _runtime().sessions.add(self)
@@ -237,6 +239,8 @@ class _Session:
     async def record_fault(self) -> None:
         if self.process is not None and self.process.returncode is not None and not self.fault_recorded:
             self.fault_recorded = True
+            if self._terminated_by_owner or not _runtime().accepting:
+                return
             self.quarantine.remember(self.profile, self.process.returncode)
             await asyncio.to_thread(self.quarantine.record, self.profile, self.process.returncode)
 
@@ -273,7 +277,8 @@ class _Session:
                     await asyncio.wait_for(asyncio.shield(self.process.wait()), 0.05)
                 except TimeoutError:
                     try:
-                        terminate_child(self.process)
+                        if terminate_child(self.process):
+                            self._terminated_by_owner = True
                     except ProcessLookupError:
                         pass
             try:

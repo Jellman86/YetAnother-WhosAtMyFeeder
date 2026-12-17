@@ -7,6 +7,7 @@ the exception type and exits non-zero, so the parent replaces the process.
 from collections.abc import Callable, Hashable
 import json
 import os
+import signal
 import sys
 from typing import Any, Generic, TypeVar
 
@@ -32,10 +33,19 @@ class BoundModel(Generic[Model]):
         return self._bound[1]
 
 
+def _install_clean_sigterm_handler() -> None:
+    """Restore default SIGTERM termination without triggering native GPU teardown."""
+    if not hasattr(signal, "SIGTERM") or signal.getsignal(signal.SIGTERM) == signal.SIG_IGN:
+        return
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
+
 def serve(prefix: str, handle: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+    _install_clean_sigterm_handler()
     # Native libraries may print to stdout; only results may reach the parent's protocol pipe.
     protocol = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8")
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+    reinstalled_after_load = False
     while line := sys.stdin.buffer.readline(REQUEST_LIMIT_BYTES):
         try:
             if not line.endswith(b"\n"):
@@ -45,6 +55,10 @@ def serve(prefix: str, handle: Callable[[dict[str, Any]], dict[str, Any]]) -> No
             # No source paths, media, identities or provider stderr enter logs: only the type.
             protocol.write("WORKER_ERROR:" + type(error).__name__ + "\n")
             protocol.flush()
-            sys.exit(1)
+            os._exit(1)
+        if not reinstalled_after_load:
+            _install_clean_sigterm_handler()
+            reinstalled_after_load = True
         protocol.write(reply)
         protocol.flush()
+    os._exit(0)

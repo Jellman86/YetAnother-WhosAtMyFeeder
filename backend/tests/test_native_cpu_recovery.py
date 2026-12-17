@@ -982,3 +982,79 @@ async def test_expanded_gpu_incident_preserves_cpu_recovery_but_not_a_failed_cpu
     policy.remember_retirement(source | {"provider": "cpu"})
     with pytest.raises(NativeCpuRecoveryUnavailable):
         instance._cpu_profile(source)
+
+
+@pytest.mark.asyncio
+async def test_shutdown_abort_of_live_cpu_worker_does_not_quarantine_cpu_profile(tmp_path):
+    worker = Worker()
+
+    async def abort_on_kill():
+        worker.exit_code = -signal.SIGABRT
+        worker.closed = True
+
+    worker.kill = abort_on_kill
+    policy = NativeCrashQuarantine(lambda: dict(PROFILE), root=tmp_path)
+    policy.record(PROFILE, -signal.SIGSEGV)
+    runner = NativeCpuRecovery(lambda: dict(PROFILE), policy, worker_factory=lambda: worker)
+
+    assert await classify(runner)
+    assert len(list(tmp_path.glob("*.json"))) == 1
+
+    await runner.shutdown()
+
+    assert len(list(tmp_path.glob("*.json"))) == 1
+    assert policy.guard(PROFILE | {"provider": "cpu"}) == PROFILE | {"provider": "cpu"}
+
+
+@pytest.mark.asyncio
+async def test_refresh_profile_abort_of_live_cpu_worker_does_not_quarantine_cpu_profile(tmp_path):
+    worker = Worker()
+
+    async def abort_on_kill():
+        worker.exit_code = -signal.SIGABRT
+        worker.closed = True
+
+    worker.kill = abort_on_kill
+    policy = NativeCrashQuarantine(lambda: dict(PROFILE), root=tmp_path)
+    policy.record(PROFILE, -signal.SIGSEGV)
+    runner = NativeCpuRecovery(lambda: dict(PROFILE), policy, worker_factory=lambda: worker)
+
+    assert await classify(runner)
+    runner._profile_getter = lambda: PROFILE | {"model_id": "new-model"}
+    await runner.refresh_profile()
+
+    assert len(list(tmp_path.glob("*.json"))) == 1
+    assert policy.guard(PROFILE | {"provider": "cpu"}) == PROFILE | {"provider": "cpu"}
+    await runner.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_refresh_profile_cleanup_retry_preserves_fault_suppression(tmp_path):
+    worker = Worker()
+    first_attempt = True
+
+    async def flaky_abort_on_kill():
+        nonlocal first_attempt
+        if first_attempt:
+            first_attempt = False
+            raise TimeoutError("kill still waiting")
+        worker.exit_code = -signal.SIGABRT
+        worker.closed = True
+
+    worker.kill = flaky_abort_on_kill
+    policy = NativeCrashQuarantine(lambda: dict(PROFILE), root=tmp_path)
+    policy.record(PROFILE, -signal.SIGSEGV)
+    runner = NativeCpuRecovery(lambda: dict(PROFILE), policy, worker_factory=lambda: worker)
+
+    assert await classify(runner)
+    runner._profile_getter = lambda: PROFILE | {"model_id": "new-model"}
+    with pytest.raises(TimeoutError, match="kill still waiting"):
+        await runner.refresh_profile()
+    assert runner._cleanup_pending is True
+
+    # Retry via _close_worker() with default args (as in run() cleanup retry):
+    await runner._close_worker()
+
+    assert len(list(tmp_path.glob("*.json"))) == 1
+    assert policy.guard(PROFILE | {"provider": "cpu"}) == PROFILE | {"provider": "cpu"}
+    await runner.shutdown()
