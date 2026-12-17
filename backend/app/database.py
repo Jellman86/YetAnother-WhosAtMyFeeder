@@ -250,19 +250,43 @@ def _backup_db(
         return None
 
 
-def _load_alembic_script(backend_dir: str) -> Any:
+def _resolve_catalog_db_path(db_path: str | None = None) -> Path:
+    """Resolve the paired species catalogue SQLite path alongside the main database."""
+    configured = os.environ.get("SPECIES_CATALOG_PATH")
+    if configured:
+        return Path(configured)
+    if db_path:
+        return Path(db_path).expanduser().parent / "species_catalog.db"
+    return Path("/data/species_catalog.db")
+
+
+def _backup_catalog_db(
+    db_path: str | None = None,
+    *,
+    retention: int = DEFAULT_PRE_MIGRATION_BACKUP_RETENTION,
+) -> Optional[str]:
+    """Snapshot the paired species_catalog.db before migrations so owner species renames are protected."""
+    catalog_path = _resolve_catalog_db_path(db_path)
+    if not catalog_path.is_file():
+        return None
+    if db_path and catalog_path.resolve() == Path(db_path).expanduser().resolve():
+        return None
+    return _backup_db(str(catalog_path), retention=retention)
+
+
+def _load_alembic_script(backend_dir: str, ini_filename: str = "alembic.ini") -> Any:
     """Load Alembic's ScriptDirectory resolving relative script_location against ``backend_dir``."""
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
-    cfg = Config(os.path.join(backend_dir, "alembic.ini"))
+    cfg = Config(os.path.join(backend_dir, ini_filename))
     script_location = cfg.get_main_option("script_location")
     if script_location and not os.path.isabs(script_location):
         cfg.set_main_option("script_location", os.path.join(backend_dir, script_location))
     return ScriptDirectory.from_config(cfg)
 
 
-def _has_pending_migrations(backend_dir: str, db_path: str) -> bool:
+def _has_pending_migrations_for_ini(backend_dir: str, db_path: str, ini_filename: str = "alembic.ini") -> bool:
     """Return True when Alembic has pending migrations to apply to ``db_path``.
 
     Avoids creating a full SQLite pre-migration snapshot on every container
@@ -276,7 +300,7 @@ def _has_pending_migrations(backend_dir: str, db_path: str) -> bool:
     if not src.exists():
         return True
     try:
-        script = _load_alembic_script(backend_dir)
+        script = _load_alembic_script(backend_dir, ini_filename=ini_filename)
         expected_heads = set(script.get_heads())
         if len(expected_heads) != 1:
             return True
@@ -305,6 +329,17 @@ def _has_pending_migrations(backend_dir: str, db_path: str) -> bool:
         # any migration here, and creating a backup would prune real restore points.
         return False
     return True
+
+
+def _has_pending_migrations(backend_dir: str, db_path: str) -> bool:
+    """Return True when the main speciesid.db Alembic stream has pending migrations."""
+    return _has_pending_migrations_for_ini(backend_dir, db_path, ini_filename="alembic.ini")
+
+
+def _has_pending_catalog_migrations(catalog_path: str, backend_dir: str | None = None) -> bool:
+    """Return True when the species_catalog.db Alembic stream has pending migrations."""
+    resolved_backend_dir = backend_dir or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return _has_pending_migrations_for_ini(resolved_backend_dir, catalog_path, ini_filename="alembic_catalog.ini")
 
 
 def _db_is_ahead_of_codebase(db_versions: set, backend_dir: str) -> bool:
@@ -841,6 +876,7 @@ async def init_db():
             log.info("Database schema has no pending migrations; skipping pre-migration backup")
         else:
             backup_path = await asyncio.to_thread(_backup_db, db_path)
+            await asyncio.to_thread(_backup_catalog_db, db_path)
 
         log.info("Running database migrations...")
         try:

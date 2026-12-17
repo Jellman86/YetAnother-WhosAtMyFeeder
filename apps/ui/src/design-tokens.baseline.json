@@ -345,8 +345,8 @@
     "arbitrary": 0
   },
   "lib/components/settings/DataSettings.svelte": {
-    "palette": 43,
-    "dark": 21,
+    "palette": 39,
+    "dark": 19,
     "arbitrary": 0
   },
   "lib/components/settings/DetectionSettings.svelte": {

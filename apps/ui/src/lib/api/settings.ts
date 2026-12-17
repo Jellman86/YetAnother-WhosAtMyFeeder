@@ -341,19 +341,21 @@ export async function updateSettings(settings: SettingsUpdate): Promise<{ status
     return result;
 }
 
-export interface ConfigBackupImportResult {
-    status: 'imported' | string;
-    changed_fields: string[];
-}
+export type ConfigBackupImportResult = components['schemas']['SettingsImportResponse'];
 
-export async function exportConfigBackup(): Promise<{ blob: Blob; filename: string }> {
-    const response = await apiFetch(`${API_BASE}/settings/export`);
+export async function exportConfigBackup(options?: { includeSecrets?: boolean }): Promise<{ blob: Blob; filename: string }> {
+    const includeSecrets = options?.includeSecrets ?? true;
+    const url = includeSecrets
+        ? `${API_BASE}/settings/export`
+        : `${API_BASE}/settings/export?include_secrets=false`;
+    const response = await apiFetch(url);
     if (!response.ok) {
         await handleResponse<never>(response);
     }
     const disposition = response.headers.get('Content-Disposition') || '';
     const filenameMatch = /filename="?([^";]+)"?/i.exec(disposition);
-    const filename = filenameMatch?.[1] || 'yawamf-config-backup.json';
+    const fallbackFilename = includeSecrets ? 'yawamf-config-backup.json' : 'yawamf-config-backup-redacted.json';
+    const filename = filenameMatch?.[1] || fallbackFilename;
     return {
         blob: await response.blob(),
         filename,

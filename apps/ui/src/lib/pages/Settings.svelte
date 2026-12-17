@@ -57,7 +57,7 @@
         type PurgeMissingMediaResult,
         type RecordingClipCapability
     } from '../api';
-    import { SettingsSaveRejected, type BlockedSpeciesEntry, type ClassificationImageSource, type NotificationSpeciesFilterMode, type Settings as SettingsPayload, type SettingsUpdate } from '../api/settings';
+    import { SettingsSaveRejected, type BlockedSpeciesEntry, type ClassificationImageSource, type ConfigBackupImportResult, type NotificationSpeciesFilterMode, type Settings as SettingsPayload, type SettingsUpdate } from '../api/settings';
     import { ApiRequestError, onRequestsIdle } from '../api/core';
     import { themeStore, type Theme } from '../stores/theme.svelte';
     import { settingsStore } from '../stores/settings.svelte';
@@ -1185,6 +1185,7 @@
     let clearingFeedback = $state(false);
     let exportingConfigBackup = $state(false);
     let importingConfigBackup = $state(false);
+    let configImportFeedback = $state.raw<ConfigBackupImportResult | null>(null);
     let analyzingUnknowns = $state(false);
     let analysisTotal = $state(0);
     let analysisStatus = $state<AnalysisStatus | null>(null);
@@ -2261,20 +2262,22 @@
         }
     }
 
-    async function handleExportConfigBackup() {
-        const confirmed = await confirmAction({
-            title: $_('settings.data.config_backup_export', { default: 'Export Config' }),
-            message: $_('settings.data.config_backup_export_confirm', {
-                default: 'This backup includes secrets such as tokens, webhooks, passwords, and auth secrets. Store it somewhere private?'
-            }),
-            confirmLabel: $_('settings.data.config_backup_export_confirm_button', { default: 'Export backup' }),
-            tone: 'default'
-        });
-        if (!confirmed) return;
+    async function handleExportConfigBackup(includeSecrets = true) {
+        if (includeSecrets) {
+            const confirmed = await confirmAction({
+                title: $_('settings.data.config_backup_export', { default: 'Export settings' }),
+                message: $_('settings.data.config_backup_export_confirm', {
+                    default: 'This backup includes passwords, API keys, webhooks, and tokens in plain text. Store it somewhere private?'
+                }),
+                confirmLabel: $_('settings.data.config_backup_export_confirm_button', { default: 'Export settings' }),
+                tone: 'default'
+            });
+            if (!confirmed) return;
+        }
 
         exportingConfigBackup = true;
         try {
-            const { blob, filename } = await exportConfigBackup();
+            const { blob, filename } = await exportConfigBackup({ includeSecrets });
             const url = URL.createObjectURL(blob);
             const link = document.createElement('a');
             link.href = url;
@@ -2283,9 +2286,14 @@
             link.click();
             link.remove();
             URL.revokeObjectURL(url);
-            notify('success', $_('settings.data.config_backup_exported', { default: 'Configuration backup exported.' }));
+            notify(
+                'success',
+                includeSecrets
+                    ? $_('settings.data.config_backup_exported', { default: 'Settings backup exported.' })
+                    : $_('settings.data.config_backup_exported_redacted', { default: 'Settings backup exported without secrets.' })
+            );
         } catch (e) {
-            notify('error', getErrorMessage(e) || $_('settings.data.config_backup_export_error', { default: 'Failed to export configuration backup' }));
+            notify('error', getErrorMessage(e) || $_('settings.data.config_backup_export_error', { default: 'Could not export the settings backup. Try again or check Health for errors.' }));
         } finally {
             exportingConfigBackup = false;
         }
@@ -2293,11 +2301,11 @@
 
     async function handleImportConfigBackup(file: File) {
         const confirmed = await confirmAction({
-            title: $_('settings.data.config_backup_import', { default: 'Import Config' }),
+            title: $_('settings.data.config_backup_import', { default: 'Import settings' }),
             message: $_('settings.data.config_backup_import_confirm', {
-                default: 'Importing this backup replaces the current YA-WAMF configuration, including secrets. This installation keeps its own sign-in sessions and the key for its stored OAuth tokens. Continue?'
+                default: 'Importing this backup replaces the current YA-WAMF settings. This install keeps its own signing keys and stored OAuth token key, and preserves existing secrets when importing a redacted backup. If sign-in credentials change, active sessions will be signed out and you will need to sign back in. Continue?'
             }),
-            confirmLabel: $_('settings.data.config_backup_import_confirm_button', { default: 'Replace configuration' })
+            confirmLabel: $_('settings.data.config_backup_import_confirm_button', { default: 'Replace settings' })
         });
         if (!confirmed) return;
 
@@ -2305,17 +2313,57 @@
         try {
             const payload = JSON.parse(await file.text());
             const result = await importConfigBackup(payload);
-            await settingsStore.load();
-            await loadSettings(true);
-            rereadAfterSave();
-            notify('success', $_('settings.data.config_backup_imported', {
-                    values: { count: result.changed_fields.length },
-                    default: 'Configuration backup imported ({count, plural, one {# section changed} other {# sections changed}}). Run a backfill when you are ready.'
+            configImportFeedback = result;
+            fieldErrors = [];
+            saveProblem = null;
+            forgetKeptDraft();
+
+            if (result.reauth_required) {
+                notify('success', $_('settings.data.config_backup_imported_reauth', {
+                    default: 'Settings imported. Please sign in with the imported credentials.'
                 }));
+                authStore.handleAuthError();
+                await authStore.loadStatus();
+                if (authStore.authRequired && !authStore.isAuthenticated) {
+                    authStore.requestLogin();
+                }
+                return;
+            }
+
+            try {
+                await authStore.loadStatus();
+                if (authStore.authRequired && !authStore.isAuthenticated) {
+                    notify('success', $_('settings.data.config_backup_imported_reauth', {
+                        default: 'Settings imported. Please sign in with the imported credentials.'
+                    }));
+                    authStore.requestLogin();
+                    return;
+                }
+                await loadSettings(true);
+                rereadAfterSave();
+                await Promise.all([loadMaintenanceStats(), loadCacheStats(), loadClassifierStatus()]);
+                notify('success', $_('settings.data.config_backup_imported', {
+                    values: { count: result.changed_fields.length },
+                    default: 'Settings imported ({count, plural, one {# section changed} other {# sections changed}}).'
+                }));
+            } catch (refreshError) {
+                if (refreshError instanceof ApiRequestError && refreshError.status === 401) {
+                    notify('success', $_('settings.data.config_backup_imported_reauth', {
+                        default: 'Settings imported. Please sign in with the imported credentials.'
+                    }));
+                    authStore.handleAuthError();
+                    await authStore.loadStatus();
+                    if (authStore.authRequired && !authStore.isAuthenticated) {
+                        authStore.requestLogin();
+                    }
+                    return;
+                }
+                throw refreshError;
+            }
         } catch (e) {
             const text = e instanceof SyntaxError
-                ? $_('settings.data.config_backup_invalid_json', { default: 'The selected file is not valid JSON.' })
-                : getErrorMessage(e) || $_('settings.data.config_backup_import_error', { default: 'Failed to import configuration backup' });
+                ? $_('settings.data.config_backup_invalid_json', { default: 'The selected file is not valid JSON. Choose an unmodified YA-WAMF backup file.' })
+                : getErrorMessage(e) || $_('settings.data.config_backup_import_error', { default: 'Could not import the settings backup. Check the file and try again.' });
             notify('error', text);
         } finally {
             importingConfigBackup = false;
@@ -3031,7 +3079,11 @@
 
     onMount(() => subscribeSettingsChanged((changedFields) => {
         if (blockedListsMayHaveChanged(changedFields)) noticeBlockedListsChanged();
-        if (changedFields === null || changedFields.includes('secondary_model_id')) {
+        if (
+            changedFields === null
+            || changedFields.includes('secondary_model_id')
+            || changedFields.includes('classification')
+        ) {
             void reconcileExternalSecondaryModelChange();
         }
     }));
@@ -3959,6 +4011,7 @@
                 {cleaningCache}
                 {exportingConfigBackup}
                 {importingConfigBackup}
+                {configImportFeedback}
                 {handleCleanup}
                 {handlePurgeMissingMedia}
                 {handleCacheCleanup}

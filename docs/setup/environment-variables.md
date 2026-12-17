@@ -48,7 +48,7 @@ settings and do not follow the `SECTION__FIELD` precedence rules above.
 | --- | --- | --- |
 | `YA_WAMF_API_KEY` | _(unset)_ | Deprecated owner API-key authentication, accepted via `X-API-Key`. Prefer the owner login; public/auth routes follow their own access rules. |
 | `CONFIG_FILE` | `/config/config.json` | Path to the persisted config file. |
-| `DB_PRE_MIGRATION_BACKUP_RETENTION` | `10` | Number of newest automatic pre-migration database backups to keep; values below `1` still retain one restore point. Manual backups are unaffected. |
+| `DB_PRE_MIGRATION_BACKUP_RETENTION` | `10` | Number of newest automatic pre-migration backups to keep for each database (`speciesid.db` and `species_catalog.db`); values below `1` still retain one restore point. Manual backups are unaffected. |
 | `DB_POOL_SIZE` | `5` | Database connections shared by every request. Each carries its own 64 MB page cache, so raising this costs memory. |
 | `DB_POOL_ACQUIRE_TIMEOUT_SECONDS` | `60` | How long a request waits for a free connection before being refused with `503`. Unless set explicitly, derives twice `DB_BUSY_TIMEOUT_MS` in seconds; an overloaded request may still exhaust that wait. Detection ingest always waits regardless of this setting. `0` waits indefinitely. |
 | `DB_POOL_SLOW_HOLD_WARN_MS` | `1000` | Log a warning naming any code that keeps a connection longer than this. Use the label to investigate slow queries or work held inside a connection. |

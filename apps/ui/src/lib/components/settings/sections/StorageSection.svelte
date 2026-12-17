@@ -42,6 +42,7 @@
         cleaningCache,
         exportingConfigBackup,
         importingConfigBackup,
+        configImportFeedback,
         handleCleanup,
         handlePurgeMissingMedia,
         handleCacheCleanup,
@@ -116,6 +117,7 @@
             {cleaningCache}
             {exportingConfigBackup}
             {importingConfigBackup}
+            {configImportFeedback}
             {handleCleanup}
             {handlePurgeMissingMedia}
             {handleCacheCleanup}
@@ -158,6 +160,7 @@
                 {cleaningCache}
                 {exportingConfigBackup}
                 {importingConfigBackup}
+                {configImportFeedback}
                 {handleCleanup}
                 {handlePurgeMissingMedia}
                 {handleCacheCleanup}

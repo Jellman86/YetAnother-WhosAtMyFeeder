@@ -271,3 +271,86 @@ async def test_init_db_skips_pre_migration_backup_at_head_and_backs_up_when_pend
     await database_module.init_db()
     await database_module.close_db()
     assert list(tmp_path.glob("speciesid.pre-migration-*.db")) == backups
+
+
+@pytest.mark.asyncio
+async def test_init_db_backs_up_paired_species_catalog_db_with_wal_overrides(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import subprocess
+    import sys
+    import app.database as database_module
+
+    backend_dir = Path(__file__).resolve().parents[1]
+    _head, previous = _alembic_heads(backend_dir)
+    db_path = tmp_path / "speciesid.db"
+    catalog_path = tmp_path / "species_catalog.db"
+
+    env = {**__import__("os").environ, "DB_PATH": str(db_path)}
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", previous],
+        cwd=str(backend_dir),
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    # Create a paired species_catalog.db with a WAL-committed owner override row.
+    with closing(sqlite3.connect(catalog_path)) as writer, writer:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        writer.execute("CREATE TABLE species_name_overrides (species_id TEXT PRIMARY KEY, common_name TEXT)")
+        writer.execute("INSERT INTO species_name_overrides VALUES ('sp-1', 'Garden Robin')")
+        writer.commit()
+
+    monkeypatch.delenv("YA_WAMF_TEST_DB_INITIALIZED", raising=False)
+    monkeypatch.delenv("SPECIES_CATALOG_PATH", raising=False)
+    monkeypatch.setenv("DB_PATH", str(db_path))
+
+    await database_module.init_db()
+    await database_module.close_db()
+
+    main_backups = list(tmp_path.glob("speciesid.pre-migration-*.db"))
+    catalog_backups = list(tmp_path.glob("species_catalog.pre-migration-*.db"))
+    assert len(main_backups) == 1
+    assert len(catalog_backups) == 1
+    with closing(sqlite3.connect(catalog_backups[0])) as restored:
+        assert restored.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert restored.execute("SELECT species_id, common_name FROM species_name_overrides").fetchall() == [
+            ("sp-1", "Garden Robin")
+        ]
+
+
+def test_ensure_catalog_ready_backs_up_species_catalog_when_catalog_migrations_pending(
+    tmp_path: Path,
+) -> None:
+    from app.services.species_catalog_migrations import upgrade_catalog
+    from app.services.species_catalog_store import ensure_catalog_ready
+
+    catalog_path = tmp_path / "species_catalog.db"
+    missing_seed = tmp_path / "no-seed.db"
+
+    # Build a migrated catalogue at head first.
+    upgrade_catalog(catalog_path, "head")
+    with closing(sqlite3.connect(catalog_path)) as conn, conn:
+        conn.execute("DELETE FROM alembic_version")
+        conn.execute("INSERT INTO alembic_version (version_num) VALUES ('0000_fake_old')")
+
+    # Because alembic_version is not at head, ensure_catalog_ready backs it up before migrating.
+    # Use a real empty DB without alembic_version so upgrade_catalog succeeds cleanly.
+    catalog_path.unlink()
+    with closing(sqlite3.connect(catalog_path)) as conn, conn:
+        conn.execute("CREATE TABLE legacy_note (note TEXT)")
+        conn.execute("INSERT INTO legacy_note VALUES ('keep me')")
+
+    status = ensure_catalog_ready(catalog_path=catalog_path, seed_path=missing_seed)
+    assert status.state.value == "ready"
+    backups = list(tmp_path.glob("species_catalog.pre-migration-*.db"))
+    assert len(backups) == 1
+
+    # Running again when already at catalog head creates no extra backup.
+    status_again = ensure_catalog_ready(catalog_path=catalog_path, seed_path=missing_seed)
+    assert status_again.state.value == "ready"
+    assert list(tmp_path.glob("species_catalog.pre-migration-*.db")) == backups

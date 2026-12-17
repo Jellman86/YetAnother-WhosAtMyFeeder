@@ -19552,10 +19552,36 @@
             "title": "Changed Fields",
             "type": "array"
           },
+          "env_overridden_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Env Overridden Fields",
+            "type": "array"
+          },
+          "reauth_required": {
+            "default": false,
+            "title": "Reauth Required",
+            "type": "boolean"
+          },
+          "restart_required_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Restart Required Fields",
+            "type": "array"
+          },
           "status": {
             "const": "imported",
             "title": "Status",
             "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
           }
         },
         "required": [
@@ -41571,8 +41597,22 @@
     },
     "/api/settings/export": {
       "get": {
-        "description": "Export the full persisted configuration, including secrets. Owner only.",
+        "description": "Export the persisted configuration as JSON, optionally redacting secrets. Owner only.",
         "operationId": "export_settings_api_settings_export_get",
+        "parameters": [
+          {
+            "description": "Include secrets in the clear when true; redact passwords, tokens, and API keys when false.",
+            "in": "query",
+            "name": "include_secrets",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "Include secrets in the clear when true; redact passwords, tokens, and API keys when false.",
+              "title": "Include Secrets",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -41581,6 +41621,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "security": [
