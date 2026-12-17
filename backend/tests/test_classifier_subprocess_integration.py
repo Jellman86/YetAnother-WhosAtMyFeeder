@@ -150,3 +150,147 @@ asyncio.run(run_worker_main(classify_fn=inference, worker_generation=int(sys.arg
             await asyncio.gather(request, return_exceptions=True)
         await supervisor.shutdown()
     assert all(process.returncode is not None for process in processes)
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX SIGTERM handling")
+async def test_worker_process_exits_zero_on_sigterm_without_running_atexit_hooks(monkeypatch):
+    import os
+    import signal
+    from app.services.classifier_worker_protocol import decode_protocol_message
+
+    env = {**os.environ, "YA_WAMF_CLASSIFIER_WORKER_TEST_MODE": "1"}
+    program = """
+import atexit, os, signal
+from app.services import classifier_worker_process
+
+def _abort_in_atexit():
+    os.abort()
+
+atexit.register(_abort_in_atexit)
+
+original_builder = classifier_worker_process._build_default_classify_fn
+
+def _builder_that_installs_bad_sigterm():
+    # Simulate a native runtime installing a broken SIGTERM handler during model load.
+    signal.signal(signal.SIGTERM, lambda _s, _f: os.abort())
+    return original_builder()
+
+classifier_worker_process._build_default_classify_fn = _builder_that_installs_bad_sigterm
+classifier_worker_process.main()
+"""
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        program,
+        "live-0",
+        "1",
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env=env,
+    )
+    try:
+        ready_line = await asyncio.wait_for(process.stdout.readline(), 10)
+        assert decode_protocol_message(ready_line)["type"] == "ready"
+        process.send_signal(signal.SIGTERM)
+        exit_code = await asyncio.wait_for(process.wait(), 5)
+        assert exit_code == 0
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+
+
+@pytest.mark.asyncio
+async def test_worker_process_exits_zero_on_stdin_eof_without_running_atexit_hooks():
+    import os
+    from app.services.classifier_worker_protocol import decode_protocol_message
+
+    env = {**os.environ, "YA_WAMF_CLASSIFIER_WORKER_TEST_MODE": "1"}
+    program = """
+import atexit, os
+from app.services import classifier_worker_process
+
+atexit.register(os.abort)
+classifier_worker_process.main()
+"""
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        program,
+        "live-0",
+        "1",
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env=env,
+    )
+    try:
+        ready_line = await asyncio.wait_for(process.stdout.readline(), 10)
+        assert decode_protocol_message(ready_line)["type"] == "ready"
+        process.stdin.close()
+        exit_code = await asyncio.wait_for(process.wait(), 5)
+        assert exit_code == 0
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux signal contract without macOS crash reporter")
+async def test_worker_process_does_not_mask_genuine_sigabrt_during_inference():
+    import os
+    import signal
+    from app.services.classifier_worker_protocol import (
+        build_classify_request,
+        decode_protocol_message,
+        encode_protocol_message,
+    )
+
+    env = {**os.environ, "YA_WAMF_CLASSIFIER_WORKER_TEST_MODE": "1"}
+    program = """
+import os, resource, signal
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+from app.services import classifier_worker_process
+
+def _crashing_builder():
+    def _crash(**_kwargs):
+        os.kill(os.getpid(), signal.SIGABRT)
+    return _crash
+
+classifier_worker_process._build_default_classify_fn = _crashing_builder
+classifier_worker_process.main()
+"""
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        program,
+        "live-0",
+        "1",
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env=env,
+    )
+    try:
+        ready_line = await asyncio.wait_for(process.stdout.readline(), 10)
+        assert decode_protocol_message(ready_line)["type"] == "ready"
+        req = build_classify_request(
+            worker_generation=1,
+            request_id="req-crash",
+            work_id="work-crash",
+            lease_token=1,
+            image_b64="payload",
+            camera_name=None,
+            model_id=None,
+        )
+        process.stdin.write(encode_protocol_message(req))
+        await process.stdin.drain()
+        exit_code = await asyncio.wait_for(process.wait(), 5)
+        assert exit_code == -signal.SIGABRT
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()

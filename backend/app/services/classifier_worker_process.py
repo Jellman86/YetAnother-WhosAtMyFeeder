@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import inspect
+import signal
 import sys
 from base64 import b64decode
 from io import BytesIO
@@ -488,14 +489,37 @@ def _build_default_classify_fn() -> Callable[..., list[dict[str, Any]]]:
     return _classify_fn
 
 
+def _install_clean_sigterm_handler() -> None:
+    """Exit immediately on intentional SIGTERM without running native C++ teardown.
+
+    OpenVINO Intel GPU / OpenCL / Level Zero runtimes can register native
+    teardown or signal hooks that abort with SIGABRT (longjmp) when a live
+    worker is stopped during container shutdown (#1306). Fault signals
+    (SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE) are intentionally untouched so
+    genuine runtime crashes still report their real exit code.
+    """
+    if not hasattr(signal, "SIGTERM"):
+        return
+
+    def _handle_sigterm(_signum: int, _frame: Any) -> None:
+        os._exit(0)
+
+    signal.signal(signal.SIGTERM, _handle_sigterm)
+
+
 def main() -> None:
     worker_generation = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     heartbeat_interval_seconds = float(os.getenv("CLASSIFIER_WORKER_HEARTBEAT_INTERVAL_SECONDS", "1.0"))
     protocol_stdout = os.fdopen(os.dup(sys.stdout.fileno()), "wb", closefd=True)
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+    _install_clean_sigterm_handler()
+    classify_fn = _build_default_classify_fn()
+    # Re-install after native runtime imports and model load in case a vendor
+    # library registered its own SIGTERM handler during initialisation.
+    _install_clean_sigterm_handler()
     worker = asyncio.run(
         run_worker_main(
-            classify_fn=(classify_fn := _build_default_classify_fn()),
+            classify_fn=classify_fn,
             classify_video_fn=getattr(classify_fn, "_video_classify_fn", None),
             worker_generation=worker_generation,
             heartbeat_interval_seconds=heartbeat_interval_seconds,
@@ -510,6 +534,13 @@ def main() -> None:
         # hook so the failed GPU objects are never destroyed in this
         # process; the OS reclaims them (#721).
         os._exit(WORKER_RETIREMENT_EXIT_CODE)
+    # Bypass CPython and native C++ atexit destructors on clean EOF / shutdown
+    # exit as well so OpenVINO GPU teardown cannot abort on the way out (#1306).
+    try:
+        sys.stderr.flush()
+    except Exception:
+        pass
+    os._exit(0)
 
 
 if __name__ == "__main__":

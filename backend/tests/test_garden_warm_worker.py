@@ -204,7 +204,11 @@ def await_stop(worker: GardenWarmWorker) -> None:
 
 async def reap(*processes) -> None:
     for process in processes:
-        process.kill()
+        if process.returncode is None:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
         await process.wait()
         process.stdin.close()
 
@@ -615,3 +619,46 @@ async def test_an_unusable_recording_is_a_result_and_keeps_the_motion_worker(mot
     assert result == {"outcome": "unusable_recording", "reason": "pixel_limit"}
     assert worker.pid == pid
     await worker.stop()
+
+
+@pytest.mark.asyncio
+async def test_garden_worker_exits_zero_on_sigterm_without_running_atexit_hooks(tmp_path):
+    import signal
+    import sys
+
+    script = tmp_path / "garden_sigterm.py"
+    script.write_text(
+        textwrap.dedent(
+            f"""
+            import atexit, os, signal, sys
+            sys.path.insert(0, {str(BACKEND)!r})
+            from app.services.garden_worker_loop import serve
+
+            atexit.register(os.abort)
+
+            def handle(_request):
+                signal.signal(signal.SIGTERM, lambda _s, _f: os.abort())
+                return {{"ok": True}}
+
+            serve("GARDEN_RESULT:", handle)
+            """
+        )
+    )
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        str(script),
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        process.stdin.write(b"{}\n")
+        await process.stdin.drain()
+        line = await asyncio.wait_for(process.stdout.readline(), 5)
+        assert line.startswith(b"GARDEN_RESULT:")
+        process.send_signal(signal.SIGTERM)
+        assert await asyncio.wait_for(process.wait(), 5) == 0
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()

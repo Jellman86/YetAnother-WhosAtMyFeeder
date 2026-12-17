@@ -19,29 +19,36 @@ from typing import Any
 _CAN_SIGNAL_WITHOUT_REAPING = hasattr(os, "waitid")
 
 
-def kill_child(process: Any) -> None:
-    _signal_child(process, kill=True)
+def kill_child(process: Any) -> bool:
+    return _signal_child(process, kill=True)
 
 
-def terminate_child(process: Any) -> None:
-    _signal_child(process, kill=False)
+def terminate_child(process: Any) -> bool:
+    return _signal_child(process, kill=False)
 
 
-def _signal_child(process: Any, *, kill: bool) -> None:
-    """Raises ProcessLookupError, as Process.kill does, if the child vanished."""
+def _signal_child(process: Any, *, kill: bool) -> bool:
+    """Signal a running child without reaping it.
+
+    Returns True if a signal was actually delivered to a live process and False
+    if the child had already exited. Raises ProcessLookupError if the child
+    vanished between the liveness check and signalling.
+    """
     if process.returncode is not None:
-        return
+        return False
     if not (_CAN_SIGNAL_WITHOUT_REAPING and isinstance(process, asyncio.subprocess.Process)):
         if kill:
             process.kill()
         else:
             process.terminate()
-        return
+        return True
     try:
         exited = os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
     except ChildProcessError:
         # Already collected; the loop is about to publish the status. The pid
         # may belong to an unrelated process by now, so it must not be signalled.
-        return
+        return False
     if exited is None:
         os.kill(process.pid, signal.SIGKILL if kill else signal.SIGTERM)
+        return True
+    return False

@@ -182,7 +182,8 @@ class NativeCpuRecovery:
                 self._source_profile is not None
                 and await asyncio.to_thread(self._profile_getter) != self._source_profile
             ):
-                await self._close_worker()
+                pre_exit_code = self._worker.get_status().get("exit_code") if self._worker is not None else None
+                await self._close_worker(record_fault=pre_exit_code is not None)
                 self._clear_state()
 
     async def retire_released(self, profile: dict[str, Any]) -> bool:
@@ -224,7 +225,7 @@ class NativeCpuRecovery:
         await worker.kill()
         await worker.wait_closed()
         exit_code = worker.get_status().get("exit_code")
-        native_fault = record_fault and self._quarantine.remember(self._profile, exit_code)
+        native_fault = record_fault and not self._closed and self._quarantine.remember(self._profile, exit_code)
         self._worker = None
         self._cleanup_pending = False
         if native_fault:
@@ -233,7 +234,7 @@ class NativeCpuRecovery:
     async def shutdown(self) -> None:
         self._closed = True
         async with self._lock:
-            await self._close_worker()
+            await self._close_worker(record_fault=False)
         await self._cancel_progress(self._progress_task)
 
     def _progress_finished(self, task: asyncio.Future[Any]) -> None:
@@ -306,7 +307,8 @@ class NativeCpuRecovery:
                         raise NativeCpuRecoveryUnavailable("Native profile was released after revalidation")
                 cpu_profile = await asyncio.to_thread(self._cpu_profile, profile)
                 if cpu_profile != self._profile:
-                    await self._close_worker()
+                    pre_exit_code = self._worker.get_status().get("exit_code") if self._worker is not None else None
+                    await self._close_worker(record_fault=pre_exit_code is not None)
                     self._profile = cpu_profile
                     self._source_profile = profile
                     self._states.clear()

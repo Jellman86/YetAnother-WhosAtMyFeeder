@@ -232,6 +232,8 @@ class ClassifierSupervisor:
         }
         self._watchdog_task: asyncio.Task[None] | None = None
         self._started = False
+        self._shutting_down = False
+        self._suppress_crash_record: set[int] = set()
         self._pending_requests: dict[tuple[WorkPriority, str, int], asyncio.Future[None]] = {}
 
         # Global lock to ensure only one worker across all pools can be
@@ -240,6 +242,7 @@ class ClassifierSupervisor:
         self._global_init_lock = asyncio.Lock()
 
     async def start(self, priority: WorkPriority | None = None) -> None:
+        self._shutting_down = False
         priorities: tuple[WorkPriority, ...]
         if priority is None:
             priorities = ("live", "background", "video")
@@ -257,6 +260,7 @@ class ClassifierSupervisor:
         self._started = any(self._pool_started.values())
 
     async def shutdown(self) -> None:
+        self._shutting_down = True
         pool_tasks = [task for task in self._pool_tasks.values() if task is not None and not task.done()]
         for task in pool_tasks:
             task.cancel()
@@ -268,14 +272,6 @@ class ClassifierSupervisor:
                 await self._watchdog_task
             except asyncio.CancelledError:
                 pass
-        workers = dict(self._cleanup_pending)
-        for slots in self._slots.values():
-            for slot in slots:
-                if slot.worker is not None:
-                    workers[slot.worker_name] = slot.worker
-        cleanup_results = await asyncio.gather(
-            *(self._close_failed_worker(worker) for worker in workers.values()), return_exceptions=True
-        )
         for task in list(self._consumer_tasks):
             task.cancel()
         for task in list(self._consumer_tasks):
@@ -284,6 +280,15 @@ class ClassifierSupervisor:
             except asyncio.CancelledError:
                 pass
         self._consumer_tasks.clear()
+        workers = dict(self._cleanup_pending)
+        for slots in self._slots.values():
+            for slot in slots:
+                if slot.worker is not None:
+                    workers[slot.worker_name] = slot.worker
+        cleanup_results = await asyncio.gather(
+            *(self._close_failed_worker(worker, record_crash=False) for worker in workers.values()),
+            return_exceptions=True,
+        )
         for task in list(self._progress_tasks):
             task.cancel()
         if self._progress_tasks:
@@ -310,6 +315,9 @@ class ClassifierSupervisor:
                     if slot.worker is not None:
                         # Replacing the worker will terminate the old one and spawn a new one.
                         # This picks up new model configuration from active_model.json.
+                        # Only record crash evidence if the worker had already exited before we
+                        # intentionally stopped it; teardown aborts on stop are not runtime faults.
+                        pre_exit_code = slot.worker.get_status().get("exit_code")
                         await self._replace_worker(
                             p,
                             index,
@@ -318,6 +326,7 @@ class ClassifierSupervisor:
                                 "Worker restarted due to configuration change"
                             ),
                             kill=True,
+                            record_crash=pre_exit_code is not None,
                         )
                 if self._active_worker_count(p) == 0:
                     self._metrics[p]["runtime"] = None
@@ -711,10 +720,13 @@ class ClassifierSupervisor:
             if self._metrics[priority]["last_exit_reason"] == "native_runtime_quarantined":
                 self._metrics[priority]["last_exit_reason"] = None
         except asyncio.CancelledError:
-            await self._close_failed_worker(worker)
+            pre_exit_code = worker.get_status().get("exit_code") if worker is not None else None
+            await self._close_failed_worker(worker, record_crash=pre_exit_code is not None)
             raise
         except TimeoutError as exc:
-            await self._close_failed_worker(worker)
+            status = worker.get_status() if worker is not None else {}
+            already_dead = status.get("exit_code") is not None or bool(status.get("transport_closed"))
+            await self._close_failed_worker(worker, record_crash=already_dead)
             await self._guard_native_crash_quarantine(priority)
             self._record_start_failure(priority, worker, reason="startup_timeout")
             raise ClassifierWorkerStartupTimeoutError(
@@ -748,9 +760,18 @@ class ClassifierSupervisor:
         timeout = self._cleanup_barrier_timeout_seconds if timeout_seconds is None else float(timeout_seconds)
         await asyncio.wait_for(self._cleanup_idle.wait(), timeout)
 
-    async def _close_failed_worker(self, worker: Any, *, kill: bool = False) -> None:
+    async def _close_failed_worker(
+        self,
+        worker: Any,
+        *,
+        kill: bool = False,
+        record_crash: bool = True,
+    ) -> None:
         if worker is None:
             return
+        worker_key = id(worker)
+        if not record_crash or self._shutting_down:
+            self._suppress_crash_record.add(worker_key)
         # Retain ownership until reaping is confirmed. Even a cleanup timeout
         # must not let a retry load another native model alongside this worker.
         self._cleanup_pending[worker.worker_name] = worker
@@ -763,6 +784,10 @@ class ClassifierSupervisor:
         self._cleanup_pending.pop(worker.worker_name, None)
         if not self._cleanup_pending:
             self._cleanup_idle.set()
+        suppressed = worker_key in self._suppress_crash_record
+        self._suppress_crash_record.discard(worker_key)
+        if suppressed or self._shutting_down:
+            return
         if self._crash_quarantine is not None and self._crash_quarantine.remember(
             getattr(worker, "_native_launch_profile", None), worker.get_status().get("exit_code")
         ):
@@ -828,10 +853,14 @@ class ClassifierSupervisor:
 
     async def _consume_worker_events(self, worker_name: str, generation: int, worker: Any) -> None:
         while True:
+            if self._shutting_down:
+                return
             try:
                 message = await worker.next_event()
             except asyncio.CancelledError:
                 raise
+            if self._shutting_down:
+                return
             current_slot = self._find_slot(worker_name)
             if current_slot is None or current_slot.worker_generation != generation:
                 self._metrics["late_results_ignored"] += 1
@@ -916,6 +945,8 @@ class ClassifierSupervisor:
         assignment: _Assignment | None,
         message: dict[str, Any],
     ) -> None:
+        if self._shutting_down:
+            return
         # A retirement only counts for the exact in-flight request that
         # provoked it. Anything stale is ignored like a late result, so a
         # dying worker cannot quarantine a profile on someone else's lease.
@@ -1010,8 +1041,10 @@ class ClassifierSupervisor:
         return max(candidates)
 
     async def _watchdog_loop(self) -> None:
-        while True:
+        while not self._shutting_down:
             await asyncio.sleep(self._watchdog_interval_seconds)
+            if self._shutting_down:
+                return
             for priority in ("live", "background", "video"):
                 # If a startup or restart operation is in progress, skip watchdog
                 # checks for this priority to prevent race conditions that could
@@ -1095,6 +1128,7 @@ class ClassifierSupervisor:
         assignment_error: Exception,
         kill: bool,
         already_claimed: bool = False,
+        record_crash: bool = True,
     ) -> None:
         slot = self._slots[priority][index]
         if slot.worker_name in self._replacing and not already_claimed:
@@ -1105,7 +1139,7 @@ class ClassifierSupervisor:
             assignment = self._assignments.pop(slot.worker_name, None)
             self._log_replacement(slot, worker_status, assignment, reason=reason, killed=kill)
             try:
-                await self._close_failed_worker(slot.worker, kill=kill)
+                await self._close_failed_worker(slot.worker, kill=kill, record_crash=record_crash)
             except Exception as exc:
                 self._record_unavailable_slot(priority, index, "cleanup_failed")
                 if assignment is not None and not assignment.future.done():
@@ -1122,6 +1156,8 @@ class ClassifierSupervisor:
                     if not isinstance(assignment_error, NativeCrashQuarantinedError):
                         assignment_error = exc
                 assignment.future.set_exception(assignment_error)
+            if self._shutting_down:
+                return
             self._completed_once.discard((slot.worker_name, slot.worker_generation))
             self._metrics[priority]["restarts"] += 1
             self._metrics[priority]["last_exit_reason"] = reason

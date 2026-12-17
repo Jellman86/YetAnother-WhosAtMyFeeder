@@ -2255,3 +2255,212 @@ async def test_mqtt_bounds_classification_recovery_and_keeps_a_result_when_ready
         release_result.set()
         await asyncio.gather(*(task for task in (dispatch, replacement) if task is not None), return_exceptions=True)
         await service.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_shutdown_abort_of_live_workers_does_not_quarantine_profile(tmp_path):
+    profile = {"model_id": "bird", "provider": "intel_gpu"}
+    policy = NativeCrashQuarantine(lambda: dict(profile), root=tmp_path)
+    created: list[_FakeWorker] = []
+
+    class _AbortOnTerminateWorker(_FakeWorker):
+        async def terminate(self) -> None:
+            self.exit_code = -signal.SIGABRT
+            await super().terminate()
+
+    async def factory(**kwargs):
+        worker = _AbortOnTerminateWorker(kwargs["worker_name"], kwargs["worker_generation"])
+        created.append(worker)
+        return worker
+
+    supervisor = ClassifierSupervisor(
+        live_worker_count=1,
+        background_worker_count=1,
+        video_worker_count=1,
+        heartbeat_timeout_seconds=5,
+        hard_deadline_seconds=10,
+        worker_factory=factory,
+        crash_quarantine=policy,
+    )
+    await supervisor.start()
+    assert len(created) == 3
+
+    await supervisor.shutdown()
+
+    assert all(worker.terminated and worker.exit_code == -signal.SIGABRT for worker in created)
+    assert list(tmp_path.glob("*.json")) == []
+    assert policy.guard() == profile
+    assert NativeCrashQuarantine(lambda: dict(profile), root=tmp_path).guard() == profile
+
+
+@pytest.mark.asyncio
+async def test_restart_pool_abort_of_live_worker_does_not_quarantine_profile(tmp_path):
+    profile = {"model_id": "bird", "provider": "intel_gpu"}
+    policy = NativeCrashQuarantine(lambda: dict(profile), root=tmp_path)
+    created: list[_FakeWorker] = []
+
+    class _AbortOnStopWorker(_FakeWorker):
+        async def kill(self) -> None:
+            self.exit_code = -signal.SIGABRT
+            await super().kill()
+
+        async def terminate(self) -> None:
+            self.exit_code = -signal.SIGABRT
+            await super().terminate()
+
+    async def factory(**kwargs):
+        worker = _AbortOnStopWorker(kwargs["worker_name"], kwargs["worker_generation"])
+        created.append(worker)
+        return worker
+
+    supervisor = ClassifierSupervisor(
+        live_worker_count=1,
+        background_worker_count=0,
+        heartbeat_timeout_seconds=5,
+        hard_deadline_seconds=10,
+        worker_factory=factory,
+        crash_quarantine=policy,
+    )
+    try:
+        await supervisor.start("live")
+        await supervisor.restart_pool("live")
+        assert len(created) == 2
+        assert created[0].exit_code == -signal.SIGABRT
+        assert list(tmp_path.glob("*.json")) == []
+        assert policy.guard() == profile
+        assert supervisor._slots["live"][0].worker is created[1]
+    finally:
+        await supervisor.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_restart_pool_still_quarantines_worker_that_crashed_before_restart(tmp_path):
+    profile = {"model_id": "bird", "provider": "intel_gpu"}
+    policy = NativeCrashQuarantine(lambda: dict(profile), root=tmp_path)
+    created: list[_FakeWorker] = []
+
+    async def factory(**kwargs):
+        worker = _FakeWorker(kwargs["worker_name"], kwargs["worker_generation"])
+        created.append(worker)
+        return worker
+
+    supervisor = ClassifierSupervisor(
+        live_worker_count=1,
+        background_worker_count=0,
+        heartbeat_timeout_seconds=5,
+        hard_deadline_seconds=10,
+        worker_factory=factory,
+        crash_quarantine=policy,
+        watchdog_interval_seconds=60,
+    )
+    try:
+        await supervisor.start("live")
+        created[0].exit_code = -signal.SIGABRT
+        await supervisor.restart_pool("live")
+        assert list(tmp_path.glob("*.json"))
+        with pytest.raises(NativeCrashQuarantinedError):
+            policy.guard()
+        assert len(created) == 1
+    finally:
+        await supervisor.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_genuine_midflight_crash_still_quarantines_profile(tmp_path):
+    profile = {"model_id": "bird", "provider": "intel_gpu"}
+    policy = NativeCrashQuarantine(lambda: dict(profile), root=tmp_path)
+    created: list[_FakeWorker] = []
+
+    async def factory(**kwargs):
+        worker = _FakeWorker(kwargs["worker_name"], kwargs["worker_generation"])
+        created.append(worker)
+        return worker
+
+    supervisor = ClassifierSupervisor(
+        live_worker_count=1,
+        background_worker_count=0,
+        heartbeat_timeout_seconds=5,
+        hard_deadline_seconds=10,
+        worker_factory=factory,
+        crash_quarantine=policy,
+        watchdog_interval_seconds=0.01,
+    )
+    try:
+        await supervisor.start("live")
+        request = asyncio.create_task(
+            supervisor.classify(
+                priority="live",
+                work_id="midflight-1",
+                lease_token=1,
+                image_b64="payload",
+                camera_name=None,
+                model_id=None,
+            )
+        )
+        await _wait_for_sent(created)
+        created[0].exit_code = -signal.SIGABRT
+        with pytest.raises(NativeCrashQuarantinedError):
+            await asyncio.wait_for(request, 2)
+        assert list(tmp_path.glob("*.json"))
+        with pytest.raises(NativeCrashQuarantinedError):
+            NativeCrashQuarantine(lambda: dict(profile), root=tmp_path).guard()
+    finally:
+        await supervisor.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_shutdown_suppresses_concurrent_retirement_event_quarantine(tmp_path):
+    from app.services.classifier_worker_protocol import build_retirement_event
+
+    profile = {"model_id": "bird", "provider": "intel_gpu"}
+    policy = NativeCrashQuarantine(lambda: dict(profile), root=tmp_path)
+    created: list[_FakeWorker] = []
+
+    class _RetireOnTerminateWorker(_FakeWorker):
+        async def terminate(self) -> None:
+            if self.current_request_id is not None:
+                await self.events.put(
+                    build_retirement_event(
+                        worker_generation=self.worker_generation,
+                        request_id=self.current_request_id,
+                        work_id="shutdown-race",
+                        lease_token=1,
+                        error_code="CL_OUT_OF_RESOURCES",
+                        error="teardown race",
+                    )
+                )
+            self.exit_code = -signal.SIGABRT
+            await asyncio.sleep(0)
+            await super().terminate()
+
+    async def factory(**kwargs):
+        worker = _RetireOnTerminateWorker(kwargs["worker_name"], kwargs["worker_generation"])
+        created.append(worker)
+        return worker
+
+    supervisor = ClassifierSupervisor(
+        live_worker_count=1,
+        background_worker_count=0,
+        heartbeat_timeout_seconds=5,
+        hard_deadline_seconds=10,
+        worker_factory=factory,
+        crash_quarantine=policy,
+    )
+    await supervisor.start("live")
+    request = asyncio.create_task(
+        supervisor.classify(
+            priority="live",
+            work_id="shutdown-race",
+            lease_token=1,
+            image_b64="payload",
+            camera_name=None,
+            model_id=None,
+        )
+    )
+    await _wait_for_sent(created)
+    await supervisor.shutdown()
+    request.cancel()
+    await asyncio.gather(request, return_exceptions=True)
+
+    assert list(tmp_path.glob("*.json")) == []
+    assert policy.guard() == profile
