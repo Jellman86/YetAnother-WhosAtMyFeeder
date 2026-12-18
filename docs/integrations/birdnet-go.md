@@ -216,10 +216,13 @@ Audio History provides date-window, species, source, and confidence filters plus
 source, and hourly summaries. Use it to inspect individual persisted messages and spectrograms.
 The window is **Today** (from your local midnight to now), **Last 24 hours**, **Last 7 days**,
 **Last 30 days** (the default), **Last 90 days**, **Last 365 days** or **Custom**, and Audio history
-reopens on the one you last chose in that browser. A custom range keeps the exact days you chose. A
-link that names a window opens on that window and leaves your saved choice as it was. Today moves on
-to the new day at midnight while the page stays open. Guests see only the history the owner shares, so when that
-starts after their own midnight the page says from what time Today is shown.
+reopens on the one you last chose in that browser. **Last 7 days** to **Last 365 days** are today so
+far and the whole days before it, on your own clock, and **Last 24 hours** is this hour so far and
+the 23 before it. A range the Leaderboard also offers covers the same period there. A custom range
+keeps the exact days you chose. A link that names a window opens on that window and leaves your saved
+choice as it was. At midnight, while the page stays open, Today and the windows of days move on to
+the new day. Guests see only the history the owner shares, so when that starts inside Today or a
+window of days, the page says from what time calls are counted.
 
 Source summaries process stored messages in small batches to limit memory use while other
 requests run. Summaries still cover the entire selected window, so a narrower date range reduces

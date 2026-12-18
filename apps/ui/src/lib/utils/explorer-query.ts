@@ -1,4 +1,4 @@
-import { toLocalYMD } from './date-only';
+import { firstOfLastDays, toLocalYMD } from './date-only';
 import type { ExplorerSubjects, GardenReview } from './garden-explorer';
 
 /**
@@ -229,9 +229,7 @@ export function explorerPresetDays(
     if (preset === 'custom') return { start: custom.start || undefined, end: custom.end || undefined };
     const days = PRESET_CALENDAR_DAYS[preset];
     if (days === undefined) return { start: undefined, end: undefined };
-    const first = new Date(today);
-    first.setDate(first.getDate() - (days - 1));
-    return { start: toLocalYMD(first), end: toLocalYMD(today) };
+    return { start: firstOfLastDays(days, today), end: toLocalYMD(today) };
 }
 
 export function explorerWindow(preset: ExplorerDatePreset, days: { start?: string; end?: string }, now: Date): ExplorerWindow {

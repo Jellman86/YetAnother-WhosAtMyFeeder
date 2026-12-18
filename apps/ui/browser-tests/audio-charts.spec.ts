@@ -25,6 +25,13 @@ const heatmapCells = Array.from({ length: 7 * 24 }, (_, index) => ({ day_of_week
 for (const [day, hour, count] of [[1, 8, 18], [1, 9, 12], [2, 8, 9], [3, 6, 14], [5, 18, 20]] as const) heatmapCells[day * 24 + hour].count = count;
 const heatmap = { window_start: '2026-08-27T12:00:00Z', window_end: '2026-09-26T12:00:00Z', total_count: 73, max_cell_count: 20, cells: heatmapCells };
 
+/** The first of the last 7 days in the fixture's zone, as the page names it. */
+function sixDaysAgo(): string {
+    const today = new Date(`${new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(new Date())}T00:00:00Z`);
+    today.setUTCDate(today.getUTCDate() - 6);
+    return today.toISOString().slice(0, 10);
+}
+
 test.beforeEach(async ({ page }) => {
     await page.route(url => url.pathname.startsWith('/api/'), async route => {
         const path = new URL(route.request().url()).pathname;
@@ -212,11 +219,11 @@ test('the hour of day is a weekday-by-hour grid of calls heard, read with the sa
 
     // The grid follows the page: a new window and an applied species are both sent.
     await page.locator('[data-audio-window-bar] [data-segment="7d"]').click();
-    await expect.poll(() => requests.at(-1)?.get('days')).toBe('7');
+    await expect.poll(() => requests.at(-1)?.get('start_date')).toBe(sixDaysAgo());
     await page.getByRole('textbox', { name: 'Species' }).fill('Dunnock');
     await page.getByRole('textbox', { name: 'Species' }).press('Enter');
     await expect.poll(() => requests.at(-1)?.get('species')).toBe('Dunnock');
-    expect(requests.at(-1)?.get('days')).toBe('7');
+    expect(requests.at(-1)?.get('start_date')).toBe(sixDaysAgo());
 
     // Its data is a table too, a row per weekday.
     const figure = page.locator('[data-audio-history-analytics] figure').filter({ has: page.locator('[data-audio-heatmap]') });
@@ -284,6 +291,55 @@ test('choosing Today shows no dates beside its name until Today has been read', 
 
     reads.release();
     await expect(windowLine).toHaveText(/^Today · .+-.+$/);
+});
+
+test('at midnight the last 7 days open a day later, and the three reads name one window', async ({ page, isMobile }) => {
+    test.skip(isMobile, 'drives the window bar, which is the desktop control');
+    await page.clock.install({ time: new Date('2026-11-25T23:59:30') });
+    await page.reload();
+    const windowLine = page.locator('[data-audio-analytics-window]');
+    await page.locator('[data-audio-window-bar] [data-segment="7d"]').click();
+    await expect(windowLine).toHaveText(/^Last 7 days · .+-.+$/);
+
+    const asked: string[] = [];
+    page.on('request', request => {
+        const url = new URL(request.url());
+        if (/\/audio\/(history|summary|activity-heatmap)$/.test(url.pathname)) asked.push(`${url.searchParams.get('start_date')} ${url.searchParams.get('end_date')}`);
+    });
+    const reads = await holdAudioReads(page);
+    await page.clock.fastForward('01:00');
+    await expect.poll(reads.held).toBe(3);
+    // The old days' dates go with the window they belonged to.
+    await expect(windowLine).toHaveText('Last 7 days');
+    expect(asked).toHaveLength(3);
+    expect(new Set(asked).size).toBe(1);
+    expect(asked[0]).toMatch(/^2026-11-20 2026-11-26T00:00:/);
+
+    reads.release();
+    await expect(windowLine).toHaveText(/^Last 7 days · .+-.+$/);
+});
+
+test('the last 24 hours ask for one hour even when it turns while they load', async ({ page, isMobile }) => {
+    test.skip(isMobile, 'drives the window bar, which is the desktop control');
+    await page.clock.install({ time: new Date('2026-11-25T10:59:59') });
+    await page.reload();
+    const windowLine = page.locator('[data-audio-analytics-window]');
+    await expect(windowLine).toHaveText(/^Last 30 days · .+-.+$/);
+    const asked: string[] = [];
+    await page.route(/\/api\/audio\/(history|summary|activity-heatmap)\?/, async route => {
+        const params = new URL(route.request().url()).searchParams;
+        asked.push(`${params.get('days')} ${params.get('start_date')} ${params.get('end_date')}`);
+        await route.fallback();
+    });
+    const reads = await holdAudioReads(page);
+    await page.locator('[data-audio-window-bar] [data-segment="24h"]').click();
+    await expect.poll(reads.held).toBe(3);
+    await page.clock.fastForward('00:05');
+    reads.release();
+    await expect(windowLine).toHaveText(/^Last 24 hours · .+-.+$/);
+    expect(asked).toHaveLength(3);
+    expect(new Set(asked).size).toBe(1);
+    expect(asked[0]).toMatch(/^1 null 2026-11-25T/);
 });
 
 test('at midnight Today reads the new day and hides the old day\'s range until it lands', async ({ page, isMobile }) => {
@@ -382,7 +438,7 @@ test('a species chip shows that species’ calls by hour and weekday, read under
     await expect(all).toHaveAttribute('aria-pressed', 'true');
 
     await page.locator('[data-audio-window-bar] [data-segment="7d"]').click();
-    await expect.poll(() => requests.at(-1)?.get('days')).toBe('7');
+    await expect.poll(() => requests.at(-1)?.get('start_date')).toBe(sixDaysAgo());
     await page.getByRole('textbox', { name: 'Source' }).fill('BirdCam');
     await page.getByRole('textbox', { name: 'Source' }).press('Enter');
     await expect.poll(() => requests.at(-1)?.get('source')).toBe('BirdCam');
@@ -391,7 +447,7 @@ test('a species chip shows that species’ calls by hour and weekday, read under
     await robin.click();
     await expect.poll(() => requests.at(-1)?.get('scientific_name')).toBe('Erithacus rubecula');
     const asked = requests.at(-1);
-    expect(asked?.get('days')).toBe('7');
+    expect(asked?.get('start_date')).toBe(sixDaysAgo());
     expect(asked?.get('source')).toBe('BirdCam');
     expect(asked?.has('species')).toBe(false);
     await expect(robin).toHaveAttribute('aria-pressed', 'true');

@@ -34,6 +34,7 @@
         AUDIO_HISTORY_WINDOWS,
         audioHistoryRequest,
         isAudioHistoryWindow,
+        movesOnAtMidnight,
         msUntilNextLocalMidnight,
         narrowedWindowStart,
         type AudioHistoryRequest,
@@ -669,11 +670,12 @@
         void loadAudioHistory();
     }
 
-    // Today ends at the viewer's midnight; past it the page reads the new day instead of standing on
-    // the old one. The clock is outside Svelte, so this is an effect. A timer can fire a little early,
-    // so it waits a second past midnight to be sure the new day has begun.
+    // At the viewer's midnight Today becomes another day and the last 7 to 365 days open a day later, so
+    // the page reads the new window instead of standing on the old one. The clock is outside Svelte, so
+    // this is an effect. A timer can fire a little early, so it waits a second past midnight to be sure
+    // the new day has begun.
     $effect(() => {
-        if (applied.window !== 'today') return;
+        if (!movesOnAtMidnight(applied.window)) return;
         let timer: ReturnType<typeof setTimeout>;
         const waitForMidnight = () => {
             timer = setTimeout(() => {

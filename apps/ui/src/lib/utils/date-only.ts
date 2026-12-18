@@ -16,3 +16,10 @@ export function toLocalYMD(value: DateLike = new Date()): string {
     const day = pad2(date.getDate());
     return `${year}-${month}-${day}`;
 }
+
+/** The first of `days` local calendar days ending with `today`, as "Last 7 days" counts them: today and the six before it. */
+export function firstOfLastDays(days: number, today: Date): string {
+    const first = new Date(today);
+    first.setDate(first.getDate() - (days - 1));
+    return toLocalYMD(first);
+}
