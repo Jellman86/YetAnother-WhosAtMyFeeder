@@ -113,7 +113,12 @@
     let linkWatermarkDraft = $state<Record<number, string>>({});
     let linkExpiresMinutesDraft = $state<Record<number, number>>({});
 
+    // False again once the player closes. The page takes its props back then, so reading one throws,
+    // but requests already sent still answer. A step that can finish after the close keeps its own
+    // copy of the event id, or stops when it finds this false.
     let mounted = false;
+    // Names the source now in the player. Closing, retrying or replacing that source moves it on, and
+    // work begun for an earlier one stops when it finds the number changed.
     let configureToken = 0;
     let initWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
     let lastConfiguredKey = '';
@@ -199,11 +204,12 @@
 
     async function copyShareLink(): Promise<void> {
         if (!canShareClip) return;
+        const eventId = frigateEvent;
         let shareUrl = '';
         try {
             shareUrl = await buildShareUrl();
         } catch (error) {
-            logger.warn('video_player_share_link_create_failed', { frigateEvent, error });
+            logger.warn('video_player_share_link_create_failed', { frigateEvent: eventId, error });
             toastStore.error($_('video_player.share_failed', { default: 'Could not copy video link' }));
             return;
         }
@@ -219,25 +225,26 @@
             } catch (error) {
                 const aborted = error instanceof DOMException && error.name === 'AbortError';
                 if (aborted) return;
-                logger.warn('video_player_native_share_failed', { frigateEvent, error });
+                logger.warn('video_player_native_share_failed', { frigateEvent: eventId, error });
             }
         }
         try {
             await navigator.clipboard.writeText(shareUrl);
             toastStore.success($_('video_player.share_copied', { default: 'Video link copied to clipboard' }));
         } catch (error) {
-            logger.warn('video_player_share_copy_failed', { frigateEvent, error });
+            logger.warn('video_player_share_copy_failed', { frigateEvent: eventId, error });
             toastStore.error($_('video_player.share_failed', { default: 'Could not copy video link' }));
         }
     }
 
 
     async function refreshShareLinks(): Promise<void> {
-        if (!canManageShareLinks) return;
+        if (!mounted || !canManageShareLinks) return;
         shareManagerLoading = true;
         shareManagerError = null;
         try {
             const payload = await listVideoShareLinks(frigateEvent);
+            if (!mounted) return;
             activeShareLinks = payload.links ?? [];
 
             const nextWatermarkDraft: Record<number, string> = {};
@@ -249,6 +256,7 @@
             linkWatermarkDraft = nextWatermarkDraft;
             linkExpiresMinutesDraft = nextExpiryDraft;
         } catch (error) {
+            if (!mounted) return;
             logger.warn('video_player_share_links_load_failed', { frigateEvent, error });
             shareManagerError = $_('video_player.share_manage_load_failed', { default: 'Could not load active share links' });
         } finally {
@@ -266,12 +274,13 @@
     async function createManagedShareLink(): Promise<void> {
         if (!canManageShareLinks || shareManagerCreating) return;
 
+        const eventId = frigateEvent;
         shareManagerCreating = true;
         shareManagerError = null;
 
         const watermarkLabel = managerWatermark.trim() || authStore.username || 'Shared';
         try {
-            const payload = await createVideoShareLink(frigateEvent, {
+            const payload = await createVideoShareLink(eventId, {
                 expiresInMinutes: managerExpiresMinutes,
                 watermarkLabel,
             });
@@ -291,7 +300,7 @@
 
             await refreshShareLinks();
         } catch (error) {
-            logger.warn('video_player_share_link_create_failed', { frigateEvent, error });
+            logger.warn('video_player_share_link_create_failed', { frigateEvent: eventId, error });
             toastStore.error($_('video_player.share_failed', { default: 'Could not copy video link' }));
         } finally {
             shareManagerCreating = false;
@@ -301,17 +310,18 @@
     async function updateManagedShareLink(linkId: number): Promise<void> {
         if (!canManageShareLinks || shareManagerBusyLinkId !== null) return;
 
+        const eventId = frigateEvent;
         shareManagerBusyLinkId = linkId;
         shareManagerError = null;
 
         try {
             const expiresInMinutes = linkExpiresMinutesDraft[linkId] ?? (24 * 60);
             const watermarkLabel = (linkWatermarkDraft[linkId] ?? '').trim() || null;
-            await updateVideoShareLink(frigateEvent, linkId, { expiresInMinutes, watermarkLabel });
+            await updateVideoShareLink(eventId, linkId, { expiresInMinutes, watermarkLabel });
             toastStore.success($_('video_player.share_updated', { default: 'Share link updated' }));
             await refreshShareLinks();
         } catch (error) {
-            logger.warn('video_player_share_link_update_failed', { frigateEvent, linkId, error });
+            logger.warn('video_player_share_link_update_failed', { frigateEvent: eventId, linkId, error });
             toastStore.error($_('video_player.share_update_failed', { default: 'Could not update share link' }));
         } finally {
             shareManagerBusyLinkId = null;
@@ -321,15 +331,16 @@
     async function revokeManagedShareLink(linkId: number): Promise<void> {
         if (!canManageShareLinks || shareManagerBusyLinkId !== null) return;
 
+        const eventId = frigateEvent;
         shareManagerBusyLinkId = linkId;
         shareManagerError = null;
 
         try {
-            await revokeVideoShareLink(frigateEvent, linkId);
+            await revokeVideoShareLink(eventId, linkId);
             toastStore.success($_('video_player.share_revoked', { default: 'Share link revoked' }));
             await refreshShareLinks();
         } catch (error) {
-            logger.warn('video_player_share_link_revoke_failed', { frigateEvent, linkId, error });
+            logger.warn('video_player_share_link_revoke_failed', { frigateEvent: eventId, linkId, error });
             toastStore.error($_('video_player.share_revoke_failed', { default: 'Could not revoke share link' }));
         } finally {
             shareManagerBusyLinkId = null;
@@ -469,21 +480,30 @@
         logger.error('video_player_native_error', { frigateEvent, clipUrl: sanitizedUrl(clipUrl) });
     }
 
-    async function attemptAutoplay(media: HTMLVideoElement): Promise<void> {
+    async function attemptAutoplay(media: HTMLVideoElement, token: number): Promise<void> {
+        if (playIntent !== 'user') {
+            autoplayMuted = true;
+            media.muted = true;
+        }
         try {
-            if (playIntent !== 'user') {
-                autoplayMuted = true;
-                media.muted = true;
-            }
             await media.play();
-        } catch {
-            try {
-                autoplayMuted = true;
-                media.muted = true;
-                await media.play();
-            } catch (mutedError) {
-                logger.warn('video_player_autoplay_failed', { frigateEvent, error: mutedError });
+            return;
+        } catch (error) {
+            if (token !== configureToken) return;
+            // Only a browser that refuses to start sound is answered by muting. A play cut short by a
+            // pause or a new source, or a clip that cannot be read, would be no better off muted.
+            if (!(error instanceof DOMException && error.name === 'NotAllowedError')) {
+                logger.warn('video_player_autoplay_failed', { frigateEvent, error });
+                return;
             }
+        }
+        autoplayMuted = true;
+        media.muted = true;
+        try {
+            await media.play();
+        } catch (mutedError) {
+            if (token !== configureToken) return;
+            logger.warn('video_player_autoplay_failed', { frigateEvent, error: mutedError });
         }
     }
 
@@ -497,6 +517,7 @@
             return cached.status;
         }
 
+        const eventId = frigateEvent;
         const started = performance.now();
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
@@ -506,7 +527,7 @@
             // to GET so we get a real availability status rather than a method error.
             if (method === 'HEAD' && (response.status === 405 || response.status === 501)) {
                 logger.warn('video_player_probe_method_not_allowed', {
-                    frigateEvent,
+                    frigateEvent: eventId,
                     url: sanitizedUrl(url),
                     method,
                     status: response.status
@@ -515,7 +536,7 @@
             }
             cacheWrite(cache, url, response.status);
             logger.info('video_player_probe_complete', {
-                frigateEvent,
+                frigateEvent: eventId,
                 url: sanitizedUrl(url),
                 method,
                 status: response.status,
@@ -532,6 +553,8 @@
     }
 
     async function probeFullVisitPromotion(): Promise<void> {
+        const eventId = frigateEvent;
+        const url = recordingClipUrlBase;
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
         let status: number | null = null;
@@ -539,9 +562,9 @@
         let state: 'none' | 'partial' | 'complete' = 'none';
 
         try {
-            let response = await fetch(recordingClipUrlBase, { method: 'HEAD', signal: controller.signal });
+            let response = await fetch(url, { method: 'HEAD', signal: controller.signal });
             if (response.status === 405 || response.status === 501) {
-                response = await fetch(recordingClipUrlBase, { method: 'GET', signal: controller.signal });
+                response = await fetch(url, { method: 'GET', signal: controller.signal });
             }
             status = response.status;
             fetched = response.headers.get('X-YAWAMF-Recording-Clip-Ready') === 'cached';
@@ -553,14 +576,15 @@
             }
         } catch (error) {
             logger.warn('video_player_recording_probe_failed', {
-                frigateEvent,
-                url: sanitizedUrl(recordingClipUrlBase),
+                frigateEvent: eventId,
+                url: sanitizedUrl(url),
                 error
             });
         } finally {
             clearTimeout(timeoutId);
         }
 
+        if (!mounted) return;
         const nextState = status && status >= 200 && status < 300 ? state : 'none';
         if (nextState !== recordingClipState) {
             recordingClipState = nextState;
@@ -633,7 +657,7 @@
             media.load();
             bindMediaListeners(media);
             initializing = false;
-            void attemptAutoplay(media);
+            void attemptAutoplay(media, token);
             return true;
         }
 
@@ -648,7 +672,7 @@
                 if (token === configureToken) instance.loadSource(hlsUrl);
             });
             instance.on(HlsPlayer.Events.MANIFEST_PARSED, () => {
-                if (token === configureToken && videoElement) void attemptAutoplay(videoElement);
+                if (token === configureToken && videoElement) void attemptAutoplay(videoElement, token);
             });
             instance.on(HlsPlayer.Events.ERROR, (_event, data) => {
                 if (!data.fatal || token !== configureToken) return;
@@ -672,6 +696,7 @@
             initializing = false;
             return true;
         } catch (error) {
+            if (token !== configureToken) return false;
             logger.warn('video_player_hls_loader_failed', { frigateEvent, error });
             destroyHlsInstance();
             activePlaybackKind = 'none';
@@ -679,9 +704,10 @@
         }
     }
 
-    async function configureMp4Fallback(token: number, started = performance.now()): Promise<void> {
+    async function configureMp4Fallback(replacedToken: number, started = performance.now()): Promise<void> {
         const media = videoElement;
-        if (!media || token !== configureToken) return;
+        if (!media || replacedToken !== configureToken) return;
+        const token = ++configureToken;
         destroyHlsInstance();
         activePlaybackKind = 'none';
         resetMediaSource(media);
@@ -708,7 +734,7 @@
             transport: 'mp4',
             duration_ms: Number((performance.now() - started).toFixed(2))
         });
-        void attemptAutoplay(videoElement);
+        void attemptAutoplay(videoElement, token);
     }
 
     function retryLoad() {
@@ -732,10 +758,12 @@
         if (shareToken) {
             void fetchVideoShareInfo(frigateEvent, shareToken)
                 .then((info) => {
+                    if (!mounted) return;
                     shareExpiresAt = info.expires_at;
                     shareWatermarkLabel = info.watermark_label ?? 'Shared';
                 })
                 .catch((error) => {
+                    if (!mounted) return;
                     logger.warn('video_player_share_info_failed', { frigateEvent, error });
                     shareWatermarkLabel = 'Shared';
                 });
@@ -769,6 +797,7 @@
     });
 
     onDestroy(() => {
+        mounted = false;
         configureToken += 1;
         lastConfiguredKey = '';
         if (initWatchdogTimer) {

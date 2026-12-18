@@ -122,9 +122,14 @@ test.describe('the record opened from About', () => {
         await expect(record(page)).toHaveCount(0);
         await expect(page.getByRole('dialog').getByRole('button', { name: 'Share link' })).toBeVisible(READY);
         await expect.poll(() => page.evaluate(() => document.body.style.position)).toBe('fixed');
-        // Closing the handed-off player must release the shared scroll lock cleanly (#1228).
+        // Closing the player gives the record back (#1241), still holding the page beneath it.
         await page.getByRole('button', { name: 'Close video' }).click();
         await expect(page.locator('#video-player-title')).toHaveCount(0);
+        await recordOpen(page);
+        await expect.poll(() => page.evaluate(() => document.body.style.position)).toBe('fixed');
+        // Closing the record then releases the shared scroll lock cleanly (#1228).
+        await record(page).locator('[data-detection-modal-close]').click();
+        await expect(record(page)).toHaveCount(0);
         await expect.poll(() => page.evaluate(() => ({
             position: document.body.style.position,
             top: document.body.style.top,
