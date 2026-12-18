@@ -1,6 +1,5 @@
 import { expect, test, type Page, type Request, type Route } from '@playwright/test';
 import { replayFeeder } from './accessibility-mock';
-import recording from './fixtures/accessibility-api.json' with { type: 'json' };
 
 /**
  * Bird names come from the server in the language each read asks for (issue #1132). Choosing
@@ -156,18 +155,16 @@ test('Audio history names its calls in the language just chosen', async ({ page 
 });
 
 test('an English answer that arrives after the change never replaces the Russian names', async ({ page }) => {
-    const fixture = recording.responses['/api/leaderboard/species?span=month'].json;
     let releaseEnglish: () => void = () => {};
     const englishHeld = new Promise<void>((resolve) => { releaseEnglish = resolve; });
     let firstRead = true;
     await replayInLanguage(page);
     await page.route((url) => url.pathname === '/api/leaderboard/species', async (route) => {
-        const asked = language(route.request());
         if (firstRead) {
             firstRead = false;
             await englishHeld;
         }
-        await route.fulfill({ json: inLanguage(fixture, asked) }).catch(() => {});
+        await route.fallback().catch(() => {});
     });
     await page.goto('/species');
     await expect(page.getByRole('button', { name: 'English', exact: true }).first()).toBeVisible({ timeout: 15000 });
@@ -273,22 +270,21 @@ async function watchLeaderboardFrames(page: Page): Promise<() => Promise<Frame[]
     return () => page.evaluate(() => (window as { leaderboardFrames?: Frame[] }).leaderboardFrames ?? []);
 }
 
-/** Replays the feeder with each Russian read of the rankings answered by `answerRussian`. */
-async function openLeaderboardWithRussianRankings(page: Page, answerRussian: (route: Route, json: unknown) => Promise<void>): Promise<void> {
-    const fixture = recording.responses['/api/leaderboard/species?span=month'].json;
+/** Replays the feeder with each Russian read of the rankings handled by `answerRussian`. */
+async function openLeaderboardWithRussianRankings(page: Page, answerRussian: (route: Route) => Promise<void>): Promise<void> {
     await replayInLanguage(page);
     await page.route((url) => url.pathname === '/api/leaderboard/species', async (route) => {
-        if (language(route.request()) === 'ru') return answerRussian(route, inLanguage(fixture, 'ru'));
-        await route.fulfill({ json: fixture }).catch(() => {});
+        if (language(route.request()) === 'ru') return answerRussian(route);
+        await route.fallback().catch(() => {});
     });
     await page.goto('/species');
     await expect(page.locator('[data-leaderboard-rankings]').getByText('Great Tit', { exact: true }).first()).toBeVisible({ timeout: 15000 });
 }
 
 test('the labels and the bird names change in the same frame when the names are slow to read', async ({ page }) => {
-    await openLeaderboardWithRussianRankings(page, async (route, json) => {
+    await openLeaderboardWithRussianRankings(page, async (route) => {
         await new Promise((resolve) => setTimeout(resolve, 900));
-        await route.fulfill({ json }).catch(() => {});
+        await route.fallback().catch(() => {});
     });
     const frames = await watchLeaderboardFrames(page);
 
@@ -378,9 +374,9 @@ test('the Dashboard keeps its top visitors\' pictures through the change of lang
 test('the change is shown where the language was chosen while the names are read', async ({ page }) => {
     let releaseRussian: () => void = () => {};
     const russianHeld = new Promise<void>((resolve) => { releaseRussian = resolve; });
-    await openLeaderboardWithRussianRankings(page, async (route, json) => {
+    await openLeaderboardWithRussianRankings(page, async (route) => {
         await russianHeld;
-        await route.fulfill({ json }).catch(() => {});
+        await route.fallback().catch(() => {});
     });
 
     await page.getByRole('button', { name: 'English', exact: true }).first().click();

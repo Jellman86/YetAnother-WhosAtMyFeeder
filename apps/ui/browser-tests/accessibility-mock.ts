@@ -57,6 +57,23 @@ function recordedFor(url: URL): Recorded | undefined {
     return best;
 }
 
+/** The periods that open at the feeder's midnight, and how many days before today each one starts. */
+const DAYS_BEFORE_TODAY: Record<string, number> = { today: 0, week: 6, month: 29 };
+
+/**
+ * Give every answer for one period the same start, as the server does: midnight on its first day. The
+ * recording holds the instant each request happened to arrive, a few milliseconds apart, and the
+ * Leaderboard refuses to draw answers that count from different starts. The start is written in the
+ * recording's time, so the replay moves it onto midnight with everything else.
+ */
+function fromOneMidnight(json: unknown, startedAt: number, shiftMs: number): unknown {
+    if (!json || typeof json !== 'object' || !('window_start' in json) || !('span' in json)) return json;
+    const daysBefore = DAYS_BEFORE_TODAY[String(json.span)];
+    if (daysBefore === undefined) return json;
+    const midnight = Math.floor(startedAt / DAY_MS) * DAY_MS - daysBefore * DAY_MS;
+    return { ...json, window_start: new Date(midnight - shiftMs).toISOString() };
+}
+
 const PHOTOGRAPH = '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480"><rect width="640" height="480" fill="#e7ecd9"/><circle cx="320" cy="240" r="90" fill="#6b7f3a"/></svg>';
 
 const NOTIFICATIONS = (now: number) => [
@@ -218,7 +235,8 @@ export async function replayFeeder(
     /** Changes a recorded answer before it is replayed, for a state the recording does not hold. */
     rewrite: (json: unknown, url: URL, request: Request) => unknown = (json) => json
 ): Promise<void> {
-    const shiftMs = Date.now() - RECORDED_AT;
+    const startedAt = Date.now();
+    const shiftMs = startedAt - RECORDED_AT;
     await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: theme });
     await page.addInitScript(([chosen, notifications]) => {
         localStorage.setItem('theme', chosen as string);
@@ -247,7 +265,8 @@ export async function replayFeeder(
         if (!recorded || recorded.json === undefined) {
             return route.fulfill({ status: 404, headers: { [NOT_RECORDED_HEADER]: '1' }, json: { detail: 'Not part of this fixture' } });
         }
-        return route.fulfill({ status: recorded.status, json: replayAt(rewrite(recorded.json, url, route.request()), shiftMs) });
+        const answer = fromOneMidnight(recorded.json, startedAt, shiftMs);
+        return route.fulfill({ status: recorded.status, json: replayAt(rewrite(answer, url, route.request()), shiftMs) });
     });
 }
 
