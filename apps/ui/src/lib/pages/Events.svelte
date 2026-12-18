@@ -738,7 +738,7 @@
     /** Whether a guest is being shown the remembered days for the first time, with nothing narrowing them. */
     function rememberedDaysAlone(): boolean {
         return rememberedDatesUnread && datePreset === 'custom' && authStore.isGuest
-            && (!gardenAvailable || subjects === 'all') && !speciesFilter && !cameraFilter && !taxonFilter
+            && (!gardenAvailable || gardenInTimeline) && !speciesFilter && !cameraFilter && !taxonFilter
             && !favoritesOnly && !audioConfirmedOnly && !multipleSpeciesOnly && !ownerConfirmedOnly;
     }
 

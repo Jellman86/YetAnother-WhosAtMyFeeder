@@ -245,24 +245,32 @@ test.describe('Explorer', () => {
         });
     }
 
-    test("a guest who looks at Garden animals alone keeps saved dates that only hold birds", async ({ page }) => {
-        await replayFeeder(page, 'light', { '/api/auth/status': { ...GUEST, garden_animals_enabled: true } });
-        const asked: (string | null)[] = [];
-        await page.route((url) => url.pathname === '/api/garden/visits', (route) => {
-            const url = new URL(route.request().url());
-            asked.push(url.searchParams.get('start_date') ?? url.searchParams.get('start'));
-            return route.fulfill({ json: gardenVisitResponse([], url) });
+    for (const shown of ['Garden animals alone', 'both as Captures'] as const) {
+        test(`a guest's saved dates are kept when ${shown} cannot say whether they hold anything`, async ({ page }) => {
+            await replayFeeder(page, 'light', { '/api/auth/status': { ...GUEST, garden_animals_enabled: true } }, (json, url) => {
+                if (url.pathname === '/api/events') return [];
+                return url.pathname === '/api/events/count' ? { count: 0, visit_count: 0 } : json;
+            });
+            const starts: (string | null)[] = [];
+            page.on('request', (request) => {
+                const url = new URL(request.url());
+                if (url.pathname === '/api/garden/visits') starts.push(url.searchParams.get('start'));
+                if (url.pathname === '/api/events' && url.searchParams.has('offset')) starts.push(url.searchParams.get('start_date'));
+            });
+            await page.route((url) => url.pathname === '/api/garden/visits', (route) =>
+                route.fulfill({ json: gardenVisitResponse([], new URL(route.request().url())) }));
+            await saved(page, {
+                'yawamf:explorer-subjects': shown === 'Garden animals alone' ? 'garden' : 'all',
+                'yawamf.explorer.show': shown === 'both as Captures' ? 'captures' : 'visits',
+                'yawamf.explorer.date': 'custom', 'yawamf.explorer.custom_range': JSON.stringify({ start: '2026-10-01', end: '2026-10-12' })
+            });
+            await page.goto('/events');
+            await expect(page.locator('[data-explorer-results]')).toHaveAttribute('data-explorer-results', /^empty/, READY);
+            await expect(explorerRange(page, 'Custom')).toBeVisible();
+            expect(starts.length).toBeGreaterThan(0);
+            expect(starts).not.toContain(null);
         });
-        await saved(page, {
-            'yawamf:explorer-subjects': 'garden', 'yawamf.explorer.date': 'custom',
-            'yawamf.explorer.custom_range': JSON.stringify({ start: '2026-10-01', end: '2026-10-12' })
-        });
-        await page.goto('/events');
-        await expect(page.locator('[data-explorer-empty]')).toBeVisible(READY);
-        await expect(explorerRange(page, 'Custom')).toBeVisible();
-        expect(asked.length).toBeGreaterThan(0);
-        expect(asked).not.toContain(null);
-    });
+    }
 
     test("a filter chosen before a guest's saved dates are read is judged on those dates, not on all time", async ({ page }) => {
         await replayFeeder(page, 'light', { '/api/auth/status': GUEST });
