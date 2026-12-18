@@ -1245,9 +1245,10 @@ async def get_leaderboard_species(
 
     Span definitions:
     - today: local midnight to now, compared with yesterday up to the same time of day
-    - day: last 24 hours
-    - week: last 7 days
-    - month: last 30 days
+    - day: last 24 hours, this local hour so far and the 23 before it
+    - week: last 7 days, today so far and the 6 whole local days before it
+    - month: last 30 days, today so far and the 29 whole local days before it
+    - day, week and month are compared with the same elapsed length 1, 7 or 30 days earlier
     - all: the whole history, counted by the same visit rule, with nothing earlier to compare
     - custom: inclusive local calendar days [start_date, end_date], compared with the preceding N days
     """
@@ -3168,17 +3169,15 @@ async def get_leaderboard_portraits(
     if is_guest and not settings.public_access.show_snapshots:
         return LeaderboardPortraitsResponse(span=span, portraits=[])
 
-    # Today begins at the viewer's own midnight and custom ranges vary by dates, so both key
-    # the cache by their resolved calendar bounds (never microsecond `now_utc`, so custom ranges
-    # touching today still hit cache within the TTL).
+    # Every window but all time opens at a local hour or midnight of the viewer's, and custom ranges
+    # vary by dates, so each keys the cache by its resolved bounds (never microsecond `now_utc`, so
+    # ranges touching today still hit cache within the TTL).
     if span == "custom":
         assert end_date is not None
         resolved_end_day = resolve_calendar_day(end_date, now=now.replace(tzinfo=timezone.utc), zone=user_tz)
         cache_window_key = f"{window_start.isoformat()}|{resolved_end_day.isoformat()}"
-    elif span == "today":
-        cache_window_key = window_start.isoformat()
     else:
-        cache_window_key = ""
+        cache_window_key = window_start.isoformat()
     cache_key = (span, limit, is_guest, cache_window_key)
     counted_from = window_start if span in ("today", "custom") else None
     if is_guest and counted_from is not None:

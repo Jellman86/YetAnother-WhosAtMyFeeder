@@ -1071,13 +1071,13 @@ async def get_detection_timeline_span(
         None, description="Optional species names to include as compare lines"
     ),
 ):
-    """Get detections over time for a rolling span aligned to the current time or a custom date range.
+    """Get detections over time for a span that ends now or a custom date range.
 
     Span definitions (UI semantics):
     - today: local midnight to now, bucketed hourly
-    - day: last 24 hours, bucketed hourly
-    - week: last 7 days, bucketed daily
-    - month: last 30 days, bucketed daily
+    - day: last 24 hours, this local hour so far and the 23 before it, bucketed hourly
+    - week: last 7 days, today so far and the 6 whole local days before it, bucketed daily
+    - month: last 30 days, today so far and the 29 whole local days before it, bucketed daily
     - custom: inclusive local calendar days [start_date, end_date], bucketed hourly (1 day), daily (2-90 days) or monthly (>90 days)
     - all: bucketed dynamically based on available history
     """
@@ -1404,8 +1404,9 @@ async def get_detection_timeline_span(
                 hourly_weather = await weather_service.get_hourly_weather(window_start, window_end)
                 sun = await weather_service.get_daily_sun_times(window_start, window_end)
 
-                def _hour_key(dt: datetime) -> str:
-                    return dt.replace(tzinfo=timezone.utc).strftime("%Y-%m-%dT%H:00:00Z")
+                def _point_key(dt: datetime) -> str:
+                    # The minutes are kept, as in the chart's own points: a day in Kolkata begins at 18:30 UTC.
+                    return dt.strftime("%Y-%m-%dT%H:%M:00Z")
 
                 def _weather_at_hour(dt: datetime) -> dict:
                     raw = hourly_weather.get(dt.strftime("%Y-%m-%dT%H:00")) or hourly_weather.get(
@@ -1477,7 +1478,7 @@ async def get_detection_timeline_span(
                         mode_code = Counter(codes).most_common(1)[0][0]
 
                     return {
-                        "bucket_start": _hour_key(start_dt),
+                        "bucket_start": _point_key(start_dt),
                         "temp_avg": (sum(temps) / len(temps)) if temps else None,
                         "wind_avg": (sum(winds) / len(winds)) if winds else None,
                         "precip_total": precip if precip_seen else None,

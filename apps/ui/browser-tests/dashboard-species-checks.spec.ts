@@ -71,6 +71,26 @@ test('a flagged species is named in Needs your call with a link to the Leaderboa
     await expect(page.locator('[data-navigated]')).toHaveText('/species?span=day#checks');
 });
 
+test('the hour turning between what was seen and what was heard is read again, never mixed', async ({ page }) => {
+    let reads = 0;
+    const served: Served = {
+        requests: [],
+        leaderboard: (route) => {
+            reads += 1;
+            // Asked just before the hour the first time, and after it like BirdNET's answer from then on.
+            return route.fulfill({ json: reads === 1 ? flagged : { ...cleared, window_start: '2026-11-01T13:00:00Z' } });
+        }
+    };
+    await serve(page, served);
+    await page.route((url) => url.pathname === '/api/audio/species', (route) =>
+        route.fulfill({ json: { span: 'day', window_start: '2026-11-01T13:00:00Z', window_end: '2026-11-02T12:00:01Z', species: [] } }));
+    await page.goto('/browser-tests/dashboard-species-checks.html?birdnet=on');
+    const card = page.locator('[data-dashboard-review-queue]');
+    await expect(card).toContainText(NOTHING_WAITING);
+    await expect(card).not.toContainText('Red Junglefowl');
+    expect(reads).toBe(2);
+});
+
 for (const [units, expected] of [['imperial', '31 mi'], ['british', '31 mi']] as const) {
     test(`the range check radius follows the owner's ${units} distance units (#911)`, async ({ page }) => {
         const served: Served = { requests: [], leaderboard: (route) => route.fulfill({ json: flagged }) };

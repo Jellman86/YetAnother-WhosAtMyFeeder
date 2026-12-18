@@ -23,6 +23,7 @@
     import type { AudioSummaryResponse, BlockedCapture, Detection, DailySummary, EbirdObservation } from '../api';
     import { deferReview, deleteDetection, hideDetection, IdentificationChangedError, updateDetectionSpecies, fetchAudioSummary, fetchDailySummary, fetchReviewQueue, fetchLeaderboardSpecies, fetchAudioSpeciesLeaderboard, UndoRefusedError } from '../api';
     import { readRangeCheck, speciesChecksLink, type RangeCheckReading } from '../leaderboard/species-checks';
+    import { windowsAgree } from '../leaderboard/period';
     import { createCoalescedReader, newerReading, readingFrom, withoutKnownWrites, writeSettled, writeStarted, type LocalWrite, type QueueReading } from '../utils/review-reading';
     import { blockShownSpecies, undoOwnerDecision } from '../utils/species-block';
     import { latestSkipStatuses, serializeSkipWrites, skipSettled, skipStarted, withSkipsApplied, type SkipRecord } from '../utils/review-skips';
@@ -483,8 +484,9 @@
         }
     }
 
-    // The range check over the desk's window (the Species page's day window, or Today), flagged the
-    // same way, so the desk never says nothing is waiting while a species check is.
+    // The range check over the Leaderboard's own window (its Last 24 hours, or Today), flagged the same
+    // way, so a species named here is there when its checks are opened, and the desk never says nothing
+    // is waiting while a species check is.
     const UNREAD_RANGE_CHECK: RangeCheckReading = { status: 'loading', checks: [], nearbyRadiusKm: null };
     let rangeCheck = $state.raw<RangeCheckReading>(UNREAD_RANGE_CHECK);
     const speciesChecksLoader = createObservationProjectionLoader({
@@ -499,7 +501,9 @@
                 : Promise.resolve(null);
             const [leaderboard, audio] = await Promise.all([fetchLeaderboardSpecies(span, signal), heard]);
             return { leaderboard, audio };
-        }, ({ leaderboard, audio }) => [leaderboard.window_start, audio?.window_start ?? null]),
+        }, ({ leaderboard, audio }) => [leaderboard.window_start, audio?.window_start ?? null],
+            // Answers either side of the turn of an hour would set sightings beside another window's calls.
+            ({ leaderboard, audio }) => windowsAgree([leaderboard.window_start, audio?.window_start])),
         apply: ({ value: { leaderboard, audio } }) => {
             const next = readRangeCheck(rangeCheck, leaderboard, audio?.species ?? null);
             if (next.status !== 'unavailable') domesticOffers.measured();

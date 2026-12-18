@@ -1,4 +1,4 @@
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page, type Route } from '@playwright/test';
 
 const start = '2026-09-01T00:00:00Z';
 const end = '2026-09-08T00:00:00Z';
@@ -1435,27 +1435,28 @@ test('while Today loads, the rows and charts on screen keep the name of the peri
     await expect(page.locator('[data-leaderboard-analytics-window]')).toContainText('Today');
 });
 
-test('a Today load answered either side of midnight is asked again, and shows one day throughout', async ({ page }) => {
+// The 7 days open at midnight too, so they straddle it as Today does.
+for (const [span, name] of [['today', 'Today'], ['week', 'Last 7 days']] as const) test(`a ${name} load answered either side of midnight is asked again, and shows one window throughout`, async ({ page }) => {
     const yesterday = '2026-09-07T23:00:00Z';
     const today = '2026-09-08T23:00:00Z';
     const todayEnd = '2026-09-09T00:10:00Z';
     let rankings = 0;
-    await page.route('**/api/leaderboard/species?span=today', route => {
+    await page.route(`**/api/leaderboard/species?span=${span}`, route => {
         rankings += 1;
         // The first ranking was read a moment before midnight; the charts after it.
-        return route.fulfill({ json: todayRanking(species, { window_start: rankings === 1 ? yesterday : today, window_end: todayEnd }) });
+        return route.fulfill({ json: todayRanking(species, { span, window_start: rankings === 1 ? yesterday : today, window_end: todayEnd }) });
     });
-    await page.route(url => url.pathname === '/api/stats/detections/timeline' && url.searchParams.get('span') === 'today', route => route.fulfill({ json: {
-        span: 'today', bucket: 'hour', points: [], total_count: 0, window_start: today, window_end: todayEnd,
+    await page.route(url => url.pathname === '/api/stats/detections/timeline' && url.searchParams.get('span') === span, route => route.fulfill({ json: {
+        span, bucket: span === 'today' ? 'hour' : 'day', points: [], total_count: 0, window_start: today, window_end: todayEnd,
     } }));
-    await page.route(url => url.pathname === '/api/stats/detections/activity-heatmap' && url.searchParams.get('span') === 'today', route => route.fulfill({ json: {
-        span: 'today', window_start: today, window_end: todayEnd, total_count: 0, max_cell_count: 0, cells: [],
+    await page.route(url => url.pathname === '/api/stats/detections/activity-heatmap' && url.searchParams.get('span') === span, route => route.fulfill({ json: {
+        span, window_start: today, window_end: todayEnd, total_count: 0, max_cell_count: 0, cells: [],
     } }));
-    await page.getByRole('button', { name: 'Today', exact: true }).click();
+    await page.getByRole('button', { name, exact: true }).click();
     const rankingsWindow = page.locator('[data-leaderboard-rankings-window]');
-    await expect(rankingsWindow).toContainText('Today');
+    await expect(rankingsWindow).toContainText(name);
     await expect.poll(() => rankings).toBe(2);
-    // The rankings, the wall and the charts all name the one day that was accepted.
+    // The rankings, the wall and the charts all name the one window that was accepted.
     const accepted = (await rankingsWindow.textContent())?.trim() ?? '';
     await expect(page.locator('[data-leaderboard-analytics-window]')).toHaveText(accepted);
     await expect(page.locator('[data-capture-wall] header p').first()).toContainText(accepted);
@@ -1554,6 +1555,16 @@ test('Today charts that answer for another day on every try are taken down with 
     await expect(page.getByRole('grid', { name: /Activity by weekday and hour/ })).toHaveCount(0);
 });
 
+/** Charts that count from the same start as a test's own week and month rankings, as one load's answers do. */
+async function chartsCountFrom(page: Page, windows: Record<'week' | 'month', { start: string; end: string }>): Promise<void> {
+    const answered = (route: Route) => {
+        const span = url_span(route) === 'week' ? 'week' : 'month';
+        return { span, window_start: windows[span].start, window_end: windows[span].end, total_count: 0 };
+    };
+    await page.route('**/api/stats/detections/timeline?*', route => route.fulfill({ json: { ...answered(route), bucket: 'day', points: [] } }));
+    await page.route('**/api/stats/detections/activity-heatmap?*', route => route.fulfill({ json: { ...answered(route), max_cell_count: 0, cells: [] } }));
+}
+
 test('switching span aborts in-flight wall and portrait requests for the previous period and loads the new span (#1299)', async ({ page }) => {
     const monthStart = '2026-08-10T00:00:00Z';
     const monthEnd = '2026-09-08T00:00:00Z';
@@ -1596,6 +1607,7 @@ test('switching span aborts in-flight wall and portrait requests for the previou
     let monthPortraitsRequested = false;
     let weekRankingsRequested = false;
 
+    await chartsCountFrom(page, { week: { start: weekStart, end: weekEnd }, month: { start: monthStart, end: monthEnd } });
     await page.route('**/api/leaderboard/species?*', async route => {
         const spanParam = url_span(route);
         if (spanParam === 'week') {
@@ -1772,6 +1784,7 @@ test('a delayed response for the previous span cannot overwrite wall or portrait
     const weekRankingsHeld = new Promise<void>(resolve => { releaseWeekRankings = resolve; });
     let weekRankingsRequested = false;
 
+    await chartsCountFrom(page, { week: { start: weekStart, end: weekEnd }, month: { start: monthStart, end: monthEnd } });
     await page.route('**/api/leaderboard/species?*', async route => {
         const spanParam = url_span(route);
         if (spanParam === 'week') {
@@ -1829,4 +1842,41 @@ test('a delayed response for the previous span cannot overwrite wall or portrait
     } finally {
         releaseWeekRankings();
     }
+});
+
+test('the last 24 hours are read again whole when the hour turns during a load or before a species is chosen', async ({ page }) => {
+    const hours = ['2026-09-06T13:00:00+00:00', '2026-09-06T14:00:00+00:00', '2026-09-06T15:00:00+00:00'];
+    let hour = 0;
+    const rankings: string[] = [];
+    const answeredFrom = (json: Record<string, unknown>) => ({ ...json, span: 'day', window_start: hours[hour], window_end: end });
+    // The page the shared beforeEach opened may still be asking for its own period, so only this one counts.
+    await page.route((url) => url.pathname === '/api/leaderboard/species' && url.searchParams.get('span') === 'day', async (route) => {
+        rankings.push(hours[hour]);
+        await route.fulfill({ json: answeredFrom({ species }) });
+        // The first rankings are answered just before the hour, and everything after them just past it.
+        if (hour === 0) hour = 1;
+    });
+    await page.route((url) => url.pathname === '/api/stats/detections/timeline', (route) => route.fulfill({ json: answeredFrom({
+        bucket: 'hour', total_count: 54, compare_series: [],
+        points: points.map((point, index) => ({ ...point, bucket_start: new Date(Date.parse(hours[hour]) + index * 3_600_000).toISOString() }))
+    }) }));
+    await page.route((url) => url.pathname === '/api/stats/detections/activity-heatmap', (route) => {
+        const asked = new URL(route.request().url()).searchParams.get('species');
+        return route.fulfill({ json: answeredFrom({
+            species: asked, total_count: 5, max_cell_count: 5, cells: [{ day_of_week: 1, hour: 8, count: 5 }]
+        }) });
+    });
+    await page.goto('/browser-tests/species-charts.html?span=day');
+    const picker = page.getByRole('group', { name: 'Show the activity of' });
+    await expect(picker).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => rankings).toEqual([hours[0], hours[1]]);
+    await expect(page.locator('[data-leaderboard-analytics-window]')).toBeVisible();
+
+    // Left open past the next hour, a species' grid would count from a later start than the rankings.
+    hour = 2;
+    await picker.getByRole('button', { name: 'Dunnock', exact: true }).click();
+    await expect.poll(() => rankings.at(-1)).toBe(hours[2]);
+    await expect(picker.getByRole('button', { name: 'Dunnock', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('grid', { name: /Dunnock/ })).toBeVisible();
+    expect(rankings).toEqual(hours);
 });

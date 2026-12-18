@@ -29612,13 +29612,13 @@
         "operationId": "get_audio_species_leaderboard_api_audio_species_get",
         "parameters": [
           {
-            "description": "`today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. `day`: the last 24 hours. `week`: the last 7 days. `month`: the last 30 days. `custom`: inclusive calendar days from `start_date` through `end_date` in the viewer's zone. `all`: every stored call.",
+            "description": "`today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. `day`: the last 24 hours, this local hour so far and the 23 before it. `week` and `month`: the last 7 and 30 days, today so far and the 6 or 29 whole local days before it. `custom`: inclusive calendar days from `start_date` through `end_date` in the viewer's zone. `all`: every stored call.",
             "in": "query",
             "name": "span",
             "required": false,
             "schema": {
               "default": "week",
-              "description": "`today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. `day`: the last 24 hours. `week`: the last 7 days. `month`: the last 30 days. `custom`: inclusive calendar days from `start_date` through `end_date` in the viewer's zone. `all`: every stored call.",
+              "description": "`today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. `day`: the last 24 hours, this local hour so far and the 23 before it. `week` and `month`: the last 7 and 30 days, today so far and the 6 or 29 whole local days before it. `custom`: inclusive calendar days from `start_date` through `end_date` in the viewer's zone. `all`: every stored call.",
               "enum": [
                 "today",
                 "day",
@@ -39232,13 +39232,13 @@
         "operationId": "get_leaderboard_portraits_api_leaderboard_portraits_get",
         "parameters": [
           {
-            "description": "The leaderboard's window. `today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. `day`: the last 24 hours. `week`: the last 7 days. `month`: the last 30 days. `custom`: inclusive calendar days from `start_date` through `end_date` in the viewer's zone. `all`: every stored capture.",
+            "description": "The leaderboard's window. `today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. `day`: the last 24 hours, this local hour so far and the 23 before it. `week` and `month`: the last 7 and 30 days, today so far and the 6 or 29 whole local days before it. `custom`: inclusive calendar days from `start_date` through `end_date` in the viewer's zone. `all`: every stored capture.",
             "in": "query",
             "name": "span",
             "required": false,
             "schema": {
               "default": "month",
-              "description": "The leaderboard's window. `today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. `day`: the last 24 hours. `week`: the last 7 days. `month`: the last 30 days. `custom`: inclusive calendar days from `start_date` through `end_date` in the viewer's zone. `all`: every stored capture.",
+              "description": "The leaderboard's window. `today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. `day`: the last 24 hours, this local hour so far and the 23 before it. `week` and `month`: the last 7 and 30 days, today so far and the 6 or 29 whole local days before it. `custom`: inclusive calendar days from `start_date` through `end_date` in the viewer's zone. `all`: every stored capture.",
               "enum": [
                 "today",
                 "day",
@@ -39350,17 +39350,17 @@
     },
     "/api/leaderboard/species": {
       "get": {
-        "description": "Leaderboard species stats for a window aligned to the current time or a custom date range.\n\nSpan definitions:\n- today: local midnight to now, compared with yesterday up to the same time of day\n- day: last 24 hours\n- week: last 7 days\n- month: last 30 days\n- all: the whole history, counted by the same visit rule, with nothing earlier to compare\n- custom: inclusive local calendar days [start_date, end_date], compared with the preceding N days",
+        "description": "Leaderboard species stats for a window aligned to the current time or a custom date range.\n\nSpan definitions:\n- today: local midnight to now, compared with yesterday up to the same time of day\n- day: last 24 hours, this local hour so far and the 23 before it\n- week: last 7 days, today so far and the 6 whole local days before it\n- month: last 30 days, today so far and the 29 whole local days before it\n- day, week and month are compared with the same elapsed length 1, 7 or 30 days earlier\n- all: the whole history, counted by the same visit rule, with nothing earlier to compare\n- custom: inclusive local calendar days [start_date, end_date], compared with the preceding N days",
         "operationId": "get_leaderboard_species_api_leaderboard_species_get",
         "parameters": [
           {
-            "description": "`today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. `day`: the last 24 hours. `week`: the last 7 days. `month`: the last 30 days. `custom`: inclusive calendar days from `start_date` through `end_date` in the viewer's zone. `all`: the whole history, with no window before it to compare.",
+            "description": "`today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. `day`: the last 24 hours, this local hour so far and the 23 before it. `week` and `month`: the last 7 and 30 days, today so far and the 6 or 29 whole local days before it. `custom`: inclusive calendar days from `start_date` through `end_date` in the viewer's zone. `all`: the whole history, with no window before it to compare.",
             "in": "query",
             "name": "span",
             "required": false,
             "schema": {
               "default": "week",
-              "description": "`today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. `day`: the last 24 hours. `week`: the last 7 days. `month`: the last 30 days. `custom`: inclusive calendar days from `start_date` through `end_date` in the viewer's zone. `all`: the whole history, with no window before it to compare.",
+              "description": "`today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. `day`: the last 24 hours, this local hour so far and the 23 before it. `week` and `month`: the last 7 and 30 days, today so far and the 6 or 29 whole local days before it. `custom`: inclusive calendar days from `start_date` through `end_date` in the viewer's zone. `all`: the whole history, with no window before it to compare.",
               "enum": [
                 "today",
                 "day",
@@ -42727,13 +42727,13 @@
         "operationId": "get_detection_activity_heatmap_api_stats_detections_activity_heatmap_get",
         "parameters": [
           {
-            "description": "Time span for the heatmap. `today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. `day`: the last 24 hours. `week`: the last 7 days. `month`: the last 30 days. `custom`: inclusive calendar days from `start_date` through `end_date` in the viewer's zone. `all`: every stored capture.",
+            "description": "Time span for the heatmap. `today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. `day`: the last 24 hours, this local hour so far and the 23 before it. `week` and `month`: the last 7 and 30 days, today so far and the 6 or 29 whole local days before it. `custom`: inclusive calendar days from `start_date` through `end_date` in the viewer's zone. `all`: every stored capture.",
             "in": "query",
             "name": "span",
             "required": false,
             "schema": {
               "default": "week",
-              "description": "Time span for the heatmap. `today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. `day`: the last 24 hours. `week`: the last 7 days. `month`: the last 30 days. `custom`: inclusive calendar days from `start_date` through `end_date` in the viewer's zone. `all`: every stored capture.",
+              "description": "Time span for the heatmap. `today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. `day`: the last 24 hours, this local hour so far and the 23 before it. `week` and `month`: the last 7 and 30 days, today so far and the 6 or 29 whole local days before it. `custom`: inclusive calendar days from `start_date` through `end_date` in the viewer's zone. `all`: every stored capture.",
               "enum": [
                 "today",
                 "day",
@@ -42908,17 +42908,17 @@
     },
     "/api/stats/detections/timeline": {
       "get": {
-        "description": "Get detections over time for a rolling span aligned to the current time or a custom date range.\n\nSpan definitions (UI semantics):\n- today: local midnight to now, bucketed hourly\n- day: last 24 hours, bucketed hourly\n- week: last 7 days, bucketed daily\n- month: last 30 days, bucketed daily\n- custom: inclusive local calendar days [start_date, end_date], bucketed hourly (1 day), daily (2-90 days) or monthly (>90 days)\n- all: bucketed dynamically based on available history",
+        "description": "Get detections over time for a span that ends now or a custom date range.\n\nSpan definitions (UI semantics):\n- today: local midnight to now, bucketed hourly\n- day: last 24 hours, this local hour so far and the 23 before it, bucketed hourly\n- week: last 7 days, today so far and the 6 whole local days before it, bucketed daily\n- month: last 30 days, today so far and the 29 whole local days before it, bucketed daily\n- custom: inclusive local calendar days [start_date, end_date], bucketed hourly (1 day), daily (2-90 days) or monthly (>90 days)\n- all: bucketed dynamically based on available history",
         "operationId": "get_detection_timeline_span_api_stats_detections_timeline_get",
         "parameters": [
           {
-            "description": "Time span for the timeline. `today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. `day`: the last 24 hours. `week`: the last 7 days. `month`: the last 30 days. `custom`: inclusive calendar days from `start_date` through `end_date` in the viewer's zone. `all`: every stored capture.",
+            "description": "Time span for the timeline. `today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. `day`: the last 24 hours, this local hour so far and the 23 before it. `week` and `month`: the last 7 and 30 days, today so far and the 6 or 29 whole local days before it. `custom`: inclusive calendar days from `start_date` through `end_date` in the viewer's zone. `all`: every stored capture.",
             "in": "query",
             "name": "span",
             "required": false,
             "schema": {
               "default": "week",
-              "description": "Time span for the timeline. `today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. `day`: the last 24 hours. `week`: the last 7 days. `month`: the last 30 days. `custom`: inclusive calendar days from `start_date` through `end_date` in the viewer's zone. `all`: every stored capture.",
+              "description": "Time span for the timeline. `today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. `day`: the last 24 hours, this local hour so far and the 23 before it. `week` and `month`: the last 7 and 30 days, today so far and the 6 or 29 whole local days before it. `custom`: inclusive calendar days from `start_date` through `end_date` in the viewer's zone. `all`: every stored capture.",
               "enum": [
                 "today",
                 "day",

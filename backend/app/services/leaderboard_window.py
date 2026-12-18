@@ -7,6 +7,7 @@ from typing import Literal
 
 from app.services.daily_history import local_midnight_utc
 from app.utils.calendar_day import CalendarDay, clamp_window, resolve_calendar_day, today_so_far
+from app.utils.local_hour_buckets import local_hour_start
 
 BoundedSpan = Literal["today", "day", "week", "month", "custom"]
 LeaderboardSpan = Literal["today", "day", "week", "month", "all", "custom"]
@@ -15,7 +16,8 @@ WindowMismatch = Literal["clock_change", "shared_window", "cleanup"]
 
 LEADERBOARD_SPAN_DESCRIPTION = (
     "`today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. "
-    "`day`: the last 24 hours. `week`: the last 7 days. `month`: the last 30 days. "
+    "`day`: the last 24 hours, this local hour so far and the 23 before it. `week` and `month`: the last 7 and "
+    "30 days, today so far and the 6 or 29 whole local days before it. "
     "`custom`: inclusive calendar days from `start_date` through `end_date` in the viewer's zone."
 )
 
@@ -29,11 +31,10 @@ class CustomWindowError(ValueError):
     """Raised when a custom date range is missing bounds, inverted, out of range, or too long."""
 
 
-_ROLLING: dict[str, timedelta] = {
-    "day": timedelta(hours=24),
-    "week": timedelta(days=7),
-    "month": timedelta(days=30),
-}
+# How many local hours or local days each span holds, the one still running included, so its chart
+# draws that many bars and every bar before the last covers the whole of what it is labelled with.
+_LOCAL_HOURS_IN_DAY = 24
+_LOCAL_DAYS: dict[str, int] = {"week": 7, "month": 30}
 
 
 @dataclass(frozen=True)
@@ -44,8 +45,8 @@ class LeaderboardWindows:
     end: datetime
     prev_start: datetime
     prev_end: datetime
-    # Why the two windows do not cover the same stretch of the clock: a clock change between
-    # yesterday and today, or a guest's allowance cutting either short. None when they do.
+    # Why the two windows do not cover the same stretch of the clock: for today, a clock change between
+    # yesterday and today; for any span, a guest's allowance cutting either short. None when they do.
     mismatch: WindowMismatch | None
     # Whether a guest's allowance moved this window's start later than the span asks for.
     shortened: bool
@@ -98,9 +99,10 @@ def leaderboard_windows(
     """The windows for ``span`` at ``now``, intersected with a guest's ``floor`` and ``ceiling``.
 
     ``today`` runs from local midnight in ``zone`` to now and is compared with yesterday up to the
-    same local time; the rolling spans end now and are compared with the same length before them;
-    ``custom`` runs over the inclusive local calendar days ``[start_date, end_date]`` and compares
-    with the preceding equal number of local calendar days.
+    same local time; ``week`` and ``month`` are today so far and the 6 or 29 whole local days before
+    it, and ``day`` is this local hour so far and the 23 before it, each compared with the same
+    elapsed length 7, 30 or 1 days earlier; ``custom`` runs over the inclusive local calendar days
+    ``[start_date, end_date]`` and compares with the preceding equal number of local calendar days.
     """
     if now.tzinfo is None or now.utcoffset() is None:
         raise ValueError("Leaderboard windows are resolved from an aware instant")
@@ -162,11 +164,24 @@ def leaderboard_windows(
             _happens_once(wall, zone) for wall in (today_midnight, yesterday_midnight, same_time_yesterday)
         )
         clocks_agree = clocks_agree and (end - start) == (prev_end - prev_start)
-    else:
+    elif span == "day":
         end = now.astimezone(timezone.utc).replace(tzinfo=None)
-        start = end - _ROLLING[span]
-        prev_start, prev_end = start - _ROLLING[span], start
-        clocks_agree = (end - start) == (prev_end - prev_start)
+        start = local_hour_start(end, zone)
+        for _ in range(_LOCAL_HOURS_IN_DAY - 1):
+            start = local_hour_start(start - _LAST_INSTANT, zone)
+        prev_start, prev_end = start - timedelta(days=1), end - timedelta(days=1)
+    else:
+        days = _LOCAL_DAYS[span]
+        end = now.astimezone(timezone.utc).replace(tzinfo=None)
+        first_day = now.astimezone(zone).date() - timedelta(days=days - 1)
+        start = local_midnight_utc(first_day, zone)
+        # The window before opens at a local midnight too, so a sealed first day counts whole.
+        prev_start = local_midnight_utc(first_day - timedelta(days=days), zone)
+        prev_end = prev_start + (end - start)
+        if prev_end > start:
+            # A clock change made this window longer than the days before it hold. It is compared with
+            # the same length ending where it opens, never with part of itself.
+            prev_start, prev_end = start - (end - start), start
 
     clamped_start, clamped_end = clamp_window(start, end, floor=floor, ceiling=ceiling)
     clamped_prev_start, clamped_prev_end = clamp_window(prev_start, prev_end, floor=floor, ceiling=ceiling)

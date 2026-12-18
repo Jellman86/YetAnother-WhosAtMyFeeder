@@ -18,6 +18,7 @@ KATHMANDU = ZoneInfo("Asia/Kathmandu")
 ST_JOHNS = ZoneInfo("America/St_Johns")
 LORD_HOWE = ZoneInfo("Australia/Lord_Howe")
 BERLIN = ZoneInfo("Europe/Berlin")
+CHATHAM = ZoneInfo("Pacific/Chatham")
 
 
 @pytest.mark.parametrize(
@@ -64,6 +65,10 @@ def test_the_bucket_sql_refuses_an_alignment_no_zone_has():
         (datetime(2026, 4, 4, 14, 50), LORD_HOWE, datetime(2026, 4, 4, 14, 0)),
         (datetime(2026, 4, 4, 15, 10), LORD_HOWE, datetime(2026, 4, 4, 15, 0)),
         (datetime(2026, 4, 4, 15, 40), LORD_HOWE, datetime(2026, 4, 4, 15, 30)),
+        # Chatham goes back a whole hour at 14:00 UTC on 4 April 2026, at 03:45 local. Its hours still
+        # begin a quarter past the UTC hour, so the one the change falls in stays one bucket.
+        (datetime(2026, 4, 4, 14, 5), CHATHAM, datetime(2026, 4, 4, 13, 15)),
+        (datetime(2026, 4, 4, 14, 20), CHATHAM, datetime(2026, 4, 4, 14, 15)),
     ],
 )
 def test_a_local_hour_starts_on_the_hour_or_at_the_clock_change_inside_it(instant, zone, start):

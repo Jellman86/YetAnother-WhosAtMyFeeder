@@ -1348,8 +1348,9 @@ Notes:
   window, or wholly inside the previous window, counts from its daily totals (captures and visits)
   instead of the captures kept from it; a window that opens part way through a sealed day keeps
   that day's stored captures and does not take its total. Captures Frigate lost count on their
-  live day. So the day, week and month boards keep their counts after cleanup, except for the
-  captures cleanup removed from the part-day at the start of a window. First and last seen,
+  live day. So the week and month boards, which open at a local midnight, keep their counts after
+  cleanup. Days are sealed on the instance's clock, so a viewer in another zone can still lose the
+  captures cleanup removed from the part-day at the start of their window. First and last seen,
   confidence, cameras and the confirmed counts describe stored captures only:
   `window_avg_confidence` is null for a species known only from daily totals. `history_start`
   reaches back to the first sealed day or the oldest lost capture when either is older than every
@@ -1359,18 +1360,23 @@ Notes:
   `GET /api/leaderboard/portraits`, `GET /api/stats/detections/timeline` and
   `GET /api/stats/detections/activity-heatmap` take the same `span`: `today` (local midnight to
   now, in the zone of [Calendar days and `today`](#calendar-days-and-today)), `day` (the last 24
-  hours, kept under that name for existing links), `week` (the last 7 days), `month` (the last 30
-  days), `all` (the whole history a viewer may see) and `custom` (inclusive local calendar days
-  from `start_date` through `end_date`, both required and validated with `start_date <= end_date`
+  hours: this local hour so far and the 23 before it, kept under that name for existing links),
+  `week` (the last 7 days: today so far and the 6 whole local days before it), `month` (the last 30
+  days: today so far and the 29 whole local days before it), `all` (the whole history a viewer may
+  see) and `custom` (inclusive local calendar days from `start_date` through `end_date`, both required and validated with `start_date <= end_date`
   and at most 365 days apart, else `422`). Seen and heard counts for one `span` and
   one zone cover the same window. On the two rankings `all` has an empty previous window, so its
   previous counts are 0 and `previous_window_complete` is false; `/api/leaderboard/species`
   counts its visits with the same visit rule as the other spans, in one pass over the history, so
   its cost grows with the number of stored captures. `today` is compared with yesterday from local midnight up to the
-  same local time; the rolling spans with the same length before them; and `custom` with the
-  preceding equal number of local calendar days (or yesterday so far when `start_date` and
-  `end_date` are both today). The timeline buckets `today` by the hour, and `custom` by the hour
-  for 1 day, by day for 2 to 90 days, and by month for longer ranges. `today` never counts a sealed day from its daily total, even one that lies
+  same local time; `day`, `week` and `month` with the same elapsed length 1, 7 or 30 days earlier, so
+  a part-finished day is compared with a day that had got as far (where a clock change makes the
+  window longer than the days before it hold, with the same length ending where it opens); and
+  `custom` with the preceding equal number of local calendar days (or yesterday so far when
+  `start_date` and `end_date` are both today). The timeline buckets `today` and `day` by the hour,
+  `week` and `month` by the day, and `custom` by the hour for 1 day, by day for 2 to 90 days, and by
+  month for longer ranges. `day`, `week` and `month` have 24, 7 and 30 buckets, fewer only where a
+  guest's shared window is shorter. `today` never counts a sealed day from its daily total, even one that lies
   wholly inside a day lengthened by a clock change, so its rankings agree with its hourly chart;
   captures Frigate lost still count on their live day in both. The other spans count a sealed day
   from its total only when the whole day lies inside the window. Today's and `custom` portraits come from

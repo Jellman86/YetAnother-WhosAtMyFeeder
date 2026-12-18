@@ -132,11 +132,12 @@ async def test_seen_today_counts_from_the_viewers_midnight_and_compares_with_yes
 
 
 @pytest.mark.asyncio
-async def test_last_24_hours_keeps_its_rolling_window_under_day(client):
+async def test_last_24_hours_reach_into_yesterday_under_day(client):
     payload = await _get(client, "/api/leaderboard/species?span=day", BERLIN)
 
+    # At 00:45 in Berlin: the hour since midnight, and the 23 whole hours before it.
     assert payload["span"] == "day"
-    assert _instant(payload["window_start"]) == datetime(2034, 3, 9, 23, 45, tzinfo=timezone.utc)
+    assert _instant(payload["window_start"]) == datetime(2034, 3, 10, 0, 0, tzinfo=timezone.utc)
     assert _seen(payload, ROBIN)["window_count"] == 3
 
 
@@ -388,14 +389,17 @@ async def test_a_half_hour_clock_fold_keeps_both_halves_in_the_same_local_hour(c
 async def test_a_window_opening_just_after_a_half_hour_jump_counts_its_first_capture_in_the_short_hour(
     client, monkeypatch
 ):
-    # The last 24 hours open at 15:35 UTC on 3 October 2026, five minutes after Lord Howe Island
-    # jumped from 02:00 to 02:30; the capture at 15:40 UTC is 02:40 on Sunday 4 October.
+    # All time opens at the oldest capture, here 15:40 UTC on 3 October 2026: 02:40 on Sunday 4 October,
+    # ten minutes after Lord Howe Island jumped from 02:00 to 02:30.
     monkeypatch.setattr(Clock, "now", datetime(2026, 10, 4, 15, 35))
+    async with get_db() as db:
+        await db.execute("DELETE FROM detections")
+        await db.commit()
     await _insert({"lbt-lh-first-piece": ("2026-10-03 15:40:00", TIT)})
 
-    heatmap = await _get(client, "/api/stats/detections/activity-heatmap?span=day", LORD_HOWE)
-    timeline = await _get(client, "/api/stats/detections/timeline?span=day", LORD_HOWE)
+    heatmap = await _get(client, "/api/stats/detections/activity-heatmap?span=all", LORD_HOWE)
+    timeline = await _get(client, "/api/stats/detections/timeline?span=all", LORD_HOWE)
 
     assert (_cell(heatmap, SUNDAY, 1), _cell(heatmap, SUNDAY, 2)) == (0, 1)
-    assert _points(timeline)[0] == ("2026-10-03T15:30:00Z", "02:00", 1)
+    assert _points(timeline)[0] == ("2026-10-03T15:30:00Z", "Oct 04 02:00", 1)
     assert sum(point["count"] for point in timeline["points"]) == 1

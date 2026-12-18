@@ -105,6 +105,7 @@ describe('the Dashboard\'s Today (#1097)', () => {
         expect(dashboardSource).toContain('fetchLeaderboardSpecies(span, signal)');
         expect(dashboardSource).toContain('fetchAudioSpeciesLeaderboard(span, signal)');
         expect(dashboardSource).toContain('({ leaderboard, audio }) => [leaderboard.window_start, audio?.window_start ?? null]');
+        expect(dashboardSource).toContain('({ leaderboard, audio }) => windowsAgree([leaderboard.window_start, audio?.window_start])');
         expect(dashboardSource).toContain('(desk) => fetchAudioSummary({ start_date: desk.start.toISOString(), end_date: desk.end.toISOString() }, signal),');
         expect(dashboardSource).toContain('(value) => [value.window_start]');
         // Each loader that notices midnight passed rolls the whole desk over instead of failing.

@@ -90,7 +90,7 @@
     import { pictureInLanguage, prunePictureCache } from '../utils/species-picture-cache';
     import { heardFor, heardLookup, needsSpeciesCheck, parseSpeciesPageLink } from '../leaderboard/species-checks';
     import { readLeaderboardCustomRange, readLeaderboardSpan, saveLeaderboardCustomRange, saveLeaderboardSpan } from '../leaderboard/span-preference';
-    import { leaderboardPeriodKey, shortenedWindowStart, trendGap, windowsAgree, type WindowMismatch, type WindowReading } from '../leaderboard/period';
+    import { leaderboardPeriodKey, opensOnTheClock, shortenedWindowStart, trendGap, windowsAgree, type WindowMismatch, type WindowReading } from '../leaderboard/period';
     import { HEATMAP_SPECIES_CHOICES, busiestHourOfDay, keptHeatmapChoice, weekdayHourTable } from '../leaderboard/heatmap';
     import ActivityHeatmap from '../components/ActivityHeatmap.svelte';
     import HeatmapSpeciesChips from '../components/HeatmapSpeciesChips.svelte';
@@ -208,6 +208,8 @@
     let leaderboardWindow = $state<{ start: string; end: string } | null>(null);
     // Today's start as the rankings on screen counted it, which every overlay must share.
     let acceptedTodayStart = $derived(loadedSpan === 'today' ? (leaderboardWindow?.start ?? null) : null);
+    // The start of any period that opens where the clock turns, which the species grid must share.
+    let acceptedClockStart = $derived(opensOnTheClock(loadedSpan) ? (leaderboardWindow?.start ?? null) : null);
     let historyStart = $state<string | null>(null);
     let countsAreVisits = $state(false);
     let previousWindowComplete = $state(false);
@@ -669,16 +671,16 @@
     let speciesHeatmap = $state.raw<DetectionsActivityHeatmapResponse | null>(null);
     let speciesHeatmapLoading = $state(false);
     let speciesHeatmapFailed = $state(false);
-    // The period (and for Today the day) the rankings on screen count, and the one the species grid
-    // was drawn for: a grid of another period is never shown, not even dimmed, under this one.
-    let heatmapPeriod = $derived(`${loadedPeriodKey ?? ''}|${acceptedTodayStart ?? ''}`);
+    // The period, and the start it was counted from, of the rankings on screen, and the one the species
+    // grid was drawn for: a grid of another period is never shown, not even dimmed, under this one.
+    let heatmapPeriod = $derived(`${loadedPeriodKey ?? ''}|${acceptedClockStart ?? ''}`);
     let speciesHeatmapPeriod = $state<string | null>(null);
     let currentSpeciesHeatmap = $derived(speciesHeatmapPeriod === heatmapPeriod ? speciesHeatmap : null);
     $effect(() => {
         const requested = heatmapSpecies;
         const requestedSpan = loadedSpan;
         const requestedRange = loadedCustomRange;
-        const todayStart = acceptedTodayStart;
+        const boardStart = acceptedClockStart;
         const period = heatmapPeriod;
         if (!requested || requestedSpan === null) {
             speciesHeatmapLoading = false;
@@ -692,10 +694,12 @@
             .then((response) => {
                 if (controller.signal.aborted) return;
                 speciesHeatmapLoading = false;
-                // A grid for another day is not this day's: it is reported unavailable, not shown.
-                if (todayStart && !windowsAgree([todayStart, response.window_start])) {
+                // The clock turned since the rankings were read: the grid is not theirs, so it is not
+                // shown, and the whole board is read again, which asks for this grid again with it.
+                if (boardStart && !windowsAgree([boardStart, response.window_start])) {
                     speciesHeatmap = null;
                     speciesHeatmapFailed = true;
+                    void loadLeaderboard();
                     return;
                 }
                 speciesHeatmap = response;
@@ -909,9 +913,10 @@
         return pickCompareSpecies(rows, includeUnknownBird);
     }
 
-    // A Today load sent either side of midnight can be answered for two different days; it is asked
-    // again, at most this many times, rather than summing or charting the two as one.
-    const MAX_TODAY_RELOADS = 2;
+    // A load sent either side of midnight can be answered for two different days, for Today and for the
+    // 7 or 30 days that end with it, and the last 24 hours turn with the hour; it is asked again, at most this many times, rather than summing
+    // or charting the two as one.
+    const MAX_DAY_RELOADS = 2;
 
     function loadLeaderboard(): Promise<void> {
         return loadLeaderboardAttempt(0);
@@ -943,9 +948,9 @@
         if (superseded()) return;
         const rankingStart = rankingResult.status === 'fulfilled' ? rankingResult.value.window_start : null;
         const audioStart = audioResult.status === 'fulfilled' ? audioResult.value?.window_start : null;
-        if (requestedSpan === 'today' && !windowsAgree([rankingStart, audioStart])) {
-            if (attempt < MAX_TODAY_RELOADS) return loadLeaderboardAttempt(attempt + 1);
-            refuseStraddledToday(loadGeneration);
+        if (opensOnTheClock(requestedSpan) && !windowsAgree([rankingStart, audioStart])) {
+            if (attempt < MAX_DAY_RELOADS) return loadLeaderboardAttempt(attempt + 1);
+            refuseStraddledDay(loadGeneration);
             return;
         }
 
@@ -1034,9 +1039,9 @@
             timelineResult.status === 'fulfilled' ? timelineResult.value.window_start : null,
             heatmapResult.status === 'fulfilled' ? heatmapResult.value.window_start : null
         ];
-        if (requestedSpan === 'today' && !windowsAgree(chartStarts)) {
-            if (attempt < MAX_TODAY_RELOADS) return loadLeaderboardAttempt(attempt + 1);
-            // Charts of another period or day are taken down, not left beside today's rankings.
+        if (opensOnTheClock(requestedSpan) && !windowsAgree(chartStarts)) {
+            if (attempt < MAX_DAY_RELOADS) return loadLeaderboardAttempt(attempt + 1);
+            // Charts of another period or day are taken down, not left beside these rankings.
             timeline = null;
             activityHeatmap = null;
             chartsDayChanged = true;
@@ -1058,9 +1063,9 @@
     }
 
     /** Midnight passed during every try: what was on screen stays, with a way to count the new day. */
-    function refuseStraddledToday(loadGeneration: number): void {
+    function refuseStraddledDay(loadGeneration: number): void {
         error = $_('leaderboard.today_changed', { default: 'The day changed while the Leaderboard was loading, so nothing new is shown. Retry to count the new day.' });
-        logger.warn('Leaderboard Today answered for two days', { attempts: MAX_TODAY_RELOADS + 1 });
+        logger.warn('Leaderboard answered for two days', { attempts: MAX_DAY_RELOADS + 1 });
         if (loadGeneration === leaderboardLoadGeneration) {
             loading = false;
             leaderboardAbortController = null;
@@ -1155,7 +1160,7 @@
         }
         if (generation !== timelineReadGeneration || controller.signal.aborted) return;
         timelineAbortController = null;
-        if (requestedSpan === 'today' && result.status === 'fulfilled' && !windowsAgree([leaderboardWindow?.start, result.value.window_start])) {
+        if (opensOnTheClock(requestedSpan) && result.status === 'fulfilled' && !windowsAgree([leaderboardWindow?.start, result.value.window_start])) {
             // The day turned since the rankings were read: the whole board is read for the new day.
             void loadLeaderboard();
             return;
@@ -1433,7 +1438,7 @@
                 ...(loadedCustomRange ?? {})
             });
             if (generation !== refillReadGeneration || session !== authStore.sessionGeneration) return false;
-            if (current.span === 'today' && !windowsAgree([leaderboardWindow?.start, fresh.window_start])) {
+            if (opensOnTheClock(current.span) && !windowsAgree([leaderboardWindow?.start, fresh.window_start])) {
                 // The day turned while the owner wrote: the whole board is read for the new day.
                 void loadLeaderboard();
                 return false;

@@ -199,7 +199,8 @@ the same choice. [Translating YA-WAMF](../development/translating.md) describes 
 - **A period has one name everywhere**: **All time**, **Today** (from local midnight to now), **Last
   24 hours**, **Last 7 days** and **Last 30 days** (that many calendar days, today included), and
   **Custom**. Not "Week" or "Month", which read as the calendar week or month; not "of the day",
-  which leaves open which day.
+  which leaves open which day. A bar chart of a period draws one bar for each of its days or hours:
+  7, 30 or 24, the one still running included.
 - **A count chooses its word** with an ICU plural (`layout-patterns.md`, Writing). The number is
   passed as a number, so it is formatted for the reader's language.
 - **Every number the owner reads has its unit**, joined to it with a no-break space (U+00A0) so the
