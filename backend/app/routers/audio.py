@@ -21,8 +21,10 @@ from app.services.leaderboard_window import (
     MAX_CUSTOM_RANGE_DAYS,
     LeaderboardSpan,
     WindowMismatch,
+    last_24_hours_start,
     previous_window_is_complete,
     span_windows,
+    whole_days_start,
 )
 from app.services.weekday_hour_grid import weekday_hour_grid
 from app.config import settings
@@ -72,6 +74,14 @@ AUDIO_CONTEXT_RESPONSE_METADATA = {
         }
     }
 }
+
+
+HISTORY_DAYS_DESCRIPTION = (
+    "How far back to count when `start_date` is absent, ending at `end_date`, else now. `1`: the last 24 hours, "
+    "that local hour so far and the 23 before it. `2` or more: that many local calendar days, the last one "
+    "included, opening at local midnight in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. "
+    "With an `end_date` that is a calendar day, `1` is that whole day."
+)
 
 
 class AudioVisibilityRequest(BaseModel):
@@ -219,6 +229,8 @@ class AudioSummaryResponse(BaseModel):
     # The window counted, which for a guest is the requested one narrowed to the shared history.
     window_start: str
     window_end: str
+    # Whether a guest's allowance moved window_start later than the request asks for.
+    window_shortened: bool = False
     total: int
     species_count: int
     source_count: int
@@ -269,6 +281,8 @@ class AudioHistoryQuery(BaseModel):
     end_date: datetime
     public_start: datetime | None = None
     public_end: datetime | None = None
+    # Whether what is shared with a guest begins later than the window asked for.
+    shortened: bool = False
 
     @property
     def counted_end(self) -> datetime:
@@ -290,10 +304,8 @@ def _resolve_audio_bound(
 ) -> datetime | None:
     if value is None:
         return None
-    # Calendar days are either the literal "today" or a bare date (not a datetime subclass);
-    # checking exact type avoids depending on module-level datetime when tests freeze the clock.
     try:
-        if value == TODAY or type(value) is date:
+        if _is_calendar_day(value):
             if is_end:
                 _, end_utc = calendar_window(None, value, now=now, zone=zone)
                 assert end_utc is not None
@@ -304,6 +316,23 @@ def _resolve_audio_bound(
         return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
     except (OverflowError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+def _is_calendar_day(value: CalendarDay | datetime | None) -> bool:
+    # Exact type, not isinstance: a datetime is a date too, and is an instant here.
+    return value == TODAY or type(value) is date
+
+
+def _days_start(days: int, end_date: CalendarDay | datetime | None, *, until: datetime, zone: tzinfo) -> datetime:
+    """Where ``days`` opens the window ending at ``until``: the Leaderboard's hour or midnight for that length."""
+    try:
+        if days == 1 and not _is_calendar_day(end_date):
+            start = last_24_hours_start(until=until, zone=zone)
+        else:
+            start = whole_days_start(days, until=until, zone=zone)
+    except (OverflowError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="Date is out of supported range") from exc
+    return start.replace(tzinfo=timezone.utc)
 
 
 def _history_window(
@@ -320,18 +349,12 @@ def _history_window(
 
     resolved_start = _resolve_audio_bound(start_date, is_end=False, now=now, zone=zone)
     if resolved_start is None:
-        try:
-            resolved_start = resolved_end - timedelta(days=days)
-        except OverflowError as exc:
-            raise HTTPException(status_code=422, detail="Date is out of supported range") from exc
+        resolved_start = _days_start(days, end_date, until=resolved_end, zone=zone)
 
     if start_date is not None and end_date is not None:
         if resolved_start > resolved_end:
             raise HTTPException(status_code=422, detail="start_date must be on or before end_date")
-        both_calendar_days = (start_date == TODAY or type(start_date) is date) and (
-            end_date == TODAY or type(end_date) is date
-        )
-        if both_calendar_days:
+        if _is_calendar_day(start_date) and _is_calendar_day(end_date):
             start_d = resolve_calendar_day(start_date, now=now, zone=zone)
             end_d = resolve_calendar_day(end_date, now=now, zone=zone)
             if (end_d - start_d).days > MAX_CUSTOM_RANGE_DAYS:
@@ -348,13 +371,18 @@ def _history_window(
         raise HTTPException(status_code=422, detail="The date range must be at most 3650 days")
 
     public_start, public_end = (None, None) if auth.is_owner else public_events_window(now)
+    shortened = public_start is not None and public_start > resolved_start
     if not auth.is_owner:
         resolved_start = max(resolved_start, public_start)
         if public_end:
             resolved_end = min(resolved_end, public_end)
 
     return AudioHistoryQuery(
-        start_date=resolved_start, end_date=resolved_end, public_start=public_start, public_end=public_end
+        start_date=resolved_start,
+        end_date=resolved_end,
+        public_start=public_start,
+        public_end=public_end,
+        shortened=shortened,
     )
 
 
@@ -438,7 +466,7 @@ async def get_recent_audio(
 @guest_rate_limit()
 async def get_audio_history(
     request: Request,
-    days: int = Query(default=30, ge=1, le=3650),
+    days: int = Query(default=30, ge=1, le=3650, description=HISTORY_DAYS_DESCRIPTION),
     start_date: CalendarDayOrDatetime | None = Query(
         default=None,
         description=f"Inclusive start instant or first calendar day: {CALENDAR_DAY_HELP}",
@@ -538,7 +566,7 @@ async def get_audio_history(
 @guest_rate_limit()
 async def get_audio_summary(
     request: Request,
-    days: int = Query(default=30, ge=1, le=3650),
+    days: int = Query(default=30, ge=1, le=3650, description=HISTORY_DAYS_DESCRIPTION),
     start_date: CalendarDayOrDatetime | None = Query(
         default=None,
         description=f"Inclusive start instant or first calendar day: {CALENDAR_DAY_HELP}",
@@ -592,6 +620,7 @@ async def get_audio_summary(
         result["source_count"] = 0
     result["window_start"] = serialize_api_datetime(window.start_date)
     result["window_end"] = serialize_api_datetime(window.reported_end)
+    result["window_shortened"] = window.shortened
 
     return result
 
@@ -616,7 +645,7 @@ class AudioActivityHeatmapResponse(BaseModel):
 @guest_rate_limit()
 async def get_audio_activity_heatmap(
     request: Request,
-    days: int = Query(default=30, ge=1, le=3650),
+    days: int = Query(default=30, ge=1, le=3650, description=HISTORY_DAYS_DESCRIPTION),
     start_date: CalendarDayOrDatetime | None = Query(
         default=None,
         description=f"Inclusive start instant or first calendar day: {CALENDAR_DAY_HELP}",

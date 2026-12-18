@@ -2146,17 +2146,30 @@ snapshot, not a destructive queue-control API.
     shown and catalogue names are compared case-insensitively in any script; the stored name and the
     scientific name are compared by SQLite, which ignores case for ASCII letters only. All of it is
     read from local files
-  - `GET /api/audio/history`, `GET /api/audio/summary` and `GET /api/audio/activity-heatmap` read an
-    explicit `start_date`/`end_date` pair in place of `days`. Each bound accepts either an ISO 8601
+  - `GET /api/audio/history`, `GET /api/audio/summary` and `GET /api/audio/activity-heatmap` take
+    `days` (1 to 3650, default 30), counted on the local clock of the zone `X-Timezone` names, else
+    `TZ`, else UTC, as the Leaderboard's spans are. `days=1` is the last 24 hours: this local hour so
+    far and the 23 before it, the same window as `span=day`. `days=2` or more is that many local
+    calendar days, today so far included, opening at local midnight: `days=7` and `days=30` cover
+    the same calls as `GET /api/audio/species` with `span=week` and `span=month`, and `daily_counts`
+    never has more than `days` entries (two for `days=1`, whose 24 hours can touch two dates).
+    `days` counts back from `end_date` when only that is given. An exact instant stands in for now,
+    so a client that makes several reads can name one `end_date` and have them all count the same
+    window even when an hour or midnight passes between them. A calendar day is counted whole, as
+    the last of the `days` days, and `days=1` is then that whole day. A `start_date` replaces `days`
+  - The same three endpoints read an explicit `start_date`/`end_date` pair in place of `days`. Each bound accepts either an ISO 8601
     timestamp or a calendar day (`YYYY-MM-DD` or `today`, expanded to inclusive local day bounds in
     the zone `X-Timezone` names, else `TZ`, else UTC). Inverted ranges (`start_date > end_date`)
     or custom pairs longer than 365 days return `422`. Both requested ends are inclusive: a
     call at exactly `start_date` or exactly `end_date` is counted. A guest's window is then cut to the
     public history. Its start is an inclusive UTC midnight; in today-only mode its end is the next UTC
     midnight and is exclusive, so a call at exactly that midnight is never shared, whatever `end_date`
-    asks for. `window_end` then reports that exclusive cutoff. Audio history's **Today** sends the
-    viewer's local midnight and the moment of the load, both in UTC, and **Custom** sends
-    `YYYY-MM-DD` calendar days, the same pair to all three
+    asks for. `window_end` then reports that exclusive cutoff, and the summary's `window_shortened` is
+    true when the shared history begins later than the window asked for. Audio history settles its
+    window once per load and sends it to all three: **Today** the viewer's local midnight and the
+    moment of the load, both in UTC; **Last 7 days** to **Last 365 days** the first calendar day and
+    the moment of the load; **Last 24 hours** `days=1` and the moment of the load; and **Custom**
+    `YYYY-MM-DD` calendar days
   - `GET /api/audio/activity-heatmap` — calls heard by weekday and hour, in the zone the
     `X-Timezone` header names, else the container's `TZ`, else UTC. It takes the summary's window
     (`days`, or `start_date`/`end_date`) and filters (`species`, `source`, `min_confidence`), so its

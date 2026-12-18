@@ -34,8 +34,8 @@
         AUDIO_HISTORY_WINDOWS,
         audioHistoryRequest,
         isAudioHistoryWindow,
+        movesOnAtMidnight,
         msUntilNextLocalMidnight,
-        narrowedWindowStart,
         type AudioHistoryRequest,
         type AudioHistoryWindow
     } from './audio-history-window';
@@ -300,10 +300,14 @@
         weekdayHourTable(shownHeatmap?.cells ?? [], { day: $_('audio.chart.col_day', { default: 'Day' }), weekday: weekdayLabel, hour: formatHour })
     );
 
+    // Set only while a page of the reading on screen is asked for, so that it ends where that reading
+    // did: a call heard since would push rows already seen onto the next page.
+    let turningPageOf: AudioHistoryRequest | null = null;
+
     const audioHistoryLoader = createAudioHistoryLoader({
         resolveRequest: () => audioHistoryRequest(
             { applied, search: appliedSearch, onlyHidden: authStore.canModify && showHidden, offset, pageSize: PAGE_SIZE },
-            new Date()
+            turningPageOf?.asOf ?? new Date()
         ),
         requestKey: (request) => request.key,
         fetchHistory: (request, signal) => fetchAudioHistory(request.list, signal),
@@ -600,10 +604,8 @@
         return `${format(summary.window_start)}-${format(summary.window_end)}`;
     }
 
-    // For a guest the shared history can start after the viewer's own midnight, so Today holds less of the day.
-    const sharedFrom = $derived(
-        measured && authStore.isGuest ? narrowedWindowStart(shownRequest?.aggregate.start_date, summary?.window_start) : null
-    );
+    // For a guest the shared history can start later than the window chosen, so it holds less than its name says.
+    const sharedFrom = $derived(measured && summary?.window_shortened ? summary.window_start : null);
     const nothingNarrows = $derived(!applied.species && !applied.source && applied.minConfidence <= 0 && !appliedSearch);
 
     const listedSources = $derived((summary?.sources ?? []).slice(0, 8));
@@ -669,11 +671,12 @@
         void loadAudioHistory();
     }
 
-    // Today ends at the viewer's midnight; past it the page reads the new day instead of standing on
-    // the old one. The clock is outside Svelte, so this is an effect. A timer can fire a little early,
-    // so it waits a second past midnight to be sure the new day has begun.
+    // At the viewer's midnight Today becomes another day and the last 7 to 365 days open a day later, so
+    // the page reads the new window instead of standing on the old one. The clock is outside Svelte, so
+    // this is an effect. A timer can fire a little early, so it waits a second past midnight to be sure
+    // the new day has begun.
     $effect(() => {
-        if (applied.window !== 'today') return;
+        if (!movesOnAtMidnight(applied.window)) return;
         let timer: ReturnType<typeof setTimeout>;
         const waitForMidnight = () => {
             timer = setTimeout(() => {
@@ -731,18 +734,21 @@
         void loadAudioHistory();
     }
 
-    function previousPage() {
-        if (!canPrevious) return;
-        offset = Math.max(0, offset - PAGE_SIZE);
+    function turnPage(nextOffset: number): void {
+        offset = nextOffset;
         selectedIds = [];
+        // The load settles its request before its first wait, so only this one is asked as of then.
+        turningPageOf = shownRequest;
         void loadAudioHistory();
+        turningPageOf = null;
+    }
+
+    function previousPage() {
+        if (canPrevious) turnPage(Math.max(0, offset - PAGE_SIZE));
     }
 
     function nextPage() {
-        if (!canNext) return;
-        offset += PAGE_SIZE;
-        selectedIds = [];
-        void loadAudioHistory();
+        if (canNext) turnPage(offset + PAGE_SIZE);
     }
 
     function confidencePercent(value: number | null | undefined): string {

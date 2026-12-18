@@ -3,8 +3,8 @@ import {
     AUDIO_HISTORY_WINDOWS,
     audioHistoryRequest,
     isAudioHistoryWindow,
+    movesOnAtMidnight,
     msUntilNextLocalMidnight,
-    narrowedWindowStart,
     parseAudioHistoryLink
 } from './audio-history-window';
 import { DEFAULT_AUDIO_HISTORY_FILTERS, type AudioHistoryFilters } from './audio-history-filters';
@@ -24,7 +24,7 @@ function request(window: AudioHistoryFilters['window'], now: Date, offset = 0) {
 }
 
 describe('audio history windows', () => {
-    it('offers Today before the rolling windows and Custom last, keeping 30 days as the default', () => {
+    it('offers Today before the longer windows and Custom last, keeping 30 days as the default', () => {
         expect(AUDIO_HISTORY_WINDOWS).toEqual(['today', '24h', '7d', '30d', '90d', '1y', 'custom']);
         expect(DEFAULT_AUDIO_HISTORY_FILTERS.window).toBe('30d');
     });
@@ -36,11 +36,34 @@ describe('audio history windows', () => {
         expect(isAudioHistoryWindow(7)).toBe(false);
     });
 
-    it('asks for the rolling windows by their number of days', () => {
-        const now = new Date('2026-11-25T10:30:00Z');
-        expect(request('24h', now).list).toMatchObject({ days: 1 });
-        expect(request('7d', now).aggregate).toMatchObject({ days: 7 });
-        expect(request('1y', now).list.start_date).toBeUndefined();
+    it('asks for a window of days from its first local day, today included, to now', () => {
+        vi.stubEnv('TZ', 'America/New_York');
+        // 22:30 on 24 November in New York, when UTC is already on the 25th.
+        const now = new Date('2026-11-25T03:30:00.250Z');
+        const first = (window: AudioHistoryFilters['window']) => request(window, now).list.start_date;
+        expect([first('7d'), first('30d'), first('90d'), first('1y')]).toEqual(['2026-11-18', '2026-10-26', '2026-08-27', '2025-11-25']);
+        expect(request('7d', now).aggregate).toMatchObject({ end_date: '2026-11-25T03:30:00.250Z' });
+        expect(request('7d', now).aggregate.days).toBeUndefined();
+    });
+
+    it('leaves the opening hour of the last 24 hours to the server, and names the end every read shares', () => {
+        const asked = request('24h', new Date('2026-11-25T10:59:59.900Z'));
+        expect(asked.list).toMatchObject({ days: 1, end_date: '2026-11-25T10:59:59.900Z' });
+        expect(asked.list.start_date).toBeUndefined();
+    });
+
+    it('asks a new question once midnight moves the window on, and the same one until then', () => {
+        vi.stubEnv('TZ', 'Europe/London');
+        const [morning, evening, tomorrow] = ['2026-11-25T08:00:00Z', '2026-11-25T23:59:59Z', '2026-11-26T00:00:01Z'].map((at) => new Date(at));
+        for (const window of AUDIO_HISTORY_WINDOWS.filter(movesOnAtMidnight)) {
+            expect(request(window, evening).key, window).toBe(request(window, morning).key);
+            expect(request(window, tomorrow).key, window).not.toBe(request(window, morning).key);
+            const gridKey = (at: Date) => audioHeatmapReading(request(window, at).aggregate).key;
+            expect(gridKey(evening), window).toBe(gridKey(morning));
+            expect(gridKey(tomorrow), window).not.toBe(gridKey(morning));
+        }
+        expect(AUDIO_HISTORY_WINDOWS.filter(movesOnAtMidnight)).toEqual(['today', '7d', '30d', '90d', '1y']);
+        expect(request('24h', evening).key).toBe(request('24h', morning).key);
     });
 
     it('reads Today from the viewer\'s local midnight to now, as UTC instants', () => {
@@ -83,12 +106,12 @@ describe('audio history windows', () => {
         expect(msUntilNextLocalMidnight(new Date('2026-11-25T22:59:30Z'))).toBe(30_000);
     });
 
-    it('reports a counted start later than the one asked for, and nothing otherwise', () => {
-        expect(narrowedWindowStart('2026-11-24T14:00:00.000Z', '2026-11-25T00:00:00Z')).toBe('2026-11-25T00:00:00Z');
-        expect(narrowedWindowStart('2026-11-25T05:00:00.000Z', '2026-11-25T05:00:00Z')).toBeNull();
-        expect(narrowedWindowStart('2026-11-01', '2026-11-18T00:00:00Z')).toBe('2026-11-18T00:00:00Z');
-        expect(narrowedWindowStart(undefined, '2026-11-25T00:00:00Z')).toBeNull();
-        expect(narrowedWindowStart('2026-11-25T05:00:00.000Z', undefined)).toBeNull();
+    it('opens a window of days on its first day even when that day skipped the time it is now', () => {
+        vi.stubEnv('TZ', 'America/Nuuk');
+        // 23:01 on 3 April. There was no 23:01 on 28 March: the clocks went forward over it.
+        const now = new Date('2026-04-04T00:01:00Z');
+        expect(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Nuuk' }).format(now)).toBe('2026-04-03');
+        expect(request('7d', now).list.start_date).toBe('2026-03-28');
     });
 
     it('sends YYYY-MM-DD bounds for custom windows and keys both start and end dates', () => {
@@ -123,20 +146,23 @@ describe('audio history windows', () => {
     });
 });
 
-describe('a Today reading', () => {
+describe('one reading of a window that ends now', () => {
     const history = { items: [], total: 0, limit: 25, offset: 0 } as AudioHistoryResponse;
     const summary = { total: 0, top_species: [] } as unknown as AudioSummaryResponse;
     const grid = { total_count: 0, max_cell_count: 0, cells: [], window_start: '', window_end: '' } as AudioActivityHeatmapResponse;
 
-    it('settles its instants once, and the list, summary, grid and species grid all ask for them', async () => {
-        const clock = vi.fn(() => new Date('2026-11-25T10:30:00Z'));
-        const asked: Record<string, { start_date?: string | null; end_date?: string | null }> = {};
-        const resolveRequest = vi.fn(() => request('today', clock()));
+    // The clock passes an hour, and midnight, while the list is read.
+    it.each(['today', '24h', '7d', '30d', '90d', '1y'] as const)('settles %s once, and the list, summary, grid and species grid all ask for it', async (window) => {
+        vi.stubEnv('TZ', 'UTC');
+        const clock = vi.fn(() => new Date('2026-11-25T23:59:59Z'));
+        type Bounds = { days?: number; start_date?: string | null; end_date?: string | null };
+        const asked: Record<string, Bounds> = {};
+        const resolveRequest = vi.fn(() => request(window, clock()));
         const shown: { request?: ReturnType<typeof request> } = {};
         const loader = createAudioHistoryLoader({
             resolveRequest,
             requestKey: (r) => r.key,
-            fetchHistory: async (r) => { asked.history = r.list; clock.mockReturnValue(new Date('2026-11-25T10:30:05Z')); return history; },
+            fetchHistory: async (r) => { asked.history = r.list; clock.mockReturnValue(new Date('2026-11-26T00:00:01Z')); return history; },
             fetchSummary: async (r) => { asked.summary = r.aggregate; return summary; },
             fetchHeatmap: async (r) => { asked.heatmap = r.aggregate; return grid; },
             begin: vi.fn(),
@@ -152,9 +178,10 @@ describe('a Today reading', () => {
         const applied = shown.request;
         if (!applied) throw new Error('The reading was not applied');
         const drillDown = audioSpeciesHeatmapParams(audioHeatmapReading(applied.aggregate), 'Erithacus rubecula');
-        const bounds = (value: { start_date?: string | null; end_date?: string | null }) => [value.start_date, value.end_date];
-        const expected = [applied.list.start_date, applied.list.end_date];
-        expect(expected[0]).toBeTruthy();
+        const bounds = (value: Bounds) => [value.days, value.start_date, value.end_date];
+        const expected = bounds(applied.list);
+        expect(expected[0] ?? expected[1]).toBeTruthy();
+        expect(expected[2]).toBe('2026-11-25T23:59:59.000Z');
         expect(bounds(asked.history)).toEqual(expected);
         expect(bounds(asked.summary)).toEqual(expected);
         expect(bounds(asked.heatmap)).toEqual(expected);
@@ -168,7 +195,7 @@ describe('a Today reading', () => {
         const loader = createAudioHistoryLoader({
             resolveRequest: () => request(windows.shift() ?? '7d', new Date('2026-11-25T10:30:00Z')),
             requestKey: (r) => r.key,
-            fetchHistory: (r) => (r.list.start_date ? new Promise((resolve) => { releaseToday = resolve; }) : Promise.resolve(history)),
+            fetchHistory: (r) => (r.window === 'today' ? new Promise((resolve) => { releaseToday = resolve; }) : Promise.resolve(history)),
             fetchSummary: async () => summary,
             fetchHeatmap: async () => grid,
             begin: vi.fn(),
@@ -184,6 +211,6 @@ describe('a Today reading', () => {
         await today;
 
         expect(apply).toHaveBeenCalledTimes(1);
-        expect(apply.mock.calls[0][3].list).toMatchObject({ days: 7 });
+        expect(apply.mock.calls[0][3].list).toMatchObject({ start_date: '2026-11-19' });
     });
 });
