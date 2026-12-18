@@ -233,7 +233,7 @@ test.describe('Explorer', () => {
                 ? route.fulfill({ json: gardenVisitResponse([fox], new URL(route.request().url())) })
                 : route.fulfill({ status: 503, json: { detail: 'The database is busy.' } }));
             await saved(page, {
-                'yawamf.explorer.subjects': 'all', 'yawamf.explorer.date': 'custom',
+                'yawamf.explorer.date': 'custom',
                 'yawamf.explorer.custom_range': JSON.stringify({ start: '2020-01-01', end: '2020-01-31' })
             });
             const reads = readsOf(page, '/api/visits');
@@ -244,6 +244,25 @@ test.describe('Explorer', () => {
             if (garden === 'a fox') expect(gardenReads).toBe(reads.length);
         });
     }
+
+    test("a guest who looks at Garden animals alone keeps saved dates that only hold birds", async ({ page }) => {
+        await replayFeeder(page, 'light', { '/api/auth/status': { ...GUEST, garden_animals_enabled: true } });
+        const asked: (string | null)[] = [];
+        await page.route((url) => url.pathname === '/api/garden/visits', (route) => {
+            const url = new URL(route.request().url());
+            asked.push(url.searchParams.get('start_date') ?? url.searchParams.get('start'));
+            return route.fulfill({ json: gardenVisitResponse([], url) });
+        });
+        await saved(page, {
+            'yawamf:explorer-subjects': 'garden', 'yawamf.explorer.date': 'custom',
+            'yawamf.explorer.custom_range': JSON.stringify({ start: '2026-10-01', end: '2026-10-12' })
+        });
+        await page.goto('/events');
+        await expect(page.locator('[data-explorer-empty]')).toBeVisible(READY);
+        await expect(explorerRange(page, 'Custom')).toBeVisible();
+        expect(asked.length).toBeGreaterThan(0);
+        expect(asked).not.toContain(null);
+    });
 
     test("a filter chosen before a guest's saved dates are read is judged on those dates, not on all time", async ({ page }) => {
         await replayFeeder(page, 'light', { '/api/auth/status': GUEST });

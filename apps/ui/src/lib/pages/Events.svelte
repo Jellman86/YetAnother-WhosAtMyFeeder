@@ -339,7 +339,6 @@
                     offset: (currentPage - 1) * effectivePageSize
                 });
                 if (!load.isCurrent() || gardenGeneration !== gardenLoadGeneration) return;
-                if (droppedRememberedDates(page.total)) return await loadEvents({ language });
                 shownWindow.publish(range);
                 shownGardenWindow.publish(range);
                 events = [];
@@ -426,7 +425,8 @@
             const gardenOfEmptyDays = nextTotal === 0 && rememberedDaysAlone()
                 ? readGarden({ visits: nextVisits, previous: nextPrevious, total: nextTotal, window: range })
                 : null;
-            const found = gardenOfEmptyDays ? gardenVisitsFound(await withinFirstPaint(gardenOfEmptyDays)) : nextTotal;
+            const gardenInTime = gardenOfEmptyDays && await withinFirstPaint(gardenOfEmptyDays);
+            const found = gardenOfEmptyDays ? gardenVisitsFound(gardenInTime) : nextTotal;
             if (!load.isCurrent()) return;
             if (droppedRememberedDates(found)) return await loadEvents({ language });
             // The first page is drawn once, with its Garden captures already in their places. Drawn
@@ -440,7 +440,8 @@
                 lateGarden = null;
                 const gardenRead = gardenOfEmptyDays
                     ?? readGarden({ visits: nextVisits, previous: nextPrevious, total: nextTotal, window: range });
-                const inTime = await withinFirstPaint(gardenRead);
+                // A read already waited for is not given a second wait.
+                const inTime = gardenOfEmptyDays ? gardenInTime : await withinFirstPaint(gardenRead);
                 if (!load.isCurrent()) return;
                 if (inTime) {
                     applyGarden(inTime);
@@ -737,7 +738,7 @@
     /** Whether a guest is being shown the remembered days for the first time, with nothing narrowing them. */
     function rememberedDaysAlone(): boolean {
         return rememberedDatesUnread && datePreset === 'custom' && authStore.isGuest
-            && !speciesFilter && !cameraFilter && !taxonFilter
+            && (!gardenAvailable || subjects === 'all') && !speciesFilter && !cameraFilter && !taxonFilter
             && !favoritesOnly && !audioConfirmedOnly && !multipleSpeciesOnly && !ownerConfirmedOnly;
     }
 
