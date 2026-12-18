@@ -27,7 +27,7 @@ that browser. A link that specifies a range opens on that range and leaves your
 saved choice intact.
 **Last 7 days** and **Last 30 days** are today so far and the 6 or 29 whole days before it, the same
 days Explorer opens under those names, and **Last 24 hours** is this hour so far and the 23 before
-it. Each is compared with the same stretch 7 days, 30 days or a day earlier, up to the same point.
+it. Each is compared with a stretch of the same length that began 7 days, 30 days or a day earlier.
 **Today** counts from your local midnight and compares with yesterday up to the same time; a
 guest whose shared history starts later sees the time counting starts from. **Seen / Heard / Both** decide what the
 ranking counts: **Seen** ranks by camera visits, **Heard** by BirdNET-Go detections, and

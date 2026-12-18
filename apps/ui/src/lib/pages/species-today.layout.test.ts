@@ -62,8 +62,8 @@ describe('the Leaderboard Today period', () => {
 
     it('asks a load again when its answers counted from different midnights', () => {
         expect(speciesSource).toContain('const MAX_DAY_RELOADS = 2;');
-        expect(speciesSource).toContain("if (opensAtMidnight(requestedSpan) && !windowsAgree([rankingStart, audioStart])) {");
-        expect(speciesSource).toContain("if (opensAtMidnight(requestedSpan) && !windowsAgree(chartStarts)) {");
+        expect(speciesSource).toContain("if (opensOnTheClock(requestedSpan) && !windowsAgree([rankingStart, audioStart])) {");
+        expect(speciesSource).toContain("if (opensOnTheClock(requestedSpan) && !windowsAgree(chartStarts)) {");
         // Out of tries, a load that straddles midnight is refused rather than shown.
         expect(speciesSource).toMatch(/if \(attempt < MAX_DAY_RELOADS\) return loadLeaderboardAttempt\(attempt \+ 1\);\s*refuseStraddledDay\(loadGeneration\);/);
     });
@@ -73,7 +73,7 @@ describe('the Leaderboard Today period', () => {
         expect(speciesSource).not.toMatch(/loading = true;\s*error = null;\s*leaderboardWindow = null;/);
         expect(speciesSource).toContain("let acceptedTodayStart = $derived(loadedSpan === 'today' ? (leaderboardWindow?.start ?? null) : null);");
         expect(speciesSource).toContain('portraits = todayStart && !windowsAgree([todayStart, response.window_start]) ? [] : response.portraits;');
-        expect(speciesSource).toContain('if (todayStart && !windowsAgree([todayStart, response.window_start])) {');
+        expect(speciesSource).toContain('if (boardStart && !windowsAgree([boardStart, response.window_start])) {');
         expect(speciesSource).toContain('if (wallFetched.span !== loadedSpan || wallFetched.periodKey !== loadedPeriodKey) return [];');
     });
 
@@ -94,7 +94,7 @@ describe('the Leaderboard Today period', () => {
     });
     it('never shows a species grid or charts of another period or day under this one', () => {
         expect(speciesSource).toContain('let currentSpeciesHeatmap = $derived(speciesHeatmapPeriod === heatmapPeriod ? speciesHeatmap : null);');
-        expect(speciesSource).toMatch(/speciesHeatmap = null;\s*speciesHeatmapFailed = true;\s*return;/);
+        expect(speciesSource).toMatch(/speciesHeatmap = null;\s*speciesHeatmapFailed = true;\s*void loadLeaderboard\(\);\s*return;/);
         // Out of tries, the charts are taken down with a retry, and the board is not marked fresh.
         expect(speciesSource).toMatch(/timeline = null;\s*activityHeatmap = null;\s*chartsDayChanged = true;/);
         expect(speciesSource).toContain('if (!error && !chartsDayChanged) leaderboardStale.touch();');

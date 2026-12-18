@@ -224,9 +224,10 @@ async def test_the_trend_compares_the_same_days_so_far_a_week_earlier(client, mo
     assert board["previous_window_complete"] is True
 
 
-async def test_the_weather_overlay_has_one_whole_day_for_each_bar(client, monkeypatch):
+@pytest.mark.parametrize("zone", ["Europe/Moscow", "Asia/Kolkata", "Asia/Kathmandu"])
+async def test_the_weather_overlay_has_one_whole_day_for_each_bar(client, monkeypatch, zone):
     monkeypatch.setattr(Clock, "now", datetime(2035, 12, 17, 17, 26))
-    await _seed_every_day(ZoneInfo("Europe/Moscow"), 10)
+    await _seed_every_day(ZoneInfo(zone), 10)
     first_hour = datetime(2035, 12, 1)
     rain = {
         (first_hour + timedelta(hours=hour)).strftime("%Y-%m-%dT%H:00"): {"rain": 1.0, "condition_code": 61}
@@ -235,7 +236,7 @@ async def test_the_weather_overlay_has_one_whole_day_for_each_bar(client, monkey
     monkeypatch.setattr(stats_router.weather_service, "get_hourly_weather", AsyncMock(return_value=rain))
     monkeypatch.setattr(stats_router.weather_service, "get_daily_sun_times", AsyncMock(return_value={}))
 
-    chart = await _get(client, "/api/stats/detections/timeline", "Europe/Moscow", span="week", include_weather=True)
+    chart = await _get(client, "/api/stats/detections/timeline", zone, span="week", include_weather=True)
 
     assert len(chart["weather"]) == 7
     assert [point["bucket_start"] for point in chart["weather"]] == [point["bucket_start"] for point in chart["points"]]

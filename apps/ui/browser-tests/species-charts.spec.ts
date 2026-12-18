@@ -1843,3 +1843,38 @@ test('a delayed response for the previous span cannot overwrite wall or portrait
         releaseWeekRankings();
     }
 });
+
+test('the last 24 hours are read again whole when the hour turns during a load or before a species is chosen', async ({ page }) => {
+    const hours = ['2026-09-06T13:00:00+00:00', '2026-09-06T14:00:00+00:00', '2026-09-06T15:00:00+00:00'];
+    let hour = 0;
+    const rankings: string[] = [];
+    const answeredFrom = (json: Record<string, unknown>) => ({ ...json, span: 'day', window_start: hours[hour], window_end: end });
+    await page.route((url) => url.pathname === '/api/leaderboard/species', async (route) => {
+        rankings.push(hours[hour]);
+        await route.fulfill({ json: answeredFrom({ species }) });
+        // The first rankings are answered just before the hour, and everything after them just past it.
+        if (hour === 0) hour = 1;
+    });
+    await page.route((url) => url.pathname === '/api/stats/detections/timeline', (route) => route.fulfill({ json: answeredFrom({
+        bucket: 'hour', total_count: 54, compare_series: [],
+        points: points.map((point, index) => ({ ...point, bucket_start: new Date(Date.parse(hours[hour]) + index * 3_600_000).toISOString() }))
+    }) }));
+    await page.route((url) => url.pathname === '/api/stats/detections/activity-heatmap', (route) => {
+        const asked = new URL(route.request().url()).searchParams.get('species');
+        return route.fulfill({ json: answeredFrom({
+            species: asked, total_count: 5, max_cell_count: 5, cells: [{ day_of_week: 1, hour: 8, count: 5 }]
+        }) });
+    });
+    await page.goto('/browser-tests/species-charts.html?span=day');
+    const picker = page.getByRole('group', { name: 'Show the activity of' });
+    await expect(picker).toBeVisible({ timeout: 30_000 });
+    expect(rankings).toEqual([hours[0], hours[1]]);
+
+    // Left open past the next hour, a species' grid would count from a later start than the rankings.
+    hour = 2;
+    await picker.getByRole('button', { name: 'Dunnock', exact: true }).click();
+    await expect.poll(() => rankings.at(-1)).toBe(hours[2]);
+    await expect(picker.getByRole('button', { name: 'Dunnock', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('grid', { name: /Dunnock/ })).toBeVisible();
+    expect(rankings).toEqual(hours);
+});

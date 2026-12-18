@@ -1404,8 +1404,9 @@ async def get_detection_timeline_span(
                 hourly_weather = await weather_service.get_hourly_weather(window_start, window_end)
                 sun = await weather_service.get_daily_sun_times(window_start, window_end)
 
-                def _hour_key(dt: datetime) -> str:
-                    return dt.replace(tzinfo=timezone.utc).strftime("%Y-%m-%dT%H:00:00Z")
+                def _point_key(dt: datetime) -> str:
+                    # The minutes are kept, as in the chart's own points: a day in Kolkata begins at 18:30 UTC.
+                    return dt.strftime("%Y-%m-%dT%H:%M:00Z")
 
                 def _weather_at_hour(dt: datetime) -> dict:
                     raw = hourly_weather.get(dt.strftime("%Y-%m-%dT%H:00")) or hourly_weather.get(
@@ -1477,7 +1478,7 @@ async def get_detection_timeline_span(
                         mode_code = Counter(codes).most_common(1)[0][0]
 
                     return {
-                        "bucket_start": _hour_key(start_dt),
+                        "bucket_start": _point_key(start_dt),
                         "temp_avg": (sum(temps) / len(temps)) if temps else None,
                         "wind_avg": (sum(winds) / len(winds)) if winds else None,
                         "precip_total": precip if precip_seen else None,

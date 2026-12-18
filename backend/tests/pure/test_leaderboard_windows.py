@@ -21,6 +21,7 @@ NEW_YORK = ZoneInfo("America/New_York")
 TOKYO = ZoneInfo("Asia/Tokyo")
 KOLKATA = ZoneInfo("Asia/Kolkata")
 LORD_HOWE = ZoneInfo("Australia/Lord_Howe")
+CHATHAM = ZoneInfo("Pacific/Chatham")
 
 
 def utc(*parts: int) -> datetime:
@@ -49,6 +50,8 @@ CLOCKS = [
     (utc(2026, 10, 28, 23, 59), LONDON),  # 23:59, with the long day inside the window
     (utc(2026, 10, 3, 16, 0), LORD_HOWE),  # the clocks went forward half an hour at 15:30 UTC
     (utc(2026, 4, 4, 16, 0), LORD_HOWE),  # and back half an hour at 15:00 UTC
+    (utc(2026, 4, 4, 16, 10), CHATHAM),  # back a whole hour at 14:00 UTC, part way through a local hour
+    (utc(2026, 9, 26, 16, 10), CHATHAM),  # and forward at 14:00 UTC
 ]
 
 

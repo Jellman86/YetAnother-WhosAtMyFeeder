@@ -6,5 +6,6 @@
 - **The whole Leaderboard counts those same days.** The rankings, calls heard, heatmap, photographs,
   comparison lines and weather follow the chart, and **Last 7 days** and **Last 30 days** now match
   Explorer's. Counts for a range can be a little lower than before, because part of an extra day is no
-  longer included. Trends compare with the same stretch 7 or 30 days earlier, up to the same point
-  in the day.
+  longer included. Trends compare with a stretch of the same length 7 or 30 days earlier.
+- **The weather lines show in India, Nepal and other places whose clocks are not a whole number of
+  hours from UTC.** Temperature, wind and rain were missing from the Leaderboard's charts there.
