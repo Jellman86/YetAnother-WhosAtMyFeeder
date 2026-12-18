@@ -30,6 +30,13 @@ your call** while it is inside the Dashboard window. For an older capture, the d
 its record in **Explorer**. You can remove the block in **Settings → Identifying birds**.
 Removing it leaves the capture's saved identification as it is.
 
+You can block a wrong name from any capture's record too, wherever the record opens: choose **More
+actions → Block this species**. The record shows **Unknown bird** straight away and offers **Undo**
+until you save another name or close the record. The action is there for the owner while the name
+came from a model. It is not offered on an **Unknown bird**, on a hidden capture, or on a capture a
+person has named; use **Pick a different species** for those. If the capture was renamed or hidden
+elsewhere before you chose it, nothing is blocked and the record shows what the capture reads now.
+
 After each decision in **Needs your call**, the dialog's header says what was saved, for example
 *Saved as Eurasian Tree Sparrow.*, with an **Undo** button. Undo puts that capture back exactly as
 it was and takes you back to it in the queue. It works for a species pick, a confirmation,

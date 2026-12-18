@@ -555,6 +555,7 @@
   "audio_context_all": "此次到访前后听到的所有鸣叫",
   "record_label": "检测记录",
   "more_actions": "更多操作",
+  "block_species_effect": "这条记录将变为未知鸟类，{species}会加入你的屏蔽列表，因此新记录不会再使用该名称。已保存的记录保留原有名称。",
   "reference_read_more_on": "在 {source} 阅读更多",
   "reference_read_more": "阅读更多",
   "reference_source": "来源：{source}",

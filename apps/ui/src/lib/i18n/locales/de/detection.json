@@ -555,6 +555,7 @@
   "audio_context_all": "Alle Rufe rund um diesen Besuch",
   "record_label": "Eintrag",
   "more_actions": "Weitere Aktionen",
+  "block_species_effect": "Diese Aufnahme wird zu „Unbekannter Vogel“, und {species} kommt auf Ihre Liste blockierter Arten. Neue Aufnahmen erhalten diesen Namen nicht mehr, bereits gespeicherte behalten ihn.",
   "reference_read_more_on": "Mehr lesen bei {source}",
   "reference_read_more": "Mehr lesen",
   "reference_source": "Quelle: {source}",

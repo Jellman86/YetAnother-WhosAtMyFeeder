@@ -52,6 +52,8 @@
     import { recordClassificationKey } from './record/record-classification';
     import RecordAudioEvidence from './record/RecordAudioEvidence.svelte';
     import RecordInaturalist from './record/RecordInaturalist.svelte';
+    import RecordBlockDecision from './record/RecordBlockDecision.svelte';
+    import type { RecordBlock } from './record/record-block';
     import RecordSpeciesReference from './record/RecordSpeciesReference.svelte';
     import RecordVideoStatusNotice from './record/RecordVideoStatusNotice.svelte';
     import RecordReadings from './record/RecordReadings.svelte';
@@ -71,7 +73,7 @@
     import { confirmAction } from '../stores/confirm_dialog.svelte';
     import { birdNames } from '../naming';
     import { _ } from 'svelte-i18n';
-    import { onDestroy, onMount, untrack } from 'svelte';
+    import { onDestroy, onMount, tick, untrack } from 'svelte';
     import { lockDocumentScroll } from '../utils/document-scroll-lock';
     import { registerModalHistory } from '../utils/modal-history';
     import { trapFocus } from '../utils/focus-trap';
@@ -108,6 +110,7 @@
     import GardenDomesticSuggestion from './GardenDomesticSuggestion.svelte';
     import { domesticBirdForRecord, domesticBirdName, type DomesticBirdOption } from '../utils/domestic-birds';
     import { canWatchRecordVideo } from '../utils/record-access';
+    import { speciesCanBeBlocked } from '../utils/species-block';
 
     const FRIGATE_MISSING_DOCS_URL = 'https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/blob/dev/docs/troubleshooting/frigate-event-not-found.md';
 
@@ -126,6 +129,15 @@
         onHideSuccess?: (frigateEvent: string, detectionTime: string | undefined, isHidden: boolean) => void | Promise<void>;
         onViewSpecies: (speciesName: string) => void;
         onbirdschanged?: () => void;
+        /** The block made from this record, while it can be undone or its Undo has something to say. */
+        block?: RecordBlock | null;
+        /** A block or its Undo sent from this record has not been answered yet. */
+        blockDeciding?: boolean;
+        /** Blocks the species shown, named as the record names it. Settles once the record shows the outcome. */
+        onBlockSpecies?: (species: string) => Promise<void>;
+        onUndoBlock?: () => Promise<void>;
+        /** Another name was saved here, so an earlier block is no longer the last decision. */
+        onSpeciesSaved?: (eventId: string) => void;
         fullVisitAvailable?: boolean;
         fullVisitFetched?: boolean;
         fullVisitFetchState?: 'idle' | 'fetching' | 'ready' | 'partial' | 'failed';
@@ -144,6 +156,11 @@
         onHideSuccess,
         onViewSpecies,
         onbirdschanged,
+        block = null,
+        blockDeciding = false,
+        onBlockSpecies,
+        onUndoBlock,
+        onSpeciesSaved,
         fullVisitAvailable = false,
         fullVisitFetched = false,
         fullVisitFetchState = 'idle'
@@ -1354,7 +1371,7 @@
     async function handleManualTag(selection: Pick<SearchResult, 'id'>, options?: { modelId?: string | null }) {
         if (!authStore.hasOwnerAccess) return;
         if (!detection) return;
-        if (updatingTag) return;
+        if (updatingTag || decidingBlock) return;
 
         const requestedSpecies = selection.id;
         updatingTag = true;
@@ -1370,6 +1387,7 @@
             Object.assign(detection, nextDetection);
             detectionsStore.recordOwnerSpeciesChoice(nextDetection);
             if (result.photo_changed) detectionsStore.notePhotoChanged(detection.frigate_event);
+            onSpeciesSaved?.(detection.frigate_event);
             showTagDropdown = false;
             tagSearchQuery = '';
             const successLabel = $birdNames(nextDetection, showCommon, preferSci).primary;
@@ -1391,6 +1409,27 @@
             pendingManualTagId = null;
             updatingTag = false;
         }
+    }
+
+    // Blocking is for a name the model got wrong, so it is offered only where the server accepts it.
+    const canBlockSpecies = $derived(hasOwnerDetectionActions && Boolean(onBlockSpecies) && speciesCanBeBlocked(detection));
+    let decidingHere = $state(false);
+    // Reopened after its video, the record is new, but the decision it sent before may still be on its way.
+    const decidingBlock = $derived(decidingHere || blockDeciding);
+    let nameElement = $state<HTMLHeadingElement | null>(null);
+
+    /** Runs a block or its undo. Focus stays on the control, or goes to the name once the control has gone. */
+    async function decideBlock(control: HTMLElement, decide: () => Promise<void>): Promise<void> {
+        if (decidingBlock || updatingTag) return;
+        decidingHere = true;
+        try {
+            await decide();
+        } finally {
+            decidingHere = false;
+        }
+        if (!speciesCanBeBlocked(detection)) moreActionsOpen = false;
+        await tick();
+        (control.isConnected ? control : nameElement)?.focus();
     }
 
     async function handleHide() {
@@ -1771,7 +1810,7 @@
             <!-- Identification: what it is, and how sure, in one place -->
             <div data-detection-identity>
                 <div class="flex items-start gap-3">
-                    {#if speciesInfo?.thumbnail_url}
+                    {#if !isUnknownSpecies && speciesInfo?.thumbnail_url}
                         <!-- A reference photograph of the species, so the camera frame has something
                              to be compared against without leaving the view. -->
                         {#if failedSpeciesReferenceUrl === speciesInfo.thumbnail_url}
@@ -1805,7 +1844,7 @@
                             {$_('detection.identified_as', { default: 'Identified as' })}
                         {/if}
                         </p>
-                        <h3 id="detection-modal-title" class="font-display text-2xl font-bold text-strong">{primaryName}</h3>
+                        <h3 id="detection-modal-title" class="rounded-sm font-display text-2xl font-bold text-strong focus-ring" tabindex="-1" bind:this={nameElement}>{primaryName}</h3>
                         {#if hasOwnerDetectionActions}
                             <ClassificationSource evidence={detection.classification_input} />
                             {#if detection.initial_classification_input && JSON.stringify(detection.initial_classification_input) !== JSON.stringify(detection.classification_input)}
@@ -1855,6 +1894,10 @@
                 {/if}
             </div>
 
+            {#if hasOwnerDetectionActions}
+                <RecordBlockDecision {block} busy={decidingBlock || updatingTag} onundo={(button) => { if (onUndoBlock) void decideBlock(button, onUndoBlock); }} />
+            {/if}
+
             <!-- One decision and its alternative sit directly under the identification. Everything
                  else an owner can do waits behind More actions, so two buttons never compete with six. -->
             {#if hasOwnerDetectionActions}
@@ -1869,7 +1912,7 @@
                                 scientific_name: detection.scientific_name ?? null,
                                 common_name: detection.common_name ?? null
                             } as SearchResult)}
-                            disabled={updatingTag}
+                            disabled={updatingTag || decidingBlock}
                             class="btn btn-primary min-h-11 w-full min-w-0 max-w-full px-4 text-sm sm:w-auto sm:flex-none"
                             data-detection-confirm
                         >
@@ -1887,7 +1930,7 @@
                     <button
                         type="button"
                         onclick={() => showTagDropdown = !showTagDropdown}
-                        disabled={updatingTag}
+                        disabled={updatingTag || decidingBlock}
                         class="btn btn-secondary min-h-11 w-full min-w-0 max-w-full px-4 text-sm sm:w-auto sm:flex-none"
                         data-detection-pick
                     >
@@ -1974,6 +2017,27 @@
                                         {/if}
                                     </div>
                                 {/if}
+                            </li>
+                        {/if}
+                        {#if canBlockSpecies}
+                            <li>
+                                <!-- It reaches past this capture, so what it does is said under it before it is chosen. -->
+                                <button
+                                    type="button"
+                                    onclick={(event) => { if (onBlockSpecies) void decideBlock(event.currentTarget, () => onBlockSpecies(primaryName)); }}
+                                    disabled={decidingBlock || updatingTag}
+                                    aria-describedby="detection-block-effect"
+                                    class="btn btn-ghost min-h-11 w-full justify-start rounded-none px-3 text-sm"
+                                    data-detection-block-species
+                                >
+                                    <span class="min-w-0 text-left wrap-anywhere">{$_('dashboard.review_session.block_species', { default: 'Block this species' })}</span>
+                                </button>
+                                <p id="detection-block-effect" class="px-3 pb-3 text-xs text-muted">
+                                    {$_('detection.block_species_effect', {
+                                        values: { species: primaryName },
+                                        default: 'This capture becomes Unknown bird and {species} goes on your blocked list, so new captures will not get that name. Captures already saved keep theirs.'
+                                    })}
+                                </p>
                             </li>
                         {/if}
                         <li>

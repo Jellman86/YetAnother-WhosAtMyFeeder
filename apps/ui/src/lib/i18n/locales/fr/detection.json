@@ -555,6 +555,7 @@
   "audio_context_all": "Tous les chants entendus autour de cette visite",
   "record_label": "Fiche de détection",
   "more_actions": "Autres actions",
+  "block_species_effect": "Cette capture devient Oiseau inconnu et {species} rejoint votre liste d’espèces bloquées : les nouvelles captures ne recevront plus ce nom. Les captures déjà enregistrées conservent le leur.",
   "reference_read_more_on": "Lire la suite sur {source}",
   "reference_read_more": "Lire la suite",
   "reference_source": "Source : {source}",

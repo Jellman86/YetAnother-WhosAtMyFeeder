@@ -251,6 +251,6 @@ describe('review queue walk-through', () => {
             expect(modalSource).toContain(`dashboard.review_session.${key}`);
         }
         expect(dashboardSource).toContain('onundo={(detection, token) => whileWriting(detection, () => undoFromQueue(detection, token))}');
-        expect(dashboardSource).toContain('await undoReviewDecision(detection.frigate_event, undoToken)');
+        expect(dashboardSource).toContain('await undoOwnerDecision(detection, undoToken)');
     });
 });

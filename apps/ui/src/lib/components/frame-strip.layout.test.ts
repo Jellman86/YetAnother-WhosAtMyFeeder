@@ -242,7 +242,7 @@ describe('the record uses the strip and drops the framing toggle (#256)', () => 
         expect(modalSource).toContain('data-detection-whole-scene-back');
         // The rail's "Identified as" names the bird, and titles the dialog; the photograph never repeats it.
         expect(modalSource).not.toContain('data-detection-media-title');
-        expect(modalSource).toContain('<h3 id="detection-modal-title" class="font-display text-2xl font-bold text-strong">{primaryName}</h3>');
+        expect(modalSource).toContain('<h3 id="detection-modal-title" class="rounded-sm font-display text-2xl font-bold text-strong focus-ring" tabindex="-1" bind:this={nameElement}>{primaryName}</h3>');
     });
 });
 

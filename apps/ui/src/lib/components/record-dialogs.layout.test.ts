@@ -77,6 +77,18 @@ describe('one record, the same controls wherever it opens', () => {
         expect(takesPlay.sort()).toEqual([...Object.keys(gated), ...forwards].sort());
     });
 
+    it('blocks a species the same way from every page, through the code Needs your call uses (#1309)', () => {
+        expect(openerSource).toContain('onblock = blockShownSpecies,');
+        expect(openerSource).toContain('onundo = undoOwnerDecision');
+        expect(openerSource).toContain('onBlockSpecies={blockSpecies}');
+        expect(openerSource).toContain('onUndoBlock={undoBlock}');
+        expect(sources['../pages/Dashboard.svelte']).toContain('onblock={blockFromRecord}');
+        expect(modalSource).toContain('const canBlockSpecies = $derived(hasOwnerDetectionActions && Boolean(onBlockSpecies) && speciesCanBeBlocked(detection));');
+        for (const [path, source] of Object.entries(sources)) {
+            expect(source, path).not.toMatch(/\b(?:blockSuggestedSpecies|undoReviewDecision)\(/);
+        }
+    });
+
     it('keeps page-specific work as named callbacks, never as missing controls', () => {
         const about = sources['../pages/About.svelte'];
         expect(about).toContain('onDeleteSuccess={(frigateEvent: string) => forgetVisit(frigateEvent)}');
