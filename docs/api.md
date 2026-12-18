@@ -2164,7 +2164,8 @@ snapshot, not a destructive queue-control API.
     call at exactly `start_date` or exactly `end_date` is counted. A guest's window is then cut to the
     public history. Its start is an inclusive UTC midnight; in today-only mode its end is the next UTC
     midnight and is exclusive, so a call at exactly that midnight is never shared, whatever `end_date`
-    asks for. `window_end` then reports that exclusive cutoff. Audio history settles its
+    asks for. `window_end` then reports that exclusive cutoff, and the summary's `window_shortened` is
+    true when the shared history begins later than the window asked for. Audio history settles its
     window once per load and sends it to all three: **Today** the viewer's local midnight and the
     moment of the load, both in UTC; **Last 7 days** to **Last 365 days** the first calendar day and
     the moment of the load; **Last 24 hours** `days=1` and the moment of the load; and **Custom**

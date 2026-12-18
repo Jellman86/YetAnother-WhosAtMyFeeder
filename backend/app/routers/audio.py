@@ -229,6 +229,8 @@ class AudioSummaryResponse(BaseModel):
     # The window counted, which for a guest is the requested one narrowed to the shared history.
     window_start: str
     window_end: str
+    # Whether a guest's allowance moved window_start later than the request asks for.
+    window_shortened: bool = False
     total: int
     species_count: int
     source_count: int
@@ -279,6 +281,8 @@ class AudioHistoryQuery(BaseModel):
     end_date: datetime
     public_start: datetime | None = None
     public_end: datetime | None = None
+    # Whether what is shared with a guest begins later than the window asked for.
+    shortened: bool = False
 
     @property
     def counted_end(self) -> datetime:
@@ -367,13 +371,18 @@ def _history_window(
         raise HTTPException(status_code=422, detail="The date range must be at most 3650 days")
 
     public_start, public_end = (None, None) if auth.is_owner else public_events_window(now)
+    shortened = public_start is not None and public_start > resolved_start
     if not auth.is_owner:
         resolved_start = max(resolved_start, public_start)
         if public_end:
             resolved_end = min(resolved_end, public_end)
 
     return AudioHistoryQuery(
-        start_date=resolved_start, end_date=resolved_end, public_start=public_start, public_end=public_end
+        start_date=resolved_start,
+        end_date=resolved_end,
+        public_start=public_start,
+        public_end=public_end,
+        shortened=shortened,
     )
 
 
@@ -611,6 +620,7 @@ async def get_audio_summary(
         result["source_count"] = 0
     result["window_start"] = serialize_api_datetime(window.start_date)
     result["window_end"] = serialize_api_datetime(window.reported_end)
+    result["window_shortened"] = window.shortened
 
     return result
 

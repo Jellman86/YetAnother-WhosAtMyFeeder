@@ -278,6 +278,19 @@ async function holdAudioReads(page: Page): Promise<{ held: () => number; release
     return { held: () => held, release: () => { opened = true; open(); } };
 }
 
+test('a window the shared history cuts short says from when calls are counted', async ({ page, isMobile }) => {
+    test.skip(isMobile, 'drives the window bar, which is the desktop control');
+    let shortened = true;
+    await page.route(/\/api\/audio\/summary\?/, route => route.fulfill({ json: { ...summary, window_start: '2026-11-25T00:00:00Z', window_shortened: shortened } }));
+    const note = page.locator('[data-audio-window-narrowed]');
+    await page.locator('[data-audio-window-bar] [data-segment="24h"]').click();
+    await expect(note).toContainText('when the history shared with guests begins.');
+    shortened = false;
+    await page.locator('[data-audio-window-bar] [data-segment="7d"]').click();
+    await expect(page.locator('[data-audio-analytics-window]')).toHaveText(/^Last 7 days · .+-.+$/);
+    await expect(note).toHaveCount(0);
+});
+
 test('choosing Today shows no dates beside its name until Today has been read', async ({ page, isMobile }) => {
     test.skip(isMobile, 'drives the window bar, which is the desktop control');
     const windowLine = page.locator('[data-audio-analytics-window]');

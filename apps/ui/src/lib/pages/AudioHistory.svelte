@@ -36,7 +36,6 @@
         isAudioHistoryWindow,
         movesOnAtMidnight,
         msUntilNextLocalMidnight,
-        narrowedWindowStart,
         type AudioHistoryRequest,
         type AudioHistoryWindow
     } from './audio-history-window';
@@ -605,10 +604,8 @@
         return `${format(summary.window_start)}-${format(summary.window_end)}`;
     }
 
-    // For a guest the shared history can start after the viewer's own midnight, so Today holds less of the day.
-    const sharedFrom = $derived(
-        measured && shownRequest && authStore.isGuest ? narrowedWindowStart(shownRequest, summary?.window_start) : null
-    );
+    // For a guest the shared history can start later than the window chosen, so it holds less than its name says.
+    const sharedFrom = $derived(measured && summary?.window_shortened ? summary.window_start : null);
     const nothingNarrows = $derived(!applied.species && !applied.source && applied.minConfidence <= 0 && !appliedSearch);
 
     const listedSources = $derived((summary?.sources ?? []).slice(0, 8));

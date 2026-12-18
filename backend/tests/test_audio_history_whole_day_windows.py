@@ -320,3 +320,27 @@ async def test_a_guest_is_never_shown_calls_from_before_the_shared_history(
     if days > 1:
         assert _instant(summary["window_start"]) == shared_from.replace(tzinfo=timezone.utc)
         assert "Corvus corone" in {row["scientific_name"] for row in summary["top_species"]}
+
+
+@pytest.mark.parametrize(
+    "now, zone, shared_days, params, shortened",
+    [
+        # 24 hours open at 23:30 UTC the day before, half an hour before what is shared begins.
+        pytest.param(datetime(2035, 11, 25, 23, 15), "Asia/Kolkata", 0, {"days": 1}, True, id="cut-by-half-an-hour"),
+        # The clocks went forward by half an hour, so a whole 24 hours open less than 23 hours ago.
+        pytest.param(
+            datetime(2035, 10, 7, 4, 0), "Australia/Lord_Howe", 7, {"days": 1}, False, id="whole-over-a-clock-change"
+        ),
+        pytest.param(datetime(2035, 12, 17, 10, 15), "UTC", 0, {"days": 1}, True, id="24-hours-of-today-only"),
+        pytest.param(datetime(2035, 12, 17, 10, 15), "UTC", 0, {"start_date": "today"}, False, id="today-whole"),
+        pytest.param(datetime(2035, 12, 17, 10, 15), "UTC", 3, {"days": 7}, True, id="seven-days-of-three"),
+        pytest.param(datetime(2035, 12, 17, 10, 15), "UTC", 7, {"days": 7}, False, id="seven-days-whole"),
+    ],
+)
+async def test_a_guest_is_told_when_the_shared_history_cuts_the_window_short(
+    client, monkeypatch, now, zone, shared_days, params, shortened
+):
+    monkeypatch.setattr(Clock, "now", now)
+    assert (await _get(client, SUMMARY, zone, **params))["window_shortened"] is False
+    _as_guest(monkeypatch, shared_days)
+    assert (await _get(client, SUMMARY, zone, **params))["window_shortened"] is shortened

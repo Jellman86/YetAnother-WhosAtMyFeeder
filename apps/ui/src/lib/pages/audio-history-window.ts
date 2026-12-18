@@ -1,6 +1,6 @@
 import type { AudioHistoryParams } from '../api';
 import { firstOfLastDays } from '../utils/date-only';
-import { isCalendarDay, validateCustomDateRange, type CustomDateRange } from '../utils/custom-date-range';
+import { validateCustomDateRange, type CustomDateRange } from '../utils/custom-date-range';
 import type { AudioHistoryFilters } from './audio-history-filters';
 
 /** The periods Audio history reads, named as every page names them: Today, the windows that end now, then Custom. */
@@ -108,20 +108,4 @@ export function msUntilNextLocalMidnight(now: Date): number {
     const nextMidnight = new Date(now);
     nextMidnight.setHours(24, 0, 0, 0);
     return nextMidnight.getTime() - now.getTime();
-}
-
-const LAST_24_HOURS_WHOLE_MS = 23 * 60 * 60 * 1000;
-
-/**
- * The start the server counted from, when it is later than the one asked for: a guest's history
- * starts where the owner's sharing does, which can cut off the start of the viewer's own window.
- * The last 24 hours names no start; whole, it opens on the hour at least 23 hours before its end.
- */
-export function narrowedWindowStart(request: Pick<AudioHistoryRequest, 'window' | 'asOf' | 'aggregate'>, counted: string | null | undefined): string | null {
-    const requested = request.window === '24h'
-        ? new Date(request.asOf.getTime() - LAST_24_HOURS_WHOLE_MS).toISOString()
-        : request.aggregate.start_date;
-    if (!requested || !counted) return null;
-    const requestedMs = isCalendarDay(requested) ? new Date(`${requested}T00:00:00`).getTime() : Date.parse(requested);
-    return Date.parse(counted) > requestedMs ? counted : null;
 }

@@ -5,7 +5,6 @@ import {
     isAudioHistoryWindow,
     movesOnAtMidnight,
     msUntilNextLocalMidnight,
-    narrowedWindowStart,
     parseAudioHistoryLink
 } from './audio-history-window';
 import { DEFAULT_AUDIO_HISTORY_FILTERS, type AudioHistoryFilters } from './audio-history-filters';
@@ -105,22 +104,6 @@ describe('audio history windows', () => {
         vi.stubEnv('TZ', 'Europe/Berlin');
         // 23:59:30 in Berlin.
         expect(msUntilNextLocalMidnight(new Date('2026-11-25T22:59:30Z'))).toBe(30_000);
-    });
-
-    it('reports a counted start later than the one asked for, and nothing otherwise', () => {
-        const asked = (start_date: string | undefined) => ({ window: 'custom' as const, asOf: new Date('2026-11-25T10:15:00Z'), aggregate: { start_date } });
-        expect(narrowedWindowStart(asked('2026-11-24T14:00:00.000Z'), '2026-11-25T00:00:00Z')).toBe('2026-11-25T00:00:00Z');
-        expect(narrowedWindowStart(asked('2026-11-25T05:00:00.000Z'), '2026-11-25T05:00:00Z')).toBeNull();
-        expect(narrowedWindowStart(asked('2026-11-01'), '2026-11-18T00:00:00Z')).toBe('2026-11-18T00:00:00Z');
-        expect(narrowedWindowStart(asked(undefined), '2026-11-25T00:00:00Z')).toBeNull();
-        expect(narrowedWindowStart(asked('2026-11-25T05:00:00.000Z'), undefined)).toBeNull();
-    });
-
-    it('reports a last 24 hours cut short by what is shared, and not one that opens on its hour', () => {
-        const asked = request('24h', new Date('2026-11-25T10:15:00Z'));
-        expect(narrowedWindowStart(asked, '2026-11-25T00:00:00Z')).toBe('2026-11-25T00:00:00Z');
-        expect(narrowedWindowStart(asked, '2026-11-24T11:00:00Z')).toBeNull();
-        expect(narrowedWindowStart(request('24h', new Date('2026-11-25T11:00:00Z')), '2026-11-24T12:00:00Z')).toBeNull();
     });
 
     it('opens a window of days on its first day even when that day skipped the time it is now', () => {

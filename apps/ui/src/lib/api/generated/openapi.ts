@@ -253,6 +253,7 @@ export interface components {
     top_species: Array<components['schemas']['AudioSpeciesSummaryResponse']>;
     total: number;
     window_end: string;
+    window_shortened?: boolean;
     window_start: string;
 };
     AudioVisibilityRequest: {
