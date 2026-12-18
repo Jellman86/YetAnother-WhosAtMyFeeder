@@ -60,18 +60,23 @@ function recordedFor(url: URL): Recorded | undefined {
 /** The periods that open at the feeder's midnight, and how many days before today each one starts. */
 const DAYS_BEFORE_TODAY: Record<string, number> = { today: 0, week: 6, month: 29 };
 
+const HOUR_MS = 60 * 60 * 1000;
+
 /**
- * Give every answer for one period the same start, as the server does: midnight on its first day. The
- * recording holds the instant each request happened to arrive, a few milliseconds apart, and the
- * Leaderboard refuses to draw answers that count from different starts. The start is written in the
- * recording's time, so the replay moves it onto midnight with everything else.
+ * Give every answer for one period the same start, as the server does: midnight on its first day, or
+ * for the last 24 hours the top of the hour 23 before this one. The recording holds the instant each
+ * request happened to arrive, a few milliseconds apart, and the Leaderboard and the Dashboard's
+ * species checks refuse answers that count from different starts. The start is written in the
+ * recording's time, so the replay moves it into place with everything else.
  */
-function fromOneMidnight(json: unknown, startedAt: number, shiftMs: number): unknown {
+function fromOneStart(json: unknown, startedAt: number, shiftMs: number): unknown {
     if (!json || typeof json !== 'object' || !('window_start' in json) || !('span' in json)) return json;
     const daysBefore = DAYS_BEFORE_TODAY[String(json.span)];
-    if (daysBefore === undefined) return json;
-    const midnight = Math.floor(startedAt / DAY_MS) * DAY_MS - daysBefore * DAY_MS;
-    return { ...json, window_start: new Date(midnight - shiftMs).toISOString() };
+    if (daysBefore === undefined && json.span !== 'day') return json;
+    const start = json.span === 'day'
+        ? Math.floor(startedAt / HOUR_MS) * HOUR_MS - 23 * HOUR_MS
+        : Math.floor(startedAt / DAY_MS) * DAY_MS - daysBefore * DAY_MS;
+    return { ...json, window_start: new Date(start - shiftMs).toISOString() };
 }
 
 const PHOTOGRAPH = '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480"><rect width="640" height="480" fill="#e7ecd9"/><circle cx="320" cy="240" r="90" fill="#6b7f3a"/></svg>';
@@ -265,7 +270,7 @@ export async function replayFeeder(
         if (!recorded || recorded.json === undefined) {
             return route.fulfill({ status: 404, headers: { [NOT_RECORDED_HEADER]: '1' }, json: { detail: 'Not part of this fixture' } });
         }
-        const answer = fromOneMidnight(recorded.json, startedAt, shiftMs);
+        const answer = fromOneStart(recorded.json, startedAt, shiftMs);
         return route.fulfill({ status: recorded.status, json: replayAt(rewrite(answer, url, route.request()), shiftMs) });
     });
 }
