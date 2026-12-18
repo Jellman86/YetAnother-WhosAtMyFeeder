@@ -704,8 +704,7 @@
             reasonElement?.focus({ preventScroll: true });
         } catch (error) {
             if (error instanceof UndoRefusedError) {
-                lastDecision = { ...decision, undoToken: null };
-                undoStatus = error.reason === 'decision_changed' ? 'changed' : 'unavailable';
+                undoRefused(decision, error);
             } else {
                 undoStatus = 'failed';
             }
@@ -744,6 +743,23 @@
         if (decision?.kind !== 'blocked' || decision.eventId !== restored.frigate_event) return;
         const decidedCapture = decision.before.items.find((item) => item.frigate_event === decision.eventId);
         if (decidedCapture) showUndone(decision, decidedCapture, restored);
+    }
+
+    /**
+     * The record settled a block made from here another way: another name was saved there, or the server
+     * refused its Undo. The block no longer keeps the capture open, and its Undo is spent.
+     */
+    export function blockSettledInRecord(eventId: string, refused: UndoRefusedError | null): void {
+        if (!blockedHere.has(eventId)) return;
+        blockedHere = withoutEvent(blockedHere, eventId);
+        if (lastDecision?.eventId !== eventId || lastDecision.kind !== 'blocked') return;
+        if (refused) undoRefused(lastDecision, refused);
+        else lastDecision = null;
+    }
+
+    function undoRefused(decision: LastDecision, error: UndoRefusedError): void {
+        lastDecision = { ...decision, undoToken: null };
+        undoStatus = error.reason === 'decision_changed' ? 'changed' : 'unavailable';
     }
 
     /** Shows what a capture reads now, while it is still the one on screen. */

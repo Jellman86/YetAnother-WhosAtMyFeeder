@@ -162,3 +162,64 @@ test('a species blocked in the record opened from the walkthrough is blocked the
     await expect(modal.getByRole('button', { name: "Confirm Tristram's Starling", exact: true })).toBeVisible();
     await expect(modal.locator('[data-review-decision]').getByRole('button', { name: 'Undo' })).toHaveCount(0);
 });
+
+for (const settled of ['undo refused', 'another name saved'] as const) {
+    test(`a block made in the record and settled there (${settled}) leaves no Undo behind in the walkthrough`, async ({ page }) => {
+        const sparrow = { ...capture('cap-alpha', 30), display_name: 'House Sparrow', common_name: 'House Sparrow', category_name: 'Passer domesticus', scientific_name: 'Passer domesticus' };
+        const dunnock = { ...sparrow, display_name: 'Dunnock', common_name: 'Dunnock', category_name: 'Prunella modularis', scientific_name: 'Prunella modularis', manual_tagged: true };
+        const waiting = capture('cap-bravo', 20);
+        let reads: Record<string, unknown> = sparrow;
+        await page.route(url => url.pathname.startsWith('/api/'), (route: Route) => {
+            const url = new URL(route.request().url());
+            const path = url.pathname;
+            if (path === '/api/events/cap-alpha/block-species') {
+                reads = { ...capture('cap-alpha', 30), score: 0, classification_input: { source: 'owner_species_rejection' } };
+                return route.fulfill({ json: { ...reads, undo_token: 'token-alpha' } });
+            }
+            if (path === '/api/events/cap-alpha/undo-decision') {
+                reads = dunnock;
+                return route.fulfill({ status: 409, json: { detail: { code: 'decision_changed', message: 'This capture changed after your decision, so it was not undone.' } } });
+            }
+            if (path === '/api/events/cap-alpha' && route.request().method() === 'PATCH') {
+                reads = dunnock;
+                return route.fulfill({ json: { status: 'updated', event_id: 'cap-alpha', new_species: 'Dunnock', ...dunnock } });
+            }
+            if (path === '/api/species/search') return route.fulfill({ json: [{ id: 'Prunella modularis', display_name: 'Dunnock', common_name: 'Dunnock', scientific_name: 'Prunella modularis' }] });
+            if (path === '/api/events') {
+                const eventId = url.searchParams.get('event_id');
+                return route.fulfill({ json: [reads, waiting].filter(item => !eventId || item.frigate_event === eventId) });
+            }
+            if (path === '/api/events/review-queue') {
+                const items = [...(reads === dunnock ? [] : [{ event: reads, reason: 'new_species' }]), { event: waiting, reason: 'unknown_species' }];
+                return route.fulfill({ json: { items, total: items.length, unresolved_count: items.length, additional_new_species_count: 0, window_start: start, window_end: new Date().toISOString() } });
+            }
+            if (path === '/api/settings') return route.fulfill({ json: { classification_threshold: 0.6, birdnet_enabled: false } });
+            if (path.endsWith('/snapshot/candidates')) return route.fulfill({ json: { candidates: [], birds: [] } });
+            if (/\/(?:snapshot|thumbnail)(?:\.jpg)?$/.test(path)) return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"/>' });
+            if (path === '/api/leaderboard/species') return route.fulfill({ json: noSpeciesChecks });
+            return route.fulfill({ status: 503, json: { detail: 'Supporting fixture reading unavailable.' } });
+        });
+        const modal = await openQueue(page);
+        const record = page.locator('[data-detection-detail-modal]');
+        await modal.getByRole('button', { name: 'Open full record' }).click();
+        await record.locator('[data-detection-more-actions]').click();
+        await record.getByRole('button', { name: 'Block this species' }).click();
+        const line = record.locator('[data-detection-block-decision]');
+        await expect(line).toContainText('Blocked House Sparrow.');
+        if (settled === 'undo refused') {
+            await line.getByRole('button', { name: 'Undo' }).click();
+            await expect(line).toContainText('This capture changed after your decision, so it was not undone.');
+        } else {
+            await record.locator('[data-detection-pick]').click();
+            await page.getByRole('dialog', { name: 'Pick a different species' }).getByRole('button', { name: /^Dunnock/ }).click();
+            await expect(record.locator('#detection-modal-title')).toHaveText('Dunnock');
+        }
+        await record.locator('[data-detection-modal-close]').click();
+
+        await expect(modal).toBeVisible();
+        // Named by someone, it no longer waits: the walkthrough is on the capture that does.
+        await expect(modal.locator('[data-review-decision]').getByRole('button', { name: 'Undo' })).toHaveCount(0);
+        await expect(modal.locator('[data-review-reason]')).not.toContainText('Species blocked.');
+        await expect(position(modal)).toHaveText(/^(?:1 of 1|2 of 2)$/);
+    });
+}

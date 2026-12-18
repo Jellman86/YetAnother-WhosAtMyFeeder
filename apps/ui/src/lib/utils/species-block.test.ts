@@ -5,6 +5,8 @@ const stores = vi.hoisted(() => ({
     recordOwnerSpeciesChoice: vi.fn(), updateDetection: vi.fn(), load: vi.fn(async () => {}), show: vi.fn()
 }));
 vi.mock('../api', async () => ({ ...(await import('../api/classifier')), ...api }));
+const session = vi.hoisted(() => ({ sessionGeneration: 1 }));
+vi.mock('../stores/auth.svelte', () => ({ authStore: session }));
 vi.mock('../stores/detections.svelte', () => ({ detectionsStore: stores }));
 vi.mock('../stores/settings.svelte', () => ({ settingsStore: { load: stores.load } }));
 vi.mock('../stores/toast.svelte', () => ({ toastStore: { show: stores.show } }));
@@ -84,5 +86,24 @@ describe('undoOwnerDecision', () => {
         await expect(undoOwnerDecision(unknown, 'token')).rejects.toThrow();
         expect(stores.show).toHaveBeenCalledWith(expect.any(String), 'error');
         expect(stores.recordOwnerSpeciesChoice).not.toHaveBeenCalled();
+    });
+});
+
+describe('an answer that arrives after its owner signed out', () => {
+    const signOutThen = (settle: () => unknown) => async () => { session.sessionGeneration += 1; return settle(); };
+    const refused = new IdentificationChangedError('It now reads Dunnock.', { display_name: 'Dunnock' } as IdentificationChangedError['current']);
+
+    it.each([
+        ['a block', api.blockSuggestedSpecies, () => ({ capture: unknown, undoToken: 'token' }), () => blockShownSpecies(starling)],
+        ['a refused block', api.blockSuggestedSpecies, () => { throw refused; }, () => blockShownSpecies(starling)],
+        ['an undo', api.undoReviewDecision, () => starling, () => undoOwnerDecision(unknown, 'token')],
+        ['a failed undo', api.undoReviewDecision, () => { throw new Error('Failed to fetch'); }, () => undoOwnerDecision(unknown, 'token')]
+    ])('%s puts nothing on a guest\'s screen', async (_name, request, settle, act) => {
+        request.mockImplementation(signOutThen(settle));
+        await act().catch(() => undefined);
+        expect(request).toHaveBeenCalledOnce();
+        for (const write of [stores.recordOwnerSpeciesChoice, stores.updateDetection, stores.load, stores.show]) {
+            expect(write).not.toHaveBeenCalled();
+        }
     });
 });

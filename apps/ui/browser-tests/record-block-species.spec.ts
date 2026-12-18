@@ -388,3 +388,32 @@ for (const decided of ['block', 'undo'] as const) {
         await expect(decision(page)).toHaveCount(0);
     });
 }
+
+test('an undo answered while the video plays is in the record the video gives back', async ({ page }) => {
+    await page.addInitScript(() => { HTMLMediaElement.prototype.play = () => Promise.resolve(); });
+    const server = feeder();
+    await serve(page, server);
+    // Older than the recent history, so no list read brings the capture's name back to the record.
+    await page.route((url) => url.pathname === '/api/events' && !url.searchParams.has('event_id'), (route) => route.fulfill({
+        json: (RESPONSES['/api/events?limit=50&offset=0'].json as Json[]).filter((row) => row.frigate_event !== EVENT)
+    }));
+    let answer = (): void => {};
+    const held = new Promise<void>((resolve) => { answer = resolve; });
+    await page.route((url) => url.pathname === `/api/events/${EVENT}/undo-decision`, async (route) => { await held; return route.fallback(); });
+    await openRecord(page);
+    await more(page).click();
+    await blockAction(page).click();
+    await decision(page).getByRole('button', { name: 'Undo' }).click();
+    await record(page).getByRole('button', { name: /^Play (?:video of |this capture's full clip, )/ }).click();
+    await expect(page.locator('#video-player-title')).toBeVisible(READY);
+    const recentRead = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return url.pathname === '/api/events' && !url.searchParams.has('event_id');
+    });
+    answer();
+    await recentRead;
+    await page.getByRole('button', { name: 'Close video' }).click();
+
+    await expect(decision(page)).toContainText('Undone. This capture is back as it was.');
+    await expect(name(page)).toHaveText('House Sparrow');
+});

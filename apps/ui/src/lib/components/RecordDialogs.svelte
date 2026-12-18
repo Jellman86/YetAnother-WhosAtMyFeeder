@@ -42,6 +42,8 @@
         onbirdschanged?: () => void;
         /** Block this species and its Undo, for a page that reads something of its own again after them. */
         onblock?: (detection: Detection) => Promise<BlockedCapture>;
+        /** Another name was saved in a record, or its Undo was refused, so a block made there no longer stands. */
+        onblocksettled?: (eventId: string, refused: UndoRefusedError | null) => void;
         onundo?: (detection: Detection, undoToken: string) => Promise<Detection>;
     }
 
@@ -54,6 +56,7 @@
         onHideSuccess,
         onbirdschanged,
         onblock = blockShownSpecies,
+        onblocksettled,
         onundo = undoOwnerDecision
     }: Props = $props();
 
@@ -167,6 +170,12 @@
     // Not view state: a block answered after its record was closed must not leave an Undo for the next opening.
     let closings = 0;
 
+    /** The record a video was played from comes back as it was kept, so what was decided meanwhile is kept with it. */
+    function carryToPlayedRecord(changed: Detection): void {
+        if (playedFrom?.record.frigate_event !== changed.frigate_event) return;
+        playedFrom = { ...playedFrom, record: { ...playedFrom.record, ...changed } };
+    }
+
     function leaveRecord(): void {
         closings += 1;
         lastBlock = null;
@@ -182,12 +191,15 @@
         if (!shown) return;
         const eventId = shown.frigate_event;
         const closingsBefore = closings;
+        const session = authStore.sessionGeneration;
         try {
-            const { undoToken } = await onblock(shown);
-            if (closings === closingsBefore) lastBlock = { eventId, species, undoToken, undo: 'ready' };
+            const { capture, undoToken } = await onblock(shown);
+            if (closings !== closingsBefore || session !== authStore.sessionGeneration) return;
+            carryToPlayedRecord(capture);
+            lastBlock = { eventId, species, undoToken, undo: 'ready' };
         } catch (error) {
             // Said already, where it was refused. What the refusal named may not be all that changed.
-            if (error instanceof IdentificationChangedError) await readAgain(eventId);
+            if (error instanceof IdentificationChangedError && session === authStore.sessionGeneration) await readAgain(eventId);
         }
     }
 
@@ -196,26 +208,38 @@
         const block = lastBlock;
         if (!shown || !block?.undoToken || block.eventId !== shown.frigate_event) return;
         const { eventId, undoToken } = block;
+        const session = authStore.sessionGeneration;
         settleBlock(eventId, { undo: 'working' });
         try {
-            await onundo(shown, undoToken);
+            const restored = await onundo(shown, undoToken);
+            if (session !== authStore.sessionGeneration) return;
+            carryToPlayedRecord(restored);
             settleBlock(eventId, { undoToken: null, undo: 'undone' });
         } catch (error) {
+            if (session !== authStore.sessionGeneration) return;
             if (!(error instanceof UndoRefusedError)) {
                 settleBlock(eventId, { undo: 'failed' });
                 return;
             }
             settleBlock(eventId, { undoToken: null, undo: 'refused', refusal: error.message });
+            onblocksettled?.(eventId, error);
             await readAgain(eventId);
         }
     }
 
+    function speciesSaved(eventId: string): void {
+        if (lastBlock?.eventId === eventId) lastBlock = null;
+        onblocksettled?.(eventId, null);
+    }
+
     /** Shows what an open record reads now, after a refusal said it changed elsewhere. */
     async function readAgain(eventId: string): Promise<void> {
+        const session = authStore.sessionGeneration;
         try {
             const [detail] = await fetchEvents({ eventId, includeHidden: true, limit: 1, fields: 'detail', requestKey: null });
-            if (!detail) return;
+            if (!detail || session !== authStore.sessionGeneration) return;
             detectionsStore.updateDetection(detail);
+            carryToPlayedRecord(detail);
             if (record?.frigate_event === eventId) record = { ...record, ...detail };
         } catch (error) {
             logger.warn('Could not read the record again', { eventId, error });
@@ -261,7 +285,7 @@
                     block={lastBlock?.eventId === record.frigate_event ? lastBlock : null}
                     onBlockSpecies={blockSpecies}
                     onUndoBlock={undoBlock}
-                    onSpeciesSaved={() => { lastBlock = null; }}
+                    onSpeciesSaved={speciesSaved}
                     onReclassify={reclassify}
                     onFetchFullVisit={fullVisitHandler}
                     onPlayVideo={play}

@@ -135,7 +135,7 @@
         onBlockSpecies?: (species: string) => Promise<void>;
         onUndoBlock?: () => Promise<void>;
         /** Another name was saved here, so an earlier block is no longer the last decision. */
-        onSpeciesSaved?: () => void;
+        onSpeciesSaved?: (eventId: string) => void;
         fullVisitAvailable?: boolean;
         fullVisitFetched?: boolean;
         fullVisitFetchState?: 'idle' | 'fetching' | 'ready' | 'partial' | 'failed';
@@ -1384,7 +1384,7 @@
             Object.assign(detection, nextDetection);
             detectionsStore.recordOwnerSpeciesChoice(nextDetection);
             if (result.photo_changed) detectionsStore.notePhotoChanged(detection.frigate_event);
-            onSpeciesSaved?.();
+            onSpeciesSaved?.(detection.frigate_event);
             showTagDropdown = false;
             tagSearchQuery = '';
             const successLabel = $birdNames(nextDetection, showCommon, preferSci).primary;

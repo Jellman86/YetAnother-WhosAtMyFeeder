@@ -21,7 +21,7 @@
     import { detectionsStore } from '../stores/detections.svelte';
     import { toastStore } from '../stores/toast.svelte';
     import type { AudioSummaryResponse, BlockedCapture, Detection, DailySummary, EbirdObservation } from '../api';
-    import { deferReview, deleteDetection, hideDetection, IdentificationChangedError, updateDetectionSpecies, fetchAudioSummary, fetchDailySummary, fetchReviewQueue, fetchLeaderboardSpecies, fetchAudioSpeciesLeaderboard } from '../api';
+    import { deferReview, deleteDetection, hideDetection, IdentificationChangedError, updateDetectionSpecies, fetchAudioSummary, fetchDailySummary, fetchReviewQueue, fetchLeaderboardSpecies, fetchAudioSpeciesLeaderboard, type UndoRefusedError } from '../api';
     import { readRangeCheck, speciesChecksLink, type RangeCheckReading } from '../leaderboard/species-checks';
     import { createCoalescedReader, newerReading, readingFrom, withoutKnownWrites, writeSettled, writeStarted, type LocalWrite, type QueueReading } from '../utils/review-reading';
     import { blockShownSpecies, undoOwnerDecision } from '../utils/species-block';
@@ -335,14 +335,23 @@
     // from, so going back shows the capture as it reads now, with the Undo still there (#1309).
     let walkthrough = $state<ReviewQueueModalDialog | null>(null);
     async function blockFromRecord(detection: Detection): Promise<BlockedCapture> {
+        const session = authStore.sessionGeneration;
         const blocked = await whileWriting(detection, () => blockFromQueue(detection));
-        walkthrough?.blockedInRecord(blocked);
+        if (session === authStore.sessionGeneration) walkthrough?.blockedInRecord(blocked);
         return blocked;
     }
     async function undoFromRecord(detection: Detection, undoToken: string): Promise<Detection> {
+        const session = authStore.sessionGeneration;
         const restored = await whileWriting(detection, () => undoFromQueue(detection, undoToken));
-        walkthrough?.undoneInRecord(restored);
+        if (session === authStore.sessionGeneration) walkthrough?.undoneInRecord(restored);
         return restored;
+    }
+
+    /** The record settled its block another way, so the walkthrough asks the server whether the capture still waits. */
+    function blockSettledFromRecord(eventId: string, refused: UndoRefusedError | null): void {
+        if (!walkthrough) return;
+        walkthrough.blockSettledInRecord(eventId, refused);
+        fullReader.request();
     }
 
     /** The walkthrough finished: read the queue once more, and answer when it finished. */
@@ -1121,6 +1130,7 @@
     onbirdschanged={handleBirdsChanged}
     onblock={blockFromRecord}
     onundo={undoFromRecord}
+    onblocksettled={blockSettledFromRecord}
 />
 
 {#if gardenViewer.capture && gardenAvailable}
