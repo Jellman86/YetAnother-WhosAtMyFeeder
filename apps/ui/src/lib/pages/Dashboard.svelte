@@ -22,8 +22,8 @@
     import { toastStore } from '../stores/toast.svelte';
     import type { AudioSummaryResponse, BlockedCapture, Detection, DailySummary, EbirdObservation } from '../api';
     import { blockSuggestedSpecies, deferReview, deleteDetection, hideDetection, IdentificationChangedError, undoReviewDecision, UndoRefusedError, updateDetectionSpecies, fetchAudioSummary, fetchDailySummary, fetchReviewQueue, fetchLeaderboardSpecies, fetchAudioSpeciesLeaderboard } from '../api';
-    import { windowsAgree } from '../leaderboard/period';
     import { readRangeCheck, speciesChecksLink, type RangeCheckReading } from '../leaderboard/species-checks';
+    import { windowsAgree } from '../leaderboard/period';
     import { createCoalescedReader, newerReading, readingFrom, withoutKnownWrites, writeSettled, writeStarted, type LocalWrite, type QueueReading } from '../utils/review-reading';
     import { latestSkipStatuses, serializeSkipWrites, skipSettled, skipStarted, withSkipsApplied, type SkipRecord } from '../utils/review-skips';
     import { needsYourCall, type ReadingStatus, type SpeciesChecksView } from '../utils/needs-your-call';
