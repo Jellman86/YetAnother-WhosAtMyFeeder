@@ -36,10 +36,10 @@
         isAudioHistoryWindow,
         msUntilNextLocalMidnight,
         narrowedWindowStart,
-        parseAudioHistoryLink,
         type AudioHistoryRequest,
         type AudioHistoryWindow
     } from './audio-history-window';
+    import { openingAudioWindow, saveAudioWindow } from './audio-history-preference';
     import { defaultCustomDateRange, validateCustomDateRange } from '../utils/custom-date-range';
     import { toLocalYMD } from '../utils/date-only';
     import { withAuthParams } from '../api/core';
@@ -84,10 +84,12 @@
     let appliedSearch = $state('');
     let searchTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const audioLink = parseAudioHistoryLink(window.location.search);
-    let selectedWindow = $state<AudioHistoryWindow>(audioLink?.window ?? DEFAULT_AUDIO_HISTORY_FILTERS.window);
-    let customStartDate = $state(audioLink?.customRange?.start ?? '');
-    let customEndDate = $state(audioLink?.customRange?.end ?? '');
+    const opening = openingAudioWindow(window.location.search);
+    // A guest may no longer be shown the custom days this browser kept; false once the page has read them.
+    let rememberedDatesUnread = opening.customDatesRemembered;
+    let selectedWindow = $state<AudioHistoryWindow>(opening.window);
+    let customStartDate = $state(opening.customRange?.start ?? '');
+    let customEndDate = $state(opening.customRange?.end ?? '');
     const customRangeState = $derived(validateCustomDateRange(customStartDate, customEndDate));
     let viewerToday = $state(new Date());
     $effect(() => {
@@ -103,9 +105,9 @@
     // The list, charts and paging follow what was applied, never the half-edited form.
     let applied = $state<AudioHistoryFilters>({
         ...DEFAULT_AUDIO_HISTORY_FILTERS,
-        window: audioLink?.window ?? DEFAULT_AUDIO_HISTORY_FILTERS.window,
-        customStartDate: audioLink?.customRange?.start ?? '',
-        customEndDate: audioLink?.customRange?.end ?? ''
+        window: opening.window,
+        customStartDate: opening.customRange?.start ?? '',
+        customEndDate: opening.customRange?.end ?? ''
     });
     const filtersChanged = $derived(
         audioHistoryFiltersDiffer({
@@ -341,6 +343,14 @@
             hiddenChartState = { theme: '', indices: [] };
         },
         movedPastEnd: (nextHistory) => {
+            const firstReadOfRememberedDates = rememberedDatesUnread && applied.window === 'custom';
+            rememberedDatesUnread = false;
+            if (firstReadOfRememberedDates && authStore.isGuest && nextHistory.total === 0) {
+                // Days from before the shared history starts would open as an empty page.
+                selectedWindow = DEFAULT_AUDIO_HISTORY_FILTERS.window;
+                applied = { ...applied, window: DEFAULT_AUDIO_HISTORY_FILTERS.window };
+                return true;
+            }
             if (nextHistory.items.length > 0 || nextHistory.total === 0 || offset === 0) return false;
             offset = Math.floor((nextHistory.total - 1) / PAGE_SIZE) * PAGE_SIZE;
             selectedIds = [];
@@ -605,6 +615,7 @@
     /** The window applies as it is chosen, as the Leaderboard's span does; the other filters wait for Apply. */
     function chooseWindow(next: string): void {
         if (!isAudioHistoryWindow(next) || next === selectedWindow) return;
+        rememberedDatesUnread = false;
         selectedWindow = next;
         if (next === 'custom') {
             if (!customStartDate && !customEndDate) {
@@ -617,12 +628,14 @@
                 audioHistoryLoader.cancel();
                 return;
             }
+            saveAudioWindow('custom', check.range);
             applied = { ...applied, window: 'custom', customStartDate: check.range.start, customEndDate: check.range.end };
             offset = 0;
             selectedIds = [];
             void loadAudioHistory();
             return;
         }
+        saveAudioWindow(next);
         applied = { ...applied, window: next };
         offset = 0;
         selectedIds = [];
@@ -632,11 +645,13 @@
     function updateCustomDates(next: { start?: string; end?: string }): void {
         if (next.start !== undefined) customStartDate = next.start;
         if (next.end !== undefined) customEndDate = next.end;
+        rememberedDatesUnread = false;
         const check = validateCustomDateRange(customStartDate, customEndDate);
         if (check.status !== 'valid') {
             audioHistoryLoader.cancel();
             return;
         }
+        saveAudioWindow('custom', check.range);
         if (
             applied.window === 'custom' &&
             applied.customStartDate === check.range.start &&

@@ -77,7 +77,8 @@
     import { feederSpeciesEmptyNote, speciesPickerHeading, speciesPickerNames } from '../utils/species-picker';
     import { explanation } from '../utils/explanation';
     import { explorerCountMessage, explorerPane, measuredFigure } from '../utils/explorer-results';
-    import { explorerReadWindow, parseExplorerQuery, rereadsAfterRecordChange, writeExplorerQuery, type ExplorerQuery, type ExplorerWindow } from '../utils/explorer-query';
+    import { explorerReadWindow, rereadsAfterRecordChange, writeExplorerQuery, type ExplorerQuery, type ExplorerWindow } from '../utils/explorer-query';
+    import { isOwnExplorerAddress, markOwnExplorerAddress, openingExplorerQuery, saveExplorerDates, saveExplorerGrouping } from '../utils/explorer-preference';
     import { ShownExplorerWindow } from '../utils/explorer-shown-window.svelte';
     import { explorerCameraOptions, seenGardenCameras } from '../utils/explorer-cameras';
     import {
@@ -338,6 +339,7 @@
                     offset: (currentPage - 1) * effectivePageSize
                 });
                 if (!load.isCurrent() || gardenGeneration !== gardenLoadGeneration) return;
+                if (droppedRememberedDates(page.total)) return await loadEvents({ language });
                 shownWindow.publish(range);
                 shownGardenWindow.publish(range);
                 events = [];
@@ -420,6 +422,7 @@
                 if (load.isCurrent() && !language) startFacetCounts?.();
             }
             if (!load.isCurrent()) return;
+            if (droppedRememberedDates(nextTotal)) return await loadEvents({ language });
             // The first page is drawn once, with its Garden captures already in their places. Drawn
             // in two steps, the captures land between visits a moment later and every card after
             // them jumps. A page that replaces one on screen keeps its visits unblocked, except when
@@ -704,6 +707,43 @@
         };
     }
 
+    /** A guest may no longer be shown the custom days this browser kept; false once the page has read them. */
+    let rememberedDatesUnread = false;
+
+    /** Opens what the address says, or the view this browser last chose when it says nothing. */
+    function openAddress(): void {
+        const opening = openingExplorerQuery(window.location.search, window.history.state, { owner: authStore.hasOwnerAccess });
+        rememberedDatesUnread = opening.customDatesRemembered;
+        applyQuery(opening.query);
+        // A link's entry is marked at once: opening its record empties the address before the next read.
+        if (window.location.search) markAddress();
+    }
+
+    function markAddress(): void {
+        const state: unknown = window.history.state;
+        if (!isOwnExplorerAddress(state)) window.history.replaceState(markOwnExplorerAddress(state), '');
+    }
+
+    /** Keeps the range on screen for next time; only a range the person chose here comes through this. */
+    function rememberDates(): void {
+        rememberedDatesUnread = false;
+        saveExplorerDates(datePreset, customStartDate, customEndDate);
+    }
+
+    /**
+     * Whether a guest's first read of the remembered days found nothing, as days from before the
+     * shared history starts do. The page then shows all time instead of opening empty.
+     */
+    function droppedRememberedDates(found: number): boolean {
+        const firstRead = rememberedDatesUnread && datePreset === 'custom';
+        rememberedDatesUnread = false;
+        if (!firstRead || !authStore.isGuest || found > 0) return false;
+        datePreset = 'all';
+        customStartDate = '';
+        customEndDate = '';
+        return true;
+    }
+
     function applyQuery(query: ExplorerQuery): void {
         if (query.subjects) explorerSubjectsStore.set(query.subjects);
         gardenRequested = query.subjects === 'garden';
@@ -743,6 +783,7 @@
             window.history.replaceState(window.history.state, '', next);
             noteHistoryUrlReplaced(next);
         }
+        markAddress();
     }
 
     // Another history entry for this same page (the app links here with filters) is read again.
@@ -750,7 +791,7 @@
         const reread = (event: PopStateEvent) => {
             if (handleModalPopState(event)) return;
             if (explorerPath === null || window.location.pathname !== explorerPath) return;
-            applyQuery(parseExplorerQuery(window.location.search, { owner: authStore.hasOwnerAccess }));
+            openAddress();
             void loadEvents();
         };
         window.addEventListener('popstate', reread);
@@ -768,7 +809,7 @@
 
     onMount(async () => {
         const params = new URLSearchParams(window.location.search);
-        applyQuery(parseExplorerQuery(params, { owner: authStore.hasOwnerAccess }));
+        openAddress();
         explorerPath = window.location.pathname;
         const deepLinkedEvent = params.get('event');
         const linkedGardenCapture = params.get(GARDEN_CAPTURE_PARAM);
@@ -1942,6 +1983,8 @@
         }
         if (choice.cameraFilter !== undefined) cameraFilter = choice.cameraFilter;
         if (choice.datePreset !== undefined) {
+            // A day looked up in the search is a search, not a range to open on next time.
+            rememberedDatesUnread = false;
             datePreset = choice.datePreset;
             customStartDate = choice.customStartDate ?? '';
             customEndDate = choice.customEndDate ?? '';
@@ -2484,6 +2527,10 @@
                 if (next.showHidden !== undefined) showHidden = next.showHidden;
                 if (next.customStartDate !== undefined) customStartDate = next.customStartDate;
                 if (next.customEndDate !== undefined) customEndDate = next.customEndDate;
+                if (next.datePreset !== undefined || next.customStartDate !== undefined || next.customEndDate !== undefined) {
+                    rememberDates();
+                }
+                if (next.groupVisits !== undefined) saveExplorerGrouping(next.groupVisits);
                 currentPage = 1;
                 loadEvents();
             }}
@@ -2502,6 +2549,7 @@
                 showHidden = false;
                 customStartDate = '';
                 customEndDate = '';
+                rememberDates();
                 currentPage = 1;
                 loadEvents();
             }}
@@ -2734,6 +2782,7 @@
                             showHidden = false;
                             customStartDate = '';
                             customEndDate = '';
+                            rememberDates();
                             selectedTimelineBucket = 'all';
                             currentPage = 1;
                             loadEvents();

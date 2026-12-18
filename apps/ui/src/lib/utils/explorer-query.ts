@@ -44,7 +44,7 @@ const OWNED_KEYS = ['visitors', 'review', 'date', 'start', 'end', 'species', 'ta
 const GARDEN_KEYS = new Set<string>(['visitors', 'review']);
 const SUBJECTS: readonly ExplorerSubjects[] = ['birds', 'garden', 'all'];
 const REVIEWS: readonly GardenReview[] = ['pending', 'confirmed', 'dismissed'];
-const DATE_PRESETS: readonly ExplorerDatePreset[] = ['all', '24h', 'today', 'week', 'month', 'custom'];
+export const EXPLORER_DATE_PRESETS: readonly ExplorerDatePreset[] = ['all', '24h', 'today', 'week', 'month', 'custom'];
 // The API refuses longer camera names, and no species value comes near this.
 const MAX_NAME_LENGTH = 128;
 const MAX_SPECIES_LENGTH = 256;
@@ -121,7 +121,7 @@ export function parseExplorerQuery(search: string | URLSearchParams, access: Pic
         start = '';
         end = '';
     }
-    const preset = oneOf(params.get('date'), DATE_PRESETS);
+    const preset = oneOf(params.get('date'), EXPLORER_DATE_PRESETS);
     query.datePreset = preset ?? (start || end ? 'custom' : 'all');
     if (query.datePreset === 'custom') {
         query.customStartDate = start;

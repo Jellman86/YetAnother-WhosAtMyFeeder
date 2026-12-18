@@ -147,7 +147,7 @@ describe('Explorer page layout', () => {
         expect(eventsSource).toContain('writeExplorerQuery(window.location.search, currentQuery()');
         expect(eventsSource).toContain('window.history.replaceState(window.history.state');
         expect(eventsSource).not.toContain('history.pushState');
-        expect(eventsSource).toContain('applyQuery(parseExplorerQuery(');
+        expect(eventsSource).toContain('openingExplorerQuery(window.location.search, window.history.state');
     });
 
     it('says the day chips describe the loaded page, not the whole filter', () => {
