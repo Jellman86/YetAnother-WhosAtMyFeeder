@@ -417,3 +417,26 @@ test('an undo answered while the video plays is in the record the video gives ba
     await expect(decision(page)).toContainText('Undone. This capture is back as it was.');
     await expect(name(page)).toHaveText('House Sparrow');
 });
+
+test('an Undo still unanswered when the video closes cannot be sent twice', async ({ page }) => {
+    await page.addInitScript(() => { HTMLMediaElement.prototype.play = () => Promise.resolve(); });
+    const server = feeder();
+    await serve(page, server);
+    let answer = (): void => {};
+    const held = new Promise<void>((resolve) => { answer = resolve; });
+    let sent = 0;
+    await page.route((url) => url.pathname === `/api/events/${EVENT}/undo-decision`, async (route) => { sent += 1; await held; return route.fallback(); });
+    await openRecord(page);
+    await more(page).click();
+    await blockAction(page).click();
+    await decision(page).getByRole('button', { name: 'Undo' }).click();
+    await record(page).getByRole('button', { name: /^Play (?:video of |this capture's full clip, )/ }).click();
+    await expect(page.locator('#video-player-title')).toBeVisible(READY);
+    await page.getByRole('button', { name: 'Close video' }).click();
+
+    await expect(decision(page).getByRole('button', { name: 'Undo' })).toBeDisabled();
+    answer();
+    await expect(decision(page)).toContainText('Undone. This capture is back as it was.');
+    await expect(name(page)).toHaveText('House Sparrow');
+    expect(sent).toBe(1);
+});

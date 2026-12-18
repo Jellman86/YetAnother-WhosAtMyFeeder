@@ -747,10 +747,12 @@
 
     /**
      * The record settled a block made from here another way: another name was saved there, or the server
-     * refused its Undo. The block no longer keeps the capture open, and its Undo is spent.
+     * refused its Undo. The block no longer keeps the capture open, and its Undo is spent; a capture that
+     * still waits is shown as it reads now.
      */
-    export function blockSettledInRecord(eventId: string, refused: UndoRefusedError | null): void {
+    export function blockSettledInRecord(eventId: string, refused: UndoRefusedError | null, reads: Detection | null): void {
         if (!blockedHere.has(eventId)) return;
+        if (reads) refreshShown(eventId, reads);
         blockedHere = withoutEvent(blockedHere, eventId);
         if (lastDecision?.eventId !== eventId || lastDecision.kind !== 'blocked') return;
         if (refused) undoRefused(lastDecision, refused);

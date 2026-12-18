@@ -42,8 +42,8 @@
         onbirdschanged?: () => void;
         /** Block this species and its Undo, for a page that reads something of its own again after them. */
         onblock?: (detection: Detection) => Promise<BlockedCapture>;
-        /** Another name was saved in a record, or its Undo was refused, so a block made there no longer stands. */
-        onblocksettled?: (eventId: string, refused: UndoRefusedError | null) => void;
+        /** Another name was saved in a record, or its Undo was refused, so a block made there no longer stands. After a refusal, `reads` is what the capture reads now. */
+        onblocksettled?: (eventId: string, refused: UndoRefusedError | null, reads: Detection | null) => void;
         onundo?: (detection: Detection, undoToken: string) => Promise<Detection>;
     }
 
@@ -169,6 +169,8 @@
     let lastBlock = $state.raw<RecordBlock | null>(null);
     // Not view state: a block answered after its record was closed must not leave an Undo for the next opening.
     let closings = 0;
+    // The capture whose block or Undo is still unanswered: one decision at a time, whichever dialog asked.
+    let deciding = $state<string | null>(null);
 
     /** The record a video was played from comes back as it was kept, so what was decided meanwhile is kept with it. */
     function carryToPlayedRecord(changed: Detection): void {
@@ -188,10 +190,11 @@
 
     async function blockSpecies(species: string): Promise<void> {
         const shown = record;
-        if (!shown) return;
+        if (!shown || deciding === shown.frigate_event) return;
         const eventId = shown.frigate_event;
         const closingsBefore = closings;
         const session = authStore.sessionGeneration;
+        deciding = eventId;
         try {
             const { capture, undoToken } = await onblock(shown);
             if (closings !== closingsBefore || session !== authStore.sessionGeneration) return;
@@ -200,15 +203,18 @@
         } catch (error) {
             // Said already, where it was refused. What the refusal named may not be all that changed.
             if (error instanceof IdentificationChangedError && session === authStore.sessionGeneration) await readAgain(eventId);
+        } finally {
+            if (deciding === eventId) deciding = null;
         }
     }
 
     async function undoBlock(): Promise<void> {
         const shown = record;
         const block = lastBlock;
-        if (!shown || !block?.undoToken || block.eventId !== shown.frigate_event) return;
+        if (!shown || !block?.undoToken || block.eventId !== shown.frigate_event || deciding === block.eventId) return;
         const { eventId, undoToken } = block;
         const session = authStore.sessionGeneration;
+        deciding = eventId;
         settleBlock(eventId, { undo: 'working' });
         try {
             const restored = await onundo(shown, undoToken);
@@ -222,27 +228,31 @@
                 return;
             }
             settleBlock(eventId, { undoToken: null, undo: 'refused', refusal: error.message });
-            onblocksettled?.(eventId, error);
-            await readAgain(eventId);
+            const reads = await readAgain(eventId);
+            onblocksettled?.(eventId, error, reads);
+        } finally {
+            if (deciding === eventId) deciding = null;
         }
     }
 
     function speciesSaved(eventId: string): void {
         if (lastBlock?.eventId === eventId) lastBlock = null;
-        onblocksettled?.(eventId, null);
+        onblocksettled?.(eventId, null, null);
     }
 
-    /** Shows what an open record reads now, after a refusal said it changed elsewhere. */
-    async function readAgain(eventId: string): Promise<void> {
+    /** Shows what an open record reads now, after a refusal said it changed elsewhere, and answers with it. */
+    async function readAgain(eventId: string): Promise<Detection | null> {
         const session = authStore.sessionGeneration;
         try {
             const [detail] = await fetchEvents({ eventId, includeHidden: true, limit: 1, fields: 'detail', requestKey: null });
-            if (!detail || session !== authStore.sessionGeneration) return;
+            if (!detail || session !== authStore.sessionGeneration) return null;
             detectionsStore.updateDetection(detail);
             carryToPlayedRecord(detail);
             if (record?.frigate_event === eventId) record = { ...record, ...detail };
+            return detail;
         } catch (error) {
             logger.warn('Could not read the record again', { eventId, error });
+            return null;
         }
     }
 
@@ -283,6 +293,7 @@
                     fullVisitFetchState={fullVisitStore.fetchState[record.frigate_event] ?? 'idle'}
                     onClose={leaveRecord}
                     block={lastBlock?.eventId === record.frigate_event ? lastBlock : null}
+                    blockDeciding={deciding === record.frigate_event}
                     onBlockSpecies={blockSpecies}
                     onUndoBlock={undoBlock}
                     onSpeciesSaved={speciesSaved}

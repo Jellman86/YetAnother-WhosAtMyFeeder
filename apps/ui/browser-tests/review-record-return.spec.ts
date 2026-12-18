@@ -163,7 +163,7 @@ test('a species blocked in the record opened from the walkthrough is blocked the
     await expect(modal.locator('[data-review-decision]').getByRole('button', { name: 'Undo' })).toHaveCount(0);
 });
 
-for (const settled of ['undo refused', 'another name saved'] as const) {
+for (const settled of ['undo refused', 'undo already done', 'another name saved'] as const) {
     test(`a block made in the record and settled there (${settled}) leaves no Undo behind in the walkthrough`, async ({ page }) => {
         const sparrow = { ...capture('cap-alpha', 30), display_name: 'House Sparrow', common_name: 'House Sparrow', category_name: 'Passer domesticus', scientific_name: 'Passer domesticus' };
         const dunnock = { ...sparrow, display_name: 'Dunnock', common_name: 'Dunnock', category_name: 'Prunella modularis', scientific_name: 'Prunella modularis', manual_tagged: true };
@@ -177,6 +177,11 @@ for (const settled of ['undo refused', 'another name saved'] as const) {
                 return route.fulfill({ json: { ...reads, undo_token: 'token-alpha' } });
             }
             if (path === '/api/events/cap-alpha/undo-decision') {
+                if (settled === 'undo already done') {
+                    // The first answer was lost: the token is spent, and the species is back and still waits.
+                    reads = sparrow;
+                    return route.fulfill({ status: 410, json: { detail: { code: 'undo_unavailable', message: 'This decision can no longer be undone.' } } });
+                }
                 reads = dunnock;
                 return route.fulfill({ status: 409, json: { detail: { code: 'decision_changed', message: 'This capture changed after your decision, so it was not undone.' } } });
             }
@@ -206,9 +211,11 @@ for (const settled of ['undo refused', 'another name saved'] as const) {
         await record.getByRole('button', { name: 'Block this species' }).click();
         const line = record.locator('[data-detection-block-decision]');
         await expect(line).toContainText('Blocked House Sparrow.');
-        if (settled === 'undo refused') {
+        if (settled !== 'another name saved') {
             await line.getByRole('button', { name: 'Undo' }).click();
-            await expect(line).toContainText('This capture changed after your decision, so it was not undone.');
+            await expect(line).toContainText(settled === 'undo refused'
+                ? 'This capture changed after your decision, so it was not undone.' : 'This decision can no longer be undone.');
+            await expect(record.locator('#detection-modal-title')).toHaveText(settled === 'undo refused' ? 'Dunnock' : 'House Sparrow');
         } else {
             await record.locator('[data-detection-pick]').click();
             await page.getByRole('dialog', { name: 'Pick a different species' }).getByRole('button', { name: /^Dunnock/ }).click();
@@ -217,9 +224,13 @@ for (const settled of ['undo refused', 'another name saved'] as const) {
         await record.locator('[data-detection-modal-close]').click();
 
         await expect(modal).toBeVisible();
-        // Named by someone, it no longer waits: the walkthrough is on the capture that does.
         await expect(modal.locator('[data-review-decision]').getByRole('button', { name: 'Undo' })).toHaveCount(0);
         await expect(modal.locator('[data-review-reason]')).not.toContainText('Species blocked.');
-        await expect(position(modal)).toHaveText(/^(?:1 of 1|2 of 2)$/);
+        if (settled === 'undo already done') {
+            await expect(modal.getByRole('button', { name: 'Confirm House Sparrow', exact: true })).toBeVisible();
+        } else {
+            // Named by someone, it no longer waits: the walkthrough is on the capture that does.
+            await expect(position(modal)).toHaveText(/^(?:1 of 1|2 of 2)$/);
+        }
     });
 }

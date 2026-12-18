@@ -131,6 +131,8 @@
         onbirdschanged?: () => void;
         /** The block made from this record, while it can be undone or its Undo has something to say. */
         block?: RecordBlock | null;
+        /** A block or its Undo sent from this record has not been answered yet. */
+        blockDeciding?: boolean;
         /** Blocks the species shown, named as the record names it. Settles once the record shows the outcome. */
         onBlockSpecies?: (species: string) => Promise<void>;
         onUndoBlock?: () => Promise<void>;
@@ -155,6 +157,7 @@
         onViewSpecies,
         onbirdschanged,
         block = null,
+        blockDeciding = false,
         onBlockSpecies,
         onUndoBlock,
         onSpeciesSaved,
@@ -1410,17 +1413,19 @@
 
     // Blocking is for a name the model got wrong, so it is offered only where the server accepts it.
     const canBlockSpecies = $derived(hasOwnerDetectionActions && Boolean(onBlockSpecies) && speciesCanBeBlocked(detection));
-    let decidingBlock = $state(false);
+    let decidingHere = $state(false);
+    // Reopened after its video, the record is new, but the decision it sent before may still be on its way.
+    const decidingBlock = $derived(decidingHere || blockDeciding);
     let nameElement = $state<HTMLHeadingElement | null>(null);
 
     /** Runs a block or its undo. Focus stays on the control, or goes to the name once the control has gone. */
     async function decideBlock(control: HTMLElement, decide: () => Promise<void>): Promise<void> {
         if (decidingBlock || updatingTag) return;
-        decidingBlock = true;
+        decidingHere = true;
         try {
             await decide();
         } finally {
-            decidingBlock = false;
+            decidingHere = false;
         }
         if (!speciesCanBeBlocked(detection)) moreActionsOpen = false;
         await tick();

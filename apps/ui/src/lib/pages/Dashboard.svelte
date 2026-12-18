@@ -348,9 +348,9 @@
     }
 
     /** The record settled its block another way, so the walkthrough asks the server whether the capture still waits. */
-    function blockSettledFromRecord(eventId: string, refused: UndoRefusedError | null): void {
+    function blockSettledFromRecord(eventId: string, refused: UndoRefusedError | null, reads: Detection | null): void {
         if (!walkthrough) return;
-        walkthrough.blockSettledInRecord(eventId, refused);
+        walkthrough.blockSettledInRecord(eventId, refused, reads);
         fullReader.request();
     }
 
