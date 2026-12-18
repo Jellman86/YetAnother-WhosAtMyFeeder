@@ -698,12 +698,7 @@
         busy = true;
         undoStatus = 'working';
         try {
-            const restored = await onundo(decidedCapture, decision.undoToken);
-            walkState = returnTo(decision.before, decision.eventId, { ...decidedCapture, ...restored });
-            // Undone, the block no longer keeps the capture open: the reading decides again whether it waits.
-            if (decision.kind === 'blocked') blockedHere = withoutEvent(blockedHere, decision.eventId);
-            lastDecision = { ...decision, undoToken: null };
-            undoStatus = 'undone';
+            showUndone(decision, decidedCapture, await onundo(decidedCapture, decision.undoToken));
             await tick();
             // The Undo button has gone; the capture's own decision area takes the focus.
             reasonElement?.focus({ preventScroll: true });
@@ -717,6 +712,38 @@
         } finally {
             busy = false;
         }
+    }
+
+    function showUndone(decision: LastDecision, decidedCapture: Detection, restored: Detection): void {
+        walkState = returnTo(decision.before, decision.eventId, { ...decidedCapture, ...restored });
+        // Undone, the block no longer keeps the capture open: the reading decides again whether it waits.
+        if (decision.kind === 'blocked') blockedHere = withoutEvent(blockedHere, decision.eventId);
+        lastDecision = { ...decision, undoToken: null };
+        undoStatus = 'undone';
+    }
+
+    /** The capture in hand, blocked: it stays open as Unknown bird for a name, with the block's Undo. */
+    function showBlocked(current: Detection, before: ReviewSession, { capture, undoToken }: BlockedCapture): void {
+        const species = $birdNames(current, settingsStore.displayCommonNames, settingsStore.scientificNamePrimary).primary
+            || current.display_name;
+        blockedHere = new Set([...blockedHere, current.frigate_event]);
+        refreshedHere = withoutRefreshed(refreshedHere, current.frigate_event);
+        refreshShown(current.frigate_event, capture);
+        decided({ eventId: current.frigate_event, kind: 'blocked', species, undoToken, before });
+    }
+
+    /** The record opened from here blocked the species of the capture in hand (#1309). */
+    export function blockedInRecord(blocked: BlockedCapture): void {
+        const current = session.current;
+        if (current?.frigate_event === blocked.capture.frigate_event) showBlocked(current, session, blocked);
+    }
+
+    /** The record opened from here undid that block. */
+    export function undoneInRecord(restored: Detection): void {
+        const decision = lastDecision;
+        if (decision?.kind !== 'blocked' || decision.eventId !== restored.frigate_event) return;
+        const decidedCapture = decision.before.items.find((item) => item.frigate_event === decision.eventId);
+        if (decidedCapture) showUndone(decision, decidedCapture, restored);
     }
 
     /** Shows what a capture reads now, while it is still the one on screen. */
@@ -785,16 +812,10 @@
     async function block(): Promise<void> {
         const current = session.current;
         if (!current || busy || !onblock) return;
-        const blockedName = $birdNames(current, settingsStore.displayCommonNames, settingsStore.scientificNamePrimary).primary
-            || current.display_name;
         const before = session;
         busy = true;
         try {
-            const { capture, undoToken } = await onblock(current);
-            blockedHere = new Set([...blockedHere, current.frigate_event]);
-            refreshedHere = withoutRefreshed(refreshedHere, current.frigate_event);
-            refreshShown(current.frigate_event, capture);
-            decided({ eventId: current.frigate_event, kind: 'blocked', species: blockedName, undoToken, before });
+            showBlocked(current, before, await onblock(current));
             await tick();
             reasonElement?.focus({ preventScroll: true });
         } catch (error) {

@@ -21,9 +21,10 @@
     import { detectionsStore } from '../stores/detections.svelte';
     import { toastStore } from '../stores/toast.svelte';
     import type { AudioSummaryResponse, BlockedCapture, Detection, DailySummary, EbirdObservation } from '../api';
-    import { blockSuggestedSpecies, deferReview, deleteDetection, hideDetection, IdentificationChangedError, undoReviewDecision, UndoRefusedError, updateDetectionSpecies, fetchAudioSummary, fetchDailySummary, fetchReviewQueue, fetchLeaderboardSpecies, fetchAudioSpeciesLeaderboard } from '../api';
+    import { deferReview, deleteDetection, hideDetection, IdentificationChangedError, updateDetectionSpecies, fetchAudioSummary, fetchDailySummary, fetchReviewQueue, fetchLeaderboardSpecies, fetchAudioSpeciesLeaderboard } from '../api';
     import { readRangeCheck, speciesChecksLink, type RangeCheckReading } from '../leaderboard/species-checks';
     import { createCoalescedReader, newerReading, readingFrom, withoutKnownWrites, writeSettled, writeStarted, type LocalWrite, type QueueReading } from '../utils/review-reading';
+    import { blockShownSpecies, undoOwnerDecision } from '../utils/species-block';
     import { latestSkipStatuses, serializeSkipWrites, skipSettled, skipStarted, withSkipsApplied, type SkipRecord } from '../utils/review-skips';
     import { needsYourCall, type ReadingStatus, type SpeciesChecksView } from '../utils/needs-your-call';
     import type { DomesticBirdKey } from '../utils/domestic-birds';
@@ -34,6 +35,7 @@
     import RecordDialogs from '../components/RecordDialogs.svelte';
     import { recordVisit, type RecordVisit } from '../components/record-visit';
     import type { RecordVideo } from '../components/record-video';
+    import type ReviewQueueModalDialog from '../components/ReviewQueueModal.svelte';
     import { canWatchRecordVideo, recordingClipsOn } from '../utils/record-access';
     import { settingsStore } from '../stores/settings.svelte';
     import { publicSettingsStore } from '../stores/public_settings.svelte';
@@ -244,38 +246,21 @@
 
     async function blockFromQueue(detection: Detection): Promise<BlockedCapture> {
         try {
-            const blocked = await blockSuggestedSpecies(detection.frigate_event, detection.category_name ?? detection.display_name);
-            detectionsStore.recordOwnerSpeciesChoice(blocked.capture);
-            void settingsStore.load();
+            const blocked = await blockShownSpecies(detection);
             loadReviewQueue();
             void loadSummary();
             return blocked;
         } catch (e) {
-            if (e instanceof IdentificationChangedError) {
-                detectionsStore.updateDetection({ ...detection, ...e.current });
-                toastStore.show(e.message, 'info');
-                loadReviewQueue();
-                throw e;
-            }
-            toastStore.show(getErrorMessage(e), 'error');
+            if (e instanceof IdentificationChangedError) loadReviewQueue();
             throw e;
         }
     }
 
     async function undoFromQueue(detection: Detection, undoToken: string): Promise<Detection> {
-        try {
-            const restored = await undoReviewDecision(detection.frigate_event, undoToken);
-            // Back as it was: undecided, visible again after Not a bird, and named again after a block.
-            detectionsStore.updateDetection(restored);
-            void settingsStore.load();
-            loadReviewQueue();
-            void loadSummary();
-            return restored;
-        } catch (e) {
-            // A refusal is said on the dialog's own line, next to the decision it is about.
-            if (!(e instanceof UndoRefusedError)) toastStore.show(getErrorMessage(e), 'error');
-            throw e;
-        }
+        const restored = await undoOwnerDecision(detection, undoToken);
+        loadReviewQueue();
+        void loadSummary();
+        return restored;
     }
 
     // Skip for now (#1183): the walkthrough moves on at once and the skips are saved behind it, one at
@@ -344,6 +329,20 @@
             reviewWrites = writeSettled(reviewWrites, ticket, tick());
             fullReader.request();
         }
+    }
+
+    // The record blocks and undoes as the walkthrough does, and tells the walkthrough it was opened
+    // from, so going back shows the capture as it reads now, with the Undo still there (#1309).
+    let walkthrough = $state<ReviewQueueModalDialog | null>(null);
+    async function blockFromRecord(detection: Detection): Promise<BlockedCapture> {
+        const blocked = await whileWriting(detection, () => blockFromQueue(detection));
+        walkthrough?.blockedInRecord(blocked);
+        return blocked;
+    }
+    async function undoFromRecord(detection: Detection, undoToken: string): Promise<Detection> {
+        const restored = await whileWriting(detection, () => undoFromQueue(detection, undoToken));
+        walkthrough?.undoneInRecord(restored);
+        return restored;
     }
 
     /** The walkthrough finished: read the queue once more, and answer when it finished. */
@@ -1083,6 +1082,7 @@
     <LazyModal loader={loadReviewQueueModal} onclose={closeReviewSession}>
         {#snippet children(ReviewQueueModal)}
             <ReviewQueueModal
+                bind:this={walkthrough}
                 onbirdschanged={handleBirdsChanged}
                 queue={fullQueue.items}
                 moreWaiting={fullQueue.remaining}
@@ -1119,6 +1119,8 @@
     bind:visit={openedVisit}
     onViewSpecies={(species: string) => openSpecies(species)}
     onbirdschanged={handleBirdsChanged}
+    onblock={blockFromRecord}
+    onundo={undoFromRecord}
 />
 
 {#if gardenViewer.capture && gardenAvailable}

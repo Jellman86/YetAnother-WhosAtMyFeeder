@@ -94,3 +94,71 @@ test('closing the walkthrough from a record it opened does not bring it back', a
     await expect(modal).toBeHidden();
     await expect(page.locator('[data-detection-detail-modal]')).toHaveCount(0);
 });
+
+test('a species blocked in the record opened from the walkthrough is blocked there too, with its Undo (#1309)', async ({ page }) => {
+    const starling = {
+        ...capture('cap-alpha', 60 * 30), display_name: "Tristram's Starling", common_name: "Tristram's Starling",
+        category_name: 'Onychognathus tristramii', scientific_name: 'Onychognathus tristramii'
+    };
+    const rejected = { ...capture('cap-alpha', 60 * 30), score: 0, classification_input: { source: 'owner_species_rejection' } };
+    const waiting = capture('cap-bravo', 20);
+    let blocked = false;
+    await page.route(url => url.pathname.startsWith('/api/'), (route: Route) => {
+        const path = new URL(route.request().url()).pathname;
+        if (path === '/api/events/cap-alpha/block-species') {
+            blocked = true;
+            return route.fulfill({ json: { ...rejected, undo_token: 'token-alpha' } });
+        }
+        if (path === '/api/events/cap-alpha/undo-decision') {
+            expect(route.request().postDataJSON()).toEqual({ undo_token: 'token-alpha' });
+            blocked = false;
+            return route.fulfill({ json: starling });
+        }
+        if (path === '/api/events') {
+            const eventId = new URL(route.request().url()).searchParams.get('event_id');
+            return route.fulfill({ json: [blocked ? rejected : starling, waiting].filter(item => !eventId || item.frigate_event === eventId) });
+        }
+        if (path === '/api/events/review-queue') {
+            // Older than the window, so once it is unnamed the queue no longer lists it.
+            const items = [...(blocked ? [] : [{ event: starling, reason: 'new_species' }]), { event: waiting, reason: 'unknown_species' }];
+            return route.fulfill({ json: {
+                items, total: items.length, unresolved_count: 1, additional_new_species_count: blocked ? 0 : 1, window_start: start, window_end: new Date().toISOString()
+            } });
+        }
+        if (path === '/api/settings') return route.fulfill({ json: { classification_threshold: 0.6, birdnet_enabled: false } });
+        if (path.endsWith('/snapshot/candidates')) return route.fulfill({ json: { candidates: [], birds: [] } });
+        if (/\/(?:snapshot|thumbnail)(?:\.jpg)?$/.test(path)) return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"/>' });
+        if (path === '/api/leaderboard/species') return route.fulfill({ json: noSpeciesChecks });
+        return route.fulfill({ status: 503, json: { detail: 'Supporting fixture reading unavailable.' } });
+    });
+    const modal = await openQueue(page);
+    const record = page.locator('[data-detection-detail-modal]');
+    const openRecord = async (): Promise<void> => {
+        await modal.getByRole('button', { name: 'Open full record' }).click();
+        await expect(record).toBeVisible();
+    };
+    await openRecord();
+    await record.locator('[data-detection-more-actions]').click();
+    const reread = page.waitForResponse(response => new URL(response.url()).pathname === '/api/events/review-queue' && new URL(response.url()).searchParams.get('limit') === '500');
+    await record.getByRole('button', { name: 'Block this species' }).click();
+    await expect(record.locator('[data-detection-block-decision]')).toContainText("Blocked Tristram's Starling.");
+    await reread;
+    await record.locator('[data-detection-modal-close]').click();
+
+    await expect(modal).toBeVisible();
+    await expect(position(modal)).toHaveText('1 of 2');
+    await expect(modal.locator('[data-review-reason]')).toContainText('Species blocked. This capture is now an Unknown bird.');
+    await expect(modal.getByRole('button', { name: "Confirm Tristram's Starling", exact: true })).toHaveCount(0);
+    await modal.locator('[data-review-decision]').getByRole('button', { name: 'Undo' }).click();
+    await expect(modal.getByRole('button', { name: "Confirm Tristram's Starling", exact: true })).toBeVisible();
+
+    // Undone in the record, it is undone in the walkthrough as well.
+    await openRecord();
+    await record.locator('[data-detection-more-actions]').click();
+    await record.getByRole('button', { name: 'Block this species' }).click();
+    await record.locator('[data-detection-block-decision]').getByRole('button', { name: 'Undo' }).click();
+    await expect(record.locator('#detection-modal-title')).toHaveText("Tristram's Starling");
+    await record.locator('[data-detection-modal-close]').click();
+    await expect(modal.getByRole('button', { name: "Confirm Tristram's Starling", exact: true })).toBeVisible();
+    await expect(modal.locator('[data-review-decision]').getByRole('button', { name: 'Undo' })).toHaveCount(0);
+});

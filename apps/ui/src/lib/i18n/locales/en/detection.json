@@ -555,6 +555,7 @@
   "audio_context_all": "All calls heard around this visit",
   "record_label": "Record",
   "more_actions": "More actions",
+  "block_species_effect": "This capture becomes Unknown bird and {species} goes on your blocked list, so new captures will not get that name. Captures already saved keep theirs.",
   "reference_read_more_on": "Read more on {source}",
   "reference_read_more": "Read more",
   "reference_source": "Source: {source}",

@@ -535,12 +535,14 @@ current behaviour.
   Send `expected_category_name` from that capture. On success, the response is the capture as
   **Unknown bird**, waiting for a name. Its media and rejected classification are preserved.
   Captures outside the selected Dashboard window can be opened in Explorer. Other captures
-  keep their names. A stale decision returns `409` with the current identification, or `404` if
-  the capture is gone. Removing the block in Settings allows future identifications of the
-  species and leaves the capture's current name as saved. The response also carries `undo_token`.
+  keep their names. A stale decision returns `409` with the current identification, as does a
+  capture that is hidden, named by a person or already unknown. `404` means the capture is gone.
+  Removing the block in Settings allows future identifications of the species and leaves the
+  capture's current name as saved. The response also carries `undo_token`.
 - `POST /api/events/{event_id}/undo-decision` (owner) — put a capture back exactly as it was
-  before a Needs your call decision. Body: `{"undo_token": "…"}`, the `undo_token` that
-  `PATCH /api/events/{event_id}`, `POST /api/events/{event_id}/hide` or
+  before a decision in Needs your call, or a block made from its record. Body:
+  `{"undo_token": "…"}`, the `undo_token` that `PATCH /api/events/{event_id}`,
+  `POST /api/events/{event_id}/hide` or
   `POST /api/events/{event_id}/block-species` answered with. Only what the decision changed is
   written back: the names and identity, `manual_tagged`, the audio fields, `is_hidden`,
   `video_result_blocked`, the skip the decision cleared and the owner's species choice. A skip made

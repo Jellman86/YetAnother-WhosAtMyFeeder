@@ -214,7 +214,7 @@ describe('detection surface polish', () => {
         expect(detectionModalSource).toContain('data-detection-more-actions');
         expect(detectionModalSource).toMatch(/aria-expanded=\{moreActionsOpen\}\s+aria-controls="detection-more-actions"/);
         const panel = detectionModalSource.indexOf('data-detection-more-actions-panel');
-        for (const marker of ['data-detection-score-again', 'data-detection-hide', 'data-detection-delete', 'detection.common_name_override_edit']) {
+        for (const marker of ['data-detection-score-again', 'data-detection-block-species', 'data-detection-hide', 'data-detection-delete', 'detection.common_name_override_edit']) {
             expect(detectionModalSource.indexOf(marker)).toBeGreaterThan(panel);
         }
     });

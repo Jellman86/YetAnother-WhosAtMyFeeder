@@ -5,9 +5,10 @@
     import { loadDetectionModal, loadVideoPlayer } from './lazy-dialogs';
     import type { RecordVideo } from './record-video';
     import type { RecordVisit } from './record-visit';
+    import type { RecordBlock } from './record/record-block';
     import { videoHeadingFor } from './video-heading';
-    import type { Detection } from '../api';
-    import { fetchEvents, reclassifyDetection } from '../api';
+    import type { BlockedCapture, Detection } from '../api';
+    import { fetchEvents, IdentificationChangedError, reclassifyDetection, UndoRefusedError } from '../api';
     import { birdNames } from '../naming';
     import { authStore } from '../stores/auth.svelte';
     import { detectionsStore } from '../stores/detections.svelte';
@@ -22,6 +23,7 @@
     import { logger } from '../utils/logger';
     import { canWatchRecordVideo, recordingClipsOn } from '../utils/record-access';
     import { selectReclassificationStrategy } from '../utils/reclassification';
+    import { blockShownSpecies, undoOwnerDecision } from '../utils/species-block';
 
     /**
      * The one way a page opens a record and its video. The record offers the same controls and
@@ -38,6 +40,9 @@
         onHideSuccess?: (frigateEvent: string, detectionTime: string | undefined, isHidden: boolean) => void | Promise<void>;
         /** A bird correction, exclusion or recount, for a page that shows counts the server keeps. */
         onbirdschanged?: () => void;
+        /** Block this species and its Undo, for a page that reads something of its own again after them. */
+        onblock?: (detection: Detection) => Promise<BlockedCapture>;
+        onundo?: (detection: Detection, undoToken: string) => Promise<Detection>;
     }
 
     let {
@@ -47,7 +52,9 @@
         onViewSpecies,
         onDeleteSuccess,
         onHideSuccess,
-        onbirdschanged
+        onbirdschanged,
+        onblock = blockShownSpecies,
+        onundo = undoOwnerDecision
     }: Props = $props();
 
     const fullVisitsOn = $derived(
@@ -153,6 +160,59 @@
         onViewSpecies(speciesName);
     }
 
+    // The last block made from a record keeps its Undo until another decision or until the record is
+    // closed, as in Needs your call. It is held here, not in the record, so that watching the video
+    // in between does not lose it.
+    let lastBlock = $state.raw<RecordBlock | null>(null);
+
+    function settleBlock(eventId: string, changes: Partial<RecordBlock>): void {
+        if (lastBlock?.eventId === eventId) lastBlock = { ...lastBlock, ...changes };
+    }
+
+    async function blockSpecies(species: string): Promise<void> {
+        const shown = record;
+        if (!shown) return;
+        const eventId = shown.frigate_event;
+        try {
+            const { undoToken } = await onblock(shown);
+            lastBlock = { eventId, species, undoToken, undo: 'ready' };
+        } catch (error) {
+            // Said already, where it was refused. What the refusal named may not be all that changed.
+            if (error instanceof IdentificationChangedError) await readAgain(eventId);
+        }
+    }
+
+    async function undoBlock(): Promise<void> {
+        const shown = record;
+        const block = lastBlock;
+        if (!shown || !block?.undoToken || block.eventId !== shown.frigate_event) return;
+        const { eventId, undoToken } = block;
+        settleBlock(eventId, { undo: 'working' });
+        try {
+            await onundo(shown, undoToken);
+            settleBlock(eventId, { undoToken: null, undo: 'undone' });
+        } catch (error) {
+            if (!(error instanceof UndoRefusedError)) {
+                settleBlock(eventId, { undo: 'failed' });
+                return;
+            }
+            settleBlock(eventId, { undoToken: null, undo: 'refused', refusal: error.message });
+            await readAgain(eventId);
+        }
+    }
+
+    /** Shows what an open record reads now, after a refusal said it changed elsewhere. */
+    async function readAgain(eventId: string): Promise<void> {
+        try {
+            const [detail] = await fetchEvents({ eventId, includeHidden: true, limit: 1, fields: 'detail', requestKey: null });
+            if (!detail) return;
+            detectionsStore.updateDetection(detail);
+            if (record?.frigate_event === eventId) record = { ...record, ...detail };
+        } catch (error) {
+            logger.warn('Could not read the record again', { eventId, error });
+        }
+    }
+
     async function reclassify(detection: Detection): Promise<void> {
         const eventId = detection.frigate_event;
         const requestedStrategy = selectReclassificationStrategy(detection.has_clip, fullVisitStore.fetchState[eventId]);
@@ -188,7 +248,11 @@
                     fullVisitAvailable={fullVisitStore.availability[record.frigate_event] === 'available'}
                     fullVisitFetched={fullVisitStore.fetchState[record.frigate_event] === 'ready'}
                     fullVisitFetchState={fullVisitStore.fetchState[record.frigate_event] ?? 'idle'}
-                    onClose={closeRecord}
+                    onClose={() => { lastBlock = null; closeRecord(); }}
+                    block={lastBlock?.eventId === record.frigate_event ? lastBlock : null}
+                    onBlockSpecies={blockSpecies}
+                    onUndoBlock={undoBlock}
+                    onSpeciesSaved={() => { lastBlock = null; }}
                     onReclassify={reclassify}
                     onFetchFullVisit={fullVisitHandler}
                     onPlayVideo={play}

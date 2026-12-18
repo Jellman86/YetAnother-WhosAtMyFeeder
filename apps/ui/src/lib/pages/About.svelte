@@ -15,6 +15,7 @@
     import RecordDialogs from '../components/RecordDialogs.svelte';
     import type { RecordVideo } from '../components/record-video';
     import { detectionsStore } from '../stores/detections.svelte';
+    import { blockShownSpecies, undoOwnerDecision } from '../utils/species-block';
     import { authStore } from '../stores/auth.svelte';
     import { getErrorMessage, isTransientRequestError } from '../utils/error-handling';
     import { toastStore } from '../stores/toast.svelte';
@@ -147,7 +148,7 @@
     });
 
     function forgetVisit(frigateEvent: string): void {
-        // The latest visit was deleted or hidden: the facts and the visit beside them move on.
+        // The latest visit was deleted, hidden or renamed: the facts and the visit beside them move on.
         if (portrait?.latest_visit?.frigate_event === frigateEvent) portraitRefresh += 1;
     }
 
@@ -345,6 +346,16 @@
     onDeleteSuccess={(frigateEvent: string) => forgetVisit(frigateEvent)}
     onHideSuccess={(frigateEvent: string, _time: string | undefined, isHidden: boolean) => {
         if (isHidden) forgetVisit(frigateEvent);
+    }}
+    onblock={async (detection) => {
+        const blocked = await blockShownSpecies(detection);
+        forgetVisit(detection.frigate_event);
+        return blocked;
+    }}
+    onundo={async (detection, undoToken) => {
+        const restored = await undoOwnerDecision(detection, undoToken);
+        forgetVisit(detection.frigate_event);
+        return restored;
     }}
 />
 {#if selectedSpecies}

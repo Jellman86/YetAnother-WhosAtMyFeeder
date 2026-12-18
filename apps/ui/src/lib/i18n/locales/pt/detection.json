@@ -555,6 +555,7 @@
   "audio_context_all": "Todos os cantos ouvidos em torno desta visita",
   "record_label": "Registo de deteção",
   "more_actions": "Mais ações",
+  "block_species_effect": "Esta captura passa a ser Ave desconhecida e {species} entra na sua lista de espécies bloqueadas, então as novas capturas não receberão esse nome. As capturas já salvas mantêm o seu.",
   "reference_read_more_on": "Ler mais em {source}",
   "reference_read_more": "Ler mais",
   "reference_source": "Fonte: {source}",

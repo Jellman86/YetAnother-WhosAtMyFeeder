@@ -555,6 +555,7 @@
   "audio_context_all": "Tutti i richiami sentiti attorno a questa visita",
   "record_label": "Scheda del rilevamento",
   "more_actions": "Altre azioni",
+  "block_species_effect": "Questa cattura diventa Uccello sconosciuto e {species} entra nella tua lista di specie bloccate, quindi le nuove catture non riceveranno quel nome. Le catture già salvate mantengono il loro.",
   "reference_read_more_on": "Continua a leggere su {source}",
   "reference_read_more": "Continua a leggere",
   "reference_source": "Fonte: {source}",

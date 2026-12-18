@@ -555,6 +555,7 @@
   "audio_context_all": "この訪問の前後に聞こえたすべての鳴き声",
   "record_label": "検出の記録",
   "more_actions": "その他の操作",
+  "block_species_effect": "このキャプチャは不明な鳥になり、{species}はブロック済みの種に追加されます。新しいキャプチャにこの名前は付きません。保存済みのキャプチャの名前は変わりません。",
   "reference_read_more_on": "{source}で続きを読む",
   "reference_read_more": "続きを読む",
   "reference_source": "出典: {source}",

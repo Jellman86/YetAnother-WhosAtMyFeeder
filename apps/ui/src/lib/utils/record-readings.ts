@@ -1,5 +1,6 @@
 import type { Detection } from '../api';
 import { isOlderVideoReading } from './detection-sync';
+import { speciesWasRejected } from './review-queue';
 
 /**
  * An open record's snapshot and video readings (#804) are owner evidence the list reads leave out,
@@ -12,8 +13,9 @@ const RUNNING = new Set(['pending', 'processing']);
 /**
  * What an owner's detail read of the readings depends on, or null when none is due: a guest is not
  * given the readings. A completion can arrive before the list catches up to the finished run.
- * The key moves when the record changes, its video reading changes, or its run settles, so an
- * unrelated live edit neither repeats nor cancels the read.
+ * The key moves when the record changes, its video reading changes, its run settles, or its species
+ * is blocked or unblocked (the snapshot reading goes and returns with the name), so an unrelated
+ * live edit neither repeats nor cancels the read.
  */
 export function readingsReadKey(detection: Detection, settledVersion: number | undefined, isOwner: boolean): string | null {
     if (!isOwner) return null;
@@ -24,7 +26,8 @@ export function readingsReadKey(detection: Detection, settledVersion: number | u
         detection.video_classification_timestamp ?? null,
         detection.video_classification_label ?? null,
         detection.video_classification_score ?? null,
-        settledVersion ?? null
+        settledVersion ?? null,
+        speciesWasRejected(detection)
     ]);
 }
 

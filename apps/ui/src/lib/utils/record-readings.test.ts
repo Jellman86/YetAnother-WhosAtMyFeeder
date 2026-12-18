@@ -33,6 +33,13 @@ describe('readingsReadKey', () => {
         expect(readingsReadKey(listRow, 7, true)).not.toBe(opened);
     });
 
+    it('reads again when the species is blocked, and once more when the block is undone (#1309)', () => {
+        const opened = readingsReadKey(listRow, undefined, true);
+        const blocked = { ...listRow, classification_input: { source: 'owner_species_rejection' } } as Detection;
+        expect(readingsReadKey(blocked, undefined, true)).not.toBe(opened);
+        expect(readingsReadKey({ ...blocked, classification_input: null }, undefined, true)).toBe(opened);
+    });
+
     it('does not read again for a change that cannot move the comparison', () => {
         const opened = readingsReadKey(listRow, undefined, true);
         expect(readingsReadKey({ ...listRow, is_favorite: true, ai_analysis: 'A note' }, undefined, true)).toBe(opened);
