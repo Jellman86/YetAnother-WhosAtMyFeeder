@@ -440,3 +440,45 @@ test('an Undo still unanswered when the video closes cannot be sent twice', asyn
     await expect(name(page)).toHaveText('House Sparrow');
     expect(sent).toBe(1);
 });
+
+test('a block still unanswered is not sent again after another capture is blocked meanwhile', async ({ page }) => {
+    const other = (RESPONSES['/api/events?limit=50&offset=0'].json as Json[])
+        .find((row) => row.frigate_event !== EVENT && !row.manual_tagged && row.display_name !== 'Unknown Bird') as Json;
+    const server = feeder();
+    await serve(page, server);
+    let answer = (): void => {};
+    const held = new Promise<void>((resolve) => { answer = resolve; });
+    let sent = 0;
+    await page.route((url) => url.pathname === `/api/events/${EVENT}/block-species`, async (route) => { sent += 1; await held; return route.fallback(); });
+    await page.route((url) => url.pathname === '/api/events' && url.searchParams.get('event_id') === other.frigate_event, (route) => route.fulfill({ json: [other] }));
+    await page.route((url) => url.pathname === `/api/events/${String(other.frigate_event)}/block-species`, (route) =>
+        route.fulfill({ json: { ...other, ...BLOCKED, undo_token: 'token-other' } }));
+    await page.route((url) => url.pathname === '/api/visits', (route) => route.fulfill({ json: {
+        ...(RESPONSES['/api/visits?limit=24&offset=0&sort=newest'].json as Json), total: 2,
+        visits: [{ ...RECORD, ...server.now }, other].map((capture) => ({ ...VISIT, representative: capture, latest: capture }))
+    } }));
+    await page.goto('/events');
+    const cards = page.locator('[data-detection-card]');
+    await expect(cards).toHaveCount(2, FIRST_PAINT);
+    const openCard = async (index: number): Promise<void> => {
+        await cards.nth(index).getByRole('button').first().click();
+        await recordOpen(page);
+        await more(page).click();
+    };
+    const close = async (): Promise<void> => {
+        await record(page).locator('[data-detection-modal-close]').click();
+        await expect(record(page)).toHaveCount(0);
+    };
+    await openCard(0);
+    await blockAction(page).click();
+    await close();
+    await openCard(1);
+    await blockAction(page).click();
+    await expect(decision(page)).toContainText('Blocked ');
+    await close();
+
+    await openCard(0);
+    await expect(blockAction(page)).toBeDisabled();
+    expect(sent).toBe(1);
+    answer();
+});

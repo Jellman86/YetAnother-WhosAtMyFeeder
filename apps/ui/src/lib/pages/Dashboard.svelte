@@ -21,7 +21,7 @@
     import { detectionsStore } from '../stores/detections.svelte';
     import { toastStore } from '../stores/toast.svelte';
     import type { AudioSummaryResponse, BlockedCapture, Detection, DailySummary, EbirdObservation } from '../api';
-    import { deferReview, deleteDetection, hideDetection, IdentificationChangedError, updateDetectionSpecies, fetchAudioSummary, fetchDailySummary, fetchReviewQueue, fetchLeaderboardSpecies, fetchAudioSpeciesLeaderboard, type UndoRefusedError } from '../api';
+    import { deferReview, deleteDetection, hideDetection, IdentificationChangedError, updateDetectionSpecies, fetchAudioSummary, fetchDailySummary, fetchReviewQueue, fetchLeaderboardSpecies, fetchAudioSpeciesLeaderboard, UndoRefusedError } from '../api';
     import { readRangeCheck, speciesChecksLink, type RangeCheckReading } from '../leaderboard/species-checks';
     import { createCoalescedReader, newerReading, readingFrom, withoutKnownWrites, writeSettled, writeStarted, type LocalWrite, type QueueReading } from '../utils/review-reading';
     import { blockShownSpecies, undoOwnerDecision } from '../utils/species-block';
@@ -342,9 +342,15 @@
     }
     async function undoFromRecord(detection: Detection, undoToken: string): Promise<Detection> {
         const session = authStore.sessionGeneration;
-        const restored = await whileWriting(detection, () => undoFromQueue(detection, undoToken));
-        if (session === authStore.sessionGeneration) walkthrough?.undoneInRecord(restored);
-        return restored;
+        try {
+            const restored = await whileWriting(detection, () => undoFromQueue(detection, undoToken));
+            if (session === authStore.sessionGeneration) walkthrough?.undoneInRecord(restored);
+            return restored;
+        } catch (error) {
+            // Spent at once: what the capture reads now is asked for next, and may take a while.
+            if (error instanceof UndoRefusedError && session === authStore.sessionGeneration) walkthrough?.undoRefusedInRecord(detection.frigate_event, error);
+            throw error;
+        }
     }
 
     /** The record settled its block another way, so the walkthrough asks the server whether the capture still waits. */

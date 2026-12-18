@@ -745,6 +745,11 @@
         if (decidedCapture) showUndone(decision, decidedCapture, restored);
     }
 
+    /** The server refused that block's Undo in the record, so it cannot be sent from here either. */
+    export function undoRefusedInRecord(eventId: string, refused: UndoRefusedError): void {
+        if (lastDecision?.eventId === eventId && lastDecision.kind === 'blocked') undoRefused(lastDecision, refused);
+    }
+
     /**
      * The record settled a block made from here another way: another name was saved there, or the server
      * refused its Undo. The block no longer keeps the capture open, and its Undo is spent; a capture that

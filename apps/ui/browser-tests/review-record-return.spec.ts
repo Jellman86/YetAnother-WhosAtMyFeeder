@@ -169,7 +169,10 @@ for (const settled of ['undo refused', 'undo already done', 'another name saved'
         const dunnock = { ...sparrow, display_name: 'Dunnock', common_name: 'Dunnock', category_name: 'Prunella modularis', scientific_name: 'Prunella modularis', manual_tagged: true };
         const waiting = capture('cap-bravo', 20);
         let reads: Record<string, unknown> = sparrow;
-        await page.route(url => url.pathname.startsWith('/api/'), (route: Route) => {
+        // Set while a test holds back what a record reads again after its Undo was refused.
+        let rereadHeld: Promise<void> | undefined;
+        let releaseReread = (): void => {};
+        await page.route(url => url.pathname.startsWith('/api/'), async (route: Route) => {
             const url = new URL(route.request().url());
             const path = url.pathname;
             if (path === '/api/events/cap-alpha/block-species') {
@@ -192,6 +195,7 @@ for (const settled of ['undo refused', 'undo already done', 'another name saved'
             if (path === '/api/species/search') return route.fulfill({ json: [{ id: 'Prunella modularis', display_name: 'Dunnock', common_name: 'Dunnock', scientific_name: 'Prunella modularis' }] });
             if (path === '/api/events') {
                 const eventId = url.searchParams.get('event_id');
+                if (eventId) await rereadHeld;
                 return route.fulfill({ json: [reads, waiting].filter(item => !eventId || item.frigate_event === eventId) });
             }
             if (path === '/api/events/review-queue') {
@@ -212,9 +216,13 @@ for (const settled of ['undo refused', 'undo already done', 'another name saved'
         const line = record.locator('[data-detection-block-decision]');
         await expect(line).toContainText('Blocked House Sparrow.');
         if (settled !== 'another name saved') {
+            rereadHeld = new Promise((resolve) => { releaseReread = resolve; });
             await line.getByRole('button', { name: 'Undo' }).click();
             await expect(line).toContainText(settled === 'undo refused'
                 ? 'This capture changed after your decision, so it was not undone.' : 'This decision can no longer be undone.');
+            // The Undo is spent from the refusal on, before the capture has been read again.
+            await expect(modal.locator('[data-review-decision]').getByRole('button', { name: 'Undo', includeHidden: true })).toHaveCount(0);
+            releaseReread();
             await expect(record.locator('#detection-modal-title')).toHaveText(settled === 'undo refused' ? 'Dunnock' : 'House Sparrow');
         } else {
             await record.locator('[data-detection-pick]').click();
