@@ -422,9 +422,11 @@
                 if (load.isCurrent() && !language) startFacetCounts?.();
             }
             if (!load.isCurrent()) return;
-            const found = rememberedDatesUnread && nextTotal === 0
-                ? await gardenVisitsFound({ visits: nextVisits, previous: nextPrevious, total: nextTotal, window: range })
-                : nextTotal;
+            // Days without a bird can still hold Garden visits, so that read is asked before they are judged.
+            const gardenOfEmptyDays = nextTotal === 0 && rememberedDaysAlone()
+                ? readGarden({ visits: nextVisits, previous: nextPrevious, total: nextTotal, window: range })
+                : null;
+            const found = gardenOfEmptyDays ? gardenVisitsFound(await withinFirstPaint(gardenOfEmptyDays)) : nextTotal;
             if (!load.isCurrent()) return;
             if (droppedRememberedDates(found)) return await loadEvents({ language });
             // The first page is drawn once, with its Garden captures already in their places. Drawn
@@ -436,11 +438,9 @@
             const waitForGarden = events.length === 0 || recoveringGarden;
             if (waitForGarden) {
                 lateGarden = null;
-                const gardenRead = readGarden({ visits: nextVisits, previous: nextPrevious, total: nextTotal, window: range });
-                const inTime = await Promise.race([
-                    gardenRead,
-                    new Promise<null>((resolve) => setTimeout(() => resolve(null), GARDEN_FIRST_PAINT_WAIT_MS))
-                ]);
+                const gardenRead = gardenOfEmptyDays
+                    ?? readGarden({ visits: nextVisits, previous: nextPrevious, total: nextTotal, window: range });
+                const inTime = await withinFirstPaint(gardenRead);
                 if (!load.isCurrent()) return;
                 if (inTime) {
                     applyGarden(inTime);
@@ -734,15 +734,23 @@
         saveExplorerDates(datePreset, customStartDate, customEndDate);
     }
 
+    /** Whether a guest is being shown the remembered days for the first time, with nothing narrowing them. */
+    function rememberedDaysAlone(): boolean {
+        return rememberedDatesUnread && datePreset === 'custom' && authStore.isGuest
+            && !speciesFilter && !cameraFilter && !taxonFilter
+            && !favoritesOnly && !audioConfirmedOnly && !multipleSpeciesOnly && !ownerConfirmedOnly;
+    }
+
     /**
      * Whether a guest's first read of the remembered days found nothing, as days from before the
      * shared history starts do. The page then shows all time instead of opening empty. A figure that
-     * could not be read (null) is no proof of that, so the days stay.
+     * could not be read (null) is no proof of that, so the days stay; nor is a filter that matches
+     * nothing, so the days are still unread after one.
      */
     function droppedRememberedDates(found: number | null): boolean {
-        const firstRead = rememberedDatesUnread && datePreset === 'custom';
-        rememberedDatesUnread = false;
-        if (!firstRead || !authStore.isGuest || found !== 0) return false;
+        const judged = rememberedDaysAlone();
+        if (judged || (found ?? 0) > 0) rememberedDatesUnread = false;
+        if (!judged || found !== 0) return false;
         datePreset = 'all';
         customStartDate = '';
         customEndDate = '';
@@ -1849,11 +1857,15 @@
         }
     }
 
-    /** The Garden visits among days without a bird, which are not empty days; null when they could not be read. */
-    async function gardenVisitsFound(page: GardenAnchorPage): Promise<number | null> {
-        const read = await readGarden(page);
-        if (read.kind === 'page') return read.page.total;
-        return read.kind === 'off' || read.kind === 'none' ? 0 : null;
+    /** A Garden read, or null once it has taken longer than the first page may wait for it. */
+    function withinFirstPaint(read: Promise<GardenRead>): Promise<GardenRead | null> {
+        return Promise.race([read, new Promise<null>((resolve) => setTimeout(() => resolve(null), GARDEN_FIRST_PAINT_WAIT_MS))]);
+    }
+
+    /** The Garden visits a read found among days without a bird; null when it did not say. */
+    function gardenVisitsFound(read: GardenRead | null): number | null {
+        if (read?.kind === 'page') return read.page.total;
+        return read?.kind === 'off' || read?.kind === 'none' ? 0 : null;
     }
 
     function applyGarden(read: GardenRead): void {

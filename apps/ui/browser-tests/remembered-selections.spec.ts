@@ -228,7 +228,8 @@ test.describe('Explorer', () => {
                 snapshot_url: null, crop_url: null, source_kind: 'frigate_event', motion_source: null, automatic_check: null, automatic_check_overridden: false,
                 review_token: null, owner_identification: null, identification: null
             } as unknown as GardenCapture;
-            await page.route((url) => url.pathname === '/api/garden/visits', (route) => garden === 'a fox'
+            let gardenReads = 0;
+            await page.route((url) => url.pathname === '/api/garden/visits', (route) => (gardenReads += 1, garden === 'a fox')
                 ? route.fulfill({ json: gardenVisitResponse([fox], new URL(route.request().url())) })
                 : route.fulfill({ status: 503, json: { detail: 'The database is busy.' } }));
             await saved(page, {
@@ -240,8 +241,35 @@ test.describe('Explorer', () => {
             await expect(page.locator('[data-explorer-results]')).toHaveAttribute('data-explorer-results', /results|empty/, READY);
             await expect(explorerRange(page, 'Custom')).toBeVisible();
             expect(reads.every((url) => url.searchParams.get('start_date') === '2020-01-01')).toBe(true);
+            if (garden === 'a fox') expect(gardenReads).toBe(reads.length);
         });
     }
+
+    test("a filter chosen before a guest's saved dates are read is judged on those dates, not on all time", async ({ page }) => {
+        await replayFeeder(page, 'light', { '/api/auth/status': GUEST });
+        const filtered: URL[] = [];
+        let release = (): void => {};
+        const firstRead = new Promise<void>((resolve) => { release = resolve; });
+        await page.route((url) => url.pathname === '/api/visits', async (route) => {
+            const url = new URL(route.request().url());
+            if (url.searchParams.get('favorites') !== 'true') { await firstRead; return route.fallback(); }
+            filtered.push(url);
+            return route.fulfill({ json: { total: 0, capture_total: 0, gap_seconds: 60, visits: [] } });
+        });
+        await saved(page, {
+            'yawamf.explorer.date': 'custom', 'yawamf.explorer.custom_range': JSON.stringify({ start: '2026-10-01', end: '2026-10-12' })
+        });
+        await page.goto('/events');
+        const only = page.locator('[data-explorer-only-facet]');
+        await only.locator('summary').click(READY);
+        await only.getByRole('button', { name: /^Favourites/ }).click();
+        await expect.poll(() => filtered.length, READY).toBeGreaterThan(0);
+        release();
+        await expect(page.locator('[data-explorer-empty]')).toBeVisible(READY);
+        await expect(explorerRange(page, 'Custom')).toBeVisible();
+        expect(filtered.length).toBeGreaterThan(0);
+        expect(filtered.every((url) => url.searchParams.get('start_date') === '2026-10-01')).toBe(true);
+    });
 });
 
 test.describe('Audio history', () => {
