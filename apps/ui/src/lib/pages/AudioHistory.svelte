@@ -343,8 +343,10 @@
             hiddenChartState = { theme: '', indices: [] };
         },
         movedPastEnd: (nextHistory) => {
-            const firstReadOfRememberedDates = rememberedDatesUnread && applied.window === 'custom';
-            rememberedDatesUnread = false;
+            // A search that matches nothing says nothing about the days, so they are still unread after it.
+            const daysAlone = !appliedSearch;
+            const firstReadOfRememberedDates = daysAlone && rememberedDatesUnread && applied.window === 'custom';
+            if (daysAlone) rememberedDatesUnread = false;
             if (firstReadOfRememberedDates && authStore.isGuest && nextHistory.total === 0) {
                 // Days from before the shared history starts would open as an empty page.
                 selectedWindow = DEFAULT_AUDIO_HISTORY_FILTERS.window;

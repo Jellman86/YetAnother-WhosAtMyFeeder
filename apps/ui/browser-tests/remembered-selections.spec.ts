@@ -1,5 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { replayFeeder } from './accessibility-mock';
+import { gardenVisitResponse } from './garden-visits-fixture';
+import type { GardenCapture } from '../src/lib/api/garden';
 
 // Explorer and Audio history open on the range this browser last chose (#1313). A link's own
 // filters always win over it, and never replace it.
@@ -119,6 +121,8 @@ test.describe('Explorer', () => {
         expect(lists.every((url) => !url.searchParams.has('start_date'))).toBe(true);
         // Once opened, the link leaves the address; a reload still shows the view it opened on.
         await expect.poll(() => new URL(page.url()).searchParams.has('event')).toBe(false);
+        // The record hears Escape once it holds the focus, a moment after it is drawn.
+        await expect(page.getByRole('dialog').locator(':focus')).toHaveCount(1);
         await page.keyboard.press('Escape');
         await expect(page.getByRole('dialog')).toHaveCount(0);
         await page.reload();
@@ -213,6 +217,31 @@ test.describe('Explorer', () => {
             await expect(explorerRange(page, 'Custom')).toBeVisible();
         });
     }
+
+    for (const garden of ['a fox', 'a failed read'] as const) {
+        test(`a guest's saved dates without a bird are kept when Garden answers with ${garden}`, async ({ page }) => {
+            await replayFeeder(page, 'light', { '/api/auth/status': { ...GUEST, garden_animals_enabled: true } }, (json, url) =>
+                url.pathname === '/api/visits' && url.searchParams.get('start_date') === '2020-01-01'
+                    ? { total: 0, capture_total: 0, gap_seconds: 60, visits: [] } : json);
+            const fox = {
+                id: 'f0'.padEnd(32, '0'), camera: 'patio', frigate_label: 'cat', observed_at: '2020-01-05T21:00:00Z', status: 'confirmed', reviewed_at: null,
+                snapshot_url: null, crop_url: null, source_kind: 'frigate_event', motion_source: null, automatic_check: null, automatic_check_overridden: false,
+                review_token: null, owner_identification: null, identification: null
+            } as unknown as GardenCapture;
+            await page.route((url) => url.pathname === '/api/garden/visits', (route) => garden === 'a fox'
+                ? route.fulfill({ json: gardenVisitResponse([fox], new URL(route.request().url())) })
+                : route.fulfill({ status: 503, json: { detail: 'The database is busy.' } }));
+            await saved(page, {
+                'yawamf.explorer.subjects': 'all', 'yawamf.explorer.date': 'custom',
+                'yawamf.explorer.custom_range': JSON.stringify({ start: '2020-01-01', end: '2020-01-31' })
+            });
+            const reads = readsOf(page, '/api/visits');
+            await page.goto('/events');
+            await expect(page.locator('[data-explorer-results]')).toHaveAttribute('data-explorer-results', /results|empty/, READY);
+            await expect(explorerRange(page, 'Custom')).toBeVisible();
+            expect(reads.every((url) => url.searchParams.get('start_date') === '2020-01-01')).toBe(true);
+        });
+    }
 });
 
 test.describe('Audio history', () => {
@@ -285,6 +314,31 @@ test.describe('Audio history', () => {
         await page.goto('/audio?window=custom&start=2020-01-01&end=2020-01-31');
         await expect(page.locator('[data-audio-history-empty]')).toBeVisible(READY);
         await expect(audioWindow(page, 'Custom')).toBeVisible();
+    });
+
+    test("a search typed before a guest's saved dates are read is judged on those dates, not on 30 days", async ({ page }) => {
+        let release = (): void => {};
+        const firstRead = new Promise<void>((resolve) => { release = resolve; });
+        await replayFeeder(page, 'light', { '/api/auth/status': GUEST });
+        const empty = { items: [], total: 0, limit: 25, offset: 0 };
+        const searched: URL[] = [];
+        await page.route((url) => url.pathname === '/api/audio/history', async (route) => {
+            const url = new URL(route.request().url());
+            if (!url.searchParams.has('search')) { await firstRead; return route.fallback(); }
+            searched.push(url);
+            return route.fulfill({ json: empty });
+        });
+        await saved(page, {
+            'yawamf.audio_history.window': 'custom',
+            'yawamf.audio_history.custom_range': JSON.stringify({ start: '2026-10-01', end: '2026-10-12' })
+        });
+        await page.goto('/audio');
+        await page.getByRole('searchbox').first().fill('no such bird', READY);
+        await expect.poll(() => searched.length, READY).toBeGreaterThan(0);
+        release();
+        await expect(page.locator('[data-audio-history-page]')).toHaveAttribute('data-audio-reading', 'ready', READY);
+        await expect(audioWindow(page, 'Custom')).toBeVisible();
+        expect(searched.every((url) => url.searchParams.get('start_date') === '2026-10-01')).toBe(true);
     });
 });
 

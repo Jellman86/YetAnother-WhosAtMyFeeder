@@ -422,7 +422,11 @@
                 if (load.isCurrent() && !language) startFacetCounts?.();
             }
             if (!load.isCurrent()) return;
-            if (droppedRememberedDates(nextTotal)) return await loadEvents({ language });
+            const found = rememberedDatesUnread && nextTotal === 0
+                ? await gardenVisitsFound({ visits: nextVisits, previous: nextPrevious, total: nextTotal, window: range })
+                : nextTotal;
+            if (!load.isCurrent()) return;
+            if (droppedRememberedDates(found)) return await loadEvents({ language });
             // The first page is drawn once, with its Garden captures already in their places. Drawn
             // in two steps, the captures land between visits a moment later and every card after
             // them jumps. A page that replaces one on screen keeps its visits unblocked, except when
@@ -732,12 +736,13 @@
 
     /**
      * Whether a guest's first read of the remembered days found nothing, as days from before the
-     * shared history starts do. The page then shows all time instead of opening empty.
+     * shared history starts do. The page then shows all time instead of opening empty. A figure that
+     * could not be read (null) is no proof of that, so the days stay.
      */
-    function droppedRememberedDates(found: number): boolean {
+    function droppedRememberedDates(found: number | null): boolean {
         const firstRead = rememberedDatesUnread && datePreset === 'custom';
         rememberedDatesUnread = false;
-        if (!firstRead || !authStore.isGuest || found > 0) return false;
+        if (!firstRead || !authStore.isGuest || found !== 0) return false;
         datePreset = 'all';
         customStartDate = '';
         customEndDate = '';
@@ -1842,6 +1847,13 @@
             console.error('Failed to load Garden captures', e);
             return { kind: 'failed' };
         }
+    }
+
+    /** The Garden visits among days without a bird, which are not empty days; null when they could not be read. */
+    async function gardenVisitsFound(page: GardenAnchorPage): Promise<number | null> {
+        const read = await readGarden(page);
+        if (read.kind === 'page') return read.page.total;
+        return read.kind === 'off' || read.kind === 'none' ? 0 : null;
     }
 
     function applyGarden(read: GardenRead): void {
