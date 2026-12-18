@@ -3942,6 +3942,7 @@ export interface paths {
       path: never;
       query: {
     end_date?: string | "today" | null;
+    rolling?: boolean;
     span?: "today" | "day" | "week" | "month" | "all" | "custom";
     start_date?: string | "today" | null;
 };
@@ -5649,6 +5650,7 @@ export interface paths {
       path: never;
       query: {
     end_date?: string | "today" | null;
+    rolling?: boolean;
     span?: "today" | "day" | "week" | "month" | "all" | "custom";
     start_date?: string | "today" | null;
 };

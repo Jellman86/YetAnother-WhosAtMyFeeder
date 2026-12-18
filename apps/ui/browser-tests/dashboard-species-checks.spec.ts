@@ -65,7 +65,7 @@ test('a flagged species is named in Needs your call with a link to the Leaderboa
     await expect(card.locator('[data-review-queue-count]')).toHaveText('1');
     await expect(card).toContainText('Every visit in the last 24 hours has a species.');
     await expect(card).not.toContainText(NOTHING_WAITING);
-    expect(served.requests).toContain('GET /api/leaderboard/species?span=day');
+    expect(served.requests).toContain('GET /api/leaderboard/species?span=day&rolling=true');
 
     await card.getByRole('button', { name: 'Open the checks on the Leaderboard' }).click();
     await expect(page.locator('[data-navigated]')).toHaveText('/species?span=day#checks');

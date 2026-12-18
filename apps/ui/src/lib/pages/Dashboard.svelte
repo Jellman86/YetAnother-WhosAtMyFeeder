@@ -469,21 +469,22 @@
         }
     }
 
-    // The range check over the desk's window (the Species page's day window, or Today), flagged the
-    // same way, so the desk never says nothing is waiting while a species check is.
+    // The range check over the desk's window (the same 24 hours the log shows, or Today), flagged as
+    // the Species page flags it, so the desk never says nothing is waiting while a species check is.
     const UNREAD_RANGE_CHECK: RangeCheckReading = { status: 'loading', checks: [], nearbyRadiusKm: null };
     let rangeCheck = $state.raw<RangeCheckReading>(UNREAD_RANGE_CHECK);
     const speciesChecksLoader = createObservationProjectionLoader({
         fetch: (signal) => readDeskDay(async (window) => {
             const span = window.kind === 'today' ? 'today' : 'day';
+            const rolling = span === 'day';
             // BirdNET silence only means "not heard" when its rollup for the same window loaded.
             const heard = birdnetEnabled
-                ? fetchAudioSpeciesLeaderboard(span, signal).then((response) => response, (error: unknown) => {
+                ? fetchAudioSpeciesLeaderboard(span, signal, undefined, rolling).then((response) => response, (error: unknown) => {
                     if (signal.aborted) throw error;
                     return null;
                 })
                 : Promise.resolve(null);
-            const [leaderboard, audio] = await Promise.all([fetchLeaderboardSpecies(span, signal), heard]);
+            const [leaderboard, audio] = await Promise.all([fetchLeaderboardSpecies(span, signal, undefined, rolling), heard]);
             return { leaderboard, audio };
         }, ({ leaderboard, audio }) => [leaderboard.window_start, audio?.window_start ?? null]),
         apply: ({ value: { leaderboard, audio } }) => {

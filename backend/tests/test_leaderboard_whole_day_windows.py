@@ -291,3 +291,17 @@ async def test_photographs_are_chosen_again_when_the_week_opens_on_another_day(c
 
     assert {portrait["scientific_name"] for portrait in auckland["portraits"]} == {ROBIN, TIT}
     assert {portrait["scientific_name"] for portrait in new_york["portraits"]} == {ROBIN}
+
+
+async def test_the_dashboards_rolling_day_keeps_the_part_hour_the_leaderboards_day_leaves_out(client, monkeypatch):
+    monkeypatch.setattr(Clock, "now", datetime(2035, 12, 17, 15, 10))
+    # Seen at 15:20 yesterday: inside the last 24 hours, and before the 23 whole hours and this one.
+    await _seen_and_heard([(datetime(2035, 12, 16, 15, 20), ROBIN)])
+
+    board = await _get(client, "/api/leaderboard/species", "UTC", span="day")
+    rolling = await _get(client, "/api/leaderboard/species", "UTC", span="day", rolling="true")
+    heard = await _get(client, "/api/audio/species", "UTC", span="day", rolling="true")
+
+    assert board["species"] == []
+    assert [row["window_count"] for row in rolling["species"]] == [1]
+    assert rolling["window_start"] == heard["window_start"] == "2035-12-16T15:10:00+00:00"

@@ -102,8 +102,8 @@ describe('the Dashboard\'s Today (#1097)', () => {
         expect(dashboardSource).toContain('(window) => fetchReviewQueue({ limit: REVIEW_SESSION_READ_LIMIT, window: window.kind }),');
         expect(dashboardSource.match(/\(response\) => \[response\.window_start\]/g)).toHaveLength(2);
         expect(dashboardSource).toContain("const span = window.kind === 'today' ? 'today' : 'day';");
-        expect(dashboardSource).toContain('fetchLeaderboardSpecies(span, signal)');
-        expect(dashboardSource).toContain('fetchAudioSpeciesLeaderboard(span, signal)');
+        expect(dashboardSource).toContain('fetchLeaderboardSpecies(span, signal, undefined, rolling)');
+        expect(dashboardSource).toContain('fetchAudioSpeciesLeaderboard(span, signal, undefined, rolling)');
         expect(dashboardSource).toContain('({ leaderboard, audio }) => [leaderboard.window_start, audio?.window_start ?? null]');
         expect(dashboardSource).toContain('(desk) => fetchAudioSummary({ start_date: desk.start.toISOString(), end_date: desk.end.toISOString() }, signal),');
         expect(dashboardSource).toContain('(value) => [value.window_start]');

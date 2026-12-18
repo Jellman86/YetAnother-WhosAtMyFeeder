@@ -1358,7 +1358,8 @@ Notes:
   `GET /api/leaderboard/portraits`, `GET /api/stats/detections/timeline` and
   `GET /api/stats/detections/activity-heatmap` take the same `span`: `today` (local midnight to
   now, in the zone of [Calendar days and `today`](#calendar-days-and-today)), `day` (the last 24
-  hours: this local hour so far and the 23 before it, kept under that name for existing links),
+  hours: this local hour so far and the 23 before it, kept under that name for existing links; the two
+  rankings take `rolling=true` to count the exact 24 hours to now, as the Dashboard does),
   `week` (the last 7 days: today so far and the 6 whole local days before it), `month` (the last 30
   days: today so far and the 29 whole local days before it), `all` (the whole history a viewer may
   see) and `custom` (inclusive local calendar days from `start_date` through `end_date`, both required and validated with `start_date <= end_date`

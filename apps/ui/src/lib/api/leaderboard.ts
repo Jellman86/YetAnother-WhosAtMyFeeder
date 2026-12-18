@@ -19,10 +19,13 @@ export type LeaderboardSpeciesResponse = paths['/api/leaderboard/species']['get'
 export async function fetchLeaderboardSpecies(
     span: LeaderboardSpan = 'week',
     signal?: AbortSignal,
-    range?: LeaderboardDateRange
+    range?: LeaderboardDateRange,
+    /** With `day`, the exact 24 hours to now, as the Dashboard's other figures count them. */
+    rolling = false
 ): Promise<LeaderboardSpeciesResponse> {
     const params = new URLSearchParams({ span: span ?? 'week' });
     appendCustomRange(params, span, range);
+    if (rolling) params.set('rolling', 'true');
     const response = await apiFetch(`${API_BASE}/leaderboard/species?${params.toString()}`, {
         signal,
         timeoutMs: 15_000

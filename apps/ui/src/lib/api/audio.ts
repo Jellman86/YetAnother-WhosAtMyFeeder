@@ -71,13 +71,16 @@ export type AudioSpeciesLeaderboardResponse = paths['/api/audio/species']['get']
 export async function fetchAudioSpeciesLeaderboard(
     span: LeaderboardSpan = 'week',
     signal?: AbortSignal,
-    range?: LeaderboardDateRange
+    range?: LeaderboardDateRange,
+    /** With `day`, the exact 24 hours to now, as the Dashboard's other figures count them. */
+    rolling = false
 ): Promise<AudioSpeciesLeaderboardResponse> {
     const params = new URLSearchParams({ span: span ?? 'week' });
     if (span === 'custom' && range) {
         if (range.startDate) params.set('start_date', range.startDate);
         if (range.endDate) params.set('end_date', range.endDate);
     }
+    if (rolling) params.set('rolling', 'true');
     const response = await apiFetch(`${API_BASE}/audio/species?${params.toString()}`, {
         signal,
         timeoutMs: 15_000

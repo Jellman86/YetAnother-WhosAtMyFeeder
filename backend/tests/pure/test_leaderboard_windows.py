@@ -493,3 +493,21 @@ def test_custom_span_entirely_before_guest_floor_collapses_to_empty():
 def test_custom_timeline_bucket_granularity(start_date: date, end_date: date, expected: str):
     now = utc(2026, 11, 29, 12, 0)
     assert custom_timeline_bucket(start_date, end_date, now=now, zone=timezone.utc) == expected
+
+
+@pytest.mark.parametrize(("now", "zone"), CLOCKS)
+def test_a_rolling_day_is_the_exact_24_hours_to_now_and_the_24_before_them(now: datetime, zone: tzinfo):
+    windows = leaderboard_windows("day", now=now, zone=zone, rolling=True)
+
+    end = now.replace(tzinfo=None)
+    assert (windows.start, windows.end) == (end - timedelta(days=1), end)
+    assert (windows.prev_start, windows.prev_end) == (end - timedelta(days=2), end - timedelta(days=1))
+
+
+@pytest.mark.parametrize("span", ["today", "week", "month"])
+def test_rolling_changes_no_other_span(span: str):
+    now = utc(2026, 11, 25, 15, 30)
+
+    assert leaderboard_windows(span, now=now, zone=LONDON, rolling=True) == leaderboard_windows(
+        span, now=now, zone=LONDON
+    )

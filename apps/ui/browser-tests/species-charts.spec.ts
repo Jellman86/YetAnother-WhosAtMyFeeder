@@ -1849,7 +1849,8 @@ test('the last 24 hours are read again whole when the hour turns during a load o
     let hour = 0;
     const rankings: string[] = [];
     const answeredFrom = (json: Record<string, unknown>) => ({ ...json, span: 'day', window_start: hours[hour], window_end: end });
-    await page.route((url) => url.pathname === '/api/leaderboard/species', async (route) => {
+    // The page the shared beforeEach opened may still be asking for its own period, so only this one counts.
+    await page.route((url) => url.pathname === '/api/leaderboard/species' && url.searchParams.get('span') === 'day', async (route) => {
         rankings.push(hours[hour]);
         await route.fulfill({ json: answeredFrom({ species }) });
         // The first rankings are answered just before the hour, and everything after them just past it.
@@ -1868,7 +1869,8 @@ test('the last 24 hours are read again whole when the hour turns during a load o
     await page.goto('/browser-tests/species-charts.html?span=day');
     const picker = page.getByRole('group', { name: 'Show the activity of' });
     await expect(picker).toBeVisible({ timeout: 30_000 });
-    expect(rankings).toEqual([hours[0], hours[1]]);
+    await expect.poll(() => rankings).toEqual([hours[0], hours[1]]);
+    await expect(page.locator('[data-leaderboard-analytics-window]')).toBeVisible();
 
     // Left open past the next hour, a species' grid would count from a later start than the rankings.
     hour = 2;
