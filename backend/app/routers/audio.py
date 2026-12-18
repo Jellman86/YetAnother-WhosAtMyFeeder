@@ -21,8 +21,10 @@ from app.services.leaderboard_window import (
     MAX_CUSTOM_RANGE_DAYS,
     LeaderboardSpan,
     WindowMismatch,
+    last_24_hours_start,
     previous_window_is_complete,
     span_windows,
+    whole_days_start,
 )
 from app.services.weekday_hour_grid import weekday_hour_grid
 from app.config import settings
@@ -72,6 +74,14 @@ AUDIO_CONTEXT_RESPONSE_METADATA = {
         }
     }
 }
+
+
+HISTORY_DAYS_DESCRIPTION = (
+    "How far back to count when `start_date` is absent, ending at `end_date`, else now. `1`: the last 24 hours, "
+    "that local hour so far and the 23 before it. `2` or more: that many local calendar days, the last one "
+    "included, opening at local midnight in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. "
+    "With an `end_date` that is a calendar day, `1` is that whole day."
+)
 
 
 class AudioVisibilityRequest(BaseModel):
@@ -290,10 +300,8 @@ def _resolve_audio_bound(
 ) -> datetime | None:
     if value is None:
         return None
-    # Calendar days are either the literal "today" or a bare date (not a datetime subclass);
-    # checking exact type avoids depending on module-level datetime when tests freeze the clock.
     try:
-        if value == TODAY or type(value) is date:
+        if _is_calendar_day(value):
             if is_end:
                 _, end_utc = calendar_window(None, value, now=now, zone=zone)
                 assert end_utc is not None
@@ -304,6 +312,23 @@ def _resolve_audio_bound(
         return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
     except (OverflowError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+def _is_calendar_day(value: CalendarDay | datetime | None) -> bool:
+    # Exact type, not isinstance: a datetime is a date too, and is an instant here.
+    return value == TODAY or type(value) is date
+
+
+def _days_start(days: int, end_date: CalendarDay | datetime | None, *, until: datetime, zone: tzinfo) -> datetime:
+    """Where ``days`` opens the window ending at ``until``: the Leaderboard's hour or midnight for that length."""
+    try:
+        if days == 1 and not _is_calendar_day(end_date):
+            start = last_24_hours_start(until=until, zone=zone)
+        else:
+            start = whole_days_start(days, until=until, zone=zone)
+    except (OverflowError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="Date is out of supported range") from exc
+    return start.replace(tzinfo=timezone.utc)
 
 
 def _history_window(
@@ -320,18 +345,12 @@ def _history_window(
 
     resolved_start = _resolve_audio_bound(start_date, is_end=False, now=now, zone=zone)
     if resolved_start is None:
-        try:
-            resolved_start = resolved_end - timedelta(days=days)
-        except OverflowError as exc:
-            raise HTTPException(status_code=422, detail="Date is out of supported range") from exc
+        resolved_start = _days_start(days, end_date, until=resolved_end, zone=zone)
 
     if start_date is not None and end_date is not None:
         if resolved_start > resolved_end:
             raise HTTPException(status_code=422, detail="start_date must be on or before end_date")
-        both_calendar_days = (start_date == TODAY or type(start_date) is date) and (
-            end_date == TODAY or type(end_date) is date
-        )
-        if both_calendar_days:
+        if _is_calendar_day(start_date) and _is_calendar_day(end_date):
             start_d = resolve_calendar_day(start_date, now=now, zone=zone)
             end_d = resolve_calendar_day(end_date, now=now, zone=zone)
             if (end_d - start_d).days > MAX_CUSTOM_RANGE_DAYS:
@@ -438,7 +457,7 @@ async def get_recent_audio(
 @guest_rate_limit()
 async def get_audio_history(
     request: Request,
-    days: int = Query(default=30, ge=1, le=3650),
+    days: int = Query(default=30, ge=1, le=3650, description=HISTORY_DAYS_DESCRIPTION),
     start_date: CalendarDayOrDatetime | None = Query(
         default=None,
         description=f"Inclusive start instant or first calendar day: {CALENDAR_DAY_HELP}",
@@ -538,7 +557,7 @@ async def get_audio_history(
 @guest_rate_limit()
 async def get_audio_summary(
     request: Request,
-    days: int = Query(default=30, ge=1, le=3650),
+    days: int = Query(default=30, ge=1, le=3650, description=HISTORY_DAYS_DESCRIPTION),
     start_date: CalendarDayOrDatetime | None = Query(
         default=None,
         description=f"Inclusive start instant or first calendar day: {CALENDAR_DAY_HELP}",
@@ -616,7 +635,7 @@ class AudioActivityHeatmapResponse(BaseModel):
 @guest_rate_limit()
 async def get_audio_activity_heatmap(
     request: Request,
-    days: int = Query(default=30, ge=1, le=3650),
+    days: int = Query(default=30, ge=1, le=3650, description=HISTORY_DAYS_DESCRIPTION),
     start_date: CalendarDayOrDatetime | None = Query(
         default=None,
         description=f"Inclusive start instant or first calendar day: {CALENDAR_DAY_HELP}",

@@ -28614,11 +28614,13 @@
         "operationId": "get_audio_activity_heatmap_api_audio_activity_heatmap_get",
         "parameters": [
           {
+            "description": "How far back to count when `start_date` is absent, ending at `end_date`, else now. `1`: the last 24 hours, that local hour so far and the 23 before it. `2` or more: that many local calendar days, the last one included, opening at local midnight in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. With an `end_date` that is a calendar day, `1` is that whole day.",
             "in": "query",
             "name": "days",
             "required": false,
             "schema": {
               "default": 30,
+              "description": "How far back to count when `start_date` is absent, ending at `end_date`, else now. `1`: the last 24 hours, that local hour so far and the 23 before it. `2` or more: that many local calendar days, the last one included, opening at local midnight in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. With an `end_date` that is a calendar day, `1` is that whole day.",
               "maximum": 3650,
               "minimum": 1,
               "title": "Days",
@@ -29121,11 +29123,13 @@
         "operationId": "get_audio_history_api_audio_history_get",
         "parameters": [
           {
+            "description": "How far back to count when `start_date` is absent, ending at `end_date`, else now. `1`: the last 24 hours, that local hour so far and the 23 before it. `2` or more: that many local calendar days, the last one included, opening at local midnight in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. With an `end_date` that is a calendar day, `1` is that whole day.",
             "in": "query",
             "name": "days",
             "required": false,
             "schema": {
               "default": 30,
+              "description": "How far back to count when `start_date` is absent, ending at `end_date`, else now. `1`: the last 24 hours, that local hour so far and the 23 before it. `2` or more: that many local calendar days, the last one included, opening at local midnight in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. With an `end_date` that is a calendar day, `1` is that whole day.",
               "maximum": 3650,
               "minimum": 1,
               "title": "Days",
@@ -29784,11 +29788,13 @@
         "operationId": "get_audio_summary_api_audio_summary_get",
         "parameters": [
           {
+            "description": "How far back to count when `start_date` is absent, ending at `end_date`, else now. `1`: the last 24 hours, that local hour so far and the 23 before it. `2` or more: that many local calendar days, the last one included, opening at local midnight in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. With an `end_date` that is a calendar day, `1` is that whole day.",
             "in": "query",
             "name": "days",
             "required": false,
             "schema": {
               "default": 30,
+              "description": "How far back to count when `start_date` is absent, ending at `end_date`, else now. `1`: the last 24 hours, that local hour so far and the 23 before it. `2` or more: that many local calendar days, the last one included, opening at local midnight in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. With an `end_date` that is a calendar day, `1` is that whole day.",
               "maximum": 3650,
               "minimum": 1,
               "title": "Days",

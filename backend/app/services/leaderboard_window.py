@@ -37,6 +37,19 @@ _LOCAL_HOURS_IN_DAY = 24
 _LOCAL_DAYS: dict[str, int] = {"week": 7, "month": 30}
 
 
+def whole_days_start(days: int, *, until: datetime, zone: tzinfo) -> datetime:
+    """Naive-UTC local midnight that opens ``days`` local calendar days, the day holding ``until`` included."""
+    return local_midnight_utc(until.astimezone(zone).date() - timedelta(days=days - 1), zone)
+
+
+def last_24_hours_start(*, until: datetime, zone: tzinfo) -> datetime:
+    """Naive-UTC start of the 24 local hours that end with the one holding ``until``."""
+    start = local_hour_start(until.astimezone(timezone.utc).replace(tzinfo=None), zone)
+    for _ in range(_LOCAL_HOURS_IN_DAY - 1):
+        start = local_hour_start(start - _LAST_INSTANT, zone)
+    return start
+
+
 @dataclass(frozen=True)
 class LeaderboardWindows:
     """Naive-UTC bounds of a span's window and of the window its trend is measured against."""
@@ -166,17 +179,14 @@ def leaderboard_windows(
         clocks_agree = clocks_agree and (end - start) == (prev_end - prev_start)
     elif span == "day":
         end = now.astimezone(timezone.utc).replace(tzinfo=None)
-        start = local_hour_start(end, zone)
-        for _ in range(_LOCAL_HOURS_IN_DAY - 1):
-            start = local_hour_start(start - _LAST_INSTANT, zone)
+        start = last_24_hours_start(until=now, zone=zone)
         prev_start, prev_end = start - timedelta(days=1), end - timedelta(days=1)
     else:
         days = _LOCAL_DAYS[span]
         end = now.astimezone(timezone.utc).replace(tzinfo=None)
-        first_day = now.astimezone(zone).date() - timedelta(days=days - 1)
-        start = local_midnight_utc(first_day, zone)
+        start = whole_days_start(days, until=now, zone=zone)
         # The window before opens at a local midnight too, so a sealed first day counts whole.
-        prev_start = local_midnight_utc(first_day - timedelta(days=days), zone)
+        prev_start = whole_days_start(2 * days, until=now, zone=zone)
         prev_end = prev_start + (end - start)
         if prev_end > start:
             # A clock change made this window longer than the days before it hold. It is compared with
