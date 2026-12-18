@@ -18,7 +18,6 @@ from app.services.broadcaster import broadcaster
 from app.services.leaderboard_window import (
     CustomWindowError,
     LEADERBOARD_SPAN_DESCRIPTION,
-    ROLLING_DAY_DESCRIPTION,
     MAX_CUSTOM_RANGE_DAYS,
     LeaderboardSpan,
     WindowMismatch,
@@ -848,7 +847,6 @@ async def get_audio_species_leaderboard(
         default=None,
         description=f"Last day (inclusive, required when `span` is `custom`): {CALENDAR_DAY_HELP}",
     ),
-    rolling: bool = Query(False, description=ROLLING_DAY_DESCRIPTION),
     auth: AuthContext = Depends(require_public_audio),
 ):
     """Heard-count leaderboard over persisted BirdNET-Go detections.
@@ -868,7 +866,6 @@ async def get_audio_species_leaderboard(
             zone=calendar_timezone(request),
             start_date=start_date,
             end_date=end_date,
-            rolling=rolling,
             floor=public_cutoff.replace(tzinfo=None) if public_cutoff is not None else None,
             ceiling=public_end.replace(tzinfo=None) if public_end is not None else None,
         )

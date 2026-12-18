@@ -20,10 +20,6 @@ LEADERBOARD_SPAN_DESCRIPTION = (
     "30 days, today so far and the 6 or 29 whole local days before it. "
     "`custom`: inclusive calendar days from `start_date` through `end_date` in the viewer's zone."
 )
-ROLLING_DAY_DESCRIPTION = (
-    "With `span=day`, count the exact 24 hours to now instead of whole local hours, as the Dashboard's log and "
-    "review queue do. It changes no other span."
-)
 
 _LAST_INSTANT = timedelta(microseconds=1)
 # Matches Explorer's MAX_FILTER_DATE_RANGE_DAYS so Leaderboard Capture Wall and check-sheet queries
@@ -97,7 +93,6 @@ def leaderboard_windows(
     zone: tzinfo,
     start_date: CalendarDay | None = None,
     end_date: CalendarDay | None = None,
-    rolling: bool = False,
     floor: datetime | None = None,
     ceiling: datetime | None = None,
 ) -> LeaderboardWindows:
@@ -108,8 +103,6 @@ def leaderboard_windows(
     it, and ``day`` is this local hour so far and the 23 before it, each compared with the same
     elapsed length 7, 30 or 1 days earlier; ``custom`` runs over the inclusive local calendar days
     ``[start_date, end_date]`` and compares with the preceding equal number of local calendar days.
-
-    ``rolling`` makes ``day`` the exact 24 hours to now, as the Dashboard's log and review queue count them.
     """
     if now.tzinfo is None or now.utcoffset() is None:
         raise ValueError("Leaderboard windows are resolved from an aware instant")
@@ -173,12 +166,9 @@ def leaderboard_windows(
         clocks_agree = clocks_agree and (end - start) == (prev_end - prev_start)
     elif span == "day":
         end = now.astimezone(timezone.utc).replace(tzinfo=None)
-        if rolling:
-            start = end - timedelta(days=1)
-        else:
-            start = local_hour_start(end, zone)
-            for _ in range(_LOCAL_HOURS_IN_DAY - 1):
-                start = local_hour_start(start - _LAST_INSTANT, zone)
+        start = local_hour_start(end, zone)
+        for _ in range(_LOCAL_HOURS_IN_DAY - 1):
+            start = local_hour_start(start - _LAST_INSTANT, zone)
         prev_start, prev_end = start - timedelta(days=1), end - timedelta(days=1)
     else:
         days = _LOCAL_DAYS[span]
@@ -229,7 +219,6 @@ def span_windows(
     zone: tzinfo,
     start_date: CalendarDay | None = None,
     end_date: CalendarDay | None = None,
-    rolling: bool = False,
     floor: datetime | None = None,
     ceiling: datetime | None = None,
 ) -> LeaderboardWindows:
@@ -245,7 +234,6 @@ def span_windows(
             zone=zone,
             start_date=start_date,
             end_date=end_date,
-            rolling=rolling,
             floor=floor,
             ceiling=ceiling,
         )

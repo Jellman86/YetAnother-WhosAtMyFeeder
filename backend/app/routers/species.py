@@ -57,7 +57,6 @@ from app.services.species_catalog_resolver import species_catalog_resolver
 from app.services.leaderboard_window import (
     CustomWindowError,
     LEADERBOARD_SPAN_DESCRIPTION,
-    ROLLING_DAY_DESCRIPTION,
     WindowMismatch,
     LeaderboardSpan,
     leaderboard_windows,
@@ -1241,7 +1240,6 @@ async def get_leaderboard_species(
         None,
         description=f"Last day (inclusive, required when `span` is `custom`): {CALENDAR_DAY_HELP}",
     ),
-    rolling: bool = Query(False, description=ROLLING_DAY_DESCRIPTION),
 ):
     """Leaderboard species stats for a window aligned to the current time or a custom date range.
 
@@ -1264,7 +1262,6 @@ async def get_leaderboard_species(
             zone=calendar_timezone(request),
             start_date=start_date,
             end_date=end_date,
-            rolling=rolling,
             floor=bounds["start_date"].replace(tzinfo=None) if bounds else None,
             ceiling=bounds["end_date"].replace(tzinfo=None) if bounds.get("end_date") else None,
         )
