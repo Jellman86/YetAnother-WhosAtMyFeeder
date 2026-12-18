@@ -64,7 +64,11 @@ changes nothing.
 ## Show what was seen and heard
 
 1. Open **Explorer** and choose a time range. Use **Cameras** and the other filters to narrow the
-   camera visits when needed.
+   camera visits when needed. Explorer starts on **All time** and **Visits**, then reopens on the
+   time range and the **Visits** or **Captures** choice you last made in that browser. A custom
+   range keeps the exact days you chose. The other filters are not remembered, so one left over
+   from last time never hides captures. A link that carries any filter, or opens one record, shows
+   exactly what it says and leaves your saved choice as it was.
 2. Turn on **Heard calls** to include stored BirdNET-Go calls between the visits. On a desktop it
    is in the row of controls above the list; on a phone it opens with **Filters**, under **View**.
    It starts off and this device remembers the choice.
