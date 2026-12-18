@@ -268,7 +268,7 @@
     const canPeek = $derived(!showingInspection && Boolean(photograph?.crop_box) && wholeSceneSources.length > 0);
     const wholeScene = new WholeScenePeek(() => canPeek);
     let search = $state('');
-    let busy = $state(false);
+    let deciding = $state(false);
     let dialogEl = $state<HTMLElement | null>(null);
 
     // The queue is captured once on open: items resolving underneath would move the
@@ -685,17 +685,22 @@
             default: '{count, plural, one {It comes after the others next time.} other {They come after the others next time.}}'
         });
     });
+    // A record opened from here and closed again may still be waiting for the answer to its block or
+    // Undo, so the capture takes no second decision, and its Undo is not sent twice, until it lands.
+    const unansweredEvents = $derived(new Set(writes.filter((write) => write.settledAt === null).map((write) => write.eventId)));
+    const busy = $derived(deciding || (session.current !== null && unansweredEvents.has(session.current.frigate_event)));
+    const undoBusy = $derived(busy || (lastDecision !== null && unansweredEvents.has(lastDecision.eventId)));
     const canUndo = $derived(
         Boolean(lastDecision?.undoToken && onundo) && (undoStatus === 'ready' || undoStatus === 'working' || undoStatus === 'failed')
     );
 
     async function undoLastDecision(): Promise<void> {
         const decision = lastDecision;
-        if (!decision?.undoToken || !onundo || busy) return;
+        if (!decision?.undoToken || !onundo || undoBusy) return;
         // From the walkthrough as it was before the decision: the capture is there whatever happened since.
         const decidedCapture = decision.before.items.find((item) => item.frigate_event === decision.eventId);
         if (!decidedCapture) return;
-        busy = true;
+        deciding = true;
         undoStatus = 'working';
         try {
             showUndone(decision, decidedCapture, await onundo(decidedCapture, decision.undoToken));
@@ -709,7 +714,7 @@
                 undoStatus = 'failed';
             }
         } finally {
-            busy = false;
+            deciding = false;
         }
     }
 
@@ -785,7 +790,7 @@
         if (!current || busy) return;
         const syncTarget = singleUncertainBirdToSync(countedBirds, confidenceThreshold);
         const before = session;
-        busy = true;
+        deciding = true;
         try {
             // The counted bird the pick renames is part of the same decision: it settles inside it, so no
             // reading of the queue can take the capture away before the decision is recorded here.
@@ -814,7 +819,7 @@
             if (error instanceof IdentificationChangedError) refreshFromConflict(current.frigate_event, error.current, error.message);
             else throw error;
         } finally {
-            busy = false;
+            deciding = false;
         }
     }
 
@@ -822,13 +827,13 @@
         const current = session.current;
         if (!current || busy) return;
         const before = session;
-        busy = true;
+        deciding = true;
         try {
             const undoToken = (await onhide(current)) ?? null;
             decided({ eventId: current.frigate_event, kind: 'hidden', species: '', undoToken, before });
             walkState = advancePast(session, current.frigate_event, 'resolved');
         } finally {
-            busy = false;
+            deciding = false;
         }
     }
 
@@ -836,7 +841,7 @@
         const current = session.current;
         if (!current || busy || !onblock) return;
         const before = session;
-        busy = true;
+        deciding = true;
         try {
             showBlocked(current, before, await onblock(current));
             await tick();
@@ -844,7 +849,7 @@
         } catch (error) {
             if (error instanceof IdentificationChangedError) refreshFromConflict(current.frigate_event, error.current, error.message);
         } finally {
-            busy = false;
+            deciding = false;
         }
     }
 
@@ -858,14 +863,14 @@
             message: $_('actions.confirm_delete', { values: { species: $birdNames(current, settingsStore.displayCommonNames, settingsStore.scientificNamePrimary).primary } }),
             confirmLabel: $_('dashboard.review_session.delete', { default: 'Delete permanently' })
         }))) return;
-        busy = true;
+        deciding = true;
         try {
             await ondelete(current);
             // Deleting cannot be undone, and the dialog said so before it happened.
             lastDecision = null;
             walkState = advancePast(session, current.frigate_event, 'resolved');
         } finally {
-            busy = false;
+            deciding = false;
         }
     }
 
@@ -960,7 +965,7 @@
                     {#if canUndo}
                         <button
                             class="btn btn-ghost min-h-11 shrink-0 px-2 text-xs"
-                            disabled={busy}
+                            disabled={undoBusy}
                             aria-describedby="review-decision-status"
                             onclick={undoLastDecision}
                             data-review-undo
