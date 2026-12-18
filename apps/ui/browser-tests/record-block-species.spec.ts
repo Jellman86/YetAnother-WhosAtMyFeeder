@@ -355,3 +355,36 @@ test('Undo is still there after the video is watched, and leaves once another na
     await expect(name(page)).toHaveText('Dunnock');
     await expect(decision(page)).toHaveCount(0);
 });
+
+for (const decided of ['block', 'undo'] as const) {
+    test(`a record closed before its ${decided} is answered closes quietly, and holds no Undo when opened again`, async ({ page }) => {
+        const faults: string[] = [];
+        page.on('pageerror', (error) => faults.push(error.message));
+        const server = feeder();
+        await serve(page, server);
+        let answer = (): void => {};
+        const held = new Promise<void>((resolve) => { answer = resolve; });
+        const path = decided === 'block' ? 'block-species' : 'undo-decision';
+        await page.route((url) => url.pathname === `/api/events/${EVENT}/${path}`, async (route) => {
+            await held;
+            return route.fallback();
+        });
+        await openRecord(page, 'Dashboard');
+        await more(page).click();
+        await blockAction(page).click();
+        if (decided === 'undo') await decision(page).getByRole('button', { name: 'Undo' }).click();
+
+        await record(page).locator('[data-detection-modal-close]').click();
+        await expect(record(page)).toHaveCount(0);
+        const answered = page.waitForResponse((response) => response.url().endsWith(path));
+        answer();
+        await answered;
+
+        const row = openers.Dashboard.behind(page);
+        await expect(row).toContainText(decided === 'block' ? 'Unknown bird' : 'House Sparrow', { ignoreCase: true, timeout: 5_000 });
+        expect(faults).toEqual([]);
+        await page.locator('[data-field-log-row] [data-field-log-action]').first().click();
+        await recordOpen(page);
+        await expect(decision(page)).toHaveCount(0);
+    });
+}

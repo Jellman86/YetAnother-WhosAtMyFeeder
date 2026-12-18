@@ -156,7 +156,7 @@
     }
 
     function viewSpecies(speciesName: string): void {
-        closeRecord();
+        leaveRecord();
         onViewSpecies(speciesName);
     }
 
@@ -164,6 +164,14 @@
     // closed, as in Needs your call. It is held here, not in the record, so that watching the video
     // in between does not lose it.
     let lastBlock = $state.raw<RecordBlock | null>(null);
+    // Not view state: a block answered after its record was closed must not leave an Undo for the next opening.
+    let closings = 0;
+
+    function leaveRecord(): void {
+        closings += 1;
+        lastBlock = null;
+        closeRecord();
+    }
 
     function settleBlock(eventId: string, changes: Partial<RecordBlock>): void {
         if (lastBlock?.eventId === eventId) lastBlock = { ...lastBlock, ...changes };
@@ -173,9 +181,10 @@
         const shown = record;
         if (!shown) return;
         const eventId = shown.frigate_event;
+        const closingsBefore = closings;
         try {
             const { undoToken } = await onblock(shown);
-            lastBlock = { eventId, species, undoToken, undo: 'ready' };
+            if (closings === closingsBefore) lastBlock = { eventId, species, undoToken, undo: 'ready' };
         } catch (error) {
             // Said already, where it was refused. What the refusal named may not be all that changed.
             if (error instanceof IdentificationChangedError) await readAgain(eventId);
@@ -248,7 +257,7 @@
                     fullVisitAvailable={fullVisitStore.availability[record.frigate_event] === 'available'}
                     fullVisitFetched={fullVisitStore.fetchState[record.frigate_event] === 'ready'}
                     fullVisitFetchState={fullVisitStore.fetchState[record.frigate_event] ?? 'idle'}
-                    onClose={() => { lastBlock = null; closeRecord(); }}
+                    onClose={leaveRecord}
                     block={lastBlock?.eventId === record.frigate_event ? lastBlock : null}
                     onBlockSpecies={blockSpecies}
                     onUndoBlock={undoBlock}
