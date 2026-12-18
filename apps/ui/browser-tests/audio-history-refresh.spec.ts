@@ -307,6 +307,28 @@ test('a refresh that finds its page emptied elsewhere opens the last page that s
     await expect(log(page)).not.toContainText('No calls left on this page');
 });
 
+test('the next page is read as of the reading it belongs to, so a call heard since repeats no row', async ({ page }) => {
+    const many = Array.from({ length: 26 }, (_, index) => ({ ...calls[0], id: 1000 + index, birdnet_id: 1000 + index }));
+    await serve(page, false, many);
+    const ends: (string | null)[] = [];
+    page.on('request', (request) => {
+        const url = new URL(request.url());
+        if (url.pathname === '/api/audio/history') ends.push(url.searchParams.get('end_date'));
+    });
+    await page.goto('/browser-tests/audio-charts.html');
+    await expect(rows(page)).toHaveCount(25);
+    const first = ends.at(-1);
+    expect(first).toContain('T');
+    await log(page).getByRole('button', { name: 'Next' }).click();
+    await expect(rows(page)).toHaveCount(1);
+    expect(ends.at(-1)).toBe(first);
+    // Refresh asks about now again.
+    const asked = ends.length;
+    await log(page).getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect.poll(() => ends.length).toBeGreaterThan(asked);
+    expect(ends.at(-1)).not.toBe(first);
+});
+
 test('a filter that matches nothing still says that no calls match', async ({ page }) => {
     const server = await openPageWithOneCall(page);
     server.hideCall(101);

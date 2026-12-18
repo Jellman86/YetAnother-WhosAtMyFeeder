@@ -295,7 +295,7 @@ test('choosing Today shows no dates beside its name until Today has been read', 
 
 test('at midnight the last 7 days open a day later, and the three reads name one window', async ({ page, isMobile }) => {
     test.skip(isMobile, 'drives the window bar, which is the desktop control');
-    await page.clock.install({ time: new Date('2026-11-25T23:59:30') });
+    await page.clock.install({ time: new Date('2026-11-25T23:59:30Z') });
     await page.reload();
     const windowLine = page.locator('[data-audio-analytics-window]');
     await page.locator('[data-audio-window-bar] [data-segment="7d"]').click();
@@ -321,7 +321,7 @@ test('at midnight the last 7 days open a day later, and the three reads name one
 
 test('the last 24 hours ask for one hour even when it turns while they load', async ({ page, isMobile }) => {
     test.skip(isMobile, 'drives the window bar, which is the desktop control');
-    await page.clock.install({ time: new Date('2026-11-25T10:59:59') });
+    await page.clock.install({ time: new Date('2026-11-25T10:59:59Z') });
     await page.reload();
     const windowLine = page.locator('[data-audio-analytics-window]');
     await expect(windowLine).toHaveText(/^Last 30 days · .+-.+$/);
@@ -344,7 +344,7 @@ test('the last 24 hours ask for one hour even when it turns while they load', as
 
 test('at midnight Today reads the new day and hides the old day\'s range until it lands', async ({ page, isMobile }) => {
     test.skip(isMobile, 'drives the window bar, which is the desktop control');
-    await page.clock.install({ time: new Date('2026-11-25T23:59:30') });
+    await page.clock.install({ time: new Date('2026-11-25T23:59:30Z') });
     await page.reload();
     const windowLine = page.locator('[data-audio-analytics-window]');
     await page.locator('[data-audio-window-bar] [data-segment="today"]').click();

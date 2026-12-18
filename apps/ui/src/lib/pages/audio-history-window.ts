@@ -25,6 +25,8 @@ type AudioHistoryAggregateParams = Omit<AudioHistoryParams, 'limit' | 'offset'>;
 /** One load's question: the list's page, and the summary's and grids' same window and filters. */
 export interface AudioHistoryRequest {
     window: AudioHistoryWindow;
+    /** The "now" it was settled at. Another page of the same reading is asked for at this instant too. */
+    asOf: Date;
     list: AudioHistoryParams;
     aggregate: AudioHistoryAggregateParams;
     /** Tells two questions apart. An end of "now" moves on every read, so only the start of the window counts. */
@@ -81,7 +83,7 @@ export function audioHistoryRequest(
     };
     const list: AudioHistoryParams = { ...aggregate, limit: state.pageSize, offset: state.offset };
     const keyPayload = state.applied.window === 'custom' ? list : { ...list, end_date: undefined };
-    return { window: state.applied.window, list, aggregate, key: JSON.stringify(keyPayload) };
+    return { window: state.applied.window, asOf: now, list, aggregate, key: JSON.stringify(keyPayload) };
 }
 
 /** Parse optional URL parameters (`?window=7d` or `?window=custom&start=YYYY-MM-DD&end=YYYY-MM-DD`). */
@@ -108,11 +110,17 @@ export function msUntilNextLocalMidnight(now: Date): number {
     return nextMidnight.getTime() - now.getTime();
 }
 
+const LAST_24_HOURS_WHOLE_MS = 23 * 60 * 60 * 1000;
+
 /**
  * The start the server counted from, when it is later than the one asked for: a guest's history
  * starts where the owner's sharing does, which can cut off the start of the viewer's own window.
+ * The last 24 hours names no start; whole, it opens on the hour at least 23 hours before its end.
  */
-export function narrowedWindowStart(requested: string | null | undefined, counted: string | null | undefined): string | null {
+export function narrowedWindowStart(request: Pick<AudioHistoryRequest, 'window' | 'asOf' | 'aggregate'>, counted: string | null | undefined): string | null {
+    const requested = request.window === '24h'
+        ? new Date(request.asOf.getTime() - LAST_24_HOURS_WHOLE_MS).toISOString()
+        : request.aggregate.start_date;
     if (!requested || !counted) return null;
     const requestedMs = isCalendarDay(requested) ? new Date(`${requested}T00:00:00`).getTime() : Date.parse(requested);
     return Date.parse(counted) > requestedMs ? counted : null;

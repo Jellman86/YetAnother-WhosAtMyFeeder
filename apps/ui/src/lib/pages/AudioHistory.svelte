@@ -301,10 +301,14 @@
         weekdayHourTable(shownHeatmap?.cells ?? [], { day: $_('audio.chart.col_day', { default: 'Day' }), weekday: weekdayLabel, hour: formatHour })
     );
 
+    // Set only while a page of the reading on screen is asked for, so that it ends where that reading
+    // did: a call heard since would push rows already seen onto the next page.
+    let turningPageOf: AudioHistoryRequest | null = null;
+
     const audioHistoryLoader = createAudioHistoryLoader({
         resolveRequest: () => audioHistoryRequest(
             { applied, search: appliedSearch, onlyHidden: authStore.canModify && showHidden, offset, pageSize: PAGE_SIZE },
-            new Date()
+            turningPageOf?.asOf ?? new Date()
         ),
         requestKey: (request) => request.key,
         fetchHistory: (request, signal) => fetchAudioHistory(request.list, signal),
@@ -603,7 +607,7 @@
 
     // For a guest the shared history can start after the viewer's own midnight, so Today holds less of the day.
     const sharedFrom = $derived(
-        measured && authStore.isGuest ? narrowedWindowStart(shownRequest?.aggregate.start_date, summary?.window_start) : null
+        measured && shownRequest && authStore.isGuest ? narrowedWindowStart(shownRequest, summary?.window_start) : null
     );
     const nothingNarrows = $derived(!applied.species && !applied.source && applied.minConfidence <= 0 && !appliedSearch);
 
@@ -733,18 +737,21 @@
         void loadAudioHistory();
     }
 
-    function previousPage() {
-        if (!canPrevious) return;
-        offset = Math.max(0, offset - PAGE_SIZE);
+    function turnPage(nextOffset: number): void {
+        offset = nextOffset;
         selectedIds = [];
+        // The load settles its request before its first wait, so only this one is asked as of then.
+        turningPageOf = shownRequest;
         void loadAudioHistory();
+        turningPageOf = null;
+    }
+
+    function previousPage() {
+        if (canPrevious) turnPage(Math.max(0, offset - PAGE_SIZE));
     }
 
     function nextPage() {
-        if (!canNext) return;
-        offset += PAGE_SIZE;
-        selectedIds = [];
-        void loadAudioHistory();
+        if (canNext) turnPage(offset + PAGE_SIZE);
     }
 
     function confidencePercent(value: number | null | undefined): string {

@@ -19,7 +19,6 @@ export function toLocalYMD(value: DateLike = new Date()): string {
 
 /** The first of `days` local calendar days ending with `today`, as "Last 7 days" counts them: today and the six before it. */
 export function firstOfLastDays(days: number, today: Date): string {
-    const first = new Date(today);
-    first.setDate(first.getDate() - (days - 1));
-    return toLocalYMD(first);
+    // At noon, which every zone has every day: a clock change can skip the time of day it is now.
+    return toLocalYMD(new Date(today.getFullYear(), today.getMonth(), today.getDate() - (days - 1), 12));
 }
