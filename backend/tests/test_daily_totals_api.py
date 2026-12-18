@@ -146,15 +146,30 @@ async def test_a_chart_inside_retention_reports_no_daily_totals(serve):
 
 
 @pytest.mark.asyncio
-async def test_a_rolling_window_that_opens_mid_way_through_a_sealed_day_does_not_take_its_whole_total(
-    serve, monkeypatch
-):
+async def test_a_window_that_opens_mid_way_through_a_sealed_day_does_not_take_its_whole_total(serve, monkeypatch):
     client, _db = await serve()
-    # Thirty days back from noon on 11 March opens at noon on 10 February, after that day's captures.
-    monkeypatch.setattr(sys.modules[__name__], "NOW", datetime(2036, 3, 11, 12, 0))
-    body = (await client.get("/api/stats/detections/timeline?span=month")).json()
-    assert _counts(body) == {"2036-02-20": 2}
+    # Days are sealed on the instance's clock, UTC here. A viewer in Los Angeles on 10 March counts from
+    # their own midnight on 10 February, 08:00 UTC, part way through the sealed day: the favourite
+    # stored at that instant counts, and the day's total of four does not.
+    monkeypatch.setattr(sys.modules[__name__], "NOW", datetime(2036, 3, 10, 12, 0))
+    los_angeles = {"X-Timezone": "America/Los_Angeles"}
+    body = (await client.get("/api/stats/detections/timeline?span=month", headers=los_angeles)).json()
+    assert body["window_start"] == "2036-02-10T08:00:00+00:00"
+    assert _counts(body) == {"2036-02-10": 1, "2036-02-20": 2}
     assert body["daily_totals"]["totals_through"] is None
+
+
+@pytest.mark.asyncio
+async def test_the_first_day_of_a_window_is_counted_whole_from_its_daily_total(serve, monkeypatch):
+    client, _db = await serve()
+    # The thirty days to 10 March open at midnight on 10 February, whatever the time now, so the
+    # sealed day is wholly inside them on the chart and the rankings alike.
+    monkeypatch.setattr(sys.modules[__name__], "NOW", datetime(2036, 3, 10, 12, 0))
+    body = (await client.get("/api/stats/detections/timeline?span=month")).json()
+    board = _leaderboard((await client.get("/api/leaderboard/species?span=month")).json())
+    assert _counts(body) == {"2036-02-10": 4, "2036-02-20": 2}
+    assert body["daily_totals"]["totals_through"] == "2036-02-10"
+    assert sum(row["window_count"] for row in board.values()) == body["total_count"] == 6
 
 
 @pytest.mark.asyncio
@@ -419,7 +434,7 @@ async def test_the_all_time_leaderboard_keeps_the_visits_cleanup_removed_and_agr
 
 
 @pytest.mark.asyncio
-async def test_a_leaderboard_window_that_opens_during_a_sealed_day_keeps_only_its_stored_captures(serve):
+async def test_a_leaderboard_window_that_opens_during_a_sealed_day_keeps_only_its_stored_captures(serve, monkeypatch):
     rows = [
         ("edge-bb-1", "2036-02-18 08:00:00", "Turdus merula", False),
         ("edge-bb-2", "2036-02-18 14:00:00", "Turdus merula", True),
@@ -427,14 +442,20 @@ async def test_a_leaderboard_window_that_opens_during_a_sealed_day_keeps_only_it
         ("live-bb-1", "2036-02-20 08:00:00", "Turdus merula", False),
     ]
     client, _db = await serve(rows, cutoff=datetime(2036, 2, 19, 6, 0))
-    # The week opens at noon on 18 Feb: that day is only partly inside it, so its total of three is
-    # not taken. The favourite stored at 14:00 is inside the window and counts; the prior week,
-    # which ends at that noon, has no stored capture left and takes no part-day total either.
-    week = _leaderboard((await client.get("/api/leaderboard/species?span=week")).json())
+    # Days are sealed on the instance's clock, UTC here. At 23:00 on 25 Feb in Auckland (UTC+13) the
+    # week opens at that viewer's midnight on the 19th, 11:00 UTC on 18 Feb. That day is only partly
+    # inside, so its total of three is not taken. The favourite stored at 14:00 is inside the window
+    # and counts; the week before ends an hour earlier, has no stored capture left and takes no
+    # part-day total either.
+    auckland = {"X-Timezone": "Pacific/Auckland"}
+    monkeypatch.setattr(sys.modules[__name__], "NOW", datetime(2036, 2, 25, 10, 0))
+    body = (await client.get("/api/leaderboard/species?span=week", headers=auckland)).json()
+    assert body["window_start"] == "2036-02-18T11:00:00+00:00"
+    week = _leaderboard(body)
     assert week["Turdus merula"]["window_count"] == 2
     assert week["Turdus merula"]["window_prev_count"] == 0
     # The month holds the whole of 18 Feb, so it takes that day's total and not the favourite again.
-    month = _leaderboard((await client.get("/api/leaderboard/species?span=month")).json())
+    month = _leaderboard((await client.get("/api/leaderboard/species?span=month", headers=auckland)).json())
     assert month["Turdus merula"]["window_count"] == 4
 
 

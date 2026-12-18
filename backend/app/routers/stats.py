@@ -1071,13 +1071,13 @@ async def get_detection_timeline_span(
         None, description="Optional species names to include as compare lines"
     ),
 ):
-    """Get detections over time for a rolling span aligned to the current time or a custom date range.
+    """Get detections over time for a span that ends now or a custom date range.
 
     Span definitions (UI semantics):
     - today: local midnight to now, bucketed hourly
-    - day: last 24 hours, bucketed hourly
-    - week: last 7 days, bucketed daily
-    - month: last 30 days, bucketed daily
+    - day: last 24 hours, this local hour so far and the 23 before it, bucketed hourly
+    - week: last 7 days, today so far and the 6 whole local days before it, bucketed daily
+    - month: last 30 days, today so far and the 29 whole local days before it, bucketed daily
     - custom: inclusive local calendar days [start_date, end_date], bucketed hourly (1 day), daily (2-90 days) or monthly (>90 days)
     - all: bucketed dynamically based on available history
     """

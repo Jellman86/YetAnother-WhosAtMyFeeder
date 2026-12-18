@@ -61,8 +61,16 @@ export function trendGap(
 }
 
 /**
+ * Whether a period opens at the viewer's midnight: Today, and the 7 or 30 days that end with it. The
+ * answers of one load can then fall either side of midnight and count from two different days.
+ */
+export function opensAtMidnight(span: string | null | undefined): boolean {
+    return span === 'today' || span === 'week' || span === 'month';
+}
+
+/**
  * Whether every answer of one load counted from the same start. Requests sent either side of
- * midnight resolve two different Todays, which must never be shown, or summed, as one.
+ * midnight resolve two different days, which must never be shown, or summed, as one.
  */
 export function windowsAgree(starts: readonly (string | null | undefined)[]): boolean {
     const instants = new Set(starts.filter((start): start is string => Boolean(start)).map((start) => Date.parse(start)));

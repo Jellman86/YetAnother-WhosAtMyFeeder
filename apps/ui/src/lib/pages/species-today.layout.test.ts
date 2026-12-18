@@ -60,12 +60,12 @@ describe('the Leaderboard Today period', () => {
         expect(speciesSource).not.toMatch(/data-leaderboard-rankings-window>\{spanLabel\(\)\} · \{span ===/);
     });
 
-    it('asks a Today load again when its answers counted from different midnights', () => {
-        expect(speciesSource).toContain('const MAX_TODAY_RELOADS = 2;');
-        expect(speciesSource).toContain("if (requestedSpan === 'today' && !windowsAgree([rankingStart, audioStart])) {");
-        expect(speciesSource).toContain("if (requestedSpan === 'today' && !windowsAgree(chartStarts)) {");
-        // Out of tries, a straddled Today is refused rather than shown.
-        expect(speciesSource).toMatch(/if \(attempt < MAX_TODAY_RELOADS\) return loadLeaderboardAttempt\(attempt \+ 1\);\s*refuseStraddledToday\(loadGeneration\);/);
+    it('asks a load again when its answers counted from different midnights', () => {
+        expect(speciesSource).toContain('const MAX_DAY_RELOADS = 2;');
+        expect(speciesSource).toContain("if (opensAtMidnight(requestedSpan) && !windowsAgree([rankingStart, audioStart])) {");
+        expect(speciesSource).toContain("if (opensAtMidnight(requestedSpan) && !windowsAgree(chartStarts)) {");
+        // Out of tries, a load that straddles midnight is refused rather than shown.
+        expect(speciesSource).toMatch(/if \(attempt < MAX_DAY_RELOADS\) return loadLeaderboardAttempt\(attempt \+ 1\);\s*refuseStraddledDay\(loadGeneration\);/);
     });
 
     it('commits Seen and Heard together, and keeps the overlays on the accepted window', () => {

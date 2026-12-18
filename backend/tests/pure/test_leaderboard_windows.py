@@ -1,6 +1,6 @@
 """The windows a leaderboard span counts over, and when its trend is a fair comparison."""
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -12,12 +12,15 @@ from app.services.leaderboard_window import (
     sealed_history_cuts,
     span_windows,
 )
+from app.utils.local_hour_buckets import local_hour_start, local_hour_starts
 
 LONDON = ZoneInfo("Europe/London")
 BERLIN = ZoneInfo("Europe/Berlin")
 LAGOS = ZoneInfo("Africa/Lagos")
 NEW_YORK = ZoneInfo("America/New_York")
 TOKYO = ZoneInfo("Asia/Tokyo")
+KOLKATA = ZoneInfo("Asia/Kolkata")
+LORD_HOWE = ZoneInfo("Australia/Lord_Howe")
 
 
 def utc(*parts: int) -> datetime:
@@ -28,20 +31,101 @@ def naive(*parts: int) -> datetime:
     return datetime(*parts)
 
 
-@pytest.mark.parametrize(
-    ("span", "length"),
-    [("day", timedelta(hours=24)), ("week", timedelta(days=7)), ("month", timedelta(days=30))],
-)
-def test_rolling_spans_end_now_and_compare_with_the_window_before(span: str, length: timedelta):
-    now = utc(2026, 11, 25, 15, 30)
-    windows = leaderboard_windows(span, now=now, zone=NEW_YORK)
+# Ordinary days, the minute after local midnight, midnight itself, zones ahead of and behind UTC, a
+# half-hour zone, and the days around both clock changes.
+CLOCKS = [
+    (utc(2026, 11, 25, 15, 30), NEW_YORK),
+    (utc(2026, 11, 25, 5, 0, 30), NEW_YORK),  # 00:00:30 on the 25th
+    (utc(2026, 11, 25, 4, 59, 30), NEW_YORK),  # 23:59:30 on the 24th
+    (utc(2026, 11, 25, 15, 30), TOKYO),  # 00:30 on the 26th
+    (utc(2026, 11, 25, 0, 0), timezone.utc),
+    (utc(2026, 11, 25, 18, 45), KOLKATA),  # 00:15 on the 26th
+    (utc(2026, 11, 25, 12, 50), KOLKATA),
+    (utc(2026, 3, 29, 9, 0), LONDON),  # the clocks went forward this morning
+    (utc(2026, 4, 1, 22, 59), LONDON),  # 23:59, with the short day inside the window
+    (utc(2026, 4, 5, 10, 0), LONDON),  # the short day is in the week before
+    (utc(2026, 10, 25, 0, 30), LONDON),  # 01:30, the first of two
+    (utc(2026, 10, 25, 1, 30), LONDON),  # 01:30, the second
+    (utc(2026, 10, 28, 23, 59), LONDON),  # 23:59, with the long day inside the window
+    (utc(2026, 10, 3, 16, 0), LORD_HOWE),  # the clocks went forward half an hour at 15:30 UTC
+    (utc(2026, 4, 4, 16, 0), LORD_HOWE),  # and back half an hour at 15:00 UTC
+]
 
-    assert windows.end == naive(2026, 11, 25, 15, 30)
-    assert windows.start == windows.end - length
-    assert windows.prev_end == windows.start
-    assert windows.prev_start == windows.start - length
-    assert windows.comparable is True
+
+@pytest.mark.parametrize(("now", "zone"), CLOCKS)
+@pytest.mark.parametrize(("span", "days"), [("week", 7), ("month", 30)])
+def test_a_span_of_days_is_today_so_far_and_the_whole_local_days_before_it(
+    span: str, days: int, now: datetime, zone: tzinfo
+):
+    windows = leaderboard_windows(span, now=now, zone=zone)
+
+    opens = windows.start.replace(tzinfo=timezone.utc).astimezone(zone)
+    today = now.astimezone(zone).date()
+    assert (opens.hour, opens.minute, opens.second) == (0, 0, 0)
+    assert (today - opens.date()).days + 1 == days
+    assert windows.end == now.replace(tzinfo=None)
     assert windows.shortened is False
+
+
+@pytest.mark.parametrize(("now", "zone"), CLOCKS)
+def test_the_last_24_hours_are_this_hour_so_far_and_the_23_whole_local_hours_before_it(now: datetime, zone: tzinfo):
+    windows = leaderboard_windows("day", now=now, zone=zone)
+
+    hours = {local_hour_start(at, zone) for at in local_hour_starts(windows.start, windows.end, zone)}
+    assert len(hours) == 24
+    assert windows.start == min(hours)
+    assert windows.end == now.replace(tzinfo=None)
+
+
+@pytest.mark.parametrize(("now", "zone"), CLOCKS)
+@pytest.mark.parametrize("span", ["day", "week", "month"])
+def test_a_span_compares_with_the_same_elapsed_length_before_it(span: str, now: datetime, zone: tzinfo):
+    windows = leaderboard_windows(span, now=now, zone=zone)
+
+    assert windows.prev_end - windows.prev_start == windows.end - windows.start
+    assert windows.prev_end <= windows.start
+    assert windows.comparable is True
+
+
+@pytest.mark.parametrize(
+    ("span", "opened", "prev_opened"),
+    [("week", (2026, 11, 19), (2026, 11, 12)), ("month", (2026, 10, 27), (2026, 9, 27))],
+)
+def test_the_window_before_is_shifted_back_by_the_spans_own_number_of_days(
+    span: str, opened: tuple[int, ...], prev_opened: tuple[int, ...]
+):
+    windows = leaderboard_windows(span, now=utc(2026, 11, 25, 15, 30), zone=timezone.utc)
+
+    assert (windows.start, windows.end) == (naive(*opened), naive(2026, 11, 25, 15, 30))
+    assert windows.prev_start == naive(*prev_opened)
+    assert windows.prev_end == windows.end - (windows.start - windows.prev_start)
+
+
+def test_the_last_24_hours_compare_with_the_same_hours_yesterday():
+    windows = leaderboard_windows("day", now=utc(2026, 11, 25, 15, 30), zone=timezone.utc)
+
+    assert windows.start == naive(2026, 11, 24, 16, 0)
+    assert (windows.prev_start, windows.prev_end) == (naive(2026, 11, 23, 16, 0), naive(2026, 11, 24, 15, 30))
+
+
+def test_the_window_before_opens_at_a_local_midnight_across_a_clock_change():
+    # The week to 1 April holds London's 23-hour 29 March; the week before opens at its own midnight.
+    windows = leaderboard_windows("week", now=utc(2026, 4, 1, 11, 0), zone=LONDON)
+
+    assert windows.start == naive(2026, 3, 26)
+    assert windows.prev_start == naive(2026, 3, 19)
+    assert windows.prev_end == naive(2026, 3, 25, 11, 0)
+
+
+def test_a_week_lengthened_by_a_clock_change_never_compares_with_part_of_itself():
+    # 23:59 on 28 October 2026: the week so far is a minute short of 169 hours, longer than the
+    # 168 between the two midnights, so the window before opens earlier instead of running into it.
+    windows = leaderboard_windows("week", now=utc(2026, 10, 28, 23, 59), zone=LONDON)
+
+    assert windows.end - windows.start == timedelta(hours=168, minutes=59)
+    assert windows.prev_end == windows.start
+    assert windows.prev_start == windows.start - timedelta(hours=168, minutes=59)
+    assert windows.mismatch is None
 
 
 def test_today_runs_from_local_midnight_to_now_in_the_given_zone():
@@ -134,10 +218,32 @@ def test_a_guest_floor_inside_the_previous_window_withholds_a_rolling_trend():
 
     windows = leaderboard_windows("week", now=now, zone=timezone.utc, floor=naive(2026, 11, 15))
 
-    assert windows.start == naive(2026, 11, 18, 15, 30)
+    assert windows.start == naive(2026, 11, 19)
     assert windows.prev_start == naive(2026, 11, 15)
     assert windows.shortened is False
     assert windows.comparable is False
+
+
+@pytest.mark.parametrize("zone", [timezone.utc, NEW_YORK, TOKYO, KOLKATA])
+def test_a_guest_shared_seven_days_sees_the_whole_last_7_days(zone: tzinfo):
+    # The shared window opens at UTC midnight seven days back, before any viewer's first midnight.
+    now = utc(2026, 11, 25, 15, 30)
+
+    windows = leaderboard_windows("week", now=now, zone=zone, floor=naive(2026, 11, 18))
+
+    assert windows.start == leaderboard_windows("week", now=now, zone=zone).start
+    assert windows.shortened is False
+    assert windows.mismatch == "shared_window"
+
+
+def test_a_guest_floor_inside_the_last_7_days_opens_them_where_sharing_does():
+    floor = naive(2026, 11, 22)
+
+    windows = leaderboard_windows("week", now=utc(2026, 11, 25, 15, 30), zone=NEW_YORK, floor=floor)
+
+    assert windows.start == floor
+    assert windows.shortened is True
+    assert windows.prev_start == windows.prev_end == floor
 
 
 def test_a_guest_ceiling_never_lets_a_window_end_past_it():

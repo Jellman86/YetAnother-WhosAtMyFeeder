@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LEADERBOARD_SPANS, leaderboardPeriodKey, shortenedWindowStart, trendGap, windowsAgree, type WindowReading } from './period';
+import { LEADERBOARD_SPANS, leaderboardPeriodKey, opensAtMidnight, shortenedWindowStart, trendGap, windowsAgree, type WindowReading } from './period';
 
 const whole: WindowReading = { start: '2034-03-10T23:00:00+00:00', shortened: false, complete: true, mismatch: null };
 const cut: WindowReading = { start: '2034-03-11T00:00:00+00:00', shortened: true, complete: false, mismatch: 'shared_window' };
@@ -68,6 +68,12 @@ describe('trendGap', () => {
 
     it('treats a source that did not load as unmeasured, not as a reason', () => {
         expect(trendGap('heard', whole, null)).toBe('history');
+    });
+});
+
+describe('opensAtMidnight', () => {
+    it('holds for the periods that count whole local days up to now', () => {
+        expect(LEADERBOARD_SPANS.filter(opensAtMidnight)).toEqual(['today', 'week', 'month']);
     });
 });
 
