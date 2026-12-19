@@ -222,15 +222,15 @@ jobs:
           retention-days: 7
 
   browser:
-    name: Browser regressions (Chromium, part ${{ matrix.shard }} of 2)
+    name: Browser regressions (Chromium, part ${{ matrix.shard }} of 3)
     runs-on: ubuntu-latest
-    # The whole suite reached 24 of its 25 minutes on one hosted runner, so it runs in two halves.
-    # Each half takes about 12 minutes; 25 keeps room for a slow runner.
+    # Split in two, a half took 18 to 25 minutes and one was stopped at the limit with every test
+    # passed. A third takes about 12 to 17 minutes; 25 keeps room for a slow runner.
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     defaults:
       run:
         working-directory: apps/ui
@@ -252,7 +252,7 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Test browser fixtures
-        run: npm run test:browser -- --project=chromium --shard=${{ matrix.shard }}/2
+        run: npm run test:browser -- --project=chromium --shard=${{ matrix.shard }}/3
 
       - name: Retain failure screenshots and traces
         if: failure()

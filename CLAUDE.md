@@ -312,7 +312,7 @@ looser.
   **production bundle**: `npm run build`, then `npm run test:browser:production`, a Chromium smoke of
   the built bundle served from `dist`. It checks every page, every chunk, German and the lazy features,
   with no console errors. The fixture suite runs on the dev server, which does not split code.
-  **browser**: the complete Chromium fixture suite in two shards, with failure screenshots and
+  **browser**: the complete Chromium fixture suite in three shards, with failure screenshots and
   traces retained.
   **intel image**: when the Dockerfile, `docker/`, the Intel requirements or the motion decoder
   change, builds the Intel image without publishing it and runs the flavor smoke test, including
