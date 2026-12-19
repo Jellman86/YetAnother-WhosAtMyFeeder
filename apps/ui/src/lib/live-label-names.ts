@@ -16,15 +16,21 @@ export interface LiveLabelNames {
 
 /** The names in a stream message, or null when an older server sent none. */
 export function parseLiveLabelNames(value: unknown): LiveLabelNames | null {
-    if (typeof value !== 'object' || value === null) return null;
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
     const { label, scientific_name: scientificName, common_names: commonNames } = value as Record<string, unknown>;
-    if (typeof label !== 'string') return null;
+    if (typeof label !== 'string' || !label.trim()) return null;
+    const trimmedScientific = typeof scientificName === 'string' ? scientificName.trim() : '';
+    const parsedCommon = typeof commonNames === 'object' && commonNames !== null && !Array.isArray(commonNames)
+        ? Object.fromEntries(
+            Object.entries(commonNames)
+                .filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].trim().length > 0)
+                .map(([lang, name]) => [lang, name.trim()])
+        )
+        : {};
     return {
         label,
-        scientificName: typeof scientificName === 'string' ? scientificName : null,
-        commonNames: Object.fromEntries(
-            Object.entries(commonNames ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
-        )
+        scientificName: trimmedScientific || null,
+        commonNames: parsedCommon
     };
 }
 
@@ -37,10 +43,14 @@ export interface FinalResult {
 /** A finished run's result, or null when it ended without one. The stream's payload is untrusted. */
 export function finalResult(results: unknown): FinalResult | null {
     const top: unknown = Array.isArray(results) ? results[0] : null;
-    if (typeof top !== 'object' || top === null) return null;
+    if (typeof top !== 'object' || top === null || Array.isArray(top)) return null;
     const { label, score, label_names: names } = top as Record<string, unknown>;
-    if (typeof label !== 'string' || !label) return null;
-    return { label, score: typeof score === 'number' ? score : null, names: parseLiveLabelNames(names) };
+    if (typeof label !== 'string' || !label.trim()) return null;
+    return {
+        label,
+        score: typeof score === 'number' && Number.isFinite(score) ? score : null,
+        names: parseLiveLabelNames(names)
+    };
 }
 
 type LiveLabelNamer = (
@@ -55,7 +65,7 @@ type LiveLabelNamer = (
  * uses. A store for the same reason: the name changes with the language, even in the middle of a run.
  */
 export const liveLabelNames: Readable<LiveLabelNamer> = derived([birdNames, locale], ([$birdNames, $locale]): LiveLabelNamer => {
-    const language = ($locale ?? 'en').split('-', 1)[0];
+    const language = ($locale ?? 'en').trim().toLowerCase().split(/[-_]/, 1)[0] || 'en';
     return (label, names, showCommon, preferSci) => {
         const raw = names?.label ?? label ?? '';
         if (!raw.trim()) return '';

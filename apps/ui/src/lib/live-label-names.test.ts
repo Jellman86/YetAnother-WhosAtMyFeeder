@@ -56,15 +56,32 @@ describe('liveLabelNames', () => {
         expect(name('', null, true, false)).toBe('');
         expect(name(null, null, true, false)).toBe('');
     });
+
+    it('matches locales regardless of casing or region separator', async () => {
+        for (const tag of ['RU', 'ru_RU', 'ru-RU']) {
+            await locale.set(tag);
+            expect(get(liveLabelNames)('Great tit', GREAT_TIT, true, false), tag).toBe('Большая синица');
+        }
+    });
 });
 
 describe('parseLiveLabelNames', () => {
     it('refuses anything that is not a set of names', () => {
-        for (const value of [null, undefined, 'Great tit', 4, [], {}, { label: 4 }]) {
+        for (const value of [null, undefined, 'Great tit', 4, [], {}, { label: 4 }, { label: '' }, { label: '   ' }]) {
             expect(parseLiveLabelNames(value)).toBeNull();
         }
-        expect(parseLiveLabelNames({ label: 'Great tit', scientific_name: 4, common_names: { en: 'Great Tit', ru: null } })).toEqual({
+        expect(parseLiveLabelNames({
+            label: 'Great tit',
+            scientific_name: '   ',
+            common_names: { en: 'Great Tit', ru: '   ', de: null }
+        })).toEqual({
             label: 'Great tit', scientificName: null, commonNames: { en: 'Great Tit' }
+        });
+        expect(parseLiveLabelNames({ label: 'Great tit', scientific_name: 4, common_names: 'Parus major' })).toEqual({
+            label: 'Great tit', scientificName: null, commonNames: {}
+        });
+        expect(parseLiveLabelNames({ label: 'Great tit', scientific_name: 'Parus major', common_names: ['Great Tit'] })).toEqual({
+            label: 'Great tit', scientificName: 'Parus major', commonNames: {}
         });
     });
 });
@@ -75,9 +92,11 @@ describe('finalResult', () => {
             label: 'Great tit', score: 0.91, names: { label: 'Great tit', scientificName: 'Parus major', commonNames: {} }
         });
         expect(finalResult([{ label: 'Great tit' }])).toEqual({ label: 'Great tit', score: null, names: null });
+        expect(finalResult([{ label: 'Great tit', score: Number.NaN }])).toEqual({ label: 'Great tit', score: null, names: null });
+        expect(finalResult([{ label: 'Great tit', score: Number.POSITIVE_INFINITY }])).toEqual({ label: 'Great tit', score: null, names: null });
     });
 
     it('is nothing when the run ended without a result', () => {
-        for (const value of [[], null, undefined, 'x', [null], [{ label: '' }], [{ score: 0.4 }]]) expect(finalResult(value)).toBeNull();
+        for (const value of [[], null, undefined, 'x', [null], [{ label: '' }], [{ label: '   ' }], [{ score: 0.4 }]]) expect(finalResult(value)).toBeNull();
     });
 });

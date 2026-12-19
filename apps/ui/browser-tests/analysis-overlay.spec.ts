@@ -138,6 +138,35 @@ test('a snapshot fallback names the last frame and lets it go once the run ends'
     await expect(scanner).not.toContainText('Большая синица');
 });
 
+test('a snapshot fallback after all frames are read stays in snapshot mode until completion', async ({ page }) => {
+    await open(page, 'ru');
+    await read(page, 5);
+    await stream(page, 'reclassification_strategy_changed', { from: 'video', to: 'snapshot', reason: 'video_no_results' });
+    const scanner = record(page).locator('.snapshot-analysis-scanner');
+    await expect(card(page).getByText('Классификация по снимку', { exact: true })).toBeVisible();
+    await expect(scanner.locator('.snapshot-analysis-sweep')).toBeVisible();
+    await stream(page, 'reclassification_completed', {
+        outcome: 'no_result',
+        results: [{ label: 'Great tit', score: 0.4, label_names: GREAT_TIT }]
+    });
+    await expect(scanner).not.toContainText('Неизвестная птица');
+    await expect(card(page)).not.toContainText('Большая синица');
+    await expect(record(page)).not.toContainText('Итоговый результат');
+});
+
+test('the completion notification follows the reader language even when display_name is English', async ({ page }) => {
+    await open(page, 'ru');
+    await read(page, 5);
+    await stream(page, 'reclassification_completed', {
+        outcome: 'success',
+        display_name: 'Great Tit',
+        display_name_names: GREAT_TIT,
+        results: [{ label: 'Great tit', score: 0.91, label_names: GREAT_TIT }]
+    });
+    await expect(page.locator('[data-fixture-notified]')).toContainText('Большая синица');
+    await expect(page.locator('[data-fixture-notified]')).not.toContainText('Great Tit');
+});
+
 test('a server without the names still shows its labels, and never the raw placeholder', async ({ page }) => {
     await open(page, 'ru');
     await read(page, 2, { named: false });

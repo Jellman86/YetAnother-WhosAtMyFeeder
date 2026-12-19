@@ -781,6 +781,31 @@ describe('LiveUpdateCoordinator reclassify fallback', () => {
             }
         });
         expect(upserts.at(-1)?.message).toBe('Поползень');
+
+        // When the server sends display_name_names beside an English display_name, the reader's language wins.
+        coordinator.handlePayload({
+            type: 'reclassification_completed',
+            data: {
+                event_id: 'evt-reader-lang',
+                results: [{ label: 'Eurasian nuthatch', score: 0.91, label_names: names }],
+                outcome: 'success',
+                display_name: 'Eurasian Nuthatch',
+                display_name_names: names
+            }
+        });
+        expect(upserts.at(-1)?.message).toBe('Поползень');
+
+        // Custom manual tags carry display_name without display_name_names and stay verbatim.
+        coordinator.handlePayload({
+            type: 'reclassification_completed',
+            data: {
+                event_id: 'evt-custom-tag',
+                results: [{ label: 'Eurasian nuthatch', score: 0.91, label_names: names }],
+                outcome: 'success',
+                display_name: 'Backyard Bob'
+            }
+        });
+        expect(upserts.at(-1)?.message).toBe('Backyard Bob');
     });
 
     it('localizes Unknown Bird, empty, null, Unknown, and Background labels in reclassification notifications (#1256)', () => {

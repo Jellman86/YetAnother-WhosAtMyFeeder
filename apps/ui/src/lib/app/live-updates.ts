@@ -43,6 +43,7 @@ interface SseData extends Omit<Partial<Detection>, 'id'> {
     camera?: string;
     current_frame?: number;
     diagnostics?: Detection['video_classification_diagnostics'];
+    display_name_names?: unknown;
     error?: string;
     errors?: number;
     event_id?: string;
@@ -663,11 +664,15 @@ export class LiveUpdateCoordinator {
                 const displayName = typeof payload.data.display_name === 'string' && payload.data.display_name.trim().length > 0
                     ? payload.data.display_name.trim()
                     : null;
+                const displayNameNames = parseLiveLabelNames(payload.data.display_name_names);
                 const top = finalResult(results);
+                const notificationSpecies = displayNameNames
+                    ? this.deps.nameLabel(displayName ?? displayNameNames.label, displayNameNames)
+                    : (displayName ?? (top ? this.deps.nameLabel(top.label, top.names) : null));
                 if (outcome !== 'failed') {
                     this.addReclassifyNotification(
                         payload.data.event_id,
-                        displayName ?? (top ? this.deps.nameLabel(top.label, top.names) : null),
+                        notificationSpecies,
                         outcome === 'no_result'
                     );
                 }

@@ -31,7 +31,10 @@
     }
 
     let latestFrame = $derived(progress.frameResults.findLast(hasFrameResult));
-    let finalTopResult = $derived(finalResult(progress.results));
+    let isComplete = $derived(progress.status === 'completed');
+    let isNoResult = $derived(isComplete && progress.outcome === 'no_result');
+    let isFailed = $derived(isComplete && progress.outcome === 'failed');
+    let finalTopResult = $derived(isNoResult || isFailed ? null : finalResult(progress.results));
     let currentFrameThumb = $derived(latestFrame?.thumb || null);
     let backdropImageUrl = $derived.by(() => {
         if (currentFrameThumb) return `data:image/jpeg;base64,${currentFrameThumb}`;
@@ -44,10 +47,7 @@
             ? Math.max(1, Math.floor(progress.totalFrames))
             : 1
     );
-    let isComplete = $derived(progress.status === 'completed');
-    let isNoResult = $derived(isComplete && progress.outcome === 'no_result');
-    let isFailed = $derived(isComplete && progress.outcome === 'failed');
-    let progressPercent = $derived(Math.round((safeCurrentFrame / safeTotalFrames) * 100));
+    let progressPercent = $derived(Math.max(0, Math.min(100, Math.round((safeCurrentFrame / safeTotalFrames) * 100))));
     let modelLabel = $derived(progress.modelName || null);
     // The frame just read while the run goes on, then only its result: a run that ended without one names no bird.
     let shownReading = $derived(isComplete ? finalTopResult : latestFrame);

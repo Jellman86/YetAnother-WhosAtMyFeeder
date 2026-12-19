@@ -21,16 +21,16 @@
             ? Math.max(1, Math.floor(progress.totalFrames))
             : 1
     );
-    let isComplete = $derived(progress.status === 'completed' || safeCurrentFrame >= safeTotalFrames);
+    let hasEnded = $derived(progress.status === 'completed');
+    let hasFallenBackToSnapshot = $derived((progress.fallbackFrom ?? '').toLowerCase() === 'video');
+    let isComplete = $derived(hasEnded || (!hasFallenBackToSnapshot && safeCurrentFrame >= safeTotalFrames));
     let progressPercent = $derived(Math.max(0, Math.min(100, Math.round((safeCurrentFrame / safeTotalFrames) * 100))));
     let progressStrategy = $derived((progress.strategy || '').toLowerCase());
     let isAutoVideoReclassification = $derived(progressStrategy === 'auto_video');
-    let hasFallenBackToSnapshot = $derived((progress.fallbackFrom ?? '').toLowerCase() === 'video');
-    let hasEnded = $derived(progress.status === 'completed');
     let isNoResult = $derived(hasEnded && progress.outcome === 'no_result');
     let isFailed = $derived(hasEnded && progress.outcome === 'failed');
     // The frame just read while the run goes on, then only its result: a run that ended without one names no bird.
-    let shownReading = $derived(hasEnded ? finalResult(progress.results) : latestFrame);
+    let shownReading = $derived(hasEnded ? (isNoResult || isFailed ? null : finalResult(progress.results)) : latestFrame);
     let displayLabel = $derived(
         shownReading
             ? $liveLabelNames(shownReading.label, shownReading.names, settingsStore.displayCommonNames, settingsStore.scientificNamePrimary)

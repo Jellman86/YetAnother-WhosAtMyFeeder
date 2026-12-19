@@ -24,7 +24,12 @@ from app.services.hq_classification_refinement import crop_labels_disputing_full
 from app.services import classifier_service as classifier_service_module
 from app.services.broadcaster import broadcaster
 from app.services.detection_presenter import resolve_notification_display_name
-from app.services.live_label_names import RunProgressStream, chosen_first, with_label_names
+from app.services.live_label_names import (
+    RunProgressStream,
+    chosen_first,
+    resolve_detection_label_names,
+    with_label_names,
+)
 from app.services.media_cache import media_cache
 from app.services.video_snapshot_service import reconcile_snapshot_identity, replace_video_snapshot
 from app.services.video_scene_cache import VideoSceneCache
@@ -2744,13 +2749,15 @@ class AutoVideoClassifierService:
                     )
 
                     # Broadcast completion
-                    display_name = await self._resolve_notification_display_name(frigate_event)
+                    detection = await self._load_detection_for_notification(frigate_event)
+                    display_name = await resolve_notification_display_name(detection, db_factory=get_db)
                     await self._broadcast_reclassification_completed(
                         frigate_event,
                         results,
                         outcome="success",
                         photo_outcome=photo_outcome,
                         display_name=display_name,
+                        detection=detection,
                     )
 
                     log.info(
@@ -3487,13 +3494,17 @@ class AutoVideoClassifierService:
             log.error("Failed to apply missing clip policy", event_id=frigate_event, error=str(e))
 
     @staticmethod
-    async def _resolve_notification_display_name(frigate_event: str) -> str | None:
-        """Read the saved detection and resolve its notification-localized display name."""
+    async def _load_detection_for_notification(frigate_event: str) -> object | None:
         try:
             async with get_db() as db:
-                detection = await DetectionRepository(db).get_by_frigate_event(frigate_event)
+                return await DetectionRepository(db).get_by_frigate_event(frigate_event)
         except Exception:
             return None
+
+    @staticmethod
+    async def _resolve_notification_display_name(frigate_event: str) -> str | None:
+        """Read the saved detection and resolve its notification-localized display name."""
+        detection = await AutoVideoClassifierService._load_detection_for_notification(frigate_event)
         return await resolve_notification_display_name(detection, db_factory=get_db)
 
     @staticmethod
@@ -3506,11 +3517,13 @@ class AutoVideoClassifierService:
         diagnostics: dict | None = None,
         photo_outcome: str | None = None,
         display_name: str | None = None,
+        detection: object | None = None,
     ) -> None:
         """Publish an explicit terminal result for progress and notification clients."""
+        named_results = await with_label_names(results)
         data: dict = {
             "event_id": frigate_event,
-            "results": await with_label_names(results),
+            "results": named_results,
             "outcome": outcome,
         }
         if photo_outcome:
@@ -3521,6 +3534,14 @@ class AutoVideoClassifierService:
             data["diagnostics"] = diagnostics
         if display_name:
             data["display_name"] = display_name
+        if detection is not None:
+            display_name_names = await resolve_detection_label_names(
+                detection,
+                named_results=named_results,
+                db_factory=get_db,
+            )
+            if display_name_names:
+                data["display_name_names"] = display_name_names
         await broadcaster.broadcast({"type": "reclassification_completed", "data": data})
 
     async def _update_status(
@@ -3872,13 +3893,15 @@ class AutoVideoClassifierService:
             score=top.get("score") if usable_result else None,
             error=None,
         )
-        display_name = await self._resolve_notification_display_name(frigate_event)
+        detection = await self._load_detection_for_notification(frigate_event)
+        display_name = await resolve_notification_display_name(detection, db_factory=get_db)
         await self._broadcast_reclassification_completed(
             frigate_event,
             chosen_first(top, results),
             outcome="success",
             photo_outcome=photo_outcome,
             display_name=display_name,
+            detection=detection,
         )
         log.info(
             "Snapshot fallback classification completed",

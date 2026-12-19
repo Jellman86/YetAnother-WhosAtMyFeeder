@@ -202,11 +202,12 @@ async def load_cached_species_names(
     cached canonical name. Only the cache is read: a name it lacks is left out, never fetched.
     """
     wanted = sorted({name.strip().casefold() for name in scientific_names if isinstance(name, str) and name.strip()})
-    tags = [normalize_language(language) for language in languages]
+    tags = list(dict.fromkeys(normalize_language(language) for language in languages))
     if not wanted or not tags:
         return {}
     languages_in = ",".join(["?"] * len(tags))
     found: dict[str, dict[str, str]] = {}
+    renamed_species: set[str] = set()
     for start in range(0, len(wanted), _CACHED_NAMES_CHUNK_SIZE):
         chunk = wanted[start : start + _CACHED_NAMES_CHUNK_SIZE]
         async with db.execute(
@@ -218,9 +219,13 @@ async def load_cached_species_names(
         ) as cursor:
             rows = await cursor.fetchall()
         for scientific, english, renamed, language, translated in rows:
-            names = found.setdefault(str(scientific), {})
+            sci_key = str(scientific)
+            names = found.setdefault(sci_key, {})
             if str(renamed or "").strip():
                 names.update(dict.fromkeys(tags, str(renamed).strip()))
+                renamed_species.add(sci_key)
+                continue
+            if sci_key in renamed_species:
                 continue
             if "en" in tags and str(english or "").strip():
                 names["en"] = str(english).strip()
@@ -398,7 +403,9 @@ async def resolve_notification_display_name(
     if public_taxa_id is None and public_scientific is None:
         return public_display or None
 
-    if not settings.classification.display_common_names and public_scientific is not None:
+    if (
+        not settings.classification.display_common_names or settings.classification.scientific_name_primary
+    ) and public_scientific is not None:
         return public_scientific
 
     sci_key = public_scientific.casefold() if public_scientific is not None else None

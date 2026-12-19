@@ -534,6 +534,8 @@ export class DetectionsStore {
         const existing = newMap.get(eventId);
         
         if (existing) {
+            // Never revive a completed overlay on a late/out-of-order progress frame.
+            if (existing.status === 'completed') return;
             const safeCurrentFrame = this.toSafeInt(currentFrame, existing.currentFrame, 0);
             const safeTotalFrames = this.toSafeInt(totalFrames, existing.totalFrames, 1);
             const boundedCurrentFrame = Math.min(this.MAX_RECLASSIFICATION_FRAMES, safeCurrentFrame);
@@ -557,11 +559,14 @@ export class DetectionsStore {
             const previousFrame = existing.frameResults[slot];
             const safeFrameScore = Number.isFinite(frameScore) ? frameScore : 0;
             const safeTopLabel = typeof topLabel === 'string' ? topLabel : String(topLabel ?? '');
+            const nextTopLabelNames = topLabelNames ?? null;
+            const sameNames = JSON.stringify(previousFrame?.names ?? null) === JSON.stringify(nextTopLabelNames);
             const sameFrameResult = Boolean(
                 previousFrame &&
                 previousFrame.score === safeFrameScore &&
                 previousFrame.label === safeTopLabel &&
-                previousFrame.thumb === frameThumb
+                previousFrame.thumb === frameThumb &&
+                sameNames
             );
             if (
                 sameFrameResult &&

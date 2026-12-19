@@ -29,7 +29,7 @@
     let safeTotalFrames = $derived(
         Number.isFinite(progress.totalFrames) ? Math.max(1, Math.floor(progress.totalFrames)) : 1
     );
-    let isComplete = $derived(progress.status === 'completed' || safeCurrentFrame >= safeTotalFrames);
+    let isComplete = $derived(progress.status === 'completed');
     let progressPercent = $derived(Math.max(2, Math.min(100, Math.round((safeCurrentFrame / safeTotalFrames) * 100))));
     let latestFrame = $derived(progress.frameResults.findLast(hasFrameResult));
     // Once the run has ended, its result is said by the overlay; the last frame is not that result.

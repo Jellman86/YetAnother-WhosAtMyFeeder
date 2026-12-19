@@ -682,8 +682,11 @@ in the clip. `top_label` is the classifier's own label. `top_label_names` names 
 so each client picks its own language. A placeholder such as `Unknown` or `Background` has the label
 `Unknown Bird` and no names. `top_label_names` is `null` when no local source knows the label or naming
 was not possible in time; clients then show `top_label`. Each result in `reclassification_completed`
-carries the same object as `label_names`, beside its raw `label`. After a successful run the first result
-is the reading that was saved; a video reading does not always rename the record.
+carries the same object as `label_names`, beside its raw `label`. When the saved record names a
+species or an unknown bird, `reclassification_completed` also carries `display_name_names` in the
+same shape beside `display_name`, so browser notifications follow each reader's language and naming
+preference while custom manual tags keep `display_name` verbatim. After a successful run the first
+result is the reading that was saved; a video reading does not always rename the record.
 
 Video `reclassification_completed` events are emitted after photograph work settles. A successful
 run can include `photo_outcome`, such as `replaced`, `matching_photo_preserved`,

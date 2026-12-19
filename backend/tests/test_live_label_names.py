@@ -433,3 +433,271 @@ async def test_a_database_that_cannot_answer_still_leaves_the_local_names():
     named = await resolve_live_label_names([("Great tit", None)], db_factory=no_database)
 
     assert named[("Great tit", None)]["common_names"]["ru"] == "Большая синица"
+
+
+@pytest.mark.asyncio
+async def test_cancelled_run_awaits_stream_and_naming_cleanup_before_returning(monkeypatch):
+    """Shutting down a run must finish unwinding naming tasks (and any DB handle) before returning."""
+    from app.services import live_label_names
+
+    started = asyncio.Event()
+    cleaned_up = False
+
+    async def slow_lookup(_keys, **_kwargs):
+        nonlocal cleaned_up
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0)
+            cleaned_up = True
+
+    monkeypatch.setattr(live_label_names, "resolve_live_label_names", slow_lookup)
+
+    async def noop(_message):
+        pass
+
+    async def runner():
+        async with live_label_names.RunProgressStream(noop) as stream:
+            stream.publish({"current_frame": 1, "top_label": "Great tit"})
+            await started.wait()
+            await asyncio.Event().wait()
+
+    task = asyncio.create_task(runner())
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert cleaned_up
+
+
+@pytest.mark.asyncio
+async def test_normal_close_awaits_cancelled_late_naming_cleanup_before_returning(monkeypatch):
+    """A late naming task still unwinding when the run ends finishes cleanup before close returns."""
+    from app.services import live_label_names
+
+    started = asyncio.Event()
+    cleaned_up = False
+
+    async def hung_lookup(_keys, **_kwargs):
+        nonlocal cleaned_up
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0)
+            cleaned_up = True
+
+    monkeypatch.setattr(live_label_names, "resolve_live_label_names", hung_lookup)
+    monkeypatch.setattr(live_label_names, "NAMING_TIMEOUT_SECONDS", 0.02)
+
+    async def noop(_message):
+        pass
+
+    async with live_label_names.RunProgressStream(noop) as stream:
+        stream.publish({"current_frame": 1, "top_label": "Great tit"})
+        await started.wait()
+
+    assert cleaned_up
+
+
+@pytest.mark.asyncio
+async def test_timeout_exits_stream_immediately_without_waiting_on_queued_naming(monkeypatch):
+    """A timed-out or crashed classification must not stall its failure/fallback path on queued frames."""
+    from app.services import live_label_names
+
+    async def sluggish(_keys, **_kwargs):
+        await asyncio.sleep(0.08)
+        return {}
+
+    monkeypatch.setattr(live_label_names, "resolve_live_label_names", sluggish)
+    monkeypatch.setattr(live_label_names, "NAMING_TIMEOUT_SECONDS", 0.1)
+
+    async def noop(_message):
+        pass
+
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    with pytest.raises(asyncio.TimeoutError):
+        async with live_label_names.RunProgressStream(noop) as stream:
+            for index in range(5):
+                stream.publish({"current_frame": index + 1, "top_label": f"Species {index}"})
+            raise asyncio.TimeoutError()
+    elapsed = loop.time() - started
+
+    assert elapsed < 0.05
+
+
+@pytest.mark.asyncio
+async def test_normal_close_caps_total_drain_wait_across_many_sluggish_labels(monkeypatch):
+    """Draining queued frames on completion waits at most one naming budget in total, keeping every frame in order."""
+    from app.services import live_label_names
+
+    async def sluggish(_keys, **_kwargs):
+        await asyncio.sleep(0.08)
+        return {}
+
+    monkeypatch.setattr(live_label_names, "resolve_live_label_names", sluggish)
+    monkeypatch.setattr(live_label_names, "NAMING_TIMEOUT_SECONDS", 0.1)
+
+    sent: list[dict] = []
+
+    async def record(message):
+        sent.append(message["data"])
+
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    async with live_label_names.RunProgressStream(record) as stream:
+        for index in range(5):
+            stream.publish({"current_frame": index + 1, "top_label": f"Species {index}"})
+    elapsed = loop.time() - started
+
+    assert [frame["current_frame"] for frame in sent] == [1, 2, 3, 4, 5]
+    assert elapsed < 0.25
+
+
+@pytest.mark.asyncio
+async def test_progress_stream_bounds_queued_frames_in_memory(monkeypatch):
+    """A stalled consumer must not accumulate unbounded frame thumbnails in memory."""
+    from app.services import live_label_names
+
+    gate = asyncio.Event()
+    first_seen = asyncio.Event()
+    sent: list[int] = []
+
+    async def blocked_broadcast(message):
+        frame_no = message["data"]["current_frame"]
+        sent.append(frame_no)
+        if frame_no == 1:
+            first_seen.set()
+            await gate.wait()
+
+    monkeypatch.setattr(live_label_names, "resolve_live_label_names", AsyncMock(return_value={}))
+    monkeypatch.setattr(live_label_names, "MAX_QUEUED_FRAMES", 4)
+
+    stream = live_label_names.RunProgressStream(blocked_broadcast)
+    stream.publish({"current_frame": 1, "top_label": "Great tit", "frame_thumb": "x" * 100})
+    await first_seen.wait()
+    for frame_no in range(2, 12):
+        stream.publish({"current_frame": frame_no, "top_label": "Great tit", "frame_thumb": "x" * 100})
+    assert stream._frames.qsize() <= 4
+    gate.set()
+    await stream.close()
+
+    assert sent[0] == 1
+    assert sent[-1] == 11
+    assert len(sent) <= 5
+
+
+@pytest.mark.asyncio
+async def test_cached_species_names_keep_owner_rename_across_case_variants():
+    """A duplicate case-variant row without a manual override must never overwrite the owner's rename."""
+    from app.services.detection_presenter import load_cached_species_names
+
+    async with get_db() as db:
+        await db.execute("DELETE FROM taxonomy_cache WHERE LOWER(scientific_name) = 'parus major'")
+        await db.execute(
+            "INSERT INTO taxonomy_cache (scientific_name, common_name, manual_common_name, taxa_id, is_not_found)"
+            " VALUES ('Parus major', 'Great Tit', 'Мой синичка', 203153, 0)"
+        )
+        await db.execute(
+            "INSERT INTO taxonomy_cache (scientific_name, common_name, manual_common_name, taxa_id, is_not_found)"
+            " VALUES ('parus major', 'Great Tit', NULL, 203154, 0)"
+        )
+        await db.commit()
+        try:
+            loaded = await load_cached_species_names(db, ["Parus major"], ["en", "ru", "en"])
+        finally:
+            await db.execute("DELETE FROM taxonomy_cache WHERE LOWER(scientific_name) = 'parus major'")
+            await db.commit()
+
+    assert loaded["parus major"] == {"en": "Мой синичка", "ru": "Мой синичка"}
+
+
+@pytest.mark.asyncio
+async def test_notification_display_name_respects_scientific_name_primary(cached_taxonomy, monkeypatch):
+    """Hobbyist naming (scientific_name_primary) names the notification by scientific name too."""
+    from app.services.detection_presenter import resolve_notification_display_name
+
+    await cached_taxonomy("Great Tit", "Большая синица")
+    await store_great_tit_record()
+    monkeypatch.setattr(settings.classification, "display_common_names", True)
+    monkeypatch.setattr(settings.classification, "scientific_name_primary", True)
+    monkeypatch.setattr(settings.notifications, "notification_language", "ru")
+
+    async with get_db() as db:
+        detection = await DetectionRepository(db).get_by_frigate_event(EVENT)
+    resolved = await resolve_notification_display_name(detection, db_factory=get_db)
+
+    assert resolved == "Parus major"
+
+
+@pytest.mark.asyncio
+async def test_reclassification_completed_carries_display_name_names_for_the_readers_language(
+    cached_taxonomy, run_video, monkeypatch
+):
+    """A Russian reader sees a Russian notification even when the server's notification language is English."""
+    await cached_taxonomy("Great Tit", "Большая синица")
+    await store_great_tit_record()
+    monkeypatch.setattr(settings.notifications, "notification_language", "en")
+
+    sent, run = run_video
+    await run()
+
+    (completed,) = of_type(sent, "reclassification_completed")
+    assert completed["display_name"] == "Great Tit"
+    assert completed["display_name_names"]["scientific_name"] == "Parus major"
+    assert completed["display_name_names"]["common_names"]["ru"] == "Большая синица"
+    assert completed["display_name_names"]["common_names"]["en"] == "Great Tit"
+
+
+@pytest.mark.asyncio
+async def test_detection_label_names_handles_custom_tags_unknowns_and_unchanged_records(monkeypatch):
+    """Custom tags keep display_name verbatim; custom unknowns become the placeholder; kept records resolve their own species."""
+    from types import SimpleNamespace
+    from app.services.live_label_names import resolve_detection_label_names
+
+    monkeypatch.setattr(settings.classification, "unknown_bird_labels", ["Mystery feeder bird"])
+
+    custom = SimpleNamespace(
+        display_name="Backyard Bob", category_name="Backyard Bob", scientific_name=None, common_name=None, taxa_id=None
+    )
+    assert await resolve_detection_label_names(custom) is None
+
+    unknown = SimpleNamespace(
+        display_name="Mystery feeder bird",
+        category_name="Mystery feeder bird",
+        scientific_name=None,
+        common_name=None,
+        taxa_id=None,
+    )
+    assert await resolve_detection_label_names(unknown) == {
+        "label": "Unknown Bird",
+        "scientific_name": None,
+        "common_names": {},
+    }
+
+    kept = SimpleNamespace(
+        display_name="Eurasian Blue Tit",
+        category_name="Eurasian Blue Tit",
+        scientific_name="Cyanistes caeruleus",
+        common_name="Eurasian Blue Tit",
+        taxa_id=None,
+    )
+    named = await resolve_detection_label_names(
+        kept,
+        named_results=[
+            {
+                "label": "Great tit",
+                "label_names": {
+                    "label": "Great tit",
+                    "scientific_name": "Parus major",
+                    "common_names": {"ru": "Большая синица"},
+                },
+            }
+        ],
+    )
+    assert named is not None
+    assert named["scientific_name"] == "Cyanistes caeruleus"
+    assert named["common_names"]["ru"] == "Лазоревка"

@@ -1,6 +1,6 @@
 - The live video analysis now names its birds as the rest of the app does: in your language, with your
   own renames and your choice of common or scientific names. This covers the frame being read, the bars,
-  the final result and the fallback name in the browser notification, for video and snapshot runs alike.
+  the final result and the browser notification, for video and snapshot runs alike.
   An unnamed bird shows as "Unknown bird" in your language instead of a raw "Unknown" or "Background"
   (#1321).
 - A run that ends without a result no longer leaves the last frame's bird on the capture card as if it
