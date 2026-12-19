@@ -28,7 +28,7 @@ function statusWith({ kind, unit, phase = 'analyzing', current, total }: Running
             }],
             lanes: [{ kind, queued: 0, running: 1, completed: 0, failed: 0, durable_backlog: 0, state: 'running' }]
         },
-        analysis: { pending: 0, active: 1, circuit_open: false },
+        analysis: { pending: 0, active: 0, circuit_open: false },
         model: { state: 'ok', cause: 'ready', revision: 'fixture' },
         connections: null,
         cameras: null,
@@ -59,7 +59,7 @@ test('the progress line of an import counts captures in Russian', async ({ page 
     const strip = page.locator('[data-jobs-strip]');
 
     await expect(strip.getByText('Проверено 4 из 21 снимка', { exact: true })).toBeVisible({ timeout: 15000 });
-    await expect(strip).not.toContainText('detections');
+    await expect(strip).not.toContainText(/detections|processing/);
 });
 
 test('the progress line changes language with the page', async ({ page }) => {
@@ -72,4 +72,12 @@ test('the progress line changes language with the page', async ({ page }) => {
 
     await expect(strip.getByText('2 из 5 кадров', { exact: true })).toBeVisible();
     await expect(strip).not.toContainText('frames');
+});
+
+test('the step and the kind of work in the banner are in Russian too', async ({ page }) => {
+    await openWith(page, { kind: 'video_analysis', unit: 'frames', phase: 'preparing', current: 0, total: 5 }, 'ru');
+    const strip = page.locator('[data-jobs-strip]');
+
+    await expect(strip.locator('[data-global-progress-subline]')).toContainText('Анализ видео: подготовка к анализу клипа', { timeout: 15000 });
+    await expect(strip).not.toContainText('preparing');
 });

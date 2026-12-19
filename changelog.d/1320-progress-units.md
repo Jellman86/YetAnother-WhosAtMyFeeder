@@ -5,3 +5,6 @@
   "1 из 21 кадра") and the numbers are written as that language writes them. Imports count captures
   checked, a model download says how much of it has arrived ("42% downloaded", not "42 / 100 items"),
   and a kind of work the page has no word for shows the count alone. (#1320)
+- The same line, and the Jobs list on Notifications, word the step a job is at in your language.
+  Steps such as "preparing", "analyzing" and "archiving" were shown as the server's own words. A step
+  the page has no words for reads "Processing work". (#1320)
