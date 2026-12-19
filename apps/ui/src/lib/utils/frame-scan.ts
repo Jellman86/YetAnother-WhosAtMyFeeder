@@ -26,7 +26,12 @@ interface FrameScanRead {
 export interface FrameScan {
     bars: FrameScanBar[];
     total: number;
+    /** How many frames' readings this page holds; a dropped connection leaves some out. */
     readCount: number;
+    /** How far the model has come, whether or not every reading arrived. */
+    reached: number;
+    /** The run is over, so a frame without a reading will not get one. */
+    ended: boolean;
     /** The frame the model works on next; null once the run is complete. */
     nextPosition: number | null;
     complete: boolean;
@@ -88,6 +93,8 @@ export function frameScan(progress: ScanProgress, nameOf: (frame: ScanFrame) => 
         bars,
         total,
         readCount,
+        reached: current,
+        ended: progress.status === 'completed',
         nextPosition: complete ? null : current + 1,
         complete,
         latest,

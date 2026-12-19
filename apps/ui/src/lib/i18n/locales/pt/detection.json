@@ -282,7 +282,6 @@
   "reclassification": {
     "unchanged_reason_non_bird": "O modelo identificou algo que não é uma ave, por isso a identificação anterior foi mantida.",
     "analysis": "Análise",
-    "ai_analysis": "Análise de IA",
     "frame_progress": "Quadro {current}/{total}",
     "model": "Modelo: {name}",
     "done": "Pronto",
@@ -290,7 +289,6 @@
     "auto_video_source": "Análise automática de vídeo",
     "auto_video_source_hint": "Resultado refinado a partir dos quadros do clipe.",
     "final_result": "Resultado final",
-    "complete": "Concluído",
     "unchanged_title": "Identificação inalterada",
     "unchanged_description": "Nenhum resultado cumpriu as regras de confiança, por isso a identificação existente foi mantida.",
     "unchanged_reason_no_source_consensus": "Os quadros analisados não concordaram com força suficiente em uma única espécie.",
@@ -298,7 +296,6 @@
     "failed_title": "Não foi possível concluir a reclassificação",
     "failed_description": "A análise terminou sem produzir um resultado utilizável. Motivo técnico: {reason}.",
     "snapshot_fallback_title": "A classificar a partir de captura",
-    "snapshot_fallback_badge": "Recurso a captura",
     "snapshot_fallback_reason_generic": "O clipe de vídeo não estava disponível",
     "snapshot_fallback_reason": {
       "clip_not_retained": "O Frigate não reteve o clipe de vídeo deste evento.",
@@ -336,7 +333,6 @@
       "auto_video_off": "A análise automática de vídeo foi desativada antes de esta visita ser analisada.",
       "auto_video_backlog_expired": "Esta visita aguardou mais de 24 horas na fila de vídeo e foi removida para manter as visitas mais recentes em dia."
     },
-    "snapshot_scanning": "Análise da captura",
     "unchanged_reason_out_of_range": "O modelo indicou uma espécie que o eBird nunca registou na sua região, por isso a identificação existente foi mantida."
   },
   "ai": {
@@ -541,10 +537,10 @@
     "bar_waiting": "Quadro {position}: ainda não lido",
     "waiting": "Aguardando o primeiro quadro",
     "best": "Mais nítido até agora: quadro {position}, {label} {score}%",
-    "legend_strong": "80% ou mais",
-    "legend_moderate": "50 a 79%",
-    "legend_weak": "Abaixo de 50%",
-    "frames_unit": "quadros"
+    "best_final": "Mais nítido: quadro {position}, {label} {score}%",
+    "frames_unit": "quadros",
+    "partly_shown": "Concluído. {shown} de {total} quadros mostrados aqui",
+    "bar_missing": "Quadro {position}: nenhuma leitura chegou a esta página"
   },
   "identified_by_owner": "Identificado pelo proprietário",
   "moved_to_garden": "Movida para o Jardim. O registro de ave está oculto; mostre-o novamente em Ocultas para restaurá-lo.",

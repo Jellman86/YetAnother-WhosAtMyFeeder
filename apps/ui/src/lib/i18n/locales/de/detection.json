@@ -282,7 +282,6 @@
   "reclassification": {
     "unchanged_reason_non_bird": "Das Modell hat ein anderes Lebewesen als einen Vogel erkannt. Die bisherige Bestimmung wurde beibehalten.",
     "analysis": "Analyse",
-    "ai_analysis": "KI-Analyse",
     "frame_progress": "Bild {current}/{total}",
     "model": "Modell: {name}",
     "done": "Fertig",
@@ -290,7 +289,6 @@
     "auto_video_source": "Automatische Videoanalyse",
     "auto_video_source_hint": "Ergebnis anhand von Clip-Frames verfeinert.",
     "final_result": "Endergebnis",
-    "complete": "Abgeschlossen",
     "unchanged_title": "Bestimmung unverändert",
     "unchanged_description": "Kein Ergebnis erfüllte die Konfidenzregeln. Die bestehende Bestimmung wurde beibehalten.",
     "unchanged_reason_no_source_consensus": "Die ausgewählten Bilder stimmten nicht eindeutig genug für eine Art überein.",
@@ -298,7 +296,6 @@
     "failed_title": "Neubestimmung konnte nicht abgeschlossen werden",
     "failed_description": "Die Analyse endete ohne verwertbares Ergebnis. Technischer Grund: {reason}.",
     "snapshot_fallback_title": "Klassifiziere aus Snapshot",
-    "snapshot_fallback_badge": "Snapshot-Fallback",
     "snapshot_fallback_reason_generic": "Videoclip war nicht verfügbar",
     "snapshot_fallback_reason": {
       "clip_not_retained": "Frigate hat den Videoclip für dieses Ereignis nicht aufbewahrt.",
@@ -336,7 +333,6 @@
       "auto_video_off": "Die automatische Videoanalyse war ausgeschaltet, bevor dieser Besuch analysiert wurde.",
       "auto_video_backlog_expired": "Dieser Besuch wartete über 24 Stunden im Video-Rückstau und wurde entfernt, damit neuere Besuche aktuell bleiben."
     },
-    "snapshot_scanning": "Snapshot-Scan",
     "unchanged_reason_out_of_range": "Das Modell nannte eine Art, die eBird in Ihrer Region nie erfasst hat, daher wurde die bestehende Bestimmung beibehalten."
   },
   "ai": {
@@ -541,10 +537,10 @@
     "bar_waiting": "Bild {position}: noch nicht gelesen",
     "waiting": "Warte auf das erste Bild",
     "best": "Bisher am deutlichsten: Bild {position}, {label} {score}%",
-    "legend_strong": "80% und mehr",
-    "legend_moderate": "50 bis 79%",
-    "legend_weak": "Unter 50%",
-    "frames_unit": "Bilder"
+    "best_final": "Am deutlichsten: Bild {position}, {label} {score}%",
+    "frames_unit": "Bilder",
+    "partly_shown": "Fertig. {shown} von {total} Bildern hier angezeigt",
+    "bar_missing": "Bild {position}: Auf dieser Seite kam keine Auswertung an"
   },
   "identified_by_owner": "Vom Besitzer bestimmt",
   "moved_to_garden": "In den Garten verschoben. Der Vogeleintrag ist ausgeblendet; blende ihn unter Ausgeblendet wieder ein, um ihn wiederherzustellen.",

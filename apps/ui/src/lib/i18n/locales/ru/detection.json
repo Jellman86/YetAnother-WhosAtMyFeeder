@@ -282,7 +282,6 @@
   "reclassification": {
     "unchanged_reason_non_bird": "Модель определила объект, не являющийся птицей, поэтому прежнее определение сохранено.",
     "analysis": "Анализ",
-    "ai_analysis": "Анализ ИИ",
     "frame_progress": "Кадр {current}/{total}",
     "model": "Модель: {name}",
     "done": "Готово",
@@ -290,7 +289,6 @@
     "auto_video_source": "Автоматический видеоанализ",
     "auto_video_source_hint": "Результат уточнён по кадрам клипа.",
     "final_result": "Итоговый результат",
-    "complete": "Завершено",
     "unchanged_title": "Определение не изменилось",
     "unchanged_description": "Ни один результат не прошёл порог доверия, поэтому существующее определение сохранено.",
     "unchanged_reason_no_source_consensus": "Выбранные кадры не дали достаточно согласованного результата для одного вида.",
@@ -298,7 +296,6 @@
     "failed_title": "Не удалось завершить повторное определение",
     "failed_description": "Анализ завершился до получения пригодного результата. Техническая причина: {reason}.",
     "snapshot_fallback_title": "Классификация по снимку",
-    "snapshot_fallback_badge": "Резервный снимок",
     "snapshot_fallback_reason_generic": "Видеоклип был недоступен",
     "snapshot_fallback_reason": {
       "clip_not_retained": "Frigate не сохранил видеоклип этого события.",
@@ -336,7 +333,6 @@
       "auto_video_off": "Автоматический видеоанализ был выключен до анализа этого визита.",
       "auto_video_backlog_expired": "Этот визит прождал более 24 часов в очереди видеоанализа и был снят, чтобы новые визиты оставались актуальными."
     },
-    "snapshot_scanning": "Сканирование снимка",
     "unchanged_reason_out_of_range": "Модель назвала вид, который eBird ни разу не отмечал в вашем регионе, поэтому прежнее определение сохранено."
   },
   "ai": {
@@ -541,10 +537,10 @@
     "bar_waiting": "Кадр {position}: ещё не прочитан",
     "waiting": "Ожидание первого кадра",
     "best": "Самый чёткий пока: кадр {position}, {label} {score}%",
-    "legend_strong": "80% и выше",
-    "legend_moderate": "От 50 до 79%",
-    "legend_weak": "Ниже 50%",
-    "frames_unit": "кадров"
+    "best_final": "Самый чёткий: кадр {position}, {label} {score}%",
+    "frames_unit": "кадров",
+    "partly_shown": "Готово. Показано кадров: {shown} из {total}",
+    "bar_missing": "Кадр {position}: результат не дошёл до этой страницы"
   },
   "identified_by_owner": "Определено владельцем",
   "moved_to_garden": "Перенесено в сад. Запись о птице скрыта; покажите её снова в разделе «Скрытые», чтобы восстановить.",

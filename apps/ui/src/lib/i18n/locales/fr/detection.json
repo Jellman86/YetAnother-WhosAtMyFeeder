@@ -282,7 +282,6 @@
   "reclassification": {
     "unchanged_reason_non_bird": "Le modèle a identifié autre chose qu’un oiseau. L’identification existante a été conservée.",
     "analysis": "Analyse",
-    "ai_analysis": "Analyse IA",
     "frame_progress": "Image {current}/{total}",
     "model": "Modèle : {name}",
     "done": "Terminé",
@@ -290,7 +289,6 @@
     "auto_video_source": "Analyse vidéo automatique",
     "auto_video_source_hint": "Résultat affiné à partir des images du clip.",
     "final_result": "Résultat final",
-    "complete": "Terminé",
     "unchanged_title": "Identification inchangée",
     "unchanged_description": "Aucun résultat n’a satisfait aux règles de confiance. L’identification existante a donc été conservée.",
     "unchanged_reason_no_source_consensus": "Les images échantillonnées ne concordaient pas assez nettement sur une seule espèce.",
@@ -298,7 +296,6 @@
     "failed_title": "La reclassification n’a pas pu aboutir",
     "failed_description": "L’analyse s’est terminée sans résultat exploitable. Motif technique : {reason}.",
     "snapshot_fallback_title": "Classification à partir d'une capture",
-    "snapshot_fallback_badge": "Repli sur capture",
     "snapshot_fallback_reason_generic": "Le clip vidéo n'était pas disponible",
     "snapshot_fallback_reason": {
       "clip_not_retained": "Frigate n'a pas conservé le clip vidéo de cet événement.",
@@ -336,7 +333,6 @@
       "auto_video_off": "L'analyse vidéo automatique a été désactivée avant l'analyse de cette visite.",
       "auto_video_backlog_expired": "Cette visite a attendu plus de 24 heures dans la file d'attente vidéo et a été retirée pour garder les visites plus récentes à jour."
     },
-    "snapshot_scanning": "Analyse de la capture",
     "unchanged_reason_out_of_range": "Le modèle a nommé une espèce qu'eBird n'a jamais signalée dans votre région. L'identification existante a été conservée."
   },
   "ai": {
@@ -541,10 +537,10 @@
     "bar_waiting": "Image {position} : pas encore lue",
     "waiting": "En attente de la première image",
     "best": "La plus nette jusqu'ici : image {position}, {label} {score}%",
-    "legend_strong": "80% et plus",
-    "legend_moderate": "50 à 79%",
-    "legend_weak": "Moins de 50%",
-    "frames_unit": "images"
+    "best_final": "La plus nette : image {position}, {label} {score}%",
+    "frames_unit": "images",
+    "partly_shown": "Terminé. {shown} images sur {total} affichées ici",
+    "bar_missing": "Image {position} : aucune lecture reçue sur cette page"
   },
   "identified_by_owner": "Identifié par le propriétaire",
   "moved_to_garden": "Déplacé dans Jardin. La fiche d’oiseau est masquée ; affichez-la de nouveau depuis Masquées pour la restaurer.",

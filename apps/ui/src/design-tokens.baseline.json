@@ -115,8 +115,8 @@
     "arbitrary": 1
   },
   "lib/components/FrameScanRibbon.svelte": {
-    "palette": 26,
-    "dark": 12,
+    "palette": 0,
+    "dark": 0,
     "arbitrary": 2
   },
   "lib/components/FrameStrip.svelte": {
@@ -249,11 +249,6 @@
     "dark": 2,
     "arbitrary": 0
   },
-  "lib/components/ReclassificationOverlay.svelte": {
-    "palette": 0,
-    "dark": 0,
-    "arbitrary": 4
-  },
   "lib/components/RecordTechnicalDetails.svelte": {
     "palette": 0,
     "dark": 0,
@@ -263,11 +258,6 @@
     "palette": 68,
     "dark": 23,
     "arbitrary": 5
-  },
-  "lib/components/SnapshotAnalysisScanner.svelte": {
-    "palette": 26,
-    "dark": 5,
-    "arbitrary": 0
   },
   "lib/components/SpeciesCheckSheet.svelte": {
     "palette": 0,
