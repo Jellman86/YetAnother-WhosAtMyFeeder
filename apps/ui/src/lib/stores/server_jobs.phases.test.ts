@@ -65,4 +65,40 @@ describe('the step of a server job', () => {
     it('keeps a sentence the server wrote about a finished import', () => {
         expect(detail('en', 'Updated 94 detection(s)', null, 'completed')).toBe('Updated 94 detection(s)');
     });
+
+    it('treats unknown tokens with digits or hyphens as steps, never raw text', () => {
+        for (const token of ['step_2', 'retry-1', 'waiting-for-clip']) {
+            expect(detail('ru', token), token).toBe('Обработка задач · evt-1');
+            expect(detail('ru', token, 'evt-1', 'completed'), `${token} completed`).toBe('evt-1');
+        }
+    });
+
+    it('re-words active and finished server jobs when the language changes without a new snapshot', async () => {
+        await locale.set('en');
+        const store = new ServerJobsStore();
+        store.ingest({
+            captured_at: '2026-12-19T08:00:00Z',
+            items: [
+                {
+                    id: 'video:evt-1', event_id: 'evt-1', kind: 'video_analysis', source: 'maintenance', status: 'running',
+                    phase: 'preparing', current: 0, total: 5, unit: 'frames', visibility: 'prominent'
+                },
+                {
+                    id: 'video:evt-2', event_id: 'evt-2', kind: 'favorite_archive', source: 'automatic', status: 'completed',
+                    phase: 'archiving', current: 1, total: 1, unit: 'items', visibility: 'routine'
+                }
+            ],
+            lanes: []
+        });
+
+        expect(store.activeJobs[0].title).toBe('Video analysis');
+        expect(store.activeJobs[0].message).toBe('Getting ready to analyse the clip · evt-1');
+        expect(store.historyJobs[0].message).toBe('Saving the photograph and clip · evt-2');
+
+        await locale.set('ru');
+
+        expect(store.activeJobs[0].title).toBe('Анализ видео');
+        expect(store.activeJobs[0].message).toBe('Подготовка к анализу клипа · evt-1');
+        expect(store.historyJobs[0].message).toBe('Сохранение фотографии и клипа · evt-2');
+    });
 });

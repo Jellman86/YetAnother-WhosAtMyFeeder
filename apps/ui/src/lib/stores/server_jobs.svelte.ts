@@ -41,7 +41,12 @@ const PHASE_LABELS: ReadonlyMap<string, { key: string; fallback: string }> = new
     ['processing', { key: 'jobs.activity_processing', fallback: 'Processing work' }]
 ]);
 const UNNAMED_PHASE = { key: 'jobs.activity_processing', fallback: 'Processing work' };
-const TOKEN = /^[a-z]+(?:_[a-z]+)*$/;
+const TOKEN = /^[a-z][a-z0-9]*(?:[_-][a-z0-9]+)*$/;
+
+let activeLocale = $state<string | null>(get(locale) ?? null);
+locale.subscribe((value) => {
+    activeLocale = value ?? null;
+});
 
 /**
  * The step in words, never as its token. A finished import reports a sentence instead, which is
@@ -118,6 +123,7 @@ export class ServerJobsStore {
     /** Finished server job ids dismissed by the owner, keyed by their terminal timestamp so a newer run reappears. */
     private dismissedHistory = $state.raw<ReadonlyMap<string, number>>(new Map());
     private materializedSnapshot: JobsSnapshot | null = null;
+    private materializedLocale: string | null = null;
     private materializedActive: JobProgressItem[] = [];
     private materializedHistory: JobProgressItem[] = [];
     private previousById = new Map<string, JobProgressItem>();
@@ -143,8 +149,10 @@ export class ServerJobsStore {
 
     private materializeSnapshot(): void {
         const snapshot = this.snapshot;
-        if (snapshot === this.materializedSnapshot) return;
+        const currentLocale = activeLocale ?? get(locale) ?? null;
+        if (snapshot === this.materializedSnapshot && currentLocale === this.materializedLocale) return;
         this.materializedSnapshot = snapshot;
+        this.materializedLocale = currentLocale;
         if (!snapshot) {
             this.materializedActive = [];
             this.materializedHistory = [];

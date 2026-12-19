@@ -63,15 +63,21 @@ test('the progress line of an import counts captures in Russian', async ({ page 
 });
 
 test('the progress line changes language with the page', async ({ page }) => {
-    await openWith(page, { kind: 'video_analysis', unit: 'frames', current: 2, total: 5 }, 'en');
+    await openWith(page, { kind: 'video_analysis', unit: 'frames', phase: 'preparing', current: 2, total: 5 }, 'en');
     const strip = page.locator('[data-jobs-strip]');
     await expect(strip.getByText('2 of 5 frames', { exact: true })).toBeVisible({ timeout: 15000 });
+    await expect(strip.locator('[data-global-progress-subline]')).toContainText('Video analysis: getting ready to analyse the clip');
 
+    const menuButton = page.getByRole('button', { name: 'Menu', exact: true });
+    if (await menuButton.isVisible()) {
+        await menuButton.click();
+    }
     await page.getByRole('button', { name: 'English', exact: true }).first().click();
     await page.getByRole('menuitemradio', { name: 'Русский' }).click();
 
     await expect(strip.getByText('2 из 5 кадров', { exact: true })).toBeVisible();
-    await expect(strip).not.toContainText('frames');
+    await expect(strip.locator('[data-global-progress-subline]')).toContainText('Анализ видео: подготовка к анализу клипа');
+    await expect(strip).not.toContainText(/frames|getting ready/);
 });
 
 test('the step and the kind of work in the banner are in Russian too', async ({ page }) => {

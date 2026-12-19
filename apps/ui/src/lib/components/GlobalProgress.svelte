@@ -68,6 +68,9 @@
         if (kind === 'taxonomy_sync') return $_('jobs.kind_taxonomy_sync', { default: 'Taxonomy sync' });
         if (kind === 'auto_video') return $_('jobs.kind_auto_video', { default: 'Automatic video analysis' });
         if (kind === 'video_analysis') return $_('jobs.kind_video_analysis', { default: 'Video analysis' });
+        if (kind === 'high_quality_snapshot') return $_('jobs.kind_high_quality_snapshot', { default: 'Best-quality snapshots' });
+        if (kind === 'full_visit') return $_('jobs.kind_full_visit', { default: 'Full clips' });
+        if (kind === 'favorite_archive') return $_('jobs.kind_favorite_archive', { default: 'Favourite archive' });
         return kind.replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
     }
 
