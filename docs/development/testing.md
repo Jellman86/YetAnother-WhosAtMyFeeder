@@ -83,8 +83,8 @@ They now run before merge, not just during deployment.
 
 Pull requests run the complete Chromium fixture suite in CI, split into three parts
 that run side by side with Playwright's `--shard`. Failed runs retain screenshots
-and traces for seven days, one artifact per half. The same command works locally,
-whole or in halves: `npm run test:browser -- --project=chromium` from `apps/ui`, or
+and traces for seven days, one artifact per part. The same command works locally,
+whole or in parts: `npm run test:browser -- --project=chromium` from `apps/ui`, or
 add `--shard=1/3`, `--shard=2/3` and `--shard=3/3`.
 
 ### Production bundle
