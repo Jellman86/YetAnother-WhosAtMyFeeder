@@ -44,6 +44,7 @@ from app.services.detection_presenter import (
     resolve_notification_display_name,
     video_classification_model_name,
 )
+from app.services.live_label_names import chosen_first, resolve_detection_label_names, with_label_names
 from app.services.explorer_search import bird_taxon_members
 from app.services.explorer_facets import Facet, FacetScope, facet_scope, viewer_scope
 from app.services.review_decision_undo import (
@@ -2644,16 +2645,30 @@ async def reclassify_event(
         outcome: Literal["success", "no_result"],
         reason: str | None = None,
         display_name: str | None = None,
+        saved_detection: object | None = None,
     ) -> None:
         nonlocal completion_broadcasted
         if completion_broadcasted:
             return
         completion_broadcasted = True
-        data: dict = {"event_id": event_id, "results": results_payload, "outcome": outcome}
+        named_results = await with_label_names(results_payload)
+        data: dict = {
+            "event_id": event_id,
+            "results": named_results,
+            "outcome": outcome,
+        }
         if reason:
             data["reason"] = reason
         if display_name:
             data["display_name"] = display_name
+        if saved_detection is not None:
+            display_name_names = await resolve_detection_label_names(
+                saved_detection,
+                named_results=named_results,
+                db_factory=get_db,
+            )
+            if display_name_names:
+                data["display_name_names"] = display_name_names
         await broadcaster.broadcast({"type": "reclassification_completed", "data": data})
 
     async def broadcast_reclassification_failed(error: str) -> None:
@@ -2795,9 +2810,10 @@ async def reclassify_event(
         )
         invalidate_review_queue_cache()
         await broadcast_reclassification_completed(
-            results,
+            chosen_first(top, results),
             "success",
             display_name=notification_display_name,
+            saved_detection=updated_detection,
         )
         return ReclassifyResponse(
             status="success",

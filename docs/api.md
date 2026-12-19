@@ -675,6 +675,19 @@ the final evidence route when video is unavailable, temporal sources abstain, or
 candidate does not clear the configured promotion threshold. The SSE stream emits
 `reclassification_strategy_changed` before that fallback.
 
+Video progress arrives as `reclassification_progress` events. `current_frame` of `total_frames` counts
+the sampled frames, which is the run's progress; `frame_index` of `clip_total` is where that frame sits
+in the clip. `top_label` is the classifier's own label. `top_label_names` names it for a reader, with a
+`label`, a `scientific_name` and `common_names` keyed by language code. One event reaches every reader,
+so each client picks its own language. A placeholder such as `Unknown` or `Background` has the label
+`Unknown Bird` and no names. `top_label_names` is `null` when no local source knows the label or naming
+was not possible in time; clients then show `top_label`. Each result in `reclassification_completed`
+carries the same object as `label_names`, beside its raw `label`. When the saved record names a
+species or an unknown bird, `reclassification_completed` also carries `display_name_names` in the
+same shape beside `display_name`, so browser notifications follow each reader's language and naming
+preference while custom manual tags keep `display_name` verbatim. After a successful run the first
+result is the reading that was saved; a video reading does not always rename the record.
+
 Video `reclassification_completed` events are emitted after photograph work settles. A successful
 run can include `photo_outcome`, such as `replaced`, `matching_photo_preserved`,
 `manual_selection_preserved`, `owner_identification_preserved`, `primary_identity_preserved`,
@@ -1050,9 +1063,11 @@ Whenever a capture has a non-empty `video_classification_label`, `video_reading`
 reading as `label` (as the model gave it, or `Unknown Bird` for hidden/unknown placeholders),
 `scientific_name`, `common_name` and `score` (#1302). When `reading_agreement` is `disagree`,
 `snapshot_reading` gives the snapshot reading in the same shape; otherwise `snapshot_reading` is
-`null`. The names come from the owner's manual override, the species catalogue, local eBird names,
-or the bundled IOC reference in the reader's language; a reading that cannot be resolved keeps its
-stored names (the snapshot, or the event's names on `agree`) or none, and is shown by its label.
+`null`. The names come from the owner's manual override, the name already held for records of that
+species, the species catalogue, local eBird names, or the bundled IOC reference in the reader's
+language, so a reading and the record's heading name one species alike (#1321); a reading that
+cannot be resolved keeps its stored names (the snapshot, or the event's names on `agree`) or none,
+and is shown by its label.
 The comparison is evidence for the record. Naming still uses its usual rules. To read
 these fields, request an exact `event_id`, use `fields=detail`, or select the fields explicitly.
 Guest responses and list projections omit all three.

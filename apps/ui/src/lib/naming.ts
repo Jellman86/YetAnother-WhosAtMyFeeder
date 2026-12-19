@@ -14,8 +14,17 @@ export interface BirdNamingInput {
     species?: string | null;
 }
 
-/** The backend's placeholder label for a visit the classifier could not name. */
-const UNRESOLVED_LABEL = 'unknown bird';
+/** The backend's placeholder for a visit the classifier could not name. */
+export const UNKNOWN_BIRD_LABEL = 'Unknown Bird';
+const UNRESOLVED_LABEL = UNKNOWN_BIRD_LABEL.toLowerCase();
+
+/** That placeholder, and the raw outputs a classifier gives for no bird in particular. */
+const UNKNOWN_BIRD_LABELS = new Set([UNRESOLVED_LABEL, 'unknown', 'background']);
+
+/** Whether a raw classifier label names no species. */
+export function isUnknownBirdLabel(label: string | null | undefined): boolean {
+    return UNKNOWN_BIRD_LABELS.has((label ?? '').trim().toLowerCase());
+}
 
 /** The one name for a visit without a species, in English: sentence case, whatever was stored. */
 const UNKNOWN_BIRD = 'Unknown bird';

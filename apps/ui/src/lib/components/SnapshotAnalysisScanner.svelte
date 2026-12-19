@@ -1,6 +1,8 @@
 <script lang="ts">
     import { _ } from 'svelte-i18n';
+    import { liveLabelNames } from '../live-label-names';
     import type { ReclassificationProgress } from '../stores/detections.svelte';
+    import { settingsStore } from '../stores/settings.svelte';
 
     type ScannerVariant = 'compact' | 'overlay';
 
@@ -27,10 +29,15 @@
     let safeTotalFrames = $derived(
         Number.isFinite(progress.totalFrames) ? Math.max(1, Math.floor(progress.totalFrames)) : 1
     );
-    let isComplete = $derived(progress.status === 'completed' || safeCurrentFrame >= safeTotalFrames);
+    let isComplete = $derived(progress.status === 'completed');
     let progressPercent = $derived(Math.max(2, Math.min(100, Math.round((safeCurrentFrame / safeTotalFrames) * 100))));
     let latestFrame = $derived(progress.frameResults.findLast(hasFrameResult));
-    let latestLabel = $derived(latestFrame?.label ?? null);
+    // Once the run has ended, its result is said by the overlay; the last frame is not that result.
+    let latestName = $derived(
+        latestFrame && progress.status !== 'completed'
+            ? $liveLabelNames(latestFrame.label, latestFrame.names, settingsStore.displayCommonNames, settingsStore.scientificNamePrimary)
+            : ''
+    );
     let latestScore = $derived(
         typeof latestFrame?.score === 'number' ? Math.round(latestFrame.score * 100) : null
     );
@@ -68,9 +75,9 @@
             {$_('detection.reclassification.snapshot_scanning', { default: 'Snapshot scan' })}
         </div>
 
-        {#if latestLabel}
+        {#if latestName}
             <div class="absolute inset-x-2 bottom-2 rounded-lg border border-white/10 bg-black/55 px-2 py-1.5 text-white">
-                <div class="truncate text-2xs font-bold">{latestLabel}</div>
+                <div class="truncate text-2xs font-bold">{latestName}</div>
                 {#if latestScore !== null}
                     <div class="mt-0.5 text-3xs font-bold text-brand-200">{latestScore}%</div>
                 {/if}

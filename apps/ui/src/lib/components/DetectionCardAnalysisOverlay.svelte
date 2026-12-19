@@ -1,6 +1,8 @@
 <script lang="ts">
     import { _ } from 'svelte-i18n';
+    import { finalResult, liveLabelNames } from '../live-label-names';
     import type { ReclassificationProgress } from '../stores/detections.svelte';
+    import { settingsStore } from '../stores/settings.svelte';
     import FrameScanRibbon from './FrameScanRibbon.svelte';
 
     let { progress }: {
@@ -13,39 +15,46 @@
     }
 
     let latestFrame = $derived(progress.frameResults.findLast(hasFrameResult));
-    let finalTopResult = $derived(
-        Array.isArray(progress.results) && progress.results.length > 0 ? progress.results[0] : null
-    );
     let safeCurrentFrame = $derived(Number.isFinite(progress.currentFrame) ? Math.max(0, Math.floor(progress.currentFrame)) : 0);
     let safeTotalFrames = $derived(
         Number.isFinite(progress.totalFrames)
             ? Math.max(1, Math.floor(progress.totalFrames))
             : 1
     );
-    let isComplete = $derived(progress.status === 'completed' || safeCurrentFrame >= safeTotalFrames);
+    let hasEnded = $derived(progress.status === 'completed');
+    let hasFallenBackToSnapshot = $derived((progress.fallbackFrom ?? '').toLowerCase() === 'video');
+    let isComplete = $derived(hasEnded || (!hasFallenBackToSnapshot && safeCurrentFrame >= safeTotalFrames));
     let progressPercent = $derived(Math.max(0, Math.min(100, Math.round((safeCurrentFrame / safeTotalFrames) * 100))));
-    let displayFrameIndex = $derived(progress.frameIndex || safeCurrentFrame);
-    let displayClipTotal = $derived(progress.clipTotal || safeTotalFrames);
     let progressStrategy = $derived((progress.strategy || '').toLowerCase());
     let isAutoVideoReclassification = $derived(progressStrategy === 'auto_video');
-    let hasFallenBackToSnapshot = $derived((progress.fallbackFrom ?? '').toLowerCase() === 'video');
+    let isNoResult = $derived(hasEnded && progress.outcome === 'no_result');
+    let isFailed = $derived(hasEnded && progress.outcome === 'failed');
+    // The frame just read while the run goes on, then only its result: a run that ended without one names no bird.
+    let shownReading = $derived(hasEnded ? (isNoResult || isFailed ? null : finalResult(progress.results)) : latestFrame);
     let displayLabel = $derived(
-        isComplete && finalTopResult?.label ? finalTopResult.label : latestFrame?.label
+        shownReading
+            ? $liveLabelNames(shownReading.label, shownReading.names, settingsStore.displayCommonNames, settingsStore.scientificNamePrimary)
+            : ''
     );
     let displayScorePercent = $derived(
-        isComplete && typeof finalTopResult?.score === 'number'
-            ? Math.round(finalTopResult.score * 100)
-            : (typeof latestFrame?.score === 'number' ? Math.round(latestFrame.score * 100) : null)
+        typeof shownReading?.score === 'number' ? Math.round(shownReading.score * 100) : null
     );
     let statusLabel = $derived(
-        isComplete
+        isNoResult
+            ? $_('detection.reclassification.unchanged_title', { default: 'Identification unchanged' })
+            : isFailed
+            ? $_('detection.reclassification.failed_title', { default: 'Reclassification could not finish' })
+            : isComplete
             ? $_('detection.card_analysis.finalizing', { default: 'Finalizing result' })
             : hasFallenBackToSnapshot
                 ? $_('detection.reclassification.snapshot_fallback_title', { default: 'Classifying from snapshot' })
                 : $_('detection.card_analysis.title', { default: 'Analysing this capture' })
     );
+    // The title says it all for a run that ended without a result; nothing is being applied.
     let statusSubtitle = $derived(
-        isComplete
+        isNoResult || isFailed
+            ? ''
+            : isComplete
             ? $_('detection.card_analysis.finalizing_subtitle', { default: 'Applying the best match' })
             : hasFallenBackToSnapshot
                 ? $_('detection.card_analysis.snapshot_subtitle', { default: 'Using the best available snapshot' })
@@ -64,9 +73,11 @@
                     {statusLabel}
                 </span>
             </div>
-            <p class="mt-1 text-2xs font-semibold text-ink">
-                {statusSubtitle}
-            </p>
+            {#if statusSubtitle}
+                <p class="mt-1 text-2xs font-semibold text-ink">
+                    {statusSubtitle}
+                </p>
+            {/if}
         </div>
 
         <div class="flex shrink-0 items-center gap-2">
@@ -108,7 +119,7 @@
 
         <div class="rounded-xl border border-line-soft p-2.5">
             <div class="flex items-center justify-between gap-3 text-3xs font-bold text-muted">
-                <span>{$_('detection.reclassification.frame_progress', { values: { current: displayFrameIndex, total: displayClipTotal } })}</span>
+                <span>{$_('detection.reclassification.frame_progress', { values: { current: safeCurrentFrame, total: safeTotalFrames } })}</span>
                 {#if isAutoVideoReclassification}
                     <span class="rounded-md border border-line bg-surface-raised px-1.5 py-0.5 text-ink">
                         {$_('detection.reclassification.auto_video_source', { default: 'Auto Video' })}

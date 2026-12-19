@@ -68,4 +68,27 @@ describe('DetectionsStore settled reclassifications', () => {
         store.completeReclassification('A', [], 'success');
         expect(store.settledMediaVersion('A')).toBeGreaterThan(beforeReset);
     });
+
+    it('never reopens a completed overlay on a late progress frame', () => {
+        const store = new DetectionsStore();
+        store.startReclassification('A', 5, 'video');
+        store.updateReclassificationProgress('A', 2, 5, 0.8, 'Great tit');
+        store.completeReclassification('A', [{ label: 'Great tit', score: 0.91 }], 'success');
+
+        store.updateReclassificationProgress('A', 3, 5, 0.7, 'Unknown');
+
+        const progress = store.getReclassificationProgress('A');
+        expect(progress?.status).toBe('completed');
+        expect(progress?.currentFrame).toBe(2);
+    });
+
+    it('updates a frame slot when localized names arrive for the same frame', () => {
+        const store = new DetectionsStore();
+        const names = { label: 'Great tit', scientificName: 'Parus major', commonNames: { ru: 'Большая синица' } };
+        store.startReclassification('A', 5, 'video');
+        store.updateReclassificationProgress('A', 2, 5, 0.9, 'Great tit', 'thumb', 'Focal', '1 GB', null);
+        store.updateReclassificationProgress('A', 2, 5, 0.9, 'Great tit', 'thumb', 'Focal', '1 GB', names);
+
+        expect(store.getReclassificationProgress('A')?.frameResults[1]?.names).toEqual(names);
+    });
 });

@@ -10,6 +10,8 @@ import { MAINTENANCE_JOBS_ROUTE } from '../settings/settings-route';
 import { createRetryingReader, type RetryingReader } from './retrying-reader';
 import { guardedValue, mapGuarded, type Guarded } from '../api/core';
 import { newBirdAnnouncement } from './live-announcement';
+import { finalResult, parseLiveLabelNames, type LiveLabelNames } from '../live-label-names';
+import { isUnknownBirdLabel } from '../naming';
 
 const STALE_PROCESS_MAX_AGE_MS = 45 * 60 * 1000;
 const ORPHAN_PROCESS_GRACE_MS = 2 * 60 * 1000;
@@ -25,14 +27,6 @@ const JOB_STALE_OVERRIDES: Record<string, number> = {
     reclassify_batch: LONG_RUNNING_JOB_IDLE_MS
 };
 
-const UNKNOWN_RECLASSIFY_LABELS = new Set(['unknown', 'unknown bird', 'background']);
-
-function isUnknownReclassifyLabel(label: string | null | undefined): boolean {
-    if (!label) return true;
-    const normalized = label.trim().toLowerCase();
-    return !normalized || UNKNOWN_RECLASSIFY_LABELS.has(normalized);
-}
-
 type TranslationValue = string | number | boolean | Date | null | undefined;
 type TranslateFn = (key: string, values?: Record<string, TranslationValue>) => string;
 type NotificationInput = Omit<NotificationItem, 'timestamp' | 'read'> & {
@@ -47,13 +41,12 @@ interface SseData extends Omit<Partial<Detection>, 'id'> {
     batch_analysis_pending?: number;
     batch_analysis_title?: string;
     camera?: string;
-    clip_total?: number;
     current_frame?: number;
     diagnostics?: Detection['video_classification_diagnostics'];
+    display_name_names?: unknown;
     error?: string;
     errors?: number;
     event_id?: string;
-    frame_index?: number;
     frame_score?: number;
     frame_thumb?: string;
     id?: string | number;
@@ -73,6 +66,7 @@ interface SseData extends Omit<Partial<Detection>, 'id'> {
     to?: string;
     from?: string;
     top_label?: string;
+    top_label_names?: unknown;
     total?: number;
     total_frames?: number;
     updated?: number;
@@ -109,10 +103,9 @@ interface DetectionsStoreLike {
         frameScore: number,
         topLabel: string,
         frameThumb: string,
-        frameIndex: number,
-        clipTotal: number,
         modelName: string,
-        ramUsage?: string | null
+        ramUsage: string | null | undefined,
+        topLabelNames: LiveLabelNames | null
     ): void;
     completeReclassification(
         eventId: string,
@@ -213,6 +206,8 @@ interface LiveUpdateDeps {
     accessibility: AccessibilityLike;
     announcer: { announce(message: string): void };
     logger: LoggerLike;
+    /** Names a classifier label in the reader's language, as the analysis overlays do. */
+    nameLabel: (label: string, names: LiveLabelNames | null) => string;
     diagnostics?: JobDiagnosticsLike;
     /** The incident workspace read; guarded, so a stalled body cannot hold the retrying reader. */
     syncDiagnosticsWorkspace?: (signal: AbortSignal) => Guarded<unknown>;
@@ -560,10 +555,9 @@ export class LiveUpdateCoordinator {
                     payload.data.frame_score ?? 0,
                     payload.data.top_label ?? '',
                     payload.data.frame_thumb ?? '',
-                    payload.data.frame_index ?? 0,
-                    payload.data.clip_total ?? 0,
                     payload.data.model_name ?? '',
-                    payload.data.ram_usage
+                    payload.data.ram_usage,
+                    parseLiveLabelNames(payload.data.top_label_names)
                 );
                 this.updateReclassifyProgress(
                     payload.data.event_id,
@@ -670,13 +664,15 @@ export class LiveUpdateCoordinator {
                 const displayName = typeof payload.data.display_name === 'string' && payload.data.display_name.trim().length > 0
                     ? payload.data.display_name.trim()
                     : null;
-                const topLabel = results.length > 0
-                    ? results[0]?.label ?? null
-                    : null;
+                const displayNameNames = parseLiveLabelNames(payload.data.display_name_names);
+                const top = finalResult(results);
+                const notificationSpecies = displayNameNames
+                    ? this.deps.nameLabel(displayName ?? displayNameNames.label, displayNameNames)
+                    : (displayName ?? (top ? this.deps.nameLabel(top.label, top.names) : null));
                 if (outcome !== 'failed') {
                     this.addReclassifyNotification(
                         payload.data.event_id,
-                        displayName ?? topLabel,
+                        notificationSpecies,
                         outcome === 'no_result'
                     );
                 }
@@ -1119,7 +1115,7 @@ export class LiveUpdateCoordinator {
         const trimmed = typeof label === 'string' ? label.trim() : '';
         // Configured custom unknown_bird_labels are normalized on the backend by
         // resolve_notification_display_name(); client fallback covers default placeholders.
-        if (isUnknownReclassifyLabel(trimmed)) {
+        if (!trimmed || isUnknownBirdLabel(trimmed)) {
             return this.deps.t('common.unknown_bird', { default: 'Unknown bird' });
         }
         return trimmed;
