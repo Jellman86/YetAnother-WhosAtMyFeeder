@@ -18,10 +18,9 @@ import numpy as np
 
 from app.services.crop_process_protocol import (
     DEVICE_FAILURE_CODES,
-    MAX_MESSAGE_BYTES,
-    decode_array,
-    encode_array,
-    message_bytes,
+    MAX_HEADER_BYTES,
+    array_bytes,
+    message_frames,
     parse_message,
     validate_metadata,
 )
@@ -148,7 +147,7 @@ class _Session:
                     stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
-                    limit=MAX_MESSAGE_BYTES + 1,
+                    limit=MAX_HEADER_BYTES + 1,
                     env=environment,
                 )
             )
@@ -186,9 +185,13 @@ class _Session:
     async def exchange(self, request: dict[str, Any]) -> dict[str, Any]:
         if self.closed or self.process is None or self.process.stdin is None or self.process.stdout is None:
             raise CropProcessError("Crop worker is closed")
-        self.process.stdin.write(message_bytes(request))
+        for frame in message_frames(request):
+            self.process.stdin.write(frame)
         await self.process.stdin.drain()
-        return parse_message(await self.process.stdout.readline())
+        message, arrays = parse_message(await self.process.stdout.readline())
+        for array in arrays:
+            array_bytes(array)[:] = await self.process.stdout.readexactly(array.nbytes)
+        return message
 
     async def infer(self, feeds: dict[str, np.ndarray]) -> list[np.ndarray]:
         try:
@@ -209,12 +212,12 @@ class _Session:
                 await self.start()
             try:
                 async with asyncio.timeout(self.inference_timeout):
-                    response = await self.exchange({"feeds": {k: encode_array(v) for k, v in feeds.items()}})
+                    response = await self.exchange({"feeds": feeds})
                     await self._raise_worker_error(response)
-                    values = response.get("outputs")
-                    if not isinstance(values, list) or not 1 <= len(values) <= 16:
+                    values = response.get("results")
+                    if not values:
                         raise CropProcessError("Crop worker returned invalid outputs")
-                    return [decode_array(value) for value in values]
+                    return values
             except BaseException as error:
                 await self._fail(error, "Crop worker inference failed")
         finally:
