@@ -8,6 +8,7 @@ import {
 import { logger } from '../utils/logger';
 import { getErrorMessage, isTransientRequestError } from '../utils/error-handling';
 import { toLocalYMD } from '../utils/date-only';
+import { isSameSpecies, namesAnotherSpecies } from '../utils/species-identity';
 import { StaleTracker } from '../utils/stale_tracker';
 import { refreshCoordinator } from './refresh_coordinator.svelte';
 import type { LiveLabelNames } from '../live-label-names';
@@ -24,28 +25,6 @@ function withoutLanguageBearingNames(patch: Partial<Detection>): Partial<Detecti
     const kept: Partial<Detection> = { ...patch };
     for (const field of languageBearingFields) delete kept[field];
     return kept;
-}
-
-function normalizedSpeciesToken(value: string | null | undefined): string {
-    return typeof value === 'string' ? value.trim().toLowerCase() : '';
-}
-
-function isSameSpecies(existing: Partial<Detection> | undefined, incoming: Partial<Detection>): boolean {
-    if (!existing) return false;
-    if (existing.taxa_id != null && incoming.taxa_id != null) {
-        return existing.taxa_id === incoming.taxa_id;
-    }
-    const existingSci = normalizedSpeciesToken(existing.scientific_name);
-    const incomingSci = normalizedSpeciesToken(incoming.scientific_name);
-    if (existingSci && incomingSci) {
-        return existingSci === incomingSci;
-    }
-    const existingCat = normalizedSpeciesToken(existing.category_name);
-    const incomingCat = normalizedSpeciesToken(incoming.category_name);
-    if (existingCat && incomingCat) {
-        return existingCat === incomingCat;
-    }
-    return false;
 }
 
 function liveDetectionEntries(detection: Partial<Detection>): [string, unknown][] {
@@ -403,18 +382,14 @@ export class DetectionsStore {
             const patchRow = this.patchMap.get(updated.frigate_event);
             const existing = patchRow ? { ...listRow, ...patchRow } : listRow;
             // SSE broadcasts raw stored DB names rather than per-viewer localized names.
-            // Keep our localized name when SSE describes the same species so a late broadcast
-            // after a manual tag or favorite does not flip the UI back to English.
-            if (isSameSpecies(existing, updated)) {
-                const preserved: Partial<Detection> = {};
-                if (existing?.common_name) preserved.common_name = existing.common_name;
-                if (existing?.audio_confirmed && updated.audio_confirmed && existing.audio_species) {
-                    preserved.audio_species = existing.audio_species;
-                }
-                if (Object.keys(preserved).length > 0) {
-                    effectiveUpdate = { ...updated, ...preserved };
-                }
+            // Unless the bird is known to have changed, leave the name out: what holds the
+            // reader's own name keeps it (here, or a page's own row through withLiveFields).
+            const kept: Partial<Detection> = {};
+            if (!namesAnotherSpecies(existing, updated)) kept.common_name = existing?.common_name || undefined;
+            if (isSameSpecies(existing, updated) && existing?.audio_confirmed && updated.audio_confirmed && existing.audio_species) {
+                kept.audio_species = existing.audio_species;
             }
+            effectiveUpdate = { ...updated, ...kept };
         }
         this.rememberPatch(effectiveUpdate);
         if (effectiveUpdate.is_hidden) {
