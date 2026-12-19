@@ -243,6 +243,19 @@ class VideoClassificationWorkerError(RuntimeError):
         super().__init__(self.reason_code)
 
 
+#: The frame a running analysis shows its reader: sharp at the record's size, small enough to stream.
+PROGRESS_THUMB_SIZE = (320, 240)
+
+
+def _progress_thumb(frame: Image.Image) -> str:
+    """Return the frame as a small base64 JPEG, leaving the image the model reads untouched."""
+    thumb = frame.copy()
+    thumb.thumbnail(PROGRESS_THUMB_SIZE)
+    encoded = io.BytesIO()
+    thumb.save(encoded, format="JPEG", quality=60)
+    return base64.b64encode(encoded.getvalue()).decode("ascii")
+
+
 def _select_video_frame_indices(
     *,
     total_frames: int,
@@ -5321,14 +5334,7 @@ class ClassifierService:
                         skipped_unknown_frame_count += 1
 
                     try:
-                        from io import BytesIO
-                        import base64
-
-                        thumb = strongest_image.copy()
-                        thumb.thumbnail((96, 72))
-                        buf = BytesIO()
-                        thumb.save(buf, format="JPEG", quality=60)
-                        last_frame_thumb = base64.b64encode(buf.getvalue()).decode("ascii")
+                        last_frame_thumb = _progress_thumb(strongest_image)
                     except Exception as e:
                         log.debug("Failed to encode frame thumbnail", error=str(e))
 

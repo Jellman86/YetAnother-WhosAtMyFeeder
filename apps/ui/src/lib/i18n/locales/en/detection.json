@@ -281,9 +281,7 @@
   },
   "reclassification": {
     "analysis": "Analysis",
-    "ai_analysis": "AI analysis",
     "final_result": "Final result",
-    "complete": "Complete",
     "unchanged_title": "Identification unchanged",
     "unchanged_reason_non_bird": "The model identified a non-bird, so the existing identification was kept.",
     "unchanged_description": "No result cleared the confidence rules, so the existing identification was kept.",
@@ -298,7 +296,6 @@
     "auto_video_source_hint": "Result refined from clip frames.",
     "auto_close_in": "Auto closes in {seconds}s",
     "snapshot_fallback_title": "Classifying from snapshot",
-    "snapshot_fallback_badge": "Snapshot fallback",
     "snapshot_fallback_reason_generic": "Video clip was unavailable",
     "snapshot_fallback_reason": {
       "clip_not_retained": "Frigate did not retain the video clip for this event.",
@@ -336,7 +333,6 @@
       "auto_video_off": "Automatic video analysis was turned off before this visit was analysed.",
       "auto_video_backlog_expired": "This visit waited over 24 hours in the video backlog and was cleared so newer visits stay current."
     },
-    "snapshot_scanning": "Snapshot scan",
     "unchanged_reason_out_of_range": "The model named a species eBird has never recorded in your region, so the existing identification was kept."
   },
   "ai": {
@@ -541,10 +537,10 @@
     "bar_waiting": "Frame {position}: not read yet",
     "waiting": "Waiting for the first frame",
     "best": "Clearest so far: frame {position}, {label} {score}%",
-    "legend_strong": "80% and over",
-    "legend_moderate": "50 to 79%",
-    "legend_weak": "Under 50%",
-    "frames_unit": "frames"
+    "best_final": "Clearest: frame {position}, {label} {score}%",
+    "frames_unit": "frames",
+    "partly_shown": "Finished. {shown} of {total} frames shown here",
+    "bar_missing": "Frame {position}: no reading reached this page"
   },
   "identified_by_owner": "Identified by the owner",
   "moved_to_garden": "Moved to Garden. The bird record is hidden; show it again from Hidden to restore it.",

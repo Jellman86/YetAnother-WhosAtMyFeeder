@@ -62,12 +62,13 @@ test('the frame chip counts sampled frames, as the percentage and the ribbon do'
     await open(page);
     await read(page, 2);
     for (const surface of [card(page), record(page)]) {
-        await expect(surface.getByText('Frame 2/5', { exact: true }).first()).toBeVisible();
-        await expect(surface.getByText('40%', { exact: true })).toBeVisible();
         await expect(surface.getByRole('progressbar', { name: 'Video frames read' })).toHaveAttribute('aria-valuetext', '2 of 5 frames read');
         await expect(surface).not.toContainText('59');
         await expect(surface).not.toContainText('202');
     }
+    await expect(card(page).getByText('Frame 2/5', { exact: true })).toBeVisible();
+    await expect(card(page).getByText('40%', { exact: true })).toBeVisible();
+    await expect(record(page).getByText('2 of 5 frames read', { exact: true })).toBeVisible();
 });
 
 test('a Russian run names its birds in Russian, in the frame, the ribbon and the final result', async ({ page }) => {
@@ -128,14 +129,16 @@ for (const { outcome, words } of [
     });
 }
 
-test('a snapshot fallback names the last frame and lets it go once the run ends', async ({ page }) => {
+test('a snapshot fallback drops the video\'s bird and bars, which the snapshot has not confirmed', async ({ page }) => {
     await open(page, 'ru');
     await read(page, 4);
+    await expect(record(page)).toContainText('Большая синица');
     await stream(page, 'reclassification_strategy_changed', { from: 'video', to: 'snapshot', reason: 'video_no_results' });
-    const scanner = record(page).locator('.snapshot-analysis-scanner');
-    await expect(scanner).toContainText('Большая синица');
+    await expect(record(page).getByText('Классификация по снимку', { exact: true })).toBeVisible();
+    await expect(record(page)).not.toContainText('Большая синица');
+    await expect(record(page).locator('[data-frame-scan-variant]')).toHaveCount(0);
     await stream(page, 'reclassification_completed', { outcome: 'no_result', results: [] });
-    await expect(scanner).not.toContainText('Большая синица');
+    await expect(record(page)).not.toContainText('Большая синица');
 });
 
 test('a snapshot fallback after all frames are read stays in snapshot mode until completion', async ({ page }) => {
@@ -149,7 +152,8 @@ test('a snapshot fallback after all frames are read stays in snapshot mode until
         outcome: 'no_result',
         results: [{ label: 'Great tit', score: 0.4, label_names: GREAT_TIT }]
     });
-    await expect(scanner).not.toContainText('Неизвестная птица');
+    await expect(scanner.locator('.snapshot-analysis-sweep')).toHaveCount(0);
+    await expect(record(page)).not.toContainText('Неизвестная птица');
     await expect(card(page)).not.toContainText('Большая синица');
     await expect(record(page)).not.toContainText('Итоговый результат');
 });
@@ -176,3 +180,81 @@ test('a server without the names still shows its labels, and never the raw place
     await stream(page, 'reclassification_completed', { outcome: 'success', results: [{ label: 'Great tit', score: 0.91 }] });
     await expect(record(page).getByText('Great tit', { exact: true }).first()).toBeVisible();
 });
+
+test('a finished run with frames missing says how many it shows, never that all were read', async ({ page }) => {
+    await open(page);
+    await read(page, 3);
+    await stream(page, 'reclassification_completed', {
+        outcome: 'success',
+        results: [{ label: 'Great tit', score: 0.91, label_names: GREAT_TIT }]
+    });
+    await expect(record(page).getByText('Finished. 3 of 5 frames shown here', { exact: true })).toBeVisible();
+    await expect(record(page)).not.toContainText('All 5 frames read');
+    await expect(record(page)).not.toContainText('so far');
+    await expect(record(page).getByTitle('Frame 5: no reading reached this page')).toBeVisible();
+    await expect(record(page).locator('.frame-scan-playhead')).toHaveCount(0);
+});
+
+test('the result is pictured by its clearest frame, not by the last one read', async ({ page }) => {
+    await open(page);
+    await stream(page, 'reclassification_started', { strategy: 'video' });
+    const picture = (name: string) => btoa(name);
+    for (const [index, frame] of FRAMES.entries()) {
+        await stream(page, 'reclassification_progress', {
+            current_frame: index + 1,
+            total_frames: FRAMES.length,
+            frame_score: frame.score,
+            top_label: frame.label,
+            top_label_names: frame.names,
+            frame_thumb: picture(`frame ${index + 1}`)
+        });
+    }
+    const image = record(page).locator('.snapshot-analysis-scanner img');
+    await expect(image).toHaveAttribute('src', `data:image/jpeg;base64,${picture('frame 5')}`);
+    await stream(page, 'reclassification_completed', {
+        outcome: 'success',
+        results: [{ label: 'Great tit', score: 0.91, label_names: GREAT_TIT }]
+    });
+    await expect(image).toHaveAttribute('src', `data:image/jpeg;base64,${picture('frame 4')}`);
+});
+
+for (const { name, width, height, rootFontSize } of [
+    { name: 'a desktop record', width: 1152, height: 832, rootFontSize: '100%' },
+    { name: 'a short, narrow phone', width: 320, height: 420, rootFontSize: '100%' },
+    { name: 'a phone with text at 200%', width: 390, height: 700, rootFontSize: '200%' }
+]) {
+    test(`nothing on the analysis screen is cut off on ${name}`, async ({ page }) => {
+        await page.setViewportSize({ width, height: height + 80 });
+        await open(page, 'de');
+        await page.evaluate(({ width, height, rootFontSize }) => {
+            document.documentElement.style.fontSize = rootFontSize;
+            const box = document.querySelector<HTMLElement>('[data-fixture="record"]');
+            if (!box) throw new Error('no record');
+            Object.assign(box.style, { width: `${width}px`, height: `${height}px`, maxWidth: '100%' });
+        }, { width, height, rootFontSize });
+        await read(page, 5);
+        await stream(page, 'reclassification_completed', {
+            outcome: 'success',
+            results: [{ label: 'Great tit', score: 0.91, label_names: { ...GREAT_TIT, common_names: { de: 'Nordamerikanische Sumpfschwanzmeise' } } }]
+        });
+        const screen = record(page).locator('[data-analysis-screen]');
+        await expect(screen.getByRole('button', { name: 'Fertig' })).toBeVisible();
+        // Every part can be brought fully into view, and none reaches past the sides.
+        const cut = await screen.evaluate((node) => {
+            const frame = node.getBoundingClientRect();
+            const problems: string[] = [];
+            if (node.scrollWidth > node.clientWidth) problems.push('scrolls sideways');
+            for (const part of node.querySelectorAll<HTMLElement>('p, button, .snapshot-analysis-scanner, .frame-scan-ribbon')) {
+                const box = part.getBoundingClientRect();
+                const top = box.top - frame.top + node.scrollTop;
+                const what = part.textContent?.trim().slice(0, 30) || part.className;
+                if (top < 0 || top + box.height > node.scrollHeight + 1) problems.push(`${what}: out of reach`);
+                if (box.left < frame.left || box.right > frame.right + 1) problems.push(`${what}: past the side`);
+            }
+            return problems;
+        });
+        expect(cut).toEqual([]);
+        await screen.getByRole('button', { name: 'Fertig' }).scrollIntoViewIfNeeded();
+        await expect(screen.getByRole('button', { name: 'Fertig' })).toBeInViewport({ ratio: 1 });
+    });
+}

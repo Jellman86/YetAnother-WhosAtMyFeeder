@@ -282,7 +282,6 @@
   "reclassification": {
     "unchanged_reason_non_bird": "El modelo identificó algo que no es un ave, por lo que se conservó la identificación anterior.",
     "analysis": "Análisis",
-    "ai_analysis": "Análisis de IA",
     "frame_progress": "Fotograma {current}/{total}",
     "model": "Modelo: {name}",
     "done": "Listo",
@@ -290,7 +289,6 @@
     "auto_video_source": "Análisis automático de vídeo",
     "auto_video_source_hint": "Resultado refinado a partir de fotogramas del clip.",
     "final_result": "Resultado final",
-    "complete": "Completado",
     "unchanged_title": "Identificación sin cambios",
     "unchanged_description": "Ningún resultado superó las reglas de confianza, por lo que se mantuvo la identificación existente.",
     "unchanged_reason_no_source_consensus": "Los fotogramas muestreados no coincidieron con suficiente claridad en una sola especie.",
@@ -298,7 +296,6 @@
     "failed_title": "No se pudo completar la reclasificación",
     "failed_description": "El análisis terminó sin producir un resultado utilizable. Motivo técnico: {reason}.",
     "snapshot_fallback_title": "Clasificando desde instantánea",
-    "snapshot_fallback_badge": "Reserva de instantánea",
     "snapshot_fallback_reason_generic": "El clip de vídeo no estaba disponible",
     "snapshot_fallback_reason": {
       "clip_not_retained": "Frigate no conservó el clip de vídeo de este evento.",
@@ -336,7 +333,6 @@
       "auto_video_off": "El análisis automático de vídeo se desactivó antes de analizar esta visita.",
       "auto_video_backlog_expired": "Esta visita esperó más de 24 horas en la cola de vídeo y se descartó para mantener al día las visitas más recientes."
     },
-    "snapshot_scanning": "Escaneo de instantánea",
     "unchanged_reason_out_of_range": "El modelo nombró una especie que eBird nunca ha registrado en tu región, así que se mantuvo la identificación existente."
   },
   "ai": {
@@ -541,10 +537,10 @@
     "bar_waiting": "Fotograma {position}: aún sin leer",
     "waiting": "Esperando el primer fotograma",
     "best": "Más claro hasta ahora: fotograma {position}, {label} {score}%",
-    "legend_strong": "80% o más",
-    "legend_moderate": "50 a 79%",
-    "legend_weak": "Menos del 50%",
-    "frames_unit": "fotogramas"
+    "best_final": "Más claro: fotograma {position}, {label} {score}%",
+    "frames_unit": "fotogramas",
+    "partly_shown": "Terminado. Aquí se muestran {shown} de {total} fotogramas",
+    "bar_missing": "Fotograma {position}: no llegó ninguna lectura a esta página"
   },
   "identified_by_owner": "Identificado por el propietario",
   "moved_to_garden": "Movida al jardín. El registro de ave está oculto; vuelve a mostrarlo desde Ocultas para restaurarlo.",

@@ -282,7 +282,6 @@
   "reclassification": {
     "unchanged_reason_non_bird": "模型识别到的不是鸟类，因此保留了原有识别结果。",
     "analysis": "分析",
-    "ai_analysis": "AI 分析",
     "frame_progress": "帧 {current}/{total}",
     "model": "模型：{name}",
     "done": "完成",
@@ -290,7 +289,6 @@
     "auto_video_source": "自动视频分析",
     "auto_video_source_hint": "结果已根据剪辑帧进一步优化。",
     "final_result": "最终结果",
-    "complete": "已完成",
     "unchanged_title": "识别结果未更改",
     "unchanged_description": "没有结果达到置信度规则，因此保留了现有识别结果。",
     "unchanged_reason_no_source_consensus": "采样帧未能充分一致地指向同一物种。",
@@ -298,7 +296,6 @@
     "failed_title": "无法完成重新分类",
     "failed_description": "分析在得到可用结果前结束。技术原因：{reason}。",
     "snapshot_fallback_title": "正在根据快照分类",
-    "snapshot_fallback_badge": "回退到快照",
     "snapshot_fallback_reason_generic": "视频片段不可用",
     "snapshot_fallback_reason": {
       "clip_not_retained": "Frigate 未保留此事件的视频片段。",
@@ -336,7 +333,6 @@
       "auto_video_off": "在此访问开始分析前自动视频分析已关闭。",
       "auto_video_backlog_expired": "此访问在视频分析队列中等待超过24小时，已自动清理以保持最新访问的时效性。"
     },
-    "snapshot_scanning": "正在扫描快照",
     "unchanged_reason_out_of_range": "模型给出的物种 eBird 从未在你所在地区记录过，因此保留了现有识别。"
   },
   "ai": {
@@ -541,10 +537,10 @@
     "bar_waiting": "第 {position} 帧：尚未读取",
     "waiting": "正在等待第一帧",
     "best": "目前最清晰：第 {position} 帧，{label} {score}%",
-    "legend_strong": "80% 及以上",
-    "legend_moderate": "50% 至 79%",
-    "legend_weak": "低于 50%",
-    "frames_unit": "帧"
+    "best_final": "最清晰：第 {position} 帧，{label} {score}%",
+    "frames_unit": "帧",
+    "partly_shown": "已完成。此处显示 {total} 帧中的 {shown} 帧",
+    "bar_missing": "第 {position} 帧：此页面未收到结果"
   },
   "identified_by_owner": "由所有者识别",
   "moved_to_garden": "已移至花园。该鸟类记录已隐藏；在“已隐藏”中重新显示即可恢复。",

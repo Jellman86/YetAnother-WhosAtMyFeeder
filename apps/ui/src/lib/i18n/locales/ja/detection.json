@@ -282,7 +282,6 @@
   "reclassification": {
     "unchanged_reason_non_bird": "モデルが鳥以外を識別したため、既存の識別結果を保持しました。",
     "analysis": "解析",
-    "ai_analysis": "AI解析",
     "frame_progress": "フレーム {current}/{total}",
     "model": "モデル: {name}",
     "done": "完了",
@@ -290,7 +289,6 @@
     "auto_video_source": "自動動画解析",
     "auto_video_source_hint": "クリップのフレームから結果を補正しました。",
     "final_result": "最終結果",
-    "complete": "完了",
     "unchanged_title": "識別結果は変更されませんでした",
     "unchanged_description": "信頼度の基準を満たす結果がなかったため、既存の識別結果を維持しました。",
     "unchanged_reason_no_source_consensus": "抽出したフレームで、1つの種に十分強く一致しませんでした。",
@@ -298,7 +296,6 @@
     "failed_title": "再分類を完了できませんでした",
     "failed_description": "使用可能な結果が得られる前に解析が終了しました。技術的な理由：{reason}。",
     "snapshot_fallback_title": "スナップショットから分類中",
-    "snapshot_fallback_badge": "スナップショットへフォールバック",
     "snapshot_fallback_reason_generic": "動画クリップを利用できませんでした",
     "snapshot_fallback_reason": {
       "clip_not_retained": "Frigate がこのイベントの動画クリップを保持していません。",
@@ -336,7 +333,6 @@
       "auto_video_off": "この訪問が解析される前に自動動画解析が無効になりました。",
       "auto_video_backlog_expired": "この訪問は動画解析の待機列で24時間以上経過したため、新しい訪問を優先して取り消されました。"
     },
-    "snapshot_scanning": "スナップショットをスキャン中",
     "unchanged_reason_out_of_range": "モデルが挙げた種は eBird があなたの地域で一度も記録していないため、既存の識別を維持しました。"
   },
   "ai": {
@@ -541,10 +537,10 @@
     "bar_waiting": "フレーム {position}: 未読み取り",
     "waiting": "最初のフレームを待っています",
     "best": "これまでで最も鮮明: フレーム {position}、{label} {score}%",
-    "legend_strong": "80%以上",
-    "legend_moderate": "50〜79%",
-    "legend_weak": "50%未満",
-    "frames_unit": "フレーム"
+    "best_final": "最も鮮明: フレーム {position}、{label} {score}%",
+    "frames_unit": "フレーム",
+    "partly_shown": "完了しました。{total} フレーム中 {shown} フレームを表示しています",
+    "bar_missing": "フレーム {position}: このページに結果が届きませんでした"
   },
   "identified_by_owner": "所有者が判定",
   "moved_to_garden": "庭に移動しました。鳥の記録は非表示です。「非表示」から再表示すると元に戻せます。",

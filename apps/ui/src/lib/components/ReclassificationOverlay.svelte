@@ -1,21 +1,23 @@
 <script lang="ts">
-    import { fade, scale } from 'svelte/transition';
+    import { fade } from 'svelte/transition';
     import { _ } from 'svelte-i18n';
-    import { getThumbnailUrl, fetchClassifierStatus } from '../api';
+    import { getThumbnailUrl } from '../api';
     import type { VideoClassificationSourceEvidence } from '../api';
     import type { ReclassificationProgress } from '../stores/detections.svelte';
     import SnapshotAnalysisScanner from './SnapshotAnalysisScanner.svelte';
     import FrameScanRibbon from './FrameScanRibbon.svelte';
+    import StatusChip from './ui/StatusChip.svelte';
 
     import { finalResult, liveLabelNames } from '../live-label-names';
     import { detectionsStore } from '../stores/detections.svelte';
     import { settingsStore } from '../stores/settings.svelte';
     import { formatSnapshotFallbackReason } from '../utils/snapshot-fallback-reason';
 
-    let { progress, small = false }: {
-        progress: ReclassificationProgress;
-        small?: boolean;
-    } = $props();
+    /**
+     * The record while its bird is being read again: the picture the model is looking at, the bird it
+     * sees there, and how far it has come. Once the run ends the same place holds the result.
+     */
+    let { progress }: { progress: ReclassificationProgress } = $props();
 
     type FrameResult = ReclassificationProgress['frameResults'][number];
     function hasFrameResult(frame: FrameResult | undefined): frame is FrameResult {
@@ -35,22 +37,13 @@
     let isNoResult = $derived(isComplete && progress.outcome === 'no_result');
     let isFailed = $derived(isComplete && progress.outcome === 'failed');
     let finalTopResult = $derived(isNoResult || isFailed ? null : finalResult(progress.results));
-    let currentFrameThumb = $derived(latestFrame?.thumb || null);
-    let backdropImageUrl = $derived.by(() => {
-        if (currentFrameThumb) return `data:image/jpeg;base64,${currentFrameThumb}`;
-        if (!small && progress.eventId) return getThumbnailUrl(progress.eventId);
-        return null;
-    });
-    let safeCurrentFrame = $derived(Number.isFinite(progress.currentFrame) ? Math.max(0, Math.floor(progress.currentFrame)) : 0);
-    let safeTotalFrames = $derived(
-        Number.isFinite(progress.totalFrames)
-            ? Math.max(1, Math.floor(progress.totalFrames))
-            : 1
+    let isSnapshot = $derived(
+        (progress.strategy ?? '').toLowerCase() === 'snapshot' || (progress.fallbackFrom ?? '').toLowerCase() === 'video'
     );
-    let progressPercent = $derived(Math.max(0, Math.min(100, Math.round((safeCurrentFrame / safeTotalFrames) * 100))));
-    let modelLabel = $derived(progress.modelName || null);
+    let hasFallenBackToSnapshot = $derived((progress.fallbackFrom ?? '').toLowerCase() === 'video');
+    let isAutoVideoReclassification = $derived((progress.strategy ?? '').toLowerCase() === 'auto_video');
     // The frame just read while the run goes on, then only its result: a run that ended without one names no bird.
-    let shownReading = $derived(isComplete ? finalTopResult : latestFrame);
+    let shownReading = $derived(isComplete ? finalTopResult : isSnapshot ? null : latestFrame);
     let displayLabel = $derived(
         shownReading
             ? $liveLabelNames(shownReading.label, shownReading.names, settingsStore.displayCommonNames, settingsStore.scientificNamePrimary)
@@ -59,10 +52,16 @@
     let displayScorePercent = $derived(
         typeof shownReading?.score === 'number' ? Math.round(shownReading.score * 100) : null
     );
-    let progressStrategy = $derived((progress.strategy || '').toLowerCase());
-    let isAutoVideoReclassification = $derived(progressStrategy === 'auto_video');
-    let hasFallenBackToSnapshot = $derived(
-        (progress.fallbackFrom ?? '').toLowerCase() === 'video'
+    // A result is shown with its clearest frame, not with whichever frame happened to come last.
+    let pictureFrame = $derived.by(() => {
+        if (!finalTopResult) return latestFrame;
+        const agreeing = progress.frameResults.filter((frame) => hasFrameResult(frame) && frame.label === finalTopResult.label && frame.thumb);
+        return agreeing.reduce((best, frame) => (frame.score > best.score ? frame : best), agreeing[0]) ?? latestFrame;
+    });
+    let pictureUrl = $derived(
+        !isSnapshot && pictureFrame?.thumb
+            ? `data:image/jpeg;base64,${pictureFrame.thumb}`
+            : progress.eventId ? getThumbnailUrl(progress.eventId) : null
     );
     let strongestEvidence = $derived.by(() => {
         const diagnostics = progress.diagnostics;
@@ -118,32 +117,12 @@
     let autoDismissSecondsRemaining = $state<number | null>(null);
     const AUTO_DISMISS_MS = 30_000;
 
-    let videoInferenceProvider = $state<string | null>(null);
-    let videoInferenceBackend = $state<string | null>(null);
-
-    $effect(() => {
-        let mounted = true;
-        async function fetchProvider() {
-            try {
-                const status = await fetchClassifierStatus();
-                if (mounted) {
-                    videoInferenceProvider = status.active_provider ?? null;
-                    videoInferenceBackend = status.inference_backend ?? null;
-                }
-            } catch (e) {
-                // ignore
-            }
-        }
-        void fetchProvider();
-        return () => { mounted = false; };
-    });
-
     function handleDismiss() {
         detectionsStore.dismissReclassification(progress.eventId);
     }
 
     $effect(() => {
-        if (small || !isComplete || typeof window === 'undefined') return;
+        if (!isComplete || typeof window === 'undefined') return;
         autoDismissSecondsRemaining = Math.ceil(AUTO_DISMISS_MS / 1000);
         const deadline = Date.now() + AUTO_DISMISS_MS;
         const timer = window.setTimeout(() => {
@@ -167,341 +146,102 @@
 
 </script>
 
-<div 
-    class="absolute inset-0 z-20 flex flex-col items-center {small ? 'justify-center overflow-hidden p-3' : 'justify-start overflow-y-auto overflow-x-hidden p-4 sm:p-6'} border border-line rounded-xl"
+<div
+    class="absolute inset-0 z-20 overflow-y-auto overflow-x-hidden bg-surface"
+    data-analysis-screen
     transition:fade={{ duration: 200 }}
 >
-    <!-- Current frame backdrop -->
-    <!-- One flat veil, so the words over the record stay legible without a wash or a blurred copy of the frame. -->
-    <div class="absolute inset-0 bg-surface"></div>
+    <div class="mx-auto flex min-h-full w-full max-w-2xl flex-col justify-center gap-6 p-5 sm:p-8">
+        <div class="flex flex-col gap-5 sm:flex-row sm:items-center sm:gap-6">
+            <div class="aspect-4/3 w-full shrink-0 sm:w-72">
+                <SnapshotAnalysisScanner imageUrl={pictureUrl} scanning={isSnapshot && !isComplete} />
+            </div>
 
-    <div class="relative w-full {small ? '' : 'max-w-4xl h-full'} flex flex-col items-center {small ? 'gap-2' : 'gap-5'}">
-        
-        {#if !small}
-            <div class="flex-1 w-full flex items-center justify-center">
-                <div class="w-full max-w-xl flex flex-col items-center gap-4">
-                    <!-- Circular Progress (Large mode) -->
-                    <div class="relative flex items-center justify-center" in:scale>
-                        <svg class="w-24 h-24 transform -rotate-90">
-                            <circle
-                                cx="48"
-                                cy="48"
-                                r="40"
-                                stroke="currentColor"
-                                stroke-width="6"
-                                fill="transparent"
-                                class="text-strong"
-                            />
-                            <circle
-                                cx="48"
-                                cy="48"
-                                r="40"
-                                stroke="currentColor"
-                                stroke-width="6"
-                                fill="transparent"
-                                stroke-dasharray={251.2}
-                                stroke-dashoffset={251.2 - (251.2 * progressPercent) / 100}
-                                stroke-linecap="round"
-                                class="text-accent-ink transition-all duration-500 ease-out"
-                            />
-                        </svg>
-                        <div class="absolute inset-0 flex flex-col items-center justify-center">
-                            <span class="text-2xl font-bold text-strong">{progressPercent}%</span>
-                            <span class="text-3xs font-bold text-accent-ink leading-none">
-                                {isComplete
-                                    ? $_('detection.reclassification.complete', { default: 'Complete' })
-                                    : $_('detection.reclassification.analysis')}
-                            </span>
-                        </div>
-                    </div>
-
-                    <!-- Live Label Feedback -->
-                    <div class="flex flex-col items-center gap-1 min-h-[64px] px-4">
-                        {#if !isComplete}
-                            <div class="flex items-center gap-2 mb-1.5">
-                                <span class="px-2 py-0.5 rounded-md bg-accent-soft border border-accent-line/40 text-3xs font-bold text-accent-ink flex items-center gap-1.5">
-                                    {#if videoInferenceProvider}
-                                        <svg class="w-3 h-3 text-accent-ink shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                            <title>{videoInferenceProvider}</title>
-                                            <rect x="4" y="4" width="16" height="16" rx="2" ry="2"></rect>
-                                            <rect x="9" y="9" width="6" height="6"></rect>
-                                            <line x1="9" y1="1" x2="9" y2="4"></line>
-                                            <line x1="15" y1="1" x2="15" y2="4"></line>
-                                            <line x1="9" y1="20" x2="9" y2="23"></line>
-                                            <line x1="15" y1="20" x2="15" y2="23"></line>
-                                            <line x1="20" y1="9" x2="23" y2="9"></line>
-                                            <line x1="20" y1="14" x2="23" y2="14"></line>
-                                            <line x1="1" y1="9" x2="4" y2="9"></line>
-                                            <line x1="1" y1="14" x2="4" y2="14"></line>
-                                        </svg>
-                                    {/if}
-                                    <span>{$_('detection.reclassification.frame_progress', { values: { current: safeCurrentFrame, total: safeTotalFrames } })}</span>
-                                </span>
-                                {#if progress.ramUsage}
-                                    <span class="px-2 py-0.5 rounded-md bg-surface-raised border border-line text-3xs font-bold text-ink flex items-center gap-1.5" title={$_('jobs.system_ram_usage', { default: 'System RAM usage' })}>
-                                        <svg class="w-3 h-3 text-muted shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                            <path d="M4 6h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z"/>
-                                            <path d="M6 22v-4"/>
-                                            <path d="M10 22v-4"/>
-                                            <path d="M14 22v-4"/>
-                                            <path d="M18 22v-4"/>
-                                            <path d="M6 6V2"/>
-                                            <path d="M10 6V2"/>
-                                            <path d="M14 6V2"/>
-                                            <path d="M18 6V2"/>
-                                        </svg>
-                                        <span>{progress.ramUsage}</span>
-                                    </span>
-                                {/if}
-                            </div>
-                        {/if}
-                        {#if isAutoVideoReclassification}
-                            <span
-                                class="px-2 py-0.5 rounded-md bg-surface-raised border border-line text-3xs font-bold text-ink mb-1.5"
-                                title={$_('detection.reclassification.auto_video_source_hint', { default: 'Automatic video reclassification queue (including Analyze Unknowns).' })}
-                            >
-                                {$_('detection.reclassification.auto_video_source', { default: 'Auto Video' })}
-                            </span>
-                        {/if}
-                        {#if hasFallenBackToSnapshot && !isComplete}
-                            <div class="w-full max-w-md px-3 py-2 rounded-lg bg-surface-raised border border-line text-strong mb-2 flex items-start gap-2" role="status">
-                                <svg class="w-4 h-4 shrink-0 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                    <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
-                                    <line x1="12" y1="9" x2="12" y2="13"/>
-                                    <line x1="12" y1="17" x2="12.01" y2="17"/>
-                                </svg>
-                                <div class="flex flex-col gap-0.5 min-w-0">
-                                    <span class="text-3xs font-bold">
-                                        {$_('detection.reclassification.snapshot_fallback_title', { default: 'Classifying from snapshot' })}
-                                    </span>
-                                    <span class="text-2xs font-semibold leading-snug">
-                                        {formatFallbackReason(progress.fallbackReason)}
-                                    </span>
-                                </div>
-                            </div>
-                        {/if}
-                        {#if isNoResult}
-                            <div class="w-full max-w-md border-y border-line py-3 text-left" role="status">
-                                <div class="flex items-start gap-3">
-                                    <svg class="mt-0.5 h-5 w-5 shrink-0 text-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                        <path d="M8 12h8"/>
-                                        <circle cx="12" cy="12" r="9"/>
-                                    </svg>
-                                    <div class="min-w-0">
-                                        <p class="text-sm font-bold text-strong">
-                                            {$_('detection.reclassification.unchanged_title', { default: 'Identification unchanged' })}
-                                        </p>
-                                        <p class="mt-1 text-xs font-medium leading-relaxed text-muted">
-                                            {formatTerminalReason(progress.reason)}
-                                        </p>
-                                        {#if strongestEvidence}
-                                            <p class="mt-2 text-2xs font-semibold text-muted">
-                                                {$_('detection.reclassification.unchanged_evidence', {
-                                                    default: 'Best evidence: {confident} of {independent} independent moments could vote; the leading species matched {supporting} and needed {required}.',
-                                                    values: {
-                                                        confident: strongestEvidence.confident_frames,
-                                                        independent: strongestEvidence.independent_frames ?? strongestEvidence.evaluated_frames,
-                                                        supporting: strongestEvidence.top_candidates?.[0]?.supporting_frames ?? 0,
-                                                        required: strongestEvidence.required_supporting_frames
-                                                    }
-                                                })}
-                                            </p>
-                                        {/if}
-                                    </div>
-                                </div>
-                            </div>
-                        {:else if isFailed}
-                            <div class="w-full max-w-md border-y border-status-fail-line/60 py-3 text-left" role="alert">
-                                <p class="text-sm font-bold text-strong">
-                                    {$_('detection.reclassification.failed_title', { default: 'Reclassification could not finish' })}
-                                </p>
-                                <p class="mt-1 text-xs font-medium leading-relaxed text-muted">
-                                    {formatTerminalReason(progress.reason)}
-                                </p>
-                            </div>
-                        {/if}
-                        {#if displayLabel}
-                            <div class="flex flex-col items-center" transition:fade>
-                                {#if isComplete && finalTopResult}
-                                    <span class="px-2 py-0.5 rounded-md bg-status-ok-soft border border-status-ok-line/40 text-3xs font-bold text-status-ok mb-1.5">
-                                        {$_('detection.reclassification.final_result', { default: 'Final result' })}
-                                    </span>
-                                {/if}
-                                <span class="text-base font-bold text-strong truncate max-w-[260px] drop-shadow-md text-center">
-                                    {displayLabel}
-                                </span>
-                                {#if displayScorePercent !== null}
-                                    <span class="text-3xs font-bold text-muted mt-1">
-                                        {displayScorePercent}%
-                                    </span>
-                                {/if}
-                            </div>
-                        {/if}
-                        {#if modelLabel}
-                            <span class="text-3xs font-bold text-muted mt-1">
-                                {$_('detection.reclassification.model', { values: { name: modelLabel } })}
-                            </span>
-                        {/if}
-                        {#if isComplete}
-                            <div in:scale={{ delay: 300 }} class="mt-4 w-full max-w-sm space-y-2">
-                                <button 
-                                    onclick={handleDismiss}
-                                    class="w-full py-2.5 bg-accent hover:bg-accent-hover text-accent-fg font-bold text-xs rounded-xl transition-all shadow-lg shadow-accent-line/40 border border-line-soft "
-                                >
-                                    {$_('detection.reclassification.done')}
-                                </button>
-                                {#if autoDismissSecondsRemaining !== null}
-                                    <div class="rounded-xl border border-line-soft bg-surface-sunken px-3 py-2">
-                                        <div class="flex items-center justify-between gap-3 text-3xs font-bold text-muted">
-                                            <span>{$_('common.close', { default: 'Close' })}</span>
-                                            <span>{$_('detection.reclassification.auto_close_in', { default: 'Auto closes in {seconds}s', values: { seconds: autoDismissSecondsRemaining } })}</span>
-                                        </div>
-                                        <div class="mt-2 h-1.5 rounded-full bg-surface-raised overflow-hidden">
-                                            <div
-                                                class="h-full rounded-full bg-status-info-line transition-all duration-500 ease-linear motion-reduce:transition-none"
-                                                style={`width: ${Math.max(0, Math.min(100, ((autoDismissSecondsRemaining ?? 0) / 30) * 100))}%`}
-                                            ></div>
-                                        </div>
-                                    </div>
-                                {/if}
-                            </div>
+            <div class="min-h-32 min-w-0 flex-1 space-y-2 sm:min-h-0">
+                {#if isNoResult}
+                    <div class="space-y-2" role="status">
+                        <p class="font-display text-2xl font-bold text-strong wrap-break-word">
+                            {$_('detection.reclassification.unchanged_title', { default: 'Identification unchanged' })}
+                        </p>
+                        <p class="text-sm text-ink">{formatTerminalReason(progress.reason)}</p>
+                        {#if strongestEvidence}
+                            <p class="text-sm text-muted">
+                                {$_('detection.reclassification.unchanged_evidence', {
+                                    default: 'Best evidence: {confident} of {independent} independent moments could vote; the leading species matched {supporting} and needed {required}.',
+                                    values: {
+                                        confident: strongestEvidence.confident_frames,
+                                        independent: strongestEvidence.independent_frames ?? strongestEvidence.evaluated_frames,
+                                        supporting: strongestEvidence.top_candidates?.[0]?.supporting_frames ?? 0,
+                                        required: strongestEvidence.required_supporting_frames
+                                    }
+                                })}
+                            </p>
                         {/if}
                     </div>
-                </div>
-            </div>
-        {:else}
-            <!-- Compact Progress (Small mode) -->
-            <div class="flex items-center justify-between w-full mb-1">
-                <div class="flex items-center gap-1.5 min-w-0">
-                    <div class="w-1.5 h-1.5 rounded-full bg-status-info-line {isComplete ? '' : 'animate-ping'}"></div>
-                    <span class="text-3xs font-bold text-strong ">
-                        {isNoResult
-                            ? $_('detection.reclassification.unchanged_title', { default: 'Identification unchanged' })
-                            : isFailed
-                                ? $_('detection.reclassification.failed_title', { default: 'Reclassification could not finish' })
-                                : hasFallenBackToSnapshot
-                                    ? $_('detection.reclassification.snapshot_fallback_title', { default: 'Classifying from snapshot' })
-                                    : $_('detection.reclassification.ai_analysis')}
-                    </span>
-                    {#if hasFallenBackToSnapshot}
-                        <span
-                            class="px-1.5 py-0.5 rounded-md border border-line bg-surface-raised text-3xs font-bold text-ink"
-                            title={formatFallbackReason(progress.fallbackReason)}
-                        >
-                            {$_('detection.reclassification.snapshot_fallback_badge', { default: 'Snapshot fallback' })}
-                        </span>
+                {:else if isFailed}
+                    <div class="space-y-2" role="alert">
+                        <p class="font-display text-2xl font-bold text-strong wrap-break-word">
+                            {$_('detection.reclassification.failed_title', { default: 'Reclassification could not finish' })}
+                        </p>
+                        <p class="text-sm text-ink">{formatTerminalReason(progress.reason)}</p>
+                    </div>
+                {:else}
+                    {#if isComplete && finalTopResult}
+                        <StatusChip tone="ok" label={$_('detection.reclassification.final_result', { default: 'Final result' })} />
+                    {:else}
+                        <p class="text-sm font-semibold text-muted">
+                            {$_('detection.card_analysis.title', { default: 'Analysing this capture' })}
+                        </p>
                     {/if}
-                    {#if isAutoVideoReclassification}
-                        <span
-                            class="px-1.5 py-0.5 rounded-md border border-line bg-surface-raised text-3xs font-bold text-ink"
-                            title={$_('detection.reclassification.auto_video_source_hint', { default: 'Automatic video reclassification queue (including Analyze Unknowns).' })}
-                        >
-                            {$_('detection.reclassification.auto_video_source', { default: 'Auto Video' })}
-                        </span>
-                    {/if}
-                </div>
-                <span class="text-xs font-bold text-accent-ink">{progressPercent}%</span>
-            </div>
-        {/if}
 
-        <!-- Live Label Feedback -->
-        <div class="flex flex-col items-center gap-1 {small ? 'min-h-0' : 'min-h-[64px]'} {small ? '' : 'px-4'} {small ? '' : 'hidden'}">
-            {#if displayLabel}
-                <div class="flex flex-col items-center" transition:fade>
-                    {#if !small && !isComplete}
-                        <div class="flex items-center gap-2 mb-1.5">
-                            <span class="px-2 py-0.5 rounded-md bg-accent-soft border border-accent-line/40 text-3xs font-bold text-accent-ink flex items-center gap-1.5">
-                                {#if videoInferenceProvider}
-                                    <svg class="w-3 h-3 text-accent-ink shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                        <title>{videoInferenceProvider}</title>
-                                        <rect x="4" y="4" width="16" height="16" rx="2" ry="2"></rect>
-                                        <rect x="9" y="9" width="6" height="6"></rect>
-                                        <line x1="9" y1="1" x2="9" y2="4"></line>
-                                        <line x1="15" y1="1" x2="15" y2="4"></line>
-                                        <line x1="9" y1="20" x2="9" y2="23"></line>
-                                        <line x1="15" y1="20" x2="15" y2="23"></line>
-                                        <line x1="20" y1="9" x2="23" y2="9"></line>
-                                        <line x1="20" y1="14" x2="23" y2="14"></line>
-                                        <line x1="1" y1="9" x2="4" y2="9"></line>
-                                        <line x1="1" y1="14" x2="4" y2="14"></line>
-                                    </svg>
-                                {/if}
-                                <span>{$_('detection.reclassification.frame_progress', { values: { current: safeCurrentFrame, total: safeTotalFrames } })}</span>
-                            </span>
-                            {#if progress.ramUsage}
-                                <span class="px-2 py-0.5 rounded-md bg-surface-raised border border-line text-3xs font-bold text-ink flex items-center gap-1.5" title={$_('jobs.system_ram_usage', { default: 'System RAM usage' })}>
-                                    <svg class="w-3 h-3 text-muted shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                        <path d="M4 6h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z"/>
-                                        <path d="M6 22v-4"/>
-                                        <path d="M10 22v-4"/>
-                                        <path d="M14 22v-4"/>
-                                        <path d="M18 22v-4"/>
-                                        <path d="M6 6V2"/>
-                                        <path d="M10 6V2"/>
-                                        <path d="M14 6V2"/>
-                                        <path d="M18 6V2"/>
-                                    </svg>
-                                    <span>{progress.ramUsage}</span>
-                                </span>
+                    {#if displayLabel}
+                        <p class="font-display text-3xl font-bold leading-tight text-strong line-clamp-2 wrap-break-word">{displayLabel}</p>
+                    {:else if isSnapshot && !isComplete}
+                        <div class="space-y-2" role="status">
+                            <p class="font-display text-2xl font-bold text-strong wrap-break-word">
+                                {$_('detection.reclassification.snapshot_fallback_title', { default: 'Classifying from snapshot' })}
+                            </p>
+                            {#if hasFallenBackToSnapshot}
+                                <p class="text-sm text-ink">{formatFallbackReason(progress.fallbackReason)}</p>
                             {/if}
                         </div>
                     {/if}
-                    {#if !small && isComplete && finalTopResult}
-                        <span class="px-2 py-0.5 rounded-md bg-status-ok-soft border border-status-ok-line/40 text-3xs font-bold text-status-ok mb-1.5">
-                            {$_('detection.reclassification.final_result', { default: 'Final result' })}
-                        </span>
+                    {#if displayScorePercent !== null}
+                        <p class="text-sm text-muted">
+                            {$_('detection.fact_species_match', { default: 'Species match' })}
+                            <span class="font-semibold text-strong">{displayScorePercent}%</span>
+                        </p>
                     {/if}
-                    <span class="{small ? 'text-3xs' : 'text-base'} font-bold text-strong truncate max-w-[200px] drop-shadow-md">
-                        {displayLabel}
-                    </span>
-                    {#if !small && displayScorePercent !== null}
-                        <span class="text-3xs font-bold text-muted mt-1">
-                            {displayScorePercent}%
-                        </span>
-                    {/if}
-                </div>
-            {/if}
-            {#if modelLabel && !small}
-                <span class="text-3xs font-bold text-muted mt-1">
-                    {$_('detection.reclassification.model', { values: { name: modelLabel } })}
-                </span>
-            {/if}
-            {#if isComplete && !small}
-                <div in:scale={{ delay: 300 }} class="mt-4 w-full">
-                    <button 
-                        onclick={handleDismiss}
-                        class="w-full py-2.5 bg-accent hover:bg-accent-hover text-accent-fg font-bold text-xs rounded-xl transition-all shadow-lg shadow-accent-line/40 border border-line-soft "
-                    >
-                        {$_('detection.reclassification.done')}
-                    </button>
-                </div>
-            {/if}
-        </div>
+                {/if}
 
-        {#if !small}
-            <div class="mt-auto w-full pt-3">
-                {#if hasFallenBackToSnapshot}
-                    <SnapshotAnalysisScanner
-                        {progress}
-                        imageUrl={backdropImageUrl}
-                        variant="overlay"
-                        showFooter={false}
-                    />
-                {:else}
-                    <FrameScanRibbon {progress} variant="overlay" />
+                {#if progress.modelName}
+                    <p class="text-xs text-muted wrap-break-word">
+                        {$_('detection.reclassification.model', { values: { name: progress.modelName } })}
+                    </p>
+                {/if}
+                {#if isAutoVideoReclassification}
+                    <p class="text-xs text-muted" title={$_('detection.reclassification.auto_video_source_hint', { default: 'Automatic video reclassification queue (including Analyze Unknowns).' })}>
+                        {$_('detection.reclassification.auto_video_source', { default: 'Auto Video' })}
+                    </p>
                 {/if}
             </div>
-        {:else}
-            {#if hasFallenBackToSnapshot}
-                <SnapshotAnalysisScanner
-                    {progress}
-                    imageUrl={backdropImageUrl}
-                    variant="compact"
-                    showFooter={false}
-                />
-            {:else}
-                <FrameScanRibbon {progress} variant="compact" />
-            {/if}
+        </div>
+
+        {#if !isSnapshot}
+            <FrameScanRibbon {progress} variant="overlay" />
+        {/if}
+
+        {#if isComplete}
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <button type="button" onclick={handleDismiss} class="btn btn-primary min-w-32">
+                    {$_('detection.reclassification.done')}
+                </button>
+                {#if autoDismissSecondsRemaining !== null}
+                    <p class="text-sm text-muted">
+                        {$_('detection.reclassification.auto_close_in', { default: 'Auto closes in {seconds}s', values: { seconds: autoDismissSecondsRemaining } })}
+                    </p>
+                {/if}
+            </div>
         {/if}
     </div>
 </div>
