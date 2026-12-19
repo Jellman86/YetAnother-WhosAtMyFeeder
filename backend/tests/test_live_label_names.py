@@ -473,6 +473,44 @@ async def test_cancelled_run_awaits_stream_and_naming_cleanup_before_returning(m
 
 
 @pytest.mark.asyncio
+async def test_a_shutdown_during_a_failed_runs_cleanup_is_not_swallowed(monkeypatch):
+    """A worker stopped while its timed-out run unwinds must still see the cancellation."""
+    from app.services import live_label_names
+
+    started, unwinding, unwound = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def slow_lookup(_keys, **_kwargs):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            unwinding.set()
+            await unwound.wait()
+
+    monkeypatch.setattr(live_label_names, "resolve_live_label_names", slow_lookup)
+
+    async def noop(_message):
+        pass
+
+    async def worker():
+        try:
+            async with live_label_names.RunProgressStream(noop) as stream:
+                stream.publish({"current_frame": 1, "top_label": "Great tit"})
+                await started.wait()
+                raise TimeoutError
+        except TimeoutError:
+            return "carried on"
+
+    task = asyncio.create_task(worker())
+    await unwinding.wait()
+    task.cancel()
+    await asyncio.sleep(0)
+    unwound.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+@pytest.mark.asyncio
 async def test_normal_close_awaits_cancelled_late_naming_cleanup_before_returning(monkeypatch):
     """A late naming task still unwinding when the run ends finishes cleanup before close returns."""
     from app.services import live_label_names

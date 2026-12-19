@@ -239,13 +239,10 @@ class RunProgressStream:
     async def _abort(self) -> None:
         """Stop immediately on error or cancellation and await full task and naming cleanup."""
         self._closed = True
-        if not self._task.done():
-            self._task.cancel()
-        try:
-            await self._task
-        except asyncio.CancelledError:
-            pass
-        except Exception as exc:
+        self._task.cancel()
+        # Waited on rather than awaited, so a cancellation of the caller is never taken for the stream's own.
+        await asyncio.wait({self._task})
+        if not self._task.cancelled() and (exc := self._task.exception()):
             log.warning("Reclassification progress stream failed during abort", error=str(exc) or type(exc).__name__)
 
     async def __aenter__(self) -> "RunProgressStream":
