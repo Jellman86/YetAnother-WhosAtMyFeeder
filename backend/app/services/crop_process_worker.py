@@ -9,8 +9,6 @@ from typing import Any
 
 from app.services.crop_process_protocol import (
     DEVICE_FAILURE_CODES,
-    decode_array,
-    encode_array,
     read_message,
     write_message,
 )
@@ -125,13 +123,12 @@ def main() -> None:
         )
         while True:
             request = requests.get()
-            feeds = {name: decode_array(value) for name, value in request["feeds"].items()}
-            outputs = session.run(None, feeds)
+            outputs = session.run(None, request["feeds"])
             if "CUDAExecutionProvider" in session.get_providers():
                 from app.utils.cuda_runtime import verify_cuda_session_provider
 
                 verify_cuda_session_provider(session)
-            write_message(writer, {"outputs": [encode_array(value) for value in outputs]})
+            write_message(writer, {"results": list(outputs)})
     except BaseException as error:
         # Keep the original exception/traceback/native references alive until
         # os._exit: clearing them killed the API during GPU-to-CPU fallback.

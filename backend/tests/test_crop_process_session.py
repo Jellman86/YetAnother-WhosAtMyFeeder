@@ -21,7 +21,7 @@ def child_module_path(monkeypatch):
 def child(tmp_path):
     script = tmp_path / "detector.py"
     script.write_text("""import json, os, sys, time
-from app.services.crop_process_protocol import encode_array, decode_array, read_message, write_message
+from app.services.crop_process_protocol import read_message, write_message
 try:
  import resource
  resource.setrlimit(resource.RLIMIT_CORE,(0,0))
@@ -44,8 +44,7 @@ while True:
  if mode.endswith('error'):
   write_message(sys.stdout.buffer,{'error':'inference_failed','device_error':'CL_EXEC_STATUS_ERROR_FOR_EVENTS_IN_WAIT_LIST'})
   os._exit(3)
- value=decode_array(request['feeds']['images'])
- write_message(sys.stdout.buffer,{'outputs':[encode_array(value+1)]})
+ write_message(sys.stdout.buffer,{'results':[request['feeds']['images']+1]})
 """)
     return [sys.executable, str(script)]
 
@@ -125,30 +124,6 @@ def test_deadline_reaps_child_without_recording_native_crash(tmp_path, child):
         assert not list((tmp_path / "incidents").glob("*.json"))
     finally:
         detector.close()
-
-
-def test_protocol_rejects_object_arrays_and_oversized_headers_before_allocation():
-    import base64
-    from io import BytesIO
-    from app.services.crop_process_protocol import decode_array, encode_array
-
-    with pytest.raises(ValueError):
-        encode_array(np.array([object()], dtype=object))
-    stream = BytesIO()
-    np.lib.format.write_array_header_1_0(stream, {"descr": "<f4", "fortran_order": False, "shape": (2**40,)})
-    with pytest.raises(ValueError):
-        decode_array(base64.b64encode(stream.getvalue()).decode())
-
-
-def test_protocol_preserves_fortran_layout_values_and_rejects_trailing_data():
-    import base64
-    from app.services.crop_process_protocol import decode_array, encode_array
-
-    value = np.asfortranarray(np.arange(12, dtype=np.float32).reshape(3, 4))
-    encoded = encode_array(value)
-    assert np.array_equal(decode_array(encoded), value)
-    with pytest.raises(ValueError):
-        decode_array(base64.b64encode(base64.b64decode(encoded) + b"extra").decode())
 
 
 def test_native_model_loading_is_not_performed_by_the_api_service(tmp_path, monkeypatch):
@@ -326,7 +301,7 @@ main()
 @pytest.mark.asyncio
 async def test_owner_pipe_eof_terminates_worker_even_while_native_inference_is_hung(tmp_path):
     import asyncio
-    from app.services.crop_process_protocol import message_bytes, parse_message
+    from app.services.crop_process_protocol import message_frames, parse_message
 
     script = tmp_path / "hung_native.py"
     script.write_text("""from types import SimpleNamespace
@@ -358,11 +333,11 @@ main()
         stderr=asyncio.subprocess.DEVNULL,
     )
     try:
-        process.stdin.write(message_bytes({"model_path": "unused", "provider": "cpu"}))
+        process.stdin.writelines(message_frames({"model_path": "unused", "provider": "cpu"}))
         await process.stdin.drain()
-        ready = parse_message(await asyncio.wait_for(process.stdout.readline(), 10))
+        ready, _ = parse_message(await asyncio.wait_for(process.stdout.readline(), 10))
         assert ready["ready"]
-        process.stdin.write(message_bytes({"feeds": {}}))
+        process.stdin.writelines(message_frames({"feeds": {}}))
         await process.stdin.drain()
         async with asyncio.timeout(5):
             while not script.with_suffix(".running").exists():
@@ -615,13 +590,13 @@ main()
     owner = tmp_path / "owner.py"
     owner.write_text("""import os, subprocess, sys, time
 from pathlib import Path
-from app.services.crop_process_protocol import message_bytes, read_message
+from app.services.crop_process_protocol import message_frames, read_message
 os.environ['YAWAMF_CROP_OWNER_PID']=str(os.getpid())
 worker=Path(sys.argv[1])
 p=subprocess.Popen([sys.executable,str(worker)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
-p.stdin.write(message_bytes({'model_path':'unused','provider':'cpu'}));p.stdin.flush()
+p.stdin.writelines(message_frames({'model_path':'unused','provider':'cpu'}));p.stdin.flush()
 assert read_message(p.stdout)['ready']
-p.stdin.write(message_bytes({'feeds':{}}));p.stdin.flush()
+p.stdin.writelines(message_frames({'feeds':{}}));p.stdin.flush()
 while not worker.with_suffix('.running').exists(): time.sleep(.01)
 os._exit(0)
 """)
@@ -817,7 +792,7 @@ while True:
 async def test_crop_worker_terminates_cleanly_on_sigterm_even_if_native_runtime_installed_bad_handler(tmp_path):
     import asyncio
     import signal
-    from app.services.crop_process_protocol import message_bytes, parse_message
+    from app.services.crop_process_protocol import message_frames, parse_message
 
     script = tmp_path / "crop_sigterm_clean.py"
     script.write_text("""import atexit, os, signal, sys
@@ -846,9 +821,9 @@ main()
         stderr=asyncio.subprocess.DEVNULL,
     )
     try:
-        process.stdin.write(message_bytes({"model_path": "unused", "provider": "intel_gpu"}))
+        process.stdin.writelines(message_frames({"model_path": "unused", "provider": "intel_gpu"}))
         await process.stdin.drain()
-        ready = parse_message(await asyncio.wait_for(process.stdout.readline(), 10))
+        ready, _ = parse_message(await asyncio.wait_for(process.stdout.readline(), 10))
         assert ready["ready"]
         process.send_signal(signal.SIGTERM)
         assert await asyncio.wait_for(process.wait(), 5) == -signal.SIGTERM

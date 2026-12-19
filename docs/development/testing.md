@@ -326,6 +326,11 @@ hardware qualification. Run them with the normal backend test dependencies:
 PYTHONPATH=backend pytest backend/tests/test_crop_process_session.py -q
 ```
 
+`backend/tests/pure/test_crop_process_protocol.py` covers the messages themselves: pictures
+cross as raw bytes with almost no overhead, values and types are unchanged, and oversized
+or malformed messages are refused before any memory is allocated. A truncated one is an error,
+never a partial result.
+
 ### Native OpenVINO crash reproducer
 
 Verify the application recovery contract separately with real installed weights, from `backend/`:
