@@ -139,6 +139,7 @@ function buildCoordinator(options?: {
         diagnostics: {
             recordError: (input: any) => calls.recordError.push(input)
         },
+        nameLabel: (label) => label,
         syncDiagnosticsWorkspace: options?.syncDiagnosticsWorkspace
             ? () => asGuarded(options.syncDiagnosticsWorkspace!())
             : () => asGuarded((async () => {
@@ -310,6 +311,7 @@ describe('LiveUpdateCoordinator reclassify fallback', () => {
             accessibility: { liveAnnouncements: false },
             announcer: { announce: () => undefined },
             logger: { warn: () => undefined, error: () => undefined, sseEvent: () => undefined },
+            nameLabel: (label) => label,
             diagnostics: { recordError: () => undefined }
         });
 
@@ -617,6 +619,26 @@ describe('LiveUpdateCoordinator reclassify fallback', () => {
         expect(calls.completeReclassification.length).toBe(1);
     });
 
+    it('passes each frame its sampled place and its names, and leaves the clip position out (#1319, #1321)', () => {
+        const { coordinator, calls } = buildCoordinator();
+        coordinator.handlePayload({ type: 'reclassification_started', data: { event_id: 'evt-ru', total_frames: 5, strategy: 'video' } });
+        const frame = {
+            event_id: 'evt-ru', current_frame: 2, total_frames: 5, frame_score: 0.93, top_label: 'Great tit',
+            frame_thumb: 'abc', frame_index: 59, clip_total: 202, model_name: 'Focal', ram_usage: '1 GB'
+        };
+        coordinator.handlePayload({
+            type: 'reclassification_progress',
+            data: { ...frame, top_label_names: { label: 'Great tit', scientific_name: 'Parus major', common_names: { ru: 'Большая синица' } } }
+        });
+        coordinator.handlePayload({ type: 'reclassification_progress', data: frame });
+
+        const names = { label: 'Great tit', scientificName: 'Parus major', commonNames: { ru: 'Большая синица' } };
+        expect(calls.updateReclassificationProgress).toEqual([
+            ['evt-ru', 2, 5, 0.93, 'Great tit', 'abc', 'Focal', '1 GB', names],
+            ['evt-ru', 2, 5, 0.93, 'Great tit', 'abc', 'Focal', '1 GB', null]
+        ]);
+    });
+
     it('settles a no-result reclassification without reporting a failure', () => {
         const { coordinator, calls } = buildCoordinator();
 
@@ -724,7 +746,8 @@ describe('LiveUpdateCoordinator reclassify fallback', () => {
             },
             announcer: { announce: () => undefined },
             accessibility: { liveAnnouncements: false },
-            logger: { sseEvent: () => undefined, warn: () => undefined, error: () => undefined }
+            logger: { sseEvent: () => undefined, warn: () => undefined, error: () => undefined },
+            nameLabel: (label, names) => names?.commonNames.ru ?? label
         });
 
         coordinator.handlePayload({
@@ -747,6 +770,17 @@ describe('LiveUpdateCoordinator reclassify fallback', () => {
             }
         });
         expect(upserts.at(-1)?.message).toBe('Eurasian nuthatch');
+
+        const names = { label: 'Eurasian nuthatch', scientific_name: 'Sitta europaea', common_names: { ru: 'Поползень' } };
+        coordinator.handlePayload({
+            type: 'reclassification_completed',
+            data: {
+                event_id: 'evt-fallback-2',
+                results: [{ label: 'Eurasian nuthatch', score: 0.91, label_names: names }],
+                outcome: 'success'
+            }
+        });
+        expect(upserts.at(-1)?.message).toBe('Поползень');
     });
 
     it('localizes Unknown Bird, empty, null, Unknown, and Background labels in reclassification notifications (#1256)', () => {
@@ -789,7 +823,8 @@ describe('LiveUpdateCoordinator reclassify fallback', () => {
             },
             announcer: { announce: () => undefined },
             accessibility: { liveAnnouncements: false },
-            logger: { sseEvent: () => undefined, warn: () => undefined, error: () => undefined }
+            logger: { sseEvent: () => undefined, warn: () => undefined, error: () => undefined },
+            nameLabel: (label, names) => names?.commonNames.ru ?? label
         });
 
         coordinator.handlePayload({

@@ -1,6 +1,8 @@
 <script lang="ts">
     import { _ } from 'svelte-i18n';
     import type { ReclassificationProgress } from '../stores/detections.svelte';
+    import { liveLabelNames } from '../live-label-names';
+    import { settingsStore } from '../stores/settings.svelte';
     import { frameScan, type FrameScanBar, type FrameScanTone } from '../utils/frame-scan';
 
     /**
@@ -15,7 +17,9 @@
 
     let { progress, variant = 'overlay' }: { progress: ReclassificationProgress; variant?: RibbonVariant } = $props();
 
-    let scan = $derived(frameScan(progress));
+    let scan = $derived(frameScan(progress, (frame) =>
+        $liveLabelNames(frame.label, frame.names, settingsStore.displayCommonNames, settingsStore.scientificNamePrimary)
+    ));
     let roomy = $derived(variant === 'detail' || variant === 'overlay');
     let decorative = $derived(variant === 'backdrop');
     let barsHeightClass = $derived(

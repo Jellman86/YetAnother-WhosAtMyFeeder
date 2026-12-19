@@ -65,8 +65,6 @@
         strategy: 'video',
         currentFrame: read,
         totalFrames: total,
-        frameIndex: read,
-        clipTotal: total,
         frameResults: Array.from({ length: read }, (_, index) => ({ score: scoreAt(index), label: labelAt(index) })),
         status: read >= total ? 'completed' : 'running',
         startedAt: 0,

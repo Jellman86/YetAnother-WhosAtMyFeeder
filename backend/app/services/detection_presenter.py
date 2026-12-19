@@ -191,7 +191,46 @@ async def load_manual_common_name_overrides(
     return by_taxa, by_sci
 
 
+async def load_cached_species_names(
+    db: aiosqlite.Connection,
+    scientific_names: Iterable[str | None],
+    languages: Iterable[str],
+) -> dict[str, dict[str, str]]:
+    """The common names records head these species with, by casefolded scientific name and language.
+
+    The owner's rename stands in every language, then the cached translation, then in English the
+    cached canonical name. Only the cache is read: a name it lacks is left out, never fetched.
+    """
+    wanted = sorted({name.strip().casefold() for name in scientific_names if isinstance(name, str) and name.strip()})
+    tags = [normalize_language(language) for language in languages]
+    if not wanted or not tags:
+        return {}
+    languages_in = ",".join(["?"] * len(tags))
+    found: dict[str, dict[str, str]] = {}
+    for start in range(0, len(wanted), _CACHED_NAMES_CHUNK_SIZE):
+        chunk = wanted[start : start + _CACHED_NAMES_CHUNK_SIZE]
+        async with db.execute(
+            "SELECT LOWER(c.scientific_name), c.common_name, c.manual_common_name, t.language_code, t.common_name"
+            " FROM taxonomy_cache c"
+            f" LEFT JOIN taxonomy_translations t ON t.taxa_id = c.taxa_id AND t.language_code IN ({languages_in})"
+            f" WHERE COALESCE(c.is_not_found, 0) = 0 AND LOWER(c.scientific_name) IN ({','.join(['?'] * len(chunk))})",
+            [*tags, *chunk],
+        ) as cursor:
+            rows = await cursor.fetchall()
+        for scientific, english, renamed, language, translated in rows:
+            names = found.setdefault(str(scientific), {})
+            if str(renamed or "").strip():
+                names.update(dict.fromkeys(tags, str(renamed).strip()))
+                continue
+            if "en" in tags and str(english or "").strip():
+                names["en"] = str(english).strip()
+            if language and language != "en" and str(translated or "").strip():
+                names[str(language)] = str(translated).strip()
+    return found
+
+
 _SQLITE_IN_CHUNK_SIZE = 500
+_CACHED_NAMES_CHUNK_SIZE = 400
 
 
 def _resolve_local_localized_names_sync(
@@ -633,6 +672,12 @@ async def present_detections(
         scientific_names=(*(event.scientific_name for event in events), *reading_scientific_names),
     )
 
+    # A reading is named as the records of its species are, so one record never shows two names for it.
+    cached_reading_names = await load_cached_species_names(db, reading_scientific_names, [normalized_lang])
+
+    def known_reading_name(scientific_key: str | None) -> str | None:
+        return cached_reading_names.get(scientific_key or "", {}).get(normalized_lang)
+
     # Preload localized names for this page to avoid per-row network calls.
     localized_names: dict[int, str] = {}
     taxa_ids = {event.taxa_id for event in events if event.taxa_id and event.taxa_id not in manual_by_taxa}
@@ -931,7 +976,7 @@ async def present_detections(
                                 video_found,
                                 stored_scientific=stored_video_sci,
                                 stored_common=stored_video_common,
-                                manual_common_name=video_manual_override,
+                                known_common_name=video_manual_override or known_reading_name(video_sci_key),
                             )
                         )
 
@@ -949,7 +994,7 @@ async def present_detections(
                                 snap_found,
                                 stored_scientific=snapshot.get("scientific_name"),
                                 stored_common=snapshot.get("common_name"),
-                                manual_common_name=snap_manual_override,
+                                known_common_name=snap_manual_override or known_reading_name(snap_sci_key),
                             )
                         )
 

@@ -10,6 +10,7 @@ import { getErrorMessage, isTransientRequestError } from '../utils/error-handlin
 import { toLocalYMD } from '../utils/date-only';
 import { StaleTracker } from '../utils/stale_tracker';
 import { refreshCoordinator } from './refresh_coordinator.svelte';
+import type { LiveLabelNames } from '../live-label-names';
 import type { AnalysisAnnouncements } from '../app/analysis-announcements';
 import { requestLanguage } from '../i18n/api-language.svelte';
 
@@ -53,9 +54,10 @@ function liveDetectionEntries(detection: Partial<Detection>): [string, unknown][
 
 interface FrameResult {
     score: number;
+    /** The classifier's own label; `names` holds what a reader is shown. */
     label: string;
+    names?: LiveLabelNames | null;
     thumb?: string | null;
-    frameIndex?: number | null;
 }
 
 /** The dashboard store's cancellation keys, distinct from every page's own. */
@@ -69,8 +71,6 @@ export interface ReclassificationProgress {
     strategy?: string | null;
     currentFrame: number;
     totalFrames: number;
-    frameIndex?: number | null;
-    clipTotal?: number | null;
     modelName?: string | null;
     ramUsage?: string | null;
     frameResults: FrameResult[];
@@ -524,10 +524,9 @@ export class DetectionsStore {
         frameScore: number,
         topLabel: string,
         frameThumb?: string | null,
-        frameIndex?: number | null,
-        clipTotal?: number | null,
         modelName?: string | null,
-        ramUsage?: string | null
+        ramUsage?: string | null,
+        topLabelNames?: LiveLabelNames | null
     ) {
         if (!eventId || typeof eventId !== 'string') return;
         const now = Date.now();
@@ -553,8 +552,6 @@ export class DetectionsStore {
                 nextTotalFrames - 1,
                 Math.max(0, (boundedCurrentFrame > 0 ? boundedCurrentFrame : nextCurrentFrame) - 1)
             );
-            const nextFrameIndex = frameIndex ?? existing.frameIndex ?? null;
-            const nextClipTotal = clipTotal ?? existing.clipTotal ?? null;
             const nextModelName = modelName ?? existing.modelName ?? null;
             const nextRamUsage = ramUsage ?? existing.ramUsage ?? null;
             const previousFrame = existing.frameResults[slot];
@@ -564,15 +561,12 @@ export class DetectionsStore {
                 previousFrame &&
                 previousFrame.score === safeFrameScore &&
                 previousFrame.label === safeTopLabel &&
-                previousFrame.thumb === frameThumb &&
-                previousFrame.frameIndex === frameIndex
+                previousFrame.thumb === frameThumb
             );
             if (
                 sameFrameResult &&
                 nextCurrentFrame === existing.currentFrame &&
                 nextTotalFrames === existing.totalFrames &&
-                nextFrameIndex === (existing.frameIndex ?? null) &&
-                nextClipTotal === (existing.clipTotal ?? null) &&
                 nextModelName === (existing.modelName ?? null) &&
                 nextRamUsage === (existing.ramUsage ?? null)
             ) {
@@ -587,15 +581,13 @@ export class DetectionsStore {
             frameResults[slot] = {
                 score: safeFrameScore,
                 label: safeTopLabel,
-                thumb: frameThumb,
-                frameIndex
+                names: topLabelNames ?? null,
+                thumb: frameThumb
             };
             newMap.set(eventId, {
                 ...existing,
                 currentFrame: nextCurrentFrame,
                 totalFrames: nextTotalFrames,
-                frameIndex: nextFrameIndex,
-                clipTotal: nextClipTotal,
                 modelName: nextModelName,
                 ramUsage: nextRamUsage,
                 frameResults,

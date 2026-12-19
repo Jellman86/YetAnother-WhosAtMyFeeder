@@ -35,6 +35,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
   import { settingsStore } from './lib/stores/settings.svelte';
   import { publicSettingsStore } from './lib/stores/public_settings.svelte';
   import { detectionsStore } from './lib/stores/detections.svelte';
+  import { liveLabelNames } from './lib/live-label-names';
   import { rereadOnLanguageChange } from './lib/i18n/api-language.svelte';
   import { authStore } from './lib/stores/auth.svelte';
   import { notificationCenter } from './lib/stores/notification_center.svelte';
@@ -404,6 +405,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
       accessibility: accessibilityApplied,
       announcer,
       logger,
+      nameLabel: (label, names) => get(liveLabelNames)(label, names, settingsStore.displayCommonNames, settingsStore.scientificNamePrimary),
       diagnostics: jobDiagnosticsStore,
       // Read when the server records a new fault, not on a timer; its health reading also goes
       // into the browser's own diagnostics, as the two-minute health check used to.

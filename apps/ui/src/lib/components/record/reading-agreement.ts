@@ -1,5 +1,5 @@
 import type { Detection } from '../../api';
-import type { BirdNamer, BirdNamingInput } from '../../naming';
+import { isUnknownBirdLabel, type BirdNamer, type BirdNamingInput } from '../../naming';
 
 type ClassificationReading = NonNullable<Detection['snapshot_reading']>;
 
@@ -32,14 +32,8 @@ export function readingNamingInput(reading: ClassificationReading): BirdNamingIn
     return { scientific_name: reading.scientific_name, common_name: reading.common_name, display_name: reading.label };
 }
 
-const UNKNOWN_VIDEO_LABELS = new Set(['unknown bird', 'unknown', 'background']);
-
 function normalizeReadingLabel(value: string | null | undefined): string {
     return (value ?? '').trim().toLowerCase();
-}
-
-function isUnknownVideoLabel(value: string | null | undefined): boolean {
-    return UNKNOWN_VIDEO_LABELS.has(normalizeReadingLabel(value));
 }
 
 /**
@@ -61,7 +55,7 @@ export function videoReadingDisplayName(
         if (
             !detection.video_reading.scientific_name
             && !detection.video_reading.common_name
-            && isUnknownVideoLabel(detection.video_reading.label)
+            && isUnknownBirdLabel(detection.video_reading.label)
         ) {
             return unknownBirdLabel;
         }
@@ -70,7 +64,7 @@ export function videoReadingDisplayName(
 
     const rawLabel = (detection.video_classification_label ?? '').trim();
     if (!rawLabel) return '';
-    if (isUnknownVideoLabel(rawLabel)) return unknownBirdLabel;
+    if (isUnknownBirdLabel(rawLabel)) return unknownBirdLabel;
 
     const normalizedRaw = rawLabel.toLowerCase();
     const recordLabels = [

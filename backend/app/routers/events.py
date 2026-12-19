@@ -44,6 +44,7 @@ from app.services.detection_presenter import (
     resolve_notification_display_name,
     video_classification_model_name,
 )
+from app.services.live_label_names import chosen_first, with_label_names
 from app.services.explorer_search import bird_taxon_members
 from app.services.explorer_facets import Facet, FacetScope, facet_scope, viewer_scope
 from app.services.review_decision_undo import (
@@ -2649,7 +2650,11 @@ async def reclassify_event(
         if completion_broadcasted:
             return
         completion_broadcasted = True
-        data: dict = {"event_id": event_id, "results": results_payload, "outcome": outcome}
+        data: dict = {
+            "event_id": event_id,
+            "results": await with_label_names(results_payload),
+            "outcome": outcome,
+        }
         if reason:
             data["reason"] = reason
         if display_name:
@@ -2795,7 +2800,7 @@ async def reclassify_event(
         )
         invalidate_review_queue_cache()
         await broadcast_reclassification_completed(
-            results,
+            chosen_first(top, results),
             "success",
             display_name=notification_display_name,
         )

@@ -225,11 +225,15 @@ def reading_names(
     *,
     stored_scientific: Optional[str] = None,
     stored_common: Optional[str] = None,
-    manual_common_name: Optional[str] = None,
+    known_common_name: Optional[str] = None,
 ) -> dict:
-    """A reading the catalogue cannot name keeps its stored names, with the label as a fallback."""
+    """A reading the catalogue cannot name keeps its stored names, with the label as a fallback.
+
+    `known_common_name` is the name the rest of the app already shows this species by: the owner's
+    rename, else the taxonomy cache's name, which can differ from the catalogue's.
+    """
     if found:
-        common = manual_common_name or (vernacular_case(found.display) if found.display else None)
+        common = known_common_name or (vernacular_case(found.display) if found.display else None)
         return {"label": label, "scientific_name": found.scientific, "common_name": common, "score": score}
-    common = manual_common_name or stored_common
+    common = known_common_name or stored_common
     return {"label": label, "scientific_name": stored_scientific, "common_name": common, "score": score}

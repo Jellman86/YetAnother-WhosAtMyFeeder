@@ -16,6 +16,6 @@ describe('ReclassificationOverlay terminal outcome', () => {
     });
 
     it('does not present an abstention as a final species result', () => {
-        expect(overlaySource).toContain('isComplete && hasFinalResult');
+        expect(overlaySource).toContain('isComplete && finalTopResult');
     });
 });

@@ -34,6 +34,7 @@ export interface FrameScan {
     best: FrameScanRead | null;
 }
 
+type ScanFrame = ReclassificationProgress['frameResults'][number];
 type ScanProgress = Pick<ReclassificationProgress, 'currentFrame' | 'totalFrames' | 'frameResults' | 'status'>;
 
 const STRONG_SCORE = 0.8;
@@ -51,7 +52,8 @@ function toneFor(score: number): FrameScanTone {
     return 'weak';
 }
 
-export function frameScan(progress: ScanProgress): FrameScan {
+/** `nameOf` words a frame's bird for the reader; without it a frame keeps the classifier's label. */
+export function frameScan(progress: ScanProgress, nameOf: (frame: ScanFrame) => string = (frame) => frame.label): FrameScan {
     const total = wholeCount(progress.totalFrames, 1);
     const current = Math.min(total, wholeCount(progress.currentFrame, 0));
     const complete = progress.status === 'completed' || current >= total;
@@ -68,7 +70,8 @@ export function frameScan(progress: ScanProgress): FrameScan {
         }
         const score = Math.min(1, Math.max(0, frame.score));
         const scorePercent = Math.round(score * 100);
-        const read: FrameScanRead = { position, label: frame.label, scorePercent, thumb: frame.thumb ?? null };
+        const label = nameOf(frame);
+        const read: FrameScanRead = { position, label, scorePercent, thumb: frame.thumb ?? null };
         readCount += 1;
         latest = read;
         if (!best || scorePercent > best.scorePercent) best = read;
@@ -76,7 +79,7 @@ export function frameScan(progress: ScanProgress): FrameScan {
             position,
             tone: toneFor(score),
             heightPercent: Math.max(MIN_READ_HEIGHT_PERCENT, scorePercent),
-            label: frame.label,
+            label,
             scorePercent
         };
     });

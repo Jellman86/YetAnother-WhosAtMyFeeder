@@ -7,7 +7,9 @@
     import SnapshotAnalysisScanner from './SnapshotAnalysisScanner.svelte';
     import FrameScanRibbon from './FrameScanRibbon.svelte';
 
+    import { finalResult, liveLabelNames } from '../live-label-names';
     import { detectionsStore } from '../stores/detections.svelte';
+    import { settingsStore } from '../stores/settings.svelte';
     import { formatSnapshotFallbackReason } from '../utils/snapshot-fallback-reason';
 
     let { progress, small = false }: {
@@ -29,10 +31,7 @@
     }
 
     let latestFrame = $derived(progress.frameResults.findLast(hasFrameResult));
-    let finalTopResult = $derived(
-        Array.isArray(progress.results) && progress.results.length > 0 ? progress.results[0] : null
-    );
-    let hasFinalResult = $derived(Boolean(finalTopResult?.label));
+    let finalTopResult = $derived(finalResult(progress.results));
     let currentFrameThumb = $derived(latestFrame?.thumb || null);
     let backdropImageUrl = $derived.by(() => {
         if (currentFrameThumb) return `data:image/jpeg;base64,${currentFrameThumb}`;
@@ -49,16 +48,16 @@
     let isNoResult = $derived(isComplete && progress.outcome === 'no_result');
     let isFailed = $derived(isComplete && progress.outcome === 'failed');
     let progressPercent = $derived(Math.round((safeCurrentFrame / safeTotalFrames) * 100));
-    let displayFrameIndex = $derived(progress.frameIndex || safeCurrentFrame);
-    let displayClipTotal = $derived(progress.clipTotal || safeTotalFrames);
     let modelLabel = $derived(progress.modelName || null);
+    // The frame just read while the run goes on, then only its result: a run that ended without one names no bird.
+    let shownReading = $derived(isComplete ? finalTopResult : latestFrame);
     let displayLabel = $derived(
-        isComplete && hasFinalResult ? finalTopResult?.label : (!isComplete ? latestFrame?.label : null)
+        shownReading
+            ? $liveLabelNames(shownReading.label, shownReading.names, settingsStore.displayCommonNames, settingsStore.scientificNamePrimary)
+            : ''
     );
     let displayScorePercent = $derived(
-        isComplete && typeof finalTopResult?.score === 'number'
-            ? Math.round(finalTopResult.score * 100)
-            : (typeof latestFrame?.score === 'number' ? Math.round(latestFrame.score * 100) : null)
+        typeof shownReading?.score === 'number' ? Math.round(shownReading.score * 100) : null
     );
     let progressStrategy = $derived((progress.strategy || '').toLowerCase());
     let isAutoVideoReclassification = $derived(progressStrategy === 'auto_video');
@@ -236,7 +235,7 @@
                                             <line x1="1" y1="14" x2="4" y2="14"></line>
                                         </svg>
                                     {/if}
-                                    <span>{$_('detection.reclassification.frame_progress', { values: { current: displayFrameIndex, total: displayClipTotal } })}</span>
+                                    <span>{$_('detection.reclassification.frame_progress', { values: { current: safeCurrentFrame, total: safeTotalFrames } })}</span>
                                 </span>
                                 {#if progress.ramUsage}
                                     <span class="px-2 py-0.5 rounded-md bg-surface-raised border border-line text-3xs font-bold text-ink flex items-center gap-1.5" title={$_('jobs.system_ram_usage', { default: 'System RAM usage' })}>
@@ -323,7 +322,7 @@
                         {/if}
                         {#if displayLabel}
                             <div class="flex flex-col items-center" transition:fade>
-                                {#if isComplete && hasFinalResult}
+                                {#if isComplete && finalTopResult}
                                     <span class="px-2 py-0.5 rounded-md bg-status-ok-soft border border-status-ok-line/40 text-3xs font-bold text-status-ok mb-1.5">
                                         {$_('detection.reclassification.final_result', { default: 'Final result' })}
                                     </span>
@@ -427,7 +426,7 @@
                                         <line x1="1" y1="14" x2="4" y2="14"></line>
                                     </svg>
                                 {/if}
-                                <span>{$_('detection.reclassification.frame_progress', { values: { current: displayFrameIndex, total: displayClipTotal } })}</span>
+                                <span>{$_('detection.reclassification.frame_progress', { values: { current: safeCurrentFrame, total: safeTotalFrames } })}</span>
                             </span>
                             {#if progress.ramUsage}
                                 <span class="px-2 py-0.5 rounded-md bg-surface-raised border border-line text-3xs font-bold text-ink flex items-center gap-1.5" title={$_('jobs.system_ram_usage', { default: 'System RAM usage' })}>
@@ -447,7 +446,7 @@
                             {/if}
                         </div>
                     {/if}
-                    {#if !small && isComplete && hasFinalResult}
+                    {#if !small && isComplete && finalTopResult}
                         <span class="px-2 py-0.5 rounded-md bg-status-ok-soft border border-status-ok-line/40 text-3xs font-bold text-status-ok mb-1.5">
                             {$_('detection.reclassification.final_result', { default: 'Final result' })}
                         </span>
