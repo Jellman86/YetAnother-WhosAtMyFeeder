@@ -26,19 +26,40 @@ function titleForJob(job: ServerJob): string {
     return get(_)(`jobs.kind_${job.kind}`, { default: humanKind });
 }
 
+/** Every step the server reports as a token, in words. */
+const PHASE_LABELS: ReadonlyMap<string, { key: string; fallback: string }> = new Map([
+    ['waiting', { key: 'jobs.activity_waiting', fallback: 'Waiting for a worker' }],
+    ['preparing', { key: 'jobs.phase_preparing', fallback: 'Getting ready to analyse the clip' }],
+    ['analyzing', { key: 'jobs.activity_reclassify_running', fallback: 'Analysing clips' }],
+    ['updating_photo', { key: 'jobs.phase_updating_photo', fallback: 'Updating photograph' }],
+    ['waiting_for_clip', { key: 'jobs.phase_waiting_for_clip', fallback: 'Waiting for the clip from Frigate' }],
+    ['waiting_for_worker', { key: 'jobs.phase_waiting_for_worker', fallback: 'Waiting for worker recovery' }],
+    ['waiting_for_frigate', { key: 'jobs.phase_waiting_for_frigate', fallback: 'Waiting for Frigate to answer' }],
+    ['selecting_best_frame', { key: 'jobs.activity_selecting_best_frame', fallback: 'Choosing the best-quality frame' }],
+    ['fetching_media', { key: 'jobs.activity_fetching_media', fallback: 'Fetching retained media' }],
+    ['archiving', { key: 'jobs.phase_archiving', fallback: 'Saving the photograph and clip' }],
+    ['processing', { key: 'jobs.activity_processing', fallback: 'Processing work' }]
+]);
+const UNNAMED_PHASE = { key: 'jobs.activity_processing', fallback: 'Processing work' };
+const TOKEN = /^[a-z]+(?:_[a-z]+)*$/;
+
+/**
+ * The step in words, never as its token. A finished import reports a sentence instead, which is
+ * kept. A step with no words here is only described as work while it runs, and left out once the
+ * job is over, when the row's own state says how it ended.
+ */
+function phaseInWords(job: ServerJob): string | undefined {
+    const phase = job.phase;
+    if (!phase) return undefined;
+    const over = job.status === 'completed' || job.status === 'failed';
+    const label = PHASE_LABELS.get(phase) ?? (TOKEN.test(phase) && !over ? UNNAMED_PHASE : undefined);
+    if (label) return get(locale) ? get(_)(label.key, { default: label.fallback }) : label.fallback;
+    return TOKEN.test(phase) ? undefined : phase;
+}
+
 /** Two jobs of one kind look identical without it, so the event stays visible as detail. */
 function detailForJob(job: ServerJob): string | undefined {
-    const phaseLabels: Record<string, { key: string; fallback: string }> = {
-        updating_photo: { key: 'jobs.phase_updating_photo', fallback: 'Updating photograph' },
-        waiting_for_clip: { key: 'jobs.phase_waiting_for_clip', fallback: 'Waiting for the clip from Frigate' },
-        waiting_for_worker: { key: 'jobs.phase_waiting_for_worker', fallback: 'Waiting for worker recovery' },
-        waiting_for_frigate: { key: 'jobs.phase_waiting_for_frigate', fallback: 'Waiting for Frigate to answer' }
-    };
-    const label = phaseLabels[job.phase ?? ''];
-    const phase = label
-        ? get(locale) ? get(_)(label.key, { default: label.fallback }) : label.fallback
-        : job.phase;
-    const parts = [phase, job.event_id].filter((part): part is string => Boolean(part));
+    const parts = [phaseInWords(job), job.event_id].filter((part): part is string => Boolean(part));
     return parts.length > 0 ? parts.join(' \u00b7 ') : undefined;
 }
 

@@ -64,6 +64,7 @@
         if (kind === 'reclassify_batch') return $_('settings.data.batch_analysis_title', { default: 'Batch Analysis' });
         if (kind === 'backfill') return $_('jobs.kind_backfill', { default: 'Import of missed visits' });
         if (kind === 'weather_backfill') return $_('jobs.kind_weather_backfill', { default: 'Filling in missing weather' });
+        if (kind === 'model_download') return $_('jobs.kind_model_download', { default: 'Model download' });
         if (kind === 'taxonomy_sync') return $_('jobs.kind_taxonomy_sync', { default: 'Taxonomy sync' });
         if (kind === 'auto_video') return $_('jobs.kind_auto_video', { default: 'Automatic video analysis' });
         if (kind === 'video_analysis') return $_('jobs.kind_video_analysis', { default: 'Video analysis' });
