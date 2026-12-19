@@ -39,6 +39,16 @@ export interface PresentedGlobalProgressSummary {
 const DEFAULT_ANALYZE_UNKNOWN_BATCH_LIMIT = 50;
 const DEFAULT_ANALYZE_UNKNOWN_SCAN_LIMIT = 200;
 const WAITING_COUNT_STALE_MS = 2 * 60 * 1000;
+/** A download counts per cent of one file, not things. */
+const DOWNLOAD_SHARE = 'download_share';
+/** What a job this browser started counts: only the server's own jobs carry a unit. */
+const UNIT_BY_KIND: ReadonlyMap<string, string> = new Map([
+    ['reclassify', 'frames'],
+    ['reclassify_batch', 'detections'],
+    ['backfill', 'detections'],
+    ['weather_backfill', 'detections'],
+    ['model_download', DOWNLOAD_SHARE]
+]);
 
 function formatRunningHeadline(count: number, t: JobsTranslateFn): string {
     if (count === 1) {
@@ -113,12 +123,23 @@ function formatAge(ms: number): string {
     return `${hours}h ${remMinutes}m`;
 }
 
+/**
+ * One whole sentence per unit, because the noun's form depends on the number and its place on the
+ * language (#1320). The unit is the server's token and never shown: a token without a sentence,
+ * "items" included, gives the count alone.
+ */
 function formatProgress(current: number, total: number, unit: string, t: JobsTranslateFn): string {
-    return t('jobs.progress_units', {
-        current: current.toLocaleString(),
-        total: total.toLocaleString(),
-        unit
-    }, '{current} / {total} {unit}');
+    switch (unit) {
+        case 'frames':
+            return t('jobs.progress_frames', { current, total }, '{current, number} of {total, plural, one {# frame} other {# frames}}');
+        case 'detections':
+            // A detection is the stored row; its owner knows it as a capture.
+            return t('jobs.progress_captures', { current, total }, '{current, number} of {total, plural, one {# capture} other {# captures}} checked');
+        case DOWNLOAD_SHARE:
+            return t('jobs.progress_download', { share: total > 0 ? current / total : 0 }, '{share, number, percent} downloaded');
+        default:
+            return t('jobs.progress_done', { current, total }, '{current, number} of {total, number} done');
+    }
 }
 
 function lowercaseLeadingChar(value: string): string {
@@ -127,9 +148,8 @@ function lowercaseLeadingChar(value: string): string {
 }
 
 function resolveProgressUnit(job: JobProgressItem): string {
-    if (typeof job.unit === 'string' && job.unit.trim().length > 0) return job.unit.trim();
-    if (job.kind === 'reclassify') return 'frames';
-    return 'items';
+    const reported = job.unit?.trim();
+    return reported || UNIT_BY_KIND.get(job.kind) || 'items';
 }
 
 function resolveSummarySubline(

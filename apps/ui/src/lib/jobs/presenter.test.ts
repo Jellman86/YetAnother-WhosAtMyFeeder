@@ -379,7 +379,7 @@ describe('jobs presenter', () => {
 
         expect(summary.headline).toBe('1 job running');
         expect(summary.subline).toBe('Download HieraDet Small');
-        expect(summary.progressLabel).toBe('42 / 100 items');
+        expect(summary.progressLabel).toBe('42% downloaded');
         expect(summary.percent).toBe(42);
     });
 
@@ -395,7 +395,7 @@ describe('jobs presenter', () => {
 
         expect(summary.determinate).toBe(true);
         expect(summary.percent).toBe(0);
-        expect(summary.progressLabel).toBe('0 / 200 items');
+        expect(summary.progressLabel).toBe('0 of 200 captures checked');
     });
 
     it('builds a determinate banner summary when active jobs share a unit', () => {
@@ -418,7 +418,7 @@ describe('jobs presenter', () => {
         expect(summary.determinate).toBe(true);
         expect(summary.percent).toBe(40);
         expect(summary.headline).toBe('2 jobs running');
-        expect(summary.progressLabel).toBe('8 / 20 frames');
+        expect(summary.progressLabel).toBe('8 of 20 frames');
     });
 
     it('does not call a job that stopped reporting running', () => {
