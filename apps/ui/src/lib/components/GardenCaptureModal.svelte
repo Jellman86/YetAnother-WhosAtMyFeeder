@@ -1,6 +1,7 @@
 <script lang="ts">
     import { settingsPartPlace } from '../settings/settings-place';
     import DialogHeader from './ui/DialogHeader.svelte';
+    import CaptureDiagnosticTrigger from './capture-diagnostics/CaptureDiagnosticTrigger.svelte';
     import { settingsPartPath } from '../settings/settings-route';
     /**
      * One Garden capture opened from the Explorer, in the record's shape: the photograph with
@@ -499,7 +500,14 @@
             onClose={onclose}
             closeDisabled={saving}
             closeData={{ 'data-garden-capture-close': true }}
-        />
+            startOnClose
+        >
+            {#snippet actions()}
+                {#if authStore.hasOwnerAccess}
+                    <CaptureDiagnosticTrigger kind="garden" captureId={capture.id} />
+                {/if}
+            {/snippet}
+        </DialogHeader>
 
         <div class="flex flex-1 flex-col overflow-y-auto overscroll-contain lg:grid lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] lg:overflow-hidden">
             <div class="flex min-h-0 shrink-0 flex-col bg-media lg:shrink lg:overflow-y-auto lg:border-r lg:border-line" data-garden-capture-media>

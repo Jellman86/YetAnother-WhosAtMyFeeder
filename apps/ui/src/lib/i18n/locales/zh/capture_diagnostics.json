@@ -1,0 +1,85 @@
+{
+  "open": "打开诊断日志",
+  "title": "拍摄记录的诊断日志",
+  "truncated": "此日志已被截短，因此缺少部分步骤或细节。",
+  "loading": "正在读取诊断日志…",
+  "refreshing": "正在刷新…",
+  "copy": "复制 JSON",
+  "copied": "已复制",
+  "copy_failed": "浏览器不允许复制。请打开“格式化 JSON”，选中文本后在那里复制。",
+  "stale": "无法重新读取日志。当前内容读取于 {time}。",
+  "took": "此步骤所用时间",
+  "step_data": "此步骤的数据",
+  "steps_empty_title": "没有保存的步骤",
+  "steps_empty": "处理这次拍摄时没有记录任何内容。“证据”中显示随它一起保存的内容。",
+  "evidence_empty": "这次拍摄没有保存任何证据。",
+  "evidence_section_empty": "这里没有保存任何内容。",
+  "view": {
+    "label": "日志视图",
+    "timeline": "时间线",
+    "json": "格式化 JSON",
+    "evidence": "证据"
+  },
+  "trace": {
+    "recorded": "已记录",
+    "recorded_hint": "每个步骤都在发生时记录。",
+    "reconstructed": "重建",
+    "reconstructed_hint": "当时没有记录步骤。这些步骤是根据已保存的内容推导的。",
+    "hybrid": "已记录 + 已保存的信息",
+    "hybrid_hint": "部分步骤在发生时记录，其余步骤是根据已保存的内容推导的。"
+  },
+  "filter": {
+    "label": "显示的步骤",
+    "all": "所有步骤 ({total})",
+    "key": "问题与决定 ({total})",
+    "none": "没有步骤失败、使用备用方案或被搁置，也没有记录任何决定。"
+  },
+  "fact": {
+    "camera": "摄像头",
+    "observed": "拍摄时间",
+    "outcome": "结果",
+    "name": "保存为",
+    "score": "得分",
+    "model": "模型",
+    "source": "来源",
+    "photo": "照片",
+    "clip": "视频片段",
+    "reason": "原因"
+  },
+  "stage": {
+    "trigger": "触发",
+    "frigate": "Frigate",
+    "media": "照片和视频片段",
+    "crop": "裁剪",
+    "classification": "识别",
+    "audio": "听到的鸣叫",
+    "video": "视频分析",
+    "policy": "规则",
+    "storage": "保存",
+    "notification": "通知",
+    "owner_action": "所有者操作",
+    "second_opinion": "第二意见"
+  },
+  "status": {
+    "ok": "完成",
+    "info": "已记录",
+    "skipped": "已跳过",
+    "fallback": "已用备用方案",
+    "veto": "已搁置",
+    "error": "失败"
+  },
+  "evidence": {
+    "automatic_check": "自动检查",
+    "kept_media": "保留的照片和视频片段"
+  },
+  "failure": {
+    "missing": "找不到这次拍摄的日志。它可能在你打开后已被删除。",
+    "signed_out": "只有所有者可以阅读此日志。请重新登录，然后再试。",
+    "unread": "无法读取诊断日志。请检查连接，然后再试。"
+  },
+  "unit": {
+    "ms": "{value} ms",
+    "s": "{value} 秒",
+    "min": "{value} 分钟"
+  }
+}

@@ -1,0 +1,85 @@
+{
+  "open": "Open the diagnostic log",
+  "title": "Capture diagnostic log",
+  "truncated": "This log was shortened, so some steps or details are missing.",
+  "loading": "Reading the diagnostic log…",
+  "refreshing": "Refreshing…",
+  "copy": "Copy JSON",
+  "copied": "Copied",
+  "copy_failed": "The browser did not allow copying. Open Formatted JSON, select the text and copy it there.",
+  "stale": "The log could not be read again. This copy was read at {time}.",
+  "took": "Time this step took",
+  "step_data": "Data from this step",
+  "steps_empty_title": "No steps stored",
+  "steps_empty": "Nothing was written down while this capture was processed. Evidence shows what was saved with it.",
+  "evidence_empty": "No evidence was saved with this capture.",
+  "evidence_section_empty": "Nothing was saved here.",
+  "view": {
+    "label": "View of the log",
+    "timeline": "Timeline",
+    "json": "Formatted JSON",
+    "evidence": "Evidence"
+  },
+  "trace": {
+    "recorded": "Recorded",
+    "recorded_hint": "Each step was written down as it happened.",
+    "reconstructed": "Reconstructed",
+    "reconstructed_hint": "No steps were written down at the time. These are worked out from what was saved.",
+    "hybrid": "Recorded + saved facts",
+    "hybrid_hint": "Some steps were written down as they happened. The others are worked out from what was saved."
+  },
+  "filter": {
+    "label": "Steps shown",
+    "all": "All steps ({total})",
+    "key": "Issues and decisions ({total})",
+    "none": "No step failed, used a fallback or was held back, and no decision was recorded."
+  },
+  "fact": {
+    "camera": "Camera",
+    "observed": "Captured",
+    "outcome": "Outcome",
+    "name": "Saved as",
+    "score": "Score",
+    "model": "Model",
+    "source": "Came from",
+    "photo": "Photo",
+    "clip": "Clip",
+    "reason": "Reason"
+  },
+  "stage": {
+    "trigger": "Trigger",
+    "frigate": "Frigate",
+    "media": "Photo and clip",
+    "crop": "Crop",
+    "classification": "Identification",
+    "audio": "Calls heard",
+    "video": "Video analysis",
+    "policy": "Rules",
+    "storage": "Saving",
+    "notification": "Notification",
+    "owner_action": "Owner action",
+    "second_opinion": "Second opinion"
+  },
+  "status": {
+    "ok": "Done",
+    "info": "Noted",
+    "skipped": "Skipped",
+    "fallback": "Fallback used",
+    "veto": "Held back",
+    "error": "Failed"
+  },
+  "evidence": {
+    "automatic_check": "Automatic check",
+    "kept_media": "Kept photo and clip"
+  },
+  "failure": {
+    "missing": "No log was found for this capture. It may have been deleted since you opened it.",
+    "signed_out": "Only the owner can read this log. Sign in again, then try again.",
+    "unread": "The diagnostic log could not be read. Check the connection, then try again."
+  },
+  "unit": {
+    "ms": "{value} ms",
+    "s": "{value} s",
+    "min": "{value} min"
+  }
+}

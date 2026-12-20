@@ -1,0 +1,85 @@
+{
+  "open": "Abrir o registro de diagnóstico",
+  "title": "Registro de diagnóstico da captura",
+  "truncated": "Este registro foi encurtado, por isso faltam algumas etapas ou detalhes.",
+  "loading": "Lendo o registro de diagnóstico…",
+  "refreshing": "Atualizando…",
+  "copy": "Copiar JSON",
+  "copied": "Copiado",
+  "copy_failed": "O navegador não permitiu copiar. Abra “JSON formatado”, selecione o texto e copie-o por lá.",
+  "stale": "Não foi possível ler o registro de novo. Esta cópia foi lida às {time}.",
+  "took": "Tempo que esta etapa levou",
+  "step_data": "Dados desta etapa",
+  "steps_empty_title": "Nenhuma etapa guardada",
+  "steps_empty": "Nada foi anotado enquanto esta captura era processada. “Evidências” mostra o que foi salvo com ela.",
+  "evidence_empty": "Nenhuma evidência foi salva com esta captura.",
+  "evidence_section_empty": "Nada foi salvo aqui.",
+  "view": {
+    "label": "Visualização do registro",
+    "timeline": "Linha do tempo",
+    "json": "JSON formatado",
+    "evidence": "Evidências"
+  },
+  "trace": {
+    "recorded": "Registrado",
+    "recorded_hint": "Cada etapa foi anotada no momento em que aconteceu.",
+    "reconstructed": "Reconstruído",
+    "reconstructed_hint": "Nenhuma etapa foi anotada na época. Estas são deduzidas do que foi salvo.",
+    "hybrid": "Registrado + dados salvos",
+    "hybrid_hint": "Algumas etapas foram anotadas quando aconteceram. As outras são deduzidas do que foi salvo."
+  },
+  "filter": {
+    "label": "Etapas mostradas",
+    "all": "Todas as etapas ({total})",
+    "key": "Problemas e decisões ({total})",
+    "none": "Nenhuma etapa falhou, usou uma alternativa ou foi retida, e nenhuma decisão foi registrada."
+  },
+  "fact": {
+    "camera": "Câmera",
+    "observed": "Capturado",
+    "outcome": "Resultado",
+    "name": "Salvo como",
+    "score": "Pontuação",
+    "model": "Modelo",
+    "source": "Origem",
+    "photo": "Foto",
+    "clip": "Clipe",
+    "reason": "Motivo"
+  },
+  "stage": {
+    "trigger": "Acionamento",
+    "frigate": "Frigate",
+    "media": "Foto e clipe",
+    "crop": "Recorte",
+    "classification": "Identificação",
+    "audio": "Cantos ouvidos",
+    "video": "Análise de vídeo",
+    "policy": "Regras",
+    "storage": "Salvamento",
+    "notification": "Notificação",
+    "owner_action": "Ação do proprietário",
+    "second_opinion": "Segunda opinião"
+  },
+  "status": {
+    "ok": "Concluído",
+    "info": "Anotado",
+    "skipped": "Ignorado",
+    "fallback": "Alternativa usada",
+    "veto": "Retido",
+    "error": "Falhou"
+  },
+  "evidence": {
+    "automatic_check": "Verificação automática",
+    "kept_media": "Foto e clipe mantidos"
+  },
+  "failure": {
+    "missing": "Nenhum registro foi encontrado para esta captura. Ela pode ter sido excluída depois que você a abriu.",
+    "signed_out": "Só o proprietário pode ler este registro. Entre de novo e tente outra vez.",
+    "unread": "Não foi possível ler o registro de diagnóstico. Verifique a conexão e tente outra vez."
+  },
+  "unit": {
+    "ms": "{value} ms",
+    "s": "{value} s",
+    "min": "{value} min"
+  }
+}

@@ -2,6 +2,7 @@
     import { compassPointKey, weatherConditionMessage } from '../utils/weather-condition';
     import { formatSnapshotFallbackReason } from '../utils/snapshot-fallback-reason';
     import DialogHeader from './ui/DialogHeader.svelte';
+    import CaptureDiagnosticTrigger from './capture-diagnostics/CaptureDiagnosticTrigger.svelte';
     import ClassificationSource from './ClassificationSource.svelte';
     import CommonNameEditor from './CommonNameEditor.svelte';
     import RecordTechnicalDetails from './RecordTechnicalDetails.svelte';
@@ -2311,8 +2312,15 @@
             label={$_('detection.record_label', { default: 'Record' })}
             onClose={onClose}
             closeData={{ 'data-detection-modal-close': true }}
+            startOnClose
             data-detection-modal-header
-        />
+        >
+            {#snippet actions()}
+                {#if authStore.hasOwnerAccess}
+                    <CaptureDiagnosticTrigger kind="bird" captureId={detection.frigate_event} />
+                {/if}
+            {/snippet}
+        </DialogHeader>
 
         <!-- From 1024px a record with a reference to read stands in two columns that each scroll: the
              photograph with the decision under it, and the reference beside them. A record with no

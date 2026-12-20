@@ -1,0 +1,85 @@
+{
+  "open": "診断ログを開く",
+  "title": "キャプチャの診断ログ",
+  "truncated": "このログは短縮されているため、一部のステップや詳細が欠けています。",
+  "loading": "診断ログを読み込んでいます…",
+  "refreshing": "更新しています…",
+  "copy": "JSON をコピー",
+  "copied": "コピーしました",
+  "copy_failed": "ブラウザーがコピーを許可しませんでした。「整形済み JSON」を開き、テキストを選択してコピーしてください。",
+  "stale": "ログを再度読み込めませんでした。表示中の内容は {time} に読み込んだものです。",
+  "took": "このステップにかかった時間",
+  "step_data": "このステップのデータ",
+  "steps_empty_title": "保存されたステップはありません",
+  "steps_empty": "このキャプチャの処理中は何も記録されませんでした。一緒に保存された内容は「証拠」で確認できます。",
+  "evidence_empty": "このキャプチャと一緒に保存された証拠はありません。",
+  "evidence_section_empty": "ここには何も保存されていません。",
+  "view": {
+    "label": "ログの表示方法",
+    "timeline": "タイムライン",
+    "json": "整形済み JSON",
+    "evidence": "証拠"
+  },
+  "trace": {
+    "recorded": "記録済み",
+    "recorded_hint": "各ステップは発生した時点で記録されました。",
+    "reconstructed": "再構成",
+    "reconstructed_hint": "当時は記録されていませんでした。これらのステップは保存された内容から導き出したものです。",
+    "hybrid": "記録 + 保存された情報",
+    "hybrid_hint": "一部のステップは発生した時点で記録されました。残りは保存された内容から導き出したものです。"
+  },
+  "filter": {
+    "label": "表示するステップ",
+    "all": "すべてのステップ ({total})",
+    "key": "問題と判断 ({total})",
+    "none": "失敗、代替手段の使用、保留となったステップはなく、判断も記録されていません。"
+  },
+  "fact": {
+    "camera": "カメラ",
+    "observed": "撮影日時",
+    "outcome": "結果",
+    "name": "保存名",
+    "score": "スコア",
+    "model": "モデル",
+    "source": "取得元",
+    "photo": "写真",
+    "clip": "クリップ",
+    "reason": "理由"
+  },
+  "stage": {
+    "trigger": "きっかけ",
+    "frigate": "Frigate",
+    "media": "写真とクリップ",
+    "crop": "切り抜き",
+    "classification": "識別",
+    "audio": "聞こえた鳴き声",
+    "video": "動画解析",
+    "policy": "ルール",
+    "storage": "保存",
+    "notification": "通知",
+    "owner_action": "所有者の操作",
+    "second_opinion": "セカンドオピニオン"
+  },
+  "status": {
+    "ok": "完了",
+    "info": "記録",
+    "skipped": "スキップ",
+    "fallback": "代替手段を使用",
+    "veto": "保留",
+    "error": "失敗"
+  },
+  "evidence": {
+    "automatic_check": "自動チェック",
+    "kept_media": "保管した写真とクリップ"
+  },
+  "failure": {
+    "missing": "このキャプチャのログが見つかりませんでした。開いた後に削除された可能性があります。",
+    "signed_out": "このログを読めるのは所有者だけです。もう一度サインインしてからお試しください。",
+    "unread": "診断ログを読み込めませんでした。接続を確認してから、もう一度お試しください。"
+  },
+  "unit": {
+    "ms": "{value} ms",
+    "s": "{value} 秒",
+    "min": "{value} 分"
+  }
+}

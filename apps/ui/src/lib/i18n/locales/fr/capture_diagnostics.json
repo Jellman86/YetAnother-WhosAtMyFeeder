@@ -1,0 +1,85 @@
+{
+  "open": "Ouvrir le journal de diagnostic",
+  "title": "Journal de diagnostic de la capture",
+  "truncated": "Ce journal a été raccourci : certaines étapes ou certains détails manquent.",
+  "loading": "Lecture du journal de diagnostic…",
+  "refreshing": "Actualisation…",
+  "copy": "Copier le JSON",
+  "copied": "Copié",
+  "copy_failed": "Le navigateur n’a pas autorisé la copie. Ouvrez « JSON mis en forme », sélectionnez le texte et copiez-le.",
+  "stale": "Le journal n’a pas pu être relu. Cette copie a été lue à {time}.",
+  "took": "Durée de cette étape",
+  "step_data": "Données de cette étape",
+  "steps_empty_title": "Aucune étape enregistrée",
+  "steps_empty": "Rien n’a été noté pendant le traitement de cette capture. « Preuves » montre ce qui a été enregistré avec elle.",
+  "evidence_empty": "Aucune preuve n’a été enregistrée avec cette capture.",
+  "evidence_section_empty": "Rien n’a été enregistré ici.",
+  "view": {
+    "label": "Vue du journal",
+    "timeline": "Chronologie",
+    "json": "JSON mis en forme",
+    "evidence": "Preuves"
+  },
+  "trace": {
+    "recorded": "Enregistré",
+    "recorded_hint": "Chaque étape a été notée au moment où elle s’est produite.",
+    "reconstructed": "Reconstitué",
+    "reconstructed_hint": "Aucune étape n’a été notée sur le moment. Celles-ci sont déduites de ce qui a été enregistré.",
+    "hybrid": "Enregistré + faits sauvegardés",
+    "hybrid_hint": "Certaines étapes ont été notées quand elles se sont produites. Les autres sont déduites de ce qui a été enregistré."
+  },
+  "filter": {
+    "label": "Étapes affichées",
+    "all": "Toutes les étapes ({total})",
+    "key": "Problèmes et décisions ({total})",
+    "none": "Aucune étape n’a échoué, eu recours à une solution de repli ni été retenue, et aucune décision n’a été enregistrée."
+  },
+  "fact": {
+    "camera": "Caméra",
+    "observed": "Date de capture",
+    "outcome": "Résultat",
+    "name": "Enregistré sous",
+    "score": "Score",
+    "model": "Modèle",
+    "source": "Provenance",
+    "photo": "Photo",
+    "clip": "Clip",
+    "reason": "Raison"
+  },
+  "stage": {
+    "trigger": "Déclencheur",
+    "frigate": "Frigate",
+    "media": "Photo et clip",
+    "crop": "Recadrage",
+    "classification": "Identification",
+    "audio": "Cris entendus",
+    "video": "Analyse vidéo",
+    "policy": "Règles",
+    "storage": "Enregistrement",
+    "notification": "Notification",
+    "owner_action": "Action du propriétaire",
+    "second_opinion": "Second avis"
+  },
+  "status": {
+    "ok": "Terminé",
+    "info": "Noté",
+    "skipped": "Ignoré",
+    "fallback": "Solution de repli",
+    "veto": "Retenu",
+    "error": "Échec"
+  },
+  "evidence": {
+    "automatic_check": "Vérification automatique",
+    "kept_media": "Photo et clip conservés"
+  },
+  "failure": {
+    "missing": "Aucun journal n’a été trouvé pour cette capture. Elle a peut-être été supprimée depuis que vous l’avez ouverte.",
+    "signed_out": "Seul le propriétaire peut lire ce journal. Reconnectez-vous, puis réessayez.",
+    "unread": "Le journal de diagnostic n’a pas pu être lu. Vérifiez la connexion, puis réessayez."
+  },
+  "unit": {
+    "ms": "{value} ms",
+    "s": "{value} s",
+    "min": "{value} min"
+  }
+}
