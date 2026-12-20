@@ -49,6 +49,11 @@ function settleSyntheticBatchProgress(status: AnalysisStatus): void {
 
     const existingBatchJob = jobProgressStore.activeJobs.find((job) => job.id === ANALYSIS_QUEUE_JOB_ID) ?? null;
     const existingProgressNotification = notificationCenter.items.find((item) => item.id === ANALYSIS_QUEUE_JOB_ID) ?? null;
+    const alreadySettled = !existingBatchJob
+        && Boolean(existingProgressNotification)
+        && existingProgressNotification?.type === 'update'
+        && existingProgressNotification?.read === true;
+    if (alreadySettled) return;
     const completedTotal = Math.max(
         0,
         normalizeCount(existingBatchJob?.total),

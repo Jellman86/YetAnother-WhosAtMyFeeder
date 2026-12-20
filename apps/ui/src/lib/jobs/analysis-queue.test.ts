@@ -101,6 +101,14 @@ class Page {
         this.coordinator.handlePayload({ type: 'reclassification_completed', data: { event_id: eventId, results: [{ label: 'Robin', score: 0.9 }] } });
     }
 
+    pruneStale(): void {
+        this.coordinator.pruneStaleProcessNotifications();
+    }
+
+    resetForAccessChange(): void {
+        this.coordinator.resetForAccessChange();
+    }
+
     /** The server's status for these jobs: its queue, its lanes, and the summary of what it announces. */
     push(items: ServerItem[], options: { paused?: boolean; waiting?: Record<string, number>; instance?: string } = {}): void {
         const waiting = options.waiting ?? {};
@@ -284,12 +292,69 @@ describe('the analysis queue in the banner and in Notifications', () => {
         expect(page.banner()).toMatchObject({ headline: '5 jobs: 2 running, 3 queued', percent: null });
     });
 
-    it('shows one clip the owner asked for as itself, with its frames', () => {
+    it('shows one clip the owner asked for as itself, with its frames, and leaves no batch notice behind', () => {
         const page = new Page();
         page.push([clip('a', 'reclassify', 'running', 13)]);
         expect(page.banner()).toEqual({
             headline: '1 job running', subline: 'Reclassification: analysing clips', progressLabel: '13 of 30 frames', percent: 43
         });
+        expect(page.entry()).toBeNull();
+
+        page.push([]);
+        expect(page.entry()).toBeNull();
+    });
+
+    it('starts a fresh count after a stale batch is written off, settled via Settings refresh, or cleared on access change', () => {
+        const page = new Page();
+        page.push(automatic(1, 99));
+        // Simulate a 45+ minute stall write-off: notification marked stopped and active job expired.
+        const current = notificationCenter.items.find((item) => item.id === ANALYSIS_QUEUE_JOB_ID);
+        expect(current).toBeTruthy();
+        notificationCenter.upsert({
+            ...current!,
+            type: 'update',
+            read: true,
+            meta: { ...(current!.meta ?? {}), status: 'stopped' }
+        });
+        jobProgressStore.remove(ANALYSIS_QUEUE_JOB_ID);
+
+        page.push(automatic(1, 4));
+        expect(page.banner()).toMatchObject({ subline: '1 running · 4 queued', progressLabel: '0 of 5 captures checked', percent: 0 });
+        expect(page.entry()).toEqual({ message: 'Pending: 4 • Active: 1', progress: '0 / 5', percent: 0 });
+
+        // Simulate Settings calling analysisQueueStatusStore.refresh() on an empty queue before the next pushed batch.
+        page.push(automatic(1, 19));
+        page.queueStatus.ingest({ pending: 0, active: 0, circuit_open: false, durable_backlog: 0 });
+        page.push(automatic(1, 2));
+        expect(page.banner()).toMatchObject({ subline: '1 running · 2 queued', progressLabel: '0 of 3 captures checked', percent: 0 });
+        expect(page.entry()).toEqual({ message: 'Pending: 2 • Active: 1', progress: '0 / 3', percent: 0 });
+
+        // Access change resets baseline too.
+        page.push(automatic(1, 14));
+        page.resetForAccessChange();
+        notificationCenter.clear();
+        jobProgressStore.clearAll();
+        page.push(automatic(1, 1));
+        expect(page.banner()).toMatchObject({ subline: '1 running · 1 queued', progressLabel: '0 of 2 captures checked', percent: 0 });
+    });
+
+    it('does not re-bump or overwrite a settled batch notice on later idle pushes', () => {
+        const page = new Page();
+        page.push(automatic(1, 3));
+        page.push([]);
+
+        const settled = notificationCenter.items.find((item) => item.id === ANALYSIS_QUEUE_JOB_ID);
+        expect(settled).toBeTruthy();
+        notificationCenter.upsert({
+            ...settled!,
+            message: 'Stapelanalyse abgeschlossen',
+            timestamp: 1_700_000_000_000
+        });
+
+        page.push([]);
+        const afterIdle = notificationCenter.items.find((item) => item.id === ANALYSIS_QUEUE_JOB_ID);
+        expect(afterIdle?.message).toBe('Stapelanalyse abgeschlossen');
+        expect(afterIdle?.timestamp).toBe(1_700_000_000_000);
     });
 
     it('ends with the queue, and gives the next batch its own count', () => {

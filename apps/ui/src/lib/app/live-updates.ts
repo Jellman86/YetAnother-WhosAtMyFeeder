@@ -333,6 +333,7 @@ export class LiveUpdateCoordinator {
     /** Access changed (a sign-in, a sign-out): nothing read for the old access continues. */
     resetForAccessChange(): void {
         this.workspaceReader.cancel();
+        this.analysisQueueBaselineTotal = 0;
     }
 
     pruneStaleProcessNotifications() {
@@ -340,9 +341,20 @@ export class LiveUpdateCoordinator {
         for (const item of stale) {
             this.deps.notificationCenter.upsert(item);
         }
+        if (stale.some((item) => item.id === ANALYSIS_QUEUE_JOB_ID)) {
+            this.analysisQueueBaselineTotal = 0;
+        }
         this.settleOrphanProcessNotifications();
         this.deps.jobProgress.markStale(RECLASSIFY_STATE_MAX_IDLE_MS, JOB_STALE_OVERRIDES);
         this.deps.jobProgress.expireStale?.(STALE_PROCESS_MAX_AGE_MS);
+        if (!this.deps.jobProgress.activeJobs?.some((job) => job.id === ANALYSIS_QUEUE_JOB_ID)) {
+            const activeNotice = this.deps.notificationCenter.items.find(
+                (item) => item.id === ANALYSIS_QUEUE_JOB_ID && item.type === 'process' && item.meta?.status !== 'stopped'
+            );
+            if (!activeNotice) {
+                this.analysisQueueBaselineTotal = 0;
+            }
+        }
         this.deps.notificationCenter.expireStoppedJobs?.();
         this.pruneStaleReclassifyState();
     }
@@ -372,7 +384,7 @@ export class LiveUpdateCoordinator {
 
         const startupInstanceId = snapshot.startup_instance_id || 'unknown';
         this.reconcileBackendInstance(startupInstanceId);
-        this.reconcileAnalysisQueueStatus(snapshot.analysis);
+        this.reconcileAnalysisQueueStatus(snapshot.analysis, snapshot.jobs);
 
         if (snapshot.overall.state === 'degraded') {
             // The message is the cause, not the backend's word for the state; a new cause replaces it.
@@ -892,7 +904,7 @@ export class LiveUpdateCoordinator {
      * Writes the queue's depth and progress from one status to its one row, which the banner and
      * Notifications both show. Progress counts from when this page first saw the batch.
      */
-    private reconcileAnalysisQueueStatus(status: AnalysisStatus) {
+    private reconcileAnalysisQueueStatus(status: AnalysisStatus, jobs?: SystemStatus['jobs']) {
         const queue = readAnalysisQueueDepth(status);
         if (isAnalysisQueueEmpty(queue)) {
             this.settleSyntheticBatchAnalysisState();
@@ -904,6 +916,13 @@ export class LiveUpdateCoordinator {
         // An entry that has ended belongs to an earlier batch, whose count is not this one's.
         const earlier = notification?.type === 'process' && notification.meta?.status !== 'stopped' ? notification.meta : undefined;
         const existingJob = this.deps.jobProgress.activeJobs?.find((job) => job.id === ANALYSIS_QUEUE_JOB_ID) ?? null;
+        if (!earlier && !existingJob) {
+            this.analysisQueueBaselineTotal = 0;
+            // One clip the owner asked to reclassify has its own row and frames, and is no batch.
+            if (queue.queued === 0 && queue.running === 1 && queue.waiting === 0 && this.isSingleManualReclassify(jobs)) {
+                return;
+            }
+        }
         const priorCompleted = Math.max(
             0,
             Number(earlier?.current ?? 0),
@@ -969,6 +988,14 @@ export class LiveUpdateCoordinator {
             queue,
             source: 'poll'
         });
+    }
+
+    private isSingleManualReclassify(jobs: SystemStatus['jobs'] | undefined): boolean {
+        const items = jobs?.items ?? [];
+        const clipItems = items.filter(
+            (item) => item.kind === 'auto_video' || item.kind === 'video_analysis' || item.kind === 'reclassify'
+        );
+        return clipItems.length === 1 && clipItems[0].kind === 'reclassify' && clipItems[0].visibility === 'prominent';
     }
 
     private analysisQueueMessage(queue: AnalysisQueueDepth, paused: boolean): string {
