@@ -7,6 +7,8 @@ interface NotificationMeta {
     current?: number;
     total?: number;
     processed?: number;
+    /** Work behind the counted total, so no share of the whole is known. */
+    waiting?: number;
     kind?: string;
     status?: 'queued' | 'running' | 'stale' | 'stopped' | 'completed' | 'failed';
     stale?: boolean;

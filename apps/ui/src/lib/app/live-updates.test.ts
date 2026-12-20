@@ -564,16 +564,17 @@ describe('LiveUpdateCoordinator reclassify fallback', () => {
         expect(terminalNotification.read).toBe(true);
     });
 
-    it('does not add a synthetic batch job when per-event reclassify jobs are already active', () => {
+    it('keeps the queue\'s row while one of its clips is followed on its own, so its depth stays known (#1328)', () => {
         const { coordinator, calls } = buildCoordinator({
             activeJobs: [{ id: 'reclassify:evt-1', kind: 'reclassify', status: 'running' }]
         });
 
         coordinator.applySystemStatus(status({ analysis: queue(2, 1) }), null);
 
-        expect(calls.upsertRunning.length).toBe(0);
-        expect(calls.notificationUpserts.length).toBe(1);
-        expect(calls.remove).toContain('reclassify:progress');
+        expect(calls.upsertRunning).toHaveLength(1);
+        expect(calls.upsertRunning[0]).toMatchObject({ id: 'reclassify:progress', queue: { queued: 2, running: 1, waiting: 0 } });
+        expect(calls.notificationUpserts).toHaveLength(1);
+        expect(calls.remove).not.toContain('reclassify:progress');
     });
 
     it('marks a queued reclassification as the server\'s job, and a snapshot one as this browser\'s', () => {

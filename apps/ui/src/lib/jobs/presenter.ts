@@ -1,5 +1,6 @@
 import type { AnalysisStatus } from '../api/maintenance';
 import type { JobProgressItem } from '../stores/job_progress.svelte';
+import { ANALYSIS_QUEUE_JOB_ID } from './analysis-queue';
 import type { JobPipelineKindRow } from './pipeline';
 
 type JobsTranslationValues = Record<string, string | number | boolean | Date | null | undefined>;
@@ -24,6 +25,8 @@ export interface PresentedWorkLane {
     blockerLabel: string | null;
     batchLabel: string | null;
     candidateLabel: string | null;
+    /** Measured progress in words, for a lane whose job has a known total. */
+    progressLabel: string | null;
     freshnessLabel: string | null;
 }
 
@@ -142,6 +145,26 @@ function formatProgress(current: number, total: number, unit: string, t: JobsTra
     }
 }
 
+/** The share done of jobs that count the same thing, or null where no total covers the work. */
+function measuredProgress(
+    current: number,
+    total: number,
+    unit: string,
+    t: JobsTranslateFn
+): { label: string; percent: number } | null {
+    if (total <= 0) return null;
+    return {
+        label: formatProgress(current, total, unit, t),
+        percent: Math.min(100, Math.max(0, Math.round((current / total) * 100)))
+    };
+}
+
+/** The analysis queue's own progress. Work still behind the queue is in no total, so it has none then. */
+function queueProgress(job: JobProgressItem | undefined, t: JobsTranslateFn): { label: string; percent: number } | null {
+    if (!job?.queue || job.queue.waiting > 0) return null;
+    return measuredProgress(normalizeCount(job.current), normalizeCount(job.total), resolveProgressUnit(job), t);
+}
+
 function lowercaseLeadingChar(value: string): string {
     if (!value) return value;
     return value.charAt(0).toLowerCase() + value.slice(1);
@@ -166,7 +189,11 @@ function resolveSummarySubline(
     if (job.kind === 'model_download' && job.title.trim().length > 0) {
         return job.title;
     }
-    const activityLabel = resolveActivityLabel(job, row, analysisStatus, t);
+    const activityLabel = !job.queue
+        ? resolveActivityLabel(job, row, analysisStatus, t)
+        : row?.queueDepthKnown
+            ? formatLaneSummarySubline(row, t)
+            : t('jobs.queue_depth_unknown', undefined, 'Queue depth not reported');
     return t(
         'jobs.global_summary_activity',
         { kind: label, activity: lowercaseLeadingChar(activityLabel) },
@@ -362,7 +389,8 @@ export function presentWorkLane(
     analysisStatus: AnalysisStatus | null | undefined,
     nowTs: number,
     t: JobsTranslateFn,
-    kindLabel: (kind: string) => string
+    kindLabel: (kind: string) => string,
+    queueJob?: JobProgressItem
 ): PresentedWorkLane {
     const queueStatusApplies = supportsReclassifyQueueStatus(row.kind);
     const counts = formatLaneCounts(row, t);
@@ -387,6 +415,7 @@ export function presentWorkLane(
         blockerLabel: resolveBlockerLabel(row, analysisStatus, t),
         batchLabel: queueStatusApplies ? resolveBatchLabel(analysisStatus, t) : null,
         candidateLabel: queueStatusApplies ? resolveCandidateLabel(analysisStatus, t) : null,
+        progressLabel: queueProgress(queueJob, t)?.label ?? null,
         freshnessLabel: age ? t('jobs.queue_updated_age', { age }, 'Queue read {age} ago') : null
     };
 }
@@ -432,10 +461,30 @@ export function buildGlobalProgressSummary(
         const waitingLane = rankedRows.find((row) => row.durableBacklog > 0);
         return {
             headline: formatCountsHeadline(running, queued, localStale, t, waiting),
-            subline: waitingLane ? resolveLaneTitle(waitingLane, t, kindLabel) : '',
+            subline: waitingLane
+                ? [resolveLaneTitle(waitingLane, t, kindLabel), resolveBlockerLabel(waitingLane, analysisStatus, t)].filter(Boolean).join(' · ')
+                : '',
             progressLabel: null,
             determinate: false,
             percent: null
+        };
+    }
+
+    // The analysis queue on its own is named, with its depth and progress as its row has them.
+    const onlyJob = activeJobs.length === 1 && activeJobs[0].id === ANALYSIS_QUEUE_JOB_ID ? activeJobs[0] : null;
+    const queueRow = onlyJob?.queue ? rowsByKind.get(onlyJob.kind) : undefined;
+    if (onlyJob && queueRow) {
+        const lane = presentWorkLane(queueRow, analysisStatus, _nowTs, t, kindLabel, onlyJob);
+        const progress = queueProgress(onlyJob, t);
+        return {
+            headline: t('jobs.global_queue_only_headline', {
+                title: lane.title,
+                state: lowercaseLeadingChar(lane.stateLabel)
+            }, '{title}: {state}'),
+            subline: [formatLaneSummarySubline(queueRow, t), lane.blockerLabel].filter(Boolean).join(' · '),
+            progressLabel: progress?.label ?? null,
+            determinate: progress !== null,
+            percent: progress?.percent ?? null
         };
     }
 
@@ -451,6 +500,16 @@ export function buildGlobalProgressSummary(
                 }, '{title}: {state}'),
                 subline: formatLaneSummarySubline(dominantRow, t),
                 progressLabel: lane.blockerLabel ?? lane.batchLabel ?? lane.freshnessLabel,
+                determinate: false,
+                percent: null
+            };
+        }
+        const unheardJob = activeJobs[0];
+        if (unheardJob) {
+            return {
+                headline: formatActiveHeadline(activeJobs, t),
+                subline: resolveSummarySubline(unheardJob, null, analysisStatus, t, kindLabel),
+                progressLabel: null,
                 determinate: false,
                 percent: null
             };

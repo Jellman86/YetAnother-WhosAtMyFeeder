@@ -1,5 +1,8 @@
+import { get } from 'svelte/store';
+import { _, locale } from 'svelte-i18n';
 import { invalidateAnalysisStatus, readAnalysisStatus, type AnalysisStatus } from '../api/maintenance';
 import { isTransientGatewayError } from '../api/error-message';
+import { ANALYSIS_QUEUE_JOB_ID, isAnalysisQueueEmpty, readAnalysisQueueDepth } from '../jobs/analysis-queue';
 import type { QueueTelemetryByKind } from '../jobs/pipeline';
 import { authStore } from './auth.svelte';
 import { jobDiagnosticsStore } from './job_diagnostics.svelte';
@@ -8,9 +11,13 @@ import { notificationCenter } from './notification_center.svelte';
 import { MAINTENANCE_JOBS_ROUTE } from '../settings/settings-route';
 
 
-const RECLASSIFY_PROGRESS_ID = 'reclassify:progress';
 const DEFAULT_BATCH_ANALYSIS_TITLE = 'Batch Analysis';
 const DEFAULT_BATCH_ANALYSIS_COMPLETE_MESSAGE = 'Batch analysis complete';
+
+function localizedBatchLabel(key: string, fallback: string): string {
+    if (!get(locale)) return fallback;
+    return get(_)(key, { default: fallback });
+}
 
 interface AnalysisQueueStatusStoreOptions {
     fetchAnalysisStatus?: () => Promise<AnalysisStatus>;
@@ -39,12 +46,21 @@ function normalizeCount(value: unknown): number {
     return Math.max(0, Math.floor(parsed));
 }
 
-function settleSyntheticBatchProgress(status: AnalysisStatus): void {
-    const remaining = normalizeCount(status.pending) + normalizeCount(status.active);
-    if (remaining > 0) return;
+function parseCountedAt(value: string | null | undefined): number | null {
+    const parsed = value ? Date.parse(value) : Number.NaN;
+    return Number.isFinite(parsed) ? parsed : null;
+}
 
-    const existingBatchJob = jobProgressStore.activeJobs.find((job) => job.id === RECLASSIFY_PROGRESS_ID) ?? null;
-    const existingProgressNotification = notificationCenter.items.find((item) => item.id === RECLASSIFY_PROGRESS_ID) ?? null;
+function settleSyntheticBatchProgress(status: AnalysisStatus): void {
+    if (!isAnalysisQueueEmpty(readAnalysisQueueDepth(status))) return;
+
+    const existingBatchJob = jobProgressStore.activeJobs.find((job) => job.id === ANALYSIS_QUEUE_JOB_ID) ?? null;
+    const existingProgressNotification = notificationCenter.items.find((item) => item.id === ANALYSIS_QUEUE_JOB_ID) ?? null;
+    const alreadySettled = !existingBatchJob
+        && Boolean(existingProgressNotification)
+        && (existingProgressNotification?.meta?.status === 'stopped'
+            || (existingProgressNotification?.type === 'update' && existingProgressNotification?.read === true));
+    if (alreadySettled) return;
     const completedTotal = Math.max(
         0,
         normalizeCount(existingBatchJob?.total),
@@ -52,18 +68,27 @@ function settleSyntheticBatchProgress(status: AnalysisStatus): void {
         normalizeCount(existingProgressNotification?.meta?.total),
         normalizeCount(existingProgressNotification?.meta?.current)
     );
+    const title = existingBatchJob?.title
+        || existingProgressNotification?.title
+        || localizedBatchLabel('settings.data.batch_analysis_title', DEFAULT_BATCH_ANALYSIS_TITLE);
+    const completeMessage = localizedBatchLabel(
+        'settings.data.batch_analysis_complete',
+        DEFAULT_BATCH_ANALYSIS_COMPLETE_MESSAGE
+    );
 
     if (existingProgressNotification) {
         if (completedTotal > 0) {
+            const { status: _stoppedStatus, stale: _stale, stopped_at: _stoppedAt, ...restMeta } =
+                existingProgressNotification.meta ?? {};
             notificationCenter.upsert({
                 ...existingProgressNotification,
                 type: 'update',
-                title: existingProgressNotification.title || existingBatchJob?.title || DEFAULT_BATCH_ANALYSIS_TITLE,
-                message: DEFAULT_BATCH_ANALYSIS_COMPLETE_MESSAGE,
+                title,
+                message: completeMessage,
                 timestamp: Date.now(),
                 read: true,
                 meta: {
-                    ...(existingProgressNotification.meta ?? {}),
+                    ...restMeta,
                     kind: 'reclassify_batch',
                     current: completedTotal,
                     total: completedTotal,
@@ -72,16 +97,16 @@ function settleSyntheticBatchProgress(status: AnalysisStatus): void {
                 }
             });
         } else {
-            notificationCenter.remove(RECLASSIFY_PROGRESS_ID);
+            notificationCenter.remove(ANALYSIS_QUEUE_JOB_ID);
         }
     }
 
     if (existingBatchJob || completedTotal > 0) {
         jobProgressStore.markCompleted({
-            id: RECLASSIFY_PROGRESS_ID,
+            id: ANALYSIS_QUEUE_JOB_ID,
             kind: 'reclassify_batch',
-            title: existingBatchJob?.title || existingProgressNotification?.title || DEFAULT_BATCH_ANALYSIS_TITLE,
-            message: DEFAULT_BATCH_ANALYSIS_COMPLETE_MESSAGE,
+            title,
+            message: completeMessage,
             route: MAINTENANCE_JOBS_ROUTE,
             current: completedTotal,
             total: completedTotal,
@@ -90,7 +115,7 @@ function settleSyntheticBatchProgress(status: AnalysisStatus): void {
         return;
     }
 
-    jobProgressStore.remove(RECLASSIFY_PROGRESS_ID);
+    jobProgressStore.remove(ANALYSIS_QUEUE_JOB_ID);
 }
 
 export class AnalysisQueueStatusStore {
@@ -142,6 +167,7 @@ export class AnalysisQueueStatusStore {
                 queued: normalizeCount(status.pending),
                 running: normalizeCount(status.active),
                 queueDepthKnown: true,
+                durableBacklogCountedAt: parseCountedAt(status.durable_backlog_counted_at),
                 updatedAt: Date.now(),
                 maxConcurrentConfigured: normalizeCount(status.max_concurrent_configured),
                 maxConcurrentEffective: normalizeCount(status.max_concurrent_effective),

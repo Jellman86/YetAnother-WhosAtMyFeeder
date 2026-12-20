@@ -1,3 +1,5 @@
+import type { AnalysisQueueDepth } from '../jobs/analysis-queue';
+
 type JobStatus = 'queued' | 'running' | 'stale' | 'completed' | 'failed';
 type JobSource = 'sse' | 'poll' | 'ui' | 'system';
 
@@ -24,6 +26,8 @@ export interface JobProgressItem {
      * so the banner never counts it again. A row without one is work only this browser knows of.
      */
     serverJobId?: string;
+    /** Set on the row that stands for the analysis queue: its depth, from the status its progress came from. */
+    queue?: AnalysisQueueDepth;
 }
 
 export interface JobProgressUpdateInput {
@@ -37,6 +41,7 @@ export interface JobProgressUpdateInput {
     source?: JobSource;
     timestamp?: number;
     serverJobId?: string;
+    queue?: AnalysisQueueDepth;
 }
 
 export interface JobProgressTerminalInput {
@@ -125,7 +130,8 @@ class JobProgressStore {
             ratePerMinute: blendedRate ?? undefined,
             etaSeconds: etaSeconds ?? undefined,
             source: input.source ?? existing?.source ?? 'sse',
-            serverJobId: input.serverJobId ?? existing?.serverJobId
+            serverJobId: input.serverJobId ?? existing?.serverJobId,
+            queue: input.queue ?? existing?.queue
         };
 
         const withoutFinished = { ...next };

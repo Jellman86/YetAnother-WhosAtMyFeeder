@@ -183,7 +183,10 @@ recovery loops.
 
 ### Waiting work and the backlog
 
-The Jobs banner shows queued work and work waiting to enter the queue as separate counts.
+The Jobs banner and the **Batch analysis** entry in Notifications show the same count of clips running
+and queued, and the same progress. Progress counts from when your browser first saw the batch.
+Work waiting to enter the queue is a separate count, and no progress bar is drawn while there is any,
+because the total is not known yet.
 The waiting count updates about once a minute. Under **Settings → Storage & upkeep → More
 options**, the daily analysis pauses while **Auto video analysis** is off. You can still start
 **Analyse all unknowns** yourself.
