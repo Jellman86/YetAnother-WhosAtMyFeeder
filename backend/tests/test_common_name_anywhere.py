@@ -589,3 +589,39 @@ async def test_ebird_export_never_writes_owner_custom_name_when_renamed_before_p
     common_names = [row[0] for row in rows]
     assert "River Bobber" not in common_names
     assert common_names[0] in ("Common Sandpiper", SANDPIPER)
+
+
+async def test_ebird_nearby_resolves_scientific_name_before_shared_custom_species_name(client, monkeypatch):
+    """When two species share a custom name, /api/ebird/nearby must use scientific_name first."""
+    from app.routers import ebird as ebird_router
+
+    settings.ebird.enabled = True
+    settings.ebird.api_key = "test-key"
+    settings.location.latitude = 51.5
+    settings.location.longitude = -0.1
+
+    await _rename(client, SANDPIPER, "House Sparrow")
+    await _rename(client, TIT, "House Sparrow")
+
+    asked: list[str] = []
+
+    async def fake_resolve(name: str, **_kwargs):
+        asked.append(name)
+        return "comsan" if name == SANDPIPER else "houspa"
+
+    async def fake_species_level(code: str):
+        return code
+
+    async def fake_recent(**_kwargs):
+        return []
+
+    monkeypatch.setattr(ebird_router.ebird_service, "resolve_species_code", fake_resolve)
+    monkeypatch.setattr(ebird_router.ebird_service, "species_level_code", fake_species_level)
+    monkeypatch.setattr(ebird_router.ebird_service, "get_recent_observations", fake_recent)
+
+    response = await client.get(
+        "/api/ebird/nearby",
+        params={"species_name": "House Sparrow", "scientific_name": SANDPIPER},
+    )
+    assert response.status_code == 200, response.text
+    assert asked == [SANDPIPER]

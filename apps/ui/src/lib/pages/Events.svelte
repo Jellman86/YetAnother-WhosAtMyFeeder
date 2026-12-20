@@ -149,6 +149,7 @@
 
     let selectedEvent = $state<Detection | null>(null);
     let selectedSpecies = $state<string | null>(null);
+    let selectedScientificName = $state<string | null>(null);
     let pendingEventId = $state<string | null>(null);
     /** A Garden capture a notification links to, opened once Garden is known to be readable here. */
     let pendingGardenCaptureId = $state<string | null>(null);
@@ -2925,7 +2926,10 @@
     bind:record={selectedEvent}
     bind:video
     bind:visit={openedVisit}
-    onViewSpecies={(species: string) => (selectedSpecies = species)}
+    onViewSpecies={(species: string, scientificName?: string | null) => {
+        selectedSpecies = species;
+        selectedScientificName = scientificName ?? null;
+    }}
     onDeleteSuccess={async (deletedEventId: string, detectionTime?: string) => {
         events = events.filter((event) => event.frigate_event !== deletedEventId);
         detectionsStore.removeDetection(deletedEventId, detectionTime);
@@ -2978,9 +2982,15 @@
     </LazyModal>
 {/if}
 {#if selectedSpecies}
-    <LazyModal loader={loadSpeciesDetailModal} onclose={() => (selectedSpecies = null)}>
+    <LazyModal loader={loadSpeciesDetailModal} onclose={() => { selectedSpecies = null; selectedScientificName = null; }}>
         {#snippet children(SpeciesDetailModal)}
-            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies} onclose={() => selectedSpecies = null} />{/if}
+            {#if selectedSpecies}
+                <SpeciesDetailModal
+                    speciesName={selectedSpecies}
+                    scientificName={selectedScientificName}
+                    onclose={() => { selectedSpecies = null; selectedScientificName = null; }}
+                />
+            {/if}
         {/snippet}
     </LazyModal>
 {/if}

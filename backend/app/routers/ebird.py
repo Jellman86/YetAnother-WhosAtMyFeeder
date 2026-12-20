@@ -651,14 +651,14 @@ async def get_nearby_observations(
     max_results = max_results or settings.ebird.max_results
 
     warning = None
+    if not species_code and scientific_name:
+        species_code = await ebird_service.resolve_species_code(scientific_name)
+
     if not species_code and species_name:
         async with get_db() as db:
             renamed = await species_behind_owner_name(db, species_name)
         # eBird does not know the owner's name for a bird, and may know it as another bird's.
         species_code = await ebird_service.resolve_species_code(renamed or species_name)
-
-    if not species_code and scientific_name:
-        species_code = await ebird_service.resolve_species_code(scientific_name)
 
     if (species_name or scientific_name) and not species_code:
         warning = "Species code not found for provided name(s); returning general nearby sightings"

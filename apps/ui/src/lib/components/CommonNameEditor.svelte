@@ -144,12 +144,19 @@
         event.stopPropagation();
         if (!saving) void closeEditor();
     }
+
+    // Capture phase intercepts Escape before an enclosing modal's window handler sees it,
+    // even when focus stays outside the editor (such as WebKit button clicks or read errors).
+    $effect(() => {
+        if (!open) return;
+        window.addEventListener('keydown', handleKeydown, true);
+        return () => window.removeEventListener('keydown', handleKeydown, true);
+    });
 </script>
 
 {#if authStore.hasOwnerAccess}
     {#if species}
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div data-common-name-editor onkeydown={handleKeydown}>
+        <div data-common-name-editor>
             <button
                 bind:this={trigger}
                 type="button"

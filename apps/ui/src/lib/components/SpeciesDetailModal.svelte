@@ -513,7 +513,11 @@
             if (!isUnknownBird) {
                 const statsTaxaId = currentStats?.recent_sightings?.[0]?.taxa_id ?? null;
                 if (summaryEnabled || (seasonalityEnabled && !statsTaxaId)) {
-                    const fetchedInfo = await fetchSpeciesInfo(targetSpecies, undefined, openedSpecies ?? undefined);
+                    const fetchedInfo = await fetchSpeciesInfo(
+                        targetSpecies,
+                        undefined,
+                        openedSpecies ?? currentStats?.scientific_name ?? undefined
+                    );
                     if (destroyed || version !== detailsRequestVersion) return;
                     info = fetchedInfo;
                 }

@@ -124,18 +124,26 @@
     let summaryLoading = $state(true);
     let selectedEvent = $state<Detection | null>(null);
     let selectedSpecies = $state<string | null>(null);
+    let selectedScientificName = $state<string | null>(null);
     // The eBird code and individual checklists of the Notable nearby group the card was opened from.
     let selectedEbirdCode = $state<string | null>(null);
     let selectedNotableObservations = $state<EbirdObservation[] | null>(null);
 
-    function openSpecies(species: string, ebirdSpeciesCode?: string, notableObservations?: EbirdObservation[]): void {
+    function openSpecies(
+        species: string,
+        ebirdSpeciesCode?: string,
+        notableObservations?: EbirdObservation[],
+        scientificName?: string | null
+    ): void {
         selectedSpecies = species;
+        selectedScientificName = scientificName ?? null;
         selectedEbirdCode = ebirdSpeciesCode ?? null;
         selectedNotableObservations = notableObservations?.length ? notableObservations : null;
     }
 
     function closeSpecies(): void {
         selectedSpecies = null;
+        selectedScientificName = null;
         selectedEbirdCode = null;
         selectedNotableObservations = null;
     }
@@ -1136,7 +1144,7 @@
     bind:record={selectedEvent}
     bind:video
     bind:visit={openedVisit}
-    onViewSpecies={(species: string) => openSpecies(species)}
+    onViewSpecies={(species: string, scientificName?: string | null) => openSpecies(species, undefined, undefined, scientificName)}
     onbirdschanged={handleBirdsChanged}
     onblock={blockFromRecord}
     onundo={undoFromRecord}
@@ -1169,7 +1177,7 @@
 {#if selectedSpecies}
     <LazyModal loader={loadSpeciesDetailModal} onclose={closeSpecies}>
         {#snippet children(SpeciesDetailModal)}
-            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies} ebirdSpeciesCode={selectedEbirdCode} ebirdNotableObservations={selectedNotableObservations} onclose={closeSpecies} />{/if}
+            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies} scientificName={selectedScientificName} ebirdSpeciesCode={selectedEbirdCode} ebirdNotableObservations={selectedNotableObservations} onclose={closeSpecies} />{/if}
         {/snippet}
     </LazyModal>
 {/if}
