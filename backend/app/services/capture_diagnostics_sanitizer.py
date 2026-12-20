@@ -54,7 +54,7 @@ _EXTRA_SENSITIVE_SUFFIXES = (
 
 _FILE_URI_PATTERN = re.compile(r"file://[^\s'\"<>|;,)]+", re.IGNORECASE)
 _INTERNAL_PATH_PATTERN = re.compile(
-    r"(?<![A-Za-z0-9_:/.-])/(?:config|data|mnt|app|tmp)(?:/[^\s'\"<>|;,)]*)*",
+    r"(?<![A-Za-z0-9_:/.-])/(?:config|data|mnt|app|tmp|var|home|Users)(?:/[^\s'\"<>|;,)]*)*",
     re.IGNORECASE,
 )
 

@@ -3619,7 +3619,7 @@ class AutoVideoClassifierService:
                             },
                         }
                     )
-            if status in {"processing", "failed", "skipped", "cancelled"}:
+            if updated and status in {"processing", "failed", "skipped", "cancelled"}:
                 from app.services.capture_diagnostics_service import capture_diagnostics_service
 
                 step_status = "info" if status == "processing" else ("error" if status == "failed" else "skipped")

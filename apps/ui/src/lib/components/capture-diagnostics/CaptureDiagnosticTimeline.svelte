@@ -121,7 +121,7 @@
                             </div>
                             <h3 class="mt-1.5 text-sm font-semibold wrap-anywhere text-strong">{step.title}</h3>
                             {#if step.summary}<p class="mt-0.5 text-sm wrap-anywhere text-ink">{step.summary}</p>{/if}
-                            {#if Object.keys(step.data).length > 0}
+                            {#if step.data && Object.keys(step.data).length > 0}
                                 <Disclosure label={$_('capture_diagnostics.step_data', { default: 'Data from this step' })} class="mt-1">
                                     <CaptureDiagnosticData data={step.data} />
                                 </Disclosure>

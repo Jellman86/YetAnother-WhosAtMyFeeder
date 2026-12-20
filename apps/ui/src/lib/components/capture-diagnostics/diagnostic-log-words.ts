@@ -33,7 +33,11 @@ const STATUSES: Readonly<Record<CaptureDiagnosticStepStatus, Words>> = {
 const EVIDENCE: Readonly<Record<string, Words>> = {
     frigate: ['capture_diagnostics.stage.frigate', 'Frigate'],
     classification: ['capture_diagnostics.stage.classification', 'Identification'],
+    video: ['capture_diagnostics.stage.video', 'Video analysis'],
     video_analysis: ['capture_diagnostics.stage.video', 'Video analysis'],
+    audio: ['capture_diagnostics.stage.audio', 'Calls heard'],
+    media: ['capture_diagnostics.stage.media', 'Photo and clip'],
+    crop: ['capture_diagnostics.stage.crop', 'Crop'],
     automatic_check: ['capture_diagnostics.evidence.automatic_check', 'Automatic check'],
     kept_media: ['capture_diagnostics.evidence.kept_media', 'Kept photo and clip']
 };
