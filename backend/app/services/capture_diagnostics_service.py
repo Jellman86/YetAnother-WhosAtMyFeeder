@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import datetime, timezone
 import inspect
+import json
 import os
 from typing import Any, get_args
 
@@ -21,6 +22,8 @@ from app.models.capture_diagnostics import (
     CaptureDiagnosticStep,
     CaptureDiagnosticStepStatus,
     CaptureDiagnosticSummary,
+    RecentCaptureDiagnosticItem,
+    RecentCaptureDiagnosticsResponse,
 )
 from app.models.garden import GardenAutomaticCheck, GardenIdentification
 from app.models.garden_media import KeptMediaRecord
@@ -158,15 +161,50 @@ def _extract_recorded_frame_size(recorded_steps: Sequence[CaptureDiagnosticStep]
     return None
 
 
-def _bird_outcome(detection: Detection) -> str:
-    if detection.is_hidden:
+def _bird_outcome_from_fields(
+    *,
+    is_hidden: bool,
+    manual_tagged: bool,
+    display_name: str | None,
+    category_name: str | None,
+) -> str:
+    if is_hidden:
         return "hidden"
-    if detection.manual_tagged:
+    if manual_tagged:
         return "manual_confirmed"
-    label = user_facing_species_label(detection.display_name, raw_label=detection.category_name)
+    label = user_facing_species_label(display_name, raw_label=category_name)
     if label == UNKNOWN_BIRD_DISPLAY_LABEL:
         return "unknown_bird"
     return "identified"
+
+
+def _bird_outcome(detection: Detection) -> str:
+    return _bird_outcome_from_fields(
+        is_hidden=bool(detection.is_hidden),
+        manual_tagged=bool(detection.manual_tagged),
+        display_name=detection.display_name,
+        category_name=detection.category_name,
+    )
+
+
+def _parse_json_dict(raw: Any) -> dict[str, Any]:
+    if not raw:
+        return {}
+    if isinstance(raw, dict):
+        return raw
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {}
+    except (TypeError, ValueError):
+        return {}
+
+
+def _utc_datetime(iso_z: str) -> datetime:
+    try:
+        normalized = iso_z[:-1] + "+00:00" if iso_z.endswith("Z") else iso_z
+        return datetime.fromisoformat(normalized).astimezone(timezone.utc)
+    except ValueError:
+        return datetime.min.replace(tzinfo=timezone.utc)
 
 
 def _bird_video_step_status(detection: Detection) -> CaptureDiagnosticStepStatus:
@@ -749,6 +787,165 @@ class CaptureDiagnosticsService:
         except Exception as exc:
             log.warning("capture_diagnostic_prune_failed", days=days, error_type=type(exc).__name__)
             return 0
+
+    async def list_recent_captures(
+        self,
+        *,
+        limit: int = 25,
+        kind: CaptureDiagnosticKind | None = None,
+    ) -> RecentCaptureDiagnosticsResponse:
+        """Return bounded recent bird and/or Garden captures enriched with trace summaries.
+
+        Queries ``detections`` and ``garden_captures`` directly (never solely from
+        ``capture_diagnostic_traces``), performs zero filesystem/media checks and
+        zero upstream Frigate requests, excludes blocked Garden captures and orphan
+        traces, and includes soft-hidden birds with ``outcome="hidden"`` because this
+        endpoint is strictly owner-only diagnostics.
+        """
+        bounded_limit = max(1, min(100, int(limit)))
+        secrets = _safe_secrets()
+
+        async with get_db() as db:
+            repo = CaptureDiagnosticsRepository(db)
+            bird_rows = await repo.list_recent_bird_candidates(bounded_limit) if kind in (None, "bird") else []
+            garden_rows = await repo.list_recent_garden_candidates(bounded_limit) if kind in (None, "garden") else []
+            trace_map = await repo.summarize_traces_for_captures(
+                bird_ids=[row["capture_id"] for row in bird_rows],
+                garden_ids=[row["capture_id"] for row in garden_rows],
+            )
+
+        items: list[RecentCaptureDiagnosticItem] = []
+
+        for row in bird_rows:
+            cid = row["capture_id"]
+            trace = trace_map.get(("bird", cid)) or {}
+            recorded_count = int(trace.get("recorded_steps_count") or 0)
+            video_status = str(row.get("video_classification_status") or "").strip().lower()
+            video_blocked = bool(row.get("video_result_blocked"))
+            raw_decision = (
+                "video_result_blocked"
+                if video_blocked
+                else (row.get("video_classification_error") or row.get("reading_agreement"))
+            )
+            display_name = row.get("display_name")
+            scientific_name = row.get("scientific_name")
+            has_issues = bool(trace.get("has_trace_issue")) or video_status == "failed" or video_blocked
+            items.append(
+                RecentCaptureDiagnosticItem(
+                    capture_kind="bird",
+                    capture_id=cid,
+                    observed_at=format_utc_z(row.get("observed_at")),
+                    camera=sanitize_diagnostic_text(str(row.get("camera") or ""), secrets=secrets, max_length=128),
+                    display_name=(
+                        sanitize_diagnostic_text(str(display_name), secrets=secrets, max_length=256)
+                        if display_name
+                        else None
+                    ),
+                    scientific_name=(
+                        sanitize_diagnostic_text(str(scientific_name), secrets=secrets, max_length=256)
+                        if scientific_name
+                        else None
+                    ),
+                    outcome=_bird_outcome_from_fields(
+                        is_hidden=bool(row.get("is_hidden")),
+                        manual_tagged=bool(row.get("manual_tagged")),
+                        display_name=display_name,
+                        category_name=row.get("category_name"),
+                    ),
+                    score=row.get("score"),
+                    decision_reason=(
+                        sanitize_diagnostic_text(str(raw_decision), secrets=secrets, max_length=256)
+                        if raw_decision
+                        else None
+                    ),
+                    has_recorded_steps=recorded_count > 0,
+                    recorded_steps_count=recorded_count,
+                    has_issues=has_issues,
+                    last_recorded_at=trace.get("last_recorded_at"),
+                )
+            )
+
+        for row in garden_rows:
+            cid = row["capture_id"]
+            trace = trace_map.get(("garden", cid)) or {}
+            recorded_count = int(trace.get("recorded_steps_count") or 0)
+            ident = _parse_json_dict(row.get("identification_json"))
+            motion = _parse_json_dict(row.get("motion_source_json"))
+            auto_check = _parse_json_dict(row.get("automatic_check_json"))
+            owner_ident = _parse_json_dict(row.get("owner_identification_json"))
+            domestic_route = _parse_json_dict(row.get("domestic_route_json"))
+
+            active_ident = ident if ident and ident.get("review") != "dismissed" else {}
+            display_name = (
+                owner_ident.get("name")
+                or active_ident.get("name")
+                or domestic_route.get("source_label")
+                or row.get("label")
+            )
+            scientific_name = owner_ident.get("scientific_name") or domestic_route.get("source_scientific_name")
+
+            score: float | None = None
+            for candidate_score in (
+                active_ident.get("score"),
+                auto_check.get("naming_score"),
+                motion.get("detector_score"),
+                domestic_route.get("source_score"),
+            ):
+                if candidate_score is not None:
+                    try:
+                        score = float(candidate_score)
+                        break
+                    except (TypeError, ValueError):
+                        continue
+
+            raw_decision = auto_check.get("decision_reason") or ident.get("reason")
+            outcome = str(row.get("status") or "")
+            auto_outcome = str(auto_check.get("outcome") or "")
+            has_issues = (
+                bool(trace.get("has_trace_issue"))
+                or raw_decision in {"crop_too_small", "below_threshold"}
+                or outcome == "unavailable"
+                or auto_outcome == "unavailable"
+            )
+            items.append(
+                RecentCaptureDiagnosticItem(
+                    capture_kind="garden",
+                    capture_id=cid,
+                    observed_at=format_utc_z(row.get("observed_at")),
+                    camera=sanitize_diagnostic_text(str(row.get("camera") or ""), secrets=secrets, max_length=128),
+                    display_name=(
+                        sanitize_diagnostic_text(str(display_name), secrets=secrets, max_length=256)
+                        if display_name
+                        else None
+                    ),
+                    scientific_name=(
+                        sanitize_diagnostic_text(str(scientific_name), secrets=secrets, max_length=256)
+                        if scientific_name
+                        else None
+                    ),
+                    outcome=outcome,
+                    score=score,
+                    decision_reason=(
+                        sanitize_diagnostic_text(str(raw_decision), secrets=secrets, max_length=256)
+                        if raw_decision
+                        else None
+                    ),
+                    has_recorded_steps=recorded_count > 0,
+                    recorded_steps_count=recorded_count,
+                    has_issues=has_issues,
+                    last_recorded_at=trace.get("last_recorded_at"),
+                )
+            )
+
+        # Deterministic sort: (observed_at_utc DESC, capture_kind ASC, capture_id DESC)
+        items.sort(key=lambda item: item.capture_id, reverse=True)
+        items.sort(key=lambda item: item.capture_kind)
+        items.sort(key=lambda item: _utc_datetime(item.observed_at), reverse=True)
+
+        return RecentCaptureDiagnosticsResponse(
+            generated_at=format_utc_z(datetime.now(timezone.utc)),
+            items=items[:bounded_limit],
+        )
 
     async def get_bird_diagnostics(self, event_id: str) -> CaptureDiagnosticLogResponse | None:
         """Assemble the full sanitized diagnostic log for a bird detection, or None if missing."""

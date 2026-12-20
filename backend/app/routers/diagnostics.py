@@ -1,17 +1,34 @@
 from datetime import datetime, timezone
+import os
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from app.auth import AuthContext, require_owner
-from app.models.capture_diagnostics import CaptureDiagnosticLogResponse
+from app.models.capture_diagnostics import (
+    CaptureDiagnosticKind,
+    CaptureDiagnosticLogResponse,
+    RecentCaptureDiagnosticItem,
+    RecentCaptureDiagnosticsResponse,
+)
+from app.models.health_diagnostics import (
+    SUPPORT_SNAPSHOT_SCHEMA_VERSION,
+    MeasuredHealthProblem,
+)
 from app.models.service_connections import ServiceConnectionsResponse
 from app.routers.stats import SystemTelemetryHistoryResponse, build_system_telemetry_history
+from app.services.capture_diagnostics_sanitizer import (
+    format_utc_z,
+    sanitize_diagnostic_payload,
+    sanitize_diagnostic_text,
+)
 from app.services.capture_diagnostics_service import capture_diagnostics_service
 from app.services.error_diagnostics import error_diagnostics_history
+from app.services.health_problems import derive_measured_health_problems
 from app.services.media_probe import collect_video_sample_diagnostic
 from app.services.service_connections import collect_service_connections
+from app.utils.diagnostic_redaction import configured_secrets
 
 router = APIRouter(prefix="/diagnostics", tags=["diagnostics"])
 
@@ -196,6 +213,28 @@ class RestoreDiagnosticsRequest(BaseModel):
 
 class RestoreDiagnosticsResponse(BaseModel):
     restored: list[str] = Field(description="Entries that were dismissed and now show again.")
+
+
+class DiagnosticsHealthDetailResponse(BaseModel):
+    """Owner-only live subsystem health, connections, and measured problems."""
+
+    generated_at: str
+    health: dict[str, Any]
+    connections: ServiceConnectionsResponse
+    measured_problems: list[MeasuredHealthProblem]
+
+
+class SupportSnapshotResponse(BaseModel):
+    """Owner-only sanitized support snapshot without Frigate probes or incident sprawl."""
+
+    schema_version: str = SUPPORT_SNAPSHOT_SCHEMA_VERSION
+    generated_at: str
+    app_version: str
+    health: dict[str, Any]
+    connections: ServiceConnectionsResponse
+    measured_problems: list[MeasuredHealthProblem]
+    system_telemetry: SystemTelemetryHistoryResponse | None = None
+    recent_captures: list[RecentCaptureDiagnosticItem]
 
 
 def _is_video_diagnostic_event(event: dict[str, Any]) -> bool:
@@ -478,6 +517,96 @@ async def restore_owner_workspace_diagnostics(
 ):
     """Show dismissed backend history entries on Health again."""
     return {"restored": error_diagnostics_history.restore(body.ids)}
+
+
+async def _collect_sanitized_health_detail() -> tuple[
+    dict[str, Any],
+    ServiceConnectionsResponse,
+    list[MeasuredHealthProblem],
+]:
+    from app.main import collect_health_payload
+
+    connections = await collect_service_connections(refresh_frigate=True)
+    raw_health = await collect_health_payload()
+    try:
+        secrets = configured_secrets()
+    except Exception:
+        secrets = ()
+
+    if connections.mqtt.last_error:
+        connections = connections.model_copy(
+            update={
+                "mqtt": connections.mqtt.model_copy(
+                    update={"last_error": sanitize_diagnostic_text(connections.mqtt.last_error, secrets=secrets)}
+                )
+            }
+        )
+
+    sanitized_health = sanitize_diagnostic_payload(
+        raw_health,
+        secrets=secrets,
+        max_depth=12,
+        max_nodes=4096,
+        max_items=256,
+    )
+    health_dict = sanitized_health if isinstance(sanitized_health, dict) else {}
+    measured_problems = derive_measured_health_problems(health_dict, connections, secrets=secrets)
+    return health_dict, connections, measured_problems
+
+
+@router.get("/health", response_model=DiagnosticsHealthDetailResponse)
+async def get_diagnostics_health_detail(
+    response: Response,
+    _auth: AuthContext = Depends(require_owner),
+) -> DiagnosticsHealthDetailResponse:
+    """Return owner-only live subsystem health, connections, and live measured problems."""
+    response.headers["Cache-Control"] = "private, no-store"
+    health, connections, measured_problems = await _collect_sanitized_health_detail()
+    return DiagnosticsHealthDetailResponse(
+        generated_at=format_utc_z(datetime.now(timezone.utc)),
+        health=health,
+        connections=connections,
+        measured_problems=measured_problems,
+    )
+
+
+@router.get("/snapshot", response_model=SupportSnapshotResponse)
+async def get_support_diagnostics_snapshot(
+    response: Response,
+    _auth: AuthContext = Depends(require_owner),
+) -> SupportSnapshotResponse:
+    """Return a sanitized owner-only support snapshot without triggering Frigate media probes."""
+    response.headers["Cache-Control"] = "private, no-store"
+    health, connections, measured_problems = await _collect_sanitized_health_detail()
+    recent = await capture_diagnostics_service.list_recent_captures(limit=20)
+    app_version = str(health.get("version") or os.environ.get("APP_VERSION") or "unknown")
+    return SupportSnapshotResponse(
+        schema_version=SUPPORT_SNAPSHOT_SCHEMA_VERSION,
+        generated_at=format_utc_z(datetime.now(timezone.utc)),
+        app_version=app_version,
+        health=health,
+        connections=connections,
+        measured_problems=measured_problems,
+        system_telemetry=build_system_telemetry_history(),
+        recent_captures=recent.items,
+    )
+
+
+@router.get("/captures/recent", response_model=RecentCaptureDiagnosticsResponse)
+async def list_recent_capture_diagnostics(
+    response: Response,
+    limit: int = Query(default=25, ge=1, le=100),
+    kind: CaptureDiagnosticKind | None = Query(default=None),
+    _auth: AuthContext = Depends(require_owner),
+) -> RecentCaptureDiagnosticsResponse:
+    """Return bounded recent bird and Garden captures enriched with trace summaries.
+
+    Includes soft-hidden bird detections with ``outcome="hidden"`` because this
+    endpoint is strictly owner-only diagnostics. Excludes blocked Garden captures
+    and orphan traces.
+    """
+    response.headers["Cache-Control"] = "private, no-store"
+    return await capture_diagnostics_service.list_recent_captures(limit=limit, kind=kind)
 
 
 @router.get("/captures/bird/{event_id}", response_model=CaptureDiagnosticLogResponse)
