@@ -1062,6 +1062,11 @@ async def require_event_access(event_id: str, auth: AuthContext, lang: str, medi
     if auth.is_owner:
         return
 
+    from app.services.garden_media_policy import capture_id_from_motion_clip_event
+
+    if capture_id_from_motion_clip_event(event_id) is not None:
+        raise HTTPException(status_code=404, detail=i18n_service.translate("errors.proxy.event_not_found", lang))
+
     if settings.public_access.enabled:
         if media == "snapshot" and not settings.public_access.show_snapshots:
             raise HTTPException(status_code=404, detail=i18n_service.translate("errors.proxy.event_not_found", lang))
@@ -1505,6 +1510,14 @@ async def create_video_share_link(
 
     if not settings.frigate.clips_enabled:
         raise HTTPException(status_code=403, detail=i18n_service.translate("errors.clip_disabled", lang))
+
+    from app.services.garden_media_policy import capture_id_from_motion_clip_event
+
+    if capture_id_from_motion_clip_event(event_id) is not None:
+        raise HTTPException(
+            status_code=403,
+            detail="Motion capture clips are owner-only and cannot be shared",
+        )
 
     clip_variant = payload.clip_variant or "event"
     if clip_variant == "event":
@@ -2376,6 +2389,34 @@ async def get_frigate_camera_status(
     )
 
 
+async def _resolve_garden_motion_clip_target(
+    capture_id: str, auth: AuthContext, lang: str
+) -> tuple[FilePath | None, tuple[str, int, int] | None]:
+    """Resolve an owner-only Garden motion clip to either its kept file or a person-checked Frigate window."""
+    if not auth.is_owner:
+        raise HTTPException(status_code=404, detail=i18n_service.translate("errors.proxy.clip_not_found", lang))
+
+    from app.services.frigate_client import FrigateEventsFetchError
+    from app.services.garden_media_cache import garden_media_cache
+
+    kept = await garden_media_cache.capture_clip(capture_id)
+    if kept is not None:
+        return kept, None
+
+    async with get_db() as db:
+        capture = await GardenRepository(db).get(capture_id)
+    if capture is None or capture.status in {"blocked", "dismissed"} or capture.motion_source is None:
+        raise HTTPException(status_code=404, detail=i18n_service.translate("errors.proxy.clip_not_found", lang))
+
+    try:
+        window = await garden_media_cache.resolve_motion_clip_window(capture)
+    except (FrigateEventsFetchError, httpx.HTTPError, TimeoutError):
+        raise HTTPException(status_code=502, detail=_frigate_unreachable_detail(lang, auth))
+    if window is None:
+        raise HTTPException(status_code=404, detail=i18n_service.translate("errors.proxy.clip_not_found", lang))
+    return None, (capture.motion_source.camera, window[0], window[1])
+
+
 @router.head("/frigate/{event_id}/clip.mp4")
 @guest_rate_limit()
 async def check_clip_exists(
@@ -2385,10 +2426,44 @@ async def check_clip_exists(
 ):
     """Check if a clip exists for an event by checking the event details."""
     lang = get_user_language(request)
+    from app.services.garden_media_policy import capture_id_from_motion_clip_event
     from app.services.media_cache import media_cache
 
     if not validate_event_id(event_id):
         raise HTTPException(status_code=400, detail=i18n_service.translate("errors.proxy.invalid_event_id", lang))
+
+    if motion_capture_id := capture_id_from_motion_clip_event(event_id):
+        if not auth.is_owner:
+            raise HTTPException(status_code=404, detail=i18n_service.translate("errors.proxy.clip_not_found", lang))
+        if not settings.frigate.clips_enabled:
+            raise HTTPException(status_code=403, detail=i18n_service.translate("errors.clip_disabled", lang))
+        kept, target = await _resolve_garden_motion_clip_target(motion_capture_id, auth, lang)
+        if kept is not None:
+            return Response(status_code=200)
+        assert target is not None
+        camera_name, start_ts, end_ts = target
+        clip_url = frigate_client.get_camera_recording_clip_url(camera_name, start_ts, end_ts)
+        resp = None
+        try:
+            _client, resp = await _probe_recording_clip_response(clip_url, frigate_client._get_headers(), timeout=10.0)
+            if await _is_no_recordings_response(resp) or resp.status_code == 404:
+                raise HTTPException(status_code=404, detail=i18n_service.translate("errors.proxy.clip_not_found", lang))
+            resp.raise_for_status()
+            return Response(status_code=200)
+        except HTTPException:
+            raise
+        except httpx.TimeoutException:
+            raise HTTPException(status_code=504, detail=i18n_service.translate("errors.proxy.frigate_timeout", lang))
+        except httpx.HTTPStatusError as e:
+            raise HTTPException(
+                status_code=e.response.status_code,
+                detail=i18n_service.translate("errors.proxy.frigate_error", lang, status_code=e.response.status_code),
+            )
+        except httpx.RequestError:
+            raise HTTPException(status_code=502, detail=_frigate_unreachable_detail(lang, auth))
+        finally:
+            if resp is not None:
+                await resp.aclose()
 
     if not _has_valid_share_context(request, event_id):
         await require_event_access(event_id, auth, lang, media="clip")
@@ -2484,6 +2559,11 @@ async def check_recording_clip_exists(
     if not validate_event_id(event_id):
         raise HTTPException(status_code=400, detail=i18n_service.translate("errors.proxy.invalid_event_id", lang))
 
+    from app.services.garden_media_policy import capture_id_from_motion_clip_event
+
+    if capture_id_from_motion_clip_event(event_id) is not None:
+        raise HTTPException(status_code=404, detail=i18n_service.translate("errors.proxy.clip_not_found", lang))
+
     if not _has_valid_share_context(request, event_id):
         await require_event_access(event_id, auth, lang, media="clip")
 
@@ -2560,6 +2640,11 @@ async def fetch_recording_clip(
     if not validate_event_id(event_id):
         raise HTTPException(status_code=400, detail=i18n_service.translate("errors.proxy.invalid_event_id", lang))
 
+    from app.services.garden_media_policy import capture_id_from_motion_clip_event
+
+    if capture_id_from_motion_clip_event(event_id) is not None:
+        raise HTTPException(status_code=404, detail=i18n_service.translate("errors.proxy.clip_not_found", lang))
+
     if not _has_valid_share_context(request, event_id):
         await require_event_access(event_id, auth, lang, media="clip")
 
@@ -2589,6 +2674,10 @@ async def proxy_event_hls(
         raise HTTPException(status_code=403, detail=i18n_service.translate("errors.clip_disabled", lang))
     if not validate_event_id(event_id):
         raise HTTPException(status_code=400, detail=i18n_service.translate("errors.proxy.invalid_event_id", lang))
+    from app.services.garden_media_policy import capture_id_from_motion_clip_event
+
+    if capture_id_from_motion_clip_event(event_id) is not None:
+        raise HTTPException(status_code=404, detail="Motion clips are served through MP4 playback")
     if not is_hls_asset(asset):
         raise HTTPException(status_code=400, detail="Invalid HLS asset")
     if not _has_valid_share_context(request, event_id):
@@ -2617,6 +2706,10 @@ async def proxy_recording_hls(
         raise HTTPException(status_code=403, detail=i18n_service.translate("errors.clip_disabled", lang))
     if not validate_event_id(event_id):
         raise HTTPException(status_code=400, detail=i18n_service.translate("errors.proxy.invalid_event_id", lang))
+    from app.services.garden_media_policy import capture_id_from_motion_clip_event
+
+    if capture_id_from_motion_clip_event(event_id) is not None:
+        raise HTTPException(status_code=404, detail="Motion clips are served through MP4 playback")
     if not is_hls_asset(asset):
         raise HTTPException(status_code=400, detail="Invalid HLS asset")
     if not _has_valid_share_context(request, event_id):
@@ -2675,6 +2768,74 @@ async def proxy_clip(
 
     if not settings.frigate.clips_enabled:
         raise HTTPException(status_code=403, detail=i18n_service.translate("errors.clip_disabled", lang))
+
+    from app.services.garden_media_policy import capture_id_from_motion_clip_event
+
+    if motion_capture_id := capture_id_from_motion_clip_event(event_id):
+        if not auth.is_owner:
+            raise HTTPException(status_code=404, detail=i18n_service.translate("errors.proxy.clip_not_found", lang))
+        kept, target = await _resolve_garden_motion_clip_target(motion_capture_id, auth, lang)
+        if kept is not None:
+            log.info("proxy_clip_garden_motion_kept_hit", capture_id=motion_capture_id, download=download_requested)
+            return FileResponse(
+                path=kept,
+                media_type="video/mp4",
+                filename=f"{event_id}.mp4",
+                headers={
+                    "Content-Disposition": f"{'attachment' if download_requested else 'inline'}; filename={event_id}.mp4"
+                },
+            )
+        assert target is not None
+        camera_name, start_ts, end_ts = target
+        clip_url = frigate_client.get_camera_recording_clip_url(camera_name, start_ts, end_ts)
+        headers = frigate_client._get_headers()
+        if range_header := request.headers.get("range"):
+            headers["Range"] = range_header
+        client = httpx.AsyncClient(timeout=120.0)
+        try:
+            req = client.build_request("GET", clip_url, headers=headers)
+            r = await client.send(req, stream=True)
+        except httpx.TimeoutException:
+            await client.aclose()
+            raise HTTPException(status_code=504, detail=i18n_service.translate("errors.proxy.frigate_timeout", lang))
+        except httpx.RequestError:
+            await client.aclose()
+            raise HTTPException(status_code=502, detail=_frigate_unreachable_detail(lang, auth))
+        if await _is_no_recordings_response(r) or r.status_code == 404:
+            await r.aclose()
+            await client.aclose()
+            raise HTTPException(status_code=404, detail=i18n_service.translate("errors.proxy.clip_not_found", lang))
+        if r.status_code >= 400:
+            status_code = r.status_code
+            await r.aclose()
+            await client.aclose()
+            raise HTTPException(
+                status_code=status_code,
+                detail=i18n_service.translate("errors.proxy.frigate_error", lang, status_code=status_code),
+            )
+        response_headers = {
+            "Content-Disposition": f"{'attachment' if download_requested else 'inline'}; filename={event_id}.mp4",
+            "Accept-Ranges": "bytes",
+        }
+        if "content-length" in r.headers:
+            response_headers["Content-Length"] = r.headers["content-length"]
+        if "content-range" in r.headers:
+            response_headers["Content-Range"] = r.headers["content-range"]
+
+        async def _stream_motion_clip():
+            try:
+                async for chunk in r.aiter_bytes(chunk_size=65536):
+                    yield chunk
+            finally:
+                await r.aclose()
+                await client.aclose()
+
+        return StreamingResponse(
+            _stream_motion_clip(),
+            status_code=r.status_code,
+            media_type="video/mp4",
+            headers=response_headers,
+        )
 
     if download_requested and (not auth.is_owner) and (not settings.public_access.allow_clip_downloads):
         raise HTTPException(status_code=403, detail=i18n_service.translate("errors.proxy.download_forbidden", lang))
@@ -2902,6 +3063,11 @@ async def proxy_recording_clip(
 
     if not validate_event_id(event_id):
         raise HTTPException(status_code=400, detail=i18n_service.translate("errors.proxy.invalid_event_id", lang))
+
+    from app.services.garden_media_policy import capture_id_from_motion_clip_event
+
+    if capture_id_from_motion_clip_event(event_id) is not None:
+        raise HTTPException(status_code=404, detail=i18n_service.translate("errors.proxy.clip_not_found", lang))
 
     if not _has_valid_share_context(request, event_id):
         await require_event_access(event_id, auth, lang, media="clip")

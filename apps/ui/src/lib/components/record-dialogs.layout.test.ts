@@ -60,7 +60,8 @@ describe('one record, the same controls wherever it opens', () => {
             '../components/FieldLogVisitRow.svelte': '{#if onplay && canWatchRecordVideo(authStore) && capture.has_clip}',
             '../components/GardenExplorerCard.svelte': 'const canPlay = $derived(Boolean(onplay && canWatchRecordVideo(authStore) && capture.clip_event));',
             '../components/GardenExplorerRow.svelte': 'const canPlay = $derived(Boolean(onplay && canWatchRecordVideo(authStore) && capture.clip_event));',
-            '../components/GardenCaptureModal.svelte': 'const canPlay = $derived(Boolean(onplay && canWatchRecordVideo(authStore) && capture.clip_event));'
+            '../components/GardenCaptureModal.svelte': 'const canPlay = $derived(Boolean(onplay && canWatchRecordVideo(authStore) && capture.clip_event));',
+            '../components/GardenVisitCaptures.svelte': '{#if onplay && canWatchRecordVideo(authStore) && capture.clip_event}'
         };
         for (const [path, rule] of Object.entries(gated)) {
             expect(sources[path], path).toContain("import { canWatchRecordVideo } from '../utils/record-access';");
@@ -71,9 +72,11 @@ describe('one record, the same controls wherever it opens', () => {
             .filter(([, source]) => /\bon[pP]lay\??:\s*\(/.test(source))
             .map(([path]) => path)
             .filter((path) => path.startsWith('../components/'));
-        // The field log only hands its handler on to its rows, which decide.
-        const forwards = ['../components/FieldLog.svelte'];
+        // The field log and its Garden row only hand their handlers on to rows/captures, which decide.
+        const forwards = ['../components/FieldLog.svelte', '../components/FieldLogGardenRow.svelte'];
         expect(sources['../components/FieldLog.svelte']).toContain('<FieldLogVisitRow visit={row.visit} {grid} {showCamera} {canIdentify} onselect={onselect ? (detection) => onselect(detection, row.visit) : undefined} {onidentify} {onplay} />');
+        expect(sources['../components/FieldLogGardenRow.svelte']).toContain('<GardenVisitCaptures');
+        expect(sources['../components/FieldLogGardenRow.svelte']).toContain('{onplay}');
         expect(takesPlay.sort()).toEqual([...Object.keys(gated), ...forwards].sort());
     });
 
@@ -97,6 +100,10 @@ describe('one record, the same controls wherever it opens', () => {
         expect(events).toContain('onDeleteSuccess={');
         const dashboard = sources['../pages/Dashboard.svelte'];
         expect(dashboard).toContain('onbirdschanged={handleBirdsChanged}');
+        expect(dashboard).toContain('ongardenplay={playGardenClip}');
+        expect(dashboard).toContain('onplay={(capture, title) => { gardenViewer.close(); playGardenClip(capture, title); }}');
+        expect(playerSource).toContain("let isGardenMotionClip = $derived(frigateEvent.startsWith('garden_'));");
+        expect(playerSource).toContain('let canShareClip = $derived(!authStore.isGuest && !isGardenMotionClip);');
     });
 
     it('reads llmReady from the store and never copies state with an effect', () => {

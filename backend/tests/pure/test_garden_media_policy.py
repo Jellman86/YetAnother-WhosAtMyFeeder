@@ -9,8 +9,11 @@ from app.models.garden_media import KeptMediaRecord
 from app.services.garden_media_cache import kept_path
 from app.services.garden_media_policy import (
     capture_id_from_eviction_key,
+    capture_id_from_motion_clip_event,
     classified_frame_kept,
     classified_frame_reference,
+    garden_motion_clip_event,
+    motion_clip_window,
     own_copy_due,
     settled_missing_source,
     decision_image_sha256,
@@ -51,9 +54,32 @@ def test_a_confirmed_frigate_capture_keeps_its_photo_and_clip_while_clips_are_ca
     assert plan(clips_wanted=False).photo and not plan(clips_wanted=False).clip
 
 
-def test_a_confirmed_motion_capture_keeps_its_photo_but_never_a_clip():
+def test_a_confirmed_motion_capture_keeps_its_photo_and_clip_while_clips_are_cached():
     kept = plan(motion=True)
-    assert kept.photo and not kept.clip
+    assert kept.photo and kept.clip
+    photo_only = plan(motion=True, clips_wanted=False)
+    assert photo_only.photo and not photo_only.clip
+
+
+def test_motion_clip_window_follows_recording_clip_padding_setting():
+    assert motion_clip_window(1000.4, 1010.2, recording_clip_enabled=True, before_seconds=15, after_seconds=15) == (
+        985,
+        1026,
+    )
+    assert motion_clip_window(1000.4, 1010.2, recording_clip_enabled=False, before_seconds=15, after_seconds=15) == (
+        1000,
+        1011,
+    )
+    assert motion_clip_window(5.0, 10.0, recording_clip_enabled=True, before_seconds=30, after_seconds=15) == (0, 25)
+
+
+def test_motion_clip_event_ids_round_trip_only_for_valid_capture_ids():
+    cid = "a" * 32
+    assert garden_motion_clip_event(cid) == f"garden_{cid}"
+    assert capture_id_from_motion_clip_event(f"garden_{cid}") == cid
+    assert capture_id_from_motion_clip_event("1700000000.1-cat") is None
+    assert capture_id_from_motion_clip_event("garden_../etc") is None
+    assert garden_motion_clip_event("not-a-capture-id") is None
 
 
 def test_a_switched_off_camera_or_expired_capture_keeps_nothing():

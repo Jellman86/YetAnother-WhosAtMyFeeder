@@ -180,6 +180,44 @@ async def test_visits_need_a_login_or_public_access_and_are_beta_gated(history, 
         assert (await client.get(path)).status_code == 401
 
 
+@pytest.mark.asyncio
+async def test_long_event_and_following_capture_fold_into_one_visit_by_finish_time(history, monkeypatch):
+    """A 98s Frigate event followed 1s after it ends groups into one visit under a 60s gap, matching birds."""
+    from app.models.garden_media import KeptMediaRecord
+
+    monkeypatch.setattr(settings.visits, "gap_seconds", 60)
+    base = datetime(2026, 12, 20, 11, 15, 25, tzinfo=timezone.utc)
+    start_ts = base.timestamp()
+    await history.capture("ev-long", "greenhousecam", "dog", base.replace(tzinfo=None).isoformat(), True)
+    await history.capture(
+        "ev-next", "greenhousecam", "dog", (base + timedelta(seconds=99)).replace(tzinfo=None).isoformat(), True
+    )
+    await history.db.execute("UPDATE garden_captures SET status='confirmed'")
+    await history.db.commit()
+    async with history.db.execute("SELECT id FROM garden_captures WHERE frigate_event='ev-long'") as cursor:
+        long_id = (await cursor.fetchone())[0]
+    long_capture = await history.get(long_id)
+    await history.save_kept_media(
+        long_capture,
+        KeptMediaRecord(
+            photo_state="kept",
+            photo_source="frigate_snapshot",
+            photo_sha256="a" * 64,
+            photo_bytes=1024,
+            clip_state="kept",
+            clip_sha256="b" * 64,
+            clip_bytes=4096,
+            source_start=start_ts,
+            source_end=start_ts + 98.0,
+        ),
+    )
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        page = (await client.get("/api/garden/visits")).json()
+    assert page["total"] == 1
+    assert page["visits"][0]["capture_count"] == 2
+
+
 @pytest.mark.parametrize(
     "box,detector,expected",
     [

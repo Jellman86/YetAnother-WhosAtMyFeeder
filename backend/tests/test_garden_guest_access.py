@@ -159,6 +159,39 @@ async def test_guest_visit_captures_list_only_confirmed_members(guest_history):
 
 
 @pytest.mark.asyncio
+async def test_guest_never_receives_or_plays_motion_capture_clips(guest_history):
+    import hashlib
+    import time
+    from app.models.garden_motion import MotionSource
+
+    start = time.time() - 3600
+    source = MotionSource(
+        camera="greenhouse",
+        clip_start=start,
+        clip_end=start + 10,
+        frame_index=1,
+        frame_offset=1.0,
+        clip_sha256="a" * 64,
+        image_sha256=hashlib.sha256(b"photo").hexdigest(),
+        detector_sha256="b" * 64,
+        detector_score=0.9,
+        box_xywh=(0.1, 0.2, 0.3, 0.4),
+    )
+    capture_id = await guest_history.capture_motion(source, b"photo")
+    await guest_history.review(capture_id, "confirmed")
+    clip_event = f"garden_{capture_id}"
+
+    async with guest_client() as client:
+        item = (await client.get("/api/garden/timeline")).json()["items"][0]
+        assert item["id"] == capture_id
+        assert item["source_kind"] == "motion"
+        assert item["clip_event"] is None
+        assert item["clip_kept"] is False
+        assert (await client.head(f"/api/frigate/{clip_event}/clip.mp4")).status_code == 404
+        assert (await client.get(f"/api/frigate/{clip_event}/clip.mp4")).status_code == 404
+
+
+@pytest.mark.asyncio
 async def test_guest_still_cannot_review_or_read_owner_garden_state(guest_history):
     capture = await add(guest_history, "1700000000.1-recent", days_ago=1)
     async with guest_client() as client:

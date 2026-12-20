@@ -30,6 +30,7 @@ from app.services.explorer_search import garden_taxon_members
 from app.services.garden_capture_service import garden_capture_service
 from app.services.garden_domestic_birds import DOMESTIC_BIRDS, DomesticBirdKey
 from app.services.garden_media_cache import garden_media_cache
+from app.services.garden_media_policy import garden_motion_clip_event
 from app.services import garden_motion_privacy
 from app.services import garden_public
 from app.ratelimit import guest_rate_limit
@@ -195,12 +196,13 @@ async def _response(
         automatic_check_overridden=capture.automation_overridden,
         review_token=capture.review_token,
         # The clip proxy's own identifier rule, so a capture never offers a clip it would refuse.
-        clip_event=capture.frigate_event
-        if settings.frigate.clips_enabled
-        and not capture.motion_source
-        and capture.frigate_event
-        and validate_event_id(capture.frigate_event)
-        else None,
+        clip_event=(
+            garden_motion_clip_event(capture.id)
+            if settings.frigate.clips_enabled and capture.motion_source
+            else capture.frigate_event
+            if settings.frigate.clips_enabled and capture.frigate_event and validate_event_id(capture.frigate_event)
+            else None
+        ),
         photo_kept=bool(capture.kept_photo_sha256),
         clip_kept=capture.clip_kept,
     )
@@ -209,7 +211,8 @@ async def _response(
 def _guest_view(capture: GardenCaptureResponse) -> GardenCaptureResponse:
     """A visitor's copy: no review controls or check internals, and media only as the owner shares it."""
     photo = garden_public.guest_photo_visible(capture.observed_at)
-    clip = garden_public.guest_clip_visible(capture.observed_at)
+    # Motion recordings were never reviewed frame-by-frame, so their clips stay owner-only.
+    clip = capture.source_kind != "motion" and garden_public.guest_clip_visible(capture.observed_at)
     return capture.model_copy(
         update={
             "camera": garden_public.guest_camera(capture.camera),

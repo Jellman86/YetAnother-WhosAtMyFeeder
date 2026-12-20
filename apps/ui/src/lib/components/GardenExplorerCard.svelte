@@ -133,6 +133,6 @@
         </div>
     </div>
     {#if visit && scope && oncapture}
-        <div class="relative z-20"><GardenVisitCaptures {visit} {scope} floating onselect={oncapture} /></div>
+        <div class="relative z-20"><GardenVisitCaptures {visit} {scope} floating onselect={oncapture} {onplay} /></div>
     {/if}
 </article>

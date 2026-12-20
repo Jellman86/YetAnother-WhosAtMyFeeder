@@ -56,6 +56,8 @@ class FakeFrigate:
         self.snapshot_error = "snapshot_not_found"
         self.clip: bytes | None = b"\x00\x00\x00\x18ftypmp42" + b"v" * 4096
         self.clip_error = "clip_not_found"
+        self.recording_windows: list[tuple[str, int, int]] = []
+        self.person_events: list[dict] = []
         self.calls: Counter[str] = Counter()
 
     def gone(self) -> None:
@@ -64,6 +66,23 @@ class FakeFrigate:
     async def get_event(self, event_id: str) -> dict | None:
         self.calls["event"] += 1
         return dict(self.event) if self.event else None
+
+    async def list_events(
+        self, *, camera: str, label: str, before: float, has_snapshot: bool = False, limit: int = 100
+    ):
+        self.calls["list_events"] += 1
+        return [
+            dict(ev)
+            for ev in self.person_events
+            if ev.get("camera") == camera and ev.get("label") == label and ev.get("start_time", 0) <= before
+        ]
+
+    async def get_recording_clip_with_error(self, camera: str, after: int, before: int, timeout: float = 20.0):
+        self.calls["recording_clip"] += 1
+        self.recording_windows.append((camera, after, before))
+        if not self.clip:
+            return None, self.clip_error
+        return self.clip, None
 
     async def get_snapshot_with_error(self, event_id: str, crop: bool = True, **_: object):
         self.calls["snapshot"] += 1
@@ -91,6 +110,9 @@ async def frigate(monkeypatch):
     monkeypatch.setattr(settings.frigate, "garden_cameras", ["patio"])
     monkeypatch.setattr(settings.frigate, "garden_labels", ["cat", "dog"])
     monkeypatch.setattr(settings.frigate, "clips_enabled", True)
+    monkeypatch.setattr(settings.frigate, "recording_clip_enabled", True)
+    monkeypatch.setattr(settings.frigate, "recording_clip_before_seconds", 15)
+    monkeypatch.setattr(settings.frigate, "recording_clip_after_seconds", 15)
     monkeypatch.setattr(settings.media_cache, "cache_clips", True)
     monkeypatch.setattr(settings.media_cache, "retention_days", 0)
     monkeypatch.setattr(settings.media_cache, "max_size_mb", 0)
@@ -104,9 +126,11 @@ async def frigate(monkeypatch):
     fake = FakeFrigate()
     for name in (
         "get_event",
+        "list_events",
         "get_snapshot_with_error",
         "get_snapshot",
         "download_clip_to_file",
+        "get_recording_clip_with_error",
         "get_alignment_snapshot_with_error",
     ):
         monkeypatch.setattr(frigate_client, name, getattr(fake, name))
@@ -196,13 +220,20 @@ async def test_confirming_a_frigate_capture_keeps_its_photo_and_clip_after_friga
 
 
 @pytest.mark.asyncio
-async def test_a_confirmed_motion_photo_outlives_its_three_day_expiry_without_a_clip(frigate):
+async def test_a_confirmed_motion_capture_keeps_photo_and_padded_recording_clip_for_owner(frigate):
     image = photograph("brown")
+    original_clip = frigate.clip
     capture_id = await motion_capture(image)
     await garden_media_cache.collect(capture_id)
     kept = await record(capture_id)
-    assert (kept.photo_state, kept.photo_source, kept.clip_state) == ("kept", "motion_photo", None)
-    assert frigate.calls["clip"] == 0
+    assert (kept.photo_state, kept.photo_source, kept.clip_state) == ("kept", "motion_photo", "kept")
+    assert frigate.calls["recording_clip"] == 1
+    camera, after, before = frigate.recording_windows[0]
+    assert camera == "patio"
+    assert before - after >= 40  # 10s motion segment + 15s before + 15s after
+    assert kept.source_start == float(after) and kept.source_end == float(before)
+
+    frigate.gone()
     async with get_db() as db:
         repo = GardenRepository(db)
         await db.execute("UPDATE garden_motion_sources SET expires_at='2000-01-01' WHERE capture_id=?", (capture_id,))
@@ -211,6 +242,79 @@ async def test_a_confirmed_motion_photo_outlives_its_three_day_expiry_without_a_
         assert await repo.motion_photo(capture_id) is None
         assert (await repo.get(capture_id)).has_snapshot
     assert await garden_capture_service.snapshot(capture_id) == image
+
+    clip_event = f"garden_{capture_id}"
+    async with client() as http:
+        item = (await http.get("/api/garden/timeline?status=confirmed")).json()["items"][0]
+        assert item["clip_event"] == clip_event
+        assert item["clip_kept"] is True
+        assert (await http.head(f"/api/frigate/{clip_event}/clip.mp4")).status_code == 200
+        clip = await http.get(f"/api/frigate/{clip_event}/clip.mp4")
+        assert clip.status_code == 200 and clip.content == original_clip
+        # Motion clips are owner-only and cannot be published via share links.
+        share = await http.post("/api/video-share", json={"event_id": clip_event})
+        assert share.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_motion_clip_narrows_when_person_overlaps_padding_and_refuses_when_core_overlaps(frigate):
+    image = photograph("tan")
+    capture_id = await motion_capture(image)
+    async with get_db() as db:
+        capture = await GardenRepository(db).get(capture_id)
+    core_start = capture.motion_source.clip_start
+
+    # Person 14s..10s before core_start overlaps the padded window (core_start - 15 - 5) but NOT core_start - 5.
+    frigate.person_events = [
+        {"camera": "patio", "label": "person", "start_time": core_start - 14, "end_time": core_start - 10}
+    ]
+    await garden_media_cache.collect(capture_id)
+    kept = await record(capture_id)
+    assert kept.clip_state == "kept"
+    _, after, before = frigate.recording_windows[-1]
+    assert before - after <= 12  # narrowed to core ~10s window
+
+    # Person overlapping the core window itself refuses the clip completely.
+    capture_id2 = await motion_capture(photograph("grey"))
+    async with get_db() as db:
+        capture2 = await GardenRepository(db).get(capture_id2)
+    frigate.person_events = [
+        {
+            "camera": "patio",
+            "label": "person",
+            "start_time": capture2.motion_source.clip_start + 1,
+            "end_time": capture2.motion_source.clip_start + 3,
+        }
+    ]
+    await garden_media_cache.collect(capture_id2)
+    kept2 = await record(capture_id2)
+    assert kept2.photo_state == "kept" and kept2.clip_state == "missing"
+
+
+@pytest.mark.asyncio
+async def test_existing_confirmed_motion_capture_without_clip_is_backfilled(frigate):
+    image = photograph("gold")
+    capture_id = await motion_capture(image)
+    async with get_db() as db:
+        repo = GardenRepository(db)
+        original = await repo.get(capture_id)
+        from app.models.garden_media import KeptMediaRecord
+
+        await repo.save_kept_media(
+            original,
+            KeptMediaRecord(
+                photo_state="kept",
+                photo_source="motion_photo",
+                photo_sha256=hashlib.sha256(image).hexdigest(),
+                photo_bytes=len(image),
+                clip_state=None,
+                source_start=original.motion_source.clip_start,
+                source_end=original.motion_source.clip_end,
+            ),
+        )
+    await garden_media_cache.collect_one()
+    kept = await record(capture_id)
+    assert kept.clip_state == "kept"
 
 
 @pytest.mark.asyncio
