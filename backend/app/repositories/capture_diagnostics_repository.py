@@ -269,3 +269,148 @@ class CaptureDiagnosticsRepository:
         if commit:
             await self.db.commit()
         return deleted
+
+    async def list_recent_bird_candidates(self, limit: int) -> list[dict[str, Any]]:
+        """Fetch bounded recent bird detections directly from ``detections``.
+
+        Queries the source table directly so captures with zero trace rows or
+        pruned traces still appear in owner recent capture diagnostics.
+        """
+        bounded_limit = max(1, min(100, int(limit)))
+        async with self.db.execute(
+            """
+            SELECT frigate_event, detection_time, camera_name, display_name, category_name,
+                   scientific_name, score, is_hidden, manual_tagged,
+                   video_classification_status, video_classification_error,
+                   video_result_blocked, reading_agreement
+            FROM detections
+            WHERE frigate_event IS NOT NULL AND TRIM(frigate_event) != ''
+            ORDER BY detection_time DESC, id DESC
+            LIMIT ?
+            """,
+            (bounded_limit,),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [
+            {
+                "capture_id": str(row[0]),
+                "observed_at": row[1],
+                "camera": str(row[2] or ""),
+                "display_name": row[3],
+                "category_name": row[4],
+                "scientific_name": row[5],
+                "score": float(row[6]) if row[6] is not None else None,
+                "is_hidden": bool(row[7]),
+                "manual_tagged": bool(row[8]),
+                "video_classification_status": row[9],
+                "video_classification_error": row[10],
+                "video_result_blocked": bool(row[11]),
+                "reading_agreement": row[12],
+            }
+            for row in rows
+        ]
+
+    async def list_recent_garden_candidates(self, limit: int) -> list[dict[str, Any]]:
+        """Fetch bounded recent non-blocked Garden captures directly from ``garden_captures``.
+
+        Reads only lightweight metadata columns (no image blobs, no filesystem checks)
+        and excludes blocked/revoked tombstones.
+        """
+        bounded_limit = max(1, min(100, int(limit)))
+        try:
+            async with self.db.execute(
+                """
+                SELECT g.id, g.observed_at, g.camera, g.label, g.status,
+                       (SELECT result_json FROM garden_identifications WHERE capture_id = g.id),
+                       (SELECT source_json FROM garden_motion_sources WHERE capture_id = g.id),
+                       (SELECT result_json FROM garden_automatic_checks WHERE capture_id = g.id),
+                       (SELECT json_object('name', name, 'scientific_name', scientific_name)
+                          FROM garden_owner_identifications WHERE capture_id = g.id),
+                       (SELECT json_object(
+                                   'source_label', source_label,
+                                   'source_scientific_name', source_scientific_name,
+                                   'source_score', source_score
+                               )
+                          FROM garden_domestic_routes WHERE capture_id = g.id)
+                FROM garden_captures g
+                WHERE g.status != 'blocked'
+                ORDER BY g.observed_at DESC, g.id DESC
+                LIMIT ?
+                """,
+                (bounded_limit,),
+            ) as cursor:
+                rows = await cursor.fetchall()
+        except sqlite3.OperationalError as exc:
+            if "no such table" in str(exc).lower():
+                return []
+            raise
+        return [
+            {
+                "capture_id": str(row[0]),
+                "observed_at": row[1],
+                "camera": str(row[2] or ""),
+                "label": row[3],
+                "status": str(row[4] or ""),
+                "identification_json": row[5],
+                "motion_source_json": row[6],
+                "automatic_check_json": row[7],
+                "owner_identification_json": row[8],
+                "domestic_route_json": row[9],
+            }
+            for row in rows
+        ]
+
+    async def summarize_traces_for_captures(
+        self,
+        *,
+        bird_ids: Sequence[str] = (),
+        garden_ids: Sequence[str] = (),
+    ) -> dict[tuple[CaptureDiagnosticKind, str], dict[str, Any]]:
+        """Enrich bounded capture IDs with trace counts, recency, and issue flags in one batch query."""
+        unique_birds = [cid for cid in dict.fromkeys(bird_ids) if cid]
+        unique_garden = [cid for cid in dict.fromkeys(garden_ids) if cid]
+        if not unique_birds and not unique_garden:
+            return {}
+
+        clauses: list[str] = []
+        params: list[Any] = []
+        if unique_birds:
+            placeholders = ",".join("?" for _ in unique_birds)
+            clauses.append(f"(capture_kind = 'bird' AND capture_id IN ({placeholders}))")
+            params.extend(unique_birds)
+        if unique_garden:
+            placeholders = ",".join("?" for _ in unique_garden)
+            clauses.append(f"(capture_kind = 'garden' AND capture_id IN ({placeholders}))")
+            params.extend(unique_garden)
+
+        sql = f"""
+            SELECT capture_kind,
+                   capture_id,
+                   COUNT(*),
+                   MAX(recorded_at),
+                   MAX(CASE WHEN status IN ('error', 'fallback', 'veto') THEN 1 ELSE 0 END)
+            FROM capture_diagnostic_traces
+            WHERE {" OR ".join(clauses)}
+            GROUP BY capture_kind, capture_id
+        """
+        try:
+            async with self.db.execute(sql, params) as cursor:
+                rows = await cursor.fetchall()
+        except sqlite3.OperationalError as exc:
+            if "no such table" in str(exc).lower():
+                return {}
+            raise
+
+        summaries: dict[tuple[CaptureDiagnosticKind, str], dict[str, Any]] = {}
+        for row in rows:
+            kind = str(row[0])
+            if kind not in ("bird", "garden"):
+                continue
+            cid = str(row[1])
+            count = min(int(row[2] or 0), MAX_STEPS_PER_CAPTURE)
+            summaries[(kind, cid)] = {  # type: ignore[index]
+                "recorded_steps_count": max(0, count),
+                "last_recorded_at": format_utc_z(row[3]) if row[3] else None,
+                "has_trace_issue": bool(row[4]),
+            }
+        return summaries

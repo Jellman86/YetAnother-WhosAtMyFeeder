@@ -1381,6 +1381,12 @@ export interface components {
     startup_warning_count: number;
     video_sample_format?: string;
 };
+    DiagnosticsHealthDetailResponse: {
+    connections: components['schemas']['ServiceConnectionsResponse'];
+    generated_at: string;
+    health: Record<string, unknown>;
+    measured_problems: Array<components['schemas']['MeasuredHealthProblem']>;
+};
     DiagnosticsWorkspaceResponse: {
     backend_diagnostics: components['schemas']['BackendDiagnosticsSnapshotResponse'];
     classifier: Record<string, unknown>;
@@ -2230,6 +2236,14 @@ export interface components {
     taxa_id?: number | null;
     undo_token?: string | null;
 };
+    MeasuredHealthProblem: {
+    action_hint?: string | null;
+    component: string;
+    id: string;
+    severity: "warning" | "error";
+    summary: string;
+    title: string;
+};
     MediaSampleResponse: {
     available?: boolean;
     bytes_read?: number;
@@ -2628,6 +2642,25 @@ export interface components {
     startup_instance_id: string;
     startup_started_at: string | null;
     startup_warnings: Array<Record<string, unknown>>;
+};
+    RecentCaptureDiagnosticItem: {
+    camera: string;
+    capture_id: string;
+    capture_kind: "bird" | "garden";
+    decision_reason?: string | null;
+    display_name?: string | null;
+    has_issues?: boolean;
+    has_recorded_steps: boolean;
+    last_recorded_at?: string | null;
+    observed_at: string;
+    outcome: string;
+    recorded_steps_count?: number;
+    scientific_name?: string | null;
+    score?: number | null;
+};
+    RecentCaptureDiagnosticsResponse: {
+    generated_at: string;
+    items: Array<components['schemas']['RecentCaptureDiagnosticItem']>;
 };
     ReclassifyResponse: {
     actual_strategy: "snapshot" | "video";
@@ -3435,6 +3468,16 @@ export interface components {
     cause: string;
     key: "mqtt" | "frigate" | "classifier" | "finder" | "audio" | "storage" | "notifications";
     state: "ok" | "degraded" | "error" | "off" | "unknown";
+};
+    SupportSnapshotResponse: {
+    app_version: string;
+    connections: components['schemas']['ServiceConnectionsResponse'];
+    generated_at: string;
+    health: Record<string, unknown>;
+    measured_problems: Array<components['schemas']['MeasuredHealthProblem']>;
+    recent_captures: Array<components['schemas']['RecentCaptureDiagnosticItem']>;
+    schema_version?: string;
+    system_telemetry?: components['schemas']['SystemTelemetryHistoryResponse'] | null;
 };
     SystemAcceleratorIdentity: {
     kind: "npu" | "gpu";
@@ -4443,6 +4486,18 @@ export interface paths {
       response: components['schemas']['CaptureDiagnosticLogResponse'];
     };
   };
+  "/api/diagnostics/captures/recent": {
+    get: {
+      operationId: "list_recent_capture_diagnostics_api_diagnostics_captures_recent_get";
+      path: never;
+      query: {
+    kind?: "bird" | "garden" | null;
+    limit?: number;
+};
+      requestBody: unknown;
+      response: components['schemas']['RecentCaptureDiagnosticsResponse'];
+    };
+  };
   "/api/diagnostics/clear": {
     post: {
       operationId: "clear_owner_workspace_diagnostics_api_diagnostics_clear_post";
@@ -4491,6 +4546,15 @@ export interface paths {
 };
       requestBody: unknown;
       response: components['schemas']['BackendDiagnosticsSnapshotResponse'];
+    };
+  };
+  "/api/diagnostics/health": {
+    get: {
+      operationId: "get_diagnostics_health_detail_api_diagnostics_health_get";
+      path: never;
+      query: never;
+      requestBody: unknown;
+      response: components['schemas']['DiagnosticsHealthDetailResponse'];
     };
   };
   "/api/diagnostics/model-eval/runs": {
@@ -4550,6 +4614,15 @@ export interface paths {
       query: never;
       requestBody: unknown;
       response: unknown;
+    };
+  };
+  "/api/diagnostics/snapshot": {
+    get: {
+      operationId: "get_support_diagnostics_snapshot_api_diagnostics_snapshot_get";
+      path: never;
+      query: never;
+      requestBody: unknown;
+      response: components['schemas']['SupportSnapshotResponse'];
     };
   };
   "/api/diagnostics/workspace": {

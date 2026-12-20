@@ -10015,6 +10015,38 @@
         "title": "DiagnosticsBundleSummaryResponse",
         "type": "object"
       },
+      "DiagnosticsHealthDetailResponse": {
+        "description": "Owner-only live subsystem health, connections, and measured problems.",
+        "properties": {
+          "connections": {
+            "$ref": "#/components/schemas/ServiceConnectionsResponse"
+          },
+          "generated_at": {
+            "title": "Generated At",
+            "type": "string"
+          },
+          "health": {
+            "additionalProperties": true,
+            "title": "Health",
+            "type": "object"
+          },
+          "measured_problems": {
+            "items": {
+              "$ref": "#/components/schemas/MeasuredHealthProblem"
+            },
+            "title": "Measured Problems",
+            "type": "array"
+          }
+        },
+        "required": [
+          "generated_at",
+          "health",
+          "connections",
+          "measured_problems"
+        ],
+        "title": "DiagnosticsHealthDetailResponse",
+        "type": "object"
+      },
       "DiagnosticsWorkspaceResponse": {
         "properties": {
           "backend_diagnostics": {
@@ -16234,6 +16266,55 @@
         "title": "ManualTagResponse",
         "type": "object"
       },
+      "MeasuredHealthProblem": {
+        "description": "One genuine live health problem derived strictly from current measured state.",
+        "properties": {
+          "action_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Hint"
+          },
+          "component": {
+            "title": "Component",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "warning",
+              "error"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "component",
+          "severity",
+          "title",
+          "summary"
+        ],
+        "title": "MeasuredHealthProblem",
+        "type": "object"
+      },
       "MediaSampleResponse": {
         "description": "How this instance's clips are packaged.\n\nSafari refuses HEVC tagged `hev1` in a video element while QuickTime plays\nit, so a report of \"the download works but the page does not\" is answered\nhere rather than by asking for ffprobe output.",
         "properties": {
@@ -19049,6 +19130,137 @@
           "startup_started_at"
         ],
         "title": "ReadinessResponse",
+        "type": "object"
+      },
+      "RecentCaptureDiagnosticItem": {
+        "description": "Bounded recent capture summary for owner-only Health capture log browsing.\n\nUses the same ``outcome`` vocabulary as per-capture logs, including\n``\"hidden\"`` for soft-hidden bird detections because this contract is\nstrictly owner-only diagnostics.",
+        "properties": {
+          "camera": {
+            "title": "Camera",
+            "type": "string"
+          },
+          "capture_id": {
+            "title": "Capture Id",
+            "type": "string"
+          },
+          "capture_kind": {
+            "enum": [
+              "bird",
+              "garden"
+            ],
+            "title": "Capture Kind",
+            "type": "string"
+          },
+          "decision_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Reason"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "has_issues": {
+            "default": false,
+            "title": "Has Issues",
+            "type": "boolean"
+          },
+          "has_recorded_steps": {
+            "title": "Has Recorded Steps",
+            "type": "boolean"
+          },
+          "last_recorded_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Recorded At"
+          },
+          "observed_at": {
+            "title": "Observed At",
+            "type": "string"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "recorded_steps_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Recorded Steps Count",
+            "type": "integer"
+          },
+          "scientific_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scientific Name"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          }
+        },
+        "required": [
+          "capture_kind",
+          "capture_id",
+          "observed_at",
+          "camera",
+          "outcome",
+          "has_recorded_steps"
+        ],
+        "title": "RecentCaptureDiagnosticItem",
+        "type": "object"
+      },
+      "RecentCaptureDiagnosticsResponse": {
+        "description": "Bounded recent bird and Garden captures enriched with trace summary metadata.",
+        "properties": {
+          "generated_at": {
+            "title": "Generated At",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RecentCaptureDiagnosticItem"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "generated_at",
+          "items"
+        ],
+        "title": "RecentCaptureDiagnosticsResponse",
         "type": "object"
       },
       "ReclassifyResponse": {
@@ -26409,6 +26621,66 @@
         "title": "SubsystemVerdict",
         "type": "object"
       },
+      "SupportSnapshotResponse": {
+        "description": "Owner-only sanitized support snapshot without Frigate probes or incident sprawl.",
+        "properties": {
+          "app_version": {
+            "title": "App Version",
+            "type": "string"
+          },
+          "connections": {
+            "$ref": "#/components/schemas/ServiceConnectionsResponse"
+          },
+          "generated_at": {
+            "title": "Generated At",
+            "type": "string"
+          },
+          "health": {
+            "additionalProperties": true,
+            "title": "Health",
+            "type": "object"
+          },
+          "measured_problems": {
+            "items": {
+              "$ref": "#/components/schemas/MeasuredHealthProblem"
+            },
+            "title": "Measured Problems",
+            "type": "array"
+          },
+          "recent_captures": {
+            "items": {
+              "$ref": "#/components/schemas/RecentCaptureDiagnosticItem"
+            },
+            "title": "Recent Captures",
+            "type": "array"
+          },
+          "schema_version": {
+            "default": "2026-12-20.system-support-snapshot.v1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "system_telemetry": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SystemTelemetryHistoryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "generated_at",
+          "app_version",
+          "health",
+          "connections",
+          "measured_problems",
+          "recent_captures"
+        ],
+        "title": "SupportSnapshotResponse",
+        "type": "object"
+      },
       "SystemAcceleratorIdentity": {
         "properties": {
           "kind": {
@@ -32205,6 +32477,84 @@
         ]
       }
     },
+    "/api/diagnostics/captures/recent": {
+      "get": {
+        "description": "Return bounded recent bird and Garden captures enriched with trace summaries.\n\nIncludes soft-hidden bird detections with ``outcome=\"hidden\"`` because this\nendpoint is strictly owner-only diagnostics. Excludes blocked Garden captures\nand orphan traces.",
+        "operationId": "list_recent_capture_diagnostics_api_diagnostics_captures_recent_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "bird",
+                    "garden"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecentCaptureDiagnosticsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "List Recent Capture Diagnostics",
+        "tags": [
+          "diagnostics",
+          "diagnostics"
+        ]
+      }
+    },
     "/api/diagnostics/clear": {
       "post": {
         "description": "Clear bounded backend diagnostics history for the owner workspace.",
@@ -32481,6 +32831,40 @@
           }
         ],
         "summary": "Get Error Diagnostics History",
+        "tags": [
+          "diagnostics",
+          "diagnostics"
+        ]
+      }
+    },
+    "/api/diagnostics/health": {
+      "get": {
+        "description": "Return owner-only live subsystem health, connections, and live measured problems.",
+        "operationId": "get_diagnostics_health_detail_api_diagnostics_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagnosticsHealthDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "Get Diagnostics Health Detail",
         "tags": [
           "diagnostics",
           "diagnostics"
@@ -32796,6 +33180,40 @@
           }
         ],
         "summary": "Get Artifact",
+        "tags": [
+          "diagnostics",
+          "diagnostics"
+        ]
+      }
+    },
+    "/api/diagnostics/snapshot": {
+      "get": {
+        "description": "Return a sanitized owner-only support snapshot without triggering Frigate media probes.",
+        "operationId": "get_support_diagnostics_snapshot_api_diagnostics_snapshot_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportSnapshotResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "Get Support Diagnostics Snapshot",
         "tags": [
           "diagnostics",
           "diagnostics"

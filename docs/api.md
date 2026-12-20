@@ -2376,6 +2376,25 @@ The callback exception grants no owner role and does not expand cookie authentic
   In `GET /api/diagnostics/errors`, the workspace and the bundle, every event carries `dismissed`
   and, while it is true, `dismissal` (`dismissed_count`, `dismissed_at`); the snapshot counts
   `dismissed_events`, and the bundle summary repeats that count.
+- `GET /api/diagnostics/health` — owner-only live subsystem health (`DiagnosticsHealthDetailResponse`)
+  returning `generated_at`, sanitized live `health` readings, measured `connections`
+  (`GET /api/diagnostics/connections` shape), and `measured_problems` derived strictly from current
+  measured live state (never from historical `error_diagnostics_history` entries). Always responds
+  with `Cache-Control: private, no-store` and redacts secrets, URL credentials, and host paths.
+- `GET /api/diagnostics/snapshot` — owner-only sanitized support snapshot (`SupportSnapshotResponse`,
+  schema `2026-12-20.system-support-snapshot.v1`) returning `generated_at`, `app_version`, sanitized
+  live `health`, `connections`, `measured_problems`, full `system_telemetry` history (preserving
+  DRM/GPU/CPU/memory diagnostics), and the latest 20 bounded `recent_captures`. Always responds with
+  `Cache-Control: private, no-store`, does not trigger Frigate video sample probes, and excludes
+  historical incident workspace sprawl.
+- `GET /api/diagnostics/captures/recent` — owner-only bounded list of recent bird and Garden captures
+  (`RecentCaptureDiagnosticsResponse`) with query parameters `limit` (`1`–`100`, default `25`) and
+  optional `kind` (`bird` or `garden`). Always responds with `Cache-Control: private, no-store`.
+  Reads bounded candidates directly from `detections` and `garden_captures` (enriched with one
+  indexed batch trace summary query), merges and sorts deterministically by
+  `(observed_at DESC, capture_kind ASC, capture_id DESC)`, excludes blocked Garden captures and
+  orphan traces, and includes soft-hidden birds with `outcome="hidden"` because this endpoint is
+  strictly owner-only diagnostics. Performs no filesystem/media checks or upstream Frigate requests.
 - `GET /api/diagnostics/captures/bird/{event_id}` — owner-only per-capture diagnostic timeline and
   sanitized subsystem evidence for a bird detection (`CaptureDiagnosticLogResponse`, schema
   `2026-12-20.capture-diagnostic-log.v1`). Always responds with `Cache-Control: private, no-store`

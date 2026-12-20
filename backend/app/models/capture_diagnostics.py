@@ -67,3 +67,33 @@ class CaptureDiagnosticLogResponse(BaseModel):
     summary: CaptureDiagnosticSummary
     steps: list[CaptureDiagnosticStep]
     evidence: dict[str, Any]
+
+
+class RecentCaptureDiagnosticItem(BaseModel):
+    """Bounded recent capture summary for owner-only Health capture log browsing.
+
+    Uses the same ``outcome`` vocabulary as per-capture logs, including
+    ``"hidden"`` for soft-hidden bird detections because this contract is
+    strictly owner-only diagnostics.
+    """
+
+    capture_kind: CaptureDiagnosticKind
+    capture_id: str
+    observed_at: str
+    camera: str
+    display_name: str | None = None
+    scientific_name: str | None = None
+    outcome: str
+    score: float | None = None
+    decision_reason: str | None = None
+    has_recorded_steps: bool
+    recorded_steps_count: int = Field(0, ge=0)
+    has_issues: bool = False
+    last_recorded_at: str | None = None
+
+
+class RecentCaptureDiagnosticsResponse(BaseModel):
+    """Bounded recent bird and Garden captures enriched with trace summary metadata."""
+
+    generated_at: str
+    items: list[RecentCaptureDiagnosticItem]
