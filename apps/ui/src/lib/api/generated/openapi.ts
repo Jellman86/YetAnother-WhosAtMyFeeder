@@ -677,6 +677,42 @@ export interface components {
     count: number;
     percentage: number;
 };
+    CaptureDiagnosticLogResponse: {
+    app_version: string;
+    capture_id: string;
+    capture_kind: "bird" | "garden";
+    evidence: Record<string, unknown>;
+    generated_at: string;
+    schema_version?: string;
+    steps: Array<components['schemas']['CaptureDiagnosticStep']>;
+    summary: components['schemas']['CaptureDiagnosticSummary'];
+    trace_source: "recorded" | "reconstructed" | "hybrid";
+    trace_truncated?: boolean;
+};
+    CaptureDiagnosticStep: {
+    data?: Record<string, unknown>;
+    duration_ms?: number | null;
+    id: string;
+    stage: "trigger" | "frigate" | "media" | "crop" | "classification" | "audio" | "video" | "policy" | "storage" | "notification" | "owner_action" | "second_opinion";
+    status: "ok" | "info" | "skipped" | "fallback" | "veto" | "error";
+    summary?: string | null;
+    timestamp: string;
+    title: string;
+};
+    CaptureDiagnosticSummary: {
+    camera: string;
+    decision_reason?: string | null;
+    display_name?: string | null;
+    has_clip: boolean;
+    has_snapshot: boolean;
+    model_id?: string | null;
+    observed_at: string;
+    outcome: string;
+    provider?: string | null;
+    scientific_name?: string | null;
+    score?: number | null;
+    source_kind?: string | null;
+};
     ClassificationEvidence: {
     box?: [number, number, number, number] | null;
     frame_sha256?: string | null;
@@ -4383,6 +4419,28 @@ export interface paths {
 };
       requestBody: unknown;
       response: components['schemas']['DiagnosticsBundleResponse'];
+    };
+  };
+  "/api/diagnostics/captures/bird/{event_id}": {
+    get: {
+      operationId: "get_bird_capture_diagnostics_api_diagnostics_captures_bird__event_id__get";
+      path: {
+    event_id: string;
+};
+      query: never;
+      requestBody: unknown;
+      response: components['schemas']['CaptureDiagnosticLogResponse'];
+    };
+  };
+  "/api/diagnostics/captures/garden/{capture_id}": {
+    get: {
+      operationId: "get_garden_capture_diagnostics_api_diagnostics_captures_garden__capture_id__get";
+      path: {
+    capture_id: string;
+};
+      query: never;
+      requestBody: unknown;
+      response: components['schemas']['CaptureDiagnosticLogResponse'];
     };
   };
   "/api/diagnostics/clear": {

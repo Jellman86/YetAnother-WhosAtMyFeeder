@@ -1,0 +1,85 @@
+{
+  "open": "Apri il registro diagnostico",
+  "title": "Registro diagnostico della cattura",
+  "truncated": "Questo registro è stato accorciato, quindi mancano alcuni passaggi o dettagli.",
+  "loading": "Lettura del registro diagnostico…",
+  "refreshing": "Aggiornamento…",
+  "copy": "Copia JSON",
+  "copied": "Copiato",
+  "copy_failed": "Il browser non ha consentito la copia. Apri «JSON formattato», seleziona il testo e copialo da lì.",
+  "stale": "Non è stato possibile rileggere il registro. Questa copia è stata letta alle {time}.",
+  "took": "Tempo impiegato da questo passaggio",
+  "step_data": "Dati di questo passaggio",
+  "steps_empty_title": "Nessun passaggio salvato",
+  "steps_empty": "Non è stato annotato nulla durante l’elaborazione di questa cattura. «Prove» mostra ciò che è stato salvato con essa.",
+  "evidence_empty": "Con questa cattura non è stata salvata alcuna prova.",
+  "evidence_section_empty": "Qui non è stato salvato nulla.",
+  "view": {
+    "label": "Vista del registro",
+    "timeline": "Cronologia",
+    "json": "JSON formattato",
+    "evidence": "Prove"
+  },
+  "trace": {
+    "recorded": "Registrato",
+    "recorded_hint": "Ogni passaggio è stato annotato nel momento in cui è avvenuto.",
+    "reconstructed": "Ricostruito",
+    "reconstructed_hint": "All’epoca non è stato annotato alcun passaggio. Questi sono ricavati da ciò che è stato salvato.",
+    "hybrid": "Registrato + dati salvati",
+    "hybrid_hint": "Alcuni passaggi sono stati annotati quando sono avvenuti. Gli altri sono ricavati da ciò che è stato salvato."
+  },
+  "filter": {
+    "label": "Passaggi mostrati",
+    "all": "Tutti i passaggi ({total})",
+    "key": "Problemi e decisioni ({total})",
+    "none": "Nessun passaggio è fallito, ha usato un ripiego o è stato trattenuto, e non è stata registrata alcuna decisione."
+  },
+  "fact": {
+    "camera": "Telecamera",
+    "observed": "Data della cattura",
+    "outcome": "Esito",
+    "name": "Salvato come",
+    "score": "Punteggio",
+    "model": "Modello",
+    "source": "Provenienza",
+    "photo": "Foto",
+    "clip": "Clip",
+    "reason": "Motivo"
+  },
+  "stage": {
+    "trigger": "Attivazione",
+    "frigate": "Frigate",
+    "media": "Foto e clip",
+    "crop": "Ritaglio",
+    "classification": "Identificazione",
+    "audio": "Versi uditi",
+    "video": "Analisi video",
+    "policy": "Regole",
+    "storage": "Salvataggio",
+    "notification": "Notifica",
+    "owner_action": "Azione del proprietario",
+    "second_opinion": "Secondo parere"
+  },
+  "status": {
+    "ok": "Fatto",
+    "info": "Annotato",
+    "skipped": "Saltato",
+    "fallback": "Ripiego usato",
+    "veto": "Trattenuto",
+    "error": "Non riuscito"
+  },
+  "evidence": {
+    "automatic_check": "Controllo automatico",
+    "kept_media": "Foto e clip conservati"
+  },
+  "failure": {
+    "missing": "Non è stato trovato alcun registro per questa cattura. Potrebbe essere stata eliminata dopo che l’hai aperta.",
+    "signed_out": "Solo il proprietario può leggere questo registro. Accedi di nuovo, poi riprova.",
+    "unread": "Non è stato possibile leggere il registro diagnostico. Controlla la connessione, poi riprova."
+  },
+  "unit": {
+    "ms": "{value} ms",
+    "s": "{value} s",
+    "min": "{value} min"
+  }
+}

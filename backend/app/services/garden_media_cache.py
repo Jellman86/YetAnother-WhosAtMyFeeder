@@ -576,6 +576,35 @@ class GardenMediaCache:
                     if not saved:
                         await asyncio.to_thread(_unlink, promoted)
                         return
+                    from app.services.capture_diagnostics_service import capture_diagnostics_service
+
+                    media_status = (
+                        "error"
+                        if record.photo_state == "changed"
+                        else (
+                            "ok"
+                            if record.photo_state == "kept" and record.clip_state in (None, "kept")
+                            else ("info" if "retry" in (record.photo_state, record.clip_state) else "skipped")
+                        )
+                    )
+                    await capture_diagnostics_service.record_step(
+                        "garden",
+                        original.id,
+                        stage="media",
+                        status=media_status,
+                        title="Garden media retention updated",
+                        summary=f"Photo {record.photo_state}; clip {record.clip_state or 'not_requested'}",
+                        data={
+                            "photo_state": record.photo_state,
+                            "photo_source": record.photo_source,
+                            "photo_bytes": record.photo_bytes,
+                            "clip_state": record.clip_state,
+                            "clip_bytes": record.clip_bytes,
+                            "source_start": record.source_start,
+                            "source_end": record.source_end,
+                        },
+                        db=db,
+                    )
         log.info(
             "garden_media_kept",
             capture_id=original.id,

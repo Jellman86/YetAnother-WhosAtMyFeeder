@@ -1,12 +1,14 @@
 from datetime import datetime, timezone
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from app.auth import AuthContext, require_owner
+from app.models.capture_diagnostics import CaptureDiagnosticLogResponse
 from app.models.service_connections import ServiceConnectionsResponse
 from app.routers.stats import SystemTelemetryHistoryResponse, build_system_telemetry_history
+from app.services.capture_diagnostics_service import capture_diagnostics_service
 from app.services.error_diagnostics import error_diagnostics_history
 from app.services.media_probe import collect_video_sample_diagnostic
 from app.services.service_connections import collect_service_connections
@@ -476,3 +478,39 @@ async def restore_owner_workspace_diagnostics(
 ):
     """Show dismissed backend history entries on Health again."""
     return {"restored": error_diagnostics_history.restore(body.ids)}
+
+
+@router.get("/captures/bird/{event_id}", response_model=CaptureDiagnosticLogResponse)
+async def get_bird_capture_diagnostics(
+    event_id: str,
+    response: Response,
+    _auth: AuthContext = Depends(require_owner),
+) -> CaptureDiagnosticLogResponse:
+    """Return the sanitized per-capture diagnostic timeline and evidence for a bird detection."""
+    response.headers["Cache-Control"] = "private, no-store"
+    report = await capture_diagnostics_service.get_bird_diagnostics(event_id)
+    if report is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Bird capture not found",
+            headers={"Cache-Control": "private, no-store"},
+        )
+    return report
+
+
+@router.get("/captures/garden/{capture_id}", response_model=CaptureDiagnosticLogResponse)
+async def get_garden_capture_diagnostics(
+    capture_id: str,
+    response: Response,
+    _auth: AuthContext = Depends(require_owner),
+) -> CaptureDiagnosticLogResponse:
+    """Return the sanitized per-capture diagnostic timeline and evidence for a Garden capture."""
+    response.headers["Cache-Control"] = "private, no-store"
+    report = await capture_diagnostics_service.get_garden_diagnostics(capture_id)
+    if report is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Garden capture not found",
+            headers={"Cache-Control": "private, no-store"},
+        )
+    return report

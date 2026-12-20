@@ -39,10 +39,12 @@ from app.services.garden_identification import (
 from app.services.garden_motion import garden_motion_service
 from app.services.garden_automatic_policy import (
     AUTOMATIC_NAMING_POLICY_VERSION,
+    AUTO_NAMING_MIN_LONG_EDGE,
     at_blank_spot,
     NamingResult,
     automatic_check_dismisses,
     crop_sufficient_for_auto_naming,
+    effective_crop_long_edge,
     finish_automatic_check,
     plan_automatic_check,
 )
@@ -257,6 +259,7 @@ class GardenAutomaticReviewService:
         named: GardenIdentification | None = None
         # A paused check made no progress; any finished one, saved or unavailable, did.
         progressed = True
+        check_started = time.monotonic()
 
         def blocked() -> bool:
             return (
@@ -322,11 +325,18 @@ class GardenAutomaticReviewService:
                 presence, bird_route, automatic_naming=automatic_naming, country_known=country is not None
             )
             outcome, decision_reason = plan.outcome, plan.decision_reason
+            raw_frame_size = native.get("frame_size")
+            frame_size: tuple[int, int] | None = (
+                (int(raw_frame_size[0]), int(raw_frame_size[1]))
+                if isinstance(raw_frame_size, (list, tuple)) and len(raw_frame_size) == 2
+                else None
+            )
             named: GardenIdentification | None = None
             route: GardenDomesticRoute | None = None
             naming_score: float | None = None
             if plan.run_naming and country:
-                frame_size = tuple(native["frame_size"])
+                if frame_size is None:
+                    frame_size = tuple(native["frame_size"])
                 # The species threshold is authoritative even below the coarse animal-presence floor.
                 suggestion = identification_from_predictions(
                     native.get("predictions"),
@@ -451,6 +461,86 @@ class GardenAutomaticReviewService:
                                 if automatic_check_dismisses(outcome, decision_reason)
                                 else "Automatic check finished. The capture remains in Needs review."
                             )
+                        if changed:
+                            effective_long_edge_px = (
+                                round(effective_crop_long_edge(box, frame_size), 1)
+                                if box is not None and frame_size is not None
+                                else None
+                            )
+                            check_duration_ms = round((time.monotonic() - check_started) * 1000.0, 1)
+                            check_step_status = (
+                                "veto"
+                                if decision_reason in {"crop_too_small", "below_threshold", "bird_camera", "wild_bird"}
+                                or outcome in {"non_animal", "bird"}
+                                else ("fallback" if provider == "cpu" and requested_provider != "cpu" else "ok")
+                            )
+                            action_outcome = (
+                                f"auto_confirmed:{named.name}"
+                                if named is not None and named.name
+                                else (
+                                    "auto_dismissed"
+                                    if automatic_check_dismisses(outcome, decision_reason)
+                                    else "held_for_review"
+                                )
+                            )
+                            from app.services.capture_diagnostics_service import capture_diagnostics_service
+
+                            await capture_diagnostics_service.record_steps(
+                                "garden",
+                                original.id,
+                                [
+                                    {
+                                        "stage": "crop",
+                                        "status": "veto" if decision_reason == "crop_too_small" else "ok",
+                                        "title": "Garden input crop checked",
+                                        "summary": (
+                                            f"Effective crop long edge {effective_long_edge_px} px "
+                                            f"(minimum {AUTO_NAMING_MIN_LONG_EDGE} px)"
+                                            if effective_long_edge_px is not None
+                                            else "Tracked crop box evaluated"
+                                        ),
+                                        "data": {
+                                            "source_kind": "motion" if original.motion_source else "frigate",
+                                            "box_xywh": list(box),
+                                            "frame_size": list(frame_size) if frame_size else None,
+                                            "effective_crop_long_edge_px": effective_long_edge_px,
+                                            "auto_naming_min_long_edge_px": AUTO_NAMING_MIN_LONG_EDGE,
+                                            "meets_auto_naming_floor": (
+                                                effective_long_edge_px >= AUTO_NAMING_MIN_LONG_EDGE
+                                                if effective_long_edge_px is not None
+                                                else None
+                                            ),
+                                        },
+                                    },
+                                    {
+                                        "stage": "classification",
+                                        "status": check_step_status,
+                                        "title": f"Automatic SpeciesNet {variant} check",
+                                        "summary": (
+                                            f"Outcome {outcome}"
+                                            + (f" ({decision_reason})" if decision_reason else "")
+                                            + f"; {action_outcome}"
+                                        ),
+                                        "duration_ms": check_duration_ms,
+                                        "data": {
+                                            "variant": variant,
+                                            "outcome": outcome,
+                                            "decision_reason": decision_reason,
+                                            "action": action_outcome,
+                                            "mass": mass.model_dump(mode="json"),
+                                            "naming_score": naming_score,
+                                            "naming_threshold": naming_threshold,
+                                            "named_species": named.name if named is not None else None,
+                                            "effective_crop_long_edge_px": effective_long_edge_px,
+                                            "auto_naming_min_long_edge_px": AUTO_NAMING_MIN_LONG_EDGE,
+                                            "provider": provider,
+                                            "requested_provider": requested_provider,
+                                            "devices": list(native["devices"]),
+                                        },
+                                    },
+                                ],
+                                db=db,
+                            )
             if provider == "cpu" and candidate_providers()[0] != "cpu":
                 service.automatic_message += (
                     " CPU fallback was used; the preferred accelerator has not passed its current Garden check."
@@ -488,6 +578,23 @@ class GardenAutomaticReviewService:
                                     checked_at=utc_naive_now().isoformat(),
                                 ),
                             )
+                            if changed:
+                                from app.services.capture_diagnostics_service import capture_diagnostics_service
+
+                                await capture_diagnostics_service.record_step(
+                                    "garden",
+                                    original.id,
+                                    stage="classification",
+                                    status="error",
+                                    title="Automatic SpeciesNet check unavailable",
+                                    summary=f"Check failed with {type(error).__name__}; capture stays in Needs review",
+                                    duration_ms=round((time.monotonic() - check_started) * 1000.0, 1),
+                                    data={
+                                        "outcome": "unavailable",
+                                        "error_type": type(error).__name__,
+                                    },
+                                    db=db,
+                                )
         finally:
             if progressed:
                 service.check_progress[original.camera] = time.monotonic()

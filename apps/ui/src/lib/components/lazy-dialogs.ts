@@ -7,3 +7,4 @@ export const loadSpeciesDetailModal = lazyComponent(() => import('./SpeciesDetai
 export const loadGardenCaptureModal = lazyComponent(() => import('./GardenCaptureModal.svelte'));
 export const loadVideoPlayer = lazyComponent(() => import('./VideoPlayer.svelte'));
 export const loadReviewQueueModal = lazyComponent(() => import('./ReviewQueueModal.svelte'));
+export const loadCaptureDiagnosticModal = lazyComponent(() => import('./CaptureDiagnosticModal.svelte'));

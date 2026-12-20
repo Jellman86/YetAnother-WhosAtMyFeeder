@@ -4698,6 +4698,272 @@
         "title": "CameraStats",
         "type": "object"
       },
+      "CaptureDiagnosticLogResponse": {
+        "description": "Full sanitized diagnostic timeline and subsystem evidence for one capture.",
+        "properties": {
+          "app_version": {
+            "title": "App Version",
+            "type": "string"
+          },
+          "capture_id": {
+            "title": "Capture Id",
+            "type": "string"
+          },
+          "capture_kind": {
+            "enum": [
+              "bird",
+              "garden"
+            ],
+            "title": "Capture Kind",
+            "type": "string"
+          },
+          "evidence": {
+            "additionalProperties": true,
+            "title": "Evidence",
+            "type": "object"
+          },
+          "generated_at": {
+            "title": "Generated At",
+            "type": "string"
+          },
+          "schema_version": {
+            "default": "2026-12-20.capture-diagnostic-log.v1",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/CaptureDiagnosticStep"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/CaptureDiagnosticSummary"
+          },
+          "trace_source": {
+            "enum": [
+              "recorded",
+              "reconstructed",
+              "hybrid"
+            ],
+            "title": "Trace Source",
+            "type": "string"
+          },
+          "trace_truncated": {
+            "default": false,
+            "title": "Trace Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "generated_at",
+          "app_version",
+          "capture_kind",
+          "capture_id",
+          "trace_source",
+          "summary",
+          "steps",
+          "evidence"
+        ],
+        "title": "CaptureDiagnosticLogResponse",
+        "type": "object"
+      },
+      "CaptureDiagnosticStep": {
+        "description": "One chronological pipeline step in a capture's diagnostic log.",
+        "properties": {
+          "data": {
+            "additionalProperties": true,
+            "title": "Data",
+            "type": "object"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "stage": {
+            "enum": [
+              "trigger",
+              "frigate",
+              "media",
+              "crop",
+              "classification",
+              "audio",
+              "video",
+              "policy",
+              "storage",
+              "notification",
+              "owner_action",
+              "second_opinion"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "info",
+              "skipped",
+              "fallback",
+              "veto",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "timestamp",
+          "stage",
+          "title",
+          "status"
+        ],
+        "title": "CaptureDiagnosticStep",
+        "type": "object"
+      },
+      "CaptureDiagnosticSummary": {
+        "description": "Headline outcome and provenance for a bird or Garden capture.",
+        "properties": {
+          "camera": {
+            "title": "Camera",
+            "type": "string"
+          },
+          "decision_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Reason"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "has_clip": {
+            "title": "Has Clip",
+            "type": "boolean"
+          },
+          "has_snapshot": {
+            "title": "Has Snapshot",
+            "type": "boolean"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          },
+          "observed_at": {
+            "title": "Observed At",
+            "type": "string"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "scientific_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scientific Name"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "source_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Kind"
+          }
+        },
+        "required": [
+          "camera",
+          "observed_at",
+          "outcome",
+          "has_snapshot",
+          "has_clip"
+        ],
+        "title": "CaptureDiagnosticSummary",
+        "type": "object"
+      },
       "ClassificationEvidence": {
         "additionalProperties": false,
         "properties": {
@@ -31823,6 +32089,116 @@
           }
         ],
         "summary": "Get Owner Diagnostics Bundle",
+        "tags": [
+          "diagnostics",
+          "diagnostics"
+        ]
+      }
+    },
+    "/api/diagnostics/captures/bird/{event_id}": {
+      "get": {
+        "description": "Return the sanitized per-capture diagnostic timeline and evidence for a bird detection.",
+        "operationId": "get_bird_capture_diagnostics_api_diagnostics_captures_bird__event_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "event_id",
+            "required": true,
+            "schema": {
+              "title": "Event Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureDiagnosticLogResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "Get Bird Capture Diagnostics",
+        "tags": [
+          "diagnostics",
+          "diagnostics"
+        ]
+      }
+    },
+    "/api/diagnostics/captures/garden/{capture_id}": {
+      "get": {
+        "description": "Return the sanitized per-capture diagnostic timeline and evidence for a Garden capture.",
+        "operationId": "get_garden_capture_diagnostics_api_diagnostics_captures_garden__capture_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "capture_id",
+            "required": true,
+            "schema": {
+              "title": "Capture Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureDiagnosticLogResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "Get Garden Capture Diagnostics",
         "tags": [
           "diagnostics",
           "diagnostics"

@@ -173,18 +173,22 @@ class TestDetectionRepository:
 
     @pytest.mark.asyncio
     async def test_delete_older_than(self, mock_db):
-        """Test deleting old detections."""
+        """Test deleting old detections and their diagnostic traces."""
         from app.repositories.detection_repository import DetectionRepository
 
         repo = DetectionRepository(mock_db)
-        mock_db.queue_cursor(MockCursor(rowcount=42))
-        mock_db.queue_cursor(MockCursor(rowcount=0))
+        mock_db.queue_cursor(MockCursor(fetchall_result=[(1, "evt-1"), (2, "evt-2")]))
+        mock_db.queue_cursor(MockCursor(rowcount=2))
+        mock_db.queue_cursor(MockCursor(rowcount=2))
+        mock_db.queue_cursor(MockCursor(fetchall_result=[]))
 
         cutoff = datetime.now() - timedelta(days=90)
         deleted_count = await repo.delete_older_than(cutoff)
 
-        assert deleted_count == 42
-        assert len(mock_db.execute_calls) == 2
+        assert deleted_count == 2
+        assert len(mock_db.execute_calls) == 4
+        assert "DELETE FROM detections" in mock_db.execute_calls[1][0][0]
+        assert "capture_diagnostic_traces" in mock_db.execute_calls[2][0][0]
         assert mock_db.commit.await_count == 1
 
     @pytest.mark.asyncio

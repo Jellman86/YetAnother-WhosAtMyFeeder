@@ -185,6 +185,7 @@ class GardenRepository:
             "garden_identifications",
         ):
             await self.db.execute(f"DELETE FROM {table} WHERE capture_id IN ({target})", (self._key(event_id),))
+        await self._delete_diagnostic_traces_subquery(target, (self._key(event_id),))
         if create:
             await self.db.execute(
                 """INSERT INTO garden_captures (id, event_key, camera, label, observed_at, status, has_snapshot)
@@ -493,6 +494,10 @@ class GardenRepository:
             "DELETE FROM garden_identifications WHERE capture_id IN (SELECT id FROM garden_captures WHERE observed_at < ?)",
             (cutoff.replace(tzinfo=None).isoformat(),),
         )
+        await self._delete_diagnostic_traces_subquery(
+            "SELECT id FROM garden_captures WHERE observed_at < ?",
+            (cutoff.replace(tzinfo=None).isoformat(),),
+        )
         await self.db.execute(
             "DELETE FROM garden_captures WHERE observed_at < ?", (cutoff.replace(tzinfo=None).isoformat(),)
         )
@@ -597,6 +602,10 @@ class GardenRepository:
                 f"DELETE FROM {table} WHERE capture_id IN ({placeholders}) AND capture_id IN (SELECT id FROM garden_captures WHERE status='blocked')",
                 ids,
             )
+        await self._delete_diagnostic_traces_subquery(
+            f"SELECT id FROM garden_captures WHERE id IN ({placeholders}) AND status='blocked'",
+            ids,
+        )
         await self.db.execute(f"UPDATE garden_motion_sources SET image=NULL WHERE capture_id IN ({placeholders})", ids)
         await self.db.commit()
 
@@ -641,6 +650,16 @@ class GardenRepository:
         if commit:
             await self.db.commit()
 
+    async def _delete_diagnostic_traces_subquery(self, id_subquery: str, params: tuple | list) -> None:
+        try:
+            await self.db.execute(
+                f"DELETE FROM capture_diagnostic_traces WHERE capture_kind='garden' AND capture_id IN ({id_subquery})",
+                params,
+            )
+        except sqlite3.OperationalError as exc:
+            if "no such table" not in str(exc).lower():
+                raise
+
     async def block_capture(self, capture_id: str) -> bool:
         await self.db.execute("DELETE FROM garden_owner_identifications WHERE capture_id=?", (capture_id,))
         await self.db.execute("DELETE FROM garden_domestic_routes WHERE capture_id=?", (capture_id,))
@@ -649,6 +668,9 @@ class GardenRepository:
         await self.db.execute("DELETE FROM garden_automatic_checks WHERE capture_id=?", (capture_id,))
         await self.db.execute("DELETE FROM garden_identifications WHERE capture_id=?", (capture_id,))
         await self.db.execute("DELETE FROM garden_motion_sources WHERE capture_id=?", (capture_id,))
+        from app.repositories.capture_diagnostics_repository import CaptureDiagnosticsRepository
+
+        await CaptureDiagnosticsRepository(self.db).delete_for_capture("garden", capture_id, commit=False)
         updated = await self.db.execute(
             """UPDATE garden_captures SET frigate_event=NULL,camera='',label='',status='blocked',
                has_snapshot=0,reviewed_at=NULL WHERE id=? AND status!='blocked'""",

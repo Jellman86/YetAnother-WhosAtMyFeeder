@@ -1,0 +1,85 @@
+{
+  "open": "Diagnoseprotokoll öffnen",
+  "title": "Diagnoseprotokoll der Aufnahme",
+  "truncated": "Dieses Protokoll wurde gekürzt, deshalb fehlen einige Schritte oder Angaben.",
+  "loading": "Das Diagnoseprotokoll wird gelesen…",
+  "refreshing": "Wird aktualisiert…",
+  "copy": "JSON kopieren",
+  "copied": "Kopiert",
+  "copy_failed": "Der Browser hat das Kopieren nicht erlaubt. Öffnen Sie „Formatiertes JSON“, markieren Sie den Text und kopieren Sie ihn dort.",
+  "stale": "Das Protokoll konnte nicht erneut gelesen werden. Dieser Stand ist von {time}.",
+  "took": "Dauer dieses Schritts",
+  "step_data": "Daten dieses Schritts",
+  "steps_empty_title": "Keine Schritte gespeichert",
+  "steps_empty": "Während der Verarbeitung dieser Aufnahme wurde nichts aufgezeichnet. Unter „Belege“ steht, was mit ihr gespeichert wurde.",
+  "evidence_empty": "Mit dieser Aufnahme wurden keine Belege gespeichert.",
+  "evidence_section_empty": "Hier wurde nichts gespeichert.",
+  "view": {
+    "label": "Ansicht des Protokolls",
+    "timeline": "Zeitleiste",
+    "json": "Formatiertes JSON",
+    "evidence": "Belege"
+  },
+  "trace": {
+    "recorded": "Aufgezeichnet",
+    "recorded_hint": "Jeder Schritt wurde aufgezeichnet, als er geschah.",
+    "reconstructed": "Rekonstruiert",
+    "reconstructed_hint": "Damals wurden keine Schritte aufgezeichnet. Diese sind aus dem Gespeicherten abgeleitet.",
+    "hybrid": "Aufgezeichnet + gespeicherte Angaben",
+    "hybrid_hint": "Einige Schritte wurden aufgezeichnet, als sie geschahen. Die übrigen sind aus dem Gespeicherten abgeleitet."
+  },
+  "filter": {
+    "label": "Angezeigte Schritte",
+    "all": "Alle Schritte ({total})",
+    "key": "Probleme und Entscheidungen ({total})",
+    "none": "Kein Schritt ist fehlgeschlagen, auf Ersatz ausgewichen oder zurückgehalten worden, und es wurde keine Entscheidung aufgezeichnet."
+  },
+  "fact": {
+    "camera": "Kamera",
+    "observed": "Aufgenommen",
+    "outcome": "Ergebnis",
+    "name": "Gespeichert als",
+    "score": "Bewertung",
+    "model": "Modell",
+    "source": "Herkunft",
+    "photo": "Foto",
+    "clip": "Clip",
+    "reason": "Grund"
+  },
+  "stage": {
+    "trigger": "Auslöser",
+    "frigate": "Frigate",
+    "media": "Foto und Clip",
+    "crop": "Zuschnitt",
+    "classification": "Bestimmung",
+    "audio": "Gehörte Rufe",
+    "video": "Videoanalyse",
+    "policy": "Regeln",
+    "storage": "Speichern",
+    "notification": "Benachrichtigung",
+    "owner_action": "Aktion des Besitzers",
+    "second_opinion": "Zweitmeinung"
+  },
+  "status": {
+    "ok": "Erledigt",
+    "info": "Vermerkt",
+    "skipped": "Übersprungen",
+    "fallback": "Ersatz verwendet",
+    "veto": "Zurückgehalten",
+    "error": "Fehlgeschlagen"
+  },
+  "evidence": {
+    "automatic_check": "Automatische Prüfung",
+    "kept_media": "Behaltenes Foto und behaltener Clip"
+  },
+  "failure": {
+    "missing": "Für diese Aufnahme wurde kein Protokoll gefunden. Möglicherweise wurde sie gelöscht, seit Sie sie geöffnet haben.",
+    "signed_out": "Nur der Besitzer kann dieses Protokoll lesen. Melden Sie sich erneut an und versuchen Sie es dann noch einmal.",
+    "unread": "Das Diagnoseprotokoll konnte nicht gelesen werden. Prüfen Sie die Verbindung und versuchen Sie es dann erneut."
+  },
+  "unit": {
+    "ms": "{value} ms",
+    "s": "{value} s",
+    "min": "{value} min"
+  }
+}

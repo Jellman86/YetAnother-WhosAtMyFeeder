@@ -2241,6 +2241,18 @@ async def _apply_manual_tag_update(
             raise await _identification_changed(repo, event_id, lang)
         after = await repo.read_decision_state(event_id) if record_undo else None
         await db.commit()
+        from app.services.capture_diagnostics_service import capture_diagnostics_service
+
+        await capture_diagnostics_service.record_step(
+            "bird",
+            event_id,
+            stage="owner_action",
+            status="ok",
+            title="Owner confirmed species",
+            summary=f"Confirmed {target_species or new_species}",
+            data={"action": "confirm", "species": target_species or new_species, "model_id": confirm_model_id},
+            db=db,
+        )
         invalidate_review_queue_cache()
         undo_token = record_decision(event_id=event_id, kind="confirm", before=before, after=after)
 
@@ -2451,6 +2463,24 @@ async def _apply_manual_tag_update(
         )
     after = await repo.read_decision_state(event_id) if record_undo else None
     await db.commit()
+    from app.services.capture_diagnostics_service import capture_diagnostics_service
+
+    await capture_diagnostics_service.record_step(
+        "bird",
+        event_id,
+        stage="owner_action",
+        status="ok",
+        title="Owner renamed species",
+        summary=f"Changed {old_species or 'unknown'} to {stored_display_name}",
+        data={
+            "action": "rename",
+            "old_species": old_species,
+            "new_species": stored_display_name,
+            "scientific_name": sci_name,
+            "model_id": applied_model_id,
+        },
+        db=db,
+    )
     undo_token = record_decision(event_id=event_id, kind="identify", before=before, after=after)
 
     log.info(
@@ -3138,6 +3168,30 @@ async def _execute_second_opinion(
     )
     agrees = top_candidate_agrees(subject, candidate_identities)
     current_species = await _localized_current_species_label(detection, lang=lang)
+
+    from app.services.capture_diagnostics_service import capture_diagnostics_service
+
+    await capture_diagnostics_service.record_step(
+        "bird",
+        event_id,
+        stage="second_opinion",
+        status="ok",
+        title="Second-opinion classification completed",
+        summary=f"{run_result.model_name} ({'agrees' if agrees else 'disagrees'})",
+        duration_ms=float(run_result.latency_ms),
+        data={
+            "model_id": run_result.model_id,
+            "model_name": run_result.model_name,
+            "runtime": run_result.runtime,
+            "provider": run_result.provider,
+            "cold_start": run_result.cold_start,
+            "agrees": agrees,
+            "top_candidates": [
+                {"display_name": c.display_name, "scientific_name": c.scientific_name, "score": c.score}
+                for c in candidates
+            ],
+        },
+    )
 
     return SecondOpinionResponse(
         event_id=event_id,
