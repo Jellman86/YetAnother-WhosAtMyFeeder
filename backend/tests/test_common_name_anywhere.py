@@ -625,3 +625,36 @@ async def test_ebird_nearby_resolves_scientific_name_before_shared_custom_specie
     )
     assert response.status_code == 200, response.text
     assert asked == [SANDPIPER]
+
+
+async def test_renaming_synonym_propagates_when_speciesnet_holds_duplicate_concept(client, catalogue):
+    """Real shipped catalogues carry a google-speciesnet concept for Corvus monedula beside IOC Coloeus monedula."""
+    with sqlite3.connect(catalogue) as db:
+        db.execute("INSERT INTO species(species_id, rank, status) VALUES (21899, 'species', 'accepted')")
+        db.execute(
+            "INSERT INTO species_concepts(species_id, provider, provider_taxon_id, source_release, scientific_name) "
+            "VALUES (21899, 'google-speciesnet', 'sn-jackdaw', '2026', ?)",
+            (HEARD_JACKDAW,),
+        )
+
+    await _cache(SEEN_JACKDAW, "Eurasian Jackdaw", 144505, german="Dohle")
+    await _capture("jackdaw-seen-sn", SEEN_JACKDAW, "Eurasian Jackdaw", 144505)
+    await _hear(HEARD_JACKDAW, "Eurasian Jackdaw")
+
+    await _rename(client, HEARD_JACKDAW, "Chimney Rogue")
+
+    events = (await client.get("/api/events", params={"species": "Chimney Rogue"})).json()
+    assert [row["frigate_event"] for row in events] == ["jackdaw-seen-sn"]
+    assert events[0]["common_name"] == "Chimney Rogue"
+
+    filters = (await client.get("/api/events/filters")).json()
+    assert any(item.get("common_name") == "Chimney Rogue" for item in filters["species"])
+
+    read = (await client.get(URL, params={"scientific_name": SEEN_JACKDAW})).json()
+    assert read["manual_common_name"] == "Chimney Rogue"
+
+    # Clearing via the accepted scientific name resets both synonyms cleanly.
+    await _reset(client, SEEN_JACKDAW)
+    after = (await client.get("/api/events", params={"species": "Eurasian Jackdaw"})).json()
+    assert [row["frigate_event"] for row in after] == ["jackdaw-seen-sn"]
+    assert after[0]["common_name"] == "Eurasian Jackdaw"
