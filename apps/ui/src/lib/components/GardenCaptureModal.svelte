@@ -224,11 +224,20 @@
     // Setting the model up clears the wait whenever the model is what is missing, whatever else is
     // true of the capture: one an owner has already overridden is blocked by it just the same.
     let readStatus = (): void => {};
-    const checkSetupNeeded = $derived(capture.status === 'pending' && gardenCheckNeedsSetup(checkState));
+    // A completed small-crop assessment will not be re-checked automatically, so manual review
+    // is available immediately without waiting for model readiness.
+    const smallCropSettled = $derived(
+        capture.status === 'pending' && capture.automatic_check?.decision_reason === 'crop_too_small'
+    );
+    const checkSetupNeeded = $derived(capture.status === 'pending' && !smallCropSettled && gardenCheckNeedsSetup(checkState));
     // Whether the owner can confirm this capture by hand. It waits only while the automatic check
     // is on its way, and opens once that check can run or is known not to be able to run here.
     // Dismissal is reversible and is never gated on the model.
-    const manual = $derived(capture.status === 'pending' && checkState ? gardenManualOverride(identificationRead, checkState) : null);
+    const manual = $derived(
+        capture.status === 'pending' && !smallCropSettled && checkState
+            ? gardenManualOverride(identificationRead, checkState)
+            : null
+    );
     const status = $derived.by((): { text: string; tone: 'review' | 'confirmed' | 'neutral' } => {
         const entry = gardenEntryText(capture, view, (key, fallback, values) => get(_)(key, { values, default: fallback }), viewer, checkState);
         if (view.review === 'species') {

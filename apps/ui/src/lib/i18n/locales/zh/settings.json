@@ -1604,7 +1604,7 @@
     "garden_section_cameras": "摄像头",
     "garden_section_checks": "自动检查",
     "garden_section_models": "模型",
-    "garden_naming_help": "达到命名阈值的动物会被确认并命名。低于阈值的照片进入“已忽略”，你可以在那里恢复。",
+    "garden_naming_help": "当照片细节充足时，达到命名阈值的动物会自动命名。需要仔细查看的远处动物会留在“需要审核”中。",
     "garden_device_note": "自动检查在与 CPU 结果一致后使用 {place} 中选择的设备，失败时回退到 CPU。运动扫描使用 CPU。花园在鸟类和摄像头空闲时一次运行一项任务。",
     "garden_status_refresh": "刷新状态",
     "garden_status_loading": "正在检查花园状态…",

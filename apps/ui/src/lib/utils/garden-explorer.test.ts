@@ -66,6 +66,21 @@ describe('gardenEntryView', () => {
         const unknown = { ...named('unreviewed'), outcome: 'unknown', name: null, score: null } as Identification;
         expect(gardenEntryView(capture({ status: 'confirmed', identification: unknown })).nameState).toBe('none');
     });
+
+    it('marks a small-crop automatic check for owner presence review without inventing a name', () => {
+        const small = capture({
+            status: 'pending',
+            automatic_check: {
+                outcome: 'animal',
+                checked_at: '2026-12-20T09:00:00Z',
+                policy_version: 2,
+                decision_reason: 'crop_too_small',
+                naming_score: 0.93,
+                naming_threshold: 0.8
+            }
+        });
+        expect(gardenEntryView(small)).toEqual({ name: null, nameState: 'none', score: null, review: 'presence' });
+    });
 });
 
 describe('gardenBlocker', () => {
@@ -171,6 +186,21 @@ describe('gardenEntryText', () => {
         expect(gardenEntryText(suggested, gardenEntryView(suggested), t, 'owner')).toEqual({ title: 'Red fox', state: 'Needs your call: suggested species' });
         const unnamed = capture({ status: 'confirmed' });
         expect(gardenEntryText(unnamed, gardenEntryView(unnamed), t, 'owner')).toEqual({ title: 'Animal, not named', state: 'Animal confirmed, species not named' });
+        const small = capture({
+            status: 'pending',
+            automatic_check: {
+                outcome: 'animal',
+                checked_at: '2026-12-20T09:00:00Z',
+                policy_version: 2,
+                decision_reason: 'crop_too_small',
+                naming_score: 0.93,
+                naming_threshold: 0.8
+            }
+        });
+        expect(gardenEntryText(small, gardenEntryView(small), t, 'owner')).toEqual({
+            title: 'Possible animal',
+            state: 'Needs your call. The animal is too small in this photo to name reliably.'
+        });
     });
 
     it('credits a confirmed species to the person reading only when that person is the owner', () => {

@@ -529,13 +529,19 @@ animal presence. Dismissing animal presence also revokes its identification conf
 it reads SpeciesNet's top result from the same detector-crop pass; no second model run is
 needed. If that result is a non-bird animal, or a [domestic bird you keep](#domestic-birds),
 scoring at or above the threshold, after the
-same country filtering and person rules as a suggestion, the capture moves to **Confirmed
-animals** with the name **Named automatically**. A result filtered by country is named by
-its plausible group, for example *cat family*.
+same country filtering and person rules as a suggestion, and the tracked crop shows enough
+detail to name reliably (at least 64 pixels on its longest edge at the 1280-pixel reference
+frame scale), the capture moves to **Confirmed animals** with the name **Named automatically**.
+A result filtered by country is named by its plausible group, for example *cat family*.
+
+When a distant animal reaches the naming threshold in a crop smaller than that detail floor,
+Garden records the completed check with reason `crop_too_small` and keeps the capture in
+**Needs your call** without saving an automatic name or domestic-bird route. You can inspect
+the photo and confirm, rename or dismiss it yourself.
 
 The naming threshold is also the floor for what Garden shows. A photo whose species score
 is below it moves to **Dismissed** with its score and the threshold shown, even when the
-check is confident an animal is there: a capture nobody can name is noise in Needs your call.
+check is confident an animal is there or the crop is small: a capture nobody can name is noise in Needs your call.
 It keeps its photo and its **Return to Needs your call** action, and a capture you return is never
 dismissed automatically again. A name the catalogue cannot bind waits in **Needs your call**
 only when its score reached the threshold. The configured

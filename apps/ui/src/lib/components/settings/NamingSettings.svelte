@@ -85,7 +85,7 @@
                 <SettingsRow
                     labelId="setting-garden-naming"
                     label={$_('settings.beta.garden_naming', { default: 'Name animals automatically' })}
-                    description={$_('settings.beta.garden_naming_help', { default: 'Animals that reach the naming threshold are confirmed and named. Photos below it go to Dismissed, where you can restore them.' })}
+                    description={$_('settings.beta.garden_naming_help', { default: 'Animals that reach the naming threshold are named automatically when the photo shows enough detail. Distant animals that need a closer look stay in Needs your call.' })}
                 >
                     <SettingsToggle
                         checked={automaticNaming}

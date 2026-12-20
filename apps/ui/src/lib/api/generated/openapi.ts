@@ -1564,7 +1564,7 @@ export interface components {
     GardenAutomaticCheck: {
     box_xywh?: [number, number, number, number] | null;
     checked_at: string;
-    decision_reason?: "below_threshold" | "naming_disabled" | "location_required" | "identity_unavailable" | "bird_camera" | "wild_bird" | null;
+    decision_reason?: "below_threshold" | "crop_too_small" | "naming_disabled" | "location_required" | "identity_unavailable" | "bird_camera" | "wild_bird" | null;
     devices?: Array<string>;
     domestic_candidate?: "chicken" | "domestic_duck" | "domestic_goose" | "turkey" | "guinea_fowl" | "peafowl" | "domestic_pigeon" | "quail" | null;
     execution?: components['schemas']['InferenceExecution'] | null;

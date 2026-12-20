@@ -38,9 +38,11 @@ from app.services.garden_identification import (
 )
 from app.services.garden_motion import garden_motion_service
 from app.services.garden_automatic_policy import (
+    AUTOMATIC_NAMING_POLICY_VERSION,
     at_blank_spot,
     NamingResult,
     automatic_check_dismisses,
+    crop_sufficient_for_auto_naming,
     finish_automatic_check,
     plan_automatic_check,
 )
@@ -197,7 +199,7 @@ class GardenAutomaticReviewService:
             service.check_due = False
             return
         retry_before = (utc_naive_now() - timedelta(minutes=5)).isoformat()
-        policy_version = 1 if settings.frigate.garden_automatic_naming else None
+        policy_version = AUTOMATIC_NAMING_POLICY_VERSION if settings.frigate.garden_automatic_naming else None
         country = normalize_country(settings.location.country) if settings.frigate.garden_automatic_naming else None
         due_query = {
             "cameras": cameras,
@@ -324,6 +326,7 @@ class GardenAutomaticReviewService:
             route: GardenDomesticRoute | None = None
             naming_score: float | None = None
             if plan.run_naming and country:
+                frame_size = tuple(native["frame_size"])
                 # The species threshold is authoritative even below the coarse animal-presence floor.
                 suggestion = identification_from_predictions(
                     native.get("predictions"),
@@ -336,19 +339,21 @@ class GardenAutomaticReviewService:
                     model_sha256=payload["model_sha256"],
                     image_sha256=image_sha,
                     box=box,
-                    frame_size=tuple(native["frame_size"]),
+                    frame_size=frame_size,
                     review="accepted",
                     automatic=True,
                 )
-                outcome, decision_reason = finish_automatic_check(
+                decision = finish_automatic_check(
                     plan,
                     naming_result(suggestion),
                     bird_route,
                     score_below_threshold=suggestion is not None
                     and suggestion.score is not None
                     and suggestion.score < naming_threshold,
+                    crop_large_enough=crop_sufficient_for_auto_naming(box, frame_size),
                 )
-                if suggestion is not None and suggestion.automatic:
+                outcome, decision_reason = decision.outcome, decision.decision_reason
+                if decision.allow_naming and suggestion is not None and suggestion.automatic:
                     named = suggestion
                     kept = domestic_bird_for_speciesnet(suggestion.taxon_id)
                     if kept in declared and suggestion.name:
@@ -404,7 +409,7 @@ class GardenAutomaticReviewService:
                         result = GardenAutomaticCheck(
                             outcome=outcome,
                             checked_at=utc_naive_now().isoformat(),
-                            policy_version=1 if automatic_naming else 0,
+                            policy_version=AUTOMATIC_NAMING_POLICY_VERSION if automatic_naming else 0,
                             decision_reason=decision_reason,
                             domestic_candidate=domestic if domestic and domestic not in declared else None,
                             naming_score=naming_score,

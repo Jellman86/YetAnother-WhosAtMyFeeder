@@ -756,7 +756,12 @@ class GardenRepository:
         route: GardenDomesticRoute | None = None,
     ) -> bool:
         """Record the check, confirm presence and name the animal together, or change nothing."""
-        if result.outcome != "animal" or not named.automatic or named.review != "accepted":
+        if (
+            result.outcome != "animal"
+            or result.decision_reason is not None
+            or not named.automatic
+            or named.review != "accepted"
+        ):
             raise ValueError("Automatic naming needs an accepted automatic suggestion for an animal")
         if not await self._write_automatic_check(original, result):
             await self.db.rollback()

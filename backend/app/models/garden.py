@@ -34,6 +34,7 @@ class GardenAutomaticCheck(BaseModel):
     decision_reason: (
         Literal[
             "below_threshold",
+            "crop_too_small",
             "naming_disabled",
             "location_required",
             "identity_unavailable",

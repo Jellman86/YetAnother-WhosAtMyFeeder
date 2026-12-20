@@ -59,7 +59,7 @@ export function gardenEntryView(capture: GardenCapture): GardenEntryView {
         score: standing?.score ?? null,
         review: capture.status === 'pending'
             ? capture.automatic_check_overridden
-              || ['naming_disabled', 'location_required', 'identity_unavailable'].includes(capture.automatic_check?.decision_reason ?? '')
+              || ['naming_disabled', 'location_required', 'identity_unavailable', 'crop_too_small'].includes(capture.automatic_check?.decision_reason ?? '')
               || (capture.automatic_check?.decision_reason === 'below_threshold' && capture.automatic_check.outcome === 'animal')
                 ? 'presence'
                 : null
@@ -209,6 +209,7 @@ export function gardenEntryText(
         const reason = capture.automatic_check?.decision_reason;
         if (reason === 'location_required') return { title, state: t('garden.automatic_location_required', 'Animal detected. Set a country in {place} so the model can name it automatically.', { place: settingsPartPlace('location', (key) => t(key, key)) }) };
         if (reason === 'identity_unavailable') return { title, state: t('garden.automatic_identity_unavailable', 'Animal detected, but its name could not be bound to the local catalogue. No automatic name was saved.') };
+        if (reason === 'crop_too_small') return { title, state: t('garden.explorer.state_crop_too_small', 'Needs your call. The animal is too small in this photo to name reliably.') };
         if (reason === 'below_threshold') return { title, state: t('garden.explorer.state_below_threshold', 'Animal detected; species below the naming threshold') };
         return { title, state: t('garden.explorer.state_manual', 'Manual review: automatic naming is off or an owner override is active') };
     }

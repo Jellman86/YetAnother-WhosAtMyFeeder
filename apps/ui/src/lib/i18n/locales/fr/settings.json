@@ -1604,7 +1604,7 @@
     "garden_section_cameras": "Caméras",
     "garden_section_checks": "Vérifications automatiques",
     "garden_section_models": "Modèles",
-    "garden_naming_help": "Les animaux qui atteignent le seuil de nommage sont confirmés et nommés. Les photos en dessous vont dans Écartées, où vous pouvez les restaurer.",
+    "garden_naming_help": "Les animaux qui atteignent le seuil de nommage sont nommés automatiquement lorsque la photo montre assez de détails. Les animaux éloignés nécessitant un examen plus attentif restent dans À vérifier.",
     "garden_device_note": "Les vérifications automatiques utilisent l’appareil choisi dans {place} dès qu’il concorde avec le processeur, et reviennent au processeur en cas d’échec. Les analyses de mouvement utilisent le processeur. Le jardin traite une tâche à la fois quand les oiseaux et les caméras sont au repos.",
     "garden_status_refresh": "Actualiser l’état",
     "garden_status_loading": "Vérification de l’état du jardin…",
