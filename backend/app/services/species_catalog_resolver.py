@@ -168,14 +168,20 @@ class SpeciesCatalogResolver:
                 )
 
             accepted: dict[int, set[str]] = {}
+            authoritative_species: set[int] = set()
+            concept_columns = {row[1] for row in connection.execute("PRAGMA table_info(species_concepts)")}
+            provider_column = "c.provider" if "provider" in concept_columns else "NULL"
             # Species only. The genera, families and orders above them are catalogue taxa too, but a
             # name resolving to one of those would be a new kind of identity for history rows; that
             # change is made deliberately, not as a side effect of adding a classification.
-            for species_id, scientific in connection.execute(
-                "SELECT c.species_id, c.scientific_name FROM species_concepts c"
+            for species_id, scientific, provider in connection.execute(
+                f"SELECT c.species_id, c.scientific_name, {provider_column} FROM species_concepts c"
                 " JOIN species s ON s.species_id = c.species_id WHERE s.rank = 'species'"
             ):
-                accepted.setdefault(int(species_id), set()).add(str(scientific).casefold())
+                sid = int(species_id)
+                accepted.setdefault(sid, set()).add(str(scientific).casefold())
+                if provider is None or str(provider) != "google-speciesnet":
+                    authoritative_species.add(sid)
             for species_id, alias in connection.execute(
                 "SELECT species_id, alias FROM species_aliases WHERE resolution = 'resolved' AND species_id IS NOT NULL"
             ):
@@ -183,13 +189,20 @@ class SpeciesCatalogResolver:
         finally:
             connection.close()
 
-        name_to_species: dict[str, Optional[int]] = {}
+        candidates_by_name: dict[str, set[int]] = {}
         for species_id, names in accepted.items():
             for name in names:
-                if name not in name_to_species:
-                    name_to_species[name] = species_id
-                elif name_to_species[name] != species_id:
-                    name_to_species[name] = None
+                candidates_by_name.setdefault(name, set()).add(species_id)
+
+        name_to_species: dict[str, Optional[int]] = {}
+        for name, candidates in candidates_by_name.items():
+            if len(candidates) == 1:
+                name_to_species[name] = next(iter(candidates))
+            else:
+                # Model-only concepts (google-speciesnet) never shadow a single authoritative
+                # taxonomy concept (IOC / Catalogue of Life) holding that name or synonym.
+                authoritative = candidates & authoritative_species
+                name_to_species[name] = next(iter(authoritative)) if len(authoritative) == 1 else None
 
         self._artifact_ids = artifact_ids
         self._artifact_sha_by_id = artifact_sha_by_id
