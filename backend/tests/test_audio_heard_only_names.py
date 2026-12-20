@@ -77,10 +77,10 @@ class _CountingLookup(SpeciesNameLookup):
         self.calls: list[set[int]] = []
         self.other_name_calls: list[set[int]] = []
 
-    def language_names(self, species_ids, *, language):
+    def language_names(self, species_ids, *, language, owner_names=True):
         wanted = set(species_ids)
         self.calls.append(wanted)
-        return super().language_names(wanted, language=language)
+        return super().language_names(wanted, language=language, owner_names=owner_names)
 
     def other_names(self, species_ids):
         wanted = set(species_ids)

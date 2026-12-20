@@ -2,7 +2,7 @@
     import { MediaQuery } from 'svelte/reactivity';
     import { onMount, untrack } from 'svelte';
     import { _ } from 'svelte-i18n';
-    import { apiLanguage, rereadOnLanguageChange } from '../i18n/api-language.svelte';
+    import { apiLanguage, rereadWhenNamesChange } from '../i18n/api-language.svelte';
     import {
         fetchAudioHistory,
         fetchAudioHiddenCount,
@@ -153,7 +153,7 @@
     let offset = $state(0);
     let birdnetExternalUrl = $state('');
     let reduceMotion = $state(false);
-    let selectedSpecies = $state<string | null>(null);
+    let selectedSpecies = $state.raw<{ name: string; scientificName: string | null } | null>(null);
     let speciesChartEl = $state<HTMLCanvasElement | null>(null);
     let hiddenChartState = $state({ theme: '', indices: [] as number[] });
     let hiddenChartSpecies = $derived(hiddenChartState.theme === `${themeStore.isDark}-${reduceMotion}` ? hiddenChartState.indices : []);
@@ -434,7 +434,7 @@
     });
 
     // The same filters and page, named in the new language; the rows on screen stay until it answers.
-    rereadOnLanguageChange(() => { void audioHistoryLoader.load(); });
+    rereadWhenNamesChange(() => { void audioHistoryLoader.load(); });
 
     function removeCallsThatLeftTheReading(ids: readonly number[], hidden: boolean): void {
         if (!shownRequest || Boolean(shownRequest.list.only_hidden) === hidden) return;
@@ -1349,7 +1349,12 @@
                             </td>
                             <td class="{authStore.canModify && selectionMode ? 'col-start-3' : 'col-start-2'} row-start-1 min-w-0 self-end font-bold text-strong @2xl:table-cell @2xl:py-3 @2xl:pr-4">
                                 <span class="flex min-w-0 items-center gap-1">
-                                    <span class="min-w-0 wrap-anywhere">{detection.species}</span>
+                                    <button
+                                        type="button"
+                                        data-audio-call-species
+                                        onclick={() => (selectedSpecies = { name: detection.species, scientificName: detection.scientific_name ?? null })}
+                                        class="min-h-11 min-w-0 rounded-sm text-left wrap-anywhere transition-colors hover:text-accent-ink hover:underline focus-ring"
+                                    >{detection.species}</button>
                                     {#if detection.matched_visual_event_id}
                                         <a
                                             data-audio-visual-match-link
@@ -1433,7 +1438,7 @@
                                 <button
                                     type="button"
                                     data-audio-top-species-button
-                                    onclick={() => selectedSpecies = item.species}
+                                    onclick={() => (selectedSpecies = { name: item.species, scientificName: item.scientific_name ?? null })}
                                     class="group flex min-h-11 w-full flex-wrap items-center gap-x-3 gap-y-1 py-3 text-left transition-colors hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
                                 >
                                     <span class="w-6 flex-none text-center text-xs font-bold tabular-nums text-muted">{index + 1}</span>
@@ -1619,7 +1624,7 @@
 {#if selectedSpecies}
     <LazyModal loader={loadSpeciesDetailModal} onclose={() => (selectedSpecies = null)}>
         {#snippet children(SpeciesDetailModal)}
-            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies} onclose={() => (selectedSpecies = null)} />{/if}
+            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies.name} scientificName={selectedSpecies.scientificName} onclose={() => (selectedSpecies = null)} />{/if}
         {/snippet}
     </LazyModal>
 {/if}

@@ -36,7 +36,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
   import { publicSettingsStore } from './lib/stores/public_settings.svelte';
   import { detectionsStore } from './lib/stores/detections.svelte';
   import { liveLabelNames } from './lib/live-label-names';
-  import { rereadOnLanguageChange } from './lib/i18n/api-language.svelte';
+  import { rereadWhenNamesChange } from './lib/i18n/api-language.svelte';
   import { authStore } from './lib/stores/auth.svelte';
   import { notificationCenter } from './lib/stores/notification_center.svelte';
   import { jobProgressStore } from './lib/stores/job_progress.svelte';
@@ -665,7 +665,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
   let cleanupFn: (() => void) | null = null;
 
   // The recent history is shared by every view that shows it, so it is read again here, once.
-  rereadOnLanguageChange(() => detectionsStore.languageChanged());
+  rereadWhenNamesChange(() => detectionsStore.namesChanged());
 
   $effect(() => {
       if (!authStore.statusLoaded) {

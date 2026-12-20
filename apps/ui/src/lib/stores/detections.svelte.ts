@@ -198,11 +198,11 @@ export class DetectionsStore {
     }
 
     /**
-     * The language on screen changed. The edits and live updates held stay, without the names they
-     * were written in, and the history is read again in the new language once, while a view shows
+     * The language on screen changed, or an owner renamed a species. The edits and live updates held
+     * stay, without the names they were written in, and the history is read again once, while a view shows
      * it; a read already in flight reads again when it lands. With no view open, the next one reads.
      */
-    languageChanged(): void {
+    namesChanged(): void {
         if (this.patchMap.size > 0) {
             this.patchMap = new Map([...this.patchMap].map(([eventId, patch]) => [eventId, withoutLanguageBearingNames(patch)]));
         }

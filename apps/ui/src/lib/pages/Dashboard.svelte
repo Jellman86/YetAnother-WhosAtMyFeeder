@@ -31,7 +31,7 @@
     import type { DomesticBirdKey } from '../utils/domestic-birds';
     import { DomesticBirdOffers } from '../utils/domestic-bird-offers.svelte';
     import { birdNames } from '../naming';
-    import { rereadOnLanguageChange } from '../i18n/api-language.svelte';
+    import { rereadWhenNamesChange } from '../i18n/api-language.svelte';
     import { videoHeadingFor } from '../components/video-heading';
     import RecordDialogs from '../components/RecordDialogs.svelte';
     import { recordVisit, type RecordVisit } from '../components/record-visit';
@@ -923,7 +923,7 @@
 
     // The desk's names are the server's, in the language each read asked in. What is on screen
     // stays until the new language's answers land; the newest read of each wins.
-    rereadOnLanguageChange(() => {
+    rereadWhenNamesChange(() => {
         void loadSummary();
         if (birdnetEnabled) void audioSummaryLoader.load();
         loadReviewQueue();

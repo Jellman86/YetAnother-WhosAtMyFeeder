@@ -18,6 +18,7 @@ import structlog
 from app.config_models import BlockedSpeciesEntry
 from app.database import get_db
 from app.repositories.species_repository import SpeciesRepository
+from app.services.owner_species_names import load_manual_common_name_overrides
 from app.services.species_names import normalize_language
 from app.services.taxonomy.taxonomy_service import taxonomy_service
 from app.utils.audio_localization import local_names_for
@@ -67,6 +68,10 @@ async def names_for_entries(entries: Sequence[BlockedSpeciesEntry], language: st
             }
         else:
             taxon_names = dict(await repo.translated_common_names(taxa_ids, language))
+        by_taxon, by_scientific_name = await load_manual_common_name_overrides(
+            db, taxa_ids=taxa_ids, scientific_names=(entry.scientific_name for entry in entries)
+        )
+        taxon_names.update(by_taxon)
 
     # The connection is given back first: a name the cache lacks is asked of the provider.
     if language != "en":
@@ -75,7 +80,10 @@ async def names_for_entries(entries: Sequence[BlockedSpeciesEntry], language: st
         limit = asyncio.Semaphore(TAXON_NAME_CONCURRENCY)
         answers = await asyncio.gather(*(_provider_name(taxa_id, language, limit) for taxa_id in to_ask))
         taxon_names.update(zip(to_ask, answers))
-    names: list[str | None] = [taxon_names.get(taxon_of(entry)) for entry in entries]
+    names: list[str | None] = [
+        by_scientific_name.get((entry.scientific_name or "").strip().casefold()) or taxon_names.get(taxon_of(entry))
+        for entry in entries
+    ]
 
     unnamed = [index for index, name in enumerate(names) if not name and entries[index].scientific_name]
     if unnamed:

@@ -3,6 +3,7 @@
     import { formatSnapshotFallbackReason } from '../utils/snapshot-fallback-reason';
     import DialogHeader from './ui/DialogHeader.svelte';
     import ClassificationSource from './ClassificationSource.svelte';
+    import CommonNameEditor from './CommonNameEditor.svelte';
     import RecordTechnicalDetails from './RecordTechnicalDetails.svelte';
     import RangeFallbackNote from './RangeFallbackNote.svelte';
     import TaxonomyLineage from './TaxonomyLineage.svelte';
@@ -28,9 +29,6 @@
         searchSpecies,
         fetchFeederSpecies,
         fetchEventAudioContext,
-        fetchCommonNameOverride,
-        setCommonNameOverride,
-        clearCommonNameOverride,
         type SearchResult,
         type SpeciesInfo,
         type AudioContextDetection,
@@ -71,7 +69,7 @@
     import { classifierLabelsStore } from '../stores/classifier_labels.svelte';
     import { toastStore } from '../stores/toast.svelte';
     import { confirmAction } from '../stores/confirm_dialog.svelte';
-    import { birdNames } from '../naming';
+    import { birdNames, isUnknownBirdLabel } from '../naming';
     import { _ } from 'svelte-i18n';
     import { onDestroy, onMount, tick, untrack } from 'svelte';
     import { lockDocumentScroll } from '../utils/document-scroll-lock';
@@ -258,13 +256,8 @@
     let audioContextError = $state<string | null>(null);
     // Enrichment state
     let failedSpeciesReferenceUrl = $state<string | null>(null);
-    let commonNameEditorOpen = $state(false);
     let moreActionsOpen = $state(false);
     let speciesInfo = $state.raw<SpeciesInfo | null>(null);
-    let commonNameOverride = $state<string | null>(null);
-    let commonNameOverrideInput = $state('');
-    let commonNameOverrideSaving = $state(false);
-    let commonNameOverrideLoadedFor = $state<string | null>(null);
 
     $effect(() => {
         if (modalElement) {
@@ -734,7 +727,7 @@
     const preferSci = $derived(settingsStore.settings?.scientific_name_primary ?? authStore.scientificNamePrimary ?? false);
     const namingDetection = $derived({
         ...detection,
-        common_name: commonNameOverride ?? detection.common_name
+        common_name: detection.common_name
     });
     const naming = $derived($birdNames(namingDetection, showCommon, preferSci));
     const primaryName = $derived(naming.primary);
@@ -1177,72 +1170,11 @@
         && !awaitingReclassifyOverlay
     );
 
-    async function loadCommonNameOverride(scientificName: string) {
-        commonNameOverrideLoadedFor = scientificName;
-        commonNameEditorOpen = false;
-        try {
-            const result = await fetchCommonNameOverride(scientificName);
-            if (commonNameOverrideLoadedFor !== scientificName) return;
-            commonNameOverride = result.manual_common_name ?? null;
-            commonNameOverrideInput = result.manual_common_name ?? result.effective_common_name ?? '';
-        } catch {
-            if (commonNameOverrideLoadedFor !== scientificName) return;
-            commonNameOverride = null;
-            commonNameOverrideInput = detection.common_name ?? '';
-        }
+    /** The whole species was renamed; the capture on screen says so before its list is read again. */
+    function applyCommonName(commonName: string | null): void {
+        detection.common_name = commonName ?? undefined;
+        detectionsStore.updateDetection({ ...detection });
     }
-
-    async function saveCommonNameOverride() {
-        const scientificName = detection.scientific_name?.trim();
-        const commonName = commonNameOverrideInput.trim();
-        if (!scientificName || !commonName || commonNameOverrideSaving) return;
-        commonNameOverrideSaving = true;
-        try {
-            const result = await setCommonNameOverride(scientificName, commonName);
-            commonNameOverride = result.manual_common_name ?? null;
-            commonNameOverrideInput = result.effective_common_name ?? commonName;
-            detection.common_name = result.effective_common_name ?? undefined;
-            detectionsStore.updateDetection({ ...detection });
-            commonNameEditorOpen = false;
-            toastStore.success($_('detection.common_name_override_saved', { default: 'Common name updated' }));
-        } catch (error) {
-            toastStore.error(getErrorMessage(error) || $_('common.error', { default: 'Action failed' }));
-        } finally {
-            commonNameOverrideSaving = false;
-        }
-    }
-
-    async function resetCommonNameOverride() {
-        const scientificName = detection.scientific_name?.trim();
-        if (!scientificName || commonNameOverrideSaving) return;
-        commonNameOverrideSaving = true;
-        try {
-            const result = await clearCommonNameOverride(scientificName);
-            commonNameOverride = null;
-            commonNameOverrideInput = result.effective_common_name ?? '';
-            detection.common_name = result.effective_common_name ?? undefined;
-            detectionsStore.updateDetection({ ...detection });
-            commonNameEditorOpen = false;
-            toastStore.success($_('detection.common_name_override_cleared', { default: 'Provider common name restored' }));
-        } catch (error) {
-            toastStore.error(getErrorMessage(error) || $_('common.error', { default: 'Action failed' }));
-        } finally {
-            commonNameOverrideSaving = false;
-        }
-    }
-
-    $effect(() => {
-        const scientificName = detection.scientific_name?.trim();
-        if (!hasOwnerDetectionActions || !scientificName) {
-            commonNameOverrideLoadedFor = null;
-            commonNameOverride = null;
-            commonNameEditorOpen = false;
-            return;
-        }
-        if (commonNameOverrideLoadedFor !== scientificName) {
-            void loadCommonNameOverride(scientificName);
-        }
-    });
 
     // Searching starts when the owner opens the species picker, not when a record opens.
     // Only the newest read fills the list: a typed search that answers after the field was
@@ -1974,49 +1906,14 @@
                                 <p class="text-xs text-muted">{scanStandingText}</p>
                             </li>
                         {/if}
-                        {#if detection.scientific_name}
-                            <li>
-                                <button
-                                    type="button"
-                                    onclick={() => {
-                                        commonNameOverrideInput = commonNameOverride ?? detection.common_name ?? '';
-                                        commonNameEditorOpen = !commonNameEditorOpen;
-                                    }}
-                                    aria-expanded={commonNameEditorOpen}
-                                    class="btn btn-ghost min-h-11 w-full justify-start rounded-none px-3 text-sm"
-                                >
-                                    <span class="min-w-0 text-left wrap-anywhere">{$_('detection.common_name_override_edit', { default: 'Change the common name' })}</span>
-                                </button>
-                                {#if commonNameEditorOpen}
-                                    <div class="flex flex-col gap-2 px-3 pb-3 sm:flex-row">
-                                        <input
-                                            type="text"
-                                            maxlength="120"
-                                            bind:value={commonNameOverrideInput}
-                                            disabled={commonNameOverrideSaving}
-                                            aria-label={$_('detection.common_name_override', { default: 'Common name' })}
-                                            class="input-base min-w-0 flex-1"
-                                        />
-                                        <button
-                                            type="button"
-                                            onclick={saveCommonNameOverride}
-                                            disabled={!commonNameOverrideInput.trim() || commonNameOverrideSaving}
-                                            class="btn btn-primary min-h-11 px-3 text-xs"
-                                        >
-                                            {commonNameOverrideSaving ? $_('common.saving') : $_('common.save')}
-                                        </button>
-                                        {#if commonNameOverride}
-                                            <button
-                                                type="button"
-                                                onclick={resetCommonNameOverride}
-                                                disabled={commonNameOverrideSaving}
-                                                class="btn btn-secondary min-h-11 px-3 text-xs"
-                                            >
-                                                {$_('detection.common_name_override_reset', { default: 'Use provider name' })}
-                                            </button>
-                                        {/if}
-                                    </div>
-                                {/if}
+                        {#if hasOwnerDetectionActions && !isUnknownBirdLabel(detection.display_name)}
+                            <li data-detection-common-name>
+                                <CommonNameEditor
+                                    layout="row"
+                                    scientificName={detection.scientific_name}
+                                    commonName={detection.common_name}
+                                    onrenamed={applyCommonName}
+                                />
                             </li>
                         {/if}
                         {#if canBlockSpecies}

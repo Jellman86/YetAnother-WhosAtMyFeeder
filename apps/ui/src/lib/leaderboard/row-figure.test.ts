@@ -18,6 +18,14 @@ describe('the figure a Leaderboard row showed', () => {
         expect(rowFigureFor(rows, null, { countsAreVisits: true, span: 'week' })).toBeNull();
         expect(rowFigureFor(rows, 'Eurasian Blue Tit', { countsAreVisits: true, span: undefined })).toBeNull();
     });
+
+    it('follows the row to its new name when the species is renamed', () => {
+        const renamed = [{ species: 'Our blue tit', scientific_name: 'Cyanistes caeruleus', count: 123, audio_only: false }];
+        const view = { countsAreVisits: true, span: 'month' } as const;
+        expect(rowFigureFor(renamed, 'Eurasian Blue Tit', view, 'Cyanistes caeruleus')).toEqual({ unit: 'visits', count: 123, span: 'month' });
+        expect(rowFigureFor(renamed, 'Eurasian Blue Tit', view)).toBeNull();
+        expect(rowFigureFor(renamed, 'Great Tit', view, 'Parus major')).toBeNull();
+    });
 });
 
 describe('what the species dialog leads with', () => {

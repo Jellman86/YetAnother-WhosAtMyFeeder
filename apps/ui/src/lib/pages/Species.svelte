@@ -281,6 +281,13 @@
         { value: 'both', label: $_('leaderboard.source_both', { default: 'Both' }) }
     ]);
     let selectedSpecies = $state<string | null>(null);
+    // Names the species for the dialog even when it was only ever heard, and finds its row after a rename.
+    let selectedScientificName = $state<string | null>(null);
+
+    function openSpecies(name: string): void {
+        selectedSpecies = name;
+        selectedScientificName = leaderboardRows.find((row) => row.species === name)?.scientific_name ?? null;
+    }
     /** The flagged species the owner opened the check sheet on, or null when it is closed. */
     let checkStart = $state<string | null>(null);
     let timeline = $state.raw<DetectionsTimelineSpanResponse | null>(null);
@@ -815,9 +822,9 @@
         speciesInfoAbortController.abort();
     });
 
-    // Read again for another period, custom range, or language: the rankings carry the server's names.
+    // Read again for another period, custom range, language or species name: the rankings carry the server's names.
     $effect(() => {
-        const _deps = [span, activeCustomRange?.start ?? '', activeCustomRange?.end ?? '', apiLanguage.current];
+        const _deps = [span, activeCustomRange?.start ?? '', activeCustomRange?.end ?? '', apiLanguage.current, apiLanguage.renames];
         if (span === 'custom' && !activeCustomRange) {
             leaderboardLoadGeneration += 1;
             leaderboardAbortController?.abort();
@@ -2599,14 +2606,14 @@
                 loading={wallLoading && (wallFetched.span !== loadedSpan || wallFetched.periodKey !== loadedPeriodKey)}
                 retryGeneration={wallLoadGeneration}
                 maxTiles={authStore.isGuest ? GUEST_WALL_TILES : undefined}
-                onopen={(key) => (selectedSpecies = key)}
+                onopen={openSpecies}
                 onchecks={scrollToChecks}
             />
             <SpeciesChecks
                 checks={showcaseRows.filter((row) => row.flagged)}
                 countLabel={showcaseCountLabel}
                 nearbyRadiusKm={nearbyCheck?.radiusKm ?? null}
-                onopen={(key) => (selectedSpecies = key)}
+                onopen={openSpecies}
                 oncheck={authStore.hasOwnerAccess ? (key) => (checkStart = key) : undefined}
                 {keptBirds}
                 onkept={(bird) => {
@@ -2733,11 +2740,11 @@
                 <div class="pointer-events-none invisible absolute inset-x-0 top-0 h-0 overflow-hidden" aria-hidden="true"><div class="h-0 w-4xl" data-room-ruler></div></div>
                 {#if rankingTableFits === false}
                 <div class="divide-y divide-line border-y border-line" data-leaderboard-stacked-rankings>
-                {#each leaderboardRows as item, index (`mobile-${item.species}|${item.audio_only}|${index}`)}
+                {#each leaderboardRows as item, index (`mobile-${item.scientific_name || item.species}|${item.audio_only}|${index}`)}
                     {@const evidence = evidenceOf(item)}
                     <button
                         type="button"
-                        onclick={() => selectedSpecies = item.species}
+                        onclick={() => openSpecies(item.species)}
                         class="group flex min-h-20 w-full flex-wrap items-center gap-x-3 gap-y-1 py-3 text-left transition hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus {unlikelyHere(item) ? 'bg-status-attention-soft' : ''}"
                         title={item.species === "Unknown Bird" ? $_('leaderboard.unidentified_desc') : ""}
                     >
@@ -2781,14 +2788,14 @@
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-line-soft">
-                        {#each leaderboardRows as item, index (`desktop-${item.species}|${item.audio_only}|${index}`)}
+                        {#each leaderboardRows as item, index (`desktop-${item.scientific_name || item.species}|${item.audio_only}|${index}`)}
                             {@const rowCountPct = maxCount > 0 ? Math.round((item.count / maxCount) * 100) : 0}
                             {@const rowHeardPct = maxHeard > 0 ? Math.round((item.heard_count / maxHeard) * 100) : 0}
                             {@const evidence = evidenceOf(item)}
                             <tr class="transition hover:bg-surface-raised {unlikelyHere(item) ? 'bg-status-attention-soft' : ''}" data-leaderboard-unlikely={unlikelyHere(item) ? 'true' : undefined}>
                                 <td class="px-3 py-3 text-center"><span class="inline-flex h-8 w-8 items-center justify-center rounded-full text-sm font-bold tabular-nums {index < 3 ? 'bg-accent-soft text-accent-ink' : 'text-muted'}" aria-label={`${$_('leaderboard.rank')} ${index + 1}`}>{index + 1}</span></td>
                                 <td class="px-3 py-3">
-                                    <button type="button" onclick={() => selectedSpecies = item.species} class="group flex min-h-11 max-w-full items-center gap-3 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus">
+                                    <button type="button" onclick={() => openSpecies(item.species)} class="group flex min-h-11 max-w-full items-center gap-3 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus">
                                         {@render rowPortrait(index, item, 'h-10 w-10')}
                                         <span class="min-w-0"><span class="block wrap-break-word font-semibold text-strong group-hover:text-accent-ink">{item.displayName}</span>{#if item.subName}<span class="block wrap-break-word text-xs italic text-muted">{item.subName}</span>{/if}</span>
                                     </button>
@@ -2930,7 +2937,7 @@
 {#if selectedSpecies}
     <LazyModal loader={loadSpeciesDetailModal} onclose={() => (selectedSpecies = null)}>
         {#snippet children(SpeciesDetailModal)}
-            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies} openedFrom={rowFigureFor(leaderboardRows, selectedSpecies, { countsAreVisits, span: shownSpan })} onclose={() => (selectedSpecies = null)} />{/if}
+            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies} scientificName={selectedScientificName} openedFrom={rowFigureFor(leaderboardRows, selectedSpecies, { countsAreVisits, span: shownSpan }, selectedScientificName)} onclose={() => (selectedSpecies = null)} />{/if}
         {/snippet}
     </LazyModal>
 {/if}

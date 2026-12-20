@@ -20,8 +20,8 @@ from app.config import settings
 from app.services.accelerator_telemetry import DrmProbeSnapshot
 from app.services.host_facts import collect_host_facts
 from app.services.system_telemetry import process_load_sampler, system_telemetry_history, system_telemetry_sampler
+from app.services.owner_species_names import load_manual_common_name_overrides
 from app.services.detection_presenter import (
-    load_manual_common_name_overrides,
     present_names,
     resolve_local_localized_names,
     summary_detection_fields,

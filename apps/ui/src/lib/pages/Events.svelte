@@ -93,7 +93,7 @@
     import ExplorerPlaceholders from '../components/ExplorerPlaceholders.svelte';
 
     import { birdNames } from '../naming';
-    import { rereadOnLanguageChange } from '../i18n/api-language.svelte';
+    import { rereadWhenNamesChange } from '../i18n/api-language.svelte';
     import { videoHeadingFor } from '../components/video-heading';
     import { createEventMetadataRefresh } from './event-metadata-refresh';
     import { EVENTS_PAGE_REQUEST_KEYS } from './events-request-keys';
@@ -1094,7 +1094,7 @@
 
     // Results and filter options carry the server's names. The same filters, page and open record
     // are read again in the new language; its counts stay in view, dimmed, until they land.
-    rereadOnLanguageChange(() => { void loadEvents({ language: true }); });
+    rereadWhenNamesChange(() => { void loadEvents({ language: true }); });
 
     // Records left the visitor's history: drop what is held at once. Reading again waits for the
     // scheduled history refresh, which advances the version above, so a narrowing asks for nothing

@@ -135,6 +135,23 @@ def clear_catalogue_override(
     return removed > 0
 
 
+def owner_names_by_species(catalog_path: Optional[Path] = None) -> dict[int, str]:
+    """Every name an owner gave a species for all languages. Empty when the catalogue cannot be read."""
+    connection = _open(catalog_path, writable=False)
+    if connection is None:
+        return {}
+    try:
+        rows = connection.execute(
+            "SELECT species_id, name FROM species_name_overrides WHERE language_tag = ?", (ALL_LANGUAGES,)
+        )
+        return {int(species_id): str(name) for species_id, name in rows if str(name or "").strip()}
+    except sqlite3.Error as error:
+        log.debug("Owner renames not read from the catalogue", error=str(error))
+        return {}
+    finally:
+        connection.close()
+
+
 def catalogue_override_count(catalog_path: Optional[Path] = None) -> Optional[int]:
     """How many renames the catalogue holds, or None if it cannot be read."""
     connection = _open(catalog_path, writable=False)

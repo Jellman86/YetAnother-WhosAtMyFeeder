@@ -42,6 +42,7 @@ from app.services.reel_image_service import (
     reel_image_service,
     resize_for_reel as resize_for_reel,
 )
+from app.services.owner_species_names import owner_name_for
 from app.services.taxonomy.taxonomy_service import taxonomy_service
 from app.utils.api_datetime import serialize_api_datetime, utc_naive_datetime, utc_naive_now
 from app.utils.language import get_user_language
@@ -232,25 +233,21 @@ async def get_about_showcase(
 
     picks = await stored_crops(recent, limit=limit)
 
-    localized: dict[int, str] = {}
+    localized: dict[tuple[int | None, str | None], str | None] = {}
     if picks:
         async with get_db() as db:
             for detection in picks:
-                if not detection.taxa_id or detection.taxa_id in localized:
-                    continue
-                name = (
-                    await taxonomy_service.get_localized_common_name(detection.taxa_id, lang, db=db)
-                    if lang != "en"
-                    else await taxonomy_service.get_canonical_english_name(detection.taxa_id, db=db)
-                )
-                if name:
-                    localized[detection.taxa_id] = name
+                species = (detection.taxa_id, detection.scientific_name)
+                if species not in localized:
+                    localized[species] = await _localized_name(*species, lang, db)
 
     items = [
         ShowcaseItem(
             frigate_event=detection.frigate_event,
-            display_name=localized.get(detection.taxa_id or -1) or detection.common_name or detection.display_name,
-            common_name=localized.get(detection.taxa_id or -1) or detection.common_name,
+            display_name=localized[(detection.taxa_id, detection.scientific_name)]
+            or detection.common_name
+            or detection.display_name,
+            common_name=localized[(detection.taxa_id, detection.scientific_name)] or detection.common_name,
             scientific_name=detection.scientific_name,
             taxa_id=detection.taxa_id,
             detection_time=serialize_api_datetime(detection.detection_time) or "",
@@ -262,7 +259,10 @@ async def get_about_showcase(
     return ShowcaseResponse(items=items)
 
 
-async def _localized_name(taxa_id: int | None, lang: str, db) -> str | None:
+async def _localized_name(taxa_id: int | None, scientific_name: str | None, lang: str, db) -> str | None:
+    """The owner's name for the species, else its name in this language."""
+    if scientific_name and (owner_name := await owner_name_for(db, scientific_name)):
+        return owner_name
     if not taxa_id:
         return None
     if lang != "en":
@@ -345,7 +345,9 @@ async def get_feeder_portrait(
             unknown_labels,
             unconfirmed_cutoff=utc_naive_now() - timedelta(days=NEWEST_ARRIVAL_UNCONFIRMED_WINDOW_DAYS),
         )
-        arrival_name = await _localized_name(arrival["taxa_id"], lang, db) if arrival else None
+        arrival_name = (
+            await _localized_name(arrival["taxa_id"], arrival["scientific_name"], lang, db) if arrival else None
+        )
 
     latest: PortraitVisit | None = None
     if not is_guest or settings.public_access.show_snapshots:
@@ -363,7 +365,7 @@ async def get_feeder_portrait(
                 limit=40, start_date=media_start, end_date=media_end, sort="newest"
             )
             visit = await newest_photographed_visit(recent, max_reads=20)
-            visit_name = await _localized_name(visit.taxa_id, lang, db) if visit else None
+            visit_name = await _localized_name(visit.taxa_id, visit.scientific_name, lang, db) if visit else None
         if visit is not None:
             film_url = None
             if not is_guest or settings.public_access.show_clips:

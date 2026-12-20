@@ -25,6 +25,7 @@ from app.repositories.detection_repository import Detection as StoredDetection
 from app.services.frigate_event_check import EventAvailability
 from app.services.i18n_service import i18n_service
 from app.services.localized_names import localized_names as localized_name_store
+from app.services.owner_species_names import load_manual_common_name_overrides
 from app.services.species_catalog_resolver import species_catalog_resolver
 from app.services.species_names import SpeciesIdentityNames, normalize_language, species_name_lookup
 from app.services.species_reference import species_reference
@@ -125,72 +126,6 @@ def detection_model_provenance(
     return raw_model_id, model_name, artifact_id, output_index
 
 
-async def load_manual_common_name_overrides(
-    db: aiosqlite.Connection,
-    *,
-    taxa_ids: Iterable[int | None] = (),
-    scientific_names: Iterable[str | None] = (),
-) -> tuple[dict[int, str], dict[str, str]]:
-    """Read owner-defined ``taxonomy_cache.manual_common_name`` overrides for a batch of species."""
-    wanted_taxa = sorted({int(value) for value in taxa_ids if isinstance(value, int) and not isinstance(value, bool)})
-    wanted_sci = sorted(
-        {str(name).strip().casefold() for name in scientific_names if isinstance(name, str) and name.strip()}
-    )
-    if not wanted_taxa and not wanted_sci:
-        return {}, {}
-
-    by_taxa: dict[int, str] = {}
-    by_sci: dict[str, str] = {}
-    chunk_size = 400
-    try:
-        for offset in range(0, len(wanted_taxa), chunk_size):
-            chunk = wanted_taxa[offset : offset + chunk_size]
-            placeholders = ",".join(["?"] * len(chunk))
-            async with db.execute(
-                "SELECT taxa_id, scientific_name, manual_common_name"
-                " FROM taxonomy_cache"
-                " WHERE COALESCE(is_not_found, 0) = 0"
-                "   AND manual_common_name IS NOT NULL"
-                "   AND TRIM(manual_common_name) != ''"
-                f"   AND taxa_id IN ({placeholders})",
-                chunk,
-            ) as cursor:
-                for row in await cursor.fetchall():
-                    override = str(row[2] or "").strip()
-                    if not override:
-                        continue
-                    if row[0] is not None:
-                        by_taxa[int(row[0])] = override
-                    sci_key = str(row[1] or "").strip().casefold()
-                    if sci_key:
-                        by_sci[sci_key] = override
-
-        for offset in range(0, len(wanted_sci), chunk_size):
-            chunk = wanted_sci[offset : offset + chunk_size]
-            placeholders = ",".join(["?"] * len(chunk))
-            async with db.execute(
-                "SELECT taxa_id, scientific_name, manual_common_name"
-                " FROM taxonomy_cache"
-                " WHERE COALESCE(is_not_found, 0) = 0"
-                "   AND manual_common_name IS NOT NULL"
-                "   AND TRIM(manual_common_name) != ''"
-                f"   AND LOWER(scientific_name) IN ({placeholders})",
-                chunk,
-            ) as cursor:
-                for row in await cursor.fetchall():
-                    override = str(row[2] or "").strip()
-                    if not override:
-                        continue
-                    if row[0] is not None:
-                        by_taxa[int(row[0])] = override
-                    sci_key = str(row[1] or "").strip().casefold()
-                    if sci_key:
-                        by_sci[sci_key] = override
-    except Exception as exc:
-        log.debug("Manual common-name override batch lookup skipped", error=str(exc))
-    return by_taxa, by_sci
-
-
 async def load_cached_species_names(
     db: aiosqlite.Connection,
     scientific_names: Iterable[str | None],
@@ -231,6 +166,12 @@ async def load_cached_species_names(
                 names["en"] = str(english).strip()
             if language and language != "en" and str(translated or "").strip():
                 names[str(language)] = str(translated).strip()
+    # A name the owner gave under another spelling of the species reaches its records too.
+    _, owner_names = await load_manual_common_name_overrides(
+        db, scientific_names=(name for name in wanted if name not in renamed_species)
+    )
+    for sci_key, owner_name in owner_names.items():
+        found.setdefault(sci_key, {}).update(dict.fromkeys(tags, owner_name))
     return found
 
 

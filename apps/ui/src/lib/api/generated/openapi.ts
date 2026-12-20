@@ -178,6 +178,7 @@ export interface components {
     confidence: number;
     id: number;
     matched_visual_event_id?: string | null;
+    scientific_name?: string | null;
     sensor_id?: string | null;
     source_name?: string | null;
     species: string;
@@ -920,6 +921,7 @@ export interface components {
     CommonNameOverrideResponse: {
     effective_common_name?: string | null;
     manual_common_name?: string | null;
+    original_common_name?: string | null;
     provider_common_name?: string | null;
     scientific_name: string;
 };

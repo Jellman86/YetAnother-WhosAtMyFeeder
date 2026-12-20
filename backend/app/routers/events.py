@@ -33,11 +33,11 @@ from app.services.media_cache import media_cache
 from app.services.archive_service import archive_service, retry_due_at
 from app.services.broadcaster import broadcaster
 from app.services import detection_presenter
+from app.services.owner_species_names import load_manual_common_name_overrides
 from app.services.detection_presenter import (
     LOCALIZED_NAME_CONCURRENCY,
     PresentationScope,
     detection_model_provenance,
-    load_manual_common_name_overrides,
     present_detections,
     present_names,
     resolve_local_localized_names,

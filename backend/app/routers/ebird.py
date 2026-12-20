@@ -20,6 +20,7 @@ from app.services.bird_export_eligibility import is_bird_exportable
 from app.services.ebird_service import ebird_service
 from app.services.ha_weather import valid_illuminance_lux
 from app.services.model_output_groups import OutputGroup
+from app.services.owner_species_names import load_manual_common_name_overrides, species_behind_owner_name
 from app.services.species_catalog_resolver import species_catalog_resolver
 from app.services.taxonomy.taxonomy_service import taxonomy_service
 from app.repositories.ebird_repository import EbirdRepository
@@ -584,6 +585,18 @@ async def export_ebird_csv(
     )
 
 
+async def _use_owner_names(observations: list[dict]) -> None:
+    """In place: the owner's name for each reported species that has one (#1326)."""
+    async with get_db() as db:
+        _, names = await load_manual_common_name_overrides(
+            db, scientific_names=(item.get("scientific_name") for item in observations)
+        )
+    for item in observations:
+        owner_name = names.get(str(item.get("scientific_name") or "").strip().casefold())
+        if owner_name:
+            item["common_name"] = owner_name
+
+
 @router.get("/nearby", response_model=EbirdNearbyResponse)
 @guest_rate_limit()
 async def get_nearby_observations(
@@ -614,7 +627,10 @@ async def get_nearby_observations(
 
     warning = None
     if not species_code and species_name:
-        species_code = await ebird_service.resolve_species_code(species_name)
+        async with get_db() as db:
+            renamed = await species_behind_owner_name(db, species_name)
+        # eBird does not know the owner's name for a bird, and may know it as another bird's.
+        species_code = await ebird_service.resolve_species_code(renamed or species_name)
 
     if not species_code and scientific_name:
         species_code = await ebird_service.resolve_species_code(scientific_name)
@@ -642,12 +658,14 @@ async def get_nearby_observations(
         log.error("eBird nearby search failed", error=safe_connection_error(e))
         return {"status": "error", "message": safe_connection_error(e), "results": []}
 
+    results = ebird_service.simplify_observations(items)
+    await _use_owner_names(results)
     return {
         "status": "ok",
         "species_name": species_name,
         "species_code": species_code,
         "warning": warning,
-        "results": ebird_service.simplify_observations(items),
+        "results": results,
     }
 
 
@@ -693,5 +711,6 @@ async def get_notable_observations(
 
     # Enrich concurrently (cached lookups are fast, uncached hit iNat)
     await asyncio.gather(*(enrich(item) for item in results))
+    await _use_owner_names(results)
 
     return {"status": "ok", "results": results}

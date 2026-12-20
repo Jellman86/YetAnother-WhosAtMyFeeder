@@ -10,7 +10,7 @@
     import { detectionsStore } from '../stores/detections.svelte';
     import { guestRecentAudioPollDelayMs } from '../app/public-refresh-budget';
     import { createObservationProjectionLoader } from '../app/observation-projection-loader';
-    import { rereadOnLanguageChange } from '../i18n/api-language.svelte';
+    import { rereadWhenNamesChange } from '../i18n/api-language.svelte';
     import { authStore } from '../stores/auth.svelte';
     import { formatTime } from '../utils/datetime';
     import { getErrorMessage, isTransientRequestError } from '../utils/error-handling';
@@ -77,7 +77,7 @@
         });
     });
 
-    rereadOnLanguageChange(() => { void audioLoader.load(); });
+    rereadWhenNamesChange(() => { void audioLoader.load(); });
 
     async function loadBirdnetUrl() {
         if (!authStore.showSettings) {

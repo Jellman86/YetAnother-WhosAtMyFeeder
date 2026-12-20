@@ -14,7 +14,7 @@ from app.utils.diagnostic_redaction import safe_error_message
 from app.database import get_db
 from app.repositories.audio_history_repository import AudioHistoryRepository
 from app.repositories.daily_totals_repository import DailyTotalsRepository
-from app.repositories.detection_repository import DetectionRepository
+from app.repositories.detection_repository import DetectionRepository, clear_species_alias_cache
 from app.services.daily_history import DayCoverage, coverage, first_whole_day, local_midnight_utc, sealed_ranges
 from app.services.daily_totals_lookup import species_history_keys
 from app.services.sealed_species_counts import (
@@ -36,8 +36,13 @@ from app.models import (
     SpeciesSearchResult,
 )
 from app.config import settings
-from app.services.detection_presenter import (
+from app.services.owner_species_names import (
+    cached_names_of_species,
     load_manual_common_name_overrides,
+    species_behind_owner_name,
+)
+from app.utils.audio_localization import name_without_owner
+from app.services.detection_presenter import (
     present_names,
     resolve_local_localized_names,
     summary_detection_fields,
@@ -1825,69 +1830,97 @@ class CommonNameOverrideRequest(BaseModel):
 
 class CommonNameOverrideResponse(BaseModel):
     scientific_name: str
-    provider_common_name: str | None = None
-    manual_common_name: str | None = None
+    provider_common_name: str | None = Field(default=None, description="The taxonomy provider's English name.")
+    manual_common_name: str | None = Field(
+        default=None, description="The owner's name, shown in every language; null when the species has none."
+    )
     effective_common_name: str | None = None
+    original_common_name: str | None = Field(
+        default=None,
+        description="What the species is called in the language asked for without the owner's name: "
+        "what a reset brings back. Null when nothing names it.",
+    )
+
+
+async def _override_response(names: dict[str, str | None], request: Request) -> CommonNameOverrideResponse:
+    """Call it with no pooled connection held: the original name can ask a provider for a translation."""
+    original = await name_without_owner(
+        str(names["scientific_name"]),
+        get_user_language(request) or "en",
+        provider_name=names["provider_common_name"],
+    )
+    return CommonNameOverrideResponse(**names, original_common_name=original)
+
+
+async def _apply_common_name(scientific_name: str, common_name: str | None) -> dict[str, str | None]:
+    """Store or clear the owner's name, carry it into the captures it names, and drop what was cached with it."""
+    async with get_db() as db:
+        before = {
+            name: await taxonomy_service.get_common_name_override(name, db)
+            for name in await cached_names_of_species(db, scientific_name)
+        }
+        if common_name is None:
+            result = await taxonomy_service.clear_common_name_override(scientific_name, db)
+        else:
+            result = await taxonomy_service.set_common_name_override(scientific_name, common_name, db)
+        repo = DetectionRepository(db)
+        for name, earlier in before.items():
+            await repo.apply_owner_common_name(
+                name,
+                owner_name=common_name,
+                provider_name=earlier["provider_common_name"],
+                previous_owner_name=earlier["manual_common_name"],
+            )
+        await db.commit()
+    from app.services.review_queue_cache import invalidate_review_queue_cache
+
+    invalidate_review_queue_cache()
+    clear_species_alias_cache()
+    return result
 
 
 @router.get("/species/common-name-override", response_model=CommonNameOverrideResponse)
 async def get_common_name_override(
+    request: Request,
     scientific_name: str = Query(min_length=1, max_length=200),
     _auth: AuthContext = Depends(require_owner),
 ) -> CommonNameOverrideResponse:
-    """Read the manual common-name override for one cached taxon."""
+    """Read the owner's name for a species, and what it is called without one."""
     async with get_db() as db:
         result = await taxonomy_service.get_common_name_override(scientific_name.strip(), db)
-    if not result:
-        raise HTTPException(status_code=404, detail="Species not found in taxonomy cache")
-    return CommonNameOverrideResponse(**result)
+    return await _override_response(result, request)
 
 
 @router.put("/species/common-name-override", response_model=CommonNameOverrideResponse)
 async def set_common_name_override(
     payload: CommonNameOverrideRequest,
+    request: Request,
     _auth: AuthContext = Depends(require_owner),
 ) -> CommonNameOverrideResponse:
-    """Set a durable common-name override while retaining provider data."""
+    """Set a durable common-name override while retaining provider data.
+
+    The species need not have been photographed: a bird only heard, or only reported nearby, can be named too.
+    """
     scientific_name = payload.scientific_name.strip()
     common_name = payload.common_name.strip()
     if not scientific_name or not common_name:
         raise HTTPException(status_code=422, detail="Names cannot be blank")
-    async with get_db() as db:
-        result = await taxonomy_service.set_common_name_override(scientific_name, common_name, db)
-        if not result:
-            raise HTTPException(status_code=404, detail="Species not found in taxonomy cache")
-        await DetectionRepository(db).update_common_name_for_scientific_name(
-            scientific_name, result["effective_common_name"]
-        )
-        await db.commit()
-    from app.services.review_queue_cache import invalidate_review_queue_cache
-
-    invalidate_review_queue_cache()
+    result = await _apply_common_name(scientific_name, common_name)
     log.info("Set manual common name", scientific_name=scientific_name)
-    return CommonNameOverrideResponse(**result)
+    return await _override_response(result, request)
 
 
 @router.delete("/species/common-name-override", response_model=CommonNameOverrideResponse)
 async def clear_common_name_override(
+    request: Request,
     scientific_name: str = Query(min_length=1, max_length=200),
     _auth: AuthContext = Depends(require_owner),
 ) -> CommonNameOverrideResponse:
-    """Clear a common-name override and restore the cached provider value."""
+    """Clear a common-name override and bring the species' own name back."""
     normalized_name = scientific_name.strip()
-    async with get_db() as db:
-        result = await taxonomy_service.clear_common_name_override(normalized_name, db)
-        if not result:
-            raise HTTPException(status_code=404, detail="Species not found in taxonomy cache")
-        await DetectionRepository(db).update_common_name_for_scientific_name(
-            normalized_name, result["effective_common_name"]
-        )
-        await db.commit()
-    from app.services.review_queue_cache import invalidate_review_queue_cache
-
-    invalidate_review_queue_cache()
+    result = await _apply_common_name(normalized_name, None)
     log.info("Cleared manual common name", scientific_name=normalized_name)
-    return CommonNameOverrideResponse(**result)
+    return await _override_response(result, request)
 
 
 @router.delete("/species/{species_name}/cache", response_model=SpeciesCacheClearResponse)
@@ -1950,6 +1983,10 @@ async def get_species_info(
         if not identity:
             raise HTTPException(422, "Scientific name cannot be blank")
         return await _get_taxon_reference_info(species_name, identity, lang, refresh, rank=rank)
+    async with get_db() as db:
+        renamed = await species_behind_owner_name(db, species_name)
+    # Reference sources know the bird, not the owner's name for it (#1326).
+    species_name = renamed or species_name
     log.info("Fetching species info", species=species_name, refresh=refresh, language=lang)
 
     # Skip Wikipedia lookup for non-identifiable species (e.g., "Unknown Bird")

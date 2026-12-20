@@ -16,6 +16,17 @@ The system is connected to the [iNaturalist API](https://www.inaturalist.org/). 
 - **Scientific name first:** scientific name primary, common name as the subtitle.
 - **Strictly scientific:** scientific name only. Common names are hidden.
 
+### Your own name for a bird
+
+The owner can give any species a common name of their own. Open the species from a record (**More
+actions**), Notable nearby, the Leaderboard or Audio history and select **Change the common name**. The
+bird need not have been photographed: one only heard, or only reported nearby, can be named too.
+
+The name is used everywhere the bird is named, in every language. **Go back to** its original name
+gives each language its own name again. A bird without a scientific name cannot be renamed, because
+nothing would tie the name to it on the other screens. The eBird export uses the bird's standard
+English name where one is known, so eBird can match it.
+
 **Leaderboard** in the sidebar is where the naming style
 is most visible, because it shows both names together:
 
