@@ -1604,7 +1604,7 @@
     "garden_section_cameras": "Cameras",
     "garden_section_checks": "Automatic checks",
     "garden_section_models": "Models",
-    "garden_naming_help": "Animals that reach the naming threshold are confirmed and named. Photos below it go to Dismissed, where you can restore them.",
+    "garden_naming_help": "Animals that reach the naming threshold are named automatically when the photo shows enough detail. Distant animals that need a closer look stay in Needs your call.",
     "garden_device_note": "Automatic checks use the device chosen under {place} once it agrees with the CPU, and fall back to the CPU if it fails. Motion scans use the CPU. Garden runs one job at a time while birds and cameras are idle.",
     "garden_status_refresh": "Refresh status",
     "garden_status_loading": "Checking Garden status…",

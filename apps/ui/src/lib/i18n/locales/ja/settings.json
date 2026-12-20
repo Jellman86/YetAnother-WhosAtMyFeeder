@@ -1604,7 +1604,7 @@
     "garden_section_cameras": "カメラ",
     "garden_section_checks": "自動チェック",
     "garden_section_models": "モデル",
-    "garden_naming_help": "命名しきい値に達した動物は確認され、名前が付けられます。しきい値未満の写真は「却下」に移り、そこで元に戻せます。",
+    "garden_naming_help": "写真に十分な詳細がある場合、命名しきい値に達した動物は自動的に名前が付けられます。詳しく確認が必要な遠くの動物は「確認が必要」に残ります。",
     "garden_device_note": "自動チェックは、{place} で選んだデバイスが CPU と一致すればそれを使い、失敗すると CPU に戻ります。動きのスキャンは CPU を使います。庭は鳥とカメラが空いている間に一度に 1 つずつ処理します。",
     "garden_status_refresh": "状態を更新",
     "garden_status_loading": "庭の状態を確認しています…",

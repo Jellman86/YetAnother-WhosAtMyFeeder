@@ -1604,7 +1604,7 @@
     "garden_section_cameras": "Câmaras",
     "garden_section_checks": "Verificações automáticas",
     "garden_section_models": "Modelos",
-    "garden_naming_help": "Os animais que atingem o limiar de nomeação são confirmados e nomeados. As fotos abaixo dele vão para Dispensadas, onde as pode restaurar.",
+    "garden_naming_help": "Os animais que atingem o limiar de nomeação são nomeados automaticamente quando a foto mostra detalhe suficiente. Animais distantes que precisam de uma análise mais atenta ficam em Revisão necessária.",
     "garden_device_note": "As verificações automáticas usam o dispositivo escolhido em {place} quando coincide com o CPU, e voltam ao CPU se falhar. As análises de movimento usam o CPU. O jardim executa uma tarefa de cada vez enquanto as aves e as câmaras estão inativas.",
     "garden_status_refresh": "Atualizar estado",
     "garden_status_loading": "A verificar o estado do jardim…",

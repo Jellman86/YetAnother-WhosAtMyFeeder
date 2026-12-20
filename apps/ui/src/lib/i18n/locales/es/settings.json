@@ -1604,7 +1604,7 @@
     "garden_section_cameras": "Cámaras",
     "garden_section_checks": "Comprobaciones automáticas",
     "garden_section_models": "Modelos",
-    "garden_naming_help": "Los animales que alcanzan el umbral de nombre se confirman y se nombran. Las fotos por debajo van a Descartadas, donde puedes restaurarlas.",
+    "garden_naming_help": "Los animales que alcanzan el umbral de nombre se nombran automáticamente cuando la foto muestra suficiente detalle. Los animales lejanos que requieren una revisión más cercana permanecen en Revisión necesaria.",
     "garden_device_note": "Las comprobaciones automáticas usan el dispositivo elegido en {place} cuando coincide con la CPU, y vuelven a la CPU si falla. Los escaneos de movimiento usan la CPU. El jardín ejecuta una tarea a la vez mientras las aves y las cámaras están inactivas.",
     "garden_status_refresh": "Actualizar estado",
     "garden_status_loading": "Comprobando el estado del jardín…",

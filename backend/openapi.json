@@ -11316,6 +11316,7 @@
               {
                 "enum": [
                   "below_threshold",
+                  "crop_too_small",
                   "naming_disabled",
                   "location_required",
                   "identity_unavailable",

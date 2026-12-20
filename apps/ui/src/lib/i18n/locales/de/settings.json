@@ -1604,7 +1604,7 @@
     "garden_section_cameras": "Kameras",
     "garden_section_checks": "Automatische Prüfungen",
     "garden_section_models": "Modelle",
-    "garden_naming_help": "Tiere, die die Benennungsschwelle erreichen, werden bestätigt und benannt. Fotos darunter kommen zu Verworfen, wo Sie sie wiederherstellen können.",
+    "garden_naming_help": "Tiere, die die Benennungsschwelle erreichen, werden automatisch benannt, wenn das Foto genügend Detail zeigt. Entfernte Tiere, die einen genaueren Blick erfordern, bleiben unter „Erfordert Ihre Entscheidung“.",
     "garden_device_note": "Automatische Prüfungen nutzen das unter {place} gewählte Gerät, sobald es mit der CPU übereinstimmt, und fallen bei einem Fehler auf die CPU zurück. Bewegungsscans nutzen die CPU. Der Garten führt jeweils eine Aufgabe aus, während Vögel und Kameras ruhen.",
     "garden_status_refresh": "Status aktualisieren",
     "garden_status_loading": "Gartenstatus wird geprüft…",

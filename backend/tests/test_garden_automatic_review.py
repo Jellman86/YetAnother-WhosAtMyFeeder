@@ -1186,3 +1186,211 @@ async def test_a_blank_spot_candidate_is_deferred_for_at_most_its_limit_under_su
         await motion_capture(c, offset, (0.5 + offset / 100, 0.6, 0.1, 0.1))
     await c.service.process_once()
     assert (await capture(overdue)).automatic_check is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source_kind", ["motion", "frigate"])
+async def test_small_crop_animal_stays_pending_without_naming_or_recheck(naming, monkeypatch, source_kind):
+    c = naming
+    schedule = AsyncMock()
+    monkeypatch.setattr(c.module.garden_notification_service, "schedule", schedule)
+    small_box = (0.4, 0.3, 38 / 1280, 42 / 720)
+    c.native.return_value["frame_size"] = [1280, 720]
+    if source_kind == "motion":
+        capture_id = await motion_capture(c, 50, small_box)
+        async with get_db() as db:
+            await GardenRepository(db).block_capture(c.capture_id)
+    else:
+        async with get_db() as db:
+            repo = GardenRepository(db)
+            await repo.block_capture(c.capture_id)
+            await repo.capture("small-goat-frigate", "patio", "dog", utc_naive_now().isoformat(), True)
+            capture_id = (await repo.list("pending", 10, 0))[0].id
+        monkeypatch.setattr(
+            c.module.frigate_client,
+            "get_event",
+            AsyncMock(return_value={"camera": "patio", "label": "dog", "data": {"box": list(small_box)}}),
+        )
+        monkeypatch.setattr(c.module.frigate_client, "get_snapshot", AsyncMock(return_value=b"photo"))
+        monkeypatch.setattr(settings.frigate, "garden_labels", ["cat", "dog"])
+
+    await c.service.process_once()
+    result = await capture(capture_id)
+    assert result.status == "pending"
+    assert result.identification is None
+    assert result.domestic_route is None
+    assert result.automatic_check.outcome == "animal"
+    assert result.automatic_check.decision_reason == "crop_too_small"
+    assert result.automatic_check.policy_version == 2
+    assert result.automatic_check.naming_score == pytest.approx(0.93)
+    assert result.automatic_check.naming_threshold == 0.8
+    assert result.automatic_check.box_xywh == pytest.approx(small_box)
+    assert result.automatic_check.execution.provider == "cpu"
+    assert c.native.await_count == 1
+    assert c.native.call_args.args[1]["variant"] == "4.0.3a"
+    schedule.assert_not_awaited()
+
+    # Restart recovery neither dismisses nor re-runs a completed v2 small-crop check.
+    assert await c.service.dismiss_settled_low_scores() == 0
+    await c.module.GardenAutomaticReviewService().process_once()
+    assert (await capture(capture_id)).status == "pending"
+    assert c.native.await_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["geofenced_family", "declared_domestic_bird"])
+async def test_small_crop_gates_geofenced_families_and_declared_domestic_birds(naming, monkeypatch, case):
+    c = naming
+    small_box = (0.4, 0.3, 34 / 1280, 44 / 720)
+    capture_id = await motion_capture(c, 60, small_box)
+    async with get_db() as db:
+        await GardenRepository(db).block_capture(c.capture_id)
+    c.native.return_value["frame_size"] = [1280, 720]
+    if case == "geofenced_family":
+        c.native.return_value["predictions"] = [
+            [JUNGLE_CAT, 0.92],
+            [DOMESTIC_CAT, 0.04],
+            [1, 0.01],
+            [2, 0.01],
+            [3, 0.01],
+        ]
+    else:
+        monkeypatch.setattr(settings.frigate, "garden_domestic_birds", ["chicken"])
+        chicken_photo(c, top=RED_JUNGLEFOWL, score=0.92)
+
+    await c.service.process_once()
+    result = await capture(capture_id)
+    assert result.status == "pending"
+    assert result.identification is None
+    assert result.domestic_route is None
+    assert result.automatic_check.outcome == "animal"
+    assert result.automatic_check.decision_reason == "crop_too_small"
+
+
+@pytest.mark.asyncio
+async def test_small_crop_still_dismisses_below_threshold_and_revokes_person(naming):
+    c = naming
+    small_box = (0.4, 0.3, 30 / 1280, 35 / 720)
+    low_id = await motion_capture(c, 70, small_box, image=b"low-photo")
+    person_id = await motion_capture(c, 80, small_box, image=b"person-photo")
+    async with get_db() as db:
+        await GardenRepository(db).block_capture(c.capture_id)
+    c.native.return_value["frame_size"] = [1280, 720]
+
+    # Low-score small crop still dismisses as below_threshold.
+    c.native.return_value["predictions"][0][1] = 0.5
+    await c.service.process_once()
+    low_result = await capture(low_id)
+    assert low_result.status == "dismissed"
+    assert low_result.automatic_check.decision_reason == "below_threshold"
+
+    # Person evidence on a small crop still revokes and removes media.
+    c.native.return_value["predictions"] = [[DOMESTIC_CAT, 0.85], [HUMAN, 0.12], [1, 0.01], [2, 0.01], [3, 0.005]]
+    await c.service.process_once()
+    assert await capture(person_id) is None
+
+
+@pytest.mark.asyncio
+async def test_v1_pending_check_is_reconsidered_once_while_confirmed_dismissed_and_restored_stay_untouched(naming):
+    from app.models.garden import GardenAutomaticCheck, GardenPresenceMass
+
+    c = naming
+    small_box = (0.4, 0.3, 36 / 1280, 40 / 720)
+    v1_pending = await motion_capture(c, 90, small_box, image=b"v1-pending")
+    confirmed_id = await motion_capture(c, 100, small_box, image=b"confirmed")
+    dismissed_id = await motion_capture(c, 110, small_box, image=b"dismissed")
+    restored_id = await motion_capture(c, 120, small_box, image=b"restored")
+    v1_check = GardenAutomaticCheck(
+        outcome="animal",
+        checked_at=utc_naive_now().isoformat(),
+        policy_version=1,
+        decision_reason="identity_unavailable",
+        naming_score=0.93,
+        naming_threshold=0.8,
+        image_sha256="a" * 64,
+        variant="4.0.3a",
+        model_sha256="b" * 64,
+        package_sha256="c" * 64,
+        mass=GardenPresenceMass(bird=0.0, animal=0.97, human=0.0, non_animal=0.02, other=0.01),
+        box_xywh=small_box,
+        devices=["CPUExecutionProvider"],
+    ).model_dump_json()
+    async with get_db() as db:
+        repo = GardenRepository(db)
+        await repo.block_capture(c.capture_id)
+        for cid in (v1_pending, confirmed_id, dismissed_id, restored_id):
+            await db.execute(
+                "INSERT INTO garden_automatic_checks(capture_id, result_json) VALUES (?, ?)",
+                (cid, v1_check),
+            )
+        await db.commit()
+        await repo.review(confirmed_id, "confirmed")
+        await repo.review(dismissed_id, "dismissed")
+        await repo.review(restored_id, "dismissed")
+        await repo.review(restored_id, "pending")
+
+    c.native.return_value["frame_size"] = [1280, 720]
+    await c.service.process_once()
+    assert c.native.await_count == 1
+    rechecked = await capture(v1_pending)
+    assert rechecked.status == "pending"
+    assert rechecked.automatic_check.policy_version == 2
+    assert rechecked.automatic_check.decision_reason == "crop_too_small"
+
+    # Nothing else is selected on a second cycle.
+    await c.service.process_once()
+    assert c.native.await_count == 1
+    assert (await capture(confirmed_id)).status == "confirmed"
+    assert (await capture(dismissed_id)).status == "dismissed"
+    assert (await capture(restored_id)).status == "pending"
+    assert (await capture(restored_id)).automation_overridden
+
+
+@pytest.mark.asyncio
+async def test_repository_rejects_automatic_naming_when_assessment_has_blocking_decision_reason(naming):
+    from app.models.garden import GardenAutomaticCheck, GardenIdentification, GardenPresenceMass
+
+    c = naming
+    original = await capture(c.capture_id)
+    blocked_check = GardenAutomaticCheck(
+        outcome="animal",
+        checked_at=utc_naive_now().isoformat(),
+        policy_version=2,
+        decision_reason="crop_too_small",
+        naming_score=0.93,
+        naming_threshold=0.8,
+        image_sha256=c.source.image_sha256,
+        variant="4.0.3a",
+        model_sha256="a" * 64,
+        package_sha256="b" * 64,
+        mass=GardenPresenceMass(bird=0.0, animal=0.97, human=0.0, non_animal=0.02, other=0.01),
+        box_xywh=c.source.box_xywh,
+        devices=["CPUExecutionProvider"],
+    )
+    named = GardenIdentification(
+        outcome="suggestion",
+        reason="confident",
+        review="accepted",
+        automatic=True,
+        taxon_id="taxon",
+        species_id=1,
+        name="domestic cat",
+        rank="species",
+        score=0.93,
+        geofenced=False,
+        country="GBR",
+        variant="4.0.3a",
+        provider="cpu",
+        devices=["CPUExecutionProvider"],
+        model_sha256="a" * 64,
+        package_sha256="b" * 64,
+        image_sha256=c.source.image_sha256,
+        output_index=0,
+        input_kind="tracked_crop",
+        box_xywh=c.source.box_xywh,
+        frame_size=(1280, 720),
+        identified_at=utc_naive_now().isoformat(),
+    )
+    async with get_db() as db:
+        with pytest.raises(ValueError):
+            await GardenRepository(db).save_automatic_naming(original, blocked_check, named)

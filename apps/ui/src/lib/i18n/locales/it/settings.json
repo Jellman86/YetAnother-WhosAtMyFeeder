@@ -1604,7 +1604,7 @@
     "garden_section_cameras": "Telecamere",
     "garden_section_checks": "Controlli automatici",
     "garden_section_models": "Modelli",
-    "garden_naming_help": "Gli animali che raggiungono la soglia di denominazione vengono confermati e nominati. Le foto al di sotto vanno in Scartate, dove puoi ripristinarle.",
+    "garden_naming_help": "Gli animali che raggiungono la soglia di denominazione vengono nominati automaticamente quando la foto mostra abbastanza dettagli. Gli animali lontani che richiedono un controllo più attento restano in Da verificare.",
     "garden_device_note": "Le verifiche automatiche usano il dispositivo scelto in {place} quando concorda con la CPU, e tornano alla CPU se non funziona. Le scansioni di movimento usano la CPU. Il giardino esegue un lavoro alla volta mentre uccelli e videocamere sono inattivi.",
     "garden_status_refresh": "Aggiorna stato",
     "garden_status_loading": "Verifica dello stato del giardino…",
