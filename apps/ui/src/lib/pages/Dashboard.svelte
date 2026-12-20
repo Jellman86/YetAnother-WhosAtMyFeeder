@@ -7,7 +7,7 @@
     import DailyHistogram from '../components/DailyHistogram.svelte';
     import TopVisitors from '../components/TopVisitors.svelte';
     import FieldLog from '../components/FieldLog.svelte';
-    import { fetchGardenVisits, type GardenServerVisit } from '../api/garden';
+    import { fetchGardenVisits, type GardenCapture, type GardenServerVisit } from '../api/garden';
     import { gardenHistory } from '../stores/garden_history.svelte';
     import { GardenVisitViewer } from '../utils/garden-visit-viewer.svelte';
     import { fieldLogWindowLink, mergeFieldLog } from '../utils/field-log';
@@ -166,6 +166,17 @@
         video = null;
         openedVisit = recordVisit(detection.frigate_event, visit);
         selectedEvent = detection;
+    }
+
+    function playGardenClip(capture: GardenCapture, title?: string): void {
+        if (!capture.clip_event) return;
+        video = {
+            frigateEvent: capture.clip_event,
+            heading: { name: title || $_('garden.explorer.eyebrow_capture', { default: 'Garden capture' }), at: capture.observed_at },
+            shareToken: null,
+            playIntent: 'user'
+        };
+        selectedEvent = null;
     }
 
     // One window for the whole desk, so the day bar, the log and the context cards agree. A capture
@@ -1030,6 +1041,7 @@
                 ongardenopen={(visit) => gardenViewer.open(visit)}
                 {gardenScope}
                 ongardencapture={(visit, capture, index) => gardenViewer.open(visit, { capture, index })}
+                ongardenplay={playGardenClip}
                 onretry={() => void loadSummary()}
                 canIdentify={canReview}
                 onselect={openRecord}
@@ -1168,6 +1180,7 @@
                     onchanged={(next) => { gardenViewer.changed(next); void loadSummary(); }}
                     onselect={(capture) => (gardenViewer.capture = capture)}
                     ongroupdismissed={gardenGroupDismissed}
+                    onplay={(capture, title) => { gardenViewer.close(); playGardenClip(capture, title); }}
                 />
             {/if}
         {/snippet}

@@ -84,12 +84,13 @@
         const base = recordingClipState === 'none' ? getHlsUrl(frigateEvent) : getRecordingHlsUrl(frigateEvent);
         return shareToken ? appendQueryParam(base, 'share', shareToken) : base;
     });
+    let isGardenMotionClip = $derived(frigateEvent.startsWith('garden_'));
     let clipUrl = $state('');
     let hlsUrl = $derived(retryCount > 0 ? appendQueryParam(hlsUrlBase, 'retry', String(retryCount)) : hlsUrlBase);
     let clipDownloadUrl = $derived(clipUrl ? `${clipUrl}${clipUrl.includes('?') ? '&' : '?'}download=1` : '');
     let canDownloadClip = $derived(canDownloadRecordClip(authStore, { shared: !!shareToken }));
-    let canShareClip = $derived(!authStore.isGuest);
-    let canManageShareLinks = $derived(!shareToken && !authStore.isGuest);
+    let canShareClip = $derived(!authStore.isGuest && !isGardenMotionClip);
+    let canManageShareLinks = $derived(!shareToken && !authStore.isGuest && !isGardenMotionClip);
     let shortEventId = $derived(frigateEvent.split('-').pop() ?? frigateEvent);
     let clipVariantLabel = $derived.by(() => {
         if (recordingClipState === 'complete') {
@@ -614,6 +615,11 @@
             hlsUrl: sanitizedUrl(hlsUrl)
         });
 
+        if (isGardenMotionClip) {
+            await configureMp4Fallback(token, started);
+            return;
+        }
+
         const hlsStatus = await probeUrl(hlsUrl, clipHeadCache, 'GET');
         if (token !== configureToken) return;
 
@@ -792,7 +798,7 @@
     });
 
     $effect(() => {
-        if (!mounted) return;
+        if (!mounted || isGardenMotionClip) return;
         void probeFullVisitPromotion();
     });
 

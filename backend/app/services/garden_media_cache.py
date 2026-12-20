@@ -46,6 +46,7 @@ from app.services.garden_media_policy import (
     frigate_photo_error_state,
     keep_plan,
     kept_media_retention_days,
+    motion_clip_window,
     own_copy_due,
     photo_outcome,
     settled_missing_source,
@@ -256,7 +257,12 @@ class GardenMediaCache:
                         await output.write(image)
                     record = replace(record, photo_sha256=hashlib.sha256(image).hexdigest(), photo_bytes=len(image))
             if plan.clip:
-                clip_state, clip_path = await self._fetch_clip(original, window is not None)
+                if original.motion_source:
+                    clip_state, clip_path, kept_window = await self._fetch_motion_clip(original)
+                    if kept_window is not None:
+                        window = kept_window
+                else:
+                    clip_state, clip_path = await self._fetch_clip(original, window is not None)
                 record = replace(record, clip_state=clip_state, clip_sha256=None, clip_bytes=None)
                 if clip_path is not None:
                     staged["clip"] = clip_path
@@ -450,6 +456,86 @@ class GardenMediaCache:
             return "missing", None
         return "kept", destination
 
+    @staticmethod
+    async def _person_overlap(camera: str, start: float, end: float) -> bool:
+        from app.models.garden_motion import MOTION_PADDING_SECONDS
+        from app.services.frigate_client import frigate_client
+
+        padded_start = start - MOTION_PADDING_SECONDS
+        padded_end = end + MOTION_PADDING_SECONDS
+        for label in ("person", "human"):
+            events = await frigate_client.list_events(
+                camera=camera, label=label, before=padded_end, has_snapshot=False, limit=100
+            )
+            if len(events) >= 100:
+                return True
+            for event in events:
+                event_start, event_end = event.get("start_time"), event.get("end_time")
+                if type(event_start) not in (float, int) or not math.isfinite(event_start):
+                    return True
+                if event_end is None:
+                    return True
+                if type(event_end) not in (float, int) or not math.isfinite(event_end):
+                    return True
+                if event_start <= padded_end and event_end >= padded_start:
+                    return True
+        return False
+
+    async def resolve_motion_clip_window(self, original: GardenCapture) -> tuple[int, int] | None:
+        """Person-checked recording window for a motion capture.
+
+        Prefers the owner's configured full-visit recording padding when enabled; if Frigate reports
+        a person in that wider margin, falls back to the scanned core window; if a person overlaps
+        the core window too, refuses the clip.
+        """
+        source = original.motion_source
+        if source is None:
+            return None
+        desired = motion_clip_window(
+            source.clip_start,
+            source.clip_end,
+            recording_clip_enabled=settings.frigate.recording_clip_enabled,
+            before_seconds=settings.frigate.recording_clip_before_seconds,
+            after_seconds=settings.frigate.recording_clip_after_seconds,
+        )
+        if not await self._person_overlap(source.camera, float(desired[0]), float(desired[1])):
+            return desired
+        core = motion_clip_window(
+            source.clip_start,
+            source.clip_end,
+            recording_clip_enabled=False,
+            before_seconds=0,
+            after_seconds=0,
+        )
+        if core != desired and not await self._person_overlap(source.camera, float(core[0]), float(core[1])):
+            return core
+        return None
+
+    async def _fetch_motion_clip(
+        self, original: GardenCapture
+    ) -> tuple[ClipState, Path | None, tuple[float, float] | None]:
+        from app.services.frigate_client import FrigateEventsFetchError, frigate_client
+
+        source = original.motion_source
+        if source is None:
+            return "missing", None, None
+        try:
+            window = await self.resolve_motion_clip_window(original)
+        except (FrigateEventsFetchError, httpx.HTTPError, TimeoutError):
+            return "retry", None, None
+        if window is None:
+            return "missing", None, None
+        start, end = window
+        clip_bytes, error = await frigate_client.get_recording_clip_with_error(source.camera, start, end)
+        if not clip_bytes:
+            return frigate_clip_error_state(error), None, None
+        if len(clip_bytes) < MIN_CLIP_BYTES:
+            return "missing", None, None
+        destination = _temporary_path(original.id, "clip")
+        async with aiofiles.open(destination, "wb") as output:
+            await output.write(clip_bytes)
+        return "kept", destination, (float(start), float(end))
+
     async def _commit(
         self,
         original: GardenCapture,
@@ -528,6 +614,25 @@ class GardenMediaCache:
         except OSError:
             return True, None
         return True, (path if info.st_size == size else None)
+
+    async def capture_clip(self, capture_id: str) -> Path | None:
+        """The kept clip for a confirmed Garden capture by ID, verified on disk."""
+        if not valid_capture_id(capture_id):
+            return None
+        try:
+            async with get_db() as db:
+                kept, size = await GardenRepository(db).garden_capture_clip(capture_id)
+        except sqlite3.Error as error:
+            log.warning("garden_kept_clip_lookup_failed", reason=type(error).__name__)
+            return None
+        if not kept or size is None:
+            return None
+        path = kept_path(capture_id, "clip")
+        try:
+            info = await aiofiles.os.stat(path)
+        except OSError:
+            return None
+        return path if info.st_size == size else None
 
     async def sweep(self) -> int:
         """Delete every file the database no longer keeps: dismissed, revoked, expired or evicted."""

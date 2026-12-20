@@ -1197,8 +1197,9 @@ class GardenRepository:
                   OR EXISTS (SELECT 1 FROM garden_kept_media k WHERE k.capture_id=id
                     AND (k.retry_after IS NULL OR k.retry_after <= ?)
                     AND (k.photo_state='retry' OR k.clip_state='retry'
-                      OR (? AND k.clip_state IS NULL AND garden_captures.frigate_event IS NOT NULL
-                          AND NOT EXISTS (SELECT 1 FROM garden_motion_sources WHERE capture_id=id))
+                      OR (? AND k.clip_state IS NULL
+                          AND (garden_captures.frigate_event IS NOT NULL
+                               OR EXISTS (SELECT 1 FROM garden_motion_sources WHERE capture_id=id)))
                       OR (k.photo_state='missing' AND k.photo_source='frigate_snapshot'
                           AND EXISTS (SELECT 1 FROM garden_domestic_routes r WHERE r.capture_id=id
                             AND r.origin='moved_from_birds' AND r.detection_id IS NOT NULL)))))
@@ -1219,6 +1220,18 @@ class GardenRepository:
         if row is None:
             return False, None, None
         return (True, row[0], int(row[2])) if row[1] else (True, None, None)
+
+    async def garden_capture_clip(self, capture_id: str) -> tuple[bool, int | None]:
+        """Whether a confirmed Garden capture has a kept clip on disk, and its recorded byte size."""
+        async with self.db.execute(
+            """SELECT g.status='confirmed' AND k.clip_state='kept', k.clip_bytes FROM garden_captures g
+               LEFT JOIN garden_kept_media k ON k.capture_id=g.id WHERE g.id=?""",
+            (capture_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None or not row[0]:
+            return False, None
+        return True, int(row[1]) if row[1] is not None else None
 
     async def kept_media_files(self) -> set[tuple[str, str]]:
         """Every (capture, kind) whose file may stay on disk; anything else is swept."""
