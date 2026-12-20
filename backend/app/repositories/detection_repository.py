@@ -3423,6 +3423,10 @@ class DetectionRepository:
             )"""
         await self.db.execute(query, (frigate_event,))
         changed = await self._last_statement_changes()
+        if changed > 0:
+            from app.repositories.capture_diagnostics_repository import CaptureDiagnosticsRepository
+
+            await CaptureDiagnosticsRepository(self.db).delete_for_capture("bird", frigate_event, commit=False)
         await self.db.commit()
         return changed > 0
 
@@ -5288,23 +5292,36 @@ class DetectionRepository:
         """
         total_deleted = 0
         cutoff_str = cutoff_date.isoformat(sep=" ")
-        # SQLite's DELETE ... LIMIT needs a compile-time option, so each chunk is chosen by subquery.
-        query = f"""
-            DELETE FROM detections
+        from app.repositories.capture_diagnostics_repository import CaptureDiagnosticsRepository
+
+        trace_repo = CaptureDiagnosticsRepository(self.db)
+        eligible_sql = self._retention_eligible_sql(preserve_favorites, species_floor)
+        select_chunk_query = f"""
+            SELECT id, frigate_event FROM detections
             WHERE id IN (
-                {self._retention_eligible_sql(preserve_favorites, species_floor)}
+                {eligible_sql}
                 LIMIT ?
             )
         """
 
         while True:
-            async with self.db.execute(query, (cutoff_str, chunk_size)) as cursor:
-                if cursor.rowcount == 0:
-                    break
-                total_deleted += cursor.rowcount
-                await self.db.commit()
-                # Brief sleep to yield the event loop and allow other queries
-                await asyncio.sleep(0.01)
+            async with self.db.execute(select_chunk_query, (cutoff_str, chunk_size)) as cursor:
+                rows = await cursor.fetchall()
+            if not rows:
+                break
+            ids = [row[0] for row in rows]
+            event_ids = [str(row[1]) for row in rows if row[1]]
+            placeholders = ",".join("?" for _ in ids)
+            async with self.db.execute(f"DELETE FROM detections WHERE id IN ({placeholders})", ids) as cursor:
+                deleted = cursor.rowcount
+            if event_ids:
+                await trace_repo.delete_for_captures("bird", event_ids, commit=False)
+            await self.db.commit()
+            if deleted == 0:
+                break
+            total_deleted += deleted
+            # Brief sleep to yield the event loop and allow other queries
+            await asyncio.sleep(0.01)
 
         return total_deleted
 
@@ -5377,6 +5394,9 @@ class DetectionRepository:
             await self.db.execute("DELETE FROM species_daily_totals")
             await self.db.execute("DELETE FROM daily_totals_days")
             await self.db.execute("DELETE FROM lost_captures")
+            from app.repositories.capture_diagnostics_repository import CaptureDiagnosticsRepository
+
+            await CaptureDiagnosticsRepository(self.db).delete_all_for_kind("bird", commit=False)
             await self.db.commit()
             return deleted, counted
         except BaseException:

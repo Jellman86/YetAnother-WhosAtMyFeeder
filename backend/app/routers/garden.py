@@ -591,6 +591,17 @@ async def review_identification(
     async with garden_motion_privacy.lock:
         garden_identification_service.invalidate_photo_checks()
         await garden_identification_service.review(capture_id, action)
+    from app.services.capture_diagnostics_service import capture_diagnostics_service
+
+    await capture_diagnostics_service.record_step(
+        "garden",
+        capture_id,
+        stage="owner_action",
+        status="ok",
+        title=f"Owner {action}ed Garden identification",
+        summary=f"Action: {action}",
+        data={"action": f"identification_{action}"},
+    )
     decided_at = utc_naive_now()
     capture = await garden_capture_service.get(capture_id)
     if action == "accept":
@@ -608,6 +619,17 @@ async def _review(capture_id: str, status: GardenStatus, language: str) -> Garde
                 raise HTTPException(409, str(error)) from error
     if capture is None:
         raise HTTPException(404, "Garden capture not found")
+    from app.services.capture_diagnostics_service import capture_diagnostics_service
+
+    await capture_diagnostics_service.record_step(
+        "garden",
+        capture_id,
+        stage="owner_action",
+        status="ok",
+        title=f"Owner marked Garden capture {status}",
+        summary=f"Status set to {status}",
+        data={"action": "review", "status": status},
+    )
     if status != "confirmed":
         await garden_media_cache.sweep()
     return await _response(capture, language)
@@ -733,6 +755,22 @@ async def _rename(capture_id: str, token: str, species: GardenSpecies | None, la
                 raise HTTPException(409, str(error)) from error
     if capture is None:
         raise HTTPException(404, "Garden capture not found")
+    from app.services.capture_diagnostics_service import capture_diagnostics_service
+
+    await capture_diagnostics_service.record_step(
+        "garden",
+        capture_id,
+        stage="owner_action",
+        status="ok",
+        title="Owner renamed Garden species" if species is not None else "Owner cleared Garden species name",
+        summary=f"Species set to {species.name}" if species is not None else "Owner species name cleared",
+        data={
+            "action": "rename" if species is not None else "clear_species",
+            "species_id": species.species_id if species is not None else None,
+            "name": species.name if species is not None else None,
+            "scientific_name": species.scientific_name if species is not None else None,
+        },
+    )
     from app.services.broadcaster import broadcaster
 
     await broadcaster.broadcast({"type": "garden_history_changed"})

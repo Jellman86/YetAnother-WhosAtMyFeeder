@@ -333,6 +333,13 @@ async def run_cleanup():
         if deleted_share_links > 0:
             log.info("Video share-link cleanup completed", deleted_count=deleted_share_links)
 
+        # Per-capture diagnostic traces retention (14-day rolling window)
+        from app.services.capture_diagnostics_service import capture_diagnostics_service
+
+        pruned_traces = await capture_diagnostics_service.prune_older_than(days=14)
+        if pruned_traces > 0:
+            log.info("Capture diagnostic traces cleanup completed", deleted_count=pruned_traces)
+
         # Scheduled analysis has its own bounded retry for Frigate startup races.
         return await _run_scheduled_unknown_analysis()
 

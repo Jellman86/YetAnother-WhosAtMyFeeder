@@ -810,6 +810,7 @@ class EventProcessor:
             )
             return
 
+        classify_started = time.monotonic()
         try:
             _classification_ok, classification_result = await self._run_stage(
                 event_id=event.frigate_event,
@@ -820,6 +821,7 @@ class EventProcessor:
             )
         finally:
             self._release_live_event_key(event)
+        classify_duration_ms = round((time.monotonic() - classify_started) * 1000.0, 1)
 
         if classification_result is _CLASSIFY_SNAPSHOT_OVERLOADED:
             self._record_drop(
@@ -931,6 +933,14 @@ class EventProcessor:
 
         if isinstance(save_result, tuple):
             changed, was_inserted = save_result
+            await self._record_capture_diagnostic_steps(
+                event=event,
+                classification=top_with_audio,
+                snapshot_source=snapshot_source,
+                classify_duration_ms=classify_duration_ms,
+                changed=changed,
+                was_inserted=was_inserted,
+            )
             # Queue admission is separate from the save. Once the database
             # commit succeeds, an overloaded optional integration must not
             # cancel notification hand-off or classify the detection as lost.
@@ -959,6 +969,93 @@ class EventProcessor:
             event_id=event.frigate_event,
             duration_ms=round(duration_ms, 1),
         )
+
+    async def _record_capture_diagnostic_steps(
+        self,
+        *,
+        event: EventData,
+        classification: Dict[str, Any],
+        snapshot_source: str | None,
+        classify_duration_ms: float,
+        changed: bool,
+        was_inserted: bool,
+    ) -> None:
+        from app.services.capture_diagnostics_service import capture_diagnostics_service
+
+        steps: list[dict[str, Any]] = [
+            {
+                "stage": "frigate",
+                "status": "ok",
+                "title": f"Frigate {event.type or 'new'} event received",
+                "summary": f"Camera {event.camera}; label {event.label}",
+                "recorded_at": event.detection_dt,
+                "data": {
+                    "event_type": event.type,
+                    "camera": event.camera,
+                    "label": event.label,
+                    "frigate_score": event.frigate_score,
+                    "sub_label": event.sub_label,
+                    "has_snapshot": event.has_snapshot,
+                    "has_clip": event.has_clip,
+                },
+            },
+            {
+                "stage": "media",
+                "status": "fallback"
+                if snapshot_source
+                in {"frigate_snapshot_uncropped", "frigate_thumbnail", "frigate_recording_frame", "unavailable"}
+                else "ok",
+                "title": "Snapshot acquired for classification",
+                "summary": f"Source: {snapshot_source or 'unknown'}",
+                "data": {"input_source": snapshot_source or "unknown"},
+            },
+            {
+                "stage": "classification",
+                "status": "fallback" if classification.get("source") == "frigate_fallback" else "ok",
+                "title": "Snapshot classification completed",
+                "summary": f"{classification.get('label')} ({round(float(classification.get('score') or 0.0) * 100, 1)}%)",
+                "duration_ms": classify_duration_ms,
+                "data": {
+                    "label": classification.get("label"),
+                    "score": classification.get("score"),
+                    "source": classification.get("source"),
+                    "model_id": classification.get("model_id"),
+                    "provider": classification.get("inference_provider"),
+                    "backend": classification.get("inference_backend"),
+                    "input_source": snapshot_source,
+                },
+            },
+        ]
+        if classification.get("audio_confirmed") or classification.get("audio_species"):
+            steps.append(
+                {
+                    "stage": "audio",
+                    "status": "ok" if classification.get("audio_confirmed") else "info",
+                    "title": "BirdNET audio correlation",
+                    "summary": (
+                        f"Audio confirmed {classification.get('audio_species')}"
+                        if classification.get("audio_confirmed")
+                        else f"Also heard {classification.get('audio_species')}"
+                    ),
+                    "data": {
+                        "audio_confirmed": bool(classification.get("audio_confirmed")),
+                        "audio_species": classification.get("audio_species"),
+                        "audio_score": classification.get("audio_score"),
+                    },
+                }
+            )
+        steps.append(
+            {
+                "stage": "storage",
+                "status": "ok" if changed else "info",
+                "title": "Detection saved"
+                if was_inserted
+                else ("Detection updated" if changed else "Detection unchanged"),
+                "summary": f"Saved={was_inserted}, updated={changed and not was_inserted}",
+                "data": {"was_inserted": was_inserted, "changed": changed},
+            }
+        )
+        await capture_diagnostics_service.record_steps("bird", event.frigate_event, steps)
 
     async def _route_declared_domestic_bird(
         self,

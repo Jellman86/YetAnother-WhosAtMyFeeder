@@ -2376,6 +2376,23 @@ The callback exception grants no owner role and does not expand cookie authentic
   In `GET /api/diagnostics/errors`, the workspace and the bundle, every event carries `dismissed`
   and, while it is true, `dismissal` (`dismissed_count`, `dismissed_at`); the snapshot counts
   `dismissed_events`, and the bundle summary repeats that count.
+- `GET /api/diagnostics/captures/bird/{event_id}` — owner-only per-capture diagnostic timeline and
+  sanitized subsystem evidence for a bird detection (`CaptureDiagnosticLogResponse`, schema
+  `2026-12-20.capture-diagnostic-log.v1`). Always responds with `Cache-Control: private, no-store`
+  and returns `404` when the detection does not exist. Merges bounded recorded pipeline trace steps
+  (up to 64 steps per capture, 8 KiB serialized `data` per step, 14-day retention) with rich
+  reconstructed steps and evidence from `detections`, `snapshot_candidates`, `audio_detections`,
+  and local media/archive state without making upstream network calls. All credentials, URL
+  userinfo/query tokens, and container filesystem paths are redacted.
+- `GET /api/diagnostics/captures/garden/{capture_id}` — owner-only per-capture diagnostic timeline
+  and sanitized subsystem evidence for a Garden capture (`CaptureDiagnosticLogResponse`, schema
+  `2026-12-20.capture-diagnostic-log.v1`). Always responds with `Cache-Control: private, no-store`
+  and returns `404` when the capture does not exist or has been blocked/revoked. Combines recorded
+  SpeciesNet, media-retention, and owner-action trace steps with reconstructed evidence from
+  `garden_captures`, `garden_motion_sources`, `garden_automatic_checks` (including effective crop
+  long-edge pixel detail against the 64 px auto-naming floor), `garden_identifications`,
+  `garden_owner_identifications`, `garden_domestic_routes`, `garden_saved_crops`, and
+  `garden_kept_media`. Revoked/human-rejected captures never retain trace rows.
 
 ### Model evaluation (owner)
 

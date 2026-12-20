@@ -132,6 +132,22 @@ class NotificationOrchestrator:
         )
         if sent:
             await self._mark_notified(event.frigate_event)
+            from app.services.capture_diagnostics_service import capture_diagnostics_service
+
+            await capture_diagnostics_service.record_step(
+                "bird",
+                event.frigate_event,
+                stage="notification",
+                status="ok",
+                title="Notification dispatched",
+                summary=f"Notified for {classification['label']}",
+                data={
+                    "label": classification["label"],
+                    "score": classification["score"],
+                    "audio_confirmed": bool(classification.get("audio_confirmed")),
+                    "channels": list(channels) if channels else None,
+                },
+            )
 
     async def _notify_after_video(
         self, event: Any, classification: Dict[str, Any], audio_confirmed: bool, audio_species: Optional[str]
@@ -249,6 +265,17 @@ class NotificationOrchestrator:
                 delay_until_video = settings.classification.auto_video_classification
 
             if delay_until_video and settings.classification.auto_video_classification:
+                from app.services.capture_diagnostics_service import capture_diagnostics_service
+
+                await capture_diagnostics_service.record_step(
+                    "bird",
+                    event.frigate_event,
+                    stage="notification",
+                    status="info",
+                    title="Notification deferred until video analysis",
+                    summary=f"Mode {notify_mode}; waiting for video classification",
+                    data={"mode": notify_mode, "delay_until_video": True},
+                )
                 create_background_task(
                     self._notify_after_video(
                         event,
@@ -267,6 +294,22 @@ class NotificationOrchestrator:
                         event_id=event.frigate_event,
                         label=classification["label"],
                         score=classification["score"],
+                    )
+                    from app.services.capture_diagnostics_service import capture_diagnostics_service
+
+                    await capture_diagnostics_service.record_step(
+                        "bird",
+                        event.frigate_event,
+                        stage="notification",
+                        status="skipped",
+                        title="Notification skipped",
+                        summary="Snapshot below threshold and not audio-confirmed",
+                        data={
+                            "label": classification["label"],
+                            "score": classification["score"],
+                            "threshold": settings.classification.threshold,
+                            "audio_confirmed": bool(classification.get("audio_confirmed")),
+                        },
                     )
         elif email_only_on_end:
             snapshot_confirmed = (

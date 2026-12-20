@@ -3619,6 +3619,25 @@ class AutoVideoClassifierService:
                             },
                         }
                     )
+            if status in {"processing", "failed", "skipped", "cancelled"}:
+                from app.services.capture_diagnostics_service import capture_diagnostics_service
+
+                step_status = "info" if status == "processing" else ("error" if status == "failed" else "skipped")
+                await capture_diagnostics_service.record_step(
+                    "bird",
+                    frigate_event,
+                    stage="video",
+                    status=step_status,
+                    title=f"Video classification {status}",
+                    summary=error or f"Status transitioned to {status}",
+                    data={
+                        "status": status,
+                        "error": error,
+                        "origin": origin,
+                        "diagnostics": diagnostics,
+                    },
+                    db=db,
+                )
             return updated
 
     async def _persist_video_top_frames(
@@ -3697,6 +3716,36 @@ class AutoVideoClassifierService:
                 score=result.get("score") if usable_result else None,
                 error=None,
             )
+        from app.services.capture_diagnostics_service import capture_diagnostics_service
+
+        is_veto = isinstance(usable_result, NonBirdSaveRejection) or usable_result is False
+        duration_ms = None
+        if isinstance(video_diagnostics, dict):
+            raw_dur = video_diagnostics.get("duration_ms") or video_diagnostics.get("inference_ms")
+            if isinstance(raw_dur, (int, float)) and raw_dur >= 0:
+                duration_ms = float(raw_dur)
+        await capture_diagnostics_service.record_step(
+            "bird",
+            frigate_event,
+            stage="video",
+            status="veto" if is_veto else "ok",
+            title="Video classification completed",
+            summary=f"{result.get('label')} ({round(float(result.get('score') or 0.0) * 100, 1)}%)",
+            duration_ms=duration_ms,
+            data={
+                "label": result.get("label"),
+                "score": result.get("score"),
+                "provider": result.get("inference_provider"),
+                "backend": result.get("inference_backend"),
+                "model_id": result.get("model_id"),
+                "input_source": result.get("input_source"),
+                "frames_analyzed": (
+                    video_diagnostics.get("frames_analyzed") if isinstance(video_diagnostics, dict) else None
+                ),
+                "manual_tagged": manual_tagged,
+                "accepted": bool(usable_result) and not isinstance(usable_result, NonBirdSaveRejection),
+            },
+        )
         return usable_result
         # _record_success is already called on completion in _process_event.
 
@@ -3962,6 +4011,17 @@ class AutoVideoClassifierService:
                     "reason": reason,
                 },
             }
+        )
+        from app.services.capture_diagnostics_service import capture_diagnostics_service
+
+        await capture_diagnostics_service.record_step(
+            "bird",
+            frigate_event,
+            stage="video",
+            status="fallback",
+            title="Video classification fell back to snapshot",
+            summary=f"Reason: {reason}",
+            data={"from": "video", "to": "snapshot", "reason": reason},
         )
         if jitter:
             # Bulk recovery can make many retained-clip misses converge on the
