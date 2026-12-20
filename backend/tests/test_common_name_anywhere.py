@@ -597,8 +597,8 @@ async def test_ebird_nearby_resolves_scientific_name_before_shared_custom_specie
 
     settings.ebird.enabled = True
     settings.ebird.api_key = "test-key"
-    settings.location.latitude = 51.5
-    settings.location.longitude = -0.1
+    monkeypatch.setattr(settings.location, "latitude", 51.5)
+    monkeypatch.setattr(settings.location, "longitude", -0.1)
 
     await _rename(client, SANDPIPER, "House Sparrow")
     await _rename(client, TIT, "House Sparrow")
