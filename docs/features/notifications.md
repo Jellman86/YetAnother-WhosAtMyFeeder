@@ -32,11 +32,10 @@ Opening Settings restores the last detection and weather backfill results withou
 them again. A backfill observed running on that page announces its completion or failure once;
 returning to Settings or reloading it does not replay the result.
 
-For a support report, follow **Open Health** to the **Health** page and expand
-**Diagnostics export**. **Capture bundle** saves a snapshot; **Download without saving** exports
-one directly. Both request current server evidence, even with no browser errors. These actions
-require owner access and do not send a report automatically. A saved bundle retains its original
-capture time. See [Diagnostics](../troubleshooting/diagnostics.md#capture-current-evidence-for-a-report).
+For a support report, follow **Open Health** to the **Health** page and, under **System
+snapshot**, select **Generate fresh snapshot**. The server builds it when you ask, even with no
+browser errors; copy or download the JSON to attach it. It requires owner access and does not send
+a report automatically. See [Diagnostics](../troubleshooting/diagnostics.md#capture-current-evidence-for-a-report).
 
 ## Supported Platforms
 

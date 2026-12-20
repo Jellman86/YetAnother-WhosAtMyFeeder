@@ -35,17 +35,11 @@ const REQUIRED_KEYS = [
     'jobs.kind_backfill',
     'jobs.kind_weather_backfill',
     'jobs.kind_taxonomy_sync',
-    'jobs.errors_clear',
-    'jobs.errors_backend_empty',
-    'jobs.error_bundles_label_placeholder',
-    'jobs.error_bundles_capture',
-    'jobs.error_bundles_clear',
-    'jobs.error_bundles_stats',
-    'jobs.error_bundles_download',
-    'jobs.error_bundles_delete',
-    'jobs.earlier_incidents_title',
-    'jobs.earlier_incidents_empty',
-    'jobs.earlier_incidents_desc',
+    'health.captures.title',
+    'health.captures.steps_recorded',
+    'health.captures.reconstructed',
+    'health.snapshot.generate',
+    'health.snapshot.generated',
 ];
 
 const LOCALES: Array<[string, LocaleRoot]> = publishedLocales();

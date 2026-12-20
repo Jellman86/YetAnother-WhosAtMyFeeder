@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import appSource from '../../App.svelte?raw';
 import connectionStatusSource from './ConnectionStatus.svelte?raw';
-import healthSource from '../pages/Errors.svelte?raw';
+import healthSource from '../pages/Health.svelte?raw';
 
 describe('an out-of-date status says so', () => {
     it('passes the time of the last status to the sidebar only once it is out of date', () => {
@@ -14,11 +14,12 @@ describe('an out-of-date status says so', () => {
     });
 
     it('keeps Health current while it is open, following the pushed health revision', () => {
-        expect(healthSource).toContain('followRevisions(refreshWorkspace, systemStatusStore.snapshot?.health_revision ?? null)');
+        expect(healthSource).toContain('followRevisions(readHealth, systemStatusStore.snapshot?.health_revision ?? null)');
         expect(healthSource).toContain('follower.observe(snapshot.health_revision)');
         // The opening read goes through the follower too, so a failed one is retried, and stops on unmount.
         expect(healthSource).toContain('follower.start();');
         expect(healthSource).toContain('follower.stop();');
-        expect(healthSource).toMatch(/function refreshWorkspace\(signal\?: AbortSignal\): Guarded<boolean>/);
+        expect(healthSource).toContain('reading.stop();');
+        expect(healthSource).toMatch(/function readHealth\(signal\?: AbortSignal\)/);
     });
 });

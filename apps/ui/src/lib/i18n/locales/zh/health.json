@@ -1,0 +1,73 @@
+{
+  "system": {
+    "refresh_effect": "重新读取每个部分的当前状态。",
+    "connections_title": "连接",
+    "measured_note": "每个问题只在当前被测量到时列出，检查通过后会自动消失。",
+    "what_to_do": "处理方法：{action}"
+  },
+  "captures": {
+    "title": "最近的拍摄日志",
+    "description": "最新的每次拍摄是如何处理的。打开一条即可查看其日志。",
+    "filter_label": "显示的拍摄",
+    "filter": {
+      "all": "全部",
+      "bird": "鸟类",
+      "garden": "花园"
+    },
+    "kind": {
+      "bird": "鸟",
+      "garden": "花园"
+    },
+    "loading": "正在读取最新的拍摄…",
+    "empty": {
+      "all": "还没有拍摄。每次新的鸟类或花园拍摄都会连同日志列在这里。",
+      "bird": "还没有鸟类拍摄。每次新的拍摄都会连同日志列在这里。",
+      "garden": "还没有花园拍摄。每次新的拍摄都会连同日志列在这里。"
+    },
+    "failed": "无法读取拍摄列表。请检查连接，然后重试。",
+    "stale": "最近一次刷新失败，因此显示的是 {at} 读取的列表。",
+    "steps_recorded": "{count, plural, other {已记录 # 个步骤}}",
+    "reconstructed": "根据已保存的内容重建",
+    "has_issues": "有步骤失败或被搁置",
+    "unnamed": "未命名",
+    "outcome": {
+      "identified": "已命名",
+      "unknown_bird": "未知鸟类",
+      "manual_confirmed": "由您命名",
+      "hidden": "已隐藏",
+      "pending": "等待您的决定",
+      "confirmed": "已确认",
+      "dismissed": "已忽略"
+    }
+  },
+  "activity": {
+    "show": "显示此实例启动以来发生的事情",
+    "visits_failed": "无法读取已记录的来访，因此只显示被过滤和跳过的事件。刷新以重试。"
+  },
+  "snapshot": {
+    "title": "系统快照",
+    "description": "运行状况读取的全部内容，汇总为一个 JSON 文件，可在寻求帮助时附上。",
+    "show": "生成并查看快照",
+    "privacy": "服务器会移除已配置的密码和密钥。但快照仍包含您的摄像头名称以及 Frigate 和 MQTT 地址，因此只与您信任的人分享。",
+    "generate": "生成新快照",
+    "generating": "正在生成…",
+    "not_generated": "还没有快照。在您生成之前不会读取任何内容。",
+    "failed": "无法生成快照。请检查连接，然后重试。",
+    "generated": "由 YA-WAMF {version} 于 {at} 生成",
+    "copy": "复制 JSON",
+    "copied": "已复制",
+    "copy_failed": "浏览器不允许复制。请改为下载文件，或选中下方文本后复制。",
+    "download": "下载 JSON",
+    "viewer_label": "快照 JSON"
+  },
+  "legacy": {
+    "found": "此浏览器仍保存着运行状况改为从服务器读取之前保存的诊断数据。之后不会再添加任何内容。",
+    "download": "下载已保存的诊断数据",
+    "remove": "从此浏览器中移除",
+    "remove_effect": "从此浏览器中删除这些数据。此操作无法撤销。",
+    "confirm_title": "移除已保存的诊断数据？",
+    "confirm_message": "此浏览器在运行状况改为从服务器读取之前保存的诊断数据将被删除。此操作无法撤销，如果可能还需要，请先下载。",
+    "confirm": "移除已保存的诊断数据",
+    "remove_failed": "此浏览器不允许移除，因此数据仍然保存着。请重新加载页面，然后重试。"
+  }
+}

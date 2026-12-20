@@ -14,7 +14,7 @@ the exact event ID, camera and time before changing detection thresholds.
    [recommended Frigate recording setup](../setup/frigate-config.md).
 3. Check YA-WAMF's retained media. A cached event clip or full-visit recording can remain usable
    after Frigate removes the event. A file must decode successfully to support inference.
-4. Capture a fresh [diagnostics bundle](diagnostics.md#capture-current-evidence-for-a-report) after
+4. Generate a fresh [system snapshot](diagnostics.md#capture-current-evidence-for-a-report) after
    reproducing the problem. Include recent network, camera power or storage changes and distinguish
    a 404 from a connection timeout or service-unavailable response.
 
@@ -114,8 +114,9 @@ recorded as `drop_classify_snapshot_unavailable`.
 
 ## Related reason codes
 
-`event_not_found` is one of a family of Frigate media/event conditions. On the
-**Health** page, under **Backend warnings and errors** (and in health telemetry), you may see any of these:
+`event_not_found` is one of a family of Frigate media/event conditions. In a capture's diagnostic
+log on the **Health** page, in the owner diagnostics history (`GET /api/diagnostics/bundle`) and in
+health telemetry, you may see any of these:
 
 | Reason code | Component | What it means | Detection kept? |
 |---|---|---|---|
@@ -137,9 +138,9 @@ permanently deleted.
 
 ### When Health calls it an open issue
 
-A missing event or clip during automatic video analysis is listed on Health under **Noted, not
-an open issue** while it is rare, because the visit was already named from its snapshot. It
-becomes an open issue only when Frigate had no event or clip for at least 5 of the last 15 to 50
+A missing event or clip during automatic video analysis is shown in that capture's diagnostic log,
+and is not an issue on Health while it is rare, because the visit was already named from its
+snapshot. It becomes an open issue only when Frigate had no event or clip for at least 5 of the last 15 to 50
 automatic video runs, and a quarter or more of them. That usually means recordings are off for
 the camera, or Frigate keeps them for less time than the video queue takes to reach a visit:
 check `record.enabled` and the camera's recording retention against the [recommended Frigate
@@ -156,7 +157,7 @@ and inference timeouts still count, including when a snapshot fallback cannot re
 
 ## Checking whether this affected a specific detection
 
-On the YA-WAMF **Health** page, look under **Backend warnings and errors** for the reason codes above. For example:
+On the YA-WAMF **Health** page, open the capture under **Recent capture logs** (or open the record and select **Open the diagnostic log**) and look for the reason codes above. For example:
 
 - `reason_code: precheck_cache_bypass` — classification succeeded from local cache despite `event_not_found`
 - `reason_code: event_not_found` — classification failed because there was no cached copy either

@@ -75,7 +75,7 @@
     import { measuredCount } from '../settings/measured-count';
     import { resetWithConfirmedCount } from '../settings/reset-history';
     import { jobProgressStore } from '../stores/job_progress.svelte';
-    import { jobDiagnosticsStore } from '../stores/job_diagnostics.svelte';
+    import { logger } from '../utils/logger';
     import { notificationCenter } from '../stores/notification_center.svelte';
     import type { GardenNotificationChannel } from '../api/garden';
     import { notificationPolicy } from '../notifications/policy';
@@ -2473,16 +2473,7 @@
                 backfillPollInterval = null;
             }
         } catch (e) {
-            console.error('Failed to load backfill status', e);
-            jobDiagnosticsStore.recordError({
-                source: 'job',
-                component: 'backfill_status',
-                stage: 'poll',
-                reasonCode: 'status_fetch_failed',
-                message: toErrorMessage(e, 'Failed to load backfill status'),
-                severity: 'warning',
-                context: { route: '/api/backfill/status' }
-            });
+            logger.warn('backfill_status_unread', { message: toErrorMessage(e, 'Failed to load backfill status') });
         } finally {
             backfillStatusLoading = false;
         }

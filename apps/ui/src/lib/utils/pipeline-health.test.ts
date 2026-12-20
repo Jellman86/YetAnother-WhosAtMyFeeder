@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import {
     degradingFaultDropCount,
     eventPipelineVerdict,
-    faultDiagnostics,
     faultDropCount,
     faultDropReasons,
     filteredDropCount,
@@ -265,25 +264,6 @@ describe('recent filtered detections', () => {
         ]);
     });
 });
-
-describe('backend diagnostics list', () => {
-    it('keeps warnings and errors and drops expected filtering noise', () => {
-        const events = [
-            { id: '1', severity: 'info', reason_code: 'drop_filter_low_confidence' },
-            { id: '2', severity: 'warning', reason_code: 'drop_classifier_empty_results' },
-            { id: '3', severity: 'error', reason_code: 'drop_save_and_notify_failed' },
-            { id: '4', severity: 'INFO', reason_code: 'drop_filter_blocked_label' }
-        ];
-        expect(faultDiagnostics(events).map(event => event.id)).toEqual(['2', '3']);
-    });
-
-    it('treats a missing severity as a warning rather than hiding it', () => {
-        const withoutSeverity: Array<{ id: string; severity?: string }> = [{ id: '1' }];
-        expect(faultDiagnostics(withoutSeverity)).toHaveLength(1);
-        expect(faultDiagnostics(null)).toEqual([]);
-    });
-});
-
 
 describe('pipeline attempt identity', () => {
     const entry = { eventId: 'event', timestamp: null, reason: 'filter_low_confidence', label: null, score: null };

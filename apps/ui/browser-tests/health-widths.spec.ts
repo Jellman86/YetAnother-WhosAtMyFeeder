@@ -3,15 +3,15 @@ import { replayFeeder, settled } from './accessibility-mock';
 
 /**
  * Health uses the width it is given. The System card, with its chart and table, keeps the page's
- * full width; from 1280 px what happened takes the main column and the history and the export, which
- * are looked up rather than read through, stand in a side column beside it. At no width does the
- * page scroll sideways.
+ * full width, and the capture logs, what happened and the system snapshot follow it in one column of
+ * the same width, so a row of the capture list never wraps into a column narrower than its words. At
+ * no width does the page scroll sideways.
  */
 async function open(page: Page, size: { width: number; height: number }): Promise<void> {
     await page.setViewportSize(size);
     await replayFeeder(page, 'light');
     await page.goto('/system-health');
-    await expect(page.locator('[data-health-timeline]')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('[data-health-captures-list]')).toBeVisible({ timeout: 15_000 });
     await settled(page);
 }
 
@@ -22,23 +22,19 @@ for (const size of [{ width: 390, height: 844 }, { width: 768, height: 1024 }, {
     });
 }
 
-test('at 1440 px the history stands beside what happened, and the System card keeps the full width', async ({ page }) => {
-    await open(page, { width: 1440, height: 900 });
-    const main = await page.locator('[data-health-main]').boundingBox();
-    const side = await page.locator('[data-health-side]').boundingBox();
-    expect(main && side && side.x >= main.x + main.width - 1).toBe(true);
-    expect(main && side && Math.abs(side.y - main.y)).toBeLessThan(2);
-    const incidents = await page.locator('[data-health-earlier-incidents]').boundingBox();
-    const exportPanel = await page.locator('[data-diagnostics-export]').boundingBox();
-    for (const box of [incidents, exportPanel]) expect(box && side && box.x >= side.x - 1 && box.x + box.width <= side.x + side.width + 1).toBe(true);
-    // The System card, chart and table included, spans both columns.
-    const system = await page.locator('main section').first().boundingBox();
-    expect(system && side && system.x + system.width).toBeGreaterThanOrEqual((side?.x ?? 0) + (side?.width ?? 0) - 1);
-});
-
-test('at 1024 px the history follows what happened, its two lists side by side', async ({ page }) => {
-    await open(page, { width: 1024, height: 768 });
-    const main = await page.locator('[data-health-main]').boundingBox();
-    const incidents = await page.locator('[data-health-earlier-incidents]').boundingBox();
-    expect(main && incidents && incidents.y >= main.y + main.height - 1).toBe(true);
-});
+for (const width of [390, 1440]) {
+    test(`at ${width} px every section below the System card is as wide as it, one under the next`, async ({ page }) => {
+        await open(page, { width, height: 900 });
+        const system = await page.locator('main section').first().boundingBox();
+        const boxes = await Promise.all(['[data-health-recent-captures]', '[data-health-timeline]', '[data-health-snapshot]']
+            .map((selector) => page.locator(selector).boundingBox()));
+        let previousBottom = (system?.y ?? 0) + (system?.height ?? 0);
+        for (const box of boxes) {
+            expect(box).not.toBeNull();
+            expect(Math.abs((box?.x ?? 0) - (system?.x ?? 0))).toBeLessThan(2);
+            expect(Math.abs((box?.width ?? 0) - (system?.width ?? 0))).toBeLessThan(2);
+            expect(box?.y ?? 0).toBeGreaterThanOrEqual(previousBottom - 1);
+            previousBottom = (box?.y ?? 0) + (box?.height ?? 0);
+        }
+    });
+}

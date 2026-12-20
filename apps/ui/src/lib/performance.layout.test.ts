@@ -12,7 +12,8 @@ import instancePipelineSource from './components/InstancePipeline.svelte?raw';
 import instanceSummarySource from './components/InstanceSummary.svelte?raw';
 import providerWarningSource from './components/ProviderWarning.svelte?raw';
 import jobCircuitBannerSource from './components/JobCircuitBanner.svelte?raw';
-import errorsSource from './pages/Errors.svelte?raw';
+import healthSource from './pages/Health.svelte?raw';
+import healthSystemStatusSource from './components/health/HealthSystemStatus.svelte?raw';
 import eventsSource from './pages/Events.svelte?raw';
 import lazyRouteSource from './components/LazyRoute.svelte?raw';
 import recentAudioSource from './components/RecentAudio.svelte?raw';
@@ -110,9 +111,9 @@ describe('content that arrives late has its space held', () => {
 
     it('holds the system chart and the status line on the Health page', () => {
         expect(systemHealthPanelSource).toMatch(/class="min-h-96 [^"]*md:min-h-80[^"]*" data-system-health-loading/);
-        expect(errorsSource).toContain('min-h-8 text-xs text-ink sm:min-h-4');
+        expect(healthSystemStatusSource).toContain('min-h-8 text-xs text-ink sm:min-h-4');
         // The verdict holds its height while the first reading is on its way.
-        expect(errorsSource).toContain('min-h-28 rounded-2xl border');
+        expect(healthSystemStatusSource).toContain('min-h-28 rounded-2xl border');
     });
 
     it('takes the Explorer\'s first-read placeholders away whole, so a day strip arriving above the results moves nothing', () => {
@@ -191,9 +192,9 @@ describe('Settings reads operational data only for the section that shows it', (
 
 describe('a reading whose length is only known once it lands moves nothing beneath it', () => {
     it('shows the Health page beneath the verdict once the verdict has its first reading', () => {
-        expect(errorsSource).toContain("<SystemHealthPanel statusRead={readState !== 'reading'}>");
-        // The timeline, and the side column beside it, wait for the reading together.
-        expect(errorsSource).toMatch(/\{#if readState !== 'reading'\}\n(?:\s*<!--[\s\S]*?-->\n)?\s*<div class="grid[^"]*">\n\s*<div[^>]*data-health-main>\n\s*<Panel\n[^>]*data-health-timeline/);
+        expect(healthSource).toContain("<SystemHealthPanel statusRead={reading.freshness !== 'reading'}>");
+        // The capture logs, the timeline and the snapshot wait for the reading together.
+        expect(healthSource).toMatch(/\{#if reading\.freshness !== 'reading'\}\n\s*<HealthRecentCaptures[\s\S]*<HealthActivity[\s\S]*<HealthSnapshot \/>\n\s*\{\/if\}/);
         expect(systemHealthPanelSource).toContain('{#if !statusRead}');
         expect(systemHealthPanelSource).toContain('{#if details && statusRead}');
     });

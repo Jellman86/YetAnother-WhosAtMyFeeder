@@ -13,7 +13,6 @@
     import SystemLoadMeters from './SystemLoadMeters.svelte';
     import { trapFocus } from '../utils/focus-trap';
     import { registerModalHistory } from '../utils/modal-history';
-    import { incidentWorkspaceStore } from '../stores/incident_workspace.svelte';
     import { systemStatusStore } from '../stores/system_status.svelte';
     import { healthAttention, healthPlaceName, openHealthItems } from '../utils/system-status';
     import type { StatusTier } from '../utils/whole-lines';
@@ -63,11 +62,7 @@
     let collapsed = $derived(layoutStore.sidebarCollapsed && !isMobile);
     const health = $derived(healthAttention(
         authStore.showSettings
-            ? openHealthItems(
-                systemStatusStore.snapshot?.connections ?? incidentWorkspaceStore.workspacePayload?.connections ?? null,
-                systemStatusStore.snapshot,
-                incidentWorkspaceStore.currentIssues.length
-            )
+            ? openHealthItems(systemStatusStore.snapshot?.connections ?? null, systemStatusStore.snapshot)
             : null
     ));
     const issuesLabel = $derived(

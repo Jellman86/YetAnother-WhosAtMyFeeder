@@ -7,8 +7,6 @@ import { formatTerminalBackfillMessage } from '../backfill/terminal-message';
 import { notificationPolicy } from '../notifications/policy';
 import { statusNotificationCause, verdictFor } from '../stores/system_status.svelte';
 import { MAINTENANCE_JOBS_ROUTE } from '../settings/settings-route';
-import { createRetryingReader, type RetryingReader } from './retrying-reader';
-import { guardedValue, mapGuarded, type Guarded } from '../api/core';
 import { newBirdAnnouncement } from './live-announcement';
 import { finalResult, parseLiveLabelNames, type LiveLabelNames } from '../live-label-names';
 import { isUnknownBirdLabel } from '../naming';
@@ -188,20 +186,6 @@ interface LoggerLike {
     sseEvent(event: string, payload?: unknown): void;
 }
 
-interface JobDiagnosticsLike {
-    recordError(input: {
-        source: 'health' | 'sse' | 'runtime' | 'job' | 'system';
-        component: string;
-        stage?: string;
-        reasonCode: string;
-        message: string;
-        severity?: 'warning' | 'error' | 'critical';
-        eventId?: string;
-        context?: Record<string, unknown>;
-        healthSnapshot?: unknown;
-    }): void;
-}
-
 interface LiveUpdateDeps {
     t: TranslateFn;
     shouldNotify: () => boolean;
@@ -216,9 +200,6 @@ interface LiveUpdateDeps {
     logger: LoggerLike;
     /** Names a classifier label in the reader's language, as the analysis overlays do. */
     nameLabel: (label: string, names: LiveLabelNames | null) => string;
-    diagnostics?: JobDiagnosticsLike;
-    /** The incident workspace read; guarded, so a stalled body cannot hold the retrying reader. */
-    syncDiagnosticsWorkspace?: (signal: AbortSignal) => Guarded<unknown>;
     /** The server pushed a status snapshot; it is untrusted until the receiver has checked it. */
     onStatus?: (snapshot: unknown) => void;
     onConnected?: () => void;
@@ -307,32 +288,17 @@ export class LiveUpdateCoordinator {
     private reclassifyCompletedCount = 0;
     private analysisQueueBaselineTotal = 0;
     private lastStartupInstanceId: string | null = null;
-    private readonly workspaceReader: RetryingReader;
 
     constructor(deps: LiveUpdateDeps) {
         this.deps = deps;
-        // Retried with the shared capped backoff while the owner is still signed in; an access change
-        // cancels it, and a read that settles for the old access is ignored.
-        this.workspaceReader = createRetryingReader({
-            read: (signal) => {
-                const sync = this.deps.syncDiagnosticsWorkspace;
-                if (!sync || !this.ownerAccess()) return guardedValue(true);
-                return mapGuarded(sync(signal), () => true, (error) => {
-                    this.deps.logger.warn('diagnostics_workspace_sync_failed', { error });
-                    return false;
-                });
-            },
-            active: () => this.ownerAccess()
-        });
     }
 
     private ownerAccess(): boolean {
         return !this.deps.hasOwnerAccess || this.deps.hasOwnerAccess();
     }
 
-    /** Access changed (a sign-in, a sign-out): nothing read for the old access continues. */
+    /** Access changed (a sign-in, a sign-out): the queue's baseline belonged to the old access. */
     resetForAccessChange(): void {
-        this.workspaceReader.cancel();
         this.analysisQueueBaselineTotal = 0;
     }
 
@@ -360,9 +326,8 @@ export class LiveUpdateCoordinator {
     }
 
     /**
-     * Follows the pushed status: the health and storage notifications, a backend restart, the
-     * analysis queue, and the incident workspace when the server recorded a new fault. Replaces
-     * the reads the shell used to take every two minutes.
+     * Follows the pushed status: the health and storage notifications, a backend restart and the
+     * analysis queue. Replaces the reads the shell used to take every two minutes.
      */
     applySystemStatus(snapshot: SystemStatus, previous: SystemStatus | null): void {
         if (this.deps.hasOwnerAccess && !this.deps.hasOwnerAccess()) return;
@@ -373,13 +338,6 @@ export class LiveUpdateCoordinator {
         if (changed) {
             this.deps.refreshOwnerHistory?.().catch(() => this.deps.logger.warn('owner_history_refresh_failed'));
         }
-        // The server names everything an incident can open or close on (a verdict, a fault, a video
-        // breaker, a recovery) by one revision; when it moves, or the backend restarted, read again.
-        const workspaceChanged = previous === null
-            || previous.incident_revision !== snapshot.incident_revision
-            || previous.diagnostics_revision !== snapshot.diagnostics_revision
-            || previous.startup_instance_id !== snapshot.startup_instance_id;
-        if (workspaceChanged) this.workspaceReader.request();
         if (!this.deps.shouldNotify()) return;
 
         const startupInstanceId = snapshot.startup_instance_id || 'unknown';
@@ -427,26 +385,10 @@ export class LiveUpdateCoordinator {
     handlePayload(payload: unknown) {
         if (!isSsePayload(payload)) {
             this.deps.logger.error('SSE Invalid payload structure', undefined, { payload });
-            this.deps.diagnostics?.recordError({
-                source: 'sse',
-                component: 'sse',
-                reasonCode: 'invalid_payload',
-                message: 'SSE payload was not an object',
-                severity: 'warning',
-                context: { payload }
-            });
             return;
         }
         if (!payload.type) {
             this.deps.logger.error('SSE Missing payload type', undefined, { payload });
-            this.deps.diagnostics?.recordError({
-                source: 'sse',
-                component: 'sse',
-                reasonCode: 'missing_type',
-                message: 'SSE payload missing type field',
-                severity: 'warning',
-                context: { payload }
-            });
             return;
         }
 
@@ -724,15 +666,6 @@ export class LiveUpdateCoordinator {
             console.warn('SSE Unknown message type:', payload.type);
         } catch (handlerError) {
             console.error(`SSE Handler error for type '${payload.type}':`, handlerError, 'Payload:', payload);
-            this.deps.diagnostics?.recordError({
-                source: 'sse',
-                component: 'sse',
-                stage: String(payload?.type ?? 'unknown'),
-                reasonCode: 'handler_exception',
-                message: this.toErrorMessage(handlerError, 'Unhandled SSE handler exception'),
-                severity: 'error',
-                context: { payload }
-            });
         }
     }
 
@@ -752,16 +685,10 @@ export class LiveUpdateCoordinator {
             read: false,
             meta: { source: 'sse', route: '/notifications' }
         });
-        this.deps.diagnostics?.recordError({
-            source: 'sse',
-            component: 'sse',
-            reasonCode: 'disconnected',
+        this.deps.logger.warn('sse_disconnected', {
             message: this.toErrorMessage(err, 'Live updates disconnected'),
-            severity: 'warning',
-            context: {
-                hidden: isDocumentHidden,
-                signature
-            }
+            hidden: isDocumentHidden,
+            signature
         });
     }
 

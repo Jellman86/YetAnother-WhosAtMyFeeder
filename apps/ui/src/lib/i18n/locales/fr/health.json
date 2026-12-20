@@ -1,0 +1,73 @@
+{
+  "system": {
+    "refresh_effect": "Relit l’état actuel de chaque partie.",
+    "connections_title": "Connexions",
+    "measured_note": "Chaque problème n’apparaît que tant qu’il est mesuré maintenant, et disparaît de lui-même dès que sa vérification réussit.",
+    "what_to_do": "Que faire : {action}"
+  },
+  "captures": {
+    "title": "Journaux des captures récentes",
+    "description": "Comment chacune des dernières captures a été traitée. Ouvrez-en une pour son journal.",
+    "filter_label": "Captures affichées",
+    "filter": {
+      "all": "Tout",
+      "bird": "Oiseaux",
+      "garden": "Jardin"
+    },
+    "kind": {
+      "bird": "Oiseau",
+      "garden": "Jardin"
+    },
+    "loading": "Lecture des dernières captures…",
+    "empty": {
+      "all": "Aucune capture pour l’instant. Chaque nouvelle capture d’oiseau ou du Jardin apparaît ici avec son journal.",
+      "bird": "Aucune capture d’oiseau pour l’instant. Chaque nouvelle apparaît ici avec son journal.",
+      "garden": "Aucune capture du Jardin pour l’instant. Chaque nouvelle apparaît ici avec son journal."
+    },
+    "failed": "La liste des captures n’a pas pu être lue. Vérifiez la connexion, puis réessayez.",
+    "stale": "La dernière actualisation a échoué : voici la liste lue à {at}.",
+    "steps_recorded": "{count, plural, one {# étape enregistrée} other {# étapes enregistrées}}",
+    "reconstructed": "Reconstitué à partir de ce qui a été enregistré",
+    "has_issues": "Une étape a échoué ou a été retenue",
+    "unnamed": "Sans nom",
+    "outcome": {
+      "identified": "Nommée",
+      "unknown_bird": "Oiseau inconnu",
+      "manual_confirmed": "Nommée par vous",
+      "hidden": "Masquée",
+      "pending": "En attente de votre décision",
+      "confirmed": "Confirmée",
+      "dismissed": "Écartée"
+    }
+  },
+  "activity": {
+    "show": "Afficher ce qui s’est passé depuis le démarrage de cette instance",
+    "visits_failed": "Les visites enregistrées n’ont pas pu être lues : seuls les événements filtrés et ignorés sont affichés. Actualisez pour réessayer."
+  },
+  "snapshot": {
+    "title": "Instantané du système",
+    "description": "Tout ce que lit État, dans un fichier JSON à joindre à une demande d’aide.",
+    "show": "Générer et afficher un instantané",
+    "privacy": "Le serveur retire les mots de passe et clés configurés. L’instantané nomme toutefois vos caméras et vos adresses Frigate et MQTT : ne le partagez qu’avec une personne de confiance.",
+    "generate": "Générer un nouvel instantané",
+    "generating": "Génération…",
+    "not_generated": "Aucun instantané pour l’instant. Rien n’est lu tant que vous n’en générez pas.",
+    "failed": "L’instantané n’a pas pu être généré. Vérifiez la connexion, puis réessayez.",
+    "generated": "Généré à {at} par YA-WAMF {version}",
+    "copy": "Copier le JSON",
+    "copied": "Copié",
+    "copy_failed": "Le navigateur n’a pas autorisé la copie. Téléchargez plutôt le fichier, ou sélectionnez le texte ci-dessous et copiez-le.",
+    "download": "Télécharger le JSON",
+    "viewer_label": "JSON de l’instantané"
+  },
+  "legacy": {
+    "found": "Ce navigateur conserve encore des diagnostics enregistrés avant qu’État ne les lise depuis le serveur. Plus rien ne s’y ajoute.",
+    "download": "Télécharger les diagnostics enregistrés",
+    "remove": "Retirer de ce navigateur",
+    "remove_effect": "Les supprime de ce navigateur. Cette action est irréversible.",
+    "confirm_title": "Retirer les diagnostics enregistrés ?",
+    "confirm_message": "Les diagnostics enregistrés par ce navigateur avant qu’État ne les lise depuis le serveur sont supprimés. Cette action est irréversible : téléchargez-les d’abord si vous pouvez en avoir besoin.",
+    "confirm": "Retirer les diagnostics enregistrés",
+    "remove_failed": "Ce navigateur n’a pas autorisé leur suppression : ils sont toujours enregistrés. Rechargez la page, puis réessayez."
+  }
+}

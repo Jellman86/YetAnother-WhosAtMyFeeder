@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { analyzeDetection, fetchClassifierStatus } from './classifier';
 import { apiFetchJson, fetchWithAbort } from './core';
-import { fetchDiagnosticsWorkspace } from './diagnostics';
+import { fetchDiagnosticsHealth, fetchRecentCaptureDiagnostics } from './diagnostics';
 import { fetchDetectionsTimelineSpan } from './leaderboard';
 import { deleteRefill, recordRefill } from './refills';
 import { checkHealth, fetchSystemTelemetry, fetchSystemTelemetryHistory } from './system';
@@ -58,8 +58,9 @@ function stalledErrorPageFetch(): typeof fetch {
     }) as typeof fetch;
 }
 
-const SIX_READS = [
-    ['the incident workspace', () => fetchDiagnosticsWorkspace(), 15_000],
+const STALLABLE_READS = [
+    ['the Health reading', () => fetchDiagnosticsHealth(), 15_000],
+    ['the recent capture logs', () => fetchRecentCaptureDiagnostics(), 15_000],
     ["Health's visits", () => fetchVisits({ startTime: '2026-11-16T00:00:00Z', endTime: '2026-11-16T12:00:00Z', requestKey: 'health:visits', timeoutMs: 15_000 }), 15_000],
     ['the classifier status', () => fetchClassifierStatus(), 10_000],
     ['the backend health', () => checkHealth(), 10_000],
@@ -75,7 +76,7 @@ async function expectTimedOut(read: Promise<unknown>, timeoutMs: number): Promis
 }
 
 describe('a read whose body stalls after its headers is still timed out', () => {
-    it.each(SIX_READS)('%s', async (_name, read, timeoutMs) => {
+    it.each(STALLABLE_READS)('%s', async (_name, read, timeoutMs) => {
         await expectTimedOut(read(), timeoutMs);
     });
 });
@@ -160,7 +161,7 @@ describe('an error page whose body stalls is cancelled, not left open', () => {
         vi.stubGlobal('fetch', stalledErrorPageFetch());
     });
 
-    it.each(SIX_READS)('%s', async (_name, read) => {
+    it.each(STALLABLE_READS)('%s', async (_name, read) => {
         const outcome = read().then(() => 'resolved', () => 'rejected');
         await vi.advanceTimersByTimeAsync(0);
         await expect(outcome).resolves.toBe('rejected');

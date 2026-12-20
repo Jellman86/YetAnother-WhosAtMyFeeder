@@ -1,24 +1,33 @@
 import { test, expect } from '@playwright/test';
 
-test('owners reach support from Notifications and export fresh server evidence', async ({ page }) => {
+const HEALTH_READING = { generated_at: new Date().toISOString(), health: { status: 'ok' }, connections: null, measured_problems: [] };
+
+test('owners reach Health from Notifications and generate a fresh system snapshot only when they ask', async ({ page }) => {
     const pageErrors: string[] = [];
     page.on('pageerror', error => pageErrors.push(error.message));
-    let revision = 1;
+    let pending = 1;
     let denied = false;
-    let workspaceReads = 0;
+    let snapshotReads = 0;
+    const workspaceReads: string[] = [];
     await page.route('https://fonts.googleapis.com/**', route => route.fulfill({ body: '' }));
     await page.route('https://fonts.gstatic.com/**', route => route.abort());
     await page.route(url => url.pathname.startsWith('/api/'), async route => {
         const path = new URL(route.request().url()).pathname;
-        if (path.endsWith('/diagnostics/workspace')) {
+        if (path.endsWith('/diagnostics/workspace')) workspaceReads.push(path);
+        if (path.endsWith('/diagnostics/health')) return route.fulfill({ json: HEALTH_READING });
+        if (path.endsWith('/diagnostics/captures/recent')) return route.fulfill({ json: { generated_at: new Date().toISOString(), items: [] } });
+        if (path.endsWith('/diagnostics/snapshot')) {
             expect(route.request().headers().authorization).toBe('Bearer fixture-owner-session');
-            workspaceReads++;
+            snapshotReads++;
             if (denied) return route.fulfill({ status: 503, json: { detail: 'Diagnostics temporarily unavailable' } });
             return route.fulfill({ json: {
-                workspace_schema_version: 'support-fixture',
-                health: { status: 'ok', version: 'fixture', video_classifier: { pending: revision, active: 0 } },
-                backend_diagnostics: { events: [], captured_at: new Date().toISOString() },
-                focused_diagnostics: { revision }, classifier: {}, startup_warnings: []
+                schema_version: 'support-snapshot-v1',
+                generated_at: '2026-12-20T09:41:07Z',
+                app_version: '2.20.0-fixture',
+                health: { status: 'ok', video_classifier: { pending, active: 0 } },
+                connections: null,
+                measured_problems: [],
+                recent_captures: []
             } });
         }
         if (path.endsWith('/jobs')) return route.fulfill({ json: { items: [], captured_at: new Date().toISOString() } });
@@ -29,39 +38,62 @@ test('owners reach support from Notifications and export fresh server evidence',
     await page.goto('/browser-tests/support.html');
     await page.getByRole('link', { name: 'Open Health', exact: true }).click();
     await expect(page.getByLabel('Current route')).toHaveText('/system-health');
-    const exportPanel = page.locator('[data-diagnostics-export]');
-    await exportPanel.locator('summary').click();
-    await expect.poll(() => workspaceReads).toBe(1);
-    revision = 31;
-    await exportPanel.getByRole('textbox', { name: 'What went wrong? Included in the bundle.' }).fill('Queue remains busy');
-    await exportPanel.getByRole('button', { name: 'Capture bundle', exact: true }).click();
-    await expect(exportPanel.getByRole('button', { name: 'Download', exact: true })).toBeVisible();
-    expect(workspaceReads).toBe(2);
-    const savedDownload = page.waitForEvent('download');
-    await exportPanel.getByRole('button', { name: 'Download', exact: true }).click();
-    const savedStream = await (await savedDownload).createReadStream();
-    let savedBody = '';
-    if (savedStream) for await (const chunk of savedStream) savedBody += chunk.toString();
-    expect(JSON.parse(savedBody)).toMatchObject({
-        health: { video_classifier: { pending: 31 } },
-        report: { notes: 'Queue remains busy' },
-        workspace_snapshot: { focused_diagnostics: { revision: 31 } }
-    });
-    revision = 0;
-    const currentDownload = page.waitForEvent('download');
-    await exportPanel.getByRole('button', { name: 'Download without saving' }).click();
-    const currentStream = await (await currentDownload).createReadStream();
-    let currentBody = '';
-    if (currentStream) for await (const chunk of currentStream) currentBody += chunk.toString();
-    expect(JSON.parse(currentBody).health.video_classifier.pending).toBe(0);
-    expect(workspaceReads).toBe(3);
+    const panel = page.locator('[data-health-snapshot]');
+    await expect(panel).toBeVisible();
+    // Opening the page and the section reads nothing; the snapshot is built only on request.
+    await panel.locator('[data-health-snapshot-disclosure] > summary').click();
+    await expect(panel.locator('[data-health-snapshot-empty]')).toHaveText('No snapshot yet. Nothing is read until you generate one.');
+    expect(snapshotReads).toBe(0);
+
+    await panel.getByRole('button', { name: 'Generate fresh snapshot' }).click();
+    await expect(panel.locator('[data-health-snapshot-generated]')).toContainText('by YA-WAMF 2.20.0-fixture');
+    await expect(panel.getByRole('region', { name: 'Snapshot JSON' })).toContainText('"pending"');
+    expect(snapshotReads).toBe(1);
+
+    pending = 31;
+    await panel.getByRole('button', { name: 'Generate fresh snapshot' }).click();
+    await expect.poll(() => snapshotReads).toBe(2);
+    await expect(panel.getByRole('region', { name: 'Snapshot JSON' })).toContainText('31');
+    const download = page.waitForEvent('download');
+    await panel.getByRole('button', { name: 'Download JSON' }).click();
+    const saved = await download;
+    expect(saved.suggestedFilename()).toBe('yawamf-system-snapshot-2026-12-20-09-41-07.json');
+    const stream = await saved.createReadStream();
+    let body = '';
+    if (stream) for await (const chunk of stream) body += chunk.toString();
+    expect(JSON.parse(body)).toMatchObject({ app_version: '2.20.0-fixture', health: { video_classifier: { pending: 31 } } });
+
+    // A refused read says so and keeps the snapshot already generated, marked as older.
     denied = true;
-    await exportPanel.getByRole('button', { name: 'Download without saving' }).click();
-    await expect(exportPanel.getByRole('alert')).toHaveText('Diagnostics temporarily unavailable');
-    await expect(exportPanel.getByRole('button', { name: 'Download without saving' })).toBeEnabled();
-    // Existing captures remain downloadable even if the server is unavailable.
-    await expect(exportPanel.getByRole('button', { name: 'Download', exact: true })).toBeEnabled();
+    await panel.getByRole('button', { name: 'Generate fresh snapshot' }).click();
+    await expect(panel.locator('[data-health-snapshot-failed]')).toContainText('The snapshot could not be generated.');
+    await expect(panel.getByRole('button', { name: 'Download JSON' })).toBeEnabled();
+    expect(workspaceReads).toEqual([]);
     expect(pageErrors).toEqual([]);
+});
+
+test('a browser that refuses the clipboard is told to download the snapshot instead', async ({ page }) => {
+    await page.addInitScript(() => {
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => Promise.reject(new DOMException('Denied', 'NotAllowedError')) } });
+    });
+    await page.route(url => url.pathname.startsWith('/api/'), async route => {
+        const path = new URL(route.request().url()).pathname;
+        if (path.endsWith('/diagnostics/health')) return route.fulfill({ json: HEALTH_READING });
+        if (path.endsWith('/diagnostics/snapshot')) return route.fulfill({ json: {
+            generated_at: '2026-12-20T09:41:07Z', app_version: 'fixture', health: {}, connections: null, measured_problems: [], recent_captures: []
+        } });
+        if (path.endsWith('/diagnostics/captures/recent')) return route.fulfill({ json: { generated_at: new Date().toISOString(), items: [] } });
+        if (path.endsWith('/system-telemetry/history')) return route.fulfill({ json: { points: [], accelerators: [], processes: [], host: { memory_total_bytes: 1024, cpu_count: 1 }, window_seconds: 1800 } });
+        return route.fulfill({ json: { items: [] } });
+    });
+    await page.goto('/browser-tests/support.html');
+    await page.getByRole('link', { name: 'Open Health', exact: true }).click();
+    const panel = page.locator('[data-health-snapshot]');
+    await panel.locator('[data-health-snapshot-disclosure] > summary').click();
+    await panel.getByRole('button', { name: 'Generate fresh snapshot' }).click();
+    await panel.getByRole('button', { name: 'Copy JSON' }).click();
+    await expect(panel.locator('[data-health-snapshot-copy-status]')).toHaveText('The browser did not allow copying. Download the file instead, or select the text below and copy it.');
+    await expect(panel.getByRole('button', { name: 'Download JSON' })).toBeVisible();
 });
 
 test('guests cannot follow the owner support shortcut', async ({ page }) => {
@@ -83,9 +115,7 @@ for (const percent of [null, 0]) {
                 processes: [{ pid: 123, role: 'video_worker', label: 'video-0', cpu_percent: 8, rss_bytes: 1024, accelerator: { kind: 'gpu', label: 'Intel GPU' } }],
                 host: { memory_total_bytes: 4096, cpu_count: 4 }, window_seconds: 1800
             } });
-            if (path.endsWith('/diagnostics/workspace')) return route.fulfill({ json: {
-                health: { status: 'ok' }, backend_diagnostics: { events: [] }, classifier: {}, startup_warnings: []
-            } });
+            if (path.endsWith('/diagnostics/health')) return route.fulfill({ json: HEALTH_READING });
             return route.fulfill({ json: { items: [] } });
         });
         await page.goto('/browser-tests/support.html');
@@ -112,21 +142,20 @@ test('Health says an empty list in one plain sentence and lists every sample it 
             accelerators: [{ id: 'gpu', kind: 'gpu', label: 'Intel GPU', scope: 'app', unreadable: null }],
             processes: [], host: { memory_total_bytes: 4096, cpu_count: 4 }, window_seconds: 1800
         } });
-        if (path.endsWith('/diagnostics/workspace')) return route.fulfill({ json: {
-            health: { status: 'ok' }, backend_diagnostics: { events: [] }, classifier: {}, startup_warnings: []
-        } });
+        if (path.endsWith('/diagnostics/health')) return route.fulfill({ json: HEALTH_READING });
+        if (path.endsWith('/diagnostics/captures/recent')) return route.fulfill({ json: { generated_at: new Date().toISOString(), items: [] } });
         return route.fulfill({ json: { items: [] } });
     });
     await page.goto('/browser-tests/support.html');
     await page.getByRole('link', { name: 'Open Health', exact: true }).click();
 
-    const backend = page.locator('[data-health-backend-diagnostics]');
-    const empty = backend.locator('[data-read-state="empty"]');
-    await expect(empty).toContainText('recorded no warnings or errors');
+    const captures = page.locator('[data-health-recent-captures]');
+    const empty = captures.locator('[data-read-state="empty"]');
+    await expect(empty).toHaveText('No captures yet. Each new bird or Garden capture is listed here with its log.');
     // Inside a panel the state is a line of text, not a box within the card, and has no filler heading.
     await expect(empty).toHaveCSS('border-top-width', '0px');
     await expect(empty).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-    await expect(backend.getByText('Nothing here yet')).toHaveCount(0);
+    await expect(captures.getByText('Nothing here yet')).toHaveCount(0);
 
     // Figures are lining and tabular everywhere, also where a utility such as tabular-nums sets its own
     // spacing: the display face's old-style figures read "o8:oo" and "1oo%".
@@ -151,9 +180,7 @@ test('Health renders GPU readings and an isolated 0% dot even when CPU counters 
             accelerators: [{ id: 'gpu', kind: 'gpu', label: 'Intel GPU', scope: 'app', unreadable: null }],
             processes: [], host: { memory_total_bytes: 4096, cpu_count: 4 }, window_seconds: 1800
         } });
-        if (path.endsWith('/diagnostics/workspace')) return route.fulfill({ json: {
-            health: { status: 'ok' }, backend_diagnostics: { events: [] }, classifier: {}, startup_warnings: []
-        } });
+        if (path.endsWith('/diagnostics/health')) return route.fulfill({ json: HEALTH_READING });
         return route.fulfill({ json: { items: [] } });
     });
     await page.goto('/browser-tests/support.html');
@@ -181,9 +208,7 @@ test('Health keeps legend, table, and unreadable accelerator notes visible when 
             ],
             processes: [], host: { memory_total_bytes: 4096, cpu_count: 4 }, window_seconds: 1800
         } });
-        if (path.endsWith('/diagnostics/workspace')) return route.fulfill({ json: {
-            health: { status: 'ok' }, backend_diagnostics: { events: [] }, classifier: {}, startup_warnings: []
-        } });
+        if (path.endsWith('/diagnostics/health')) return route.fulfill({ json: HEALTH_READING });
         return route.fulfill({ json: { items: [] } });
     });
     await page.goto('/browser-tests/support.html');

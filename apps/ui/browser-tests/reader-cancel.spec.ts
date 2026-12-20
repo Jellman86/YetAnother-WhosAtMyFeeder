@@ -52,32 +52,28 @@ async function expectCancelledOnLeaving(page: Page, leave: () => Promise<void>):
     for (const read of await stalledReads(page)) expect(read.reason).not.toMatch(/timed out/i);
 }
 
-const HEALTH_WORKSPACE = {
-    workspace_schema_version: 'fixture',
-    backend_diagnostics: {
-        captured_at: new Date().toISOString(),
-        capacity: 500,
-        total_events: 0,
-        total_occurrences: 0,
-        filtered_events: 0,
-        returned_events: 0,
-        severity_counts: {},
-        component_counts: {},
-        events: []
-    },
-    focused_diagnostics: {},
+const HEALTH_READING = {
+    generated_at: new Date().toISOString(),
     // A start time is what makes Health read the visits since it.
     health: { status: 'healthy', startup_started_at: new Date(Date.now() - 3_600_000).toISOString() },
     connections: null,
-    classifier: {},
-    taxonomy_repair: {},
-    maintenance_coordinator: {},
-    startup_warnings: []
+    measured_problems: []
 };
 
-test("leaving Health cancels its visits read while the body is still arriving", async ({ page }) => {
+test('leaving Health cancels its visits read while the body is still arriving', async ({ page }) => {
     await stallBodies(page, '/api/visits');
-    await replayFeeder(page, 'light', { '/api/diagnostics/workspace': HEALTH_WORKSPACE });
+    await replayFeeder(page, 'light', { '/api/diagnostics/health': HEALTH_READING });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/system-health');
+    await expect(page.getByRole('heading', { level: 1, name: 'Health' })).toBeVisible({ timeout: 15_000 });
+    // The visits are read only once what happened is opened.
+    await page.locator('[data-health-activity] > summary').click();
+    await expectCancelledOnLeaving(page, () => page.locator('#app-sidebar').getByRole('button', { name: 'Settings', exact: true }).click());
+});
+
+test('leaving Health cancels its capture log read while the body is still arriving', async ({ page }) => {
+    await stallBodies(page, '/api/diagnostics/captures/recent');
+    await replayFeeder(page, 'light', { '/api/diagnostics/health': HEALTH_READING });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/system-health');
     await expect(page.getByRole('heading', { level: 1, name: 'Health' })).toBeVisible({ timeout: 15_000 });

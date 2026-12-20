@@ -4,7 +4,8 @@ import type { SystemStatus } from '../api/status';
 import { READ_RETRY_MS, createRetryingReader } from '../app/retrying-reader';
 import type { PollDocument } from '../app/visible-poll';
 import { STATUS_STALE_AFTER_MS, SystemStatusStore } from './system_status.svelte';
-import { createIncidentWorkspaceStore } from './incident_workspace.svelte';
+import { fetchDiagnosticsHealth } from '../api/diagnostics';
+import { HealthReading } from '../health/health-reading.svelte';
 
 /**
  * Random sequences of what the status store and the retrying reader live through, checked after
@@ -173,7 +174,7 @@ describe('the status store, under random sequences', () => {
     });
 });
 
-describe('the retrying reader, driving the shell\'s workspace reads under random sequences', () => {
+describe('the retrying reader, driving Health\'s live reads under random sequences', () => {
     it('reads one at a time, never sooner than the backoff after a failure or a stall, and nothing from before a cancel', async () => {
         const WORKSPACE_TIMEOUT_MS = 15_000;
         for (let seed = 1; seed <= 60; seed += 1) {
@@ -227,7 +228,7 @@ describe('the retrying reader, driving the shell\'s workspace reads under random
                                         failures = 0;
                                         earliestNext = 0;
                                     }
-                                    controller.enqueue(new TextEncoder().encode(JSON.stringify({ backend_diagnostics: { events: [] }, health: { status: 'ok' } })));
+                                    controller.enqueue(new TextEncoder().encode(JSON.stringify({ generated_at: 't', health: { status: 'ok' }, connections: {}, measured_problems: [] })));
                                     controller.close();
                                 } else {
                                     failed(mine);
@@ -240,8 +241,8 @@ describe('the retrying reader, driving the shell\'s workspace reads under random
                 });
                 return Promise.resolve(new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } }));
             }));
-            const store = createIncidentWorkspaceStore();
-            const reader = createRetryingReader({ read: (signal) => store.refresh(200, signal), active: () => wanted });
+            const store = new HealthReading((signal) => fetchDiagnosticsHealth(signal));
+            const reader = createRetryingReader({ read: (signal) => store.refresh(signal), active: () => wanted });
 
             for (let step = 0; step < 80; step += 1) {
                 const action = Math.floor(random() * 7);
@@ -256,13 +257,13 @@ describe('the retrying reader, driving the shell\'s workspace reads under random
                     pending = null;
                     await vi.advanceTimersByTimeAsync(0);
                 } else if (action === 3) {
-                    // An access change, as App does it: the reader and the store both let go.
+                    // The page closes, or access changes: the reader and the reading both let go.
                     generation += 1;
                     failures = 0;
                     earliestNext = 0;
                     requestedSinceCancel = false;
                     reader.cancel();
-                    store.clear();
+                    store.stop();
                     pending = null;
                     await vi.advanceTimersByTimeAsync(0);
                 } else if (action === 4) {
@@ -280,7 +281,7 @@ describe('the retrying reader, driving the shell\'s workspace reads under random
                 expect(violations, `seed ${seed} step ${step}`).toEqual([]);
             }
             reader.cancel();
-            store.clear();
+            store.stop();
             await vi.advanceTimersByTimeAsync(0);
             expect(inFlight, `seed ${seed}: nothing left open after a cancel`).toBe(0);
         }

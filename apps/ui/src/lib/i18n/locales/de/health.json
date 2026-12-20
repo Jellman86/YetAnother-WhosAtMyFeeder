@@ -1,0 +1,73 @@
+{
+  "system": {
+    "refresh_effect": "Liest den aktuellen Zustand aller Teile erneut.",
+    "connections_title": "Verbindungen",
+    "measured_note": "Jedes Problem steht nur hier, solange es gerade gemessen wird, und verschwindet von selbst, sobald seine Prüfung wieder besteht.",
+    "what_to_do": "Was zu tun ist: {action}"
+  },
+  "captures": {
+    "title": "Neueste Aufnahmeprotokolle",
+    "description": "Wie jede der neuesten Aufnahmen verarbeitet wurde. Öffnen Sie eine für ihr Protokoll.",
+    "filter_label": "Angezeigte Aufnahmen",
+    "filter": {
+      "all": "Alle",
+      "bird": "Vögel",
+      "garden": "Garten"
+    },
+    "kind": {
+      "bird": "Vogel",
+      "garden": "Garten"
+    },
+    "loading": "Die neuesten Aufnahmen werden gelesen…",
+    "empty": {
+      "all": "Noch keine Aufnahmen. Jede neue Vogel- oder Garten-Aufnahme erscheint hier mit ihrem Protokoll.",
+      "bird": "Noch keine Vogelaufnahmen. Jede neue erscheint hier mit ihrem Protokoll.",
+      "garden": "Noch keine Garten-Aufnahmen. Jede neue erscheint hier mit ihrem Protokoll."
+    },
+    "failed": "Die Liste der Aufnahmen konnte nicht gelesen werden. Prüfen Sie die Verbindung und versuchen Sie es erneut.",
+    "stale": "Die letzte Aktualisierung ist fehlgeschlagen. Dies ist die Liste von {at}.",
+    "steps_recorded": "{count, plural, one {# Schritt aufgezeichnet} other {# Schritte aufgezeichnet}}",
+    "reconstructed": "Aus dem Gespeicherten rekonstruiert",
+    "has_issues": "Ein Schritt ist fehlgeschlagen oder wurde zurückgehalten",
+    "unnamed": "Ohne Namen",
+    "outcome": {
+      "identified": "Benannt",
+      "unknown_bird": "Unbekannter Vogel",
+      "manual_confirmed": "Von Ihnen benannt",
+      "hidden": "Ausgeblendet",
+      "pending": "Wartet auf Ihre Entscheidung",
+      "confirmed": "Bestätigt",
+      "dismissed": "Verworfen"
+    }
+  },
+  "activity": {
+    "show": "Zeigen, was seit dem Start dieser Instanz passiert ist",
+    "visits_failed": "Die aufgezeichneten Besuche konnten nicht gelesen werden, daher sind nur gefilterte und übersprungene Ereignisse zu sehen. Aktualisieren Sie, um es erneut zu versuchen."
+  },
+  "snapshot": {
+    "title": "Systemabbild",
+    "description": "Alles, was „Zustand“ liest, in einer JSON-Datei zum Anhängen an Ihre Hilfeanfrage.",
+    "show": "Abbild erstellen und ansehen",
+    "privacy": "Eingerichtete Passwörter und Schlüssel entfernt der Server. Das Abbild nennt aber Ihre Kameras sowie Ihre Frigate- und MQTT-Adressen. Teilen Sie es nur mit Personen, denen Sie vertrauen.",
+    "generate": "Neues Abbild erstellen",
+    "generating": "Wird erstellt…",
+    "not_generated": "Noch kein Abbild. Es wird nichts gelesen, bis Sie eines erstellen.",
+    "failed": "Das Abbild konnte nicht erstellt werden. Prüfen Sie die Verbindung und versuchen Sie es erneut.",
+    "generated": "Erstellt um {at} von YA-WAMF {version}",
+    "copy": "JSON kopieren",
+    "copied": "Kopiert",
+    "copy_failed": "Der Browser hat das Kopieren nicht erlaubt. Laden Sie stattdessen die Datei herunter oder markieren und kopieren Sie den Text unten.",
+    "download": "JSON herunterladen",
+    "viewer_label": "JSON des Abbilds"
+  },
+  "legacy": {
+    "found": "Dieser Browser enthält noch Diagnosedaten, die er gespeichert hat, bevor Zustand sie vom Server las. Es kommt nichts mehr hinzu.",
+    "download": "Gespeicherte Diagnosedaten herunterladen",
+    "remove": "Aus diesem Browser entfernen",
+    "remove_effect": "Löscht sie aus diesem Browser. Das kann nicht rückgängig gemacht werden.",
+    "confirm_title": "Gespeicherte Diagnosedaten entfernen?",
+    "confirm_message": "Die Diagnosedaten, die dieser Browser gespeichert hat, bevor Zustand sie vom Server las, werden gelöscht. Das kann nicht rückgängig gemacht werden. Laden Sie sie vorher herunter, falls Sie sie noch brauchen.",
+    "confirm": "Gespeicherte Diagnosedaten entfernen",
+    "remove_failed": "Der Browser hat das Entfernen nicht erlaubt, die Daten sind also noch gespeichert. Laden Sie die Seite neu und versuchen Sie es erneut."
+  }
+}

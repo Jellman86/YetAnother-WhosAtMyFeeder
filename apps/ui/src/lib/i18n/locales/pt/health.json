@@ -1,0 +1,73 @@
+{
+  "system": {
+    "refresh_effect": "Lê de novo o estado atual de cada parte.",
+    "connections_title": "Conexões",
+    "measured_note": "Cada problema aparece só enquanto é medido agora e some sozinho quando a verificação volta a passar.",
+    "what_to_do": "O que fazer: {action}"
+  },
+  "captures": {
+    "title": "Registros de capturas recentes",
+    "description": "Como cada uma das capturas mais recentes foi tratada. Abra uma para ver o registro.",
+    "filter_label": "Capturas exibidas",
+    "filter": {
+      "all": "Tudo",
+      "bird": "Aves",
+      "garden": "Jardim"
+    },
+    "kind": {
+      "bird": "Ave",
+      "garden": "Jardim"
+    },
+    "loading": "Lendo as capturas mais recentes…",
+    "empty": {
+      "all": "Ainda não há capturas. Cada nova captura de ave ou do Jardim aparece aqui com o registro.",
+      "bird": "Ainda não há capturas de aves. Cada nova aparece aqui com o registro.",
+      "garden": "Ainda não há capturas do Jardim. Cada nova aparece aqui com o registro."
+    },
+    "failed": "Não foi possível ler a lista de capturas. Verifique a conexão e tente de novo.",
+    "stale": "A última atualização falhou, então esta é a lista lida às {at}.",
+    "steps_recorded": "{count, plural, one {# etapa registrada} other {# etapas registradas}}",
+    "reconstructed": "Reconstruído a partir do que foi salvo",
+    "has_issues": "Uma etapa falhou ou ficou retida",
+    "unnamed": "Sem nome",
+    "outcome": {
+      "identified": "Com nome",
+      "unknown_bird": "Ave desconhecida",
+      "manual_confirmed": "Nomeada por você",
+      "hidden": "Oculta",
+      "pending": "Aguardando sua decisão",
+      "confirmed": "Confirmada",
+      "dismissed": "Descartada"
+    }
+  },
+  "activity": {
+    "show": "Mostrar o que aconteceu desde que esta instância foi iniciada",
+    "visits_failed": "Não foi possível ler as visitas registradas, então só aparecem os eventos filtrados e ignorados. Atualize para tentar de novo."
+  },
+  "snapshot": {
+    "title": "Instantâneo do sistema",
+    "description": "Tudo o que Saúde lê, em um arquivo JSON para anexar quando você pedir ajuda.",
+    "show": "Gerar e ver um instantâneo",
+    "privacy": "O servidor remove as senhas e chaves configuradas. Mesmo assim, ele nomeia suas câmeras e seus endereços do Frigate e do MQTT, então compartilhe só com alguém de confiança.",
+    "generate": "Gerar um novo instantâneo",
+    "generating": "Gerando…",
+    "not_generated": "Ainda não há instantâneo. Nada é lido até você gerar um.",
+    "failed": "Não foi possível gerar o instantâneo. Verifique a conexão e tente de novo.",
+    "generated": "Gerado às {at} pelo YA-WAMF {version}",
+    "copy": "Copiar JSON",
+    "copied": "Copiado",
+    "copy_failed": "O navegador não permitiu copiar. Baixe o arquivo ou selecione o texto abaixo e copie-o.",
+    "download": "Baixar JSON",
+    "viewer_label": "JSON do instantâneo"
+  },
+  "legacy": {
+    "found": "Este navegador ainda guarda diagnósticos salvos antes de Saúde passar a lê-los do servidor. Nada mais é adicionado a eles.",
+    "download": "Baixar os diagnósticos salvos",
+    "remove": "Remover deste navegador",
+    "remove_effect": "Apaga-os deste navegador. Isso não pode ser desfeito.",
+    "confirm_title": "Remover os diagnósticos salvos?",
+    "confirm_message": "Os diagnósticos que este navegador salvou antes de Saúde passar a lê-los do servidor são apagados. Isso não pode ser desfeito, então baixe-os antes se puder precisar deles.",
+    "confirm": "Remover os diagnósticos salvos",
+    "remove_failed": "Este navegador não permitiu removê-los, então eles continuam salvos. Recarregue a página e tente de novo."
+  }
+}

@@ -43,11 +43,10 @@ Health diagnostics may include:
 
 Health diagnostics are stored separately from aggregate telemetry so recurring failures can be grouped without mixing them into feature-adoption metrics.
 
-A support bundle is separate from both opt-in reports. **Health → Diagnostics export**
-creates an owner-requested file with current server evidence and any notes you entered. It does
-not automatically upload that file to the project. Read the file before attaching it publicly;
-its operational context and your own notes have a different scope from anonymous aggregate
-telemetry. See [Diagnostics](../troubleshooting/diagnostics.md#capture-current-evidence-for-a-report).
+A system snapshot is separate from both opt-in reports. **Health → System snapshot** builds an
+owner-requested file with current server evidence when you ask for it. It does not automatically
+upload that file to the project. Read the file before attaching it publicly; its operational
+context has a different scope from anonymous aggregate telemetry. See [Diagnostics](../troubleshooting/diagnostics.md#capture-current-evidence-for-a-report).
 
 ## The About page's install count
 
