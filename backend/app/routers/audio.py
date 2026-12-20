@@ -45,6 +45,7 @@ from app.utils.calendar_day import (
 )
 from app.utils.language import get_user_language
 from app.utils.timezone import calendar_timezone
+from app.services.owner_species_names import load_manual_common_name_overrides
 from app.utils.audio_localization import localize_audio_detections, scientific_names_known_as
 from app.utils.canonical_species import should_hide_species_label
 from app.utils.api_datetime import parse_storage_datetime, serialize_api_datetime
@@ -182,6 +183,9 @@ class AudioDetectionResponse(BaseModel):
 
 class AudioHistoryDetectionResponse(AudioDetectionResponse):
     id: int
+    scientific_name: str | None = Field(
+        default=None, description="The species heard, for opening its details; null when BirdNET-Go sent none."
+    )
     matched_visual_event_id: str | None = None
 
 
@@ -421,9 +425,10 @@ async def _names_known_as(
     if not (species and species.strip()) and not (search and search.strip()):
         return frozenset(), frozenset()
     heard = await repo.heard_scientific_names()
+    _, owner_names = await load_manual_common_name_overrides(repo.db, scientific_names=heard)
     return (
-        await scientific_names_known_as(species, lang, heard),
-        await scientific_names_known_as(search, lang, heard),
+        await scientific_names_known_as(species, lang, heard, owner_names=owner_names),
+        await scientific_names_known_as(search, lang, heard, owner_names=owner_names),
     )
 
 
@@ -553,7 +558,6 @@ async def get_audio_history(
     await localize_audio_detections(result["items"], lang)
 
     for detection in result["items"]:
-        detection.pop("scientific_name", None)
         detection.pop("_mapping_keys", None)
         if hide_sensor:
             detection["sensor_id"] = None

@@ -10,20 +10,26 @@ export interface RowFigure {
 
 interface RankedRow {
     species: string;
+    scientific_name?: string | null;
     count: number;
     audio_only?: boolean;
 }
 
 /**
  * What the row a species dialog was opened from said. Null when no row names the species or the
- * row was only heard, so the dialog never repeats a figure the reader was not shown.
+ * row was only heard, so the dialog never repeats a figure the reader was not shown. The scientific
+ * name, where there is one, finds the row again after an owner renames the species in the dialog.
  */
 export function rowFigureFor(
     rows: readonly RankedRow[],
     species: string | null,
-    view: { countsAreVisits: boolean; span: RowSpan | undefined }
+    view: { countsAreVisits: boolean; span: RowSpan | undefined },
+    scientificName: string | null = null
 ): RowFigure | null {
-    const row = species === null ? undefined : rows.find((entry) => entry.species === species);
+    const row = species === null
+        ? undefined
+        : (scientificName ? rows.find((entry) => entry.scientific_name === scientificName) : undefined)
+            ?? rows.find((entry) => entry.species === species);
     // Without a span the figure has no window to name, so it is not repeated.
     if (!row || row.audio_only || !Number.isFinite(row.count) || view.span === undefined) return null;
     return { unit: view.countsAreVisits ? 'visits' : 'detections', count: row.count, span: view.span };

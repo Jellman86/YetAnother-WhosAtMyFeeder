@@ -5109,13 +5109,38 @@ class DetectionRepository:
 
         return result
 
-    async def update_common_name_for_scientific_name(self, scientific_name: str, common_name: str | None) -> None:
-        """Apply one effective taxonomy name to existing detections."""
-        await self.db.execute(
-            """UPDATE detections SET common_name = ?
-               WHERE LOWER(scientific_name) = LOWER(?)""",
-            (common_name, scientific_name),
-        )
+    async def apply_owner_common_name(
+        self,
+        scientific_name: str,
+        *,
+        owner_name: str | None,
+        provider_name: str | None,
+        previous_owner_name: str | None,
+    ) -> None:
+        """Carry a species' new name, or its own name back, into the captures stored under it.
+
+        With no provider name, a capture's own common name is the only record of what it was called,
+        so only captures stored under the owner's earlier name are touched. Every screen puts the
+        owner's name first when it reads, so nothing on show depends on the rest being rewritten.
+        """
+        common_name = owner_name or provider_name
+        if provider_name:
+            await self.db.execute(
+                "UPDATE detections SET common_name = ? WHERE LOWER(scientific_name) = LOWER(?)",
+                (common_name, scientific_name),
+            )
+        elif previous_owner_name:
+            await self.db.execute(
+                "UPDATE detections SET common_name = ? WHERE LOWER(scientific_name) = LOWER(?) AND common_name = ?",
+                (common_name, scientific_name, previous_owner_name),
+            )
+        if previous_owner_name:
+            # Captures taken while the bird was renamed were stored under that name.
+            await self.db.execute(
+                """UPDATE detections SET display_name = COALESCE(?, scientific_name)
+                   WHERE LOWER(scientific_name) = LOWER(?) AND display_name = ?""",
+                (common_name, scientific_name, previous_owner_name),
+            )
 
     async def resolve_species_aliases(self, species_name: str, language: str | None = None) -> dict:
         """Resolve a species identifier into taxonomy metadata and matching display labels.

@@ -40,7 +40,7 @@ it('reads the shown history again, once, in the language just chosen', async () 
     const versionBefore = store.mutationVersion;
 
     activateApiLanguage('ru');
-    store.languageChanged();
+    store.namesChanged();
 
     await vi.waitFor(() => expect(store.detections[0].common_name).toBe('Большая синица'));
     await vi.waitFor(() => expect(store.isLoading).toBe(false));
@@ -61,7 +61,7 @@ it('reads again when the language changes while a read is on its way', async () 
     await vi.waitFor(() => expect(fetchEvents).toHaveBeenCalledTimes(1));
 
     activateApiLanguage('ru');
-    store.languageChanged();
+    store.namesChanged();
     answerEnglish([{ ...greatTit(), common_name: 'Great Tit' }]);
 
     await vi.waitFor(() => expect(store.isLoading).toBe(false));
@@ -74,7 +74,7 @@ it('keeps what an edit changed and drops only the names it was written in', asyn
     store.updateDetection({ frigate_event: 'great-tit', is_favorite: true, common_name: 'Great Tit', audio_species: 'Great Tit' } as never);
 
     activateApiLanguage('ru');
-    store.languageChanged();
+    store.namesChanged();
 
     const patch = store.getDetectionPatch('great-tit');
     expect(patch).toMatchObject({ is_favorite: true });
@@ -92,7 +92,7 @@ it('waits for a view to open before reading in the new language', async () => {
     close();
 
     activateApiLanguage('ru');
-    store.languageChanged();
+    store.namesChanged();
     expect(fetchEvents).toHaveBeenCalledTimes(1);
 
     store.follow();

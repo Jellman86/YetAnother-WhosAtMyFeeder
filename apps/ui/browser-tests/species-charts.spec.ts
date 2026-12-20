@@ -75,6 +75,8 @@ test.beforeEach(async ({ page }) => {
             else await route.fulfill({ contentType: 'image/svg+xml', body: pixel });
         } else if (path.includes('/species/') && path.endsWith('/info')) {
             await route.fulfill({ json: {} });
+        } else if (path === '/api/taxonomy/lineage') {
+            await route.fulfill({ status: 404, json: {} });
         } else {
             throw new Error(`Unexpected species fixture API request: ${route.request().url()}`);
         }

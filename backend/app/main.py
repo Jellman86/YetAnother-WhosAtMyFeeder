@@ -616,12 +616,21 @@ async def lifespan(app: FastAPI):
             startup_phase="database",
             startup_progress=70,
         )
+        from app.services.species_catalog_overrides import warm_owner_names_cache
         from app.services.species_catalog_resolver import species_catalog_resolver
 
         await _run_lifecycle_phase(
             app,
             "bird_output_groups_init",
             lambda: asyncio.to_thread(species_catalog_resolver.warm_output_groups),
+            fatal=False,
+            startup_phase="database",
+            startup_progress=70,
+        )
+        await _run_lifecycle_phase(
+            app,
+            "owner_species_names_init",
+            lambda: asyncio.to_thread(warm_owner_names_cache),
             fatal=False,
             startup_phase="database",
             startup_progress=70,

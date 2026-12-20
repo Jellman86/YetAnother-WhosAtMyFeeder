@@ -15,6 +15,7 @@
     import RecordDialogs from '../components/RecordDialogs.svelte';
     import type { RecordVideo } from '../components/record-video';
     import { detectionsStore } from '../stores/detections.svelte';
+    import { rereadWhenNamesChange } from '../i18n/api-language.svelte';
     import { blockShownSpecies, undoOwnerDecision } from '../utils/species-block';
     import { authStore } from '../stores/auth.svelte';
     import { getErrorMessage, isTransientRequestError } from '../utils/error-handling';
@@ -75,9 +76,19 @@
     let selectedEvent = $state<Detection | null>(null);
     let video = $state.raw<RecordVideo | null>(null);
     let selectedSpecies = $state<string | null>(null);
+    let selectedScientificName = $state<string | null>(null);
     let openingEvent = $state<string | null>(null);
     let portraitRefresh = $state(0);
     let portraitGeneration = 0;
+
+    function openSpecies(name: string, scientificName?: string | null): void {
+        selectedSpecies = name;
+        selectedScientificName = scientificName ?? null;
+    }
+
+    rereadWhenNamesChange(() => {
+        portraitRefresh += 1;
+    });
 
     async function openVisit(frigateEvent: string) {
         if (openingEvent) return;
@@ -248,7 +259,7 @@
                     {communityInstalls}
                     {openingEvent}
                     onopenvisit={openVisit}
-                    onopenspecies={(name) => (selectedSpecies = name)}
+                    onopenspecies={openSpecies}
                 />
             {:else}
                 <FeederPortraitPlaceholder failed={portraitFailed} withCommunity={communityInstalls !== null} withPicture={expectPortraitPicture} />
@@ -342,7 +353,7 @@
 <RecordDialogs
     bind:record={selectedEvent}
     bind:video
-    onViewSpecies={(species: string) => (selectedSpecies = species)}
+    onViewSpecies={(species: string, scientificName?: string | null) => openSpecies(species, scientificName)}
     onDeleteSuccess={(frigateEvent: string) => forgetVisit(frigateEvent)}
     onHideSuccess={(frigateEvent: string, _time: string | undefined, isHidden: boolean) => {
         if (isHidden) forgetVisit(frigateEvent);
@@ -359,9 +370,15 @@
     }}
 />
 {#if selectedSpecies}
-    <LazyModal loader={loadSpeciesDetailModal} onclose={() => (selectedSpecies = null)}>
+    <LazyModal loader={loadSpeciesDetailModal} onclose={() => { selectedSpecies = null; selectedScientificName = null; }}>
         {#snippet children(SpeciesDetailModal)}
-            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies} onclose={() => (selectedSpecies = null)} />{/if}
+            {#if selectedSpecies}
+                <SpeciesDetailModal
+                    speciesName={selectedSpecies}
+                    scientificName={selectedScientificName}
+                    onclose={() => { selectedSpecies = null; selectedScientificName = null; }}
+                />
+            {/if}
         {/snippet}
     </LazyModal>
 {/if}

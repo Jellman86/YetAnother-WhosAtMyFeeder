@@ -18,9 +18,9 @@ describe('Notable nearby opens the species card', () => {
 
     it('the dashboard routes it into its existing species modal', () => {
         expect(dashboardSource).toContain('onselectspecies={(species, code, observations) => openSpecies(species, code, observations)}');
-        expect(dashboardSource).toContain('<SpeciesDetailModal speciesName={selectedSpecies} ebirdSpeciesCode={selectedEbirdCode} ebirdNotableObservations={selectedNotableObservations}');
+        expect(dashboardSource).toContain('<SpeciesDetailModal speciesName={selectedSpecies} scientificName={selectedScientificName} ebirdSpeciesCode={selectedEbirdCode} ebirdNotableObservations={selectedNotableObservations}');
         // Any other way into the card carries no code or notable seed, and closing clears both.
-        expect(dashboardSource).toContain('onViewSpecies={(species: string) => openSpecies(species)}');
+        expect(dashboardSource).toContain('onViewSpecies={(species: string, scientificName?: string | null) => openSpecies(species, undefined, undefined, scientificName)}');
         expect(dashboardSource).toContain('selectedEbirdCode = null;');
         expect(dashboardSource).toContain('selectedNotableObservations = null;');
     });

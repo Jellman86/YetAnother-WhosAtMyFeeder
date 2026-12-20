@@ -39,6 +39,9 @@ export function heardFor(
     if (row.scientific_name) {
         const byScientificName = lookup.get(`sci:${row.scientific_name.toLowerCase()}`);
         if (byScientificName) return byScientificName;
+        const byName = row.species ? lookup.get(`nm:${row.species.toLowerCase()}`) : undefined;
+        // Two species with distinct scientific names sharing a custom name are not the same bird.
+        return byName && !byName.scientific_name ? byName : undefined;
     }
     if (row.species) return lookup.get(`nm:${row.species.toLowerCase()}`);
     return undefined;

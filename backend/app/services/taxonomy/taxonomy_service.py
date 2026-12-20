@@ -7,7 +7,9 @@ import structlog
 
 from app.services.localized_names import localized_names
 from app.services.model_output_mapping import model_output_mapping
+from app.services.owner_species_names import cached_names_of_species, owner_name_for
 from app.services.species_reference import species_reference
+from collections.abc import Iterable
 from typing import Any, Optional, Dict
 from datetime import datetime
 from app.database import pooled_connection_held, get_db
@@ -184,24 +186,40 @@ class TaxonomyService:
         )
         has_distinct_mapped_taxon = bool(mapped_taxon and mapped_taxon.casefold() != query_name.strip().casefold())
 
+        # A row holding only the owner's name, kept as the answer if no provider can describe the bird.
+        owner_named: Optional[Dict[str, Any]] = None
+
         # 1. Check Cache (skip if forcing refresh)
-        if not force_refresh:
+        if force_refresh:
+            cached = await self._get_from_cache(query_name, db=db)
+            if cached and "provider_lookup_due" in cached:
+                owner_named = cached
+        else:
             if has_distinct_mapped_taxon and mapped_taxon:
                 cached_mapped = await self._get_from_cache(mapped_taxon, db=db)
                 if cached_mapped:
-                    if not cached_mapped.get("is_not_found"):
+                    if cached_mapped.get("provider_lookup_due"):
+                        owner_named = cached_mapped
+                    elif not cached_mapped.get("is_not_found"):
                         return cached_mapped
-                    if str(cached_mapped.get("scientific_name") or "").strip().casefold() == mapped_taxon.casefold():
+                    elif str(cached_mapped.get("scientific_name") or "").strip().casefold() == mapped_taxon.casefold():
                         return _not_found(query_name)
-            cached = await self._get_from_cache(query_name, db=db)
+            cached = None if owner_named else await self._get_from_cache(query_name, db=db)
             if cached:
                 if cached.get("is_not_found"):
                     # A known model output mapping supersedes a previously recorded miss
                     # for the raw label (e.g. dropped apostrophes like "Krupers nuthatch").
                     if not has_distinct_mapped_taxon:
                         return _not_found(query_name)
+                elif cached.get("provider_lookup_due"):
+                    owner_named = cached
                 else:
                     return cached
+
+        if owner_named:
+            # Providers know the bird, not the name the owner gave it (#1326).
+            query_name = str(owner_named["scientific_name"])
+            mapped_taxon, has_distinct_mapped_taxon = None, False
 
         # 2. Lookup from iNaturalist (Base)
         # We always need iNat for the taxa_id and scientific name structure
@@ -235,6 +253,12 @@ class TaxonomyService:
                 break
             if result:
                 break
+
+        if not result and owner_named:
+            if not lookup_unavailable:
+                # Remembers when it was asked, so every visit does not ask again.
+                await self._save_to_cache(_not_found(query_name), db=db)
+            return owner_named
 
         if not result:
             # The bundled reference answers when the network could not. It is
@@ -314,7 +338,76 @@ class TaxonomyService:
 
         # 4. Save Success to Cache
         await self._save_to_cache(result, db=db, replace_negative_name=query_name)
+        owner_override = await self._preserve_owner_override_on_resolved(result, owner_named=owner_named, db=db)
+        if owner_override:
+            result["common_name"] = owner_override
         return result
+
+    async def _preserve_owner_override_on_resolved(
+        self,
+        result: Dict[str, Any],
+        *,
+        owner_named: Optional[Dict[str, Any]],
+        db: Optional[aiosqlite.Connection] = None,
+    ) -> Optional[str]:
+        """Keep an owner's rename attached when a provider resolves under a canonical synonym or casing."""
+        canonical_sci = str(result.get("scientific_name") or "").strip()
+        if not canonical_sci:
+            return owner_named["common_name"] if owner_named else None
+
+        async def _apply(conn: aiosqlite.Connection) -> Optional[str]:
+            override = (
+                str(owner_named["common_name"]).strip() if owner_named and owner_named.get("common_name") else None
+            )
+            if not override:
+                override = await owner_name_for(conn, canonical_sci)
+            if not override:
+                return None
+
+            await conn.execute(
+                "UPDATE taxonomy_cache SET manual_common_name = ?, is_not_found = 0 WHERE LOWER(scientific_name) = LOWER(?)",
+                (override, canonical_sci),
+            )
+            if owner_named:
+                placeholder_sci = str(owner_named.get("scientific_name") or "").strip()
+                if placeholder_sci and placeholder_sci != canonical_sci:
+                    if placeholder_sci.casefold() == canonical_sci.casefold():
+                        # Case-only duplicate placeholder: drop it so only the canonical row remains.
+                        await conn.execute(
+                            """DELETE FROM taxonomy_cache
+                               WHERE scientific_name = ? AND common_name IS NULL AND taxa_id IS NULL""",
+                            (placeholder_sci,),
+                        )
+                    else:
+                        # Synonym placeholder (e.g. Corvus monedula -> Coloeus monedula): populate
+                        # taxon and provider fields so future lookups hit cache and stay linked.
+                        await conn.execute(
+                            """UPDATE taxonomy_cache
+                               SET common_name = COALESCE(?, common_name),
+                                   taxa_id = COALESCE(?, taxa_id),
+                                   thumbnail_url = COALESCE(thumbnail_url, ?),
+                                   manual_common_name = ?,
+                                   is_not_found = 0,
+                                   last_updated = ?
+                               WHERE LOWER(scientific_name) = LOWER(?)""",
+                            (
+                                result.get("common_name"),
+                                result.get("taxa_id"),
+                                result.get("thumbnail_url"),
+                                override,
+                                datetime.now(),
+                                placeholder_sci,
+                            ),
+                        )
+            return override
+
+        if db is not None:
+            return await _apply(db)
+        async with get_db() as conn:
+            override = await _apply(conn)
+            if override:
+                await conn.commit()
+            return override
 
     async def _get_from_cache(self, name: str, db: Optional[aiosqlite.Connection] = None) -> Optional[Dict]:
         """Check the local taxonomy_cache table."""
@@ -331,7 +424,8 @@ class TaxonomyService:
     async def _query_cache(self, db: aiosqlite.Connection, name: str) -> Optional[Dict]:
         async with db.execute(
             """SELECT scientific_name, COALESCE(manual_common_name, common_name), taxa_id,
-                      is_not_found, thumbnail_url, last_updated
+                      is_not_found, thumbnail_url, last_updated,
+                      manual_common_name IS NOT NULL AND common_name IS NULL AND taxa_id IS NULL
                FROM taxonomy_cache
                WHERE LOWER(scientific_name) = LOWER(?)
                   OR LOWER(common_name) = LOWER(?)
@@ -345,13 +439,16 @@ class TaxonomyService:
                 if bool(row[3]) and _negative_entry_expired(row[5]):
                     # Report a miss so the caller looks the species up again.
                     return None
-                return {
+                found = {
                     "scientific_name": row[0],
                     "common_name": row[1],
                     "taxa_id": row[2],
                     "is_not_found": bool(row[3]),
                     "thumbnail_url": row[4],
                 }
+                if row[6]:
+                    found["provider_lookup_due"] = _negative_entry_expired(row[5])
+                return found
         return None
 
     async def _save_to_cache(
@@ -393,7 +490,9 @@ class TaxonomyService:
                    -- it turns an offered species into an empty filter (#301).
                    taxa_id = COALESCE(excluded.taxa_id, taxonomy_cache.taxa_id),
                    is_not_found = CASE
-                       WHEN taxonomy_cache.taxa_id IS NOT NULL AND excluded.taxa_id IS NULL
+                       -- Nor may it hide the name an owner gave a bird (#1326).
+                       WHEN (taxonomy_cache.taxa_id IS NOT NULL OR taxonomy_cache.manual_common_name IS NOT NULL)
+                           AND excluded.taxa_id IS NULL
                            THEN taxonomy_cache.is_not_found
                        ELSE excluded.is_not_found
                    END,
@@ -477,38 +576,44 @@ class TaxonomyService:
             raise TaxonomyLookupUnavailable(str(e)) from e
 
     async def get_canonical_english_name(
-        self, taxa_id: int, db: Optional[aiosqlite.Connection] = None
+        self, taxa_id: int, db: Optional[aiosqlite.Connection] = None, *, owner_name: bool = True
     ) -> Optional[str]:
         """Return the canonical English common name from taxonomy_cache for a taxa_id.
 
         This is the authoritative English name stored at classification/taxonomy time,
         used to normalize display when the detection row may have been stored with a
-        non-English common_name (e.g. after a language switch).
+        non-English common_name (e.g. after a language switch). `owner_name=False` leaves
+        the owner's rename out, for showing what a species is called without it.
         """
         if not taxa_id:
             return None
         try:
             if db:
-                return await self._query_canonical_english(db, taxa_id)
+                return await self._query_canonical_english(db, taxa_id, owner_name=owner_name)
             async with get_db() as conn:
-                return await self._query_canonical_english(conn, taxa_id)
+                return await self._query_canonical_english(conn, taxa_id, owner_name=owner_name)
         except Exception as e:
             log.warning("Canonical English name lookup failed", taxa_id=taxa_id, error=str(e))
         return None
 
-    async def _query_canonical_english(self, db: aiosqlite.Connection, taxa_id: int) -> Optional[str]:
+    async def _query_canonical_english(
+        self, db: aiosqlite.Connection, taxa_id: int, *, owner_name: bool
+    ) -> Optional[str]:
         async with db.execute(
-            """SELECT COALESCE(manual_common_name, common_name)
+            """SELECT COALESCE(CASE WHEN ? THEN manual_common_name END, common_name)
                FROM taxonomy_cache WHERE taxa_id = ? AND is_not_found = 0 LIMIT 1""",
-            (taxa_id,),
+            (owner_name, taxa_id),
         ) as cursor:
             row = await cursor.fetchone()
         return row[0] if row and row[0] else None
 
     async def get_common_name_override(
         self, scientific_name: str, db: aiosqlite.Connection
-    ) -> Optional[Dict[str, Optional[str]]]:
-        """Return provider, manual, and effective names for a cached taxon."""
+    ) -> Dict[str, Optional[str]]:
+        """Return provider, manual, and effective names for a species, cached yet or not.
+
+        The owner's name may have been given under another spelling of the scientific name.
+        """
         async with db.execute(
             """SELECT scientific_name, common_name, manual_common_name
                FROM taxonomy_cache
@@ -517,13 +622,13 @@ class TaxonomyService:
             (scientific_name,),
         ) as cursor:
             row = await cursor.fetchone()
-        if not row:
-            return None
+        stored_name, provider_name, manual_name = row if row else (scientific_name, None, None)
+        manual_name = manual_name or await owner_name_for(db, scientific_name)
         return {
-            "scientific_name": row[0],
-            "provider_common_name": row[1],
-            "manual_common_name": row[2],
-            "effective_common_name": row[2] or row[1],
+            "scientific_name": stored_name,
+            "provider_common_name": provider_name,
+            "manual_common_name": manual_name,
+            "effective_common_name": manual_name or provider_name,
         }
 
     async def set_common_name_override(
@@ -531,37 +636,63 @@ class TaxonomyService:
         scientific_name: str,
         common_name: str,
         db: aiosqlite.Connection,
-    ) -> Optional[Dict[str, Optional[str]]]:
-        """Set a manual name without replacing provider-owned taxonomy data."""
-        cursor = await db.execute(
-            """UPDATE taxonomy_cache SET manual_common_name = ?
-               WHERE LOWER(scientific_name) = LOWER(?) AND is_not_found = 0""",
-            (common_name, scientific_name),
-        )
-        try:
-            if cursor.rowcount == 0:
-                return None
-        finally:
+        *,
+        catalogue_names: Optional[Iterable[str]] = None,
+        mirror_to_catalogue: bool = True,
+    ) -> Dict[str, Optional[str]]:
+        """Set a manual name without replacing provider-owned taxonomy data.
+
+        A bird only ever heard, or only reported nearby, has no cached row, so naming one keeps a
+        row with nothing but the name in it. Without a time of its own, that row still lets the
+        first provider lookup describe the bird.
+        """
+        for name in await cached_names_of_species(db, scientific_name, catalogue_names=catalogue_names):
+            cursor = await db.execute(
+                """UPDATE taxonomy_cache SET manual_common_name = ?, is_not_found = 0
+                   WHERE LOWER(scientific_name) = LOWER(?)""",
+                (common_name, name),
+            )
+            stored = cursor.rowcount > 0
             await cursor.close()
-        await self._mirror_override_to_catalogue(scientific_name, common_name)
+            if not stored:
+                await db.execute(
+                    """INSERT INTO taxonomy_cache (scientific_name, manual_common_name, is_not_found, last_updated)
+                       VALUES (?, ?, 0, NULL)""",
+                    (name, common_name),
+                )
+        if mirror_to_catalogue:
+            await self.mirror_override_to_catalogue(scientific_name, common_name)
         return await self.get_common_name_override(scientific_name, db)
 
     async def clear_common_name_override(
-        self, scientific_name: str, db: aiosqlite.Connection
-    ) -> Optional[Dict[str, Optional[str]]]:
-        """Clear a manual name and expose the provider value again."""
-        cursor = await db.execute(
-            """UPDATE taxonomy_cache SET manual_common_name = NULL
-               WHERE LOWER(scientific_name) = LOWER(?) AND is_not_found = 0""",
-            (scientific_name,),
-        )
-        try:
-            if cursor.rowcount == 0:
-                return None
-        finally:
-            await cursor.close()
-        await self._mirror_override_to_catalogue(scientific_name, None)
+        self,
+        scientific_name: str,
+        db: aiosqlite.Connection,
+        *,
+        catalogue_names: Optional[Iterable[str]] = None,
+        mirror_to_catalogue: bool = True,
+    ) -> Dict[str, Optional[str]]:
+        """Clear a manual name and expose the provider value again.
+
+        A row that held nothing else goes with it, so the species is as unknown as it was before.
+        """
+        for name in await cached_names_of_species(db, scientific_name, catalogue_names=catalogue_names):
+            await db.execute(
+                """DELETE FROM taxonomy_cache
+                   WHERE LOWER(scientific_name) = LOWER(?) AND manual_common_name IS NOT NULL
+                     AND common_name IS NULL AND taxa_id IS NULL AND thumbnail_url IS NULL""",
+                (name,),
+            )
+            await db.execute(
+                "UPDATE taxonomy_cache SET manual_common_name = NULL WHERE LOWER(scientific_name) = LOWER(?)",
+                (name,),
+            )
+        if mirror_to_catalogue:
+            await self.mirror_override_to_catalogue(scientific_name, None)
         return await self.get_common_name_override(scientific_name, db)
+
+    async def mirror_override_to_catalogue(self, scientific_name: str, common_name: Optional[str]) -> None:
+        await self._mirror_override_to_catalogue(scientific_name, common_name)
 
     async def _mirror_override_to_catalogue(self, scientific_name: str, common_name: Optional[str]) -> None:
         """Record the rename in the catalogue, against the species it names.
@@ -592,17 +723,21 @@ class TaxonomyService:
             log.debug("Owner rename not mirrored to the catalogue", name=scientific_name, error=str(error))
 
     async def get_localized_common_name(
-        self, taxa_id: int, lang: str, db: Optional[aiosqlite.Connection] = None
+        self, taxa_id: int, lang: str, db: Optional[aiosqlite.Connection] = None, *, owner_name: bool = True
     ) -> Optional[str]:
         """
         Get the localized common name for a species.
         Checks cache first, then pings iNaturalist.
+
+        The owner's rename stands in every language, so it comes first. English is the exception:
+        screens read it through `get_canonical_english_name`, and the eBird export asks here for
+        the provider's own English name, which eBird can match.
         """
         if not taxa_id:
             return None
 
         # 1. Check Cache
-        cached = await self._get_translation_from_cache(taxa_id, lang, db=db)
+        cached = await self._get_translation_from_cache(taxa_id, lang, db=db, owner_name=owner_name and lang != "en")
         if cached:
             return cached
 
@@ -652,20 +787,31 @@ class TaxonomyService:
             await asyncio.gather(*pending, return_exceptions=True)
 
     async def _get_translation_from_cache(
-        self, taxa_id: int, lang: str, db: Optional[aiosqlite.Connection] = None
+        self, taxa_id: int, lang: str, db: Optional[aiosqlite.Connection] = None, *, owner_name: bool = False
     ) -> Optional[str]:
-        """Check the taxonomy_translations table."""
+        """Check for the owner's rename when asked to, then the taxonomy_translations table."""
         try:
             if db:
-                return await self._query_translation_cache(db, taxa_id, lang)
+                return await self._query_translation_cache(db, taxa_id, lang, owner_name=owner_name)
             else:
                 async with get_db() as db:
-                    return await self._query_translation_cache(db, taxa_id, lang)
+                    return await self._query_translation_cache(db, taxa_id, lang, owner_name=owner_name)
         except Exception as e:
             log.warning("Taxonomy translation cache lookup failed", error=str(e))
         return None
 
-    async def _query_translation_cache(self, db: aiosqlite.Connection, taxa_id: int, lang: str) -> Optional[str]:
+    async def _query_translation_cache(
+        self, db: aiosqlite.Connection, taxa_id: int, lang: str, *, owner_name: bool = False
+    ) -> Optional[str]:
+        if owner_name:
+            async with db.execute(
+                """SELECT manual_common_name FROM taxonomy_cache
+                   WHERE taxa_id = ? AND manual_common_name IS NOT NULL AND is_not_found = 0 LIMIT 1""",
+                (taxa_id,),
+            ) as cursor:
+                row = await cursor.fetchone()
+            if row and row[0]:
+                return row[0]
         async with db.execute(
             "SELECT common_name FROM taxonomy_translations WHERE taxa_id = ? AND language_code = ?", (taxa_id, lang)
         ) as cursor:

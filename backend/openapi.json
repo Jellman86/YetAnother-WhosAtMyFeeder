@@ -1275,6 +1275,18 @@
             ],
             "title": "Matched Visual Event Id"
           },
+          "scientific_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The species heard, for opening its details; null when BirdNET-Go sent none.",
+            "title": "Scientific Name"
+          },
           "sensor_id": {
             "anyOf": [
               {
@@ -6521,7 +6533,20 @@
                 "type": "null"
               }
             ],
+            "description": "The owner's name, shown in every language; null when the species has none.",
             "title": "Manual Common Name"
+          },
+          "original_common_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the species is called in the language asked for without the owner's name: what a reset brings back. Null when nothing names it.",
+            "title": "Original Common Name"
           },
           "provider_common_name": {
             "anyOf": [
@@ -6532,6 +6557,7 @@
                 "type": "null"
               }
             ],
+            "description": "The taxonomy provider's English name.",
             "title": "Provider Common Name"
           },
           "scientific_name": {
@@ -42054,7 +42080,7 @@
     },
     "/api/species/common-name-override": {
       "delete": {
-        "description": "Clear a common-name override and restore the cached provider value.",
+        "description": "Clear a common-name override and bring the species' own name back.",
         "operationId": "clear_common_name_override_api_species_common_name_override_delete",
         "parameters": [
           {
@@ -42105,7 +42131,7 @@
         "summary": "Clear Common Name Override"
       },
       "get": {
-        "description": "Read the manual common-name override for one cached taxon.",
+        "description": "Read the owner's name for a species, and what it is called without one.",
         "operationId": "get_common_name_override_api_species_common_name_override_get",
         "parameters": [
           {
@@ -42156,7 +42182,7 @@
         "summary": "Get Common Name Override"
       },
       "put": {
-        "description": "Set a durable common-name override while retaining provider data.",
+        "description": "Set a durable common-name override while retaining provider data.\n\nThe species need not have been photographed: a bird only heard, or only reported nearby, can be named too.",
         "operationId": "set_common_name_override_api_species_common_name_override_put",
         "requestBody": {
           "content": {

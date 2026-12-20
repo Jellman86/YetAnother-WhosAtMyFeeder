@@ -73,6 +73,12 @@ describe('heardFor', () => {
         expect(heardFor({ species: 'red junglefowl', scientific_name: null }, lookup)?.heard_count).toBe(1);
         expect(heardFor({ species: 'Dunnock', scientific_name: 'Prunella modularis' }, lookup)).toBeUndefined();
     });
+
+    it('does not mix up two different species given the same custom common name (#1326)', () => {
+        const lookup = heardLookup([heard('Garden Bird', 'Prunella modularis', 4)]);
+        expect(heardFor({ species: 'Garden Bird', scientific_name: 'Erithacus rubecula' }, lookup)).toBeUndefined();
+        expect(heardFor({ species: 'Garden Bird', scientific_name: 'Prunella modularis' }, lookup)?.heard_count).toBe(4);
+    });
 });
 
 describe('windowSpeciesChecks', () => {

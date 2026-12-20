@@ -1346,9 +1346,15 @@ Notes:
   search, and its lookups are cached apart from species lookups. `conservation_status` is null for a
   group.
 - `GET /api/species/{species_name}/range`
-- `GET /api/species/common-name-override?scientific_name=...` (owner)
-- `PUT /api/species/common-name-override` (owner; preserves the provider name separately)
-- `DELETE /api/species/common-name-override?scientific_name=...` (owner; restores the provider name)
+- `GET /api/species/common-name-override?scientific_name=...` (owner): the species' names. It answers
+  for any scientific name, also a bird only heard or only reported nearby. `manual_common_name` is the
+  owner's name, or null; `original_common_name` is what the species is called without it, in the
+  request's language; `provider_common_name` is the reference source's English name
+- `PUT /api/species/common-name-override` (owner; body `scientific_name` and `common_name`): the name
+  stands in every language and wherever the species is named, under any scientific name the species
+  catalogue ties to it: records, the Leaderboard, calls heard and eBird reports
+- `DELETE /api/species/common-name-override?scientific_name=...` (owner; each language names the species
+  by its original name again)
 - `DELETE /api/species/{species_name}/cache` (owner)
 - `GET /api/leaderboard/species` (per species: window and previous-window counts, confirmed and
   call-matched detections in the window; `history_start` and `previous_window_complete` say whether
@@ -2126,7 +2132,8 @@ snapshot, not a destructive queue-control API.
 - Audio:
   - `GET /api/audio/recent`
   - `GET /api/audio/history` — persisted BirdNET detections; `matched_visual_event_id` identifies a
-    completed automatic video classification that agrees by species, time window, and source mapping
+    completed automatic video classification that agrees by species, time window, and source mapping;
+    `scientific_name` is the species heard, or null when BirdNET-Go sent none
   - `GET /api/audio/summary`. Its `hourly_counts` is **deprecated**: it counts calls by UTC hour, the
     UI no longer reads it, and `GET /api/audio/activity-heatmap` gives calls by the viewer's local
     weekday and hour instead. It stays in the response so existing clients keep working. Each

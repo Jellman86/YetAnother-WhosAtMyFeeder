@@ -31,7 +31,7 @@
     import type { DomesticBirdKey } from '../utils/domestic-birds';
     import { DomesticBirdOffers } from '../utils/domestic-bird-offers.svelte';
     import { birdNames } from '../naming';
-    import { rereadOnLanguageChange } from '../i18n/api-language.svelte';
+    import { rereadWhenNamesChange } from '../i18n/api-language.svelte';
     import { videoHeadingFor } from '../components/video-heading';
     import RecordDialogs from '../components/RecordDialogs.svelte';
     import { recordVisit, type RecordVisit } from '../components/record-visit';
@@ -124,18 +124,26 @@
     let summaryLoading = $state(true);
     let selectedEvent = $state<Detection | null>(null);
     let selectedSpecies = $state<string | null>(null);
+    let selectedScientificName = $state<string | null>(null);
     // The eBird code and individual checklists of the Notable nearby group the card was opened from.
     let selectedEbirdCode = $state<string | null>(null);
     let selectedNotableObservations = $state<EbirdObservation[] | null>(null);
 
-    function openSpecies(species: string, ebirdSpeciesCode?: string, notableObservations?: EbirdObservation[]): void {
+    function openSpecies(
+        species: string,
+        ebirdSpeciesCode?: string,
+        notableObservations?: EbirdObservation[],
+        scientificName?: string | null
+    ): void {
         selectedSpecies = species;
+        selectedScientificName = scientificName ?? null;
         selectedEbirdCode = ebirdSpeciesCode ?? null;
         selectedNotableObservations = notableObservations?.length ? notableObservations : null;
     }
 
     function closeSpecies(): void {
         selectedSpecies = null;
+        selectedScientificName = null;
         selectedEbirdCode = null;
         selectedNotableObservations = null;
     }
@@ -923,7 +931,7 @@
 
     // The desk's names are the server's, in the language each read asked in. What is on screen
     // stays until the new language's answers land; the newest read of each wins.
-    rereadOnLanguageChange(() => {
+    rereadWhenNamesChange(() => {
         void loadSummary();
         if (birdnetEnabled) void audioSummaryLoader.load();
         loadReviewQueue();
@@ -1136,7 +1144,7 @@
     bind:record={selectedEvent}
     bind:video
     bind:visit={openedVisit}
-    onViewSpecies={(species: string) => openSpecies(species)}
+    onViewSpecies={(species: string, scientificName?: string | null) => openSpecies(species, undefined, undefined, scientificName)}
     onbirdschanged={handleBirdsChanged}
     onblock={blockFromRecord}
     onundo={undoFromRecord}
@@ -1169,7 +1177,7 @@
 {#if selectedSpecies}
     <LazyModal loader={loadSpeciesDetailModal} onclose={closeSpecies}>
         {#snippet children(SpeciesDetailModal)}
-            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies} ebirdSpeciesCode={selectedEbirdCode} ebirdNotableObservations={selectedNotableObservations} onclose={closeSpecies} />{/if}
+            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies} scientificName={selectedScientificName} ebirdSpeciesCode={selectedEbirdCode} ebirdNotableObservations={selectedNotableObservations} onclose={closeSpecies} />{/if}
         {/snippet}
     </LazyModal>
 {/if}

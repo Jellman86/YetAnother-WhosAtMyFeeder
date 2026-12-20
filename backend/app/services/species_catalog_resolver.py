@@ -74,6 +74,7 @@ class SpeciesCatalogResolver:
         self._path = path
         self._lock = threading.Lock()
         self._cache_key: Optional[tuple[int, int]] = None
+        self._loaded_path: Optional[Path] = None
         # model_sha256 -> {output_index -> _OutputEntry}; artifact ids for
         # models with no mapped outputs are still recorded so gaps resolve to
         # the artifact rather than to nothing.
@@ -105,14 +106,15 @@ class SpeciesCatalogResolver:
         return Path(self._path or default_catalog_path())
 
     def _ensure_loaded(self) -> bool:
+        path = self._resolved_path().resolve()
         try:
-            stat = self._resolved_path().stat()
+            stat = path.stat()
             cache_key = (stat.st_mtime_ns, stat.st_size)
         except OSError:
             return False
 
         with self._lock:
-            if cache_key == self._cache_key:
+            if cache_key == self._cache_key and self._loaded_path == path:
                 return True
             try:
                 self._load()
@@ -120,6 +122,7 @@ class SpeciesCatalogResolver:
                 log.warning("Species catalogue unreadable for resolution", error=str(error))
                 return False
             self._cache_key = cache_key
+            self._loaded_path = path
             return True
 
     def _load(self) -> None:
@@ -243,19 +246,26 @@ class SpeciesCatalogResolver:
             self._group_snapshot = MappingProxyType({})
             self._group_vectors = MappingProxyType({})
             self._cache_key = None
+            self._loaded_path = None
 
     def warm_output_groups(self) -> bool:
         """Publish a complete fresh snapshot; callers run this off the event loop."""
         self.invalidate_output_groups()
+        path = self._resolved_path().resolve()
         with self._lock:
             try:
-                stat = self._resolved_path().stat()
+                stat = path.stat()
                 self._load()
                 self._cache_key = (stat.st_mtime_ns, stat.st_size)
+                self._loaded_path = path
                 return True
             except (OSError, ValueError, sqlite3.Error) as error:
                 log.warning("Catalogue output groups unavailable", error_type=type(error).__name__)
                 return False
+
+    def is_loaded(self) -> bool:
+        """Whether the name/species snapshot for the current catalogue path is in memory."""
+        return self._cache_key is not None and self._loaded_path == self._resolved_path().resolve()
 
     def refresh_output_groups_for(self, path: Path) -> bool:
         """Refresh only the singleton's own catalogue after a committed write."""
@@ -337,8 +347,17 @@ class SpeciesCatalogResolver:
 
     def cached_species_id_for_name(self, scientific_name: Optional[str]) -> Optional[int]:
         """Exact scientific-name identity from the loaded snapshot with no I/O; ambiguous names resolve nothing."""
+        if not self.is_loaded():
+            return None
         name = str(scientific_name or "").strip()
         return self._name_to_species.get(name.casefold()) if name else None
+
+    def cached_accepted_scientific_names(self, scientific_name: Optional[str]) -> frozenset[str]:
+        """Every name the loaded snapshot accepts for this species, casefolded, with no I/O."""
+        species_id = self.cached_species_id_for_name(scientific_name)
+        if species_id is None:
+            return frozenset()
+        return frozenset(self._accepted_names.get(species_id, set()))
 
     def cached_species_id_for_recorded_output(self, output_index: int | None, label: str) -> int | None:
         """Find a recorded reading's species when every matching artifact agrees on the label and output."""

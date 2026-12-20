@@ -93,7 +93,7 @@
     import ExplorerPlaceholders from '../components/ExplorerPlaceholders.svelte';
 
     import { birdNames } from '../naming';
-    import { rereadOnLanguageChange } from '../i18n/api-language.svelte';
+    import { rereadWhenNamesChange } from '../i18n/api-language.svelte';
     import { videoHeadingFor } from '../components/video-heading';
     import { createEventMetadataRefresh } from './event-metadata-refresh';
     import { EVENTS_PAGE_REQUEST_KEYS } from './events-request-keys';
@@ -149,6 +149,7 @@
 
     let selectedEvent = $state<Detection | null>(null);
     let selectedSpecies = $state<string | null>(null);
+    let selectedScientificName = $state<string | null>(null);
     let pendingEventId = $state<string | null>(null);
     /** A Garden capture a notification links to, opened once Garden is known to be readable here. */
     let pendingGardenCaptureId = $state<string | null>(null);
@@ -1094,7 +1095,7 @@
 
     // Results and filter options carry the server's names. The same filters, page and open record
     // are read again in the new language; its counts stay in view, dimmed, until they land.
-    rereadOnLanguageChange(() => { void loadEvents({ language: true }); });
+    rereadWhenNamesChange(() => { void loadEvents({ language: true }); });
 
     // Records left the visitor's history: drop what is held at once. Reading again waits for the
     // scheduled history refresh, which advances the version above, so a narrowing asks for nothing
@@ -2925,7 +2926,10 @@
     bind:record={selectedEvent}
     bind:video
     bind:visit={openedVisit}
-    onViewSpecies={(species: string) => (selectedSpecies = species)}
+    onViewSpecies={(species: string, scientificName?: string | null) => {
+        selectedSpecies = species;
+        selectedScientificName = scientificName ?? null;
+    }}
     onDeleteSuccess={async (deletedEventId: string, detectionTime?: string) => {
         events = events.filter((event) => event.frigate_event !== deletedEventId);
         detectionsStore.removeDetection(deletedEventId, detectionTime);
@@ -2978,9 +2982,15 @@
     </LazyModal>
 {/if}
 {#if selectedSpecies}
-    <LazyModal loader={loadSpeciesDetailModal} onclose={() => (selectedSpecies = null)}>
+    <LazyModal loader={loadSpeciesDetailModal} onclose={() => { selectedSpecies = null; selectedScientificName = null; }}>
         {#snippet children(SpeciesDetailModal)}
-            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies} onclose={() => selectedSpecies = null} />{/if}
+            {#if selectedSpecies}
+                <SpeciesDetailModal
+                    speciesName={selectedSpecies}
+                    scientificName={selectedScientificName}
+                    onclose={() => { selectedSpecies = null; selectedScientificName = null; }}
+                />
+            {/if}
         {/snippet}
     </LazyModal>
 {/if}

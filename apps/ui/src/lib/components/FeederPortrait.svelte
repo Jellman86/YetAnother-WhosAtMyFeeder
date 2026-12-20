@@ -18,7 +18,7 @@
         /** The visit whose record is being fetched, so its button can say so. */
         openingEvent?: string | null;
         onopenvisit: (frigateEvent: string) => void;
-        onopenspecies: (name: string) => void;
+        onopenspecies: (name: string, scientificName?: string | null) => void;
     }
 
     let { portrait, communityInstalls = null, openingEvent = null, onopenvisit, onopenspecies }: Props = $props();
@@ -120,7 +120,7 @@
                                 type="button"
                                 class="min-h-11 min-w-11 max-w-full wrap-break-word text-left text-accent-ink hover:underline focus-ring"
                                 data-feeder-portrait-arrival
-                                onclick={() => onopenspecies(arrival.species)}
+                                onclick={() => onopenspecies(arrival.species, arrival.scientific_name)}
                             >
                                 {name(arrival)}
                             </button>
