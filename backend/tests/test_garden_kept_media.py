@@ -251,6 +251,7 @@ async def test_a_confirmed_motion_capture_keeps_photo_and_padded_recording_clip_
         assert (await http.head(f"/api/frigate/{clip_event}/clip.mp4")).status_code == 200
         clip = await http.get(f"/api/frigate/{clip_event}/clip.mp4")
         assert clip.status_code == 200 and clip.content == original_clip
+        assert clip.headers.get("cache-control") == "private, no-store"
         # Motion clips are owner-only and cannot be published via share links.
         share = await http.post("/api/video-share", json={"event_id": clip_event})
         assert share.status_code == 403

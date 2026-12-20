@@ -63,8 +63,8 @@ class GardenVisitRepository(GardenRepository):
             SELECT s.*, julianday(observed_at) AS at,
                 CASE
                     WHEN finish_epoch IS NOT NULL
-                     AND julianday(datetime(finish_epoch, 'unixepoch')) > julianday(observed_at)
-                    THEN julianday(datetime(finish_epoch, 'unixepoch'))
+                     AND julianday(finish_epoch, 'unixepoch') > julianday(observed_at)
+                    THEN julianday(finish_epoch, 'unixepoch')
                     ELSE julianday(observed_at)
                 END AS finish,
                 CASE WHEN status='pending' AND motion IS NOT NULL THEN 1 ELSE 0 END AS position,

@@ -2782,7 +2782,8 @@ async def proxy_clip(
                 media_type="video/mp4",
                 filename=f"{event_id}.mp4",
                 headers={
-                    "Content-Disposition": f"{'attachment' if download_requested else 'inline'}; filename={event_id}.mp4"
+                    "Cache-Control": "private, no-store",
+                    "Content-Disposition": f"{'attachment' if download_requested else 'inline'}; filename={event_id}.mp4",
                 },
             )
         assert target is not None
@@ -2814,6 +2815,7 @@ async def proxy_clip(
                 detail=i18n_service.translate("errors.proxy.frigate_error", lang, status_code=status_code),
             )
         response_headers = {
+            "Cache-Control": "private, no-store",
             "Content-Disposition": f"{'attachment' if download_requested else 'inline'}; filename={event_id}.mp4",
             "Accept-Ranges": "bytes",
         }

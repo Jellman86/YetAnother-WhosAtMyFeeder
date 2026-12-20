@@ -216,6 +216,7 @@ def _guest_view(capture: GardenCaptureResponse) -> GardenCaptureResponse:
     return capture.model_copy(
         update={
             "camera": garden_public.guest_camera(capture.camera),
+            "motion_source": None,
             "review_token": None,
             "automatic_check": None,
             "automatic_check_overridden": False,
