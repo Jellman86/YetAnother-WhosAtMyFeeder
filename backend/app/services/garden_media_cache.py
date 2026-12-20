@@ -456,6 +456,31 @@ class GardenMediaCache:
             return "missing", None
         return "kept", destination
 
+    @staticmethod
+    async def _person_overlap(camera: str, start: float, end: float) -> bool:
+        from app.models.garden_motion import MOTION_PADDING_SECONDS
+        from app.services.frigate_client import frigate_client
+
+        padded_start = start - MOTION_PADDING_SECONDS
+        padded_end = end + MOTION_PADDING_SECONDS
+        for label in ("person", "human"):
+            events = await frigate_client.list_events(
+                camera=camera, label=label, before=padded_end, has_snapshot=False, limit=100
+            )
+            if len(events) >= 100:
+                return True
+            for event in events:
+                event_start, event_end = event.get("start_time"), event.get("end_time")
+                if type(event_start) not in (float, int) or not math.isfinite(event_start):
+                    return True
+                if event_end is None:
+                    return True
+                if type(event_end) not in (float, int) or not math.isfinite(event_end):
+                    return True
+                if event_start <= padded_end and event_end >= padded_start:
+                    return True
+        return False
+
     async def resolve_motion_clip_window(self, original: GardenCapture) -> tuple[int, int] | None:
         """Person-checked recording window for a motion capture.
 
@@ -463,8 +488,6 @@ class GardenMediaCache:
         a person in that wider margin, falls back to the scanned core window; if a person overlaps
         the core window too, refuses the clip.
         """
-        from app.services.garden_motion import garden_motion_service
-
         source = original.motion_source
         if source is None:
             return None
@@ -475,7 +498,7 @@ class GardenMediaCache:
             before_seconds=settings.frigate.recording_clip_before_seconds,
             after_seconds=settings.frigate.recording_clip_after_seconds,
         )
-        if not await garden_motion_service._person_overlap(source.camera, float(desired[0]), float(desired[1])):
+        if not await self._person_overlap(source.camera, float(desired[0]), float(desired[1])):
             return desired
         core = motion_clip_window(
             source.clip_start,
@@ -484,9 +507,7 @@ class GardenMediaCache:
             before_seconds=0,
             after_seconds=0,
         )
-        if core != desired and not await garden_motion_service._person_overlap(
-            source.camera, float(core[0]), float(core[1])
-        ):
+        if core != desired and not await self._person_overlap(source.camera, float(core[0]), float(core[1])):
             return core
         return None
 
