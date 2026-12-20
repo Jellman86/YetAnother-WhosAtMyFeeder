@@ -185,6 +185,7 @@ async def test_guest_never_receives_or_plays_motion_capture_clips(guest_history)
         item = (await client.get("/api/garden/timeline")).json()["items"][0]
         assert item["id"] == capture_id
         assert item["source_kind"] == "motion"
+        assert item["motion_source"] is None
         assert item["clip_event"] is None
         assert item["clip_kept"] is False
         assert (await client.head(f"/api/frigate/{clip_event}/clip.mp4")).status_code == 404
