@@ -1,0 +1,73 @@
+{
+  "system": {
+    "refresh_effect": "Rilegge lo stato attuale di ogni parte.",
+    "connections_title": "Connessioni",
+    "measured_note": "Ogni problema compare solo mentre viene misurato ora e scompare da solo appena il suo controllo torna a passare.",
+    "what_to_do": "Cosa fare: {action}"
+  },
+  "captures": {
+    "title": "Registri delle catture recenti",
+    "description": "Come è stata gestita ciascuna delle catture più recenti. Aprine una per il registro.",
+    "filter_label": "Catture mostrate",
+    "filter": {
+      "all": "Tutto",
+      "bird": "Uccelli",
+      "garden": "Giardino"
+    },
+    "kind": {
+      "bird": "Uccello",
+      "garden": "Giardino"
+    },
+    "loading": "Lettura delle catture più recenti…",
+    "empty": {
+      "all": "Ancora nessuna cattura. Ogni nuova cattura di uccello o del Giardino compare qui con il suo registro.",
+      "bird": "Ancora nessuna cattura di uccelli. Ogni nuova compare qui con il suo registro.",
+      "garden": "Ancora nessuna cattura del Giardino. Ogni nuova compare qui con il suo registro."
+    },
+    "failed": "Non è stato possibile leggere l’elenco delle catture. Controlla la connessione e riprova.",
+    "stale": "L’ultimo aggiornamento non è riuscito, quindi questo è l’elenco letto alle {at}.",
+    "steps_recorded": "{count, plural, one {# passaggio registrato} other {# passaggi registrati}}",
+    "reconstructed": "Ricostruito da ciò che è stato salvato",
+    "has_issues": "Un passaggio non è riuscito o è stato trattenuto",
+    "unnamed": "Senza nome",
+    "outcome": {
+      "identified": "Con nome",
+      "unknown_bird": "Uccello sconosciuto",
+      "manual_confirmed": "Nominata da te",
+      "hidden": "Nascosta",
+      "pending": "In attesa della tua decisione",
+      "confirmed": "Confermata",
+      "dismissed": "Scartata"
+    }
+  },
+  "activity": {
+    "show": "Mostra cosa è successo da quando questa istanza è partita",
+    "visits_failed": "Non è stato possibile leggere le visite registrate, quindi sono mostrati solo gli eventi filtrati e saltati. Aggiorna per riprovare."
+  },
+  "snapshot": {
+    "title": "Istantanea del sistema",
+    "description": "Tutto ciò che legge Stato, in un file JSON da allegare quando chiedi aiuto.",
+    "show": "Genera e visualizza un’istantanea",
+    "privacy": "Il server rimuove le password e le chiavi configurate. L’istantanea nomina comunque le tue telecamere e gli indirizzi di Frigate e MQTT, quindi condividila solo con qualcuno di cui ti fidi.",
+    "generate": "Genera una nuova istantanea",
+    "generating": "Generazione…",
+    "not_generated": "Ancora nessuna istantanea. Non viene letto nulla finché non ne generi una.",
+    "failed": "Non è stato possibile generare l’istantanea. Controlla la connessione e riprova.",
+    "generated": "Generata alle {at} da YA-WAMF {version}",
+    "copy": "Copia JSON",
+    "copied": "Copiato",
+    "copy_failed": "Il browser non ha consentito la copia. Scarica il file, oppure seleziona il testo qui sotto e copialo.",
+    "download": "Scarica JSON",
+    "viewer_label": "JSON dell’istantanea"
+  },
+  "legacy": {
+    "found": "Questo browser conserva ancora diagnostiche salvate prima che Stato le leggesse dal server. Non vi si aggiunge più nulla.",
+    "download": "Scarica le diagnostiche salvate",
+    "remove": "Rimuovi da questo browser",
+    "remove_effect": "Le elimina da questo browser. Non si può annullare.",
+    "confirm_title": "Rimuovere le diagnostiche salvate?",
+    "confirm_message": "Le diagnostiche salvate da questo browser prima che Stato le leggesse dal server vengono eliminate. Non si può annullare, quindi scaricale prima se potrebbero servirti.",
+    "confirm": "Rimuovi le diagnostiche salvate",
+    "remove_failed": "Questo browser non ha consentito di rimuoverle, quindi sono ancora salvate. Ricarica la pagina e riprova."
+  }
+}

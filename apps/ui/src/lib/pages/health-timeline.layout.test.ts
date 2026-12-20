@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import appSource from '../../App.svelte?raw';
 
-import errorsSource from './Errors.svelte?raw';
+import healthSource from './Health.svelte?raw';
+import activitySource from '../components/health/HealthActivity.svelte?raw';
+import statusSource from '../components/health/HealthSystemStatus.svelte?raw';
+import subsystemSource from '../components/health/HealthSubsystemDetail.svelte?raw';
 import timelineSource from '../components/HealthActivityTimeline.svelte?raw';
 import filteredPreviewSource from '../components/FilteredFramePreview.svelte?raw';
 
@@ -12,9 +15,11 @@ import filteredPreviewSource from '../components/FilteredFramePreview.svelte?raw
 
 describe('health page timeline', () => {
     it('uses an operational activity timeline rather than duplicating the Dashboard field log', () => {
-        expect(errorsSource).toContain("import HealthActivityTimeline from '../components/HealthActivityTimeline.svelte'");
-        expect(errorsSource).toContain('data-health-timeline');
-        expect(errorsSource).toMatch(/<HealthActivityTimeline[\s\S]*?rows=\{timelineRows\}/);
+        expect(activitySource).toContain("import HealthActivityTimeline from '../HealthActivityTimeline.svelte'");
+        expect(activitySource).toContain('data-health-timeline');
+        expect(activitySource).toMatch(/<HealthActivityTimeline\s+\{rows\}/);
+        // Folded away, and the visits are read only while it is open.
+        expect(activitySource).toContain('if (!open || !startedAt) return;');
         expect(timelineSource).toContain('data-health-activity-timeline');
         expect(timelineSource).toContain("jobs.errors_activity_recorded");
         expect(timelineSource).toContain("jobs.errors_activity_filtered");
@@ -22,9 +27,10 @@ describe('health page timeline', () => {
     });
 
     it('routes View record through the app navigator instead of writing a dead hash URL', () => {
-        expect(errorsSource).toContain('onNavigate?: (path: string) => void');
-        expect(errorsSource).toContain("onNavigate?.(`/events?event=${encodeURIComponent(eventId)}`)");
-        expect(errorsSource).not.toContain('window.location.hash');
+        expect(healthSource).toContain('onNavigate?: (path: string) => void');
+        expect(healthSource).toContain("onNavigate?.(`/events?event=${encodeURIComponent(eventId)}`)");
+        expect(healthSource).toContain('onselect={goToRecord}');
+        expect(activitySource).not.toContain('window.location.hash');
         expect(appSource).toContain('loader={loadHealthPage}');
         expect(appSource).toContain('props={{ onNavigate: navigate }}');
         expect(timelineSource).toContain("jobs.errors_activity_view_record");
@@ -32,61 +38,66 @@ describe('health page timeline', () => {
 
     it('windows visits to the same slice of time the counters describe', () => {
         // §1.1: a header saying one thing while cards count another is broken.
-        expect(errorsSource).toContain('instanceWindowMs');
-        expect(errorsSource).toContain('const window = { startTime: started, endTime: new Date().toISOString() }');
-        expect(errorsSource).toContain('errors_activity_no_window');
+        expect(activitySource).toContain('instanceWindowMs');
+        expect(activitySource).toContain('const window = { startTime: started, endTime: new Date().toISOString() }');
+        expect(activitySource).toContain('errors_activity_no_window');
     });
 
     it('groups frames into visits before showing them', () => {
         // §1.2: users see birds, not frames.
-        expect(errorsSource).toContain('fromServerVisit(visit, window)');
-        expect(errorsSource).toContain('fetchVisits');
+        expect(activitySource).toContain('fromServerVisit(visit, window)');
+        expect(activitySource).toContain('fetchVisits');
     });
 
     it('keeps subsystem detail available rather than deleting it', () => {
-        expect(errorsSource).toContain('data-subsystem-detail');
-        expect(errorsSource).toContain('errors_subsystems_title');
+        expect(subsystemSource).toContain('data-subsystem-detail');
+        expect(subsystemSource).toContain('errors_subsystems_title');
     });
 
     it('states the remainder from the pipeline total, not from the rows shown', () => {
-        expect(errorsSource).toContain('representedEventCount');
-        expect(errorsSource).toContain('hiddenEventCount');
+        expect(activitySource).toContain('representedEventCount');
+        expect(activitySource).toContain('hiddenEventCount');
     });
 });
 
 describe('the health verdict', () => {
     it('colours the whole card, not just a pill on a neutral ground', () => {
-        expect(errorsSource).toContain('heroToneClass');
-        expect(errorsSource).toMatch(/<div class="[^"]*rounded-2xl border px-4 py-4 sm:px-5 \{heroToneClass\(/);
+        expect(statusSource).toMatch(/<div class="[^"]*rounded-2xl border px-4 py-4 sm:px-5 \{STATUS_SURFACE\[statusTone\(verdict\)\]\}">/);
         // The verdict opens the System card rather than sitting in a second card of its own.
-        expect(errorsSource.indexOf('{#snippet status()}')).toBeLessThan(errorsSource.indexOf('{heroToneClass('));
+        expect(healthSource.indexOf('{#snippet status()}')).toBeLessThan(healthSource.indexOf('<HealthSystemStatus'));
     });
 
     it('takes every tone from the one status helper, so running work is never amber', () => {
         // NT-04: running work was amber here while Notifications says a job in flight needs
         // nobody, and healthy was emerald in the verdict but brand on the cards. The mapping
         // itself is unit-tested in utils/status-tone.test.ts.
-        expect(errorsSource).toContain("from '../utils/status-tone'");
-        expect(errorsSource).toContain('STATUS_SURFACE[statusTone(value)]');
-        expect(errorsSource).toContain('STATUS_TONE[statusTone(verdict())]');
-        expect(errorsSource).not.toMatch(/emerald-|amber-|accent-/);
+        expect(statusSource).toContain("from '../../utils/status-tone'");
+        expect(statusSource).toContain('STATUS_SURFACE[statusTone(verdict)]');
+        expect(statusSource).toContain('STATUS_TONE[statusTone(verdict)]');
+        for (const source of [healthSource, statusSource, subsystemSource, activitySource]) {
+            expect(source).not.toMatch(/emerald-|amber-|accent-/);
+        }
     });
 
     it('prints statuses in translated sentence case, keeping the raw word in a title', () => {
-        expect(errorsSource).toContain('statusLabelKey(value)');
+        expect(statusSource).toContain('statusLabelKey(value)');
         // The verdict is the reported status corrected by the measured connections.
-        expect(errorsSource).toContain('{statusLabel(verdict())}');
-        expect(errorsSource).toContain('title={verdict()}');
-        expect(errorsSource).not.toMatch(/text-xs font-bold uppercase tracking-(widest|wider|\[0\.2em\])[^"`]*"?>?\s*\{(overallStatus|verdict|incident\.status|event\.severity)/);
-        expect(errorsSource).not.toContain('tracking-[0.18em]');
-        // English fallbacks no longer leak into other languages.
-        expect(errorsSource).not.toContain("fallback = 'Unknown'");
-        expect(errorsSource).not.toContain("last_reconnect_reason, 'None')");
+        expect(statusSource).toContain('label={statusLabel(verdict)}');
+        expect(statusSource).toContain('title={verdict}');
+        for (const source of [statusSource, subsystemSource]) {
+            expect(source).not.toMatch(/text-xs font-bold uppercase tracking-(widest|wider|\[0\.2em\])[^"`]*"?>?\s*\{(overallStatus|verdict|problem\.severity)/);
+            expect(source).not.toContain('tracking-[0.18em]');
+            // English fallbacks no longer leak into other languages.
+            expect(source).not.toContain("fallback = 'Unknown'");
+            expect(source).not.toContain("last_reconnect_reason, 'None')");
+        }
     });
 
     it('keeps export plumbing out of the health reading', () => {
-        expect(errorsSource).not.toContain("errors_health_snapshots', { default: 'Health Snapshots' }");
-        expect(errorsSource).not.toContain('backend events\n');
+        for (const source of [healthSource, statusSource, subsystemSource]) {
+            expect(source).not.toContain("errors_health_snapshots', { default: 'Health Snapshots' }");
+            expect(source).not.toContain('fetchSupportSnapshot');
+        }
     });
 });
 
@@ -112,8 +123,8 @@ describe('filtered rows', () => {
     });
 
     it('keeps work skipped on purpose on the record, in words, without calling it a fault', () => {
-        expect(errorsSource).toContain('heldBack: recentHeldBackDetections(health?.event_pipeline, 25)');
-        expect(errorsSource).toContain('data-health-held-back');
+        expect(activitySource).toContain('heldBack: recentHeldBackDetections(health?.event_pipeline, 25)');
+        expect(subsystemSource).toContain('data-health-held-back');
         expect(timelineSource).toContain("row.kind === 'held_back'");
         expect(timelineSource).toContain('jobs.errors_activity_held_back');
         expect(timelineSource).toContain('jobs.diagnostic_words.${diagnosticWordsKey(reason)}.title');

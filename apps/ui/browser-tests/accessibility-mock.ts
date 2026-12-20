@@ -121,12 +121,18 @@ interface HealthLike {
 
 type Verdict = { key: string; state: string; cause: string };
 
+interface MeasuredLike {
+    id: string;
+    component: string;
+    severity: string;
+}
+
 /**
  * The server's judgement (`app/services/system_status.py`), for the parts a fixture supplies:
- * the connections, and the workspace's own health report. A failure in either is never smoothed
- * into a healthy status, and connections nobody supplied stay unmeasured.
+ * the connections, Health's own reading and the problems it measured. A failure in any of them is
+ * never smoothed into a healthy status, and connections nobody supplied stay unmeasured.
  */
-function judgedStatus(connections: ConnectionsLike, health: HealthLike | undefined): {
+function judgedStatus(connections: ConnectionsLike, health: HealthLike | undefined, measured: MeasuredLike[] = []): {
     overall: { state: string; cause: string; subsystem: string | null };
     subsystems: Verdict[];
 } {
@@ -138,8 +144,13 @@ function judgedStatus(connections: ConnectionsLike, health: HealthLike | undefin
     const frigate: Verdict = frigateState === 'reachable' ? { key: 'frigate', state: 'ok', cause: 'reachable' }
         : frigateState === 'unreachable' ? { key: 'frigate', state: 'error', cause: 'unreachable' }
         : { key: 'frigate', state: 'unknown', cause: 'unchecked' };
-    const subsystems = [mqtt, frigate];
-    const failed = subsystems.find((verdict) => verdict.state === 'error');
+    // A problem Health measures is the same measurement the server pushes as a part's state.
+    const subsystems = [mqtt, frigate, ...measured.map((problem): Verdict => ({
+        key: problem.component,
+        state: problem.severity === 'error' ? 'error' : 'degraded',
+        cause: problem.id
+    }))];
+    const failed = subsystems.find((verdict) => verdict.state === 'error' || verdict.state === 'degraded');
     if (failed) return { overall: { state: 'degraded', cause: failed.cause, subsystem: failed.key }, subsystems };
     const pipeline = health?.event_pipeline;
     if (pipeline?.critical_failure_active) return { overall: { state: 'degraded', cause: 'pipeline_critical', subsystem: null }, subsystems };
@@ -167,27 +178,59 @@ function replayedTelemetry(): unknown {
     };
 }
 
+/** The connections the replay measured: a test's own, the recording's, or nobody's. */
+function replayedConnections(overrides: Record<string, unknown>, supplied: ConnectionsLike | undefined): ConnectionsLike {
+    // A test that passes null connections means "nobody has measured them".
+    if ('/api/diagnostics/connections' in overrides) {
+        return (overrides['/api/diagnostics/connections'] as ConnectionsLike | null) ?? UNMEASURED_CONNECTIONS;
+    }
+    return supplied ?? (recordedJson('/api/diagnostics/connections') as ConnectionsLike | undefined) ?? UNMEASURED_CONNECTIONS;
+}
+
+/**
+ * Health's reading (`/api/diagnostics/health`): the test's own, or one built from the replayed
+ * connections with nothing else measured, so the page shows its real layout and claims no problem.
+ */
+function replayedHealth(overrides: Record<string, unknown>): { connections: ConnectionsLike; health: HealthLike; [key: string]: unknown } {
+    const supplied = overrides['/api/diagnostics/health'] as { connections?: ConnectionsLike; health?: HealthLike } | undefined;
+    const connections = replayedConnections(overrides, supplied?.connections);
+    return {
+        generated_at: new Date().toISOString(),
+        measured_problems: [],
+        health: {},
+        ...supplied,
+        connections
+    };
+}
+
+/** A bird capture recorded step by step, a Garden capture waiting for the owner, and an Unknown bird rebuilt from what was saved. */
+function replayedRecentCaptures(): unknown {
+    const ago = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString();
+    return {
+        generated_at: ago(0),
+        items: [
+            { capture_kind: 'bird', capture_id: 'fixture-bird-1', camera: 'feeder', observed_at: ago(4), outcome: 'identified', display_name: 'Eurasian Blue Tit', scientific_name: 'Cyanistes caeruleus', score: 0.94, has_recorded_steps: true, recorded_steps_count: 9, has_issues: false, last_recorded_at: ago(4) },
+            { capture_kind: 'garden', capture_id: 'fixture-garden-1', camera: 'lawn', observed_at: ago(18), outcome: 'pending', display_name: 'Red Fox', has_recorded_steps: true, recorded_steps_count: 6, has_issues: true, last_recorded_at: ago(18) },
+            { capture_kind: 'bird', capture_id: 'fixture-bird-2', camera: 'feeder', observed_at: ago(52), outcome: 'unknown_bird', display_name: null, has_recorded_steps: false, recorded_steps_count: 0, has_issues: false }
+        ]
+    };
+}
+
 /**
  * The pushed status the shell reads (`/api/status`), built from what the test supplied and the
  * recording's own answers: the jobs, queue, connections and cameras shown are the replayed ones,
- * and the verdicts are judged from those connections and the workspace's health, failures included.
+ * and the verdicts are judged from those connections and Health's reading, failures included.
  */
 function replayedStatus(overrides: Record<string, unknown>): unknown {
-    const workspace = (overrides['/api/diagnostics/workspace'] ?? recordedJson('/api/diagnostics/workspace')) as
-        { connections?: ConnectionsLike; health?: HealthLike } | undefined;
-    // A test that passes null connections means "nobody has measured them".
-    const connections = '/api/diagnostics/connections' in overrides
-        ? (overrides['/api/diagnostics/connections'] as ConnectionsLike | null) ?? UNMEASURED_CONNECTIONS
-        : workspace?.connections
-            ?? (recordedJson('/api/diagnostics/connections') as ConnectionsLike | undefined)
-            ?? UNMEASURED_CONNECTIONS;
+    const reading = replayedHealth(overrides);
+    const connections = reading.connections;
     const jobs = overrides['/api/jobs'] ?? recordedJson('/api/jobs?include_routine=true')
         ?? { captured_at: new Date().toISOString(), items: [], lanes: [] };
     const lanes = (jobs as { lanes?: { kind: string; running?: number; queued?: number }[] }).lanes ?? [];
     const routine = new Set(['auto_video', 'high_quality_snapshot', 'full_visit', 'favorite_archive']);
     const prominent = lanes.filter((lane) => !routine.has(lane.kind));
-    const judged = judgedStatus(connections, workspace?.health);
-    const fingerprint = JSON.stringify([judged, workspace?.health ?? null]);
+    const judged = judgedStatus(connections, reading.health, reading.measured_problems as MeasuredLike[] | undefined);
+    const fingerprint = JSON.stringify([judged, reading.health]);
     return {
         revision: 1,
         generated_at: new Date().toISOString(),
@@ -262,6 +305,8 @@ export async function replayFeeder(
         if (url.pathname in overrides) return route.fulfill({ json: overrides[url.pathname] });
         if (url.pathname === '/api/sse') return route.abort();
         if (url.pathname === '/api/status') return route.fulfill({ json: replayAt(replayedStatus(overrides), shiftMs) });
+        if (url.pathname === '/api/diagnostics/health') return route.fulfill({ json: replayedHealth(overrides) });
+        if (url.pathname === '/api/diagnostics/captures/recent') return route.fulfill({ json: replayedRecentCaptures() });
         if (route.request().resourceType() === 'image' || /\.(?:jpg|jpeg|png|webp)$/.test(url.pathname)) {
             return route.fulfill({ contentType: 'image/svg+xml', body: PHOTOGRAPH });
         }

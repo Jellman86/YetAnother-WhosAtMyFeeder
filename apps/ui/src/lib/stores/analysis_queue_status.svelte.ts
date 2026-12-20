@@ -5,10 +5,10 @@ import { isTransientGatewayError } from '../api/error-message';
 import { ANALYSIS_QUEUE_JOB_ID, isAnalysisQueueEmpty, readAnalysisQueueDepth } from '../jobs/analysis-queue';
 import type { QueueTelemetryByKind } from '../jobs/pipeline';
 import { authStore } from './auth.svelte';
-import { jobDiagnosticsStore } from './job_diagnostics.svelte';
 import { jobProgressStore } from './job_progress.svelte';
 import { notificationCenter } from './notification_center.svelte';
 import { MAINTENANCE_JOBS_ROUTE } from '../settings/settings-route';
+import { logger } from '../utils/logger';
 
 
 const DEFAULT_BATCH_ANALYSIS_TITLE = 'Batch Analysis';
@@ -218,7 +218,7 @@ export class AnalysisQueueStatusStore {
 }
 
 export const analysisQueueStatusStore = new AnalysisQueueStatusStore({
-    recordError: (input) => {
-        jobDiagnosticsStore.recordError(input);
+    recordError: ({ component, reasonCode, message, context }) => {
+        logger.warn('analysis_queue_status_unread', { component, reasonCode, message, ...context });
     }
 });

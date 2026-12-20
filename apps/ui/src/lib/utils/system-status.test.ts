@@ -76,24 +76,43 @@ describe('the Health link counts open issues only', () => {
     });
 });
 
-describe('the count is what the Health page lists as open', () => {
+describe('the count is what is measured wrong now, never recorded history', () => {
     const down = {
         mqtt: { state: 'disconnected', server: 'mqtt.invalid', port: 1883 },
         frigate: { state: 'unreachable', url: 'http://frigate.invalid:5000', availability: 'unknown' },
         generated_at: '2026-11-15T12:00:00Z'
     } as ServiceConnections;
+    const verdict = (key: string, state: string, cause: string) => ({ key, state, cause });
 
-    it('adds failed connections to unresolved incidents, as the page does', () => {
-        expect(openHealthItems(null, null, 0)).toBe(0);
-        expect(openHealthItems(null, null, 2)).toBe(2);
-        expect(connectionProblems(down).length).toBeGreaterThan(0);
-        expect(openHealthItems(down, null, 2)).toBe(connectionProblems(down).length + 2);
+    it('counts the failed connections once, not again as their own verdicts', () => {
+        expect(openHealthItems(null, null)).toBe(0);
+        expect(connectionProblems(down).length).toBe(2);
+        const status = { subsystems: [verdict('mqtt', 'error', 'disconnected'), verdict('frigate', 'error', 'unreachable')] };
+        expect(openHealthItems(down, status)).toBe(2);
     });
 
-    it('counts a missing identification model, which Health lists as open, and nothing optional', () => {
-        const status = (cause: string, key = 'classifier') => ({ subsystems: [{ key, cause }] });
-        expect(openHealthItems(null, status('model_missing'), 1)).toBe(2);
-        expect(openHealthItems(null, status('not_downloaded', 'finder'), 0)).toBe(0);
+    it('counts a missing identification model once, and nothing that was not measured', () => {
+        expect(openHealthItems(null, { subsystems: [verdict('classifier', 'error', 'model_missing')] })).toBe(1);
+        // Optional parts without a measured state, and parts unmeasured or off, are not issues.
+        expect(openHealthItems(null, { subsystems: [{ key: 'finder', cause: 'not_downloaded' }] })).toBe(0);
+        expect(openHealthItems(null, { subsystems: [verdict('audio', 'unknown', 'nothing_heard'), verdict('finder', 'off', 'none_selected')] })).toBe(0);
+    });
+
+    it('adds every other part the live status measured as failing or degraded', () => {
+        const status = {
+            subsystems: [
+                verdict('mqtt', 'ok', 'connected'),
+                verdict('finder', 'degraded', 'cpu_fallback'),
+                verdict('storage', 'error', 'not_writable'),
+                verdict('frigate', 'degraded', 'cameras_offline')
+            ]
+        };
+        expect(openHealthItems(null, status)).toBe(3);
+    });
+
+    it('clears as soon as the measurement recovers', () => {
+        expect(openHealthItems(null, { subsystems: [verdict('finder', 'degraded', 'cpu_fallback')] })).toBe(1);
+        expect(openHealthItems(null, { subsystems: [verdict('finder', 'ok', 'ready')] })).toBe(0);
     });
 });
 

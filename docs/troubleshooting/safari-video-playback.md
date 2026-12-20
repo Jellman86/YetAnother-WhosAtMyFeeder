@@ -19,8 +19,8 @@ still in place.
 
 ## Check how your clips are packaged
 
-Capture a diagnostics bundle from **Health → Diagnostics export**. It
-includes a `media_sample` section describing a recent clip:
+Signed in as the owner, open `/api/diagnostics/bundle` on your YA-WAMF address. The owner
+diagnostics bundle includes a `media_sample` section describing a recent clip:
 
 ```json
 "media_sample": {
@@ -58,7 +58,7 @@ Two things are easy to miss:
 
 ## If it still fails
 
-Capture a bundle after recording a new event and include it in your report, along with
+Read the bundle again after recording a new event and include it in your report, along with
 the macOS and Safari versions and the approximate event time. If `safari_compatible` is
 `true` and playback still fails, compare the sample with the exact failing clip, then check the
 media proxy's response and byte-range handling. One compatible sample does not rule out a

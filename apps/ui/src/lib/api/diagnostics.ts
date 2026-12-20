@@ -1,52 +1,46 @@
-import { API_BASE, apiFetch, apiFetchJson, handleResponse, type Guarded } from './core';
-import type { paths } from './generated/openapi';
+import { API_BASE, apiFetchJson, type Guarded } from './core';
+import type { components, paths } from './generated/openapi';
 
-export type DiagnosticsWorkspacePayload = paths['/api/diagnostics/workspace']['get']['response'];
+/** The broker session and Frigate's API as the server last measured them (owner only). */
+export type ServiceConnections = paths['/api/diagnostics/connections']['get']['response'];
 
-export type BackendDiagnosticEvent = DiagnosticsWorkspacePayload['backend_diagnostics']['events'][number];
+export type DiagnosticsHealthDetail = components['schemas']['DiagnosticsHealthDetailResponse'];
+export type MeasuredHealthProblem = components['schemas']['MeasuredHealthProblem'];
+export type RecentCaptureDiagnostics = components['schemas']['RecentCaptureDiagnosticsResponse'];
+export type RecentCaptureDiagnostic = components['schemas']['RecentCaptureDiagnosticItem'];
+export type RecentCaptureKind = RecentCaptureDiagnostic['capture_kind'];
+export type SupportSnapshot = components['schemas']['SupportSnapshotResponse'];
 
-/** Timed out after 15 s, body included, so a stalled response never holds the incident readers open. */
-export function fetchDiagnosticsWorkspace(limit = 200, signal?: AbortSignal): Guarded<DiagnosticsWorkspacePayload> {
-    return apiFetchJson<DiagnosticsWorkspacePayload>(`${API_BASE}/diagnostics/workspace?limit=${Math.max(1, Math.floor(limit))}`, {
+/** Bounds every Health read, body included, so a stalled answer never holds the page or its follower. */
+const HEALTH_READ_TIMEOUT_MS = 15_000;
+
+/** Every part's live reading, the connections and the problems measured now; never history (owner only). */
+export function fetchDiagnosticsHealth(signal?: AbortSignal): Guarded<DiagnosticsHealthDetail> {
+    return apiFetchJson<DiagnosticsHealthDetail>(`${API_BASE}/diagnostics/health`, {
         cache: 'no-store',
-        timeoutMs: 15_000,
+        timeoutMs: HEALTH_READ_TIMEOUT_MS,
         signal
     });
 }
 
-export type ClearDiagnosticsWorkspaceResponse = paths['/api/diagnostics/clear']['post']['response'];
-
-export async function clearDiagnosticsWorkspace(): Promise<ClearDiagnosticsWorkspaceResponse> {
-    const response = await apiFetch(`${API_BASE}/diagnostics/clear`, {
-        method: 'POST'
+/** The newest bird and Garden captures with how much of their handling was written down (owner only). */
+export function fetchRecentCaptureDiagnostics(
+    options: { limit?: number; kind?: RecentCaptureKind | null; signal?: AbortSignal } = {}
+): Guarded<RecentCaptureDiagnostics> {
+    const query = new URLSearchParams({ limit: String(Math.max(1, Math.floor(options.limit ?? 25))) });
+    if (options.kind) query.set('kind', options.kind);
+    return apiFetchJson<RecentCaptureDiagnostics>(`${API_BASE}/diagnostics/captures/recent?${query}`, {
+        cache: 'no-store',
+        timeoutMs: HEALTH_READ_TIMEOUT_MS,
+        signal: options.signal
     });
-    return handleResponse<ClearDiagnosticsWorkspaceResponse>(response);
 }
 
-type DismissDiagnosticsRequest = paths['/api/diagnostics/dismissals']['post']['requestBody'];
-export type DismissDiagnosticsResponse = paths['/api/diagnostics/dismissals']['post']['response'];
-export type DiagnosticDismissalEntry = DismissDiagnosticsRequest['entries'][number];
-export type RestoreDiagnosticsResponse = paths['/api/diagnostics/dismissals/restore']['post']['response'];
-
-/** Hides backend history entries on Health for everyone, each up to the occurrence the owner saw (owner only). */
-export async function dismissDiagnostics(entries: DiagnosticDismissalEntry[]): Promise<DismissDiagnosticsResponse> {
-    const response = await apiFetch(`${API_BASE}/diagnostics/dismissals`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entries })
+/** One sanitized JSON document for a support request, built by the server when asked (owner only). */
+export function fetchSupportSnapshot(signal?: AbortSignal): Guarded<SupportSnapshot> {
+    return apiFetchJson<SupportSnapshot>(`${API_BASE}/diagnostics/snapshot`, {
+        cache: 'no-store',
+        timeoutMs: 30_000,
+        signal
     });
-    return handleResponse<DismissDiagnosticsResponse>(response);
 }
-
-/** Shows dismissed backend history entries on Health again (owner only). */
-export async function restoreDiagnostics(ids: string[]): Promise<RestoreDiagnosticsResponse> {
-    const response = await apiFetch(`${API_BASE}/diagnostics/dismissals/restore`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids })
-    });
-    return handleResponse<RestoreDiagnosticsResponse>(response);
-}
-
-/** The broker session and Frigate's API as the server last measured them (owner only). */
-export type ServiceConnections = paths['/api/diagnostics/connections']['get']['response'];

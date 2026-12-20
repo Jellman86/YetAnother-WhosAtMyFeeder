@@ -18,7 +18,7 @@ Requests queue, the browser times out, and the live-updates stream drops with th
 
 ## Confirming it
 
-Open the **Health** page and generate a diagnostics bundle, or read the health endpoint directly:
+Open the **Health** page and generate a system snapshot, or read the health endpoint directly:
 
 ```bash
 curl -fsS http://localhost:9852/health | jq .db_pool
@@ -53,7 +53,7 @@ Slow DB connection hold   held_ms=12043.2  held_by=app.routers.ai:analyze_event 
 ## What to do
 
 **If `slow_hold_last_label` names a handler**, that handler is holding a connection through work
-that does not need one. Report it with the label and the bundle; it is a bug in that handler.
+that does not need one. Report it with the label and the snapshot; it is a bug in that handler.
 
 **If `acquire_timeouts` is climbing and requests return 503**, the pool is saturated rather than
 blocked by one offender. Consider whether background work is set too high:
@@ -78,6 +78,6 @@ on hardware slow enough that the default sixty seconds is genuinely too short.
 
 ## Include the evidence
 
-Report the exact build, `slow_hold_last_label`, recent wait/hold values and a fresh diagnostics
-bundle while the stall is happening. Do not assume that one old list of slow handlers identifies
+Report the exact build, `slow_hold_last_label`, recent wait/hold values and a fresh system
+snapshot while the stall is happening. Do not assume that one old list of slow handlers identifies
 a current regression: name lookups, cache state and background workload can differ between runs.

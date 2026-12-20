@@ -1,14 +1,14 @@
 # Troubleshooting & Diagnostics
 
 If detections or integrations are misbehaving, start at the **Health** page, under **Manage** in the sidebar. It reports live
-system status, what happened to every recent frame and why it was or was not recorded, inference
-health, where your species names come from, and it is where you capture a diagnostics bundle to
-attach to a bug report.
+system status and the problems measured now, the log of each recent capture, what happened to every
+recent frame and why it was or was not recorded, inference health, where your species names come
+from, and it is where you generate a system snapshot to attach to a bug report.
 
 ![The Health page showing System Status and a What happened timeline with recorded, filtered and fault legend entries and two recorded visits](../images/settings-health.png)
 
-The **MQTT** and **Frigate** cards under **Detail by part** report the connections every detection
-depends on, as measured: whether the broker session is up (and, when it is not, the address, the last
+The **MQTT** and **Frigate** rows under **Connections**, beneath the verdict, report the connections
+every detection depends on, as measured: whether the broker session is up (and, when it is not, the address, the last
 attempt and the broker client's own error), and whether Frigate answered the latest request. The page
 never reads healthy while either is down.
 
@@ -29,21 +29,39 @@ Under the rows is the current load: a meter for the CPU and one for the accelera
 with its percentage and its bar in the same colour as its line on the Health chart. The card ends
 with one line that opens the Health page. It
 reads **Health** while nothing is open, and **2 issues need attention** (with the number) while
-the Health page lists open items in its verdict (a failed connection or an unresolved incident); the
-two always count the same thing.
+something is measured wrong now (a failed connection, or another part the server reports failing or
+degraded). Nothing recorded earlier is counted, so the number falls as soon as a check passes.
 
 The status never disappears when the window is short. The card first gives up its readings (they
 scroll inside the card, with the Health line kept at its foot), then becomes one line that says the
 state or the number of open issues, then a compact version of that line. Only where not even that
 fits does the **Health** item in the sidebar carry a mark for the open issues.
 
-## Repeated faults are one entry
+## Problems measured now
 
-A fault that keeps happening is kept as one entry in **Backend warnings and errors**, marked with how
-many times it was recorded and when it was first and last seen (for example **×14, first 12:21, last
-12:27**), instead of fourteen rows. Entries are grouped when their source, component, reason code
-and severity match and their messages differ only in identifiers or numbers. The newest occurrence
-supplies the event shown.
+Under the verdict, **Open issues** lists what is wrong at this moment and what to do about each one:
+a failed connection, a missing model, a paused worker, a nearly full disk, dropped notifications,
+common Frigate misses and the like, each with its severity in words. The list comes from the server's
+own checks (`GET /api/diagnostics/health`, owner only), and a problem leaves it by itself once its
+check passes, so there is nothing to dismiss or clear. Health reads again whenever the server
+announces a change, and **Refresh** reads again at once.
+
+Earlier versions also kept a history of recorded warnings in this browser, with **Dismiss**,
+**Earlier incidents** and **Clear error history**. That history is gone: what happened to a capture
+is in its log below, and what is wrong now is in this list. If this browser still holds
+diagnostics saved by an earlier version, **System snapshot** offers them once for download and for
+removal; nothing is added to them.
+
+## Recent capture logs
+
+**Recent capture logs** lists the newest 25 bird and Garden captures, newest first, with **All**,
+**Birds** and **Garden** to narrow the list. Each row names the capture (or **Not named**), its
+camera, its outcome and its time, then says how its log was kept: **N steps recorded** when each
+step was written down as it happened, or **Reconstructed from what was saved** for a capture from
+before step logging. **A step failed or was held back** marks a capture whose log has a failed
+step, a fallback or a decision held back. Select a row to open its diagnostic log; Escape closes
+the log and leaves you on Health. The list reads again when a new capture arrives and on
+**Refresh**.
 
 ## Work skipped on purpose
 
@@ -58,38 +76,35 @@ Health **Degraded** or counts as an issue in the sidebar:
 
 They stay on the record: the **Pipeline** card under **Detail by part** lists them under **Skipped on
 purpose** with how many times each happened, and **What happened** shows each one as **Skipped on
-purpose** rather than **Fault**. They are not listed under **Backend warnings and errors**, and a
-diagnostics bundle still carries them, graded as information.
+purpose** rather than **Fault**. They are not open issues, and a system snapshot still carries
+them in the health reading, graded as information.
 
 ## A Frigate event without a snapshot
 
 Birds that fly past briefly often leave no snapshot in Frigate, so an event YA-WAMF could not
 identify for that reason is not by itself a fault. While such misses are rare, Health stays healthy
-and lists them under **Noted, not an open issue** in **System status**, with how many times it
-happened, the camera and the time; the sidebar does not count them as an issue, and the **Pipeline**
-card says the events were dropped because Frigate had no snapshot. Once misses are common (at least
+and lists no issue for them; the sidebar does not count them, and the **Pipeline** card under
+**Detail by part** says the events were dropped because Frigate had no snapshot. Once misses are
+common (at least
 5, out of 20 or more Frigate events, and at least 15% of them, counting snapshots that timed out),
 the miss is an open issue, Health reads **Degraded** and shows **Frigate often has no snapshot for an
 event** with a link to what to change. The backend decides this once and reports it as
 `event_pipeline.snapshot_misses_common` in `/health`. A snapshot that timed out, or a visit that
 could not be saved, is a fault from the first time.
 
-When dismissed while it was a notice, the miss comes back as an open issue once misses become
-common, even if no new miss of that kind was recorded. While misses are common it cannot be
-dismissed: it shows **Cannot be dismissed while misses are common. Clears by itself once misses are
-rare again.** and returns to a notice, still dismissed, once misses are rare again.
+The open issue clears by itself once misses are rare again.
 
 ## Frigate had no event or clip for video analysis
 
 Automatic video analysis asks Frigate for each visit's event and clip. A bird that flies past too
 briefly often leaves neither. YA-WAMF can still show the visit if it kept a local photograph. For
 visits without one, the missing-media setting determines whether the record stays in history.
-A run that encounters `event_not_found`, `clip_not_found`, `clip_not_retained` or `clip_unavailable` is listed
-as **Frigate had no event or clip for a visit's video analysis.** under **Noted, not an open
-issue**, not counted in the sidebar. It becomes an open issue once misses are common among the
-last 50 automatic video runs: at least 15 runs measured, at least 5 misses, and at least a quarter
-of the runs. While open, Health shows how many of those recent runs had no event or clip, links to
-what to check in Frigate, and explains that it cannot be dismissed while misses are common. Because
+A run that encounters `event_not_found`, `clip_not_found`, `clip_not_retained` or `clip_unavailable`
+is shown in that capture's log, and is not an issue by itself or counted in the sidebar. It becomes
+the open issue **Frigate had no event or clip for a visit's video analysis.** once misses are common
+among the last 50 automatic video runs: at least 15 runs measured, at least 5 misses, and at least a
+quarter of the runs. While open, Health shows how many of those recent runs had no event or clip and
+links to what to check in Frigate. Because
 only recent runs count, the issue closes by itself once Frigate keeps clips again, without a
 restart. The backend reports this as `video_classifier.media_misses_common` in `/health`, beside
 `media_miss_count` and `media_attempts`.
@@ -97,7 +112,7 @@ restart. The backend reports this as `video_classifier.media_misses_common` in `
 - **What is measured:** every automatic run that finishes counts once, whatever its result, so a run
   that found its clip but could not name the bird still counts as Frigate keeping the clip. A
   background run that falls back to the snapshot after Frigate had no event or clip still counts
-  as a miss, and is listed under the same notice.
+  as a miss.
 - **What is not:** video analysis you start yourself on one visit reports its own result and is not
   counted, nor is a run you joined while it was queued. **Analyse all unknowns** in Settings runs
   as background work and is counted. A run that is cancelled, or is waiting to retry, counts only
@@ -107,61 +122,28 @@ restart. The backend reports this as `video_classifier.media_misses_common` in `
   nothing left to close it.
 - **A quiet feeder:** recovery depends on new runs. With few visits, the issue can stay open until
   enough new runs find their clips.
-- **Clear error history:** removes the listed entry along with everything else. While misses stay
-  common, the issue comes back with the next miss; until then Health has nothing to list for it.
 
-A clip that would not decode, a run that took too long, and a worker fault that reach the error
-history are open issues from the first time, and are listed separately from a miss on the same
-visit. [Frigate "Event Not Found"](frigate-event-not-found.md) explains what to check when misses
+A clip that would not decode or a run that took too long is shown as a failed step in that capture's
+log. Repeated failures that pause video analysis are an open issue until it resumes. [Frigate "Event Not Found"](frigate-event-not-found.md) explains what to check when misses
 are common.
 
 ## A slow save
 
 Saving a capture normally takes a fraction of a second. When it takes longer than 6 seconds,
-the save continues and Health records **Saving a capture took longer than usual.** under
-**Noted, not an open issue**. Each Frigate message still has a 90-second deadline. If a save
+the save continues and the log records **Saving a capture took longer than usual.**; it is not an
+open issue. Each Frigate message still has a 90-second deadline. If a save
 runs past that, YA-WAMF stops the message's work and records the timeout in the log. A busy
 disk or database can slow a save down during a backup or a large clean-up. If it happens often, check
 **Notifications and database** on Health, which shows how long the database has made work wait.
 
-**Saving a capture stopped with an error.** is a different entry: a step of the save raised an
-error. Most often the data folder is full or cannot be written to, but the error can also come
-after the capture was written to the database, so the capture may or may not be in your history.
-For the exception, expand **Technical details** on the separate **A Frigate event could not be
-processed because one of its steps failed** entry for the same event.
+**Saving a capture stopped with an error.** is different: a step of the save raised an error, and
+**What happened** shows the event as a **Fault**. Most often the data folder is full or cannot be
+written to, but the error can also come after the capture was written to the database, so the
+capture may or may not be in your history. The backend log holds the exception.
 
 Earlier versions stopped every save at 6 seconds and reported **A visit was named but could not be
 saved** with advice about free space, although the database could already have kept the capture
 ([#1191](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1191)).
-
-## Dismissing a warning
-
-Each entry in **Backend warnings and errors**, each earlier incident and each open incident that
-comes from a recorded warning has **Dismiss**. It hides that item on Health for everyone on this
-install, and the counts and the open-issue number in the sidebar stop including it. Nothing is
-deleted: **Show N dismissed** lists what is hidden, each with **Restore**, and a diagnostics bundle
-still carries dismissed items, marked `dismissed`.
-
-- **It comes back if it happens again.** A dismissal names one backend entry, by its component,
-  reason code and entry, and how many occurrences of it you saw. Any occurrence recorded after those
-  shows the entry again, and with it any incident built from it. Occurrences are counted, not timed,
-  so a clock that steps back cannot keep a repeat hidden. One recorded while the page was open,
-  which you had not seen, is not covered: the page says it happened again and keeps it listed.
-- **Only what is still in the history can be dismissed.** If it left the history before you
-  clicked (Clear error history in another tab, or a restart), the page says there was nothing to
-  dismiss rather than claiming it did.
-- **An incident is hidden only while every entry it is built from is dismissed.** Dismissing an
-  incident dismisses those entries, so its warnings leave **Backend warnings and errors** with it.
-- **Live checks are never dismissed.** The verdict still comes from the live checks. An incident a
-  live check shows open now, or has no reading for yet (Frigate's availability while the MQTT
-  broker reconnects, for example), offers no **Dismiss** and says it clears by itself when the
-  check passes; the MQTT and Frigate connection problems have none either. With every live check
-  passing, dismissing the recorded incidents can leave the verdict Healthy, because the verdict is
-  those checks.
-- **Clear error history** still removes everything, dismissals included.
-- **Dismissals reset on restart.** They are kept in memory beside the history they hide, and that
-  history is in memory too. A restart, including a deploy, empties both together, so nothing
-  dismissed can come back without a new occurrence, and no dismissal outlives what it named.
 
 ## While Frigate is starting
 
@@ -177,26 +159,24 @@ is otherwise answering is still logged as a warning.
 
 1. Sign in as the owner and open the **Health** page. The **Open Health** link on the
    **Notifications** page takes you to the same page.
-2. Expand **Diagnostics export** and add the approximate time, camera, action and expected result
-   in the notes. Include recent network or camera changes when relevant.
-3. Select **Capture bundle** to save a named bundle in this browser, or **Download without saving**
-   to download one immediately.
-4. Check the capture time and attach the JSON file to the report after reviewing its contents.
+2. Under **System snapshot**, open **Generate and view a snapshot** and select **Generate fresh
+   snapshot**. Nothing is read until you do.
+3. Check the time and version it was generated at, read it in the viewer, then **Download JSON**
+   (or **Copy JSON**) and attach it to the report with the approximate time, camera, action and
+   expected result.
 
-![Diagnostics export with an issue-note field and separate Capture bundle and Download without saving controls](../images/support-bundle.png)
+The snapshot is built by the server when you ask: every part's state, the connections, the problems
+measured now, the host's load and the newest capture logs. Generating it again gives a fresh one;
+if that fails, the page says so and keeps the one already shown. If your browser refuses the
+clipboard (a page served without HTTPS, for example), download the file instead. The direct server
+endpoint is `GET /api/diagnostics/snapshot` and requires owner access; public visitors cannot read
+it. An instance with authentication disabled treats visitors as owners, so enable authentication
+before exposing it remotely.
 
-Both actions request fresh server health, classifier status, startup warnings and backend
-incident evidence even when the browser has no local errors. If that refresh fails, the export
-shows an error; a saved older bundle remains its original snapshot rather than becoming fresh
-because you downloaded it again. Saved bundles can be downloaded while the server is unavailable.
-The direct server endpoint is `GET /api/diagnostics/bundle` and requires owner access; public
-visitors cannot export it. An instance with authentication disabled treats visitors as owners,
-so enable authentication before exposing it remotely.
-
-Notes are included in the file. Redacted settings do not make everything you type private: omit
-credentials and review event identifiers, camera names and other operational context before
-posting publicly. Diagnostics export is a deliberate local download, separate from optional
-anonymous health reporting; it does not automatically send a support report.
+Configured passwords and keys are removed by the server, but the snapshot still names your cameras
+and your Frigate and MQTT addresses: review it before posting publicly. Generating a snapshot is a
+deliberate local download, separate from optional anonymous health reporting; it does not send a
+support report.
 
 ## Container startup takes time
 
@@ -226,7 +206,7 @@ startup logs; the UI keeps a failed startup distinct from normal model-loading w
 setup wizard, keep the bundled MobileNet fallback, or download and validate another model. It does
 not mean a missing classifier was reported as ready. Published images are gated by a model-load and
 inference smoke test, so seeing this phase on a clean image should be treated as a model/storage
-problem and included in a diagnostic bundle.
+problem and included in a system snapshot.
 
 ## Which build is this container?
 
@@ -240,7 +220,7 @@ docker inspect yawamf-monalithic \
 
 You should see the full git SHA, the base version, and the image flavour (`full`, `cpu`,
 `intel`, `cuda`, or `rpi`). `GET /api/version` reports the same commit in short form. Quote the
-SHA in a bug report alongside the diagnostics bundle.
+SHA in a bug report alongside the system snapshot.
 
 The in-app update prompt does not read these labels: it compares the commit baked in at build
 time with the newest published commit for your channel.
@@ -496,7 +476,7 @@ If the dashboard is blank or buttons don't work:
 
 ## Frigate "Event Not Found" Detections
 
-If a detection shows `video_classification_error: event_not_found` or **Backend warnings and errors** on the **Health** page shows diagnostic entries with `reason_code: event_not_found` or `reason_code: precheck_cache_bypass`, see the dedicated explanation:
+If a detection shows `video_classification_error: event_not_found`, or a capture's diagnostic log under **Recent capture logs** on the **Health** page shows `event_not_found` or `precheck_cache_bypass`, see the dedicated explanation:
 
 → [Frigate "Event Not Found" Explained](frigate-event-not-found.md)
 
@@ -723,23 +703,23 @@ establishes a classifier fallback: video decoding, crop detection and other work
 can also use CPU. Check the worker rows for the loaded accelerator and the model
 runtime diagnostics for fallback, restart and quarantine evidence.
 
-Owner diagnostic exports include the existing bounded System history (normally
+The system snapshot on Health includes the existing bounded System history (normally
 30 minutes at five-second intervals), process CPU/memory attribution and loaded
-worker accelerator names alongside classifier diagnostics. Missing measurements
-stay null; they are not converted to zero. Export while the symptom is visible,
+worker accelerator names alongside the health reading. Missing measurements
+stay null; they are not converted to zero. Generate it while the symptom is visible,
 and record the approximate time it began. The graph history resets on restart.
-Exporting reads that history without starting a classification or a new sample.
-The bundle is owner-only and can contain private operational details; review it
+Generating it reads that history without starting a classification or a new sample.
+The snapshot is owner-only and can contain private operational details; review it
 before sharing.
 
 
 ### GPU utilisation says Not measured
 
-Capture a fresh bundle while the symptom is present, before restarting. Include the
+Generate a fresh system snapshot while the symptom is present, before restarting. Include the
 local time and whether processing slowed or the queue grew. A missing utilisation
 reading does not establish CPU fallback; worker runtime evidence is separate.
 
-The bundle includes the last two DRM probe samples, normally five seconds apart,
+The snapshot includes the last two DRM probe samples, normally five seconds apart,
 under `system_telemetry.drm_diagnostics`. These contain read/error counts, parsed
 client counts and client arrivals/departures, plus up to 64 counter observations
 per sample. Each observation records an allow-listed driver, PCI device identity,
@@ -770,5 +750,5 @@ Standard Xe engine names (`rcs`, `bcs`, `vcs`, `vecs`, `ccs`) remain visible in 
 unrecognised names are still replaced with `other`.
 
 No raw fdinfo, file paths, process arguments, environment variables, client IDs or
-exception messages are added to this evidence. Capturing a bundle uses existing
+exception messages are added to this evidence. Generating a snapshot uses existing
 in-memory samples and does not start inference, change devices or restart workers.

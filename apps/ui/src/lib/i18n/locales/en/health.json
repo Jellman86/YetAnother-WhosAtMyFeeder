@@ -1,0 +1,73 @@
+{
+  "system": {
+    "refresh_effect": "Reads every part's live state again.",
+    "connections_title": "Connections",
+    "measured_note": "Each problem is listed only while it is measured now, and clears by itself once its check passes.",
+    "what_to_do": "What to do: {action}"
+  },
+  "captures": {
+    "title": "Recent capture logs",
+    "description": "How each of the newest captures was handled. Open one to read its log.",
+    "filter_label": "Captures shown",
+    "filter": {
+      "all": "All",
+      "bird": "Birds",
+      "garden": "Garden"
+    },
+    "kind": {
+      "bird": "Bird",
+      "garden": "Garden"
+    },
+    "loading": "Reading the newest captures…",
+    "empty": {
+      "all": "No captures yet. Each new bird or Garden capture is listed here with its log.",
+      "bird": "No bird captures yet. Each new one is listed here with its log.",
+      "garden": "No Garden captures yet. Each new one is listed here with its log."
+    },
+    "failed": "The capture list could not be read. Check the connection, then try again.",
+    "stale": "The latest refresh failed, so this is the list read at {at}.",
+    "steps_recorded": "{count, plural, one {# step recorded} other {# steps recorded}}",
+    "reconstructed": "Reconstructed from what was saved",
+    "has_issues": "A step failed or was held back",
+    "unnamed": "Not named",
+    "outcome": {
+      "identified": "Named",
+      "unknown_bird": "Unknown bird",
+      "manual_confirmed": "Named by you",
+      "hidden": "Hidden",
+      "pending": "Waiting for your call",
+      "confirmed": "Confirmed",
+      "dismissed": "Dismissed"
+    }
+  },
+  "activity": {
+    "show": "Show what happened since this instance started",
+    "visits_failed": "The recorded visits could not be read, so only filtered and skipped events are shown. Refresh to try again."
+  },
+  "snapshot": {
+    "title": "System snapshot",
+    "description": "Everything Health reads, in one JSON file to attach when you ask for help.",
+    "show": "Generate and view a snapshot",
+    "privacy": "Configured passwords and keys are removed by the server. It still names your cameras and your Frigate and MQTT addresses, so share it only with someone you trust.",
+    "generate": "Generate fresh snapshot",
+    "generating": "Generating…",
+    "not_generated": "No snapshot yet. Nothing is read until you generate one.",
+    "failed": "The snapshot could not be generated. Check the connection, then try again.",
+    "generated": "Generated at {at} by YA-WAMF {version}",
+    "copy": "Copy JSON",
+    "copied": "Copied",
+    "copy_failed": "The browser did not allow copying. Download the file instead, or select the text below and copy it.",
+    "download": "Download JSON",
+    "viewer_label": "Snapshot JSON"
+  },
+  "legacy": {
+    "found": "This browser still holds diagnostics it saved before Health read them from the server. Nothing adds to them any more.",
+    "download": "Download saved diagnostics",
+    "remove": "Remove from this browser",
+    "remove_effect": "Deletes them from this browser. This cannot be undone.",
+    "confirm_title": "Remove saved diagnostics?",
+    "confirm_message": "The diagnostics this browser saved before Health read them from the server are deleted. This cannot be undone, so download them first if you may need them.",
+    "confirm": "Remove saved diagnostics",
+    "remove_failed": "This browser did not allow removing them, so they are still saved. Reload the page and try again."
+  }
+}

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import appSource from '../App.svelte?raw';
 import dashboardSource from './pages/Dashboard.svelte?raw';
 import eventsSource from './pages/Events.svelte?raw';
-import healthSource from './pages/Errors.svelte?raw';
+import healthSource from './pages/Health.svelte?raw';
+import healthConnectionsSource from './components/health/HealthConnections.svelte?raw';
 
 describe('status the shell only claims once measured', () => {
     it('feeds the live tile and the day bar from the page stream and the measured connections', () => {
@@ -17,10 +18,10 @@ describe('status the shell only claims once measured', () => {
         expect(appSource.match(/serviceConnectionsStore\.clear\(\)/g)?.length).toBe(2);
     });
 
-    it('bases the Health verdict on the connections the workspace measured', () => {
-        expect(healthSource).toContain('healthVerdict(overallStatus(), connections)');
-        expect(healthSource).toContain('data-health-card="frigate"');
-        expect(healthSource).not.toContain("'No recent workspace snapshot yet.'");
+    it('bases the Health verdict on the measured connections and the problems open now', () => {
+        expect(healthSource).toContain('healthPageVerdict(overallStatus, connections, problems.length + others.length)');
+        expect(healthConnectionsSource).toContain('data-health-card="frigate"');
+        expect(healthSource).not.toContain('workspace');
     });
 
     it('makes every owner Explorer read wait for a successful settings read', () => {

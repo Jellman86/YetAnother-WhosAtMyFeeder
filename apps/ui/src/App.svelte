@@ -23,7 +23,6 @@
   import { setupWizardStore } from './lib/stores/setup_wizard.svelte';
   import { announceSettingsChanged, checkHealth, fetchEventClassificationStatus, invalidateClassifierStatus, setAuthErrorCallback } from './lib/api';
   import { isSystemStatus } from './lib/api/status';
-  import { mapGuarded } from './lib/api/core';
   import { systemStatusStore } from './lib/stores/system_status.svelte';
   import { serverJobsStore } from './lib/stores/server_jobs.svelte';
   import { createStreamTicket } from './lib/api/auth';
@@ -40,8 +39,6 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
   import { authStore } from './lib/stores/auth.svelte';
   import { notificationCenter } from './lib/stores/notification_center.svelte';
   import { jobProgressStore } from './lib/stores/job_progress.svelte';
-  import { jobDiagnosticsStore } from './lib/stores/job_diagnostics.svelte';
-  import { incidentWorkspaceStore } from './lib/stores/incident_workspace.svelte';
   import { analysisQueueStatusStore } from './lib/stores/analysis_queue_status.svelte';
   import { toastStore } from './lib/stores/toast.svelte';
   import { notificationPolicy } from './lib/notifications/policy';
@@ -86,7 +83,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
   const loadSettingsPage = lazyComponent(() => import('./lib/pages/Settings.svelte'));
   const loadAboutPage = lazyComponent(() => import('./lib/pages/About.svelte'));
   const loadNotificationsPage = lazyComponent(() => import('./lib/pages/Notifications.svelte'));
-  const loadHealthPage = lazyComponent(() => import('./lib/pages/Errors.svelte'));
+  const loadHealthPage = lazyComponent(() => import('./lib/pages/Health.svelte'));
   const loadModelEvaluationPage = lazyComponent(() => import('./lib/pages/ModelEvaluation.svelte'));
   const loadManualObservationPage = lazyComponent(() => import('./lib/pages/ManualObservation.svelte'));
   // The setup wizard runs once per install, so every later visit skips downloading it.
@@ -406,14 +403,6 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
       announcer,
       logger,
       nameLabel: (label, names) => get(liveLabelNames)(label, names, settingsStore.displayCommonNames, settingsStore.scientificNamePrimary),
-      diagnostics: jobDiagnosticsStore,
-      // Read when the server records a new fault, not on a timer; its health reading also goes
-      // into the browser's own diagnostics, as the two-minute health check used to.
-      syncDiagnosticsWorkspace: (signal) => mapGuarded(incidentWorkspaceStore.refresh(200, signal), (applied) => {
-          const health = incidentWorkspaceStore.workspacePayload?.health;
-          if (applied && health) jobDiagnosticsStore.ingestHealth(health);
-          return applied;
-      }),
       onStatus: (snapshot) => {
           if (isSystemStatus(snapshot)) systemStatusStore.ingest(snapshot);
       },
@@ -447,10 +436,6 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
           detectionsStore.markPublicHistoryNarrowed();
           window.location.reload();
       }
-  });
-
-  $effect(() => {
-      incidentWorkspaceStore.ingestLocalDiagnosticGroups(jobDiagnosticsStore.groups);
   });
 
   const reclassifyRecovery = createReclassifyRecovery({
@@ -546,14 +531,6 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
                   ? { message: event.error.message, stack: event.error.stack, name: event.error.name }
                   : { message: event.message, error: event.error };
               logger.error('window_runtime_error', payload);
-              jobDiagnosticsStore.recordError({
-                  source: 'runtime',
-                  component: 'browser',
-                  reasonCode: 'window_error',
-                  message: String(payload.message || 'Uncaught window error'),
-                  severity: 'error',
-                  context: payload
-              });
               if (deployRecovery.handleRuntimeFailure(payload) !== 'ignore') {
                   event.preventDefault();
               }
@@ -565,16 +542,6 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
                   ? { message: reason.message, stack: reason.stack, name: reason.name }
                   : { reason };
               logger.error('window_unhandled_rejection', payload);
-              jobDiagnosticsStore.recordError({
-                  source: 'runtime',
-                  component: 'browser',
-                  reasonCode: 'unhandled_rejection',
-                  message: 'message' in payload
-                      ? String(payload.message || 'Unhandled promise rejection')
-                      : 'Unhandled promise rejection',
-                  severity: 'error',
-                  context: payload
-              });
               if (deployRecovery.handleRuntimeFailure(payload) !== 'ignore') {
                   event.preventDefault();
               }
@@ -601,7 +568,6 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
               }
           }
           notificationCenter.hydrate();
-          jobDiagnosticsStore.hydrate();
           liveUpdates.pruneStaleProcessNotifications();
 
           // Handle page visibility changes - reconnect when tab becomes visible
@@ -685,7 +651,6 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
               untrack(() => serviceConnectionsStore.clear());
               untrack(() => systemStatusStore.clear());
               untrack(() => serverJobsStore.clear());
-              untrack(() => incidentWorkspaceStore.clear());
               liveUpdates.resetForAccessChange();
               if (authStore.isAuthenticated || !authStore.authRequired) {
                   settingsStore.load();
@@ -711,7 +676,6 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
           untrack(() => serviceConnectionsStore.clear());
           untrack(() => systemStatusStore.clear());
           untrack(() => serverJobsStore.clear());
-          untrack(() => incidentWorkspaceStore.clear());
           liveUpdates.resetForAccessChange();
           settingsStore.clear();
           activeAccessIdentity = null;

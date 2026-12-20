@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { asGuarded } from '../test-support/guarded';
 import type { SystemStatus } from '../api/status';
 import { LiveUpdateCoordinator, toDetection } from './live-updates';
-import { READ_RETRY_MS as WORKSPACE_RETRY_MS } from './retrying-reader';
 
 describe('toDetection', () => {
     it('normalizes required fields at the untrusted SSE boundary', () => {
@@ -44,7 +42,6 @@ function buildCoordinator(options?: {
     refreshOwnerHistory?: () => Promise<void>;
     onGardenHistoryChanged?: () => void;
     onStatus?: (snapshot: unknown) => void;
-    syncDiagnosticsWorkspace?: () => Promise<void>;
     onAudioChanged?: () => void;
     onSettingsChanged?: () => void;
     onPublicHistoryChanged?: () => void;
@@ -58,14 +55,13 @@ function buildCoordinator(options?: {
         remove: [] as any[],
         notificationUpserts: [] as any[],
         notificationRemoves: [] as any[],
-        recordError: [] as any[],
+        warnings: [] as Array<{ message: string; payload: unknown }>,
         startReclassification: [] as any[],
         updateReclassificationProgress: [] as any[],
         completeReclassification: [] as any[],
         failReclassification: [] as any[],
         markReclassificationStrategyChanged: [] as any[],
-        addDetection: [] as unknown[],
-        syncDiagnosticsWorkspace: [] as any[]
+        addDetection: [] as unknown[]
     };
 
     const notificationItems: any[] = [];
@@ -132,19 +128,11 @@ function buildCoordinator(options?: {
             announce: () => undefined
         },
         logger: {
-            warn: () => undefined,
+            warn: (message: string, payload?: unknown) => { calls.warnings.push({ message, payload }); },
             error: () => undefined,
             sseEvent: () => undefined
         },
-        diagnostics: {
-            recordError: (input: any) => calls.recordError.push(input)
-        },
-        nameLabel: (label) => label,
-        syncDiagnosticsWorkspace: options?.syncDiagnosticsWorkspace
-            ? () => asGuarded(options.syncDiagnosticsWorkspace!())
-            : () => asGuarded((async () => {
-                calls.syncDiagnosticsWorkspace.push(true);
-            })())
+        nameLabel: (label) => label
     });
 
     return { coordinator, calls, notificationItems, jobProgress };
@@ -311,8 +299,7 @@ describe('LiveUpdateCoordinator reclassify fallback', () => {
             accessibility: { liveAnnouncements: false },
             announcer: { announce: () => undefined },
             logger: { warn: () => undefined, error: () => undefined, sseEvent: () => undefined },
-            nameLabel: (label) => label,
-            diagnostics: { recordError: () => undefined }
+            nameLabel: (label) => label
         });
 
         coordinator.handlePayload({
@@ -368,100 +355,25 @@ describe('LiveUpdateCoordinator reclassify fallback', () => {
         expect(notificationItems.some((item) => String(item.id).startsWith('system:health'))).toBe(false);
     });
 
-    it('reads the incident workspace on the first status and when the server records a new fault, not on every push', async () => {
-        const { coordinator, calls } = buildCoordinator();
-        const first = status();
-        coordinator.applySystemStatus(first, null);
-        await vi.waitFor(() => expect(calls.syncDiagnosticsWorkspace).toHaveLength(1));
-        const figures = status({ generated_at: '2026-11-16T09:00:15Z' });
-        coordinator.applySystemStatus(figures, first);
-        await Promise.resolve();
-        expect(calls.syncDiagnosticsWorkspace).toHaveLength(1);
-        coordinator.applySystemStatus(status({ revision: 2, diagnostics_revision: 4 }), figures);
-        await vi.waitFor(() => expect(calls.syncDiagnosticsWorkspace).toHaveLength(2));
-    });
-
-    it('reads the incident workspace again when a verdict changes, so a recovery closes its incident', async () => {
-        const { coordinator, calls } = buildCoordinator();
-        const onCpu = status({ incident_revision: 'finder-cpu', subsystems: [{ key: 'finder', state: 'degraded', cause: 'cpu_fallback' }] });
-        coordinator.applySystemStatus(onCpu, null);
-        // The finder is back on its accelerator; no new fault was recorded for that.
-        coordinator.applySystemStatus(status({ revision: 2, incident_revision: 'finder-ok', subsystems: [{ key: 'finder', state: 'ok', cause: 'ready' }] }), onCpu);
-        await vi.waitFor(() => expect(calls.syncDiagnosticsWorkspace).toHaveLength(2));
-    });
-
-    it('retries a failed workspace read with a growing wait until one succeeds', async () => {
-        vi.useFakeTimers();
+    it('reads no diagnostics on a status push: Health reads its own detail while it is open', () => {
+        const fetchSpy = vi.spyOn(globalThis, 'fetch');
         try {
-            const sync = vi.fn<() => Promise<void>>()
-                .mockRejectedValueOnce(new Error('HTTP 502'))
-                .mockRejectedValueOnce(new Error('HTTP 502'))
-                .mockResolvedValue(undefined);
-            const { coordinator } = buildCoordinator({ syncDiagnosticsWorkspace: sync });
-            coordinator.applySystemStatus(status(), null);
-            await vi.advanceTimersByTimeAsync(0);
-            expect(sync).toHaveBeenCalledTimes(1);
-            await vi.advanceTimersByTimeAsync(WORKSPACE_RETRY_MS[0]);
-            expect(sync).toHaveBeenCalledTimes(2);
-            await vi.advanceTimersByTimeAsync(WORKSPACE_RETRY_MS[0]);
-            expect(sync).toHaveBeenCalledTimes(2);
-            await vi.advanceTimersByTimeAsync(WORKSPACE_RETRY_MS[1] - WORKSPACE_RETRY_MS[0]);
-            expect(sync).toHaveBeenCalledTimes(3);
-            await vi.advanceTimersByTimeAsync(10 * WORKSPACE_RETRY_MS[WORKSPACE_RETRY_MS.length - 1]);
-            expect(sync).toHaveBeenCalledTimes(3);
+            const { coordinator } = buildCoordinator();
+            const first = status();
+            coordinator.applySystemStatus(first, null);
+            coordinator.applySystemStatus(status({ revision: 2, diagnostics_revision: 4, incident_revision: 'moved' }), first);
+            expect(fetchSpy).not.toHaveBeenCalled();
         } finally {
-            vi.useRealTimers();
+            fetchSpy.mockRestore();
         }
     });
 
-    it('reads the incident workspace again when a video breaker closes, though nothing else changed', async () => {
+    it('logs a lost live connection without keeping a browser error history', () => {
         const { coordinator, calls } = buildCoordinator();
-        const tripped = status({ incident_revision: 'breaker-open' });
-        coordinator.applySystemStatus(tripped, null);
-        coordinator.applySystemStatus(status({ revision: 2, incident_revision: 'breaker-closed' }), tripped);
-        await vi.waitFor(() => expect(calls.syncDiagnosticsWorkspace).toHaveLength(2));
-    });
-
-    it('stops retrying the workspace once owner access is gone, and after an access change', async () => {
-        vi.useFakeTimers();
-        try {
-            let owner = true;
-            const sync = vi.fn<() => Promise<void>>().mockRejectedValue(new Error('HTTP 502'));
-            const { coordinator } = buildCoordinator({ syncDiagnosticsWorkspace: sync, hasOwnerAccess: () => owner });
-            coordinator.applySystemStatus(status(), null);
-            await vi.advanceTimersByTimeAsync(0);
-            owner = false;
-            await vi.advanceTimersByTimeAsync(10 * WORKSPACE_RETRY_MS[WORKSPACE_RETRY_MS.length - 1]);
-            expect(sync).toHaveBeenCalledTimes(1);
-
-            owner = true;
-            coordinator.applySystemStatus(status({ revision: 2, diagnostics_revision: 3 }), status());
-            await vi.advanceTimersByTimeAsync(0);
-            expect(sync).toHaveBeenCalledTimes(2);
-            coordinator.resetForAccessChange();
-            await vi.advanceTimersByTimeAsync(10 * WORKSPACE_RETRY_MS[WORKSPACE_RETRY_MS.length - 1]);
-            expect(sync).toHaveBeenCalledTimes(2);
-        } finally {
-            vi.useRealTimers();
-        }
-    });
-
-    it('ignores a workspace read that fails after the access it was made for has gone', async () => {
-        vi.useFakeTimers();
-        try {
-            let fail: (error: Error) => void = () => undefined;
-            const sync = vi.fn<() => Promise<void>>()
-                .mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }))
-                .mockResolvedValue(undefined);
-            const { coordinator } = buildCoordinator({ syncDiagnosticsWorkspace: sync });
-            coordinator.applySystemStatus(status(), null);
-            coordinator.resetForAccessChange();
-            fail(new Error('HTTP 502'));
-            await vi.advanceTimersByTimeAsync(10 * WORKSPACE_RETRY_MS[WORKSPACE_RETRY_MS.length - 1]);
-            expect(sync).toHaveBeenCalledTimes(1);
-        } finally {
-            vi.useRealTimers();
-        }
+        coordinator.handleDisconnect(new Event('error'), false);
+        expect(calls.warnings).toEqual([
+            { message: 'sse_disconnected', payload: { message: 'Live updates disconnected', hidden: false, signature: 'error|visible' } }
+        ]);
     });
 
     it('refreshes stale owner history when the status changes, even when notifications are off', () => {
@@ -477,10 +389,9 @@ describe('LiveUpdateCoordinator reclassify fallback', () => {
 
     it('does nothing with a status for a guest', () => {
         const refreshOwnerHistory = vi.fn(async () => undefined);
-        const { coordinator, calls } = buildCoordinator({ refreshOwnerHistory, hasOwnerAccess: false });
+        const { coordinator } = buildCoordinator({ refreshOwnerHistory, hasOwnerAccess: false });
         coordinator.applySystemStatus(status({ overall: { state: 'degraded', cause: 'disconnected', subsystem: 'mqtt' } }), null);
         expect(refreshOwnerHistory).not.toHaveBeenCalled();
-        expect(calls.syncDiagnosticsWorkspace).toEqual([]);
     });
 
     it('clears synthetic batch analysis state when the backend instance changes', () => {
@@ -1069,7 +980,7 @@ describe('private Garden live updates', () => {
         const { coordinator, calls } = buildCoordinator({ shouldNotify: false });
         coordinator.handlePayload({ type: 'service_connections_changed' });
         expect(calls.notificationUpserts).toEqual([]);
-        expect(calls.recordError).toEqual([]);
+        expect(calls.warnings).toEqual([]);
     });
 
     it.each([true, false])('hands a pushed status to the owner only (%s)', (owner) => {

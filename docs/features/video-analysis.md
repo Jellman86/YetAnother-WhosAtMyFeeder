@@ -66,8 +66,9 @@ When the retained photo is a whole frame from the photo search, an automatic sna
 reads it only if the visit's bird crops do not contradict it. If the crops name species and none of
 them is the whole frame's species, YA-WAMF keeps the existing identification, its score and its
 recorded input, and reports **No confident result**. Every crop counts, including crops too faint
-to be offered as the photo. The **Health** page's **Backend warnings and errors** list records it
-as `snapshot_whole_frame_disputed_by_crops`, with the crop species. An owner-requested **Score again**
+to be offered as the photo. The owner diagnostics history (`backend_diagnostics.events` in
+`GET /api/diagnostics/bundle`) records it as `snapshot_whole_frame_disputed_by_crops`, with the crop
+species. An owner-requested **Score again**
 is still applied, and so is the manual species picker.
 
 ### Correcting a name read from a whole frame
@@ -132,7 +133,7 @@ ends.
 
 A replaced worker returns unfinished work to the queue for at most two retries. Queued work waits
 for the replacement; exhausted retries fail visibly. Check **Notifications → Jobs** and a fresh
-[diagnostics bundle](../troubleshooting/diagnostics.md#capture-current-evidence-for-a-report) when a
+[system snapshot](../troubleshooting/diagnostics.md#capture-current-evidence-for-a-report) when a
 worker repeatedly restarts.
 
 This source selection is independent of stale Frigate metadata. If the detection says its event
@@ -176,8 +177,8 @@ result. Captures analysed before this check existed gain a comparison if a later
 
 **Notifications → Jobs** includes automatic and maintenance video work, delayed media retries and
 worker recovery. **Queued** means no worker has started yet. Use its **Open Health** link, then
-**Diagnostics export**, to
-[capture a fresh support bundle](../troubleshooting/diagnostics.md#capture-current-evidence-for-a-report).
+**System snapshot**, to
+[generate a fresh system snapshot](../troubleshooting/diagnostics.md#capture-current-evidence-for-a-report).
 Missing recordings and temporary Frigate outages have bounded retries; they do not start endless
 recovery loops.
 
@@ -216,8 +217,8 @@ progress, let it finish before updating or start it again for the remaining capt
   limit (15 minutes by default). Nothing a worker, the memory queue or a retry holds is touched.
 
 A capture settled this way keeps the reason in its video error field: `auto_video_off` or
-`auto_video_backlog_expired`. Health's **Backend warnings and errors** list records each cleanup
-pass as `video_backlog_settled`, with the count for each reason.
+`auto_video_backlog_expired`. The owner diagnostics history (`GET /api/diagnostics/bundle`) records
+each cleanup pass as `video_backlog_settled`, with the count for each reason.
 
 ## Settings
 

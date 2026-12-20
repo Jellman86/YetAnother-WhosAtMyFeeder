@@ -1,0 +1,73 @@
+{
+  "system": {
+    "refresh_effect": "Vuelve a leer el estado actual de cada parte.",
+    "connections_title": "Conexiones",
+    "measured_note": "Cada problema aparece solo mientras se mide ahora y desaparece por sí solo cuando su comprobación vuelve a pasar.",
+    "what_to_do": "Qué hacer: {action}"
+  },
+  "captures": {
+    "title": "Registros de capturas recientes",
+    "description": "Cómo se trató cada una de las capturas más recientes. Abre una para ver su registro.",
+    "filter_label": "Capturas mostradas",
+    "filter": {
+      "all": "Todo",
+      "bird": "Aves",
+      "garden": "Jardín"
+    },
+    "kind": {
+      "bird": "Ave",
+      "garden": "Jardín"
+    },
+    "loading": "Leyendo las capturas más recientes…",
+    "empty": {
+      "all": "Aún no hay capturas. Cada nueva captura de ave o del Jardín aparece aquí con su registro.",
+      "bird": "Aún no hay capturas de aves. Cada nueva aparece aquí con su registro.",
+      "garden": "Aún no hay capturas del Jardín. Cada nueva aparece aquí con su registro."
+    },
+    "failed": "No se pudo leer la lista de capturas. Revisa la conexión y vuelve a intentarlo.",
+    "stale": "La última actualización falló, así que esta es la lista leída a las {at}.",
+    "steps_recorded": "{count, plural, one {# paso registrado} other {# pasos registrados}}",
+    "reconstructed": "Reconstruido a partir de lo guardado",
+    "has_issues": "Un paso falló o quedó retenido",
+    "unnamed": "Sin nombre",
+    "outcome": {
+      "identified": "Con nombre",
+      "unknown_bird": "Ave desconocida",
+      "manual_confirmed": "Nombrada por ti",
+      "hidden": "Oculta",
+      "pending": "Esperando tu decisión",
+      "confirmed": "Confirmada",
+      "dismissed": "Descartada"
+    }
+  },
+  "activity": {
+    "show": "Mostrar lo que ha pasado desde que se inició esta instancia",
+    "visits_failed": "No se pudieron leer las visitas registradas, así que solo se muestran los eventos filtrados y omitidos. Actualiza para volver a intentarlo."
+  },
+  "snapshot": {
+    "title": "Instantánea del sistema",
+    "description": "Todo lo que lee Estado, en un archivo JSON para adjuntar cuando pidas ayuda.",
+    "show": "Generar y ver una instantánea",
+    "privacy": "El servidor elimina las contraseñas y claves configuradas. Aun así nombra tus cámaras y tus direcciones de Frigate y MQTT, así que compártela solo con alguien de confianza.",
+    "generate": "Generar una instantánea nueva",
+    "generating": "Generando…",
+    "not_generated": "Aún no hay instantánea. No se lee nada hasta que generes una.",
+    "failed": "No se pudo generar la instantánea. Revisa la conexión y vuelve a intentarlo.",
+    "generated": "Generada a las {at} por YA-WAMF {version}",
+    "copy": "Copiar JSON",
+    "copied": "Copiado",
+    "copy_failed": "El navegador no ha permitido copiar. Descarga el archivo o selecciona el texto de abajo y cópialo.",
+    "download": "Descargar JSON",
+    "viewer_label": "JSON de la instantánea"
+  },
+  "legacy": {
+    "found": "Este navegador aún guarda diagnósticos de antes de que Estado los leyera del servidor. Ya no se les añade nada.",
+    "download": "Descargar los diagnósticos guardados",
+    "remove": "Quitar de este navegador",
+    "remove_effect": "Los borra de este navegador. No se puede deshacer.",
+    "confirm_title": "¿Quitar los diagnósticos guardados?",
+    "confirm_message": "Se borran los diagnósticos que este navegador guardó antes de que Estado los leyera del servidor. No se puede deshacer, así que descárgalos antes si puedes necesitarlos.",
+    "confirm": "Quitar los diagnósticos guardados",
+    "remove_failed": "Este navegador no ha permitido quitarlos, así que siguen guardados. Recarga la página y vuelve a intentarlo."
+  }
+}

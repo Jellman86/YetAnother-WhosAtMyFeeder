@@ -11,15 +11,6 @@ import { NOT_RECORDED_HEADER, replayFeeder } from '../accessibility-mock';
 
 // Answers for what the recording does not hold, so a gap in the fixture is not mistaken for a fault.
 const FIXTURE_GAPS: Record<string, unknown> = {
-    '/api/diagnostics/workspace': {
-        workspace_schema_version: 'fixture',
-        backend_diagnostics: {
-            captured_at: new Date().toISOString(), capacity: 500, total_events: 0, total_occurrences: 0,
-            filtered_events: 0, returned_events: 0, severity_counts: {}, component_counts: {}, events: []
-        },
-        focused_diagnostics: {}, health: { status: 'healthy' }, connections: null, classifier: {},
-        taxonomy_repair: {}, maintenance_coordinator: {}, startup_warnings: []
-    },
     '/api/frigate/cameras/status': { cameras: [] },
     '/api/debug/system': {
         platform: 'Linux',

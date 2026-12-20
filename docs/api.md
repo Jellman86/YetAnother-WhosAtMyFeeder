@@ -2328,7 +2328,8 @@ The callback exception grants no owner role and does not expand cookie authentic
   circuit cannot override a newer failure. CPU recovery events identify their
   worker pool at the top level.
 - `GET /api/diagnostics/bundle` — the whole owner diagnostics bundle as one exportable JSON
-  payload; this is what **Health → Diagnostics export** downloads. `limit` is `1`–`1000`
+  payload, with the recorded backend history. Health no longer downloads it: its **System
+  snapshot** reads `GET /api/diagnostics/snapshot` instead. `limit` is `1`–`1000`
   (default `200`). Each request gathers fresh server health, classifier, queues and
   bounded recent diagnostics even when no local UI error exists. The response includes
   `generated_at`, `schema_version` and `server.startup_instance_id` to identify its capture.

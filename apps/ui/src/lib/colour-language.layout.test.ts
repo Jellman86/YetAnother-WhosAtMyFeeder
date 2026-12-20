@@ -14,7 +14,11 @@ import reviewQueueCard from './components/ReviewQueueCard.svelte?raw';
 import dayBar from './components/DayBar.svelte?raw';
 import toast from './components/Toast.svelte?raw';
 import notifications from './pages/Notifications.svelte?raw';
-import errors from './pages/Errors.svelte?raw';
+import health from './pages/Health.svelte?raw';
+import healthSystemStatus from './components/health/HealthSystemStatus.svelte?raw';
+import healthConnections from './components/health/HealthConnections.svelte?raw';
+import healthSubsystemDetail from './components/health/HealthSubsystemDetail.svelte?raw';
+import healthRecentCaptures from './components/health/HealthRecentCaptures.svelte?raw';
 import audioHistory from './pages/AudioHistory.svelte?raw';
 import scoreTone from './utils/score-tone.ts?raw';
 import statusTone from './utils/status-tone.ts?raw';
@@ -48,7 +52,11 @@ const SCORE_AND_STATE_CODE: Record<string, string> = {
     'DayBar.svelte': dayBar,
     'Toast.svelte': toast,
     'Notifications.svelte': notifications,
-    'Errors.svelte': errors,
+    'Health.svelte': health,
+    'HealthSystemStatus.svelte': healthSystemStatus,
+    'HealthConnections.svelte': healthConnections,
+    'HealthSubsystemDetail.svelte': healthSubsystemDetail,
+    'HealthRecentCaptures.svelte': healthRecentCaptures,
     'AudioHistory.svelte': audioHistory,
     'score-tone.ts': scoreTone,
     'status-tone.ts': statusTone
@@ -179,7 +187,7 @@ const ATTENTION_COMPONENTS: Record<string, string> = {
     'components/LanguageSelector.svelte': 'a language that could not load',
     'components/ProviderWarning.svelte': 'an accelerator that is not being used',
     'components/FamilyTreeDialog.svelte': 'part of the tree that could not load',
-    'pages/Errors.svelte': 'subsystems that are degraded',
+    'components/health/HealthSystemStatus.svelte': 'a Frigate snapshot setting that needs the owner',
     'pages/Notifications.svelte': 'notifications and jobs that need the owner',
     'pages/AudioHistory.svelte': 'filters changed but not yet applied',
     'pages/ModelEvaluation.svelte': 'checks that did not match',

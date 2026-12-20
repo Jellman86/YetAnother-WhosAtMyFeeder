@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import appSource from '../App.svelte?raw';
 import dashboardSource from './pages/Dashboard.svelte?raw';
-import healthSource from './pages/Errors.svelte?raw';
+import healthSource from './pages/Health.svelte?raw';
+import healthCapturesSource from './components/health/HealthRecentCaptures.svelte?raw';
 import settingsSource from './pages/Settings.svelte?raw';
 
 function body(source: string, signature: string): string {
@@ -17,6 +18,8 @@ describe('each read belongs to the route and task that shows it', () => {
         expect(dashboardSource).toContain('const stopFollowingHistory = detectionsStore.follow();');
         expect(dashboardSource).toContain('stopFollowingHistory();');
         expect(healthSource).not.toContain('detectionsStore');
+        // The capture logs only watch the history's change counter; they never load or follow it.
+        expect(healthCapturesSource).not.toMatch(/detectionsStore\.(loadInitial|follow)\(/);
     });
 
     it('loads the Settings form without any section\'s helper data', () => {

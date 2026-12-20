@@ -5,49 +5,33 @@ import { HEALTHY_CONNECTIONS, replayFeeder, settled, type Theme } from './access
 /**
  * The sidebar's System status card in the real app shell: a neutral list of measured states,
  * one muted line of resource readings, and the way to Health. The link asks for
- * attention only for issues the Health page lists as open, and the two numbers always agree.
+ * attention only for problems measured now, the ones the Health page lists, and the two numbers agree.
  */
-const event = (component: string, reason: string, count = 1) => ({
-    id: `diag:fixture:${component}`,
-    source: 'fixture',
+const problem = (id: string, component: string, severity: 'warning' | 'error', title: string) => ({
+    id,
     component,
-    reason_code: reason,
-    message: `${component} could not finish its work`,
-    severity: 'error',
-    timestamp: new Date().toISOString(),
-    count,
-    first_seen: new Date(Date.now() - 3_600_000).toISOString(),
-    last_seen: new Date().toISOString()
+    severity,
+    title,
+    summary: `${title}, measured on the last check.`,
+    action_hint: 'Open Settings and check this part.'
 });
 
-function workspace(events: ReturnType<typeof event>[]): Record<string, unknown> {
+function measured(problems: ReturnType<typeof problem>[]): Record<string, unknown> {
     return {
-        '/api/diagnostics/workspace': {
-            workspace_schema_version: 'fixture',
-            backend_diagnostics: {
-                captured_at: new Date().toISOString(),
-                capacity: 500,
-                total_events: events.length,
-                total_occurrences: events.reduce((sum, item) => sum + item.count, 0),
-                filtered_events: events.length,
-                returned_events: events.length,
-                severity_counts: {},
-                component_counts: {},
-                events
-            },
-            focused_diagnostics: {},
-            health: { status: 'healthy' },
-            // These cases are about incidents, so both connections are asked to be up.
+        '/api/diagnostics/health': {
+            generated_at: new Date().toISOString(),
+            health: { status: problems.length ? 'degraded' : 'healthy' },
+            // These cases are about measured problems, so both connections are asked to be up.
             connections: HEALTHY_CONNECTIONS,
-            classifier: {},
-            taxonomy_repair: {},
-            maintenance_coordinator: {},
-            startup_warnings: []
+            measured_problems: problems
         }
     };
 }
 
-const TWO_ISSUES = workspace([event('taxonomy_sync', 'request_failed', 14), event('weather', 'request_failed')]);
+const TWO_ISSUES = measured([
+    problem('disk_pressure', 'storage', 'error', 'The data disk is nearly full'),
+    problem('notifications_dropped', 'notifications', 'warning', 'Some notifications were dropped')
+]);
 
 async function openShell(page: Page, theme: Theme, overrides: Record<string, unknown>, collapsed = false): Promise<void> {
     await page.addInitScript((value) => localStorage.setItem('sidebarCollapsed', value), String(collapsed));
@@ -70,7 +54,7 @@ const card = (page: Page) => page.locator('[data-sidebar-status-card]');
 const link = (page: Page) => page.locator('[data-sidebar-status-link]');
 
 test('with nothing open the link is just "Health"', async ({ page }) => {
-    await openShell(page, 'light', workspace([]));
+    await openShell(page, 'light', measured([]));
     await expect(link(page)).toHaveAttribute('data-health-attention', 'false');
     await expect(link(page)).toHaveText('Health');
     await expect(card(page).locator('[data-health-issues]')).toHaveCount(0);
@@ -83,12 +67,13 @@ test('open issues are counted on the link, and the Health page counts the same',
     await expect(card(page).locator('[data-health-issues]')).toHaveText('2 issues need attention');
     await expect(link(page)).toHaveAccessibleName('Health: 2 issues need attention');
     expect(await openItemsOnHealth(page)).toBe(2);
-    // A fault that repeated is one entry there, with how often and over what span.
-    await expect(page.locator('[data-diagnostic-repeats]').first()).toContainText('×14, first');
+    // Each is named there with what to do about it, as the server measured it.
+    await expect(page.locator('[data-health-measured-problem="disk_pressure"]')).toContainText('The data disk is nearly full');
+    await expect(page.locator('[data-health-measured-problem="disk_pressure"] [data-health-problem-action]')).toContainText('Open Settings and check this part.');
 });
 
 test('the count is the link: one line, with the way in at its end', async ({ page }) => {
-    await openShell(page, 'light', workspace([event('weather', 'request_failed')]));
+    await openShell(page, 'light', measured([problem('notifications_dropped', 'notifications', 'warning', 'Some notifications were dropped')]));
     const issues = link(page).locator('[data-health-issues]');
     await expect(issues).toHaveText('1 issue needs attention');
     await expect(link(page)).toHaveAccessibleName('Health: 1 issue needs attention');
@@ -111,7 +96,7 @@ test('the count is the link: one line, with the way in at its end', async ({ pag
 });
 
 test('the card is a plain neutral surface with the load as named meters, not a link', async ({ page }) => {
-    await openShell(page, 'light', workspace([]));
+    await openShell(page, 'light', measured([]));
     await expect(card(page).getByRole('heading', { name: 'System status' })).toBeVisible();
     const readout = card(page).locator('[data-telemetry-readout]');
     // Each meter is named and says its figure, so the bar's length and colour are never the only cue.
@@ -206,9 +191,9 @@ async function servedStatus(page: Page, overrides: Record<string, unknown>): Pro
     return page.evaluate(async () => (await fetch('/api/status')).json());
 }
 
-test('the replayed status keeps a failed workspace\'s failure', async ({ page }) => {
-    const failing = workspace([]);
-    const payload = failing['/api/diagnostics/workspace'] as Record<string, unknown>;
+test('the replayed status keeps a failed reading\'s failure', async ({ page }) => {
+    const failing = measured([]);
+    const payload = failing['/api/diagnostics/health'] as Record<string, unknown>;
     payload.health = { status: 'degraded', event_pipeline: { status: 'degraded', critical_failure_active: true } };
     const status = await servedStatus(page, failing);
     expect(status.overall).toEqual({ state: 'degraded', cause: 'pipeline_critical', subsystem: null });
@@ -245,7 +230,7 @@ test('where only a line fits, the summary counts the open issues on its link, as
 });
 
 test('with nothing open the summary names the feed in words, and links to Health', async ({ page }) => {
-    await openShort(page, 'light', workspace([]));
+    await openShort(page, 'light', measured([]));
     await expect(summaryLink(page)).toHaveAccessibleName(/^Health: Frigate events /);
     await expect(summary(page).locator('[data-summary-issues]')).toHaveCount(0);
     await expect(summary(page).locator('[data-summary-row="feed"]')).toBeVisible();
@@ -266,7 +251,7 @@ test('a guest gets the summary in words, and no way into Health', async ({ page 
 });
 
 test('the summary is the one live region on show, so a change of tier is not said twice', async ({ page }) => {
-    await openShort(page, 'light', workspace([]));
+    await openShort(page, 'light', measured([]));
     const regions = page.getByRole('status');
     await expect(regions.filter({ has: page.locator('[data-summary-row]') })).toHaveCount(1);
     await expect(regions.filter({ has: page.locator('[data-status-list]') })).toHaveCount(0);
@@ -281,7 +266,7 @@ for (const theme of ['light', 'dark'] as const) {
 }
 
 test('owner sidebar shows a detected GPU as Not measured before its first numeric reading (#1088)', async ({ page }) => {
-    const base = workspace([]);
+    const base = measured([]);
     await openShell(page, 'light', {
         ...base,
         '/api/status': {

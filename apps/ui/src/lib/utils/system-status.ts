@@ -158,11 +158,37 @@ export function healthAttention(openIssues: number | null): HealthAttention {
     return { needsAttention: count > 0, count };
 }
 
+/** A part the live status reading measured, as far as the sidebar's count needs it. */
+interface MeasuredSubsystem {
+    key: string;
+    state?: string;
+    cause: string;
+}
+
 /**
- * What the Health page lists as open: the failed connections and a missing identification model,
- * then every incident not yet resolved. Counted the same way here so the sidebar and the page
- * cannot disagree.
+ * A verdict a person should look at that the connection problems do not already name: a part the
+ * live status measured as failing or degraded. Unmeasured and switched-off parts are not counted,
+ * and the broker, Frigate and a missing model are counted once, as the problems Health words.
  */
-export function openHealthItems(connections: ServiceConnections | null, status: SubsystemReading | null, openIncidents: number): number {
-    return healthProblems(connections, status).length + Math.max(0, openIncidents);
+function uncoveredMeasuredConditions(problems: readonly string[], subsystems: readonly MeasuredSubsystem[]): number {
+    return subsystems.filter((verdict) => {
+        if (verdict.state !== 'error' && verdict.state !== 'degraded') return false;
+        if (verdict.key === 'mqtt' && problems.some((problem) => problem.startsWith('mqtt_'))) return false;
+        if (verdict.key === 'frigate' && problems.includes('frigate_down')) return false;
+        if (verdict.key === 'classifier' && verdict.cause === 'model_missing') return false;
+        return true;
+    }).length;
+}
+
+/**
+ * What needs the owner now, counted only from live measurements: the failed connections and a
+ * missing identification model, then every other part the pushed status measured as failing or
+ * degraded. Recorded history never counts, so the link clears as soon as the measurement does.
+ */
+export function openHealthItems(
+    connections: ServiceConnections | null,
+    status: { subsystems: ReadonlyArray<MeasuredSubsystem> } | null
+): number {
+    const problems = healthProblems(connections, status);
+    return problems.length + uncoveredMeasuredConditions(problems, status?.subsystems ?? []);
 }

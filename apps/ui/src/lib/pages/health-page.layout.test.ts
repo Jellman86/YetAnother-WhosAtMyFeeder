@@ -3,8 +3,14 @@ import settingsSource from './Settings.svelte?raw';
 import appSource from '../../App.svelte?raw';
 import tabsSource from '../components/settings/SettingsTabs.svelte?raw';
 import panelSource from '../components/settings/SystemHealthPanel.svelte?raw';
-import errorsSource from './Errors.svelte?raw';
-import dismissedItemsSource from '../components/HealthDismissedItems.svelte?raw';
+import healthSource from './Health.svelte?raw';
+import statusSource from '../components/health/HealthSystemStatus.svelte?raw';
+import connectionsSource from '../components/health/HealthConnections.svelte?raw';
+import subsystemSource from '../components/health/HealthSubsystemDetail.svelte?raw';
+import capturesSource from '../components/health/HealthRecentCaptures.svelte?raw';
+import activitySource from '../components/health/HealthActivity.svelte?raw';
+import snapshotSource from '../components/health/HealthSnapshot.svelte?raw';
+import readingSource from '../health/health-reading.svelte.ts?raw';
 import sidebarSource from '../components/Sidebar.svelte?raw';
 import enSettings from '../i18n/locales/en/settings.json';
 import enStatus from '../i18n/locales/en/status.json';
@@ -12,15 +18,17 @@ import { SETTINGS_PART_ORDER, SETTINGS_SECTION_ORDER } from '../settings/setting
 
 const en = { settings: enSettings, status: enStatus };
 
+const healthParts = [healthSource, statusSource, connectionsSource, subsystemSource, capturesSource, activitySource, snapshotSource];
+
 describe('Health page', () => {
     it('is a page of its own under Manage, not a Settings section, and old addresses land on it', () => {
         expect(SETTINGS_SECTION_ORDER).not.toContain('health');
         expect(SETTINGS_PART_ORDER).not.toContain('health');
         expect(tabsSource).not.toContain('settings.tabs.health');
         expect(settingsSource).not.toContain("activeSection === 'health'");
-        expect(settingsSource).not.toContain('Errors.svelte');
+        expect(settingsSource).not.toContain('Health.svelte');
         expect(appSource).toContain("routeId === 'health'");
-        expect(appSource).toContain("import('./lib/pages/Errors.svelte')");
+        expect(appSource).toContain("import('./lib/pages/Health.svelte')");
         // Bookmarks to the tab and to the older errors page both open the page.
         expect(appSource).toContain("path === '/settings/health'");
         expect(appSource).toContain("path === '/settings/errors'");
@@ -30,14 +38,14 @@ describe('Health page', () => {
     it('opens on what the host is doing, with this app named and the rest an honest remainder', () => {
         // The health page builds the System card, so its verdict and detail live inside it.
         expect(settingsSource).not.toContain('<SystemHealthPanel');
-        expect(errorsSource).toContain("<SystemHealthPanel statusRead={readState !== 'reading'}>");
-        expect(errorsSource).toContain('{#snippet status()}');
-        expect(errorsSource).toContain('{#snippet details()}');
-        expect(errorsSource.indexOf('</SystemHealthPanel>')).toBeLessThan(errorsSource.indexOf('data-health-timeline'));
+        expect(healthSource).toContain("<SystemHealthPanel statusRead={reading.freshness !== 'reading'}>");
+        expect(healthSource).toContain('{#snippet status()}');
+        expect(healthSource).toContain('{#snippet details()}');
+        expect(healthSource.indexOf('</SystemHealthPanel>')).toBeLessThan(healthSource.indexOf('<HealthRecentCaptures'));
         // The chart fills its column and its markers stay round.
         expect(panelSource).toContain('preserveAspectRatio="none"');
         expect(panelSource).not.toContain('<circle');
-        expect(panelSource).toContain("fetchSystemTelemetryHistory(signal)");
+        expect(panelSource).toContain('fetchSystemTelemetryHistory(signal)');
         // One axis, a named line per readable device with a legend, a crosshair tooltip,
         // and a text summary for the window.
         expect(panelSource).toContain('chartSeries(history, cpuLabel)');
@@ -78,20 +86,23 @@ describe('Health page', () => {
         expect(en.status.open_health).toBe('Health');
     });
 
-    it('counts open problems from the one reading that sets the verdict, so the two always agree', () => {
-        // Open incidents join the connection problems in the verdict card; the panel below holds
-        // only what is over, so it can never say "0 open" beside a degraded verdict.
-        expect(errorsSource).toContain('let openItems = $derived(');
-        expect(errorsSource).toContain('{#each openItems as item, index (item.key)}');
-        expect(errorsSource).toContain('data-health-earlier-incidents');
-        expect(errorsSource).not.toContain('data-health-current-issues');
-        expect(errorsSource).not.toMatch(/\.length\.toLocaleString\(\)\} (open|events)/);
-        // Nothing open is called healthy only when nothing is open.
-        expect(errorsSource).toContain('withOpenIncidents(healthVerdict(');
+    it('lists only what is measured wrong now, and lets the verdict and the list agree', () => {
+        // The connection problems and the server's measured problems are one list under the verdict.
+        expect(healthSource).toContain('healthProblems(connections, pushedStatus)');
+        expect(healthSource).toContain('otherMeasuredProblems(detail?.measured_problems, problems)');
+        expect(healthSource).toContain('healthPageVerdict(overallStatus, connections, problems.length + others.length)');
+        expect(statusSource).toContain('data-health-problems');
+        expect(statusSource).toContain('data-health-measured-problem={problem.id}');
+        // Nothing recorded and gone is kept: no history to dismiss, restore or clear.
+        for (const source of healthParts) {
+            expect(source).not.toContain('incidentWorkspaceStore');
+            expect(source).not.toContain('jobDiagnosticsStore');
+            expect(source).not.toContain('data-health-earlier-incidents');
+            expect(source).not.toContain('data-health-clear');
+            expect(source).not.toMatch(/dismiss(Incident|Item)|restore(Incident|Item)/);
+        }
         // One time line under the verdict; no second "Updated just now" beside it.
-        expect(errorsSource).not.toContain('refreshedAgoText()');
-        // The button says what it clears.
-        expect(en.settings).toBeTruthy();
+        expect(statusSource).not.toContain('refreshedAgoText()');
     });
 
     it('names each chart line once and lets a keyboard reach the table when it scrolls', () => {
@@ -102,56 +113,47 @@ describe('Health page', () => {
     });
 
     it('shows subsystems as one ruled list in opaque ink, with the state only in a worded chip', () => {
-        expect(errorsSource).toContain('data-health-subsystems');
-        expect(errorsSource).toContain('<ul class="mt-2 divide-y divide-line-soft" data-health-subsystems>');
+        expect(subsystemSource).toContain('<ul class="mt-2 divide-y divide-line-soft" data-health-subsystems>');
         // No tinted cards and no dimmed text: those failed contrast on 64 nodes.
-        expect(errorsSource).not.toMatch(/<article class="rounded-2xl border p-5 shadow-xs \{toneClass/);
-        expect(errorsSource).not.toMatch(/class="[^"]*\bopacity-(60|70|80)\b/);
-        expect(errorsSource).toContain('<StatusChip tone={STATUS_TONE[statusTone(tone)]} label={chip} title={rawStatus}');
-        // Labels wrap rather than cut off at large text.
-        expect(errorsSource).not.toMatch(/<dt class="[^"]*truncate/);
+        for (const source of healthParts) {
+            expect(source).not.toMatch(/<article class="rounded-2xl border p-5 shadow-xs \{toneClass/);
+            expect(source).not.toMatch(/class="[^"]*\bopacity-(60|70|80)\b/);
+            // Labels wrap rather than cut off at large text.
+            expect(source).not.toMatch(/<dt class="[^"]*truncate/);
+        }
+        expect(subsystemSource).toContain('<StatusChip tone={STATUS_TONE[statusTone(tone)]} label={chip} title={rawStatus}');
     });
 
     it('says what a subsystem is doing in plain words, not breaker and queue jargon', () => {
-        expect(errorsSource).not.toContain('errors_metric_open_until');
-        expect(errorsSource).not.toContain("'jobs.errors_metric_in_flight'");
-        expect(errorsSource).not.toContain("'jobs.errors_metric_capacity'");
-        expect(errorsSource).toContain('videoSummary()');
-        expect(errorsSource).toContain('videoClassifierCard.settledByReason.length > 0');
-        expect(errorsSource).toContain('data-health-video-settled');
+        expect(subsystemSource).not.toContain('errors_metric_open_until');
+        expect(subsystemSource).not.toContain("'jobs.errors_metric_in_flight'");
+        expect(subsystemSource).not.toContain("'jobs.errors_metric_capacity'");
+        expect(subsystemSource).toContain('videoSummary()');
+        expect(subsystemSource).toContain('videoCard.settledByReason.length > 0');
+        expect(subsystemSource).toContain('data-health-video-settled');
         // A quiet pipeline with the broker down is unmeasured, not healthy.
-        expect(errorsSource).toContain('pipelineCardStatus(eventPipelineVerdict(');
+        expect(subsystemSource).toContain('pipelineCardStatus(eventPipelineVerdict(');
         // The broker's errno text is worded from its cause code and kept under Technical details.
-        expect(errorsSource).toContain("connectionCauseMessage(link.last_error_cause, 'mqtt'");
-        expect(errorsSource).not.toContain('jobs.errors_mqtt_last_error');
+        expect(connectionsSource).toContain("connectionCauseMessage(link.last_error_cause, 'mqtt'");
+        expect(connectionsSource).not.toContain('jobs.errors_mqtt_last_error');
         // Known backend reason codes are said in the reader's language; the raw message is a detail.
-        expect(errorsSource).toContain('diagnosticWords(event.reason_code)');
-        // An unknown code gets the generic cause; the raw message is never a title, for rows or incidents.
-        expect(errorsSource).not.toContain('?? event.message');
-        expect(errorsSource).toContain('diagnosticWords(incident.primaryReasonCode)');
-        expect(errorsSource).toContain('{@render technicalDetails(incidentDetails(incident))}');
-        expect(errorsSource).not.toMatch(/\{(item\.)?incident\.(title|summary)\}/);
+        expect(subsystemSource).toContain('diagnosticWords(entry.reason)');
     });
 
     it('keeps reading, read, stale and failed apart, and claims nothing it did not measure', () => {
-        // Freshness changes only when a read settles, in the store, so every reader of it agrees.
-        expect(errorsSource).toContain('const readState = $derived(incidentWorkspaceStore.readFreshness);');
-        expect(errorsSource).not.toMatch(/refreshError = ''/);
-        expect(errorsSource).toContain('data-health-read-failed');
-        expect(errorsSource).toContain('data-health-stale');
-        // The verdict is not a fault count when nothing was read, and its space is held while reading.
-        expect(errorsSource).toContain("if (!workspacePayload) return 'unknown';");
-        expect(errorsSource).toContain('min-h-28');
+        // Freshness changes only when a read settles, so every reader of it agrees.
+        expect(readingSource).toContain('readFreshness(');
+        expect(statusSource).toContain('data-health-read-failed');
+        expect(statusSource).toContain('data-health-stale');
+        // The verdict is not a problem count when nothing was read, and its space is held while reading.
+        expect(healthSource).toContain(": 'unknown');");
+        expect(statusSource).toContain('min-h-28');
         // The read failure is the page's own sentence; the server's words are a detail.
-        expect(errorsSource).toContain('{@render technicalDetails([refreshError])}');
+        expect(statusSource).toContain('{@render technicalDetails([readError])}');
         // The line under the verdict says when it was read, not the pill's word again.
-        expect(errorsSource).toContain("'jobs.errors_read_at'");
-    });
-
-    it('puts Clear error history with the history it clears', () => {
-        expect(errorsSource).toContain('data-health-clear');
-        expect(errorsSource.indexOf('data-health-clear')).toBeGreaterThan(errorsSource.indexOf('data-health-earlier-incidents'));
-        expect(errorsSource).not.toContain('{#snippet headerActions()}');
+        expect(statusSource).toContain("'jobs.errors_read_at'");
+        // Refresh says what it does.
+        expect(statusSource).toContain('aria-describedby="health-refresh-effect"');
     });
 
     it('stacks each process on a phone so no column is cut off', () => {
@@ -160,25 +162,38 @@ describe('Health page', () => {
         expect(panelSource).toContain('hidden overflow-x-auto rounded-lg focus-ring sm:block');
     });
 
-    it('puts the history and the export in a side column from 1280px, beside what happened', () => {
-        const main = errorsSource.indexOf('data-health-main');
-        const side = errorsSource.indexOf('data-health-side');
-        expect(errorsSource).toContain('<div class="grid grid-cols-1 gap-6 xl:grid-cols-12 xl:items-start">');
-        expect(main).toBeGreaterThan(-1);
-        expect(errorsSource.indexOf('data-health-timeline')).toBeGreaterThan(main);
-        expect(side).toBeGreaterThan(errorsSource.indexOf('data-health-timeline'));
-        expect(errorsSource.indexOf('data-health-earlier-incidents')).toBeGreaterThan(side);
-        expect(errorsSource.indexOf('data-diagnostics-export')).toBeGreaterThan(side);
-        // The two history lists sit side by side at 1024px and stack in the side column from 1280px.
-        expect(errorsSource).toContain('<div class="grid grid-cols-1 gap-6 lg:grid-cols-2 xl:grid-cols-1">');
+    it('stacks the capture logs, the timeline and the snapshot in one column under the System card', () => {
+        const captures = healthSource.indexOf('<HealthRecentCaptures');
+        const activity = healthSource.indexOf('<HealthActivity');
+        const snapshot = healthSource.indexOf('<HealthSnapshot');
+        expect(captures).toBeGreaterThan(healthSource.indexOf('</SystemHealthPanel>'));
+        expect(activity).toBeGreaterThan(captures);
+        expect(snapshot).toBeGreaterThan(activity);
+        expect(healthSource).toContain('<div class="space-y-6">');
+        expect(healthSource).not.toContain('data-health-side');
     });
 
-    it('moves focus after dismiss and restore without scrolling the viewport (#1229)', () => {
-        expect(dismissedItemsSource).toContain('toggle.focus({ preventScroll: true })');
-        expect(dismissedItemsSource).not.toMatch(/\.focus\(\s*\)/);
-        expect(errorsSource).toContain('button?.focus({ preventScroll: true })');
-        expect(errorsSource).toContain('dismissNoticeLines[card]?.focus({ preventScroll: true })');
-        expect(errorsSource).not.toMatch(/\.focus\(\s*\)/);
+    it('opens a capture log from its row and gives Escape to the log, not the page behind it', () => {
+        expect(capturesSource).toContain('fetchRecentCaptureDiagnostics(');
+        expect(capturesSource).toContain('loadCaptureDiagnosticModal');
+        expect(capturesSource).toContain('data-health-capture-open');
+        expect(capturesSource).toContain("optionAttribute=\"data-health-captures-filter\"");
+        // Every row says how its log was kept: recorded as it happened, or rebuilt from what was saved.
+        expect(capturesSource).toContain('data-health-capture-trace={trace.kind}');
+    });
+
+    it('reads the system snapshot only when asked, and the legacy browser diagnostics never', () => {
+        // The one read is inside the button's handler; opening the page reads nothing.
+        const generate = snapshotSource.indexOf('function generate(): void {');
+        expect(generate).toBeGreaterThan(-1);
+        expect(snapshotSource.match(/fetchSupportSnapshot\(/g)?.length).toBe(1);
+        expect(snapshotSource.indexOf('fetchSupportSnapshot(')).toBeGreaterThan(generate);
+        expect(snapshotSource).not.toContain('$effect(');
+        expect(snapshotSource).toContain('data-health-snapshot-generate');
+        expect(snapshotSource).toContain('<HighlightedJson');
+        // Saved browser diagnostics are offered for download and removal, and never read into the page.
+        expect(snapshotSource).toContain('readLegacyBrowserDiagnostics(');
+        expect(snapshotSource).toContain('data-health-legacy-remove');
+        expect(snapshotSource).toContain("tone: 'danger'");
     });
 });
-

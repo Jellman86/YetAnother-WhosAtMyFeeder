@@ -237,13 +237,3 @@ export function recentHeldBackDetections(
         camera: toText(record.camera)
     }));
 }
-
-/**
- * Backend diagnostics worth showing under a heading that promises warnings and
- * errors. Expected filtering is recorded at `info` so it stays out of this list
- * and cannot bury a real failure.
- */
-export function faultDiagnostics<T extends { severity?: unknown }>(events: readonly T[] | null | undefined): T[] {
-    if (!Array.isArray(events)) return [];
-    return events.filter(event => String(event?.severity ?? 'warning').toLowerCase() !== 'info');
-}
