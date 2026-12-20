@@ -919,7 +919,7 @@ export class LiveUpdateCoordinator {
         if (!earlier && !existingJob) {
             this.analysisQueueBaselineTotal = 0;
             // One clip the owner asked to reclassify has its own row and frames, and is no batch.
-            if (queue.queued === 0 && queue.running === 1 && queue.waiting === 0 && this.isSingleManualReclassify(jobs)) {
+            if (remaining === 1 && queue.waiting === 0 && this.isSingleManualReclassify(jobs)) {
                 return;
             }
         }
@@ -993,7 +993,9 @@ export class LiveUpdateCoordinator {
     private isSingleManualReclassify(jobs: SystemStatus['jobs'] | undefined): boolean {
         const items = jobs?.items ?? [];
         const clipItems = items.filter(
-            (item) => item.kind === 'auto_video' || item.kind === 'video_analysis' || item.kind === 'reclassify'
+            (item) => (item.kind === 'auto_video' || item.kind === 'video_analysis' || item.kind === 'reclassify')
+                && item.status !== 'completed'
+                && item.status !== 'failed'
         );
         return clipItems.length === 1 && clipItems[0].kind === 'reclassify' && clipItems[0].visibility === 'prominent';
     }
@@ -1024,17 +1026,22 @@ export class LiveUpdateCoordinator {
             existingNotificationCurrent,
             existingJobCurrent
         );
-        const alreadySettled = !existingBatchJob
-            && this.analysisQueueBaselineTotal === 0
-            && Boolean(existingProgressNotification)
-            && existingProgressNotification?.type === 'update'
-            && existingProgressNotification?.read === true;
+        const stoppedNotification = !existingBatchJob && existingProgressNotification?.meta?.status === 'stopped';
+        const alreadySettled = stoppedNotification
+            || (!existingBatchJob
+                && this.analysisQueueBaselineTotal === 0
+                && Boolean(existingProgressNotification)
+                && existingProgressNotification?.type === 'update'
+                && existingProgressNotification?.read === true);
         if (alreadySettled) {
+            this.analysisQueueBaselineTotal = 0;
             return;
         }
         const completionMessage = this.deps.t('settings.data.batch_analysis_complete', { default: 'Batch analysis complete' });
 
         if (existingProgressNotification) {
+            const { status: _stoppedStatus, stale: _stale, stopped_at: _stoppedAt, ...restMeta } =
+                existingProgressNotification.meta ?? {};
             this.deps.notificationCenter.upsert({
                 ...existingProgressNotification,
                 type: 'update',
@@ -1043,7 +1050,7 @@ export class LiveUpdateCoordinator {
                 timestamp: Date.now(),
                 read: true,
                 meta: {
-                    ...(existingProgressNotification.meta ?? {}),
+                    ...restMeta,
                     source: 'poll',
                     kind: 'reclassify_batch',
                     current: completedTotal,

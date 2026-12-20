@@ -292,8 +292,11 @@ describe('the analysis queue in the banner and in Notifications', () => {
         expect(page.banner()).toMatchObject({ headline: '5 jobs: 2 running, 3 queued', percent: null });
     });
 
-    it('shows one clip the owner asked for as itself, with its frames, and leaves no batch notice behind', () => {
+    it('shows one clip the owner asked for as itself, with its frames, and leaves no batch notice behind even if first seen queued', () => {
         const page = new Page();
+        page.push([clip('a', 'reclassify', 'queued', 0)]);
+        expect(page.entry()).toBeNull();
+
         page.push([clip('a', 'reclassify', 'running', 13)]);
         expect(page.banner()).toEqual({
             headline: '1 job running', subline: 'Reclassification: analysing clips', progressLabel: '13 of 30 frames', percent: 43
@@ -307,16 +310,24 @@ describe('the analysis queue in the banner and in Notifications', () => {
     it('starts a fresh count after a stale batch is written off, settled via Settings refresh, or cleared on access change', () => {
         const page = new Page();
         page.push(automatic(1, 99));
-        // Simulate a 45+ minute stall write-off: notification marked stopped and active job expired.
+        // Simulate a 45+ minute stall write-off as notificationPolicy.settleStale() writes it:
+        // type remains 'process', read becomes true, and meta carries status: 'stopped'.
         const current = notificationCenter.items.find((item) => item.id === ANALYSIS_QUEUE_JOB_ID);
         expect(current).toBeTruthy();
         notificationCenter.upsert({
             ...current!,
-            type: 'update',
+            type: 'process',
             read: true,
-            meta: { ...(current!.meta ?? {}), status: 'stopped' }
+            message: 'Pending: 99 • Active: 1',
+            meta: { ...(current!.meta ?? {}), status: 'stopped', stale: true, stopped_at: Date.now() }
         });
         jobProgressStore.remove(ANALYSIS_QUEUE_JOB_ID);
+
+        // An idle push arriving after the stall write-off must NOT corrupt it into "Batch analysis complete".
+        page.push([]);
+        const afterIdle = notificationCenter.items.find((item) => item.id === ANALYSIS_QUEUE_JOB_ID);
+        expect(afterIdle?.meta?.status).toBe('stopped');
+        expect(afterIdle?.message).toBe('Pending: 99 • Active: 1');
 
         page.push(automatic(1, 4));
         expect(page.banner()).toMatchObject({ subline: '1 running · 4 queued', progressLabel: '0 of 5 captures checked', percent: 0 });
