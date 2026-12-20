@@ -125,6 +125,8 @@ export function buildJobsPipelineModel(
     for (const item of activeJobs) {
         if (shouldSuppressKind(item.kind)) continue;
         const counters = ensure(item.kind);
+        // The row that stands for a queue is not a job beside it: the lane counts what the queue runs.
+        if (item.queue && queueByKind[item.kind]?.queueDepthKnown) continue;
         if (item.status === 'queued') {
             continue;
         } else if (item.status === 'stale') {

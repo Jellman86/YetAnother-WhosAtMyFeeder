@@ -12,10 +12,16 @@ import { guardedValue, mapGuarded, type Guarded } from '../api/core';
 import { newBirdAnnouncement } from './live-announcement';
 import { finalResult, parseLiveLabelNames, type LiveLabelNames } from '../live-label-names';
 import { isUnknownBirdLabel } from '../naming';
+import {
+    ANALYSIS_QUEUE_JOB_ID,
+    ANALYSIS_QUEUE_KIND,
+    isAnalysisQueueEmpty,
+    readAnalysisQueueDepth,
+    type AnalysisQueueDepth
+} from '../jobs/analysis-queue';
 
 const STALE_PROCESS_MAX_AGE_MS = 45 * 60 * 1000;
 const ORPHAN_PROCESS_GRACE_MS = 2 * 60 * 1000;
-const RECLASSIFY_PROGRESS_ID = 'reclassify:progress';
 const RECLASSIFY_STATE_MAX_IDLE_MS = 5 * 60 * 1000;
 // Long-running batch kinds can legitimately go several minutes between SSE
 // updates (frigate clip downloads, large backfill batch boundaries). A short
@@ -136,6 +142,7 @@ interface JobProgressLike {
         current?: number;
         total?: number;
     }>;
+    historyJobs?: Array<{ id?: string }>;
     upsertRunning(input: {
         id: string;
         kind: string;
@@ -146,6 +153,7 @@ interface JobProgressLike {
         total?: number;
         source?: 'sse' | 'poll' | 'ui' | 'system';
         serverJobId?: string;
+        queue?: AnalysisQueueDepth;
     }): void;
     markCompleted(input: {
         id: string;
@@ -764,6 +772,14 @@ export class LiveUpdateCoordinator {
         }
     }
 
+    /** The entries that follow single clips. The queue's own entry ends with the queue. */
+    private removeClipProgressNotifications(): void {
+        const ids = this.deps.notificationCenter.items
+            .map((item) => item.id)
+            .filter((id) => id.startsWith(`${ANALYSIS_QUEUE_JOB_ID}:`));
+        for (const id of ids) this.deps.notificationCenter.remove(id);
+    }
+
     private settleOrphanProcessNotifications(): void {
         const activeJobs = Array.isArray(this.deps.jobProgress.activeJobs)
             ? this.deps.jobProgress.activeJobs
@@ -808,8 +824,8 @@ export class LiveUpdateCoordinator {
         const metaKind = typeof item?.meta?.kind === 'string' ? item.meta.kind.trim().toLowerCase() : '';
         if (!id) return true;
 
-        if (id === RECLASSIFY_PROGRESS_ID || id.startsWith(`${RECLASSIFY_PROGRESS_ID}:`)) {
-            return activeJobIds.has(RECLASSIFY_PROGRESS_ID)
+        if (id === ANALYSIS_QUEUE_JOB_ID || id.startsWith(`${ANALYSIS_QUEUE_JOB_ID}:`)) {
+            return activeJobIds.has(ANALYSIS_QUEUE_JOB_ID)
                 || activeJobKinds.has('reclassify')
                 || activeJobKinds.has('reclassify_batch');
         }
@@ -838,7 +854,7 @@ export class LiveUpdateCoordinator {
         }
         if (!removedAny) return;
         if (this.activeReclassifyEvents.size <= 0) {
-            this.removeNotificationsByPrefix(RECLASSIFY_PROGRESS_ID);
+            this.removeClipProgressNotifications();
             this.reclassifyStartedCount = 0;
             this.reclassifyCompletedCount = 0;
             this.reclassifyProgressByEvent.clear();
@@ -872,98 +888,105 @@ export class LiveUpdateCoordinator {
         });
     }
 
+    /**
+     * Writes the queue's depth and progress from one status to its one row, which the banner and
+     * Notifications both show. Progress counts from when this page first saw the batch.
+     */
     private reconcileAnalysisQueueStatus(status: AnalysisStatus) {
-        const pending = Number.isFinite(Number(status.pending)) ? Math.max(0, Math.floor(Number(status.pending))) : 0;
-        const active = Number.isFinite(Number(status.active)) ? Math.max(0, Math.floor(Number(status.active))) : 0;
-        const remaining = pending + active;
-        const existingProgressNotification = this.deps.notificationCenter.items.find((item) => item.id === RECLASSIFY_PROGRESS_ID) ?? null;
-        const existingNotificationTotal = Number(existingProgressNotification?.meta?.total ?? 0);
-        const existingNotificationCurrent = Number(existingProgressNotification?.meta?.current ?? 0);
-        const existingBatchJob = this.deps.jobProgress.activeJobs?.find((job) => job.id === RECLASSIFY_PROGRESS_ID) ?? null;
-        const existingJobTotal = Number(existingBatchJob?.total ?? 0);
-        const existingJobCurrent = Number(existingBatchJob?.current ?? 0);
-        const hasPerEventJobs = (this.deps.jobProgress.activeJobs ?? []).some(
-            (job) => job.kind === 'reclassify' && (job.status === 'running' || job.status === 'stale')
-        );
-
-        if (remaining > 0) {
-            const priorCompleted = Math.max(
-                0,
-                existingNotificationCurrent,
-                existingJobCurrent,
-                this.analysisQueueBaselineTotal > 0 ? Math.max(0, this.analysisQueueBaselineTotal - remaining) : 0
-            );
-            const baseline = Math.max(
-                this.analysisQueueBaselineTotal,
-                existingNotificationTotal,
-                existingJobTotal,
-                remaining + priorCompleted
-            );
-            this.analysisQueueBaselineTotal = baseline;
-            const current = Math.max(0, baseline - remaining);
-            const circuitOpen = Boolean(status.circuit_open);
-            const pendingLabel = this.deps.t('settings.data.batch_analysis_pending', { default: 'Pending' });
-            const activeLabel = this.deps.t('settings.data.batch_analysis_active', { default: 'Active' });
-            const message = circuitOpen
-                ? `${this.deps.t('settings.data.batch_analysis_circuit_open', { default: 'Circuit breaker open' })} • ${pendingLabel}: ${pending.toLocaleString()} • ${activeLabel}: ${active.toLocaleString()}`
-                : `${pendingLabel}: ${pending.toLocaleString()} • ${activeLabel}: ${active.toLocaleString()}`;
-
-            const notificationSignature = [
-                'running',
-                pending,
-                active,
-                current,
-                baseline,
-                circuitOpen ? 1 : 0,
-                status.open_until ?? '',
-                status.failure_count ?? 0
-            ].join('|');
-            if (this.deps.applyNotificationPolicy('reclassify:progress:sync', notificationSignature, 1000)) {
-                this.deps.notificationCenter.upsert({
-                    id: RECLASSIFY_PROGRESS_ID,
-                    type: 'process',
-                    title: this.deps.t('settings.data.batch_analysis_title'),
-                    message,
-                    timestamp: Date.now(),
-                    read: false,
-                    meta: {
-                        source: 'poll',
-                        route: MAINTENANCE_JOBS_ROUTE,
-                        kind: 'reclassify_batch',
-                        current,
-                        total: baseline,
-                        open_label: this.deps.t('notifications.open_action')
-                    }
-                });
-            }
-
-            if (hasPerEventJobs) {
-                this.deps.jobProgress.remove?.(RECLASSIFY_PROGRESS_ID);
-            } else {
-                this.deps.jobProgress.upsertRunning({
-                    id: RECLASSIFY_PROGRESS_ID,
-                    // The batch row stands for the analysis queue, which the server counts in its lanes.
-                    serverJobId: 'lane:video_analysis',
-                    kind: 'reclassify_batch',
-                    title: this.deps.t('settings.data.batch_analysis_title'),
-                    message,
-                    route: MAINTENANCE_JOBS_ROUTE,
-                    current,
-                    total: baseline,
-                    source: 'poll'
-                });
-            }
+        const queue = readAnalysisQueueDepth(status);
+        if (isAnalysisQueueEmpty(queue)) {
+            this.settleSyntheticBatchAnalysisState();
             return;
         }
 
-        this.settleSyntheticBatchAnalysisState();
+        const remaining = queue.queued + queue.running;
+        const notification = this.deps.notificationCenter.items.find((item) => item.id === ANALYSIS_QUEUE_JOB_ID) ?? null;
+        // An entry that has ended belongs to an earlier batch, whose count is not this one's.
+        const earlier = notification?.type === 'process' && notification.meta?.status !== 'stopped' ? notification.meta : undefined;
+        const existingJob = this.deps.jobProgress.activeJobs?.find((job) => job.id === ANALYSIS_QUEUE_JOB_ID) ?? null;
+        const priorCompleted = Math.max(
+            0,
+            Number(earlier?.current ?? 0),
+            Number(existingJob?.current ?? 0),
+            this.analysisQueueBaselineTotal - remaining
+        );
+        const total = Math.max(
+            this.analysisQueueBaselineTotal,
+            Number(earlier?.total ?? 0),
+            Number(existingJob?.total ?? 0),
+            remaining + priorCompleted
+        );
+        this.analysisQueueBaselineTotal = total;
+        const current = total - remaining;
+        const title = this.deps.t('settings.data.batch_analysis_title');
+        const message = this.analysisQueueMessage(queue, Boolean(status.circuit_open));
+
+        const notificationSignature = [
+            'running',
+            queue.queued,
+            queue.running,
+            queue.waiting,
+            current,
+            total,
+            status.circuit_open ? 1 : 0,
+            status.open_until ?? '',
+            status.failure_count ?? 0
+        ].join('|');
+        if (this.deps.applyNotificationPolicy('reclassify:progress:sync', notificationSignature, 1000)) {
+            this.deps.notificationCenter.upsert({
+                id: ANALYSIS_QUEUE_JOB_ID,
+                type: 'process',
+                title,
+                message,
+                timestamp: Date.now(),
+                read: false,
+                meta: {
+                    source: 'poll',
+                    route: MAINTENANCE_JOBS_ROUTE,
+                    kind: ANALYSIS_QUEUE_KIND,
+                    current,
+                    total,
+                    waiting: queue.waiting,
+                    open_label: this.deps.t('notifications.open_action')
+                }
+            });
+        }
+
+        // A finished row never runs again, so the last batch's makes way for this one.
+        if (this.deps.jobProgress.historyJobs?.some((job) => job.id === ANALYSIS_QUEUE_JOB_ID)) {
+            this.deps.jobProgress.remove?.(ANALYSIS_QUEUE_JOB_ID);
+        }
+        this.deps.jobProgress.upsertRunning({
+            id: ANALYSIS_QUEUE_JOB_ID,
+            // The row stands for the analysis queue, which the server counts in its lanes.
+            serverJobId: 'lane:video_analysis',
+            kind: ANALYSIS_QUEUE_KIND,
+            title,
+            message,
+            route: MAINTENANCE_JOBS_ROUTE,
+            current,
+            total,
+            queue,
+            source: 'poll'
+        });
+    }
+
+    private analysisQueueMessage(queue: AnalysisQueueDepth, paused: boolean): string {
+        const pendingLabel = this.deps.t('settings.data.batch_analysis_pending', { default: 'Pending' });
+        const activeLabel = this.deps.t('settings.data.batch_analysis_active', { default: 'Active' });
+        return [
+            paused ? this.deps.t('settings.data.batch_analysis_circuit_open', { default: 'Circuit breaker open' }) : null,
+            `${pendingLabel}: ${queue.queued.toLocaleString()}`,
+            `${activeLabel}: ${queue.running.toLocaleString()}`,
+            queue.waiting > 0 ? this.deps.t('jobs.lane_waiting_count', { count: queue.waiting }) : null
+        ].filter((part): part is string => part !== null).join(' • ');
     }
 
     private settleSyntheticBatchAnalysisState() {
-        const existingProgressNotification = this.deps.notificationCenter.items.find((item) => item.id === RECLASSIFY_PROGRESS_ID) ?? null;
+        const existingProgressNotification = this.deps.notificationCenter.items.find((item) => item.id === ANALYSIS_QUEUE_JOB_ID) ?? null;
         const existingNotificationTotal = Number(existingProgressNotification?.meta?.total ?? 0);
         const existingNotificationCurrent = Number(existingProgressNotification?.meta?.current ?? 0);
-        const existingBatchJob = this.deps.jobProgress.activeJobs?.find((job) => job.id === RECLASSIFY_PROGRESS_ID) ?? null;
+        const existingBatchJob = this.deps.jobProgress.activeJobs?.find((job) => job.id === ANALYSIS_QUEUE_JOB_ID) ?? null;
         const existingJobTotal = Number(existingBatchJob?.total ?? 0);
         const existingJobCurrent = Number(existingBatchJob?.current ?? 0);
         const completedTotal = Math.max(
@@ -1006,7 +1029,7 @@ export class LiveUpdateCoordinator {
 
         if (existingBatchJob || completedTotal > 0) {
             this.deps.jobProgress.markCompleted({
-                id: RECLASSIFY_PROGRESS_ID,
+                id: ANALYSIS_QUEUE_JOB_ID,
                 kind: 'reclassify_batch',
                 title: this.deps.t('settings.data.batch_analysis_title'),
                 message: completionMessage,
@@ -1016,7 +1039,7 @@ export class LiveUpdateCoordinator {
                 source: 'poll'
             });
         } else {
-            this.deps.jobProgress.remove?.(RECLASSIFY_PROGRESS_ID);
+            this.deps.jobProgress.remove?.(ANALYSIS_QUEUE_JOB_ID);
         }
 
         this.analysisQueueBaselineTotal = 0;
@@ -1033,8 +1056,8 @@ export class LiveUpdateCoordinator {
 
     private clearSyntheticBatchAnalysisState() {
         this.analysisQueueBaselineTotal = 0;
-        this.deps.jobProgress.remove?.(RECLASSIFY_PROGRESS_ID);
-        this.deps.notificationCenter.remove(RECLASSIFY_PROGRESS_ID);
+        this.deps.jobProgress.remove?.(ANALYSIS_QUEUE_JOB_ID);
+        this.deps.notificationCenter.remove(ANALYSIS_QUEUE_JOB_ID);
     }
 
     private reconcileReclassifyFromDetectionUpdate(data: SseData) {
@@ -1246,7 +1269,7 @@ export class LiveUpdateCoordinator {
         }
 
         if (this.activeReclassifyEvents.size <= 0) {
-            this.removeNotificationsByPrefix(RECLASSIFY_PROGRESS_ID);
+            this.removeClipProgressNotifications();
             this.reclassifyStartedCount = 0;
             this.reclassifyCompletedCount = 0;
             this.reclassifyProgressByEvent.clear();
