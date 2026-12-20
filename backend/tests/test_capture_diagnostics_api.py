@@ -57,6 +57,7 @@ async def isolated_db():
             "garden_motion_sources",
             "garden_motion_cursors",
             "garden_captures",
+            "video_classification_top_frames",
             "snapshot_candidates",
             "audio_detections",
             "detections",
@@ -679,3 +680,162 @@ async def test_bird_deletion_and_retention_delete_traces(client: httpx.AsyncClie
     assert (await client.get(f"/api/diagnostics/captures/bird/{event_a}")).status_code == 404
     assert (await client.get(f"/api/diagnostics/captures/bird/{event_b}")).status_code == 404
     assert (await client.get(f"/api/diagnostics/captures/bird/{event_c}")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_bird_capture_diagnostics_preserves_all_evidence_sections_for_rich_capture(client: httpx.AsyncClient):
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+    settings.frigate.camera_audio_mapping = {"feeder-north": "birdnet-patio"}
+    event_id = f"1797783641.rich-{uuid.uuid4().hex[:6]}"
+    observed = datetime(2026, 12, 20, 14, 30, 0)
+
+    await _seed_bird_detection(event_id, detection_time=observed)
+    async with get_db() as db:
+        repo = DetectionRepository(db)
+        await repo.update_video_classification(
+            frigate_event=event_id,
+            label="Erithacus rubecula",
+            score=0.95,
+            index=12,
+            status="completed",
+            provider="intel_gpu",
+            backend="openvino",
+            model_id="eva02_large_inat21",
+            input_source="frigate_clip",
+            diagnostics={
+                "frames_analyzed": 10,
+                "duration_ms": 612.4,
+                "clip_variant": "event",
+                "frame_scores": [0.85 + i * 0.01 for i in range(10)],
+                "per_frame": [
+                    {
+                        "frame_index": idx * 3,
+                        "offset_seconds": round(idx * 0.4, 2),
+                        "decode_ms": 11.2,
+                        "crop_ms": 8.4,
+                        "infer_ms": 41.5,
+                        "crop_box": [0.1, 0.12, 0.35, 0.42],
+                        "top_k": [
+                            {"label": "Erithacus rubecula", "score": round(0.84 + idx * 0.01, 3)},
+                            {"label": "Turdus merula", "score": 0.08},
+                        ],
+                    }
+                    for idx in range(10)
+                ],
+                "worker_metrics": {"decode_ms": 112.0, "crop_ms": 84.5, "infer_ms": 415.9},
+            },
+        )
+        await repo.replace_video_top_frames(
+            event_id,
+            [
+                {
+                    "clip_variant": "event",
+                    "frame_index": idx * 3,
+                    "frame_offset_seconds": round(idx * 0.4, 2),
+                    "frame_score": round(0.82 + idx * 0.015, 3),
+                    "top_label": "Erithacus rubecula",
+                    "top_score": round(0.84 + idx * 0.014, 3),
+                    "rank": idx + 1,
+                }
+                for idx in range(10)
+            ],
+        )
+        await repo.replace_snapshot_candidates(
+            event_id,
+            [
+                {
+                    "candidate_id": f"cand-{idx + 1}",
+                    "frame_index": idx * 2,
+                    "frame_offset_seconds": round(idx * 0.35, 2),
+                    "source_mode": "clip",
+                    "clip_variant": "event",
+                    "crop_box": [0.1, 0.12, 0.35, 0.42],
+                    "crop_confidence": round(0.80 + idx * 0.01, 3),
+                    "crop_strategy": "detector",
+                    "classifier_label": "Erithacus rubecula",
+                    "classifier_score": round(0.83 + idx * 0.01, 3),
+                    "ranking_score": round(0.85 + idx * 0.01, 3),
+                    "selected": idx == 0,
+                    "snapshot_source": "video_frame",
+                }
+                for idx in range(12)
+            ],
+        )
+        await db.execute(
+            """
+            UPDATE detections
+            SET ai_analysis = ?,
+                ai_analysis_timestamp = ?,
+                weather_cloud_cover = ?,
+                weather_wind_speed = ?,
+                weather_wind_direction = ?,
+                weather_precipitation = ?,
+                weather_rain = ?,
+                weather_snowfall = ?,
+                illuminance_lux = ?
+            WHERE frigate_event = ?
+            """,
+            (
+                "European Robin perched on the north feeder tray.",
+                serialize_storage_datetime(observed + timedelta(seconds=15)),
+                65.0,
+                11.4,
+                210.0,
+                0.0,
+                0.0,
+                0.0,
+                4200.0,
+                event_id,
+            ),
+        )
+        for idx in range(9):
+            await db.execute(
+                """
+                INSERT INTO audio_detections (timestamp, species, scientific_name, confidence, sensor_id, is_hidden)
+                VALUES (?, ?, ?, ?, ?, 0)
+                """,
+                (
+                    serialize_storage_datetime(observed + timedelta(seconds=10 + idx)),
+                    "European Robin",
+                    "Erithacus rubecula",
+                    round(0.75 + idx * 0.02, 2),
+                    "birdnet-patio",
+                ),
+            )
+        await db.commit()
+
+    resp = await client.get(f"/api/diagnostics/captures/bird/{event_id}")
+    assert resp.status_code == 200, resp.text
+    evidence = resp.json()["evidence"]
+
+    expected_keys = {
+        "detection",
+        "frigate",
+        "classification",
+        "video",
+        "audio",
+        "media",
+        "weather",
+        "ai_analysis",
+    }
+    assert expected_keys.issubset(set(evidence.keys()))
+    assert "_truncated" not in evidence
+    assert len(evidence["video"]["top_frames"]) == 10
+    assert len(evidence["media"]["snapshot_candidates"]) == 12
+    assert evidence["weather"]["temperature"] == 7.5
+    assert evidence["weather"]["condition"] == "Cloudy"
+    assert evidence["ai_analysis"]["available"] is True
+    assert evidence["ai_analysis"]["timestamp"].endswith("Z")
+
+    def _assert_no_truncation(node):
+        if isinstance(node, dict):
+            assert "_truncated" not in node
+            for val in node.values():
+                _assert_no_truncation(val)
+        elif isinstance(node, list):
+            for item in node:
+                assert item != "[truncated]"
+                _assert_no_truncation(item)
+
+    _assert_no_truncation(evidence)

@@ -2318,7 +2318,9 @@ The callback exception grants no owner role and does not expand cookie authentic
   `total_occurrences` counts every recorded occurrence held. The same shape is used for
   `backend_diagnostics.events` in the workspace and bundle responses.
 
-- `GET /api/diagnostics/workspace` — focused video failure candidates include
+- `GET /api/diagnostics/workspace` *(deprecated)* — deprecated in favor of `GET /api/diagnostics/health`,
+  `GET /api/diagnostics/snapshot`, `GET /api/diagnostics/captures/recent`, and
+  `GET /api/diagnostics/errors`. Focused video failure candidates include
   warning, error and critical events, excluding circuit summaries and successful
   CPU recovery or successful snapshot fallback. Routine photo updates and cache
   reuse remain in recent activity.
@@ -2361,8 +2363,12 @@ The callback exception grants no owner role and does not expand cookie authentic
   refreshed with a single `api/version` request (5 s timeout) before it is returned. A state change
   is pushed to owners over `GET /api/sse` as `{"type": "service_connections_changed"}` with no
   payload; guests never receive it.
-- `POST /api/diagnostics/clear` — removes every backend history entry, and every dismissal with it.
-- `POST /api/diagnostics/dismissals` — hides backend history entries on Health for everyone (owner
+- `POST /api/diagnostics/clear` *(deprecated)* — deprecated legacy workspace control (migrate callers to
+  `GET /api/diagnostics/health`, `GET /api/diagnostics/snapshot`, `GET /api/diagnostics/captures/recent`,
+  and `GET /api/diagnostics/errors`). Removes every backend history entry, and every dismissal with it.
+- `POST /api/diagnostics/dismissals` *(deprecated)* — deprecated legacy workspace control (migrate callers to
+  `GET /api/diagnostics/health`, `GET /api/diagnostics/snapshot`, `GET /api/diagnostics/captures/recent`,
+  and `GET /api/diagnostics/errors`). Hides backend history entries on Health for everyone (owner
   only). The body is `{"entries": [{"id": "<entry id>", "count": <the entry's count>}]}`, 1 to 200
   entries, `count` an integer of at least 1. Each dismissal covers the entry up to the number of
   occurrences the owner saw, never past the occurrences the entry has; any occurrence recorded
@@ -2371,7 +2377,9 @@ The callback exception grants no owner role and does not expand cookie authentic
   dismissed_count, dismissed_at}], "missing": [ids]}`, where `missing` names entries no longer in
   the history. Dismissals are not persisted: they live in memory beside the history, which is in
   memory too, so a clear or a restart removes both together.
-- `POST /api/diagnostics/dismissals/restore` — shows dismissed entries again (owner only). The body
+- `POST /api/diagnostics/dismissals/restore` *(deprecated)* — deprecated legacy workspace control (migrate callers to
+  `GET /api/diagnostics/health`, `GET /api/diagnostics/snapshot`, `GET /api/diagnostics/captures/recent`,
+  and `GET /api/diagnostics/errors`). Shows dismissed entries again (owner only). The body
   is `{"ids": [...]}`, 1 to 200; the answer is `{"restored": [ids that had a dismissal]}`.
   In `GET /api/diagnostics/errors`, the workspace and the bundle, every event carries `dismissed`
   and, while it is true, `dismissal` (`dismissed_count`, `dismissed_at`); the snapshot counts

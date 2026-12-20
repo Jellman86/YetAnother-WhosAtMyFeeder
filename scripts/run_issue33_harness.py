@@ -57,7 +57,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--backend-url", default=os.getenv("SOAK_BACKEND_URL", "http://127.0.0.1:8946"))
     parser.add_argument("--health-path", default="/health")
     parser.add_argument("--analysis-path", default="/api/maintenance/analyze-unknowns")
-    parser.add_argument("--diagnostics-workspace-path", default="/api/diagnostics/workspace")
+    parser.add_argument("--diagnostics-errors-path", default="/api/diagnostics/errors")
     parser.add_argument("--auth-token", default=os.getenv("SOAK_AUTH_TOKEN"))
     parser.add_argument("--username", default=os.getenv("SOAK_USERNAME"))
     parser.add_argument("--password", default=os.getenv("SOAK_PASSWORD"))
@@ -887,14 +887,14 @@ def _fetch_owner_settings(
     return payload
 
 
-def _fetch_diagnostics_workspace(
+def _fetch_diagnostics_errors(
     *,
     backend_url: str,
     token: str,
     timeout_seconds: float,
-    diagnostics_workspace_path: str = "/api/diagnostics/workspace",
+    diagnostics_errors_path: str = "/api/diagnostics/errors",
 ) -> dict[str, Any]:
-    url = urljoin(f"{backend_url.rstrip('/')}/", diagnostics_workspace_path.lstrip("/"))
+    url = urljoin(f"{backend_url.rstrip('/')}/", diagnostics_errors_path.lstrip("/"))
     request = Request(
         url=url,
         method="GET",
@@ -907,7 +907,7 @@ def _fetch_diagnostics_workspace(
         response_payload = response.read()
     payload = json.loads(response_payload.decode("utf-8"))
     if not isinstance(payload, dict):
-        raise ValueError("Diagnostics workspace response was not a JSON object")
+        raise ValueError("Diagnostics errors response was not a JSON object")
     return payload
 
 
@@ -1225,14 +1225,108 @@ def _build_replay_payload_factory(seed_events: list[dict[str, Any]]):
     return _payload_factory
 
 
-def _coerce_workspace_snapshots(
-    diagnostics_workspace: dict[str, Any] | list[dict[str, Any]] | None,
+_VIDEO_DIAGNOSTIC_COMPONENTS = {"auto_video_classifier", "video_classifier"}
+_VIDEO_BREAKER_REASON_CODES = {"video_circuit_open", "video_circuit_opened", "circuit_open"}
+
+
+def _coerce_diagnostics_error_snapshots(
+    diagnostics_errors: dict[str, Any] | list[dict[str, Any]] | None,
 ) -> list[dict[str, Any]]:
-    if isinstance(diagnostics_workspace, list):
-        return [snapshot for snapshot in diagnostics_workspace if isinstance(snapshot, dict)]
-    if isinstance(diagnostics_workspace, dict):
-        return [diagnostics_workspace]
+    if isinstance(diagnostics_errors, list):
+        return [snapshot for snapshot in diagnostics_errors if isinstance(snapshot, dict)]
+    if isinstance(diagnostics_errors, dict):
+        return [diagnostics_errors]
     return []
+
+
+def _extract_health_dict(health_payload: dict[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(health_payload, dict):
+        return {}
+    nested = health_payload.get("health")
+    if isinstance(nested, dict) and "video_classifier" not in health_payload:
+        return nested
+    return health_payload
+
+
+def _is_video_diagnostic_event(event: dict[str, Any]) -> bool:
+    component = str(event.get("component") or "").strip().lower()
+    worker_pool = str(event.get("worker_pool") or "").strip().lower()
+    return component in _VIDEO_DIAGNOSTIC_COMPONENTS or worker_pool == "video"
+
+
+def _video_failure_reason(event: dict[str, Any]) -> str | None:
+    if event.get("severity") not in {"warning", "error", "critical"}:
+        return None
+    context = event.get("context")
+    context = context if isinstance(context, dict) else {}
+    if context.get("snapshot_fallback_recovered") is True:
+        return None
+    reason = str(event.get("reason_code") or "").strip()
+    if reason.lower() == "video_circuit_opened":
+        cause = context.get("last_error")
+        if isinstance(cause, str):
+            return cause.strip() or None
+        return None
+    if reason.lower() in _VIDEO_BREAKER_REASON_CODES | {"native_cpu_recovery_degraded"}:
+        return None
+    return reason or None
+
+
+def _derive_video_classifier_focus(
+    diagnostics_errors: dict[str, Any] | None,
+    health_payload: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    events = diagnostics_errors.get("events") if isinstance(diagnostics_errors, dict) else []
+    events = events if isinstance(events, list) else []
+    health = _extract_health_dict(health_payload)
+    health_video = health.get("video_classifier") if isinstance(health, dict) else {}
+    health_video = health_video if isinstance(health_video, dict) else {}
+
+    video_events = [dict(event) for event in events if isinstance(event, dict) and _is_video_diagnostic_event(event)]
+    recent_events = video_events[:8]
+    latest_circuit_opened = next(
+        (
+            dict(event)
+            for event in video_events
+            if str(event.get("reason_code") or "").strip().lower() == "video_circuit_opened"
+        ),
+        None,
+    )
+    candidate_failure_events = [
+        event
+        for event in video_events
+        if str(event.get("reason_code") or "").strip().lower() not in _VIDEO_BREAKER_REASON_CODES
+        and _video_failure_reason(event) is not None
+    ][:5]
+    likely_last_error = next(
+        (reason for event in video_events if (reason := _video_failure_reason(event)) is not None),
+        None,
+    )
+
+    return {
+        "circuit_open": bool(health_video.get("circuit_open")),
+        "open_until": health_video.get("open_until") or None,
+        "failure_count": int(health_video.get("failure_count") or 0),
+        "pending": int(health_video.get("pending") or 0),
+        "active": int(health_video.get("active") or 0),
+        "latest_circuit_opened": latest_circuit_opened,
+        "likely_last_error": likely_last_error,
+        "candidate_failure_events": candidate_failure_events,
+        "recent_events": recent_events,
+    }
+
+
+def _derive_backfill_focus(diagnostics_errors: dict[str, Any] | None) -> dict[str, Any]:
+    events = diagnostics_errors.get("events") if isinstance(diagnostics_errors, dict) else []
+    events = events if isinstance(events, list) else []
+    recent_errors = [
+        dict(event)
+        for event in events
+        if isinstance(event, dict) and str(event.get("source") or "").strip().lower() == "backfill"
+    ][:8]
+    return {
+        "recent_errors": recent_errors,
+    }
 
 
 def _event_timestamp_is_in_run(event: dict[str, Any], run_started_at: str | None) -> bool:
@@ -1248,12 +1342,13 @@ def _evaluate_issue33_tracks(
     *,
     scenario: str,
     health_evaluation: dict[str, Any],
-    diagnostics_workspace: dict[str, Any] | list[dict[str, Any]] | None,
+    diagnostics_errors: dict[str, Any] | list[dict[str, Any]] | None,
+    health_payload: dict[str, Any] | None = None,
     run_started_at: str | None = None,
     allow_expected_mqtt_no_frigate_resume: bool = False,
 ) -> dict[str, dict[str, Any]]:
     del health_evaluation
-    snapshots = _coerce_workspace_snapshots(diagnostics_workspace)
+    snapshots = _coerce_diagnostics_error_snapshots(diagnostics_errors)
 
     maintenance_failed = False
     maintenance_evidence: dict[str, Any] | None = None
@@ -1261,41 +1356,47 @@ def _evaluate_issue33_tracks(
     mqtt_evidence: dict[str, Any] | None = None
 
     for snapshot in snapshots:
-        focused = snapshot.get("focused_diagnostics") if isinstance(snapshot, dict) else {}
-        focused_video = focused.get("video_classifier") if isinstance(focused, dict) else {}
-        if isinstance(focused_video, dict):
-            likely_last_error = str(focused_video.get("likely_last_error") or "").strip().lower()
-            candidate_failure_events = focused_video.get("candidate_failure_events")
-            recent_events = focused_video.get("recent_events")
-            events = []
-            if isinstance(candidate_failure_events, list):
-                events.extend(event for event in candidate_failure_events if isinstance(event, dict))
-            if isinstance(recent_events, list):
-                events.extend(event for event in recent_events if isinstance(event, dict))
-            for event in events:
-                if not _event_timestamp_is_in_run(event, run_started_at):
-                    continue
-                reason_code = str(event.get("reason_code") or "").strip().lower()
-                context = event.get("context") if isinstance(event.get("context"), dict) else {}
-                source = str(context.get("source") or "").strip().lower()
-                last_error = str(context.get("last_error") or "").strip().lower()
-                if source == "maintenance" and (
-                    reason_code == "video_timeout"
-                    or likely_last_error == "video_timeout"
-                    or last_error == "video_timeout"
-                ):
-                    maintenance_failed = True
-                    maintenance_evidence = event
-                    break
+        raw_events = snapshot.get("events") if isinstance(snapshot, dict) else []
+        if not isinstance(raw_events, list):
+            continue
+        in_run_events = [
+            event
+            for event in raw_events
+            if isinstance(event, dict) and _event_timestamp_is_in_run(event, run_started_at)
+        ]
+        focused_video = _derive_video_classifier_focus({"events": in_run_events}, health_payload)
+        likely_last_error = str(focused_video.get("likely_last_error") or "").strip().lower()
+        candidate_failure_events = focused_video.get("candidate_failure_events")
+        recent_events = focused_video.get("recent_events")
+        latest_circuit_opened = focused_video.get("latest_circuit_opened")
+        events: list[dict[str, Any]] = []
+        if isinstance(candidate_failure_events, list):
+            events.extend(event for event in candidate_failure_events if isinstance(event, dict))
+        if isinstance(recent_events, list):
+            events.extend(event for event in recent_events if isinstance(event, dict))
+        if isinstance(latest_circuit_opened, dict):
+            events.append(latest_circuit_opened)
+        for event in events:
+            context = event.get("context") if isinstance(event.get("context"), dict) else {}
+            if context.get("snapshot_fallback_recovered") is True:
+                continue
+            reason_code = str(event.get("reason_code") or "").strip().lower()
+            source = str(context.get("source") or "").strip().lower()
+            last_error = str(context.get("last_error") or "").strip().lower()
+            if source == "maintenance" and (
+                reason_code == "video_timeout" or likely_last_error == "video_timeout" or last_error == "video_timeout"
+            ):
+                maintenance_failed = True
+                maintenance_evidence = event
+                break
         if maintenance_failed:
             break
 
     for snapshot in snapshots:
-        backend_diagnostics = snapshot.get("backend_diagnostics") if isinstance(snapshot, dict) else {}
-        events = backend_diagnostics.get("events") if isinstance(backend_diagnostics, dict) else []
-        if not isinstance(events, list):
+        raw_events = snapshot.get("events") if isinstance(snapshot, dict) else []
+        if not isinstance(raw_events, list):
             continue
-        for event in events:
+        for event in raw_events:
             if not isinstance(event, dict) or not _event_timestamp_is_in_run(event, run_started_at):
                 continue
             reason_code = str(event.get("reason_code") or "").strip().lower()
@@ -1303,11 +1404,13 @@ def _evaluate_issue33_tracks(
                 mqtt_failed = True
                 mqtt_evidence = event
                 break
-            if reason_code == "frigate_recovery_no_frigate_resume":
+            if reason_code == "frigate_recovery_no_frigate_resume" and mqtt_evidence is None:
                 mqtt_failed = True
                 mqtt_evidence = event
-                break
-        if mqtt_failed:
+        if (
+            mqtt_failed
+            and str((mqtt_evidence or {}).get("reason_code") or "").strip().lower() == "frigate_recovery_abandoned"
+        ):
             break
 
     tracks = {
@@ -1739,7 +1842,8 @@ def main() -> int:
             )
 
     samples = []
-    diagnostics_workspace_snapshots: list[dict[str, Any]] = []
+    diagnostics_error_snapshots: list[dict[str, Any]] = []
+    latest_health_payload: dict[str, Any] | None = None
     analysis_triggers: list[dict[str, Any]] = []
     health_fetch_failures = 0
     app_frigate_stale_seconds: float | None = None
@@ -1834,6 +1938,7 @@ def main() -> int:
                 token=auth_token,
                 timeout_seconds=args.http_timeout_seconds,
             )
+            latest_health_payload = payload
             sample = sample_from_health_payload(payload, observed_at=observed_at)
             samples.append(sample)
             app_frigate_stale_seconds = app_frigate_stale_seconds or _mqtt_frigate_stale_seconds_from_health(payload)
@@ -1851,30 +1956,31 @@ def main() -> int:
 
         if auth_token:
             try:
-                workspace_payload = _fetch_diagnostics_workspace(
+                errors_payload = _fetch_diagnostics_errors(
                     backend_url=args.backend_url,
                     token=auth_token,
                     timeout_seconds=args.http_timeout_seconds,
-                    diagnostics_workspace_path=args.diagnostics_workspace_path,
+                    diagnostics_errors_path=args.diagnostics_errors_path,
                 )
-                diagnostics_workspace_snapshots.append(workspace_payload)
+                diagnostics_error_snapshots.append(errors_payload)
+                focused_video = _derive_video_classifier_focus(errors_payload, latest_health_payload)
+                focused_backfill = _derive_backfill_focus(errors_payload)
                 base_soak._write_ndjson_line(
                     samples_path,
                     {
-                        "type": "diagnostics_workspace",
+                        "type": "diagnostics_errors",
                         "observed_at": observed_at.isoformat(),
-                        "focused_video_likely_last_error": (
-                            workspace_payload.get("focused_diagnostics", {})
-                            .get("video_classifier", {})
-                            .get("likely_last_error")
-                        ),
+                        "returned_events": int(errors_payload.get("returned_events") or 0),
+                        "focused_video_likely_last_error": focused_video.get("likely_last_error"),
+                        "focused_video_circuit_open": focused_video.get("circuit_open"),
+                        "focused_backfill_recent_errors": len(focused_backfill.get("recent_errors") or []),
                     },
                 )
             except (HTTPError, URLError, TimeoutError, OSError, ValueError) as exc:
                 base_soak._write_ndjson_line(
                     samples_path,
                     {
-                        "type": "diagnostics_workspace_error",
+                        "type": "diagnostics_errors_error",
                         "observed_at": observed_at.isoformat(),
                         "error": str(exc),
                     },
@@ -2016,7 +2122,8 @@ def main() -> int:
     tracks = _evaluate_issue33_tracks(
         scenario=args.scenario,
         health_evaluation=evaluation,
-        diagnostics_workspace=diagnostics_workspace_snapshots,
+        diagnostics_errors=diagnostics_error_snapshots,
+        health_payload=latest_health_payload,
         run_started_at=run_started_at.isoformat(),
         allow_expected_mqtt_no_frigate_resume=(
             args.frigate_load_source == "fixture" and args.frigate_stall_duration_seconds <= 0
@@ -2068,7 +2175,7 @@ def main() -> int:
             "scenario": args.scenario,
             "health_path": args.health_path,
             "analysis_path": args.analysis_path,
-            "diagnostics_workspace_path": args.diagnostics_workspace_path,
+            "diagnostics_errors_path": args.diagnostics_errors_path,
             "login_path": args.login_path,
             "duration_seconds": args.duration_seconds,
             "poll_interval_seconds": args.poll_interval_seconds,
