@@ -1070,7 +1070,7 @@ test('late range and seasonality responses cannot replace the current species in
     await page.route('**/api/settings', (route) => route.fulfill({
         json: { ...SHARED_EBIRD_STATUS, enrichment_seasonality_source: 'inaturalist' }
     }));
-    await page.route(/\/api\/species\/[^/]+\/info$/, (route) => {
+    await page.route(/\/api\/species\/[^/]+\/info(?:\?|$)/, (route) => {
         const species = decodeURIComponent(new URL(route.request().url()).pathname.split('/')[3]);
         return route.fulfill({ json: { title: species, taxa_id: species === 'Snow Goose' ? 2 : 1 } });
     });
