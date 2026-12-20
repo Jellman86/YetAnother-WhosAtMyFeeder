@@ -114,9 +114,9 @@
     <ul class="mt-1 divide-y divide-line-soft">
         <li class="py-3" data-health-card="mqtt" data-health-card-status={mqttStatus}>
             {@render head('MQTT', mqttStatus)}
-            <p class="mt-1 wrap-break-word text-sm text-ink">{mqttSummary()}</p>
+            <p class="mt-1 max-w-prose wrap-break-word text-sm text-ink">{mqttSummary()}</p>
             {#if mqttFailureCause()}
-                <p class="mt-1 wrap-break-word text-sm text-ink" data-health-mqtt-cause>{mqttFailureCause()}</p>
+                <p class="mt-1 max-w-prose wrap-break-word text-sm text-ink" data-health-mqtt-cause>{mqttFailureCause()}</p>
                 <details class="group mt-1">
                     <summary class="flex min-h-11 cursor-pointer items-center gap-1.5 text-xs font-semibold text-ink focus-ring">
                         <svg class="h-3.5 w-3.5 shrink-0 transition-transform duration-200 group-open:rotate-90" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m8 5 5 5-5 5" /></svg>
@@ -144,9 +144,9 @@
         </li>
         <li class="py-3" data-health-card="frigate" data-health-card-status={frigateStatus}>
             {@render head($_('jobs.errors_card_frigate', { default: 'Frigate' }), frigateStatus)}
-            <p class="mt-1 wrap-break-word text-sm text-ink">{frigateSummary()}</p>
+            <p class="mt-1 max-w-prose wrap-break-word text-sm text-ink">{frigateSummary()}</p>
             {#if frigateAvailability()}
-                <p class="mt-1 text-sm text-ink">{frigateAvailability()}</p>
+                <p class="mt-1 max-w-prose text-sm text-ink">{frigateAvailability()}</p>
             {/if}
         </li>
     </ul>

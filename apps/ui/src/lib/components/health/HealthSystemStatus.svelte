@@ -214,7 +214,7 @@
                 </div>
                 <div class="min-w-0 flex-1">
                     <h4 class="eyebrow text-inherit">{$_('jobs.frigate_media_advisory_title', { default: 'Frigate often has no snapshot for an event' })}</h4>
-                    <p class="mt-1 text-sm font-semibold">{$_('jobs.frigate_media_advisory_body', { values: { percent: Math.round(frigateMediaAdvisory.rate * 100), dropped: frigateMediaAdvisory.dropped.toLocaleString(), started: frigateMediaAdvisory.started.toLocaleString() }, default: '{percent}% of recent Frigate events ({dropped} of {started}) were dropped because Frigate had no snapshot, thumbnail or recording for them. This usually means birds tracked too briefly for Frigate to keep, or recordings kept for too short a time.' })}</p>
+                    <p class="mt-1 max-w-prose text-sm font-semibold">{$_('jobs.frigate_media_advisory_body', { values: { percent: Math.round(frigateMediaAdvisory.rate * 100), dropped: frigateMediaAdvisory.dropped.toLocaleString(), started: frigateMediaAdvisory.started.toLocaleString() }, default: '{percent}% of recent Frigate events ({dropped} of {started}) were dropped because Frigate had no snapshot, thumbnail or recording for them. This usually means birds tracked too briefly for Frigate to keep, or recordings kept for too short a time.' })}</p>
                     <a href={FRIGATE_MISSING_DOCS_URL} target="_blank" rel="noopener noreferrer" class="mt-2 inline-block text-xs font-bold underline underline-offset-2 hover:no-underline">
                         {$_('jobs.frigate_media_advisory_link', { default: 'How to reduce this →' })}
                     </a>
