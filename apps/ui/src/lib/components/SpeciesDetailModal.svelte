@@ -121,12 +121,12 @@
     });
 
     let info = $state<SpeciesInfo | null>(null);
-    // The name this feeder's records carry first, as the catalogue resolves those; the reference
-    // source's spelling only when no record holds one.
-    const lineageName = $derived(stats?.scientific_name || info?.scientific_name || null);
     // The bird the place this was opened from means. A name alone can belong to two birds once an owner
     // gives names, so where there is a scientific name the record is asked for by it.
     const openedSpecies = $derived(scientificName || ebirdNotableObservations?.[0]?.scientific_name || null);
+    // The name this feeder's records carry first, as the catalogue resolves those; the opened
+    // scientific name next (for heard-only or nearby birds); the reference source's spelling last.
+    const lineageName = $derived(stats?.scientific_name || openedSpecies || info?.scientific_name || null);
     // Who the owner is naming. Never the reference source's answer to a name, which can be another bird.
     const namedSpecies = $derived(openedSpecies || stats?.scientific_name || null);
     // Set when the owner renames the bird here: the rest of the dialog is about the same bird, so it stays.
@@ -513,13 +513,13 @@
             if (!isUnknownBird) {
                 const statsTaxaId = currentStats?.recent_sightings?.[0]?.taxa_id ?? null;
                 if (summaryEnabled || (seasonalityEnabled && !statsTaxaId)) {
-                    const fetchedInfo = await fetchSpeciesInfo(targetSpecies);
+                    const fetchedInfo = await fetchSpeciesInfo(targetSpecies, undefined, openedSpecies ?? undefined);
                     if (destroyed || version !== detailsRequestVersion) return;
                     info = fetchedInfo;
                 }
             }
 
-            const sciName = info?.scientific_name || currentStats?.scientific_name || undefined;
+            const sciName = openedSpecies || info?.scientific_name || currentStats?.scientific_name || undefined;
 
             if (!isUnknownBird && ebirdEnabled && showEbirdNearby) {
                 void loadEbirdNearby(targetSpecies, sciName, targetCode);

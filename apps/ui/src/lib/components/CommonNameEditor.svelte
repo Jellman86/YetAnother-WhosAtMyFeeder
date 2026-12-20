@@ -139,7 +139,7 @@
 
     /** Escape leaves the editor; the dialog around it closes on the next one. */
     function handleKeydown(event: KeyboardEvent): void {
-        if (event.key !== 'Escape') return;
+        if (event.key !== 'Escape' || !open) return;
         event.preventDefault();
         event.stopPropagation();
         if (!saving) void closeEditor();
@@ -148,7 +148,8 @@
 
 {#if authStore.hasOwnerAccess}
     {#if species}
-        <div data-common-name-editor>
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div data-common-name-editor onkeydown={handleKeydown}>
             <button
                 bind:this={trigger}
                 type="button"
@@ -161,8 +162,7 @@
                 <span class="min-w-0 text-left wrap-anywhere">{$_('detection.common_name_override_edit', { default: 'Change the common name' })}</span>
             </button>
             {#if open}
-                <!-- svelte-ignore a11y_no_static_element_interactions -->
-                <div id="{id}-editor" class={layout === 'row' ? 'px-3 pb-3' : 'mt-3'} onkeydown={handleKeydown}>
+                <div id="{id}-editor" class={layout === 'row' ? 'px-3 pb-3' : 'mt-3'}>
                     {#if failure === 'read'}
                         <StateBlock
                             variant="inline"

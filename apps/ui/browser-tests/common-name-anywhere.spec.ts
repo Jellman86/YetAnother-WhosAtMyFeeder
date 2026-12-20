@@ -323,9 +323,37 @@ test('a name being saved says so, and one that fails keeps what was typed', asyn
     server.refuseReads = 500;
     await renameButton(dialog).click();
     await expect(dialog.getByText('The saved name could not be read, so it cannot be changed yet.')).toBeVisible();
+    // Escape while open on a read failure closes only the editor, not the species dialog.
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText('The saved name could not be read, so it cannot be changed yet.')).toHaveCount(0);
+    await renameButton(dialog).click();
+    await expect(dialog.getByText('The saved name could not be read, so it cannot be changed yet.')).toBeVisible();
     server.refuseReads = null;
     await dialog.locator('[data-common-name-editor]').getByRole('button', { name: 'Retry' }).click();
     await expect(nameInput(dialog)).toHaveValue('Our goose');
+});
+
+test('two heard birds sharing one custom name both stay visible on Leaderboard > Heard and query info by scientific name', async ({ page }) => {
+    const server = await feeder(page, '/species');
+    server.names.set('Erithacus rubecula', 'Garden Bird');
+    server.names.set('Prunella modularis', 'Garden Bird');
+    const infoQueries: string[] = [];
+    await page.route((url) => url.pathname.includes('/api/species/') && url.pathname.endsWith('/info'), (route) => {
+        infoQueries.push(route.request().url());
+        return route.fulfill({
+            json: { title: 'Dunnock', description: null, extract: null, thumbnail_url: null, scientific_name: 'Prunella modularis' }
+        });
+    });
+    await page.reload();
+    await page.getByRole('button', { name: 'Heard', exact: true }).click({ timeout: 15000 });
+    const rankings = page.locator('[data-leaderboard-rankings]');
+    const sharedRows = rankings.getByRole('button', { name: /Garden Bird/ });
+    await expect(sharedRows).toHaveCount(2, { timeout: 15000 });
+    // Click the Dunnock row specifically (scientific_name Prunella modularis).
+    await rankings.getByRole('button', { name: /Prunella modularis/ }).click();
+    await expect(details(page).getByText('Prunella modularis', { exact: true }).first()).toBeVisible();
+    await expect.poll(() => infoQueries.some((url) => url.includes('scientific_name=Prunella+modularis') || url.includes('scientific_name=Prunella%20modularis'))).toBe(true);
 });
 
 test('a bird without a scientific name says why it cannot be renamed', async ({ page }) => {

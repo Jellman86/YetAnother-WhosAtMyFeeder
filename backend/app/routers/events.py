@@ -679,6 +679,11 @@ _event_filters_cache = _EventFilterCache()
 _monotonic = time.monotonic
 
 
+def invalidate_event_filters_cache() -> None:
+    """Drop cached owner filter options and counts after species names change."""
+    _event_filters_cache.clear()
+
+
 def _event_filter_start_date(auth: AuthContext, now: datetime | None = None) -> datetime | None:
     """Match facet visibility to the same history boundary as guest event lists."""
     if auth.is_owner or not settings.public_access.enabled:

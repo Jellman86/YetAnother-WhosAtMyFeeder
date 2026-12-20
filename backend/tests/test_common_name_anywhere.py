@@ -442,3 +442,150 @@ async def test_the_original_of_a_bird_never_heard_is_the_name_its_captures_carry
     names = (await client.get(URL, params={"scientific_name": "Streptopelia decaocto"})).json()
 
     assert names["original_common_name"] == "Eurasian Collared-Dove"
+
+
+async def test_override_lookup_never_blocks_a_held_pool_connection(monkeypatch):
+    """Busy read paths must never run off-loop catalogue I/O while holding a pooled speciesid.db connection."""
+    from app.database import pooled_connection_held
+    from app.services import owner_species_names, species_catalog_overrides
+
+    held_during_catalogue_read: list[bool] = []
+    real_read = species_catalog_overrides.owner_names_by_species
+
+    def watched(*args, **kwargs):
+        held_during_catalogue_read.append(pooled_connection_held())
+        return real_read(*args, **kwargs)
+
+    monkeypatch.setattr(species_catalog_overrides, "owner_names_by_species", watched)
+    monkeypatch.setattr(owner_species_names, "owner_names_by_species", watched, raising=False)
+
+    # Even before warmup, calling inside get_db() must never touch disk while a pool connection is held.
+    async with get_db() as db:
+        await owner_species_names.load_manual_common_name_overrides(db, scientific_names=[SANDPIPER, TIT])
+    assert not any(held_during_catalogue_read)
+
+
+async def test_name_without_owner_uses_an_index_on_audio_detections():
+    async with get_db() as db:
+        async with db.execute(
+            "EXPLAIN QUERY PLAN SELECT species FROM audio_detections "
+            "WHERE LOWER(scientific_name) = LOWER(?) ORDER BY timestamp DESC LIMIT 1",
+            (SANDPIPER,),
+        ) as cursor:
+            plan = " ".join(str(row[3]) for row in await cursor.fetchall())
+    assert "SEARCH audio_detections" in plan, plan
+    assert "idx_audio_detections_lower_scientific" in plan, plan
+
+
+async def test_renaming_a_synonym_updates_already_cached_canonical_spelling_and_captures(client):
+    """If the camera already cached Coloeus monedula, renaming Corvus monedula must reach it everywhere."""
+    jackdaw_taxon = 7056
+    await _cache(SEEN_JACKDAW, "Western Jackdaw", jackdaw_taxon, german="Dohle")
+    await _capture("jackdaw-seen-1", SEEN_JACKDAW, "Western Jackdaw", jackdaw_taxon)
+
+    await _rename(client, HEARD_JACKDAW, "Jack")
+
+    canonical = await taxonomy_service.get_names(SEEN_JACKDAW)
+    assert canonical["common_name"] == "Jack"
+    assert await taxonomy_service.get_localized_common_name(jackdaw_taxon, "de") == "Jack"
+    assert await taxonomy_service.get_canonical_english_name(jackdaw_taxon) == "Jack"
+
+    filtered = (await client.get("/api/events", params={"species": "Jack"})).json()
+    assert [row["frigate_event"] for row in filtered] == ["jackdaw-seen-1"]
+
+    search = (await client.get("/api/species/search", params={"q": "Coloeus"})).json()
+    assert any(row.get("common_name") == "Jack" for row in search)
+
+
+async def test_owner_rename_survives_first_inaturalist_lookup_under_canonical_synonym_or_case(client):
+    """Renaming Corvus monedula before caching must not vanish on the second lookup after iNat returns Coloeus monedula."""
+    await _rename(client, HEARD_JACKDAW, "Jack")
+    inat_answer = {
+        "scientific_name": SEEN_JACKDAW,
+        "common_name": "Western Jackdaw",
+        "taxa_id": 7056,
+        "thumbnail_url": None,
+    }
+    lookup = AsyncMock(return_value=inat_answer)
+    with patch.object(taxonomy_service, "_lookup_inaturalist", lookup):
+        first = await taxonomy_service.get_names(HEARD_JACKDAW)
+        second = await taxonomy_service.get_names(HEARD_JACKDAW)
+        canonical = await taxonomy_service.get_names(SEEN_JACKDAW)
+    assert first["common_name"] == "Jack"
+    assert second["common_name"] == "Jack"
+    assert canonical["common_name"] == "Jack"
+    assert lookup.await_count == 1, "resolved synonym should not trigger repeated iNaturalist lookups"
+
+    # Case-only variant rename must also stay merged without leaving a stale placeholder row.
+    await _rename(client, SANDPIPER.lower(), "River Bobber")
+    sandpiper_answer = {
+        "scientific_name": SANDPIPER,
+        "common_name": "Common Sandpiper",
+        "taxa_id": 3841,
+        "thumbnail_url": None,
+    }
+    lookup2 = AsyncMock(return_value=sandpiper_answer)
+    with patch.object(taxonomy_service, "_lookup_inaturalist", lookup2):
+        s1 = await taxonomy_service.get_names(SANDPIPER.lower())
+        s2 = await taxonomy_service.get_names(SANDPIPER)
+    assert s1["common_name"] == "River Bobber"
+    assert s2["common_name"] == "River Bobber"
+    assert lookup2.await_count == 1
+
+
+async def test_explorer_species_filters_update_immediately_after_rename_and_reset(client):
+    from app.routers.events import invalidate_event_filters_cache
+
+    invalidate_event_filters_cache()
+    await _cache(TIT, "Great Tit", TIT_TAXON)
+    await _capture("tit-filter-1", TIT, "Great Tit", TIT_TAXON)
+
+    initial = (await client.get("/api/events/filters")).json()["species"]
+    assert any(row["common_name"] == "Great Tit" for row in initial), initial
+
+    await _rename(client, TIT, "Big Tit")
+    after_rename = (await client.get("/api/events/filters")).json()["species"]
+    assert any(row["common_name"] == "Big Tit" for row in after_rename), after_rename
+    assert not any(row["common_name"] == "Great Tit" for row in after_rename), after_rename
+
+    await _reset(client, TIT)
+    after_reset = (await client.get("/api/events/filters")).json()["species"]
+    assert any(row["common_name"] == "Great Tit" for row in after_reset), after_reset
+
+
+async def test_species_range_resolves_owners_name_before_querying_gbif(client, monkeypatch):
+    from app.routers import species as species_router
+
+    asked: list[str] = []
+
+    async def fake_gbif(query_name: str):
+        asked.append(query_name)
+        return 2481776
+
+    monkeypatch.setattr(species_router, "_get_gbif_taxon_key", fake_gbif)
+    await _rename(client, SANDPIPER, "River Bobber")
+
+    response = await client.get("/api/species/River Bobber/range")
+    assert response.status_code == 200, response.text
+    assert asked == [SANDPIPER]
+
+
+async def test_ebird_export_never_writes_owner_custom_name_when_renamed_before_provider_cache(client):
+    """Renaming a bird before provider caching must not leak the custom name into eBird CSV Column 1."""
+    import csv
+    import io
+
+    await _rename(client, SANDPIPER, "River Bobber")
+    # Capture recorded while iNaturalist was unavailable stores the custom name and taxa_id = NULL.
+    await _capture("sandpiper-offline", SANDPIPER, "River Bobber", None)
+
+    with patch.object(
+        taxonomy_service, "_lookup_inaturalist", AsyncMock(side_effect=TaxonomyLookupUnavailable("down"))
+    ):
+        response = await client.get("/api/ebird/export")
+    assert response.status_code == 200, response.text
+    rows = list(csv.reader(io.StringIO(response.text)))
+    assert rows, "export should include the bird capture"
+    common_names = [row[0] for row in rows]
+    assert "River Bobber" not in common_names
+    assert common_names[0] in ("Common Sandpiper", SANDPIPER)

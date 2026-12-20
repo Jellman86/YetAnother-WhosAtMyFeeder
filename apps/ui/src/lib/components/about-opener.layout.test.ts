@@ -96,8 +96,10 @@ describe('the About page opens on a portrait of this feeder', () => {
         expect(aboutSource).not.toContain('readOnly');
         expect(portraitSource).toContain('onclick={() => onopenvisit(latest.frigate_event)}');
         expect(portraitSource).toContain('film={Boolean(latest.film_url)}');
-        // The newest arrival opens the species by the label the history stores.
-        expect(portraitSource).toContain('onopenspecies(arrival.species)');
+        // The newest arrival opens the species by its label and scientific name, and About rereads on rename (#1326).
+        expect(portraitSource).toContain('onopenspecies(arrival.species, arrival.scientific_name)');
+        expect(aboutSource).toContain('rereadWhenNamesChange');
+        expect(aboutSource).toContain('scientificName={selectedScientificName}');
     });
 
     it('tells a guest the facts cover the shared window, so a short window never reads as a young feeder', () => {

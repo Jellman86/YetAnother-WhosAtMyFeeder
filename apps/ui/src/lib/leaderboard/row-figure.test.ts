@@ -26,6 +26,19 @@ describe('the figure a Leaderboard row showed', () => {
         expect(rowFigureFor(renamed, 'Eurasian Blue Tit', view)).toBeNull();
         expect(rowFigureFor(renamed, 'Great Tit', view, 'Parus major')).toBeNull();
     });
+
+    it('matches by scientific name first when two species share one custom name (#1326)', () => {
+        const shared = [
+            { species: 'Garden Bird', scientific_name: 'Erithacus rubecula', count: 42, audio_only: false },
+            { species: 'Garden Bird', scientific_name: 'Prunella modularis', count: 7, audio_only: false }
+        ];
+        const view = { countsAreVisits: true, span: 'month' } as const;
+        expect(rowFigureFor(shared, 'Garden Bird', view, 'Prunella modularis')).toEqual({
+            unit: 'visits',
+            count: 7,
+            span: 'month'
+        });
+    });
 });
 
 describe('what the species dialog leads with', () => {

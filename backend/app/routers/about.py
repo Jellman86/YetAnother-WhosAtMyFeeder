@@ -42,7 +42,7 @@ from app.services.reel_image_service import (
     reel_image_service,
     resize_for_reel as resize_for_reel,
 )
-from app.services.owner_species_names import owner_name_for
+from app.services.owner_species_names import load_manual_common_name_overrides, owner_name_for
 from app.services.taxonomy.taxonomy_service import taxonomy_service
 from app.utils.api_datetime import serialize_api_datetime, utc_naive_datetime, utc_naive_now
 from app.utils.language import get_user_language
@@ -236,10 +236,21 @@ async def get_about_showcase(
     localized: dict[tuple[int | None, str | None], str | None] = {}
     if picks:
         async with get_db() as db:
+            manual_by_taxa, manual_by_sci = await load_manual_common_name_overrides(
+                db,
+                taxa_ids=(d.taxa_id for d in picks),
+                scientific_names=(d.scientific_name for d in picks),
+            )
             for detection in picks:
                 species = (detection.taxa_id, detection.scientific_name)
                 if species not in localized:
-                    localized[species] = await _localized_name(*species, lang, db)
+                    localized[species] = await _localized_name(
+                        *species,
+                        lang,
+                        db,
+                        manual_by_taxa=manual_by_taxa,
+                        manual_by_sci=manual_by_sci,
+                    )
 
     items = [
         ShowcaseItem(
@@ -259,9 +270,22 @@ async def get_about_showcase(
     return ShowcaseResponse(items=items)
 
 
-async def _localized_name(taxa_id: int | None, scientific_name: str | None, lang: str, db) -> str | None:
+async def _localized_name(
+    taxa_id: int | None,
+    scientific_name: str | None,
+    lang: str,
+    db,
+    *,
+    manual_by_taxa: dict[int, str] | None = None,
+    manual_by_sci: dict[str, str] | None = None,
+) -> str | None:
     """The owner's name for the species, else its name in this language."""
-    if scientific_name and (owner_name := await owner_name_for(db, scientific_name)):
+    if manual_by_taxa is not None or manual_by_sci is not None:
+        if taxa_id is not None and manual_by_taxa and (owner_name := manual_by_taxa.get(taxa_id)):
+            return owner_name
+        if scientific_name and manual_by_sci and (owner_name := manual_by_sci.get(scientific_name.strip().casefold())):
+            return owner_name
+    elif scientific_name and (owner_name := await owner_name_for(db, scientific_name)):
         return owner_name
     if not taxa_id:
         return None

@@ -1854,15 +1854,24 @@ async def _override_response(names: dict[str, str | None], request: Request) -> 
 
 async def _apply_common_name(scientific_name: str, common_name: str | None) -> dict[str, str | None]:
     """Store or clear the owner's name, carry it into the captures it names, and drop what was cached with it."""
+    from app.routers.events import invalidate_event_filters_cache
+    from app.services.review_queue_cache import invalidate_review_queue_cache
+    from app.services.species_catalog_resolver import species_catalog_resolver
+
+    catalogue_names = await asyncio.to_thread(species_catalog_resolver.accepted_scientific_names, scientific_name)
     async with get_db() as db:
         before = {
             name: await taxonomy_service.get_common_name_override(name, db)
-            for name in await cached_names_of_species(db, scientific_name)
+            for name in await cached_names_of_species(db, scientific_name, catalogue_names=catalogue_names)
         }
         if common_name is None:
-            result = await taxonomy_service.clear_common_name_override(scientific_name, db)
+            result = await taxonomy_service.clear_common_name_override(
+                scientific_name, db, catalogue_names=catalogue_names, mirror_to_catalogue=False
+            )
         else:
-            result = await taxonomy_service.set_common_name_override(scientific_name, common_name, db)
+            result = await taxonomy_service.set_common_name_override(
+                scientific_name, common_name, db, catalogue_names=catalogue_names, mirror_to_catalogue=False
+            )
         repo = DetectionRepository(db)
         for name, earlier in before.items():
             await repo.apply_owner_common_name(
@@ -1872,11 +1881,16 @@ async def _apply_common_name(scientific_name: str, common_name: str | None) -> d
                 previous_owner_name=earlier["manual_common_name"],
             )
         await db.commit()
-    from app.services.review_queue_cache import invalidate_review_queue_cache
-
+    await taxonomy_service.mirror_override_to_catalogue(scientific_name, common_name)
     invalidate_review_queue_cache()
+    invalidate_event_filters_cache()
     clear_species_alias_cache()
-    return result
+    return {
+        "scientific_name": result["scientific_name"],
+        "provider_common_name": result["provider_common_name"],
+        "manual_common_name": common_name,
+        "effective_common_name": common_name or result["provider_common_name"],
+    }
 
 
 @router.get("/species/common-name-override", response_model=CommonNameOverrideResponse)
@@ -2157,6 +2171,9 @@ async def get_species_range(
     scientific_name: str | None = None,
     auth: AuthContext = Depends(get_auth_context_with_legacy),
 ):
+    if not scientific_name:
+        async with get_db() as db:
+            scientific_name = await species_behind_owner_name(db, species_name)
     query_name = scientific_name or species_name
     if not query_name:
         return SpeciesRangeMap(status="error", message="No species name provided")

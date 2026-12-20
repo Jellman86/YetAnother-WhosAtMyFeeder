@@ -36,7 +36,7 @@
         video: RecordVideo | null;
         /** The visit the record's capture belongs to, when the page opened it from that visit. Cleared on close. */
         visit?: RecordVisit | null;
-        onViewSpecies: (speciesName: string) => void;
+        onViewSpecies: (speciesName: string, scientificName?: string | null) => void;
         onDeleteSuccess?: (frigateEvent: string, detectionTime?: string) => void | Promise<void>;
         onHideSuccess?: (frigateEvent: string, detectionTime: string | undefined, isHidden: boolean) => void | Promise<void>;
         /** A bird correction, exclusion or recount, for a page that shows counts the server keeps. */
@@ -160,8 +160,9 @@
     }
 
     function viewSpecies(speciesName: string): void {
+        const scientificName = record?.scientific_name ?? null;
         leaveRecord();
-        onViewSpecies(speciesName);
+        onViewSpecies(speciesName, scientificName);
     }
 
     // The last block made from a record keeps its Undo until another decision or until the record is

@@ -192,18 +192,23 @@ def _resolve_export_common_name(
     common_name: str | None,
     english_common_name: str | None,
     scientific_name: str | None,
+    owner_override: str | None = None,
 ) -> str:
     # Pre-compute the scientific name in lowercase for comparison.
     # This guards against the case where the scientific name was stored verbatim
     # in the common_name or display_name field (e.g. "Parus major" as common name),
     # which happens with manual tags by scientific name or taxonomy cache corruption.
     sci_lower = str(scientific_name or "").strip().lower()
+    owner_lower = str(owner_override or "").strip().casefold()
 
     def is_usable_common_name(val: str | None) -> bool:
         if not _is_english_safe_name(val):
             return False
         # Reject if the value IS the scientific name — it is not a common name.
         if sci_lower and str(val).strip().lower() == sci_lower:
+            return False
+        # Reject an owner's custom rename: eBird needs the standard English or scientific name.
+        if owner_lower and str(val).strip().casefold() == owner_lower:
             return False
         return True
 
@@ -406,16 +411,25 @@ async def export_ebird_csv(
             # We skip enrichment when common_name or display_name already
             # provides a usable English value so we don't replace e.g.
             # "Common Blackbird" with a different iNat preferred name.
+            _, owner_overrides_by_sci = await load_manual_common_name_overrides(
+                db, scientific_names=(row[1] for row in parsed_rows)
+            )
+
             sci_to_enrich: set[str] = set()
             for _row in parsed_rows:
                 _display, _sci, _, _, _, _common, _, _, _en, _, _ = _row
                 if not _sci:
                     continue
                 _sci_lower = str(_sci).strip().lower()
+                _owner_lower = owner_overrides_by_sci.get(str(_sci).strip().casefold(), "").strip().casefold()
 
                 def _locally_usable(val: str | None) -> bool:
                     v = str(val or "").strip()
-                    return bool(v) and v.lower() != _sci_lower and _is_english_safe_name(v)
+                    if not v or v.lower() == _sci_lower or not _is_english_safe_name(v):
+                        return False
+                    if _owner_lower and v.casefold() == _owner_lower:
+                        return False
+                    return True
 
                 if not _locally_usable(_en) and not _locally_usable(_common) and not _locally_usable(_display):
                     sci_to_enrich.add(_sci)
@@ -424,22 +438,32 @@ async def export_ebird_csv(
                 enrich_sem = asyncio.Semaphore(5)
 
                 async def _enrich_english(sci: str) -> tuple[str, str | None]:
+                    owner_lower = owner_overrides_by_sci.get(sci.strip().casefold(), "").strip().casefold()
+
+                    def _usable_english(val: str | None) -> bool:
+                        v = str(val or "").strip()
+                        if not v or not _is_english_safe_name(v) or v.lower() == sci.strip().lower():
+                            return False
+                        if owner_lower and v.casefold() == owner_lower:
+                            return False
+                        return True
+
                     async with enrich_sem:
                         try:
                             tax = await taxonomy_service.get_names(sci)
                             taxa_id = tax.get("taxa_id")
                             if taxa_id:
-                                en = await taxonomy_service.get_localized_common_name(taxa_id, "en")
-                                if en and _is_english_safe_name(en) and en.strip().lower() != sci.strip().lower():
+                                en = await taxonomy_service.get_localized_common_name(taxa_id, "en", owner_name=False)
+                                if _usable_english(en):
                                     return sci, en
-                            # taxonomy_cache common_name as fallback (already English
-                            # when populated by _lookup_inaturalist with locale=en)
+                                canonical_en = await taxonomy_service.get_canonical_english_name(
+                                    taxa_id, owner_name=False
+                                )
+                                if _usable_english(canonical_en):
+                                    return sci, canonical_en
+                            # taxonomy_cache common_name as fallback, never an owner's custom rename.
                             common = tax.get("common_name")
-                            if (
-                                common
-                                and _is_english_safe_name(common)
-                                and common.strip().lower() != sci.strip().lower()
-                            ):
+                            if _usable_english(common):
                                 return sci, common
                         except Exception as exc:
                             log.warning(
@@ -492,6 +516,7 @@ async def export_ebird_csv(
                     common_name=common_name,
                     english_common_name=effective_english,
                     scientific_name=scientific_name,
+                    owner_override=owner_overrides_by_sci.get(str(scientific_name or "").strip().casefold()),
                 )
                 ck: ChecklistKey = (bucket, camera_name)
 

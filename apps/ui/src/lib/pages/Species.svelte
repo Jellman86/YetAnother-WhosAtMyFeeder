@@ -284,9 +284,11 @@
     // Names the species for the dialog even when it was only ever heard, and finds its row after a rename.
     let selectedScientificName = $state<string | null>(null);
 
-    function openSpecies(name: string): void {
+    function openSpecies(name: string, scientificName?: string | null): void {
         selectedSpecies = name;
-        selectedScientificName = leaderboardRows.find((row) => row.species === name)?.scientific_name ?? null;
+        selectedScientificName = scientificName
+            ?? leaderboardRows.find((row) => row.species === name)?.scientific_name
+            ?? null;
     }
     /** The flagged species the owner opened the check sheet on, or null when it is closed. */
     let checkStart = $state<string | null>(null);
@@ -746,7 +748,7 @@
             const heard = heardFor(item, map);
             if (heard) {
                 if (heard.scientific_name) usedAudioKeys.add(`sci:${heard.scientific_name.toLowerCase()}`);
-                if (heard.species) usedAudioKeys.add(`nm:${heard.species.toLowerCase()}`);
+                else if (heard.species) usedAudioKeys.add(`nm:${heard.species.toLowerCase()}`);
             }
             return {
                 ...item,
@@ -765,7 +767,7 @@
         if (birdnetEnabled && mode !== 'seen') {
             for (const a of audioSpecies) {
                 const sciKey = a.scientific_name ? `sci:${a.scientific_name.toLowerCase()}` : null;
-                const nmKey = a.species ? `nm:${a.species.toLowerCase()}` : null;
+                const nmKey = !sciKey && a.species ? `nm:${a.species.toLowerCase()}` : null;
                 if ((sciKey && usedAudioKeys.has(sciKey)) || (nmKey && usedAudioKeys.has(nmKey))) continue;
                 if (!includeUnknownBird && a.species === 'Unknown Bird') continue;
                 rows.push({
@@ -792,7 +794,7 @@
                     audio_only: true
                 });
                 if (sciKey) usedAudioKeys.add(sciKey);
-                if (nmKey) usedAudioKeys.add(nmKey);
+                else if (nmKey) usedAudioKeys.add(nmKey);
             }
         }
 
@@ -2744,7 +2746,7 @@
                     {@const evidence = evidenceOf(item)}
                     <button
                         type="button"
-                        onclick={() => openSpecies(item.species)}
+                        onclick={() => openSpecies(item.species, item.scientific_name)}
                         class="group flex min-h-20 w-full flex-wrap items-center gap-x-3 gap-y-1 py-3 text-left transition hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus {unlikelyHere(item) ? 'bg-status-attention-soft' : ''}"
                         title={item.species === "Unknown Bird" ? $_('leaderboard.unidentified_desc') : ""}
                     >
@@ -2795,7 +2797,7 @@
                             <tr class="transition hover:bg-surface-raised {unlikelyHere(item) ? 'bg-status-attention-soft' : ''}" data-leaderboard-unlikely={unlikelyHere(item) ? 'true' : undefined}>
                                 <td class="px-3 py-3 text-center"><span class="inline-flex h-8 w-8 items-center justify-center rounded-full text-sm font-bold tabular-nums {index < 3 ? 'bg-accent-soft text-accent-ink' : 'text-muted'}" aria-label={`${$_('leaderboard.rank')} ${index + 1}`}>{index + 1}</span></td>
                                 <td class="px-3 py-3">
-                                    <button type="button" onclick={() => openSpecies(item.species)} class="group flex min-h-11 max-w-full items-center gap-3 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus">
+                                    <button type="button" onclick={() => openSpecies(item.species, item.scientific_name)} class="group flex min-h-11 max-w-full items-center gap-3 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus">
                                         {@render rowPortrait(index, item, 'h-10 w-10')}
                                         <span class="min-w-0"><span class="block wrap-break-word font-semibold text-strong group-hover:text-accent-ink">{item.displayName}</span>{#if item.subName}<span class="block wrap-break-word text-xs italic text-muted">{item.subName}</span>{/if}</span>
                                     </button>

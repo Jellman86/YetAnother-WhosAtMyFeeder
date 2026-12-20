@@ -28,8 +28,8 @@ export function rowFigureFor(
 ): RowFigure | null {
     const row = species === null
         ? undefined
-        : rows.find((entry) => entry.species === species)
-            ?? (scientificName ? rows.find((entry) => entry.scientific_name === scientificName) : undefined);
+        : (scientificName ? rows.find((entry) => entry.scientific_name === scientificName) : undefined)
+            ?? rows.find((entry) => entry.species === species);
     // Without a span the figure has no window to name, so it is not repeated.
     if (!row || row.audio_only || !Number.isFinite(row.count) || view.span === undefined) return null;
     return { unit: view.countsAreVisits ? 'visits' : 'detections', count: row.count, span: view.span };

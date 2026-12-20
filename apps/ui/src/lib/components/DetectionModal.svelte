@@ -1172,7 +1172,11 @@
 
     /** The whole species was renamed; the capture on screen says so before its list is read again. */
     function applyCommonName(commonName: string | null): void {
+        const previous = detection.common_name;
         detection.common_name = commonName ?? undefined;
+        if (commonName === null && detection.scientific_name && previous && detection.display_name === previous) {
+            detection.display_name = detection.scientific_name;
+        }
         detectionsStore.updateDetection({ ...detection });
     }
 
