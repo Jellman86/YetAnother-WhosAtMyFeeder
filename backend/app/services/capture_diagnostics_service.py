@@ -1187,6 +1187,9 @@ class CaptureDiagnosticsService:
                 },
             },
             secrets=secrets,
+            max_depth=10,
+            max_nodes=4096,
+            max_items=128,
         )
 
         return CaptureDiagnosticLogResponse(
@@ -1401,6 +1404,9 @@ class CaptureDiagnosticsService:
                 },
             },
             secrets=secrets,
+            max_depth=10,
+            max_nodes=4096,
+            max_items=128,
         )
 
         return CaptureDiagnosticLogResponse(

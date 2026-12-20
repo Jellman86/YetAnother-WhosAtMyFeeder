@@ -32557,6 +32557,7 @@
     },
     "/api/diagnostics/clear": {
       "post": {
+        "deprecated": true,
         "description": "Clear bounded backend diagnostics history for the owner workspace.",
         "operationId": "clear_owner_workspace_diagnostics_api_diagnostics_clear_post",
         "responses": {
@@ -32625,6 +32626,7 @@
     },
     "/api/diagnostics/dismissals": {
       "post": {
+        "deprecated": true,
         "description": "Hide backend history entries on Health for everyone, each up to the occurrences the owner saw.\n\nNothing is deleted: a newer occurrence shows the entry again, restore shows it now, and\nclearing the error history removes the dismissals with everything else.",
         "operationId": "dismiss_owner_workspace_diagnostics_api_diagnostics_dismissals_post",
         "requestBody": {
@@ -32679,6 +32681,7 @@
     },
     "/api/diagnostics/dismissals/restore": {
       "post": {
+        "deprecated": true,
         "description": "Show dismissed backend history entries on Health again.",
         "operationId": "restore_owner_workspace_diagnostics_api_diagnostics_dismissals_restore_post",
         "requestBody": {
@@ -33222,6 +33225,7 @@
     },
     "/api/diagnostics/workspace": {
       "get": {
+        "deprecated": true,
         "description": "Return bounded diagnostics evidence for the owner incident workspace.",
         "operationId": "get_owner_workspace_diagnostics_api_diagnostics_workspace_get",
         "parameters": [

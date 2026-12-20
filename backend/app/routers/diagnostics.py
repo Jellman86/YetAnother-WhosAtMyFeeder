@@ -455,7 +455,7 @@ async def get_error_diagnostics_history(
     )
 
 
-@router.get("/workspace", response_model=DiagnosticsWorkspaceResponse)
+@router.get("/workspace", response_model=DiagnosticsWorkspaceResponse, deprecated=True)
 async def get_owner_workspace_diagnostics(
     limit: int = Query(default=200, ge=1, le=1000),
     _auth: AuthContext = Depends(require_owner),
@@ -484,7 +484,7 @@ async def get_owner_diagnostics_bundle(
     return await _collect_bundle_payload(limit)
 
 
-@router.post("/clear", response_model=ClearDiagnosticsWorkspaceResponse)
+@router.post("/clear", response_model=ClearDiagnosticsWorkspaceResponse, deprecated=True)
 async def clear_owner_workspace_diagnostics(
     _auth: AuthContext = Depends(require_owner),
 ):
@@ -496,7 +496,7 @@ async def clear_owner_workspace_diagnostics(
     }
 
 
-@router.post("/dismissals", response_model=DismissDiagnosticsResponse)
+@router.post("/dismissals", response_model=DismissDiagnosticsResponse, deprecated=True)
 async def dismiss_owner_workspace_diagnostics(
     body: DismissDiagnosticsRequest,
     _auth: AuthContext = Depends(require_owner),
@@ -510,7 +510,7 @@ async def dismiss_owner_workspace_diagnostics(
     return {"dismissed": result.dismissed, "missing": result.missing}
 
 
-@router.post("/dismissals/restore", response_model=RestoreDiagnosticsResponse)
+@router.post("/dismissals/restore", response_model=RestoreDiagnosticsResponse, deprecated=True)
 async def restore_owner_workspace_diagnostics(
     body: RestoreDiagnosticsRequest,
     _auth: AuthContext = Depends(require_owner),

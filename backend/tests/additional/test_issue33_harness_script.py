@@ -282,12 +282,12 @@ def test_fetch_settings_uses_authenticated_request(monkeypatch):
     assert captured["timeout"] == 9.0
 
 
-def test_fetch_diagnostics_workspace_uses_authenticated_request(monkeypatch):
+def test_fetch_diagnostics_errors_uses_authenticated_request(monkeypatch):
     captured: dict = {}
 
     class _FakeResponse:
         def read(self):
-            return b'{"focused_diagnostics":{"video_classifier":{"likely_last_error":"video_timeout"}}}'
+            return b'{"returned_events":1,"events":[{"component":"auto_video_classifier","severity":"error","reason_code":"video_timeout"}]}'
 
         def __enter__(self):
             return self
@@ -303,24 +303,24 @@ def test_fetch_diagnostics_workspace_uses_authenticated_request(monkeypatch):
 
     monkeypatch.setattr(issue33, "urlopen", _fake_urlopen)
 
-    payload = issue33._fetch_diagnostics_workspace(
+    payload = issue33._fetch_diagnostics_errors(
         backend_url="http://example",
         token="jwt-token",
         timeout_seconds=9.0,
     )
 
-    assert payload["focused_diagnostics"]["video_classifier"]["likely_last_error"] == "video_timeout"
-    assert captured["url"] == "http://example/api/diagnostics/workspace"
+    assert payload["events"][0]["reason_code"] == "video_timeout"
+    assert captured["url"] == "http://example/api/diagnostics/errors"
     assert captured["auth"] == "Bearer jwt-token"
     assert captured["timeout"] == 9.0
 
 
-def test_fetch_diagnostics_workspace_defaults_to_api_route(monkeypatch):
+def test_fetch_diagnostics_errors_defaults_to_api_route(monkeypatch):
     captured: dict = {}
 
     class _FakeResponse:
         def read(self):
-            return b"{}"
+            return b'{"events":[]}'
 
         def __enter__(self):
             return self
@@ -335,14 +335,80 @@ def test_fetch_diagnostics_workspace_defaults_to_api_route(monkeypatch):
 
     monkeypatch.setattr(issue33, "urlopen", _fake_urlopen)
 
-    issue33._fetch_diagnostics_workspace(
+    issue33._fetch_diagnostics_errors(
         backend_url="http://example",
         token="jwt-token",
         timeout_seconds=3.0,
     )
 
-    assert captured["url"] == "http://example/api/diagnostics/workspace"
+    assert captured["url"] == "http://example/api/diagnostics/errors"
     assert captured["timeout"] == 3.0
+
+
+def test_harness_script_has_zero_diagnostics_workspace_references():
+    script_text = SCRIPT_PATH.read_text(encoding="utf-8")
+    assert "/api/diagnostics/workspace" not in script_text
+
+
+def test_derive_video_classifier_focus_reads_errors_and_health_payload():
+    progress = {"component": "auto_video_classifier", "severity": "info", "reason_code": "video_photo_update"}
+    recovered = {
+        "component": "auto_video_classifier",
+        "severity": "warning",
+        "reason_code": "video_worker_timed_out",
+        "context": {"snapshot_fallback_recovered": True},
+    }
+    failure = {
+        "worker_pool": "video",
+        "severity": "error",
+        "reason_code": "video_timeout",
+        "context": {"source": "maintenance"},
+    }
+    circuit = {
+        "component": "auto_video_classifier",
+        "severity": "error",
+        "reason_code": "video_circuit_opened",
+        "context": {"last_error": "old_failure"},
+    }
+    errors_payload = {"events": [dict(progress) for _ in range(9)] + [recovered, failure, circuit]}
+    health_payload = {
+        "video_classifier": {
+            "circuit_open": True,
+            "open_until": "2026-04-05T16:00:00Z",
+            "failure_count": 5,
+            "pending": 12,
+            "active": 2,
+        }
+    }
+
+    focus = issue33._derive_video_classifier_focus(errors_payload, health_payload)
+
+    assert focus["circuit_open"] is True
+    assert focus["open_until"] == "2026-04-05T16:00:00Z"
+    assert focus["failure_count"] == 5
+    assert focus["pending"] == 12
+    assert focus["active"] == 2
+    assert focus["likely_last_error"] == "video_timeout"
+    assert focus["candidate_failure_events"] == [failure]
+    assert focus["latest_circuit_opened"] == circuit
+    assert len(focus["recent_events"]) == 8
+
+    # Also supports the /api/diagnostics/health envelope shape.
+    enveloped_focus = issue33._derive_video_classifier_focus(errors_payload, {"health": health_payload})
+    assert enveloped_focus["circuit_open"] is True
+    assert enveloped_focus["failure_count"] == 5
+
+
+def test_derive_backfill_focus_selects_recent_backfill_errors():
+    errors_payload = {
+        "events": [{"source": "backfill", "reason_code": f"backfill_err_{idx}"} for idx in range(10)]
+        + [{"source": "mqtt", "reason_code": "ignored"}]
+    }
+
+    focus = issue33._derive_backfill_focus(errors_payload)
+
+    assert len(focus["recent_errors"]) == 8
+    assert focus["recent_errors"][0]["reason_code"] == "backfill_err_0"
 
 
 def test_resolve_birdnet_topic_prefers_live_settings_when_no_explicit_topic(monkeypatch):
@@ -962,38 +1028,89 @@ def test_normalize_issue33_evaluation_maintenance_scenario_ignores_mqtt_threshol
     assert normalized["failure_reasons"] == []
 
 
-def test_evaluate_issue33_tracks_flags_maintenance_video_timeout_from_workspace():
+def test_evaluate_issue33_tracks_flags_maintenance_video_timeout_from_errors():
     health_evaluation = {"passed": True, "failure_reasons": []}
-    workspace = {
-        "focused_diagnostics": {
-            "video_classifier": {
-                "likely_last_error": "video_timeout",
-                "candidate_failure_events": [
-                    {
-                        "reason_code": "video_timeout",
-                        "context": {"source": "maintenance", "camera": "birdfeeder"},
-                    }
-                ],
-                "recent_events": [
-                    {
-                        "reason_code": "video_circuit_opened",
-                        "context": {"last_error": "video_timeout", "source": "maintenance"},
-                    }
-                ],
-            }
-        },
-        "backend_diagnostics": {"events": []},
+    diagnostics_errors = {
+        "events": [
+            {
+                "component": "auto_video_classifier",
+                "worker_pool": "video",
+                "severity": "error",
+                "reason_code": "video_circuit_opened",
+                "context": {"last_error": "video_timeout", "source": "maintenance"},
+            },
+            {
+                "component": "auto_video_classifier",
+                "worker_pool": "video",
+                "severity": "error",
+                "reason_code": "video_timeout",
+                "context": {"source": "maintenance", "camera": "birdfeeder"},
+            },
+        ]
     }
 
     tracks = issue33._evaluate_issue33_tracks(
         scenario="combined",
         health_evaluation=health_evaluation,
-        diagnostics_workspace=workspace,
+        diagnostics_errors=diagnostics_errors,
     )
 
     assert tracks["maintenance_video_timeout"]["failed"] is True
     assert tracks["maintenance_video_timeout"]["reason"] == "maintenance_video_timeout_detected"
     assert tracks["mqtt_no_frigate_resume"]["failed"] is False
+
+
+def test_evaluate_issue33_tracks_detects_maintenance_timeout_beyond_recent_activity_cap():
+    progress = {
+        "component": "auto_video_classifier",
+        "worker_pool": "video",
+        "severity": "info",
+        "reason_code": "video_photo_update",
+        "timestamp": "2026-04-05T15:55:00+00:00",
+    }
+    timeout_event = {
+        "component": "auto_video_classifier",
+        "worker_pool": "video",
+        "severity": "error",
+        "reason_code": "video_timeout",
+        "timestamp": "2026-04-05T15:50:00+00:00",
+        "context": {"source": "maintenance"},
+    }
+    diagnostics_errors = {"events": [dict(progress) for _ in range(10)] + [timeout_event]}
+
+    tracks = issue33._evaluate_issue33_tracks(
+        scenario="combined",
+        health_evaluation={"passed": True, "failure_reasons": []},
+        diagnostics_errors=diagnostics_errors,
+        run_started_at="2026-04-05T15:40:00+00:00",
+    )
+
+    assert tracks["maintenance_video_timeout"]["failed"] is True
+    assert tracks["maintenance_video_timeout"]["evidence"] == timeout_event
+
+
+def test_evaluate_issue33_tracks_ignores_snapshot_fallback_recovered_maintenance_timeout():
+    diagnostics_errors = {
+        "events": [
+            {
+                "component": "auto_video_classifier",
+                "worker_pool": "video",
+                "severity": "warning",
+                "reason_code": "video_timeout",
+                "timestamp": "2026-04-05T15:50:00+00:00",
+                "context": {"source": "maintenance", "snapshot_fallback_recovered": True},
+            }
+        ]
+    }
+
+    tracks = issue33._evaluate_issue33_tracks(
+        scenario="combined",
+        health_evaluation={"passed": True, "failure_reasons": []},
+        diagnostics_errors=diagnostics_errors,
+        run_started_at="2026-04-05T15:40:00+00:00",
+    )
+
+    assert tracks["maintenance_video_timeout"]["failed"] is False
 
 
 def test_normalize_issue33_evaluation_requires_inference_health_payload():
@@ -1048,24 +1165,24 @@ def test_normalize_issue33_evaluation_summarizes_inference_health_payload():
     assert normalized["inference_health_total_samples"] == 3
 
 
-def test_evaluate_issue33_tracks_flags_mqtt_no_resume_from_workspace_events():
+def test_evaluate_issue33_tracks_flags_mqtt_no_resume_from_error_events():
     health_evaluation = {"passed": True, "failure_reasons": []}
-    workspace = {
-        "focused_diagnostics": {"video_classifier": {}},
-        "backend_diagnostics": {
-            "events": [
-                {
-                    "reason_code": "frigate_recovery_no_frigate_resume",
-                    "context": {"consecutive_reconnects_without_frigate": 3},
-                }
-            ]
-        },
+    diagnostics_errors = {
+        "events": [
+            {
+                "source": "mqtt",
+                "component": "mqtt_service",
+                "severity": "error",
+                "reason_code": "frigate_recovery_no_frigate_resume",
+                "context": {"consecutive_reconnects_without_frigate": 3},
+            }
+        ]
     }
 
     tracks = issue33._evaluate_issue33_tracks(
         scenario="combined",
         health_evaluation=health_evaluation,
-        diagnostics_workspace=workspace,
+        diagnostics_errors=diagnostics_errors,
     )
 
     assert tracks["mqtt_no_frigate_resume"]["failed"] is True
@@ -1075,25 +1192,12 @@ def test_evaluate_issue33_tracks_flags_mqtt_no_resume_from_workspace_events():
 
 def test_evaluate_issue33_tracks_ignores_taxonomy_collateral_without_backend_root_cause():
     health_evaluation = {"passed": True, "failure_reasons": []}
-    workspace = {
-        "focused_diagnostics": {
-            "video_classifier": {
-                "likely_last_error": None,
-                "candidate_failure_events": [],
-                "recent_events": [],
-            }
-        },
-        "backend_diagnostics": {"events": []},
-        "job_state": {
-            "taxonomy": {"stale": True},
-            "batch_analysis": {"stale": True},
-        },
-    }
+    diagnostics_errors = {"events": []}
 
     tracks = issue33._evaluate_issue33_tracks(
         scenario="combined",
         health_evaluation=health_evaluation,
-        diagnostics_workspace=workspace,
+        diagnostics_errors=diagnostics_errors,
     )
 
     assert tracks["maintenance_video_timeout"]["failed"] is False
@@ -1107,49 +1211,50 @@ def test_evaluate_issue33_tracks_replays_apr5_mixed_runtime_shape():
         "topic_liveness_reconnects_delta": 6,
         "video_failure_count_delta": 0,
     }
-    workspace = {
-        "focused_diagnostics": {
-            "video_classifier": {
-                "likely_last_error": "video_timeout",
-                "candidate_failure_events": [
-                    {
-                        "timestamp": "2026-04-05T15:49:57.573831+00:00",
-                        "reason_code": "video_timeout",
-                        "context": {
-                            "source": "maintenance",
-                            "camera": "feeder_test",
-                            "clip_bytes": 4888067,
-                        },
-                    }
-                ],
-                "recent_events": [
-                    {
-                        "timestamp": "2026-04-05T15:49:57.575560+00:00",
-                        "reason_code": "video_circuit_opened",
-                        "context": {
-                            "last_error": "video_timeout",
-                            "source": "maintenance",
-                            "failure_count": 35,
-                        },
-                    }
-                ],
-            }
-        },
-        "backend_diagnostics": {
-            "events": [
-                {
-                    "timestamp": "2026-04-05T18:11:09.714459+00:00",
-                    "reason_code": "frigate_recovery_no_frigate_resume",
-                    "context": {"consecutive_reconnects_without_frigate": 4},
-                }
-            ]
-        },
+    diagnostics_errors = {
+        "events": [
+            {
+                "timestamp": "2026-04-05T18:11:09.714459+00:00",
+                "source": "mqtt",
+                "component": "mqtt_service",
+                "severity": "error",
+                "reason_code": "frigate_recovery_no_frigate_resume",
+                "context": {"consecutive_reconnects_without_frigate": 4},
+            },
+            {
+                "timestamp": "2026-04-05T15:49:57.575560+00:00",
+                "source": "video_classifier",
+                "component": "auto_video_classifier",
+                "worker_pool": "video",
+                "severity": "error",
+                "reason_code": "video_circuit_opened",
+                "context": {
+                    "last_error": "video_timeout",
+                    "source": "maintenance",
+                    "failure_count": 35,
+                },
+            },
+            {
+                "timestamp": "2026-04-05T15:49:57.573831+00:00",
+                "source": "video_classifier",
+                "component": "auto_video_classifier",
+                "worker_pool": "video",
+                "severity": "error",
+                "reason_code": "video_timeout",
+                "context": {
+                    "source": "maintenance",
+                    "camera": "feeder_test",
+                    "clip_bytes": 4888067,
+                },
+            },
+        ]
     }
 
     tracks = issue33._evaluate_issue33_tracks(
         scenario="combined",
         health_evaluation=health_evaluation,
-        diagnostics_workspace=workspace,
+        diagnostics_errors=diagnostics_errors,
+        health_payload={"video_classifier": {"circuit_open": True, "failure_count": 35}},
         run_started_at="2026-04-05T15:40:00+00:00",
     )
 
@@ -1158,22 +1263,23 @@ def test_evaluate_issue33_tracks_replays_apr5_mixed_runtime_shape():
 
 
 def test_evaluate_issue33_tracks_allows_expected_no_resume_diagnostic_for_fixture_probe():
-    workspace = {
-        "backend_diagnostics": {
-            "events": [
-                {
-                    "timestamp": "2026-04-24T17:51:28+00:00",
-                    "reason_code": "frigate_recovery_no_frigate_resume",
-                    "context": {"consecutive_reconnects_without_frigate": 1},
-                }
-            ]
-        }
+    diagnostics_errors = {
+        "events": [
+            {
+                "timestamp": "2026-04-24T17:51:28+00:00",
+                "source": "mqtt",
+                "component": "mqtt_service",
+                "severity": "warning",
+                "reason_code": "frigate_recovery_no_frigate_resume",
+                "context": {"consecutive_reconnects_without_frigate": 1},
+            }
+        ]
     }
 
     tracks = issue33._evaluate_issue33_tracks(
         scenario="combined",
         health_evaluation={"passed": True, "failure_reasons": []},
-        diagnostics_workspace=workspace,
+        diagnostics_errors=diagnostics_errors,
         run_started_at="2026-04-24T17:48:00+00:00",
         allow_expected_mqtt_no_frigate_resume=True,
     )
@@ -1184,28 +1290,38 @@ def test_evaluate_issue33_tracks_allows_expected_no_resume_diagnostic_for_fixtur
 
 
 def test_evaluate_issue33_tracks_fails_abandoned_recovery_even_when_no_resume_is_allowed():
-    workspace = {
-        "backend_diagnostics": {
-            "events": [
-                {
-                    "timestamp": "2026-04-24T17:51:28+00:00",
-                    "reason_code": "frigate_recovery_abandoned",
-                    "context": {"consecutive_reconnects_without_frigate": 5},
-                }
-            ]
-        }
+    diagnostics_errors = {
+        "events": [
+            {
+                "timestamp": "2026-04-24T17:52:00+00:00",
+                "source": "mqtt",
+                "component": "mqtt_service",
+                "severity": "warning",
+                "reason_code": "frigate_recovery_no_frigate_resume",
+                "context": {"consecutive_reconnects_without_frigate": 1},
+            },
+            {
+                "timestamp": "2026-04-24T17:51:28+00:00",
+                "source": "mqtt",
+                "component": "mqtt_service",
+                "severity": "error",
+                "reason_code": "frigate_recovery_abandoned",
+                "context": {"consecutive_reconnects_without_frigate": 5},
+            },
+        ]
     }
 
     tracks = issue33._evaluate_issue33_tracks(
         scenario="combined",
         health_evaluation={"passed": True, "failure_reasons": []},
-        diagnostics_workspace=workspace,
+        diagnostics_errors=diagnostics_errors,
         run_started_at="2026-04-24T17:48:00+00:00",
         allow_expected_mqtt_no_frigate_resume=True,
     )
 
     assert tracks["mqtt_no_frigate_resume"]["failed"] is True
     assert tracks["mqtt_no_frigate_resume"]["reason"] == "mqtt_no_frigate_resume_detected"
+    assert tracks["mqtt_no_frigate_resume"]["evidence"]["reason_code"] == "frigate_recovery_abandoned"
 
 
 def test_select_replay_seed_events_prefers_snapshot_and_clip_backed_birds():
@@ -1241,37 +1357,41 @@ def test_build_replay_payload_factory_cycles_real_events():
     assert '"id":"evt-1"' in third
 
 
-def test_evaluate_issue33_tracks_filters_out_pre_run_stale_workspace_events():
+def test_evaluate_issue33_tracks_filters_out_pre_run_stale_error_events():
     health_evaluation = {"passed": True, "failure_reasons": []}
-    workspace = {
-        "focused_diagnostics": {
-            "video_classifier": {
-                "likely_last_error": "video_timeout",
-                "candidate_failure_events": [
-                    {
-                        "timestamp": "2026-04-04T08:47:50+00:00",
-                        "reason_code": "video_timeout",
-                        "context": {"source": "maintenance"},
-                    }
-                ],
-                "recent_events": [],
-            }
-        },
-        "backend_diagnostics": {
-            "events": [
-                {
-                    "timestamp": "2026-04-04T18:11:09+00:00",
-                    "reason_code": "frigate_recovery_no_frigate_resume",
-                    "context": {"consecutive_reconnects_without_frigate": 4},
-                }
-            ]
-        },
+    diagnostics_errors = {
+        "events": [
+            {
+                "timestamp": "2026-04-05T15:45:00+00:00",
+                "component": "auto_video_classifier",
+                "worker_pool": "video",
+                "severity": "info",
+                "reason_code": "video_photo_update",
+                "context": {"source": "maintenance"},
+            },
+            {
+                "timestamp": "2026-04-04T08:47:50+00:00",
+                "component": "auto_video_classifier",
+                "worker_pool": "video",
+                "severity": "error",
+                "reason_code": "video_timeout",
+                "context": {"source": "maintenance"},
+            },
+            {
+                "timestamp": "2026-04-04T18:11:09+00:00",
+                "source": "mqtt",
+                "component": "mqtt_service",
+                "severity": "error",
+                "reason_code": "frigate_recovery_no_frigate_resume",
+                "context": {"consecutive_reconnects_without_frigate": 4},
+            },
+        ]
     }
 
     tracks = issue33._evaluate_issue33_tracks(
         scenario="combined",
         health_evaluation=health_evaluation,
-        diagnostics_workspace=workspace,
+        diagnostics_errors=diagnostics_errors,
         run_started_at="2026-04-05T15:40:00+00:00",
     )
 
