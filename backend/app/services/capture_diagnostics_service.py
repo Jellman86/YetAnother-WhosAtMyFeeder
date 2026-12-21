@@ -447,12 +447,12 @@ def _build_bird_reconstructed_steps(
 def _garden_auto_check_status(check: GardenAutomaticCheck) -> CaptureDiagnosticStepStatus:
     if check.outcome == "unavailable":
         return "error"
+    if check.execution and check.execution.fallback_reason:
+        return "fallback"
     if check.decision_reason in {"crop_too_small", "below_threshold", "bird_camera", "wild_bird"}:
         return "veto"
     if check.outcome in {"non_animal", "bird"}:
         return "veto"
-    if check.execution and check.execution.fallback_reason:
-        return "fallback"
     return "ok"
 
 
@@ -829,7 +829,7 @@ class CaptureDiagnosticsService:
             )
             display_name = row.get("display_name")
             scientific_name = row.get("scientific_name")
-            has_issues = bool(trace.get("has_trace_issue")) or video_status == "failed" or video_blocked
+            has_issues = bool(trace.get("has_trace_issue")) or video_status == "failed"
             items.append(
                 RecentCaptureDiagnosticItem(
                     capture_kind="bird",
@@ -901,11 +901,13 @@ class CaptureDiagnosticsService:
             raw_decision = auto_check.get("decision_reason") or ident.get("reason")
             outcome = str(row.get("status") or "")
             auto_outcome = str(auto_check.get("outcome") or "")
+            auto_execution = auto_check.get("execution")
+            has_execution_fallback = isinstance(auto_execution, dict) and bool(auto_execution.get("fallback_reason"))
             has_issues = (
                 bool(trace.get("has_trace_issue"))
-                or raw_decision in {"crop_too_small", "below_threshold"}
                 or outcome == "unavailable"
                 or auto_outcome == "unavailable"
+                or has_execution_fallback
             )
             items.append(
                 RecentCaptureDiagnosticItem(

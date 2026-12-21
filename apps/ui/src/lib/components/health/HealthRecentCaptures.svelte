@@ -206,11 +206,11 @@
                                     {item.camera} <Separator /> {outcomeWords(item.outcome)} <Separator /> <span class="tabular-nums">{observed(item.observed_at)}</span>
                                 </span>
                             </span>
-                            <span class="flex shrink-0 flex-wrap items-center gap-1.5">
+                            <span class="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
                                 {#if item.has_issues}
-                                    <StatusChip tone="attention" label={$_('health.captures.has_issues', { default: 'A step failed or was held back' })} data-health-capture-issue />
+                                    <StatusChip tone="attention" label={$_('health.captures.has_issues', { default: 'A step failed or fell back' })} data-health-capture-issue />
                                 {/if}
-                                <span class="text-xs tabular-nums text-ink" data-health-capture-trace={trace.kind}>
+                                <span class="min-w-0 wrap-break-word text-xs tabular-nums text-ink" data-health-capture-trace={trace.kind}>
                                     {trace.kind === 'recorded'
                                         ? $_('health.captures.steps_recorded', { values: { count: trace.steps }, default: '{count, plural, one {# step recorded} other {# steps recorded}}' })
                                         : $_('health.captures.reconstructed', { default: 'Reconstructed from what was saved' })}

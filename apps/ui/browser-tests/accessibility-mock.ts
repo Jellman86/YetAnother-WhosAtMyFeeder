@@ -211,6 +211,7 @@ function replayedRecentCaptures(): unknown {
         items: [
             { capture_kind: 'bird', capture_id: 'fixture-bird-1', camera: 'feeder', observed_at: ago(4), outcome: 'identified', display_name: 'Eurasian Blue Tit', scientific_name: 'Cyanistes caeruleus', score: 0.94, has_recorded_steps: true, recorded_steps_count: 9, has_issues: false, last_recorded_at: ago(4) },
             { capture_kind: 'garden', capture_id: 'fixture-garden-1', camera: 'lawn', observed_at: ago(18), outcome: 'pending', display_name: 'Red Fox', has_recorded_steps: true, recorded_steps_count: 6, has_issues: true, last_recorded_at: ago(18) },
+            { capture_kind: 'garden', capture_id: 'fixture-garden-2', camera: 'greenhousecam', observed_at: ago(34), outcome: 'unavailable', display_name: 'animal', has_recorded_steps: false, recorded_steps_count: 0, has_issues: true },
             { capture_kind: 'bird', capture_id: 'fixture-bird-2', camera: 'feeder', observed_at: ago(52), outcome: 'unknown_bird', display_name: null, has_recorded_steps: false, recorded_steps_count: 0, has_issues: false }
         ]
     };

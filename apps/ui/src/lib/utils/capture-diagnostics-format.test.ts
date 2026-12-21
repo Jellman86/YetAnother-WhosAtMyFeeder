@@ -150,7 +150,7 @@ describe('step order and offsets', () => {
 describe('step meaning', () => {
     it('maps each status to a tone, and an unknown one to neutral', () => {
         expect(['ok', 'fallback', 'veto', 'error', 'skipped', 'info', 'new_word'].map(stepTone)).toEqual([
-            'ok', 'attention', 'attention', 'fail', 'neutral', 'neutral', 'neutral'
+            'ok', 'attention', 'neutral', 'fail', 'neutral', 'neutral', 'neutral'
         ]);
     });
 

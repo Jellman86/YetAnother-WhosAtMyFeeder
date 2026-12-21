@@ -28,7 +28,7 @@
     "stale": "Die letzte Aktualisierung ist fehlgeschlagen. Dies ist die Liste von {at}.",
     "steps_recorded": "{count, plural, one {# Schritt aufgezeichnet} other {# Schritte aufgezeichnet}}",
     "reconstructed": "Aus dem Gespeicherten rekonstruiert",
-    "has_issues": "Ein Schritt ist fehlgeschlagen oder wurde zurückgehalten",
+    "has_issues": "Ein Schritt ist fehlgeschlagen oder auf ein Fallback ausgewichen",
     "unnamed": "Ohne Namen",
     "outcome": {
       "identified": "Benannt",

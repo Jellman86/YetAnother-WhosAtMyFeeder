@@ -13,7 +13,7 @@ import pytest_asyncio
 from app.config import settings
 from app.database import close_db, get_db, init_db
 from app.main import app
-from app.models.garden import GardenAutomaticCheck, GardenPresenceMass
+from app.models.garden import GardenAutomaticCheck, GardenPresenceMass, InferenceExecution
 from app.repositories.detection_repository import Detection, DetectionRepository
 from app.repositories.garden_repository import GardenRepository
 from app.services import service_connections
@@ -130,6 +130,7 @@ async def _seed_garden(
     frigate_event: str | None = None,
     decision_reason: str | None = None,
     auto_outcome: str | None = None,
+    fallback_reason: str | None = None,
     blocked: bool = False,
 ) -> str:
     ev_id = frigate_event or f"garden-ev-{uuid.uuid4().hex[:10]}"
@@ -140,7 +141,7 @@ async def _seed_garden(
         assert capture is not None
         capture_id = capture.id
 
-        if decision_reason is not None or auto_outcome is not None:
+        if decision_reason is not None or auto_outcome is not None or fallback_reason is not None:
             outcome = auto_outcome or "animal"
             img_sha = _sha256(f"img-{capture_id}".encode())
             if outcome == "unavailable":
@@ -151,6 +152,18 @@ async def _seed_garden(
                     decision_reason=decision_reason,
                 )
             else:
+                execution = (
+                    InferenceExecution(
+                        model_id="garden-speciesnet-4.0.3a",
+                        provider="cpu",
+                        requested_provider="intel_npu",
+                        devices=["CPU"],
+                        checked_at=observed_at,
+                        fallback_reason=fallback_reason,
+                    )
+                    if fallback_reason is not None
+                    else None
+                )
                 check = GardenAutomaticCheck(
                     outcome=outcome,  # type: ignore[arg-type]
                     checked_at=observed_at,
@@ -158,6 +171,7 @@ async def _seed_garden(
                     decision_reason=decision_reason,
                     naming_score=0.72,
                     naming_threshold=0.85,
+                    execution=execution,
                     image_sha256=img_sha,
                     variant="4.0.3a",
                     model_sha256=_sha256(b"m"),
@@ -239,16 +253,38 @@ async def test_recent_captures_filters_ordering_enrichment_and_exclusions(client
 
     # Seed Garden captures:
     # 1. Garden at exact same timestamp as bird-tie-* -> must sort AFTER birds at same timestamp (bird < garden ASC)
+    #    Routine policy hold (crop_too_small + veto trace) must NOT mark has_issues=True.
     garden_tie_id = await _seed_garden(
         observed_at="2026-12-20T15:00:00Z",
         decision_reason="crop_too_small",
     )
-    # 2. Garden with automatic check unavailable (no traces)
+    await capture_diagnostics_service.record_step(
+        "garden",
+        garden_tie_id,
+        stage="crop",
+        status="veto",
+        title="Garden input crop checked",
+        recorded_at="2026-12-20T15:00:01Z",
+    )
+    # 2. Garden dismissed below confidence threshold -> routine background noise, must NOT mark has_issues=True.
+    garden_below_id = await _seed_garden(
+        observed_at="2026-12-20T14:45:00Z",
+        auto_outcome="uncertain",
+        decision_reason="below_threshold",
+    )
+    # 3. Garden with accelerator fallback (no traces) -> real degraded execution, MUST mark has_issues=True.
+    garden_fallback_id = await _seed_garden(
+        observed_at="2026-12-20T14:35:00Z",
+        auto_outcome="uncertain",
+        decision_reason="below_threshold",
+        fallback_reason="accelerator_unavailable",
+    )
+    # 4. Garden with automatic check unavailable (no traces) -> real failure, MUST mark has_issues=True.
     garden_unavail_id = await _seed_garden(
         observed_at="2026-12-20T14:30:00Z",
         auto_outcome="unavailable",
     )
-    # 3. Blocked Garden capture (MUST be excluded)
+    # 5. Blocked Garden capture (MUST be excluded)
     blocked_id = await _seed_garden(
         observed_at="2026-12-20T16:30:00Z",
         blocked=True,
@@ -276,6 +312,8 @@ async def test_recent_captures_filters_ordering_enrichment_and_exclusions(client
         ("bird", "bird-tie-z"),
         ("bird", "bird-tie-a"),
         ("garden", garden_tie_id),
+        ("garden", garden_below_id),
+        ("garden", garden_fallback_id),
         ("garden", garden_unavail_id),
         ("bird", "bird-traced"),
     ]
@@ -295,22 +333,26 @@ async def test_recent_captures_filters_ordering_enrichment_and_exclusions(client
     assert "/data/clips/secret.mp4" not in (hidden["decision_reason"] or "")
     assert REDACTED_PATH in (hidden["decision_reason"] or "")
 
-    # video_result_blocked sets has_issues=True
-    assert by_id["bird-tie-z"]["has_issues"] is True
+    # Owner species rejection (video_result_blocked) is an owner decision, not an error/fallback
+    assert by_id["bird-tie-z"]["has_issues"] is False
     assert by_id["bird-tie-z"]["decision_reason"] == "video_result_blocked"
     assert by_id["bird-tie-a"]["outcome"] == "manual_confirmed"
     assert by_id["bird-tie-a"]["has_issues"] is False
 
-    # Recorded trace enrichment
+    # Recorded trace enrichment (fallback step counts as an issue)
     traced = by_id["bird-traced"]
     assert traced["has_recorded_steps"] is True
     assert traced["recorded_steps_count"] == 2
     assert traced["has_issues"] is True
     assert traced["last_recorded_at"] == "2026-12-20T14:00:05Z"
 
-    # Garden issue flags
-    assert by_id[garden_tie_id]["has_issues"] is True
+    # Garden issue flags: policy holds / low-confidence filtering are NOT issues;
+    # only real failures (unavailable) and fallbacks (accelerator_unavailable) set has_issues=True.
+    assert by_id[garden_tie_id]["has_issues"] is False
     assert by_id[garden_tie_id]["decision_reason"] == "crop_too_small"
+    assert by_id[garden_below_id]["has_issues"] is False
+    assert by_id[garden_below_id]["decision_reason"] == "below_threshold"
+    assert by_id[garden_fallback_id]["has_issues"] is True
     assert by_id[garden_unavail_id]["has_issues"] is True
 
     # Kind filtering
@@ -320,7 +362,7 @@ async def test_recent_captures_filters_ordering_enrichment_and_exclusions(client
 
     garden_only = (await client.get("/api/diagnostics/captures/recent", params={"kind": "garden"})).json()
     assert all(item["capture_kind"] == "garden" for item in garden_only["items"])
-    assert len(garden_only["items"]) == 2
+    assert len(garden_only["items"]) == 4
 
     # Limit enforcement & clamping validation
     limited = (await client.get("/api/diagnostics/captures/recent", params={"limit": 2})).json()

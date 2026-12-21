@@ -469,10 +469,15 @@ class GardenAutomaticReviewService:
                             )
                             check_duration_ms = round((time.monotonic() - check_started) * 1000.0, 1)
                             check_step_status = (
-                                "veto"
-                                if decision_reason in {"crop_too_small", "below_threshold", "bird_camera", "wild_bird"}
-                                or outcome in {"non_animal", "bird"}
-                                else ("fallback" if provider == "cpu" and requested_provider != "cpu" else "ok")
+                                "fallback"
+                                if provider == "cpu" and requested_provider != "cpu"
+                                else (
+                                    "veto"
+                                    if decision_reason
+                                    in {"crop_too_small", "below_threshold", "bird_camera", "wild_bird"}
+                                    or outcome in {"non_animal", "bird"}
+                                    else "ok"
+                                )
                             )
                             action_outcome = (
                                 f"auto_confirmed:{named.name}"

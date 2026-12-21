@@ -70,7 +70,7 @@ test('Health never reads healthy while the broker and Frigate are down, and list
     await expect(page.locator('main')).not.toContainText('0 open');
     await expect(page.locator('[data-health-earlier-incidents]')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Clear error history' })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Dismiss' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Dismiss', exact: true })).toHaveCount(0);
 
     // The connections are shown with the verdict, not folded away.
     const mqtt = page.locator('[data-health-card="mqtt"]');

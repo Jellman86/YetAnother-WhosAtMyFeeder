@@ -28,7 +28,7 @@
     "stale": "The latest refresh failed, so this is the list read at {at}.",
     "steps_recorded": "{count, plural, one {# step recorded} other {# steps recorded}}",
     "reconstructed": "Reconstructed from what was saved",
-    "has_issues": "A step failed or was held back",
+    "has_issues": "A step failed or fell back",
     "unnamed": "Not named",
     "outcome": {
       "identified": "Named",

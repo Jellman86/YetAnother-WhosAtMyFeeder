@@ -28,7 +28,7 @@
     "stale": "La dernière actualisation a échoué : voici la liste lue à {at}.",
     "steps_recorded": "{count, plural, one {# étape enregistrée} other {# étapes enregistrées}}",
     "reconstructed": "Reconstitué à partir de ce qui a été enregistré",
-    "has_issues": "Une étape a échoué ou a été retenue",
+    "has_issues": "Une étape a échoué ou utilisé un repli",
     "unnamed": "Sans nom",
     "outcome": {
       "identified": "Nommée",

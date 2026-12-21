@@ -58,8 +58,9 @@ removal; nothing is added to them.
 **Birds** and **Garden** to narrow the list. Each row names the capture (or **Not named**), its
 camera, its outcome and its time, then says how its log was kept: **N steps recorded** when each
 step was written down as it happened, or **Reconstructed from what was saved** for a capture from
-before step logging. **A step failed or was held back** marks a capture whose log has a failed
-step, a fallback or a decision held back. Select a row to open its diagnostic log; Escape closes
+before step logging. **A step failed or fell back** marks a capture whose log has a failed
+step or a degraded fallback; routine policy holds and low-confidence dismissals are not flagged as
+issues. Select a row to open its diagnostic log; Escape closes
 the log and leaves you on Health. The list reads again when a new capture arrives and on
 **Refresh**.
 
