@@ -5,7 +5,7 @@ system status and the problems measured now, the log of each recent capture, wha
 recent frame and why it was or was not recorded, inference health, where your species names come
 from, and it is where you generate a system snapshot to attach to a bug report.
 
-![The Health page showing System Status and a What happened timeline with recorded, filtered and fault legend entries and two recorded visits](../images/settings-health.png)
+![The Health page showing System status, MQTT and Frigate connections, the 30-minute CPU and Intel NPU telemetry chart, Resource use right now, Recent capture logs with All, Birds and Garden filters, and folded What happened and System snapshot sections](../images/settings-health.png)
 
 The **MQTT** and **Frigate** rows under **Connections**, beneath the verdict, report the connections
 every detection depends on, as measured: whether the broker session is up (and, when it is not, the address, the last
@@ -58,11 +58,32 @@ removal; nothing is added to them.
 **Birds** and **Garden** to narrow the list. Each row names the capture (or **Not named**), its
 camera, its outcome and its time, then says how its log was kept: **N steps recorded** when each
 step was written down as it happened, or **Reconstructed from what was saved** for a capture from
-before step logging. **A step failed or fell back** marks a capture whose log has a failed
-step or a degraded fallback; routine policy holds and low-confidence dismissals are not flagged as
-issues. Select a row to open its diagnostic log; Escape closes
-the log and leaves you on Health. The list reads again when a new capture arrives and on
-**Refresh**.
+before step logging. **A step failed or fell back** marks a capture whose log has an actual failed
+step or a degraded fallback; routine policy holds (such as low-confidence dismissals or undersized
+Garden crops) and owner-rejected species are never flagged as issues. Select a row to open its
+diagnostic log; Escape closes the log and leaves you on Health. The list reads again when a new
+capture arrives and on **Refresh**.
+
+### Per-capture diagnostic log
+
+Owners can also open any capture's log directly from the header of a bird **Record** or **Garden
+capture** dialog using the **Open the diagnostic log** icon button.
+
+![The Capture diagnostic log modal showing header Copy JSON, Download JSON and Refresh icon buttons, Timeline and Formatted JSON tabs, a compact summary strip and chronological pipeline steps including a neutral Held back step](../images/capture-diagnostic-log.png)
+
+The **Capture diagnostic log** dialog offers two views:
+
+- **Timeline** — opens with a compact summary strip (**Saved as**, **Outcome**, **Captured**,
+  **Model**, and **Reason**) above chronological pipeline steps. Each step shows its stage, status
+  chip (**Done**, **Noted**, **Skipped**, **Fallback used**, **Held back**, or **Failed**), elapsed
+  offset, duration, and any optional **Data from this step** JSON folded underneath. Policy vetoes
+  appear with the neutral **Held back** status rather than as errors.
+- **Formatted JSON** — the complete sanitized JSON document (`GET /api/diagnostics/captures/bird/{event_id}`
+  or `GET /api/diagnostics/captures/garden/{capture_id}`) with configured credentials, URL tokens,
+  and container filesystem paths redacted.
+
+Compact icon buttons in the header let you **Copy JSON**, **Download JSON**, or **Refresh** the log
+without leaving the dialog.
 
 ## Work skipped on purpose
 
@@ -165,6 +186,8 @@ is otherwise answering is still logged as a warning.
 3. Check the time and version it was generated at, read it in the viewer, then **Download JSON**
    (or **Copy JSON**) and attach it to the report with the approximate time, camera, action and
    expected result.
+
+![The System snapshot panel on Health after generating a snapshot, showing Copy JSON, Download JSON, the generation timestamp and version, and the formatted JSON viewer](../images/system-snapshot.png)
 
 The snapshot is built by the server when you ask: every part's state, the connections, the problems
 measured now, the host's load and the newest capture logs. Generating it again gives a fresh one;

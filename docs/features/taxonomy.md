@@ -18,9 +18,10 @@ The system is connected to the [iNaturalist API](https://www.inaturalist.org/). 
 
 ### Your own name for a bird
 
-The owner can give any species a common name of their own. Open the species from a record (**More
-actions**), Notable nearby, the Leaderboard or Audio history and select **Change the common name**. The
-bird need not have been photographed: one only heard, or only reported nearby, can be named too.
+The owner can give any species a common name of their own. Open the species from a record
+(**More actions**), **Explorer**, **Dashboard** (**Top visitors** or **Notable nearby**), the
+**Leaderboard** or **Audio history** and select **Change the common name**. The bird need not have
+been photographed: one only heard, or only reported nearby, can be named too.
 
 The name is used everywhere the bird is named, in every language. **Go back to** its original name
 gives each language its own name again. A bird without a scientific name cannot be renamed, because
@@ -30,12 +31,12 @@ English name where one is known, so eBird can match it.
 **Leaderboard** in the sidebar is where the naming style
 is most visible, because it shows both names together:
 
-![The Leaderboard with the Month window and the Seen filter selected: Dunnock, Prunella modularis, as the large photograph with 235 visits, and eight smaller photographs beside it, four of them (Golden-crowned Sparrow, Eastern Gray Squirrel, Brown-headed Cowbird, Dark-eyed Junco) marked Check because nobody reported them nearby. Beneath, a band reads 18 species, 289 visits, busiest hour 09:00, 8 of 18 species heard or confirmed, no Rising yet because the history needs a full earlier window, and Dunnock seen most recently](../images/leaderboard.png)
+![The Leaderboard with the Last 30 days window and the Seen filter selected: Dunnock, Prunella modularis, as the large photograph with 6 visits, species share bar, summary band, Full rankings, Detections over time, Activity Heatmap and Species composition](../images/leaderboard.png)
 
-The **Today / Last 24 hours / Last 7 days / Last 30 days / All time** buttons set the window.
-The Leaderboard starts on **Last 30 days** and remembers the range you choose in
-that browser. A link that specifies a range opens on that range and leaves your
-saved choice intact.
+The **Today / Last 24 hours / Last 7 days / Last 30 days / All time / Custom** buttons set the
+window. The Leaderboard starts on **Last 30 days** and remembers the range you choose in that
+browser (including custom start and end dates). A link that specifies a range opens on that range
+and leaves your saved choice intact.
 **Last 7 days** and **Last 30 days** are today so far and the 6 or 29 whole days before it, the same
 days Explorer opens under those names, and **Last 24 hours** is this hour so far and the 23 before
 it. Each is compared with a stretch of the same length that began 7 days, 30 days or a day earlier.
