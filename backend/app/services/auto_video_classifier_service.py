@@ -3686,7 +3686,7 @@ class AutoVideoClassifierService:
         compare_snapshot: bool = True,
     ) -> bool | None | NonBirdSaveRejection:
         """Save final results via DetectionService to handle intelligent overrides."""
-        from app.services.detection_service import DetectionService
+        from app.services.detection_service import DetectionService, NonBirdSaveRejection
 
         svc = DetectionService(self._classifier)
 
