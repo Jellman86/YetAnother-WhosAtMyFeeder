@@ -6,12 +6,11 @@ import lazyDialogs from './lazy-dialogs.ts?raw';
 import trigger from './capture-diagnostics/CaptureDiagnosticTrigger.svelte?raw';
 import viewer from './CaptureDiagnosticModal.svelte?raw';
 import timeline from './capture-diagnostics/CaptureDiagnosticTimeline.svelte?raw';
-import evidence from './capture-diagnostics/CaptureDiagnosticEvidence.svelte?raw';
 import data from './capture-diagnostics/CaptureDiagnosticData.svelte?raw';
 import highlighted from './capture-diagnostics/HighlightedJson.svelte?raw';
 import words from './capture-diagnostics/diagnostic-log-words.ts?raw';
 
-const views = { viewer, timeline, evidence, data, highlighted, trigger };
+const views = { viewer, timeline, data, highlighted, trigger };
 
 describe('the diagnostic log opens from both records, for the owner alone', () => {
     it.each([
@@ -77,13 +76,21 @@ describe('the diagnostic log viewer', () => {
         expect(viewer).toContain('role="tabpanel"');
     });
 
+    it('offers copy, download and refresh as named 44px icon buttons in the header', () => {
+        for (const attr of ['data-diagnostic-copy', 'data-diagnostic-download', 'data-diagnostic-refresh']) {
+            expect(viewer).toContain(attr);
+        }
+        expect(viewer).toContain('downloadJson(');
+        expect(viewer).toContain('captureLogFilename(');
+        expect(viewer).not.toContain('CaptureDiagnosticEvidence');
+    });
+
     it('states loading, failed, out of date and empty in words, with a way to retry', () => {
         expect(viewer).toContain('state="loading"');
         expect(viewer).toContain('state="failed"');
         expect(viewer).toContain('state="stale"');
         expect(viewer.match(/onclick: \(\) => void read\(\)/g)?.length).toBeGreaterThanOrEqual(2);
         expect(timeline).toContain('state="empty"');
-        expect(evidence).toContain('state="empty"');
     });
 
     it('has a word in every language for each stage, status, source, unit and known subsystem', () => {

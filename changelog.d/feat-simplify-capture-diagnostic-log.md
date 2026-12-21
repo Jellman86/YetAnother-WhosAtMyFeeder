@@ -1,0 +1,1 @@
+- Simplified the per-capture diagnostic log modal to a compact two-view layout (**Timeline** and **Formatted JSON**) with a lighter summary strip, and moved **Copy JSON**, **Download JSON**, and **Refresh** into compact header icon buttons.

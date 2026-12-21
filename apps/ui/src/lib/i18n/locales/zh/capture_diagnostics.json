@@ -5,6 +5,7 @@
   "loading": "正在读取诊断日志…",
   "refreshing": "正在刷新…",
   "copy": "复制 JSON",
+  "download": "下载 JSON",
   "copied": "已复制",
   "copy_failed": "浏览器不允许复制。请打开“格式化 JSON”，选中文本后在那里复制。",
   "stale": "无法重新读取日志。当前内容读取于 {time}。",

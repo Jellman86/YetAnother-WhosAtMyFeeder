@@ -5,6 +5,7 @@
   "loading": "Reading the diagnostic log…",
   "refreshing": "Refreshing…",
   "copy": "Copy JSON",
+  "download": "Download JSON",
   "copied": "Copied",
   "copy_failed": "The browser did not allow copying. Open Formatted JSON, select the text and copy it there.",
   "stale": "The log could not be read again. This copy was read at {time}.",

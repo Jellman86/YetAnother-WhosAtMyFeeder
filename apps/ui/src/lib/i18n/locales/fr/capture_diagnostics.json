@@ -5,6 +5,7 @@
   "loading": "Lecture du journal de diagnostic…",
   "refreshing": "Actualisation…",
   "copy": "Copier le JSON",
+  "download": "Télécharger le JSON",
   "copied": "Copié",
   "copy_failed": "Le navigateur n’a pas autorisé la copie. Ouvrez « JSON mis en forme », sélectionnez le texte et copiez-le.",
   "stale": "Le journal n’a pas pu être relu. Cette copie a été lue à {time}.",

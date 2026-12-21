@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import type { CaptureDiagnosticStep } from '../api/capture-diagnostics';
 import { ApiRequestError } from '../api/core';
 import {
+    captureLogFilename,
     diagnosticFailure,
     diagnosticJson,
     durationReading,
-    isKeyStep,
     orderSteps,
     splitDiagnosticData,
     stepOffsetMs,
@@ -154,14 +154,13 @@ describe('step meaning', () => {
         ]);
     });
 
-    it('counts trouble and decisions as key steps', () => {
-        expect(isKeyStep(step('a', '', { status: 'fallback' }))).toBe(true);
-        expect(isKeyStep(step('a', '', { status: 'veto' }))).toBe(true);
-        expect(isKeyStep(step('a', '', { status: 'error' }))).toBe(true);
-        expect(isKeyStep(step('a', '', { stage: 'policy' }))).toBe(true);
-        expect(isKeyStep(step('a', '', { stage: 'owner_action', status: 'info' }))).toBe(true);
-        expect(isKeyStep(step('a', '', { stage: 'classification' }))).toBe(false);
-        expect(isKeyStep(step('a', '', { status: 'skipped' }))).toBe(false);
+    it('builds a safe, sortable download filename for capture logs', () => {
+        expect(captureLogFilename('bird', '1794671895.363257-to87lz', '2026-12-20T08:05:00Z')).toBe(
+            'yawamf-capture-log-bird-1794671895.363257-to87lz-2026-12-20-08-05-00.json'
+        );
+        expect(captureLogFilename('garden', '../bad/id:1', 'not-a-date')).toBe(
+            'yawamf-capture-log-garden-..-bad-id-1-1970-01-01-00-00-00.json'
+        );
     });
 });
 
