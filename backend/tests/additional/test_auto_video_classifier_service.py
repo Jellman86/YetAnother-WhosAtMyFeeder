@@ -272,6 +272,71 @@ class TestAutoVideoClassifierService:
             finally:
                 await service.stop()
 
+    @pytest.mark.asyncio
+    async def test_save_results_records_diagnostic_step_for_accepted_and_vetoed_results(self, mock_classifier):
+        """Real _save_results must handle both accepted results and NonBirdSaveRejection without NameError."""
+        from app.services.auto_video_classifier_service import AutoVideoClassifierService
+        from app.services.detection_service import NonBirdSaveRejection
+
+        service = AutoVideoClassifierService()
+        service._classifier = mock_classifier
+        record_step = AsyncMock(return_value=True)
+        result_payload = {
+            "label": "Pica pica",
+            "score": 0.958,
+            "index": 42,
+            "inference_provider": "intel_npu",
+            "inference_backend": "openvino",
+            "model_id": "dinov2_b14_inat21_metadata_336",
+            "input_source": "full_frame",
+        }
+
+        with (
+            patch(
+                "app.services.detection_service.DetectionService.apply_video_result",
+                new=AsyncMock(return_value=True),
+            ),
+            patch(
+                "app.services.auto_video_classifier_service.video_classification_waiter.publish",
+                new=AsyncMock(),
+            ),
+            patch(
+                "app.services.capture_diagnostics_service.capture_diagnostics_service.record_step",
+                new=record_step,
+            ),
+        ):
+            accepted = await service._save_results(
+                "evt-save-ok",
+                result_payload,
+                video_diagnostics={"duration_ms": 125.5, "frames_analyzed": 30},
+            )
+        assert accepted is True
+        record_step.assert_awaited_once()
+        assert record_step.await_args.kwargs["status"] == "ok"
+        assert record_step.await_args.kwargs["data"]["accepted"] is True
+
+        record_step.reset_mock()
+        rejection = NonBirdSaveRejection()
+        with (
+            patch(
+                "app.services.detection_service.DetectionService.apply_video_result",
+                new=AsyncMock(return_value=rejection),
+            ),
+            patch(
+                "app.services.auto_video_classifier_service.video_classification_waiter.publish",
+                new=AsyncMock(),
+            ),
+            patch(
+                "app.services.capture_diagnostics_service.capture_diagnostics_service.record_step",
+                new=record_step,
+            ),
+        ):
+            vetoed = await service._save_results("evt-save-veto", result_payload)
+        assert vetoed is rejection
+        record_step.assert_awaited_once()
+        assert record_step.await_args.kwargs["status"] == "veto"
+        assert record_step.await_args.kwargs["data"]["accepted"] is False
+
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

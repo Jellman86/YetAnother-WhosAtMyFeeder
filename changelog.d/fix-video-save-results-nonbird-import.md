@@ -1,0 +1,1 @@
+- Fixed a `NameError` (`NonBirdSaveRejection` only imported under `TYPE_CHECKING`) in `AutoVideoClassifierService._save_results` that caused completed video classifications to be recorded as `video_exception` failures right after saving.
