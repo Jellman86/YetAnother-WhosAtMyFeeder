@@ -124,10 +124,10 @@ before sharing your URL.
 Location precision defaults to **Approximate**. Choose **Exact** only if you want
 guest-facing features to use your precise feeder location.
 
-Diagnostics workspaces, support-bundle exports and model-evaluation artifacts require owner
-access even when public viewing is enabled. A shared history or media window does not grant access
-to these operational reports. Saved credentials remain redacted in API responses and are
-preserved when you save other settings.
+Live Health readings, system snapshots, per-capture diagnostic logs, legacy diagnostics bundles
+and model-evaluation artifacts require owner access even when public viewing is enabled. A shared
+history or media window does not grant access to these operational reports. Saved credentials remain
+redacted in API responses and are preserved when you save other settings.
 
 Guests can never request the current live frame from a camera. Header camera previews and
 `/api/frigate/camera/{camera}/latest.jpg` always require owner access, even when camera names and

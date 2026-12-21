@@ -15,7 +15,7 @@ If you discover a security vulnerability in YA-WAMF, you may report it via a pub
 **How to report:**
 - Open a GitHub issue with clear reproduction steps and affected versions.
 
-Do not include usable credentials, private camera URLs or unredacted support bundles in a public report. Describe the affected version and behavior; arrange a private exchange before sharing exploit details or secrets.
+Do not include usable credentials, private camera URLs or unredacted system snapshots in a public report. Describe the affected version and behavior; arrange a private exchange before sharing exploit details or secrets.
 
 ## Security Review Request
 
@@ -43,11 +43,11 @@ YA-WAMF includes several built-in security features to protect your installation
 
 ### 4. Data Protection & Secrets
 - **Secret Redaction:** Settings responses redact saved credentials such as LLM keys, notification tokens and OAuth client secrets. Authentication endpoints issue session credentials to authorized clients.
-- **Owner-only Settings:** Settings updates, support-bundle exports and test endpoints require owner permissions. When authentication is disabled, requests receive owner access. Saved configuration and backups may contain credentials; keep `/config` private.
+- **Owner-only Settings:** Settings updates, system snapshot exports and test endpoints require owner permissions. When authentication is disabled, requests receive owner access. Saved configuration and backups may contain credentials; keep `/config` private.
 
 ### 5. Operational Safety
 - **Health & Metrics:** Health checks and metrics endpoints help detect anomalies early.
-- **Audit-Friendly Logs:** Structured logs provide diagnostic context, with credential redaction on supported paths. Review logs and support bundles before sharing them.
+- **Audit-Friendly Logs:** Structured logs provide diagnostic context, with credential redaction on supported paths. Review logs and system snapshots before sharing them.
 
 ## Best Practices
 

@@ -782,13 +782,14 @@ See [first-run setup](getting-started.md#4-verify) for provider and location beh
 ## Health
 
 **Health** is its own page, under **Manage** in the sidebar (older links to Settings → Health open
-it). Inspect system load, service health, frame decisions, inference and naming sources,
-or download a support bundle. **System** shows the last thirty minutes of load and
+it). Inspect live system status, open issues, host and process load, **Recent capture logs**,
+folded **What happened** frame decisions, or generate an on-demand **System snapshot**
+(`GET /api/diagnostics/snapshot`). **System** shows the last thirty minutes of load and
 YA-WAMF process usage; unrelated processes are grouped as **Other on this host**.
 Accelerator labels state whether usage covers this app or the whole device.
 An unreadable counter is reported explicitly.
 
-![Health: a System Status card reporting all monitored services healthy, and a "What happened" timeline showing visits recorded and frames filtered out with the reason for each](../images/settings-health.png)
+![Health: live System status, MQTT and Frigate connections, CPU and Intel NPU telemetry chart, Resource use right now, Recent capture logs, and folded What happened and System snapshot sections](../images/settings-health.png)
 
 This is the first place to look when detections stop arriving or the interface feels slow. See
 [Diagnostics & Logs](../troubleshooting/diagnostics.md).

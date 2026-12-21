@@ -727,9 +727,14 @@ when they are not shared. `review_token` and `automatic_check` are null. Snapsho
 `clip_event` are null outside the public media window or when photographs or video are not shared.
 Photo requests outside those rules return `404`, and guest requests are rate-limited. `GET
 /api/auth/status` reports `garden_animals_enabled`. The Frigate clip proxy admits a confirmed Garden
-capture's event as it does a bird detection's, and serves its kept clip first when one exists. A
-pending or dismissed Garden capture's clip is streamed from Frigate and never written to the clip
-cache. Capture responses include `photo_kept` and `clip_kept`: whether YA-WAMF holds its own
+capture's Frigate event as it does a bird detection's, and serves its kept clip first when one
+exists. A pending or dismissed Garden Frigate-event capture's clip is streamed from Frigate and never
+written to the clip cache. Motion captures expose a synthetic `clip_event` (`garden_<capture_id>`)
+when `frigate.clips_enabled` is true, stream or keep the Frigate recording segment (using the
+**Full clips** before/after padding when enabled, checked against Frigate person events) with
+`Cache-Control: private, no-store`, and are **strictly owner-only**: guests receive
+`clip_event: null`, `404` on proxy clip routes, and `403` on `POST /api/video-share`. Capture
+responses include `photo_kept` and `clip_kept`: whether YA-WAMF holds its own
 checksummed copy of the full photograph or Frigate clip (false for a guest when that media is not
 shared). A domestic bird's kept photograph may be YA-WAMF's own copy of the whole frame its bird
 model classified, kept when Frigate holds no snapshot for the event; a kept clip is always Frigate's. See [Kept photographs and clips](features/garden-animals.md#kept-photographs-and-clips). Presence and
@@ -748,9 +753,12 @@ species identification have separate reviews; `frigate_label` remains an upstrea
   Unknown results and failures stay pending. Owner review/restore overrides
   automation permanently for that capture (`automatic_check_overridden=true`).
   Pre-update captures are not rechecked. With `garden_automatic_naming` on, an
-  `animal` check whose top crop prediction reaches `garden_naming_threshold` also
+  `animal` check whose top crop prediction reaches `garden_naming_threshold` and whose tracked
+  crop has at least 64 pixels on its longest edge (at the 1280-pixel reference frame scale) also
   confirms the capture and saves an accepted `identification` with `automatic=true`,
-  in one transaction. `reviewed_at` stays `null` because no owner reviewed it.
+  in one transaction. Undersized crops that reach the threshold instead record
+  `decision_reason="crop_too_small"` and stay `pending` in Needs your call without automatic
+  naming. `reviewed_at` stays `null` because no owner reviewed it.
 - Garden capture responses name a standing identification from the species catalogue in the
   `Accept-Language` language, falling back to English. A lowercase model name is cased like a
   catalogue name (`domestic dog` becomes `Domestic Dog`); an owner's cased rename is kept as written.
@@ -766,8 +774,8 @@ species identification have separate reviews; `frigate_label` remains an upstrea
   has already acted on it. `awaiting_check` counts those held candidates in scope; it is 0 for
   guests. Each visit includes `id`, `kind` (`visit` or `position`), start/end,
   `capture_count` and its latest `representative`. Canonical identity, camera and
-  review state separate timed stays; a gap longer than the bird visit gap (`visit_gap_seconds`)
-  starts another stay.
+  review state separate timed stays; a gap longer than the bird visit gap (`visit_gap_seconds`,
+  measured from the previous capture's end time) starts another stay.
   Pending motion proposals retain fixed-anchor position stacks instead of joining by time.
   Optional `page_start`/`page_end` select whole groups by latest capture time after grouping,
   for mixed bird pages. Newest order uses [start,end); oldest order uses (start,end].
