@@ -28,7 +28,7 @@
     "stale": "L’ultimo aggiornamento non è riuscito, quindi questo è l’elenco letto alle {at}.",
     "steps_recorded": "{count, plural, one {# passaggio registrato} other {# passaggi registrati}}",
     "reconstructed": "Ricostruito da ciò che è stato salvato",
-    "has_issues": "Un passaggio non è riuscito o è stato trattenuto",
+    "has_issues": "Un passaggio non è riuscito o ha usato un ripiego",
     "unnamed": "Senza nome",
     "outcome": {
       "identified": "Con nome",

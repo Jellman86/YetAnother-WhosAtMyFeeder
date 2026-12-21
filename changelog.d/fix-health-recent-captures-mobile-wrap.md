@@ -1,2 +1,2 @@
-### Fixed
-- Fixed mobile horizontal overflow in **Health → Recent capture logs** where rows showing both the `"A step failed or was held back"` chip and `"Reconstructed from what was saved"` extended past the card's right edge instead of wrapping onto a second line.
+- Fixed mobile horizontal overflow in **Health → Recent capture logs** where rows showing both an issue chip and `"Reconstructed from what was saved"` extended past the card's right edge instead of wrapping onto a second line.
+- Stopped flagging routine Garden policy holds (`below_threshold`, `crop_too_small`, `non_animal`, `bird`, `veto` steps) and owner species rejections (`video_result_blocked`) as capture issues in **Health → Recent capture logs** (`has_issues`), reserving the chip (`"A step failed or fell back"`) for actual processing errors and degraded fallbacks, and rendered policy holds (`Held back`) neutrally inside the capture diagnostic log timeline.

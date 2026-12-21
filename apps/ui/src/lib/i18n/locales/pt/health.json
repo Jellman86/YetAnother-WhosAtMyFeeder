@@ -28,7 +28,7 @@
     "stale": "A última atualização falhou, então esta é a lista lida às {at}.",
     "steps_recorded": "{count, plural, one {# etapa registrada} other {# etapas registradas}}",
     "reconstructed": "Reconstruído a partir do que foi salvo",
-    "has_issues": "Uma etapa falhou ou ficou retida",
+    "has_issues": "Uma etapa falhou ou usou um recurso alternativo",
     "unnamed": "Sem nome",
     "outcome": {
       "identified": "Com nome",

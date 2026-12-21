@@ -101,7 +101,7 @@ test('the capture logs list the newest captures, filter by kind and open a log, 
     const garden = list.locator('[data-health-capture="garden"]');
     await expect(garden.locator('[data-health-capture-kind]')).toHaveText('Garden');
     await expect(garden).toContainText('Waiting for your call');
-    await expect(garden.locator('[data-health-capture-issue]')).toHaveText('A step failed or was held back');
+    await expect(garden.locator('[data-health-capture-issue]')).toHaveText('A step failed or fell back');
     await expect(garden.locator('[data-health-capture-trace="recorded"]')).toHaveText('4 steps recorded');
     const unknown = list.locator('[data-health-capture-id="evt-bird-2"]');
     await expect(unknown).toContainText('Unknown bird');

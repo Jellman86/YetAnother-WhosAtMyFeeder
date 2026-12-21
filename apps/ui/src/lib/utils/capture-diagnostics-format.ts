@@ -73,7 +73,7 @@ export function stepOffsetMs(step: CaptureDiagnosticStep, first: CaptureDiagnost
 const TONE_BY_STATUS: Readonly<Record<CaptureDiagnosticStepStatus, Tone>> = {
     ok: 'ok',
     fallback: 'attention',
-    veto: 'attention',
+    veto: 'neutral',
     error: 'fail',
     skipped: 'neutral',
     info: 'neutral'

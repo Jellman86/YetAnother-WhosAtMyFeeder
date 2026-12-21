@@ -28,7 +28,7 @@
     "stale": "最新の更新に失敗したため、{at} に読み込んだ一覧を表示しています。",
     "steps_recorded": "{count, plural, other {# ステップを記録}}",
     "reconstructed": "保存された内容から再構成",
-    "has_issues": "失敗または保留されたステップがあります",
+    "has_issues": "失敗またはフォールバックしたステップがあります",
     "unnamed": "名前なし",
     "outcome": {
       "identified": "名前あり",

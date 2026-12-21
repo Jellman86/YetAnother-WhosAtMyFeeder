@@ -208,7 +208,7 @@
                             </span>
                             <span class="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
                                 {#if item.has_issues}
-                                    <StatusChip tone="attention" label={$_('health.captures.has_issues', { default: 'A step failed or was held back' })} data-health-capture-issue />
+                                    <StatusChip tone="attention" label={$_('health.captures.has_issues', { default: 'A step failed or fell back' })} data-health-capture-issue />
                                 {/if}
                                 <span class="min-w-0 wrap-break-word text-xs tabular-nums text-ink" data-health-capture-trace={trace.kind}>
                                     {trace.kind === 'recorded'

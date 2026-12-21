@@ -28,7 +28,7 @@
     "stale": "最近一次刷新失败，因此显示的是 {at} 读取的列表。",
     "steps_recorded": "{count, plural, other {已记录 # 个步骤}}",
     "reconstructed": "根据已保存的内容重建",
-    "has_issues": "有步骤失败或被搁置",
+    "has_issues": "有步骤失败或使用了回退方案",
     "unnamed": "未命名",
     "outcome": {
       "identified": "已命名",

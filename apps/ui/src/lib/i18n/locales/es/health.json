@@ -28,7 +28,7 @@
     "stale": "La última actualización falló, así que esta es la lista leída a las {at}.",
     "steps_recorded": "{count, plural, one {# paso registrado} other {# pasos registrados}}",
     "reconstructed": "Reconstruido a partir de lo guardado",
-    "has_issues": "Un paso falló o quedó retenido",
+    "has_issues": "Un paso falló o usó una alternativa",
     "unnamed": "Sin nombre",
     "outcome": {
       "identified": "Con nombre",

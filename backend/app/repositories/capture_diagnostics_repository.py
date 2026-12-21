@@ -388,7 +388,7 @@ class CaptureDiagnosticsRepository:
                    capture_id,
                    COUNT(*),
                    MAX(recorded_at),
-                   MAX(CASE WHEN status IN ('error', 'fallback', 'veto') THEN 1 ELSE 0 END)
+                   MAX(CASE WHEN status IN ('error', 'fallback') THEN 1 ELSE 0 END)
             FROM capture_diagnostic_traces
             WHERE {" OR ".join(clauses)}
             GROUP BY capture_kind, capture_id
