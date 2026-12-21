@@ -44,9 +44,13 @@ interface Reads {
     captureLogs: string[];
 }
 
-async function openHealth(page: Page, options: { theme?: Theme; problems?: unknown[]; guest?: boolean } = {}): Promise<Reads> {
+async function openHealth(
+    page: Page,
+    options: { theme?: Theme; problems?: unknown[]; guest?: boolean; captures?: unknown[]; viewport?: { width: number; height: number } } = {}
+): Promise<Reads> {
     const reads: Reads = { workspace: [], snapshot: 0, captureLists: [], captureLogs: [] };
     const health = reading(options.problems ?? []);
+    const captureList = options.captures ?? CAPTURES;
     const guest = options.guest
         ? { '/api/auth/status': { auth_required: true, public_access_enabled: true, is_authenticated: false, needs_initial_setup: false } }
         : {};
@@ -62,7 +66,7 @@ async function openHealth(page: Page, options: { theme?: Theme; problems?: unkno
         const url = new URL(route.request().url());
         reads.captureLists.push(url.search);
         const kind = url.searchParams.get('kind');
-        return route.fulfill({ json: { generated_at: ago(0), items: CAPTURES.filter((item) => !kind || item.capture_kind === kind) } });
+        return route.fulfill({ json: { generated_at: ago(0), items: captureList.filter((item) => !kind || (item as { capture_kind: string }).capture_kind === kind) } });
     });
     await page.route((url) => /^\/api\/diagnostics\/captures\/(bird|garden)\//.test(url.pathname), (route) => {
         const path = new URL(route.request().url()).pathname;
@@ -72,9 +76,9 @@ async function openHealth(page: Page, options: { theme?: Theme; problems?: unkno
     });
     await page.route((url) => url.pathname === '/api/diagnostics/snapshot', (route) => {
         reads.snapshot += 1;
-        return route.fulfill({ json: { generated_at: ago(0), app_version: 'fixture', health: {}, connections: HEALTHY_CONNECTIONS, measured_problems: [], recent_captures: CAPTURES } });
+        return route.fulfill({ json: { generated_at: ago(0), app_version: 'fixture', health: {}, connections: HEALTHY_CONNECTIONS, measured_problems: [], recent_captures: captureList } });
     });
-    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.setViewportSize(options.viewport ?? { width: 1440, height: 900 });
     await page.goto('/system-health');
     return reads;
 }
@@ -179,6 +183,55 @@ test('no page reads the retired diagnostics workspace or its dismissals', async 
     expect(reads.workspace).toEqual([]);
     expect(await page.evaluate(() => localStorage.getItem('yawamf_job_diagnostics_v1'))).toBeNull();
 });
+
+for (const width of [320, 390] as const) {
+    test(`recent capture logs with an issue chip and reconstructed note wrap inside the card at ${width} px`, async ({ page }) => {
+        await openHealth(page, {
+            theme: 'dark',
+            viewport: { width, height: 844 },
+            captures: [
+                {
+                    capture_kind: 'garden',
+                    capture_id: 'b'.repeat(32),
+                    camera: 'greenhousecam',
+                    observed_at: ago(5),
+                    outcome: 'dismissed',
+                    display_name: 'animal',
+                    has_recorded_steps: false,
+                    recorded_steps_count: 0,
+                    has_issues: true
+                }
+            ]
+        });
+        const panel = page.locator('[data-health-recent-captures]');
+        await expect(panel.locator('[data-health-capture-issue]')).toBeVisible(READY);
+        await settled(page);
+
+        const overflow = await page.evaluate(() => {
+            const card = document.querySelector('[data-health-recent-captures]');
+            const button = document.querySelector('[data-health-capture-open]');
+            const issue = document.querySelector('[data-health-capture-issue]');
+            const trace = document.querySelector('[data-health-capture-trace]');
+            if (!card || !button || !issue || !trace) return null;
+            const cardRect = card.getBoundingClientRect();
+            return {
+                pageOverflow: Math.ceil(document.documentElement.scrollWidth - window.innerWidth),
+                buttonOverflow: Math.ceil(button.getBoundingClientRect().right - cardRect.right),
+                issueOverflow: Math.ceil(issue.getBoundingClientRect().right - cardRect.right),
+                traceOverflow: Math.ceil(trace.getBoundingClientRect().right - cardRect.right)
+            };
+        });
+        expect(overflow).toEqual({
+            pageOverflow: 0,
+            buttonOverflow: expect.any(Number),
+            issueOverflow: expect.any(Number),
+            traceOverflow: expect.any(Number)
+        });
+        expect(overflow!.buttonOverflow, 'row button right edge inside card').toBeLessThanOrEqual(0);
+        expect(overflow!.issueOverflow, 'issue chip right edge inside card').toBeLessThanOrEqual(0);
+        expect(overflow!.traceOverflow, 'trace label right edge inside card').toBeLessThanOrEqual(0);
+    });
+}
 
 for (const theme of ['light', 'dark'] as const) {
     test(`Health with a problem open and capture logs listed passes axe in the ${theme} theme`, async ({ page }) => {
