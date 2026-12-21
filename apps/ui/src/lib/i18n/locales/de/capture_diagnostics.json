@@ -5,6 +5,7 @@
   "loading": "Das Diagnoseprotokoll wird gelesen…",
   "refreshing": "Wird aktualisiert…",
   "copy": "JSON kopieren",
+  "download": "JSON herunterladen",
   "copied": "Kopiert",
   "copy_failed": "Der Browser hat das Kopieren nicht erlaubt. Öffnen Sie „Formatiertes JSON“, markieren Sie den Text und kopieren Sie ihn dort.",
   "stale": "Das Protokoll konnte nicht erneut gelesen werden. Dieser Stand ist von {time}.",

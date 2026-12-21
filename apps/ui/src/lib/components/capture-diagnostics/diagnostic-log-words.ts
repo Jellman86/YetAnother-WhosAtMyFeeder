@@ -30,18 +30,6 @@ const STATUSES: Readonly<Record<CaptureDiagnosticStepStatus, Words>> = {
     error: ['capture_diagnostics.status.error', 'Failed']
 };
 
-const EVIDENCE: Readonly<Record<string, Words>> = {
-    frigate: ['capture_diagnostics.stage.frigate', 'Frigate'],
-    classification: ['capture_diagnostics.stage.classification', 'Identification'],
-    video: ['capture_diagnostics.stage.video', 'Video analysis'],
-    video_analysis: ['capture_diagnostics.stage.video', 'Video analysis'],
-    audio: ['capture_diagnostics.stage.audio', 'Calls heard'],
-    media: ['capture_diagnostics.stage.media', 'Photo and clip'],
-    crop: ['capture_diagnostics.stage.crop', 'Crop'],
-    automatic_check: ['capture_diagnostics.evidence.automatic_check', 'Automatic check'],
-    kept_media: ['capture_diagnostics.evidence.kept_media', 'Kept photo and clip']
-};
-
 const SOURCES: Readonly<Record<CaptureDiagnosticLog['trace_source'], { label: Words; hint: Words }>> = {
     recorded: {
         label: ['capture_diagnostics.trace.recorded', 'Recorded'],
@@ -77,7 +65,6 @@ function say(words: Readonly<Partial<Record<string, Words>>>, value: string, tra
 
 export const stageWords = (stage: string, translate: Translate): string => say(STAGES, stage, translate);
 export const statusWords = (status: string, translate: Translate): string => say(STATUSES, status, translate);
-export const evidenceWords = (subsystem: string, translate: Translate): string => say(EVIDENCE, subsystem, translate);
 export const failureWords = (failure: DiagnosticFailure, translate: Translate): string => say(FAILURES, failure, translate);
 
 export function traceWords(source: CaptureDiagnosticLog['trace_source'], translate: Translate): { label: string; hint: string | undefined } {

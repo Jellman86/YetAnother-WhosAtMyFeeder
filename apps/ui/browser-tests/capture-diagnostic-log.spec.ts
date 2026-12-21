@@ -125,7 +125,7 @@ test('Escape while the log is still being read, and Back, leave the record open'
     await expect(page.locator(UNDER.bird)).toBeVisible();
 });
 
-test('the timeline is in order, says each outcome in words and can show only what matters', async ({ page }) => {
+test('the timeline is in order, says each outcome in words and shows step data on demand', async ({ page }) => {
     await openRecord(page, 'bird');
     await page.locator(TRIGGER).click();
     const steps = page.locator('[data-diagnostic-step]');
@@ -136,10 +136,8 @@ test('the timeline is in order, says each outcome in words and can show only wha
     await expect(steps.nth(2).locator('[data-diagnostic-duration]')).toContainText('42\u00a0ms');
     await steps.nth(2).locator('summary').click();
     await expect(steps.nth(2).locator('[data-highlighted-json]')).toBeVisible();
-    await page.getByRole('button', { name: 'Issues and decisions (3)' }).click();
-    await expect(steps).toHaveCount(3);
     // What the server sent is text, whatever it looks like.
-    await expect(steps.first()).toContainText(HOSTILE);
+    await expect(steps.nth(1)).toContainText(HOSTILE);
     expect(await page.evaluate(() => (window as unknown as { __ran?: boolean }).__ran)).toBeUndefined();
     expect(await page.locator(`${LOG} img`).count()).toBe(0);
 });
@@ -150,14 +148,13 @@ test('tabs move with the arrow keys without moving the Garden record under them'
     const before = await captureUnder();
     await page.locator(TRIGGER).click();
     const tabs = page.locator(LOG).getByRole('tab');
+    await expect(tabs).toHaveCount(2);
     await tabs.first().focus();
     await page.keyboard.press('ArrowRight');
     await expect(tabs.nth(1)).toBeFocused();
     await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
     const shown = await page.locator(`${LOG} [data-highlighted-json]`).textContent();
     expect(JSON.parse(shown ?? '')).toEqual(log('garden', GARDEN[0]));
-    await page.keyboard.press('End');
-    await expect(page.locator('[data-diagnostic-evidence]')).toHaveCount(3);
     await page.keyboard.press('ArrowRight');
     await expect(tabs.first()).toBeFocused();
     await page.locator('[data-diagnostic-refresh]').focus();
@@ -166,7 +163,7 @@ test('tabs move with the arrow keys without moving the Garden record under them'
     expect(await captureUnder()).toBe(before);
 });
 
-test('Copy JSON copies what the JSON view shows, and says so when the browser refuses', async ({ page }) => {
+test('Copy JSON and Download JSON icon buttons export the full log, and copy says so when refused', async ({ page }) => {
     await page.addInitScript(() => {
         const target = window as unknown as { __copied: string[]; __refuse: boolean };
         target.__copied = [];
@@ -177,14 +174,29 @@ test('Copy JSON copies what the JSON view shows, and says so when the browser re
     });
     await openRecord(page, 'bird');
     await page.locator(TRIGGER).click();
+
+    for (const selector of ['[data-diagnostic-copy]', '[data-diagnostic-download]', '[data-diagnostic-refresh]']) {
+        const box = await page.locator(selector).boundingBox();
+        expect(Math.min(box?.width ?? 0, box?.height ?? 0), selector).toBeGreaterThanOrEqual(44);
+    }
+
     const copy = page.locator('[data-diagnostic-copy]');
+    await expect(copy).toHaveAccessibleName('Copy JSON');
     await copy.click();
-    await expect(copy).toHaveText('Copied');
+    await expect(copy).toHaveAccessibleName('Copied');
     expect(await page.evaluate(() => (window as unknown as { __copied: string[] }).__copied)).toEqual([JSON.stringify(log('bird', EVENT), null, 2)]);
+
+    const downloadPromise = page.waitForEvent('download');
+    const downloadBtn = page.locator('[data-diagnostic-download]');
+    await expect(downloadBtn).toHaveAccessibleName('Download JSON');
+    await downloadBtn.click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toBe(`yawamf-capture-log-bird-${EVENT}-2026-12-20-08-05-00.json`);
+
     await page.evaluate(() => { (window as unknown as { __refuse: boolean }).__refuse = true; });
     await copy.click();
     await expect(page.locator('[data-diagnostic-copy-status]')).toContainText('The browser did not allow copying.');
-    await expect(copy).toHaveText('Copy JSON');
+    await expect(copy).toHaveAccessibleName('Copy JSON');
 });
 
 test('a read that fails says why and can be tried again, and a failed refresh keeps the log', async ({ page }) => {
@@ -223,7 +235,7 @@ for (const theme of ['light', 'dark'] as const) {
             await openRecord(page, 'bird', { theme });
             if (shots) await page.screenshot({ path: `${shots}/record-${theme}-${width}.png` });
             await page.locator(TRIGGER).click();
-            for (const view of ['timeline', 'json', 'evidence']) {
+            for (const view of ['timeline', 'json']) {
                 await page.locator(`[data-diagnostic-view="${view}"]`).click();
                 await expect(page.locator(`[data-diagnostic-panel="${view}"]`)).toBeVisible();
                 await settled(page);

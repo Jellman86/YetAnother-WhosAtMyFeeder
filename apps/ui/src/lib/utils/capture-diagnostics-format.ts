@@ -1,4 +1,4 @@
-import type { CaptureDiagnosticStage, CaptureDiagnosticStep, CaptureDiagnosticStepStatus } from '../api/capture-diagnostics';
+import type { CaptureDiagnosticKind, CaptureDiagnosticStep, CaptureDiagnosticStepStatus } from '../api/capture-diagnostics';
 import { ApiRequestError } from '../api/core';
 import type { Tone } from '../components/ui/tone';
 import { parseTimestampString } from './timestamp';
@@ -30,9 +30,17 @@ export function tokenizeJson(text: string): JsonToken[] {
     });
 }
 
-/** The one text form of a log: what the JSON view shows is what Copy JSON copies. */
+/** The one text form of a log: what the JSON view shows is what Copy JSON and Download JSON produce. */
 export function diagnosticJson(value: unknown): string {
     return JSON.stringify(value ?? null, null, 2);
+}
+
+/** A safe, sortable filename for a downloaded capture diagnostic log. */
+export function captureLogFilename(kind: CaptureDiagnosticKind, captureId: string, generatedAt: string): string {
+    const safeId = captureId.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64) || 'capture';
+    const parsed = Date.parse(generatedAt);
+    const stamp = Number.isFinite(parsed) ? new Date(parsed).toISOString() : new Date(0).toISOString();
+    return `yawamf-capture-log-${kind}-${safeId}-${stamp.slice(0, 19).replace(/[:T]/g, '-')}.json`;
 }
 
 interface DurationReading {
@@ -82,14 +90,6 @@ const TONE_BY_STATUS: Readonly<Record<CaptureDiagnosticStepStatus, Tone>> = {
 /** The tone of a step's status. A word a newer server may send is neutral, never rounded up to healthy. */
 export function stepTone(status: string): Tone {
     return (TONE_BY_STATUS as Readonly<Partial<Record<string, Tone>>>)[status] ?? 'neutral';
-}
-
-const KEY_STATUSES: ReadonlySet<CaptureDiagnosticStepStatus> = new Set(['fallback', 'veto', 'error'] as const);
-const DECISION_STAGES: ReadonlySet<CaptureDiagnosticStage> = new Set(['policy', 'owner_action'] as const);
-
-/** A step that went differently than planned, or where a rule or the owner decided something. */
-export function isKeyStep(step: CaptureDiagnosticStep): boolean {
-    return KEY_STATUSES.has(step.status) || DECISION_STAGES.has(step.stage);
 }
 
 interface DiagnosticData {

@@ -5,6 +5,7 @@
   "loading": "Lendo o registro de diagnóstico…",
   "refreshing": "Atualizando…",
   "copy": "Copiar JSON",
+  "download": "Baixar JSON",
   "copied": "Copiado",
   "copy_failed": "O navegador não permitiu copiar. Abra “JSON formatado”, selecione o texto e copie-o por lá.",
   "stale": "Não foi possível ler o registro de novo. Esta cópia foi lida às {time}.",
