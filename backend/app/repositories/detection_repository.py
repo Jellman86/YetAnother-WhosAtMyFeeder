@@ -2875,6 +2875,27 @@ class DetectionRepository:
         if not raw_rows:
             return []
 
+        # The recent window is tens of thousands of captures and a few dozen labels.
+        # Unknown/hidden checks normalize each string; repeating them per row blocked
+        # the event loop. One answer per distinct string is the same answer.
+        named_species: dict[tuple[str, str | None], int] = {}
+        hidden_label: dict[str, bool] = {}
+
+        def _owner_named(display_name: str, category_name: str | None) -> int:
+            key = (display_name, category_name)
+            cached = named_species.get(key)
+            if cached is None:
+                cached = owner_named_species(display_name, category_name)
+                named_species[key] = cached
+            return cached
+
+        def _label_hidden(label: str) -> bool:
+            cached = hidden_label.get(label)
+            if cached is None:
+                cached = should_hide_species_label(label, extra_unknown_labels=excluded_labels)
+                hidden_label[label] = cached
+            return cached
+
         filtered_rows: list[
             tuple[int, datetime, str, str | None, str | None, str | None, int | None, int | None, bool]
         ] = []
@@ -2888,10 +2909,10 @@ class DetectionRepository:
             if disp.lower() in excluded_set:
                 continue
             cat = str(cat_raw) if cat_raw is not None else None
-            if owner_named_species(disp, cat) != 1:
+            if _owner_named(disp, cat) != 1:
                 continue
             disp_trimmed = disp.strip()
-            if not disp_trimmed or should_hide_species_label(disp_trimmed, extra_unknown_labels=excluded_labels):
+            if not disp_trimmed or _label_hidden(disp_trimmed):
                 continue
             filtered_rows.append(
                 (
@@ -3144,9 +3165,8 @@ class DetectionRepository:
             detection = detections_by_id.get(cluster.latest_id)
             if detection is None:
                 continue
-            if should_hide_species_label(detection.display_name, extra_unknown_labels=excluded_labels) or (
-                detection.category_name
-                and should_hide_species_label(detection.category_name, extra_unknown_labels=excluded_labels)
+            if _label_hidden(detection.display_name or "") or (
+                detection.category_name and _label_hidden(detection.category_name)
             ):
                 continue
             if (blocked_labels or blocked_species) and await self.species_is_blocked(

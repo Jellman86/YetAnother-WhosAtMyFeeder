@@ -421,3 +421,87 @@ async def test_new_species_prior_history_handles_positive_offset_synonym_and_mul
     )
     # All three species already have prior live history before cutoff -> none should be flagged as new.
     assert [det.frigate_event for det, _ in candidates] == []
+
+
+@pytest.mark.asyncio
+async def test_new_species_label_checks_run_once_per_distinct_label_and_keep_day_counts(db, monkeypatch):
+    """Repeated captures of one label must not re-normalize that label on every row."""
+    from app.repositories import detection_repository as repo_module
+
+    hide_calls: list[str] = []
+    named_calls: list[tuple[str, str | None]] = []
+    real_hide = repo_module.should_hide_species_label
+    real_named = repo_module.owner_named_species
+
+    def counting_hide(value, **kwargs):
+        hide_calls.append(str(value))
+        return real_hide(value, **kwargs)
+
+    def counting_named(display_name, category_name):
+        named_calls.append((str(display_name), None if category_name is None else str(category_name)))
+        return real_named(display_name, category_name)
+
+    monkeypatch.setattr(repo_module, "should_hide_species_label", counting_hide)
+    monkeypatch.setattr(repo_module, "owner_named_species", counting_named)
+
+    day_one = NOW - timedelta(days=1)
+    day_two = NOW - timedelta(days=2)
+    rows: list[tuple] = []
+    for index in range(20):
+        rows.append(("robin", day_one, "European Robin", "European Robin"))
+    for index in range(10):
+        rows.append(("robin-space", day_one, "  European Robin  ", "European Robin"))
+    for index in range(5):
+        rows.append(("robin-case", day_one, "european robin", "European Robin"))
+    for index in range(6):
+        rows.append(("wren-a", day_one, "Wren", "Wren"))
+    for index in range(6):
+        rows.append(("wren-b", day_two, "Wren", "Wren"))
+    for index in range(15):
+        # Leading space keeps this off the exact excluded-label skip, so the hide
+        # check itself rejects it, once for the whole burst.
+        rows.append(("mystery", day_one, " Mystery feeder bird ", "Mystery feeder bird"))
+    for index in range(10):
+        rows.append(("unknown", day_one, "Unknown Bird", "Unknown Bird"))
+    for index in range(4):
+        rows.append(("allies", day_one, "Life and allies", "Life and allies"))
+
+    await db.executemany(
+        """
+        INSERT INTO detections (
+            frigate_event, camera_name, detection_time, detection_index, score,
+            display_name, category_name, scientific_name, common_name, taxa_id, species_id,
+            is_hidden, manual_tagged
+        )
+        VALUES (?, 'birdcam', ?, 1, 0.9, ?, ?, ?, ?, ?, ?, 0, 0)
+        """,
+        [
+            (
+                f"{kind}-{index}",
+                serialize_storage_datetime(at),
+                display,
+                category,
+                "Erithacus rubecula" if kind.startswith("robin") else "Troglodytes troglodytes",
+                display.strip(),
+                3002 if kind.startswith("robin") else 4001,
+                11 if kind.startswith("robin") else 12,
+            )
+            for index, (kind, at, display, category) in enumerate(rows)
+        ],
+    )
+    await db.commit()
+
+    candidates = await DetectionRepository(db).get_new_species_candidates(
+        max_sightings=1,
+        first_seen_cutoff=NOW - timedelta(days=14),
+        excluded_labels=["Unknown Bird", "Mystery feeder bird"],
+        before=NOW,
+    )
+
+    assert [(det.scientific_name, det.taxa_id, det.species_id, count) for det, count in candidates] == [
+        ("Erithacus rubecula", 3002, 11, 35)
+    ]
+    assert len(rows) == 76
+    assert len(hide_calls) == len(set(hide_calls)) == 4
+    assert len(named_calls) == len(set(named_calls)) == 6
+    assert "Unknown Bird" not in hide_calls
