@@ -5,6 +5,7 @@ from contextlib import AsyncExitStack
 from collections import defaultdict
 import os
 from pathlib import Path
+import threading
 import time
 
 import structlog
@@ -22,6 +23,9 @@ log = structlog.get_logger()
 LIMIT_SWEEP_INTERVAL_SECONDS = 300.0
 ORPHAN_RECOVERY_INTERVAL_SECONDS = 3600.0
 SLOW_SWEEP_WARN_SECONDS = 5.0
+# A cache with tens of thousands of sidecars must not peg a core for the whole scan.
+META_CACHE_YIELD_EVERY = 5000
+META_CACHE_YIELD_SECONDS = 0.001
 _monotonic = time.monotonic
 
 
@@ -71,10 +75,49 @@ class MediaStorageService:
             sleep_for = max(0.0, self.limit_sweep_interval_seconds - elapsed)
             await asyncio.sleep(sleep_for)
 
+    # Parsed sidecar event ids, kept across sweeps. The key is the sidecar path;
+    # the value is (mtime_ns, size, event id). A changed or removed file never matches.
+    _meta_event_id_cache: dict[str, tuple[int, int, str]] = {}
+    _meta_cache_lock = threading.Lock()
+
     @staticmethod
-    def _inventory() -> tuple[dict[str, int], dict[str, list[Path]]]:
+    def _meta_cache_key(path: Path) -> str:
+        return os.path.normpath(str(path))
+
+    @classmethod
+    def _event_id_from_sidecar(
+        cls,
+        meta_path: Path,
+        stat_result: os.stat_result | None,
+        cache_snapshot: dict[str, tuple[int, int, str]],
+        updated_meta: dict[str, tuple[int, int, str]],
+        seen_meta: set[str],
+    ) -> str:
+        """Event id for one sidecar, without re-reading it while mtime and size match."""
+        if stat_result is None:
+            try:
+                stat_result = meta_path.stat()
+            except FileNotFoundError:
+                return cache_module.cache_file_event_id(meta_path)
+        key = cls._meta_cache_key(meta_path)
+        seen_meta.add(key)
+        cached = cache_snapshot.get(key)
+        if cached is not None and cached[0] == stat_result.st_mtime_ns and cached[1] == stat_result.st_size:
+            return cached[2]
+        event_id = cache_module.cache_file_event_id(meta_path)
+        updated_meta[key] = (stat_result.st_mtime_ns, stat_result.st_size, event_id)
+        return event_id
+
+    @classmethod
+    def _inventory(cls) -> tuple[dict[str, int], dict[str, list[Path]]]:
         sizes: dict[str, int] = defaultdict(int)
         files: dict[str, list[Path]] = defaultdict(list)
+        seen_meta: set[str] = set()
+        processed = 0
+        with cls._meta_cache_lock:
+            cache_snapshot = dict(cls._meta_event_id_cache)
+        updated_meta: dict[str, tuple[int, int, str]] = {}
+
         for directory in (cache_module.SNAPSHOTS_DIR, cache_module.CLIPS_DIR, cache_module.PREVIEWS_DIR):
             try:
                 with os.scandir(directory) as iterator:
@@ -84,6 +127,15 @@ class MediaStorageService:
             # Track sidecar filenames up front so each existing .meta.json is read
             # at most once per directory and missing sidecars never incur open() syscalls.
             entry_names = {entry.name for entry in entries}
+            meta_stats: dict[str, os.stat_result] = {}
+            for entry in entries:
+                if not entry.name.endswith(".meta.json"):
+                    continue
+                try:
+                    if entry.is_file():
+                        meta_stats[entry.name] = entry.stat()
+                except FileNotFoundError:
+                    continue
             meta_event_ids: dict[str, str] = {}
             for entry in entries:
                 name = entry.name
@@ -92,9 +144,12 @@ class MediaStorageService:
                 try:
                     if not entry.is_file():
                         continue
-                    size = entry.stat().st_size
+                    stat_result = entry.stat()
                 except FileNotFoundError:
                     continue
+                processed += 1
+                if processed % META_CACHE_YIELD_EVERY == 0:
+                    time.sleep(META_CACHE_YIELD_SECONDS)
                 path = Path(entry.path)
                 meta_name = (
                     name
@@ -105,12 +160,25 @@ class MediaStorageService:
                     event_id = meta_event_ids.get(meta_name)
                     if event_id is None:
                         meta_path = path if meta_name == name else directory / meta_name
-                        event_id = cache_module.cache_file_event_id(meta_path)
+                        event_id = cls._event_id_from_sidecar(
+                            meta_path,
+                            meta_stats.get(meta_name),
+                            cache_snapshot,
+                            updated_meta,
+                            seen_meta,
+                        )
                         meta_event_ids[meta_name] = event_id
                 else:
                     event_id = cache_module.cache_name_event_id(name)
-                sizes[event_id] += size
+                sizes[event_id] += stat_result.st_size
                 files[event_id].append(path)
+
+        with cls._meta_cache_lock:
+            cls._meta_event_id_cache.update(updated_meta)
+            # Drop sidecars that were not on disk this sweep, including ones removed
+            # while the cache still held as many entries as the files that remain.
+            for stale in [key for key in cls._meta_event_id_cache if key not in seen_meta]:
+                cls._meta_event_id_cache.pop(stale, None)
         return dict(sizes), dict(files)
 
     @staticmethod
