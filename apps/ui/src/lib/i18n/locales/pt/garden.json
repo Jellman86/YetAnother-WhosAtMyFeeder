@@ -208,7 +208,7 @@
   "visit_return_help": "Voltar à revisão não reconfirma a presença nem a espécie. As fotos descartadas podem dar lugar a novas capturas.",
   "rename": {
     "search": "Pesquisar espécie animal",
-    "help": "Digite pelo menos duas letras do nome comum ou científico e escolha uma espécie.",
+    "help": "Digite pelo menos duas letras e escolha uma espécie.",
     "search_failed": "Não foi possível pesquisar espécies. Altere a pesquisa para tentar novamente.",
     "no_matches": "Nenhuma espécie animal correspondente no catálogo Garden.",
     "matches": "Espécies animais correspondentes",
@@ -259,11 +259,11 @@
   "confirmed_and_named": "Confirmado e nomeado como {name}.",
   "second_opinion": {
     "title": "Consultar outro modelo",
-    "help": "Verifique esta foto com outro modelo sem alterar o registro até você escolher uma espécie.",
+    "help": "Nada é salvo até você escolher uma espécie.",
     "ask_ai": "Perguntar à IA",
     "asking_ai": "Perguntando à IA…",
-    "ask_whole": "SpeciesNet foto inteira",
-    "ask_crop": "SpeciesNet recorte do animal",
+    "ask_whole": "Foto inteira",
+    "ask_crop": "Recorte do animal",
     "checking": "Verificando foto…",
     "running": "Verificando a foto com o modelo selecionado…",
     "failed": "Não foi possível obter uma segunda opinião. Tente novamente.",

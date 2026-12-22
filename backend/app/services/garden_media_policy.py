@@ -25,6 +25,8 @@ JPEG_MAGIC = b"\xff\xd8\xff"
 PHOTO_BYTES_LIMIT = 16 * 1024 * 1024
 MIN_CLIP_BYTES = 512
 RETRY_AFTER = timedelta(hours=1)
+CLIP_SETTLE_GRACE = timedelta(minutes=5)
+SHORT_RETRY_AFTER = timedelta(minutes=1)
 
 # A whole frame the bird model read straight from Frigate. A crop, a frame chosen later from video
 # and a copy whose cropping was never recorded are not the evidence the record's decision read.
@@ -203,7 +205,9 @@ def frigate_photo_error_state(error: str | None) -> Literal["missing", "retry"]:
     return "missing" if error == "snapshot_not_found" else "retry"
 
 
-def frigate_clip_error_state(error: str | None) -> Literal["missing", "retry"]:
+def frigate_clip_error_state(error: str | None, *, settling: bool = False) -> Literal["missing", "retry"]:
+    if error == "clip_not_found" and settling:
+        return "retry"
     return "missing" if error in {"clip_not_found", "clip_not_retained"} else "retry"
 
 

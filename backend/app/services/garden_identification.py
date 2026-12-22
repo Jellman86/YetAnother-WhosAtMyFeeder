@@ -785,7 +785,7 @@ class GardenIdentificationService:
 
         result = await ai_service.analyze_images(prompt, images, feature="analysis")
         if isinstance(result, AIAnalysisError):
-            raise HTTPException(result.http_status_hint or 502, result.message)
+            raise HTTPException(result.http_status_hint or 502, str(result))
         if not isinstance(result, str) or not result.strip():
             raise HTTPException(502, "AI returned an empty response. Try again.")
 

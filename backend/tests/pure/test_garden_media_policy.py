@@ -134,6 +134,9 @@ def test_the_automatic_check_photo_is_the_decision_evidence_before_a_later_sugge
 def test_only_frigate_saying_gone_settles_a_missing_source():
     assert frigate_photo_error_state("snapshot_not_found") == "missing"
     assert frigate_photo_error_state("snapshot_timeout") == "retry"
+    assert frigate_clip_error_state("clip_not_found") == "missing"
+    assert frigate_clip_error_state("clip_not_found", settling=True) == "retry"
+    assert frigate_clip_error_state("clip_not_retained", settling=True) == "missing"
     assert frigate_clip_error_state("clip_not_retained") == "missing"
     assert frigate_clip_error_state("clip_request_error") == "retry"
 

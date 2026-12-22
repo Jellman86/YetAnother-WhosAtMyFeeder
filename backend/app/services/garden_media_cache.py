@@ -37,8 +37,10 @@ from app.services import garden_motion_privacy
 from app.services import media_cache as cache_module
 from app.services.garden_capture_policy import garden_collection_cameras, safe_event_id
 from app.services.garden_media_policy import (
+    CLIP_SETTLE_GRACE,
     MIN_CLIP_BYTES,
     RETRY_AFTER,
+    SHORT_RETRY_AFTER,
     classified_frame_kept,
     classified_frame_reference,
     decision_image_sha256,
@@ -225,11 +227,13 @@ class GardenMediaCache:
         if original is None:
             return
         now = utc_naive_now()
+        observed_dt = datetime.fromisoformat(original.observed_at)
+        settling = (now - observed_dt) < CLIP_SETTLE_GRACE
         plan = keep_plan(
             status=original.status,
             motion=bool(original.motion_source),
             camera_enabled=original.camera in garden_collection_cameras(),
-            within_window=within_retention(datetime.fromisoformat(original.observed_at), now, self.retention_days()),
+            within_window=within_retention(observed_dt, now, self.retention_days()),
             clips_wanted=self.clips_wanted(),
             state=previous,
             now_iso=now.isoformat(),
@@ -258,11 +262,11 @@ class GardenMediaCache:
                     record = replace(record, photo_sha256=hashlib.sha256(image).hexdigest(), photo_bytes=len(image))
             if plan.clip:
                 if original.motion_source:
-                    clip_state, clip_path, kept_window = await self._fetch_motion_clip(original)
+                    clip_state, clip_path, kept_window = await self._fetch_motion_clip(original, settling=settling)
                     if kept_window is not None:
                         window = kept_window
                 else:
-                    clip_state, clip_path = await self._fetch_clip(original, window is not None)
+                    clip_state, clip_path = await self._fetch_clip(original, window is not None, settling=settling)
                 record = replace(record, clip_state=clip_state, clip_sha256=None, clip_bytes=None)
                 if clip_path is not None:
                     staged["clip"] = clip_path
@@ -276,11 +280,12 @@ class GardenMediaCache:
                 observed = datetime.fromisoformat(original.observed_at + "+00:00").timestamp()
                 window = (observed, observed)
             retry = "retry" in (record.photo_state, record.clip_state)
+            retry_delay = SHORT_RETRY_AFTER if (settling and record.clip_state == "retry") else RETRY_AFTER
             record = replace(
                 record,
                 source_start=window[0],
                 source_end=window[1],
-                retry_after=(now + RETRY_AFTER).isoformat() if retry else None,
+                retry_after=(now + retry_delay).isoformat() if retry else None,
             )
             await self._commit(original, previous, record, staged, generation)
         finally:
@@ -438,7 +443,9 @@ class GardenMediaCache:
         log.info("garden_media_kept", capture_id=capture_id, photo="kept", photo_source="classified_frame")
         return True
 
-    async def _fetch_clip(self, original: GardenCapture, has_event: bool) -> tuple[ClipState, Path | None]:
+    async def _fetch_clip(
+        self, original: GardenCapture, has_event: bool, *, settling: bool = False
+    ) -> tuple[ClipState, Path | None]:
         from app.services.frigate_client import frigate_client
 
         event_id = original.frigate_event
@@ -450,7 +457,7 @@ class GardenMediaCache:
         if not downloaded:
             await asyncio.to_thread(_unlink, [destination])
             # Without event metadata a failed clip is most likely gone with it.
-            return ("missing" if not has_event else frigate_clip_error_state(error)), None
+            return ("missing" if not has_event else frigate_clip_error_state(error, settling=settling)), None
         if (await aiofiles.os.stat(destination)).st_size < MIN_CLIP_BYTES:
             await asyncio.to_thread(_unlink, [destination])
             return "missing", None
@@ -512,7 +519,7 @@ class GardenMediaCache:
         return None
 
     async def _fetch_motion_clip(
-        self, original: GardenCapture
+        self, original: GardenCapture, *, settling: bool = False
     ) -> tuple[ClipState, Path | None, tuple[float, float] | None]:
         from app.services.frigate_client import FrigateEventsFetchError, frigate_client
 
@@ -528,7 +535,7 @@ class GardenMediaCache:
         start, end = window
         clip_bytes, error = await frigate_client.get_recording_clip_with_error(source.camera, start, end)
         if not clip_bytes:
-            return frigate_clip_error_state(error), None, None
+            return frigate_clip_error_state(error, settling=settling), None, None
         if len(clip_bytes) < MIN_CLIP_BYTES:
             return "missing", None, None
         destination = _temporary_path(original.id, "clip")
