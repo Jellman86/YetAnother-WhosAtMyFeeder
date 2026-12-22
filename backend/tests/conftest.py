@@ -267,6 +267,23 @@ def isolate_system_status(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def disable_dashboard_read_cache(monkeypatch):
+    """Repeated dashboard reads are cached in-process. Tests change the database
+    directly and would otherwise see another request's response. The cache's own
+    tests turn it back on."""
+    monkeypatch.setenv("YAWAMF_READ_CACHE", "0")
+    from app.middleware.read_cache import cache as read_cache
+
+    read_cache.entries.clear()
+    read_cache.inflight.clear()
+    read_cache.inflight_version.clear()
+    yield
+    read_cache.entries.clear()
+    read_cache.inflight.clear()
+    read_cache.inflight_version.clear()
+
+
+@pytest.fixture(autouse=True)
 def disable_rate_limiting():
     """Disable rate limiting for all tests by default."""
     from app.ratelimit import limiter

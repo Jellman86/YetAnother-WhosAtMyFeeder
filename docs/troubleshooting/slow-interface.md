@@ -13,6 +13,11 @@ it. A request is meant to hold one only while it is running statements. If somet
 while it waits on Frigate, on the weather archive, on iNaturalist, on an AI model or on image
 classification, that connection is unavailable to everyone else for as long as that call takes.
 
+Repeated reads of the dashboard, the visit list and the event list share one in-flight query and
+a short-lived answer, so an open tab does not take a connection per poll. A new or deleted capture
+still shows on the next visit or event list. Set `YAWAMF_READ_CACHE=0` to compare a page with that
+cache off.
+
 With fifteen connections, a handful of long holds at once still leaves nothing for the page you are
 looking at. Requests queue, the browser times out, and the live-updates stream drops with them.
 

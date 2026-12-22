@@ -100,6 +100,7 @@ from app.routers import (
 from app.config import settings, _expand_trusted_hosts
 from app.middleware.language import LanguageMiddleware
 from app.middleware.public_calendar import PublicCalendarMiddleware
+from app.middleware.read_cache import ReadCacheMiddleware
 from app.utils.tasks import create_background_task
 from app.services.history_retention import RetentionPaused, delete_aged_captures
 from app.utils.diagnostic_redaction import configured_secrets, redact_connection_error, safe_connection_error
@@ -1009,6 +1010,12 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 
 app.add_middleware(LanguageMiddleware)
 app.add_middleware(PublicCalendarMiddleware)
+
+# Repeated dashboard reads share one in-flight query and a short-lived answer.
+# Added outside the calendar middleware, so a miss is still computed inside that
+# request's calendar, and inside CORS, so a cached response still carries CORS
+# headers. Disable with YAWAMF_READ_CACHE=0.
+app.add_middleware(ReadCacheMiddleware)
 
 # CORS configuration - Note: wildcard origins cannot be used with credentials
 app.add_middleware(
