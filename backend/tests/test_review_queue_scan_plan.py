@@ -100,8 +100,24 @@ async def test_waiting_scan_counts_a_capture_whose_hidden_flag_was_never_set(db)
     assert unresolved == 2
 
 
+def _recent_window_seek(detail: str, *, bounded: bool) -> bool:
+    """A time seek, not a walk of every historical capture.
+
+    The time index and the visit-list covering index both start their usable
+    order at detection time (the covering index after the hidden flag). Either
+    is a seek. Which one the planner picks depends on statistics; a scan does not.
+    """
+    if "SCAN" in detail or "TEMP B-TREE" in detail or "detection_time>" not in detail:
+        return False
+    if bounded and "detection_time<" not in detail:
+        return False
+    return detail.startswith("SEARCH d USING INDEX idx_detections_time ") or detail.startswith(
+        "SEARCH d USING COVERING INDEX idx_detections_visits_cover "
+    )
+
+
 @pytest.mark.asyncio
-async def test_new_species_recent_scan_uses_time_index_regardless_of_statistics(db):
+async def test_new_species_recent_scan_seeks_by_time_regardless_of_statistics(db):
     await _seed(db, [(f"ev-{i}", NOW - timedelta(hours=i * 6), int(i % 5 == 0), 0) for i in range(200)])
 
     async def plans() -> tuple[list[str], list[str]]:
@@ -122,8 +138,8 @@ async def test_new_species_recent_scan_uses_time_index_regardless_of_statistics(
     await db.commit()
 
     for unbounded, bounded in (as_migrated, without_statistics, analysed):
-        assert unbounded == ["SEARCH d USING INDEX idx_detections_time (detection_time>?)"]
-        assert bounded == ["SEARCH d USING INDEX idx_detections_time (detection_time>? AND detection_time<?)"]
+        assert len(unbounded) == 1 and _recent_window_seek(unbounded[0], bounded=False), unbounded
+        assert len(bounded) == 1 and _recent_window_seek(bounded[0], bounded=True), bounded
 
 
 @pytest.mark.asyncio
