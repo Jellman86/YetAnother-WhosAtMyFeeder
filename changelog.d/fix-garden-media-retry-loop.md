@@ -1,0 +1,1 @@
+- YA-WAMF no longer asks Frigate for the same old Garden recording every ten seconds. A capture saved by an earlier version looked changed because a detail had been added since, so its result was never saved and older captures waited behind it. The same mistake could stop such a capture's crop or species suggestion from being saved or reviewed.
