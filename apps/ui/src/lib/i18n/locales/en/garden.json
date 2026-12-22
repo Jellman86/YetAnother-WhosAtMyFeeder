@@ -217,7 +217,8 @@
     "revert": "Remove my species correction",
     "chosen_by_you": "Species chosen by you",
     "pick": "Pick a species",
-    "chosen_by_owner": "Species chosen by the owner"
+    "chosen_by_owner": "Species chosen by the owner",
+    "confirm_and_save": "Confirm & save species"
   },
   "entry_dismiss_mixed": "Captures here are in different review states. Dismiss them one capture at a time.",
   "capture_link_unavailable": "This Garden capture is no longer available, or is not shared here.",
@@ -254,5 +255,20 @@
   "confidence_high": "Fewer suggestions",
   "naming_low": "Names more",
   "naming_high": "Names fewer",
-  "capture_label": "Garden capture"
+  "capture_label": "Garden capture",
+  "confirmed_and_named": "Confirmed and named as {name}.",
+  "second_opinion": {
+    "title": "Ask another model",
+    "help": "Check this photo with another model without changing the record until you choose a species.",
+    "ask_ai": "Ask AI",
+    "asking_ai": "Asking AI…",
+    "ask_whole": "SpeciesNet whole photo",
+    "ask_crop": "SpeciesNet animal crop",
+    "checking": "Checking photo…",
+    "running": "Checking the photo with the selected model…",
+    "failed": "Could not get a second opinion. Try again.",
+    "use_species": "Use {name}",
+    "search_catalogue": "Search catalogue",
+    "no_candidates": "No animal species could be suggested from this photo."
+  }
 }

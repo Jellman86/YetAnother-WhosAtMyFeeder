@@ -217,7 +217,8 @@
     "revert": "Rimuovi la mia correzione della specie",
     "chosen_by_you": "Specie scelta da te",
     "pick": "Scegli una specie",
-    "chosen_by_owner": "Specie scelta dal proprietario"
+    "chosen_by_owner": "Specie scelta dal proprietario",
+    "confirm_and_save": "Conferma e salva specie"
   },
   "entry_dismiss_mixed": "Le catture qui hanno stati di revisione diversi. Scartale una alla volta.",
   "capture_link_unavailable": "Questa cattura del giardino non è più disponibile o non è condivisa qui.",
@@ -254,5 +255,20 @@
   "confidence_high": "Meno proposte",
   "naming_low": "Nomina di più",
   "naming_high": "Nomina di meno",
-  "capture_label": "Cattura del giardino"
+  "capture_label": "Cattura del giardino",
+  "confirmed_and_named": "Confermato e nominato come {name}.",
+  "second_opinion": {
+    "title": "Chiedi a un altro modello",
+    "help": "Controlla questa foto con un altro modello senza modificare il record finché non scegli una specie.",
+    "ask_ai": "Chiedi all’IA",
+    "asking_ai": "Richiesta all’IA…",
+    "ask_whole": "SpeciesNet foto intera",
+    "ask_crop": "SpeciesNet ritaglio animale",
+    "checking": "Controllo foto…",
+    "running": "Controllo della foto con il modello selezionato…",
+    "failed": "Impossibile ottenere una seconda opinione. Riprova.",
+    "use_species": "Usa {name}",
+    "search_catalogue": "Cerca nel catalogo",
+    "no_candidates": "Nessuna specie animale suggerita da questa foto."
+  }
 }

@@ -43,6 +43,8 @@ from app.models.garden import (
     GardenNotificationStatus,
     GardenIdentificationStatus,
     GardenIdentifyRequest,
+    GardenSecondOpinionRequest,
+    GardenSecondOpinionResponse,
     GardenVariant,
     GardenPhotoCheck,
     GardenPhotoCheckRequest,
@@ -576,6 +578,39 @@ async def check_photo(capture_id: str, request: GardenPhotoCheckRequest) -> Gard
     return await garden_identification_service.check_photo(capture_id, request)
 
 
+@router.post("/{capture_id}/second-opinion", response_model=GardenSecondOpinionResponse)
+async def second_opinion_capture(
+    capture_id: str,
+    request: GardenSecondOpinionRequest,
+    language: str = Depends(get_user_language),
+) -> GardenSecondOpinionResponse:
+    """Ask another model (SpeciesNet crop/whole-image or configured vision LLM) without mutating the capture."""
+    result = await garden_identification_service.second_opinion(capture_id, request, language=language)
+    from app.services.capture_diagnostics_service import capture_diagnostics_service
+
+    top = result.candidates[0] if result.candidates else None
+    await capture_diagnostics_service.record_step(
+        "garden",
+        capture_id,
+        stage="second_opinion",
+        status="ok",
+        title=f"Second opinion ({result.model_label})",
+        summary=(
+            f"Top candidate: {top.name}" + (f" ({round(top.score * 100)}%)" if top.score is not None else "")
+            if top
+            else "No catalogue species candidate returned"
+        ),
+        data={
+            "source": result.source,
+            "model_label": result.model_label,
+            "latency_ms": result.latency_ms,
+            "candidate_count": len(result.candidates),
+            "top_candidate": top.name if top else None,
+        },
+    )
+    return result
+
+
 @router.post("/{capture_id}/identify", response_model=GardenCaptureResponse)
 async def identify_capture(
     capture_id: str, request: GardenIdentifyRequest, language: str = Depends(get_user_language)
@@ -745,16 +780,31 @@ async def garden_species(
         raise HTTPException(503, "Garden species data is unavailable. Check startup diagnostics.") from error
 
 
-async def _rename(capture_id: str, token: str, species: GardenSpecies | None, language: str) -> GardenCaptureResponse:
+async def _rename(
+    capture_id: str,
+    token: str,
+    species: GardenSpecies | None,
+    language: str,
+    background_tasks: BackgroundTasks | None = None,
+) -> GardenCaptureResponse:
+    was_pending = False
     async with garden_motion_privacy.lock:
         garden_identification_service.invalidate_photo_checks()
         async with get_db() as db:
+            repo = GardenRepository(db)
+            existing = await repo.get(capture_id)
+            was_pending = existing is not None and existing.status == "pending"
             try:
-                capture = await GardenRepository(db).rename_species(capture_id, token, species)
+                capture = await repo.rename_species(capture_id, token, species)
+            except GardenPhotoUnavailable as error:
+                raise HTTPException(409, str(error)) from error
             except ValueError as error:
                 raise HTTPException(409, str(error)) from error
     if capture is None:
         raise HTTPException(404, "Garden capture not found")
+    if was_pending and capture.status == "confirmed" and background_tasks is not None:
+        background_tasks.add_task(garden_crop_service.collect, capture_id)
+        background_tasks.add_task(garden_media_cache.collect, capture_id)
     from app.services.capture_diagnostics_service import capture_diagnostics_service
 
     await capture_diagnostics_service.record_step(
@@ -762,10 +812,22 @@ async def _rename(capture_id: str, token: str, species: GardenSpecies | None, la
         capture_id,
         stage="owner_action",
         status="ok",
-        title="Owner renamed Garden species" if species is not None else "Owner cleared Garden species name",
+        title=(
+            "Owner confirmed and named Garden capture"
+            if was_pending and species is not None
+            else "Owner renamed Garden species"
+            if species is not None
+            else "Owner cleared Garden species name"
+        ),
         summary=f"Species set to {species.name}" if species is not None else "Owner species name cleared",
         data={
-            "action": "rename" if species is not None else "clear_species",
+            "action": (
+                "confirm_and_rename"
+                if was_pending and species is not None
+                else "rename"
+                if species is not None
+                else "clear_species"
+            ),
             "species_id": species.species_id if species is not None else None,
             "name": species.name if species is not None else None,
             "scientific_name": species.scientific_name if species is not None else None,
@@ -779,7 +841,10 @@ async def _rename(capture_id: str, token: str, species: GardenSpecies | None, la
 
 @router.put("/{capture_id}/species", response_model=GardenCaptureResponse)
 async def rename_species(
-    capture_id: str, request: GardenRenameRequest, language: str = Depends(get_user_language)
+    capture_id: str,
+    request: GardenRenameRequest,
+    background_tasks: BackgroundTasks,
+    language: str = Depends(get_user_language),
 ) -> GardenCaptureResponse:
     try:
         choices = await asyncio.to_thread(garden_identification_service.catalog.owner_species, request.species_id)
@@ -787,7 +852,7 @@ async def rename_species(
         raise HTTPException(503, "Garden species data is unavailable. Check startup diagnostics.") from error
     if not choices:
         raise HTTPException(422, "Choose a complete animal species from the Garden catalogue.")
-    return await _rename(capture_id, request.review_token, choices[0], language)
+    return await _rename(capture_id, request.review_token, choices[0], language, background_tasks=background_tasks)
 
 
 @router.delete("/{capture_id}/species", response_model=GardenCaptureResponse)

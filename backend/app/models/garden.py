@@ -174,6 +174,35 @@ class GardenIdentificationStatus(BaseModel):
     last_execution: InferenceExecution | None = None
     saved_crops: GardenCropStorage | None = None
     automatic_message: str = "Automatic checks wait for an enabled Garden camera and idle bird inference."
+    llm_ready: bool = False
+    llm_label: str | None = None
+
+
+GardenSecondOpinionSource = Literal["speciesnet_4.0.3a", "speciesnet_4.0.3b", "ai"]
+
+
+class GardenSecondOpinionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source: GardenSecondOpinionSource
+    provider: GardenProvider = "cpu"
+
+
+class GardenSecondOpinionCandidate(BaseModel):
+    name: str
+    scientific_name: str | None = None
+    species_id: int | None = None
+    score: float | None = Field(None, ge=0, le=1)
+    rank: str | None = None
+
+
+class GardenSecondOpinionResponse(BaseModel):
+    capture_id: str
+    source: GardenSecondOpinionSource
+    model_label: str
+    devices: list[str] = Field(default_factory=list)
+    latency_ms: int = Field(ge=0)
+    summary: str | None = None
+    candidates: list[GardenSecondOpinionCandidate] = Field(default_factory=list)
 
 
 GardenNotificationChannel = Literal["discord", "telegram", "pushover", "email"]

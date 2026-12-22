@@ -289,6 +289,58 @@ test('waiting Garden captures appear in Needs your call and Unresolved even when
         route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"/>' })
     );
 
+    await page.route((url) => url.pathname === '/api/garden/identification', (route) =>
+        route.fulfill({
+            json: {
+                country: 'GBR',
+                catalogue_ready: true,
+                busy: false,
+                error: null,
+                models: [
+                    { variant: '4.0.3a', installed: true, size_bytes: 223998782 },
+                    { variant: '4.0.3b', installed: true, size_bytes: 223999179 }
+                ],
+                preferred_provider: 'cpu',
+                last_execution: null,
+                saved_crops: null,
+                automatic_message: '',
+                llm_ready: true,
+                llm_label: 'openrouter · google/gemini-2.5-flash'
+            }
+        })
+    );
+    await page.route((url) => url.pathname === '/api/garden/garden-small-1/second-opinion', (route) =>
+        route.fulfill({
+            json: {
+                capture_id: 'garden-small-1',
+                source: 'ai',
+                model_label: 'openrouter · google/gemini-2.5-flash',
+                devices: [],
+                latency_ms: 420,
+                summary: 'Pale coat and upright ears indicate a domestic goat.',
+                candidates: [
+                    { name: 'Domestic Goat', scientific_name: 'Capra hircus', species_id: 4242, score: null, rank: 'species' }
+                ]
+            }
+        })
+    );
+    let namedPayload: unknown = null;
+    await page.route((url) => url.pathname === '/api/garden/garden-small-1/species', async (route) => {
+        namedPayload = route.request().postDataJSON();
+        return route.fulfill({
+            json: {
+                ...waitingVisit.representative,
+                status: 'confirmed',
+                owner_identification: {
+                    species_id: 4242,
+                    name: 'Domestic Goat',
+                    scientific_name: 'Capra hircus',
+                    changed_at: '2026-11-02T11:20:00Z'
+                }
+            }
+        });
+    });
+
     await page.goto('/browser-tests/dashboard-species-checks.html');
     const card = page.locator('[data-dashboard-review-queue]');
     await expect(card.locator('[data-review-queue-count]')).toHaveText('1');
@@ -301,6 +353,14 @@ test('waiting Garden captures appear in Needs your call and Unresolved even when
     await expect(unresolved).toContainText('1');
     await expect(unresolved).not.toContainText('nothing needs your call');
 
-    await card.locator('[data-review-queue-garden-item="garden-small-1"]').click();
-    await expect(page.getByRole('dialog')).toBeVisible();
+    // Work through the queue opens the guided Garden walkthrough modal right on the Dashboard (never navigating to Explorer).
+    await card.locator('[data-review-queue-garden-work-through]').click();
+    const modal = page.locator('[data-garden-review-queue-modal]');
+    await expect(modal).toBeVisible();
+    await expect(modal.locator('[data-garden-species-picker]')).toBeVisible();
+    await modal.locator('[data-garden-second-opinion-ai]').click();
+    await expect(modal.locator('[data-garden-second-opinion-summary]')).toContainText('domestic goat');
+    await modal.locator('[data-garden-second-opinion-apply="4242"]').click();
+    await expect(modal.locator('[data-garden-review-queue-done]')).toBeVisible();
+    expect(namedPayload).toEqual({ species_id: 4242, review_token: 'tok-1' });
 });

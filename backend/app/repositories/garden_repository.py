@@ -1171,18 +1171,21 @@ class GardenRepository:
         if row is None:
             return None
         current = self._capture(row)
-        if current.status != "confirmed" or current.review_token != token:
+        allowed_statuses = ("pending", "confirmed") if species is not None else ("confirmed",)
+        if current.status not in allowed_statuses or current.review_token != token:
             raise ValueError("This capture changed. Refresh it before changing its species.")
+        if current.status == "pending" and not current.has_snapshot:
+            raise GardenPhotoUnavailable("This photo has expired. It cannot be confirmed.")
         now = utc_naive_now().isoformat()
         # This is the first write: compare the raw owner and model evidence under
         # SQLite's writer lock, so a second owner or privacy revocation always wins.
         changed = await self.db.execute(
-            """UPDATE garden_captures SET reviewed_at=?,automation_overridden=1
-               WHERE id=? AND status='confirmed' AND reviewed_at IS ? AND automation_overridden=?
+            """UPDATE garden_captures SET status='confirmed', reviewed_at=?, automation_overridden=1
+               WHERE id=? AND status=? AND reviewed_at IS ? AND automation_overridden=?
                AND (SELECT result_json FROM garden_identifications WHERE capture_id=id) IS ?
                AND (SELECT json_object('species_id',species_id,'name',name,'scientific_name',scientific_name,'changed_at',changed_at)
                     FROM garden_owner_identifications WHERE capture_id=id) IS ?""",
-            (now, capture_id, row[7], row[11], row[8], row[13]),
+            (now, capture_id, current.status, row[7], row[11], row[8], row[13]),
         )
         if not changed.rowcount:
             await self.db.rollback()

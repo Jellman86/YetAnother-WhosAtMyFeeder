@@ -38,8 +38,8 @@
         onreviewall?: () => void;
         onretry?: () => void;
         ongardenreview?: (visit: GardenServerVisit) => void;
+        ongardenreviewall?: () => void;
         onretrygarden?: () => void;
-        onopengardenqueue?: () => void;
         onopenchecks?: () => void;
         onretrychecks?: () => void;
         onkept?: (bird: DomesticBirdKey) => void;
@@ -56,8 +56,8 @@
         onreviewall,
         onretry,
         ongardenreview,
+        ongardenreviewall,
         onretrygarden,
-        onopengardenqueue,
         onopenchecks,
         onretrychecks,
         onkept,
@@ -363,19 +363,18 @@
                             default: '{count} more waiting'
                         })}
                     </p>
-                    {#if onopengardenqueue}
-                        <button
-                            type="button"
-                            class="mt-2 inline-flex min-h-11 items-center gap-1.5 rounded-xl px-2 py-2 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent-soft focus-ring"
-                            onclick={() => onopengardenqueue?.()}
-                            data-review-queue-open-garden
-                        >
-                            {$_('dashboard.review_queue.garden_open_all', { default: 'Open waiting Garden captures' })}
-                            <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                                <path stroke-linecap="round" stroke-linejoin="round" d="m8 5 5 5-5 5" />
-                            </svg>
-                        </button>
-                    {/if}
+                {/if}
+                {#if ongardenreviewall && gardenTotal > 0}
+                    <button
+                        type="button"
+                        class="btn btn-primary mt-3 min-h-11 px-4 py-2 text-xs"
+                        onclick={() => ongardenreviewall?.()}
+                        data-review-queue-garden-work-through
+                    >
+                        {call.visits === 'waiting' || call.visits === 'stale'
+                            ? $_('dashboard.review_queue.work_through_garden', { default: 'Work through Garden queue' })
+                            : $_('dashboard.review_queue.work_through', { default: 'Work through the queue' })}
+                    </button>
                 {/if}
             {/if}
         </div>

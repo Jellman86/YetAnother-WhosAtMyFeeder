@@ -217,7 +217,8 @@
     "revert": "Remover minha correção de espécie",
     "chosen_by_you": "Espécie escolhida por você",
     "pick": "Escolher uma espécie",
-    "chosen_by_owner": "Espécie escolhida pelo proprietário"
+    "chosen_by_owner": "Espécie escolhida pelo proprietário",
+    "confirm_and_save": "Confirmar e salvar espécie"
   },
   "entry_dismiss_mixed": "As capturas aqui têm estados de revisão diferentes. Dispense-as uma de cada vez.",
   "capture_link_unavailable": "Esta captura do jardim não está mais disponível ou não é compartilhada aqui.",
@@ -254,5 +255,20 @@
   "confidence_high": "Menos sugestões",
   "naming_low": "Nomeia mais",
   "naming_high": "Nomeia menos",
-  "capture_label": "Captura do jardim"
+  "capture_label": "Captura do jardim",
+  "confirmed_and_named": "Confirmado e nomeado como {name}.",
+  "second_opinion": {
+    "title": "Consultar outro modelo",
+    "help": "Verifique esta foto com outro modelo sem alterar o registro até você escolher uma espécie.",
+    "ask_ai": "Perguntar à IA",
+    "asking_ai": "Perguntando à IA…",
+    "ask_whole": "SpeciesNet foto inteira",
+    "ask_crop": "SpeciesNet recorte do animal",
+    "checking": "Verificando foto…",
+    "running": "Verificando a foto com o modelo selecionado…",
+    "failed": "Não foi possível obter uma segunda opinião. Tente novamente.",
+    "use_species": "Usar {name}",
+    "search_catalogue": "Pesquisar no catálogo",
+    "no_candidates": "Nenhuma espécie animal pôde ser sugerida a partir desta foto."
+  }
 }

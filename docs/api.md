@@ -822,17 +822,25 @@ species identification have separate reviews; `frigate_label` remains an upstrea
   choices. Searches common/scientific names with the reader's locale and English
   fallback. No model or external service runs. Only complete animal species from
   the pinned Garden catalogue are offered; human/background/higher taxa are excluded.
-- `PUT /api/garden/{capture_id}/species` — save an owner correction for one confirmed
-  capture. Body: `{"species_id": 123, "review_token": "<64 hex characters>"}`.
-  Use the opaque token from the capture response. A stale token or non-confirmed
-  record returns `409`; missing/blocked returns `404`; an unsupported species returns
-  `422`; an unavailable catalogue returns `503`. Retained crops or an expired original
-  do not prevent correction. The response includes nullable `owner_identification`
+- `PUT /api/garden/{capture_id}/species` — save an owner species choice for one confirmed
+  or pending capture. Body: `{"species_id": 123, "review_token": "<64 hex characters>"}`.
+  On a pending capture with an available photo, this confirms presence and saves the owner's
+  species in one step (and collects kept media/crops). Use the opaque token from the capture
+  response. A stale token, dismissed record, or pending record without a photo returns `409`;
+  missing/blocked returns `404`; an unsupported species returns `422`; an unavailable catalogue
+  returns `503`. Retained crops or an expired original do not prevent renaming an already
+  confirmed capture. The response includes nullable `owner_identification`
   (`species_id`, `name`, `scientific_name`, `changed_at`) separately from unchanged
   model `identification`; `scientific_name` describes the current owner identity.
   No score, model or execution is assigned to the owner's choice. The new identity
   controls visit grouping, marks automation overridden and emits the private history
   refresh after commit. No alert is scheduled or replayed by this action.
+- `POST /api/garden/{capture_id}/second-opinion` — owner-only, non-mutating on-demand check
+  for a pending or confirmed capture. Body: `{"source": "speciesnet_4.0.3a"|"speciesnet_4.0.3b"|"ai", "provider": "cpu"}`.
+  Runs the chosen SpeciesNet model or the configured vision LLM (passing both the animal crop
+  and full frame when available) without modifying the capture, returning a summary (for AI)
+  and ranked species candidates resolved against the local Garden catalogue (`species_id` when
+  matched) so the owner can apply a candidate in one step.
 - `DELETE /api/garden/{capture_id}/species?review_token=<64 hex characters>` — remove
   the correction using the current token, returning to the stored model identity
   without inference. Automation remains overridden. Both write routes require header

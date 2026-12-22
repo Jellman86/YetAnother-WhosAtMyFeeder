@@ -4,11 +4,14 @@ import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 import hashlib
+import io
 import os
 from pathlib import Path
+import re
 import tempfile
 import sqlite3
 import sys
+import time
 from typing import Literal
 
 import aiofiles
@@ -29,6 +32,9 @@ from app.models.garden import (
     GardenPhotoCheck,
     GardenPhotoMass,
     GardenProvider,
+    GardenSecondOpinionCandidate,
+    GardenSecondOpinionRequest,
+    GardenSecondOpinionResponse,
     GardenVariant,
 )
 from app.repositories.garden_catalog import GardenCatalog, taxon_identity
@@ -227,6 +233,12 @@ class GardenIdentificationService:
                     if latest.checked_at.endswith("Z") or "+" in latest.checked_at
                     else latest.checked_at + "Z",
                 )
+        llm_ready = bool(settings.llm.enabled and settings.llm.api_key)
+        llm_model = str(settings.llm.model or "").strip()
+        llm_provider = str(settings.llm.provider or "").strip()
+        llm_label = (
+            f"{llm_provider} · {llm_model}" if llm_ready and llm_model else (llm_provider if llm_ready else None)
+        )
         return GardenIdentificationStatus(
             preferred_provider=candidate_providers()[0],
             last_execution=execution,
@@ -237,6 +249,8 @@ class GardenIdentificationService:
             error=self.error,
             saved_crops=saved_crops,
             automatic_message=self.automatic_message,
+            llm_ready=llm_ready,
+            llm_label=llm_label,
         )
 
     async def install(self, variant: str) -> GardenIdentificationStatus:
@@ -597,6 +611,200 @@ class GardenIdentificationService:
         if not saved:
             raise HTTPException(409, "The capture changed during identification. Refresh before trying again.")
 
+    async def second_opinion(
+        self,
+        capture_id: str,
+        request: GardenSecondOpinionRequest,
+        *,
+        language: str = "en",
+    ) -> GardenSecondOpinionResponse:
+        """Run an on-demand second opinion (SpeciesNet variant or configured vision LLM) without mutating the capture."""
+        if request.source == "ai":
+            return await self._second_opinion_ai(capture_id, language=language)
+        if self.error:
+            raise HTTPException(503, self.error)
+        if self.busy:
+            raise HTTPException(409, "Another garden operation is running")
+        self.busy = True
+        try:
+            return await self._second_opinion_speciesnet(capture_id, request, language=language)
+        except GardenBusy as error:
+            raise HTTPException(409, str(error)) from error
+        except GardenCleanupFailed as error:
+            self.error = (
+                "Garden worker did not stop. Garden identification is unavailable until the application restarts."
+            )
+            raise HTTPException(503, self.error) from error
+        except (OSError, ValueError, RuntimeError, TypeError, KeyError, TimeoutError, sqlite3.Error) as error:
+            log.warning(
+                "garden_second_opinion_failed",
+                source=request.source,
+                error_type=type(error).__name__,
+                **worker_failure_fields(error),
+            )
+            raise HTTPException(
+                503,
+                "Garden second opinion failed on the selected model and provider. Check the model and retry.",
+            ) from error
+        finally:
+            try:
+                await self.settle_worker(self.check_already_due)
+            finally:
+                self.busy = False
+
+    async def _second_opinion_speciesnet(
+        self,
+        capture_id: str,
+        request: GardenSecondOpinionRequest,
+        *,
+        language: str = "en",
+    ) -> GardenSecondOpinionResponse:
+        started = time.perf_counter()
+        capture = await garden_capture_service.get(capture_id)
+        if capture.status not in {"pending", "confirmed"}:
+            raise HTTPException(409, "Restore this capture before asking another model.")
+        variant: GardenVariant = "4.0.3a" if request.source == "speciesnet_4.0.3a" else "4.0.3b"
+        country = normalize_country(settings.location.country)
+        bundle = await asyncio.to_thread(self.catalog.load)
+        path = self.model_path(variant)
+        if not await asyncio.to_thread(path.is_file):
+            raise HTTPException(409, f"Download SpeciesNet {variant} first under Settings → Beta features.")
+
+        def blocked() -> bool:
+            return bird_work_pending(garden_inference_pressure())
+
+        if blocked():
+            raise GardenBusy("Bird inference needs the hardware. Try again when it is idle.")
+
+        if capture.motion_source:
+            box = capture.motion_source.box_xywh if variant == "4.0.3a" else None
+        elif variant == "4.0.3a":
+            event = await frigate_client.get_event(capture.frigate_event) if capture.frigate_event else None
+            data = event.get("data") if isinstance(event, dict) and isinstance(event.get("data"), dict) else {}
+            box = normalized_frigate_video_hint(data.get("box"))
+        else:
+            box = None
+
+        if variant == "4.0.3a" and (box is None or box[0] + box[2] > 1 or box[1] + box[3] > 1):
+            raise HTTPException(409, "A tracked animal crop box is unavailable. Try SpeciesNet 4.0.3b (whole photo).")
+
+        image = await garden_capture_service.snapshot(capture_id)
+        payload = {
+            "model": str(path),
+            "model_sha256": bundle["model_sha256"][variant],
+            "variant": variant,
+            "provider": request.provider,
+            "box": box,
+        }
+        native = await self._run_photo_worker(image, payload, blocked)
+
+        # Enforce person privacy even on non-mutating second opinions.
+        check = identification_from_predictions(
+            native["predictions"],
+            bundle,
+            policy=GardenPolicy(),
+            country=country or "GBR",
+            variant=variant,
+            provider=request.provider,
+            devices=native["devices"],
+            model_sha256=payload["model_sha256"],
+            image_sha256=hashlib.sha256(image).hexdigest(),
+            box=box,
+            frame_size=native["frame_size"],
+        )
+        if check is None:
+            async with get_db() as db:
+                await GardenRepository(db).block_capture(capture.id)
+            raise HTTPException(404, "Garden capture no longer available")
+
+        candidates = await asyncio.to_thread(
+            _speciesnet_second_opinion_candidates,
+            native["predictions"],
+            bundle,
+            self.catalog,
+            language,
+        )
+        latency_ms = max(0, int((time.perf_counter() - started) * 1000))
+        model_label = f"SpeciesNet {variant} ({'crop' if variant == '4.0.3a' else 'whole photo'})"
+        return GardenSecondOpinionResponse(
+            capture_id=capture_id,
+            source=request.source,
+            model_label=model_label,
+            devices=list(native.get("devices") or []),
+            latency_ms=latency_ms,
+            summary=None,
+            candidates=candidates,
+        )
+
+    async def _second_opinion_ai(
+        self,
+        capture_id: str,
+        *,
+        language: str = "en",
+    ) -> GardenSecondOpinionResponse:
+        from app.services.ai_service import AIAnalysisError, ai_service
+
+        started = time.perf_counter()
+        if not settings.llm.enabled or not settings.llm.api_key:
+            raise HTTPException(400, "AI analysis is disabled or has no API key configured in Settings → AI.")
+        capture = await garden_capture_service.get(capture_id)
+        if capture.status not in {"pending", "confirmed"}:
+            raise HTTPException(409, "Restore this capture before asking AI.")
+
+        snapshot_bytes = await garden_capture_service.snapshot(capture_id)
+        crop_bytes = await _load_garden_crop_bytes(
+            capture_id, snapshot_bytes, capture.motion_source.box_xywh if capture.motion_source else None
+        )
+
+        images: list[tuple[bytes, str]] = []
+        if crop_bytes:
+            images.append((crop_bytes, "image/jpeg"))
+        images.append((snapshot_bytes, "image/jpeg"))
+
+        country_name = str(settings.location.country or "").strip()
+        location_line = f"Location country: {country_name}." if country_name else "Location country: unspecified."
+        image_note = (
+            "Image 1 is a close-up crop of the detected animal; Image 2 is the full camera frame for scale and context."
+            if crop_bytes
+            else "The attached image is the camera frame."
+        )
+        lang_hint = (
+            f"Write the brief explanation in language code '{language}'." if language and language != "en" else ""
+        )
+        prompt = (
+            "You are helping identify a wildlife or domestic garden animal captured on a backyard camera.\n"
+            f"{location_line}\n"
+            f"Camera: {capture.camera}. Observed at: {capture.observed_at}.\n"
+            f"{image_note}\n"
+            f"{lang_hint}\n"
+            "1. In 2-4 concise sentences, describe the key visual features you see (body shape, coat/plumage, ears, tail, size relative to surroundings) and state the most likely species (or note if no animal is clearly visible).\n"
+            "2. On the very last line, output EXACTLY:\n"
+            "CANDIDATES: Common Name (Scientific Name) | Second Common Name (Scientific Name)\n"
+            "List up to 3 most likely animal species in order of likelihood, or `CANDIDATES: none` if no animal can be identified."
+        )
+
+        result = await ai_service.analyze_images(prompt, images, feature="analysis")
+        if isinstance(result, AIAnalysisError):
+            raise HTTPException(result.http_status_hint or 502, result.message)
+        if not isinstance(result, str) or not result.strip():
+            raise HTTPException(502, "AI returned an empty response. Try again.")
+
+        summary, raw_candidates = _parse_ai_garden_candidates(result)
+        candidates = await asyncio.to_thread(_resolve_ai_candidates_in_catalog, raw_candidates, self.catalog, language)
+        latency_ms = max(0, int((time.perf_counter() - started) * 1000))
+        llm_provider = str(settings.llm.provider or "AI").strip()
+        llm_model = str(settings.llm.model or "").strip()
+        model_label = f"{llm_provider} · {llm_model}" if llm_model else llm_provider
+        return GardenSecondOpinionResponse(
+            capture_id=capture_id,
+            source="ai",
+            model_label=model_label,
+            devices=[],
+            latency_ms=latency_ms,
+            summary=summary,
+            candidates=candidates,
+        )
+
 
 def identification_from_predictions(
     predictions: list,
@@ -660,6 +868,188 @@ def identification_from_predictions(
         frame_size=frame_size,
         identified_at=utc_naive_now().isoformat() + "Z",
     )
+
+
+async def _load_garden_crop_bytes(
+    capture_id: str,
+    snapshot_bytes: bytes,
+    box_xywh: tuple[float, float, float, float] | None,
+) -> bytes | None:
+    """Return a close-up JPEG of the Garden animal (saved crop first, else cropped from snapshot)."""
+    async with get_db() as db:
+        saved = await GardenRepository(db).crop_photo(capture_id)
+    if saved:
+        return saved
+    if box_xywh is None:
+        return None
+    x, y, w, h = box_xywh
+    if w <= 0 or h <= 0:
+        return None
+
+    def _crop() -> bytes | None:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(snapshot_bytes)) as img:
+            rgb = img.convert("RGB")
+            iw, ih = rgb.size
+            if iw <= 0 or ih <= 0:
+                return None
+            # Slight padding around the detection box helps vision LLMs read silhouette & surroundings.
+            pad_x = w * 0.15
+            pad_y = h * 0.15
+            left = max(0, int((x - pad_x) * iw))
+            top = max(0, int((y - pad_y) * ih))
+            right = min(iw, int((x + w + pad_x) * iw))
+            bottom = min(ih, int((y + h + pad_y) * ih))
+            if right - left < 8 or bottom - top < 8:
+                return None
+            out = io.BytesIO()
+            rgb.crop((left, top, right, bottom)).save(out, format="JPEG", quality=90)
+            return out.getvalue()
+
+    try:
+        return await asyncio.to_thread(_crop)
+    except Exception:
+        return None
+
+
+def _speciesnet_second_opinion_candidates(
+    predictions: list,
+    bundle: dict,
+    catalog: GardenCatalog,
+    language: str,
+) -> list[GardenSecondOpinionCandidate]:
+    """Turn raw top-N SpeciesNet predictions into ranked, owner-selectable animal candidates."""
+    outputs = bundle.get("outputs") or []
+    bindings = bundle.get("bindings") or {}
+    candidates: list[GardenSecondOpinionCandidate] = []
+    seen_keys: set[str] = set()
+    for index, raw_score in predictions[:8]:
+        if not isinstance(index, int) or not (0 <= index < len(outputs)):
+            continue
+        raw = outputs[index]
+        raw_name = str(raw.get("name") or "").strip()
+        if not raw_name or raw_name.casefold() in {"blank", "no cv result", "vehicle", "human", "person"}:
+            continue
+        identity = taxon_identity(raw)
+        scientific_name = identity[0] if identity else None
+        rank = identity[1] if identity else None
+        binding = bindings.get(raw.get("id"))
+        species_id: int | None = None
+        display_name = raw_name
+        if isinstance(binding, int) and binding > 0:
+            try:
+                owner_matches = catalog.owner_species(binding, language=language)
+                if owner_matches:
+                    species_id = owner_matches[0].species_id
+                    display_name = owner_matches[0].name
+                    scientific_name = owner_matches[0].scientific_name
+            except Exception:
+                species_id = None
+        dedupe = f"id:{species_id}" if species_id else display_name.casefold()
+        if dedupe in seen_keys:
+            continue
+        seen_keys.add(dedupe)
+        score = max(0.0, min(1.0, float(raw_score))) if isinstance(raw_score, (int, float)) else None
+        candidates.append(
+            GardenSecondOpinionCandidate(
+                name=display_name,
+                scientific_name=scientific_name,
+                species_id=species_id,
+                score=score,
+                rank=rank,
+            )
+        )
+        if len(candidates) >= 5:
+            break
+    return candidates
+
+
+_CANDIDATES_LINE_RE = re.compile(r"(?im)^\s*`?CANDIDATES\s*:\s*(.+?)`?\s*$")
+_CANDIDATE_PAREN_RE = re.compile(r"^(.+?)\s*\(([^()]+)\)\s*$")
+
+
+def _parse_ai_garden_candidates(raw_text: str) -> tuple[str, list[tuple[str, str | None]]]:
+    """Split a vision LLM response into its human-readable summary and parsed (common, scientific) pairs."""
+    text = raw_text.strip()
+    matches = list(_CANDIDATES_LINE_RE.finditer(text))
+    if not matches:
+        return text, []
+    last = matches[-1]
+    summary = (text[: last.start()] + text[last.end() :]).strip()
+    raw_list = last.group(1).strip().strip("`").strip()
+    if not raw_list or raw_list.casefold() in {"none", "n/a", "unknown"}:
+        return summary or text, []
+    parsed: list[tuple[str, str | None]] = []
+    for part in raw_list.split("|"):
+        cleaned = part.strip().strip("-*• ").strip()
+        if not cleaned or cleaned.casefold() in {"none", "unknown"}:
+            continue
+        m = _CANDIDATE_PAREN_RE.match(cleaned)
+        if m:
+            common = m.group(1).strip().strip("*_")
+            sci = m.group(2).strip().strip("*_")
+            if common:
+                parsed.append((common, sci or None))
+        else:
+            parsed.append((cleaned.strip("*_"), None))
+        if len(parsed) >= 3:
+            break
+    return summary or text, parsed
+
+
+def _resolve_ai_candidates_in_catalog(
+    raw_candidates: list[tuple[str, str | None]],
+    catalog: GardenCatalog,
+    language: str,
+) -> list[GardenSecondOpinionCandidate]:
+    """Match AI-suggested species names against the local Garden catalogue for one-click naming."""
+    resolved: list[GardenSecondOpinionCandidate] = []
+    seen: set[str] = set()
+    for common, sci in raw_candidates:
+        match = None
+        for query in [q for q in (sci, common) if q and len(q.strip()) >= 2]:
+            try:
+                hits = catalog.owner_species(query=query.strip(), language=language)
+            except Exception:
+                hits = []
+            if hits:
+                q_cf = query.strip().casefold()
+                exact = next(
+                    (h for h in hits if h.scientific_name.casefold() == q_cf or h.name.casefold() == q_cf),
+                    None,
+                )
+                match = exact or hits[0]
+                break
+        if match is not None:
+            key = f"id:{match.species_id}"
+            if key in seen:
+                continue
+            seen.add(key)
+            resolved.append(
+                GardenSecondOpinionCandidate(
+                    name=match.name,
+                    scientific_name=match.scientific_name,
+                    species_id=match.species_id,
+                    score=None,
+                    rank="species",
+                )
+            )
+        else:
+            key = common.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            resolved.append(
+                GardenSecondOpinionCandidate(
+                    name=common,
+                    scientific_name=sci,
+                    species_id=None,
+                    score=None,
+                    rank=None,
+                )
+            )
+    return resolved
 
 
 garden_identification_service = GardenIdentificationService()

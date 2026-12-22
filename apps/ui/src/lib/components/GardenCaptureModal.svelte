@@ -25,6 +25,7 @@
     import TaxonomyLineage from './TaxonomyLineage.svelte';
     import RecordTechnicalDetails from './RecordTechnicalDetails.svelte';
     import GardenSpeciesPicker from './GardenSpeciesPicker.svelte';
+    import GardenSecondOpinionPanel from './GardenSecondOpinionPanel.svelte';
     import {
         checkGardenPhoto,
         renameGardenSpecies,
@@ -95,6 +96,8 @@
     let peekCapture = $state<string | null>(null);
     let saving = $state(false);
     let editCapture = $state<string | null>(null);
+    let pickerSeed = $state('');
+    let pickerKey = $state(0);
     // Visitors read the record; every decision on it is the owner's.
     const canReview = $derived(authStore.hasOwnerAccess);
     const viewer = $derived<GardenViewer>(authStore.hasOwnerAccess ? 'owner' : 'visitor');
@@ -382,6 +385,24 @@
             ? ` ${$_('garden.group_remaining', { default: 'Other photos in this group still need your call.' })}`
             : '';
         return act(() => reviewGarden(capture.id, action), message + remaining);
+    }
+
+    function saveOwnerSpecies(speciesId: number, name: string): Promise<void> {
+        const message = capture.status === 'pending'
+            ? $_('garden.confirmed_and_named', { values: { name }, default: 'Confirmed and named as {name}.' })
+            : undefined;
+        return act(() => renameGardenSpecies(capture.id, speciesId, capture.review_token ?? ''), message).then(() => {
+            if (!error) {
+                editCapture = null;
+                pickerSeed = '';
+            }
+        });
+    }
+
+    function openPickerWithQuery(query = ''): void {
+        pickerSeed = query;
+        pickerKey += 1;
+        editCapture = capture.id;
     }
 
     function suggestSpecies(): Promise<void> {
@@ -805,6 +826,21 @@
                                 {/if}
                             </div>
                         {:else if capture.status === 'pending'}
+                            {#if capture.review_token && view.review === 'presence'}
+                                <button
+                                    type="button"
+                                    class="btn btn-primary min-h-11 min-w-0 w-full whitespace-normal px-4 text-sm sm:w-auto sm:flex-1"
+                                    disabled={saving || !photoReady}
+                                    aria-expanded={editCapture === capture.id}
+                                    onclick={() => {
+                                        if (editCapture === capture.id) { editCapture = null; pickerSeed = ''; }
+                                        else openPickerWithQuery('');
+                                    }}
+                                    data-garden-pick-species
+                                >
+                                    <span class="min-w-0 wrap-anywhere">{$_('garden.rename.pick', { default: 'Pick a species' })}</span>
+                                </button>
+                            {/if}
                             <details open={manualOverride} ontoggle={(event) => manualOverride = event.currentTarget.open} class="group/manual w-full" data-garden-manual-override>
                                 <summary class="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 py-3 text-sm font-semibold focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus [&::-webkit-details-marker]:hidden">
                                     <!-- First in the markup and last on screen, so the open-state indicator is found at the head of the summary however long its label runs. -->
@@ -820,7 +856,22 @@
                                     </span>
                                 </summary>
                                 <div class="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-                                    <button type="button" class="btn min-h-11 min-w-0 w-full whitespace-normal px-4 text-sm sm:w-auto btn-primary sm:flex-1" disabled={saving || !photoReady} onclick={() => review('confirm')}>
+                                    {#if capture.review_token && view.review !== 'presence'}
+                                        <button
+                                            type="button"
+                                            class="btn min-h-11 min-w-0 w-full whitespace-normal px-4 text-sm sm:w-auto btn-secondary sm:flex-1"
+                                            disabled={saving || !photoReady}
+                                            aria-expanded={editCapture === capture.id}
+                                            onclick={() => {
+                                                if (editCapture === capture.id) { editCapture = null; pickerSeed = ''; }
+                                                else openPickerWithQuery('');
+                                            }}
+                                            data-garden-pick-species
+                                        >
+                                            <span class="min-w-0 wrap-anywhere">{$_('garden.rename.pick', { default: 'Pick a species' })}</span>
+                                        </button>
+                                    {/if}
+                                    <button type="button" class="btn min-h-11 min-w-0 w-full whitespace-normal px-4 text-sm sm:w-auto {view.review === 'presence' ? 'btn-secondary' : 'btn-primary'} sm:flex-1" disabled={saving || !photoReady} onclick={() => review('confirm')}>
                                         {$_('garden.confirm_manually', { default: 'Confirm animal manually' })}
                                     </button>
                                     {#if capture.motion_source}
@@ -880,12 +931,29 @@
                     {#if capture.status === 'dismissed' && !capture.snapshot_url}
                         <p class="text-xs text-muted">{$_('garden.photo_restore_unavailable', { default: 'Photo unavailable. It cannot return to Needs your call.' })}</p>
                     {/if}
-                    {#if capture.status === 'confirmed' && capture.review_token && editCapture === capture.id}
-                        {#key capture.id}
-                            <GardenSpeciesPicker busy={saving} oncancel={() => { editCapture = null; }} onsave={(species) => {
-                                void act(() => renameGardenSpecies(capture.id, species, capture.review_token ?? '')).then(() => { if (!error) editCapture = null; });
-                            }} />
+                    {#if (capture.status === 'confirmed' || capture.status === 'pending') && capture.review_token && editCapture === capture.id}
+                        {#key `${capture.id}:${pickerKey}`}
+                            <GardenSpeciesPicker
+                                busy={saving}
+                                initialQuery={pickerSeed}
+                                saveLabel={capture.status === 'pending'
+                                    ? $_('garden.rename.confirm_and_save', { default: 'Confirm & save species' })
+                                    : undefined}
+                                oncancel={() => { editCapture = null; pickerSeed = ''; }}
+                                onsave={(species, name) => { void saveOwnerSpecies(species, name); }}
+                            />
                         {/key}
+                    {/if}
+                    {#if capture.status !== 'dismissed'}
+                        <GardenSecondOpinionPanel
+                            {capture}
+                            {identification}
+                            {provider}
+                            busy={saving}
+                            {photoReady}
+                            onusecandidate={(speciesId, name) => saveOwnerSpecies(speciesId, name)}
+                            onsearchcandidate={(query) => openPickerWithQuery(query)}
+                        />
                     {/if}
                 {/if}
 

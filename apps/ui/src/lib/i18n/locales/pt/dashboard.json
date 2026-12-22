@@ -145,7 +145,7 @@
     "garden_loading": "Verificando capturas do Garden que precisam da sua decisão…",
     "garden_unavailable": "Não foi possível verificar as capturas do Garden aguardando revisão.",
     "garden_stale": "Não foi possível recarregar as capturas pendentes do Garden; esta lista pode estar desatualizada.",
-    "garden_open_all": "Abrir capturas do Garden pendentes"
+    "work_through_garden": "Revisar fila do Garden"
   },
   "review_session": {
     "position": "{position} de {total}",
