@@ -267,6 +267,23 @@ def isolate_system_status(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def disable_daily_summary_cache():
+    """Repeated daily-summary reads are cached in-process. Tests change the
+    database directly and would otherwise see another request's response. The
+    cache's own tests turn it back on."""
+    from app.services.daily_summary_cache import (
+        invalidate_daily_summary_cache,
+        set_daily_summary_cache_enabled,
+    )
+
+    set_daily_summary_cache_enabled(False)
+    invalidate_daily_summary_cache()
+    yield
+    set_daily_summary_cache_enabled(False)
+    invalidate_daily_summary_cache()
+
+
+@pytest.fixture(autouse=True)
 def disable_rate_limiting():
     """Disable rate limiting for all tests by default."""
     from app.ratelimit import limiter

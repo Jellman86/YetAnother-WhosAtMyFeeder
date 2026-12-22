@@ -13,6 +13,9 @@ it. A request is meant to hold one only while it is running statements. If somet
 while it waits on Frigate, on the weather archive, on iNaturalist, on an AI model or on image
 classification, that connection is unavailable to everyone else for as long as that call takes.
 
+Repeated reads of the day's summary share one in-flight query and a short-lived answer, and a
+named, hidden or deleted capture drops that saved summary.
+
 With five connections, a handful of those at once leaves nothing for the page you are looking at.
 Requests queue, the browser times out, and the live-updates stream drops with them.
 
