@@ -4,8 +4,6 @@ import os
 import inspect
 import signal
 import sys
-from base64 import b64decode
-from io import BytesIO
 from typing import Any, Awaitable, Callable
 
 from PIL import Image
@@ -21,6 +19,7 @@ from .classifier_worker_protocol import (
     build_retirement_event,
     build_runtime_recovery_event,
     build_result_event,
+    classifier_image_nbytes,
     decode_protocol_message,
     encode_protocol_message,
 )
@@ -55,6 +54,20 @@ class _WindowsStdinReader:
         if len(data) > WORKER_PROTOCOL_STREAM_LIMIT_BYTES:
             raise ValueError("Worker protocol frame exceeds the stream limit")
         return data
+
+    async def readexactly(self, size: int) -> bytes:
+        return await asyncio.to_thread(self._read_exact, size)
+
+    def _read_exact(self, size: int) -> bytes:
+        remaining = size
+        chunks: list[bytes] = []
+        while remaining:
+            chunk = self._stream.read(remaining)
+            if not chunk:
+                raise EOFError("Classifier image was cut short")
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        return b"".join(chunks)
 
 
 class ClassifierWorkerProcess:
@@ -119,6 +132,9 @@ class ClassifierWorkerProcess:
                 if message["type"] == "shutdown":
                     break
                 if message["type"] == "classify":
+                    width = message["image"]["width"]
+                    height = message["image"]["height"]
+                    message["image_rgb"] = await self._read_exact(classifier_image_nbytes(width, height))
                     await self._handle_classify(message)
                 if message["type"] == "classify_video":
                     await self._handle_classify_video(message)
@@ -132,6 +148,12 @@ class ClassifierWorkerProcess:
             close = getattr(self.writer, "close", None)
             if callable(close):
                 close()
+
+    async def _read_exact(self, size: int) -> bytes:
+        try:
+            return await self.reader.readexactly(size)
+        except asyncio.IncompleteReadError as exc:
+            raise EOFError("Classifier image was cut short") from exc
 
     async def _emit(self, message: dict[str, Any]) -> None:
         self.writer.write(encode_protocol_message(message))
@@ -172,7 +194,9 @@ class ClassifierWorkerProcess:
         try:
             before_recovery = self._runtime_recovery_snapshot()
             classify_kwargs = {
-                "image_b64": message["image_b64"],
+                "image_rgb": message["image_rgb"],
+                "width": message["image"]["width"],
+                "height": message["image"]["height"],
                 "camera_name": message.get("camera_name"),
                 "model_id": message.get("model_id"),
             }
@@ -470,13 +494,15 @@ def _build_default_classify_fn() -> Callable[..., list[dict[str, Any]]]:
 
     def _classify_fn(
         *,
-        image_b64: str,
+        image_rgb: bytes,
+        width: int,
+        height: int,
         camera_name: str | None,
         model_id: str | None,
         input_context: dict[str, Any] | None = None,
         model_kind: str = "bird",
     ) -> list[dict[str, Any]]:
-        image = Image.open(BytesIO(b64decode(image_b64.encode("ascii")))).convert("RGB")
+        image = Image.frombytes("RGB", (width, height), image_rgb)
         if model_kind == "wildlife":
             return service.classify_wildlife(image, input_context=input_context)
         if model_kind != "bird":

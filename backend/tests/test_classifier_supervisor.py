@@ -103,7 +103,9 @@ async def test_crashed_idle_worker_is_not_replaced_or_reused_by_another_pool(tmp
                 priority="background",
                 work_id="test",
                 lease_token=1,
-                image_b64="unused",
+                image_rgb=b"\x00\x00\x00",
+                width=1,
+                height=1,
                 camera_name=None,
                 model_id=None,
             )
@@ -513,7 +515,9 @@ async def test_classifier_supervisor_classify_starts_requested_pool_only():
             priority="background",
             work_id="background-1",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="garden",
             model_id="default",
         )
@@ -568,7 +572,9 @@ async def test_classifier_supervisor_raises_startup_timeout_with_metrics():
             priority="background",
             work_id="background-timeout",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="garden",
             model_id="default",
         )
@@ -604,7 +610,9 @@ async def test_classifier_supervisor_assigns_work_to_idle_worker():
             priority="live",
             work_id="live-1",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -652,7 +660,9 @@ async def test_classifier_supervisor_replaces_worker_after_heartbeat_timeout():
             priority="live",
             work_id="live-2",
             lease_token=2,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -693,7 +703,9 @@ async def test_classifier_supervisor_keeps_busy_worker_when_progress_is_recent()
             priority="live",
             work_id="live-progress",
             lease_token=2,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -744,7 +756,9 @@ async def test_classifier_supervisor_replaces_worker_after_hard_deadline():
             priority="live",
             work_id="live-3",
             lease_token=3,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -783,7 +797,9 @@ async def test_classifier_supervisor_abort_request_replaces_matching_worker():
             priority="live",
             work_id="live-abort",
             lease_token=7,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -829,7 +845,9 @@ async def test_classifier_supervisor_abort_request_ignores_stale_token():
             priority="live",
             work_id="live-stale",
             lease_token=8,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -886,7 +904,9 @@ async def test_classifier_supervisor_allows_background_deadline_override():
             priority="background",
             work_id="background-deadline-override",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="garden",
             model_id="default",
         )
@@ -937,7 +957,9 @@ async def test_classifier_supervisor_replaces_worker_after_send_transport_failur
             priority="background",
             work_id="background-send-failure",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="garden",
             model_id="default",
         )
@@ -1084,7 +1106,9 @@ async def test_classifier_supervisor_ignores_stale_results_from_replaced_worker(
             priority="live",
             work_id="live-4",
             lease_token=4,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1112,7 +1136,9 @@ async def test_classifier_supervisor_ignores_stale_results_from_replaced_worker(
             priority="live",
             work_id="live-5",
             lease_token=5,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1176,7 +1202,9 @@ async def test_classifier_supervisor_opens_circuit_after_restart_budget_exhauste
             priority="live",
             work_id="live-circuit",
             lease_token=9,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1214,7 +1242,9 @@ async def test_classifier_supervisor_allows_recovery_after_cooldown_expires():
             priority="live",
             work_id="live-open",
             lease_token=10,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1226,7 +1256,9 @@ async def test_classifier_supervisor_allows_recovery_after_cooldown_expires():
             priority="live",
             work_id="live-recovered",
             lease_token=11,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1312,7 +1344,9 @@ async def test_classifier_supervisor_records_worker_runtime_recovery():
             priority="live",
             work_id="live-recovery-1",
             lease_token=14,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1463,7 +1497,9 @@ async def test_classifier_supervisor_survives_replacement_start_failure():
             priority="live",
             work_id="live-replacement-failure",
             lease_token=12,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1488,7 +1524,9 @@ async def test_classifier_supervisor_survives_replacement_start_failure():
             priority="live",
             work_id="live-replacement-failure-open",
             lease_token=13,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1523,7 +1561,9 @@ async def test_classifier_supervisor_aborts_unassigned_request():
             priority="live",
             work_id="live-1",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1538,7 +1578,9 @@ async def test_classifier_supervisor_aborts_unassigned_request():
             priority="live",
             work_id="live-2-aborted",
             lease_token=2,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1604,7 +1646,9 @@ async def test_classifier_supervisor_fails_fast_on_zero_workers():
             priority="live",
             work_id="live-fail-fast",
             lease_token=3,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1639,7 +1683,9 @@ async def test_first_load_gets_the_warmup_window_for_the_ready_handshake():
             priority="live",
             work_id="slow-load",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="garden",
             model_id="default",
         )
@@ -1688,7 +1734,9 @@ async def test_without_a_warmup_window_the_ready_timeout_is_unchanged():
             priority="live",
             work_id="slow-load",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="garden",
             model_id="default",
         )
@@ -1762,7 +1810,9 @@ async def test_a_request_queued_during_a_replacement_waits_for_the_new_worker():
             priority="live",
             work_id="live-1",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1778,7 +1828,9 @@ async def test_a_request_queued_during_a_replacement_waits_for_the_new_worker():
             priority="live",
             work_id="live-2",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1843,7 +1895,9 @@ async def test_a_waiter_is_released_when_the_replacement_fails_to_start():
             priority="live",
             work_id="live-1",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1858,7 +1912,9 @@ async def test_a_waiter_is_released_when_the_replacement_fails_to_start():
             priority="live",
             work_id="live-2",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1926,7 +1982,14 @@ async def test_video_pool_keeps_a_busy_worker_within_its_own_heartbeat_budget():
 def _classify(supervisor: ClassifierSupervisor, work_id: str) -> "asyncio.Task[list[dict]]":
     return asyncio.create_task(
         supervisor.classify(
-            priority="background", work_id=work_id, lease_token=1, image_b64="x", camera_name=None, model_id=None
+            priority="background",
+            work_id=work_id,
+            lease_token=1,
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
+            camera_name=None,
+            model_id=None,
         )
     )
 
@@ -2034,7 +2097,14 @@ async def test_supervisor_records_completed_finder_execution_from_the_current_le
     try:
         task = asyncio.create_task(
             supervisor.classify(
-                priority="live", work_id="fixture", lease_token=1, image_b64="", camera_name=None, model_id=None
+                priority="live",
+                work_id="fixture",
+                lease_token=1,
+                image_rgb=b"\x00\x00\x00",
+                width=1,
+                height=1,
+                camera_name=None,
+                model_id=None,
             )
         )
         await _wait_for_sent(created)
@@ -2066,7 +2136,14 @@ async def test_supervisor_records_completed_finder_execution_from_the_current_le
         assert supervisor.get_metrics()["live"]["runtime"]["crop_execution"] == evidence
         task = asyncio.create_task(
             supervisor.classify(
-                priority="live", work_id="no-crop", lease_token=2, image_b64="", camera_name=None, model_id=None
+                priority="live",
+                work_id="no-crop",
+                lease_token=2,
+                image_rgb=b"\x00\x00\x00",
+                width=1,
+                height=1,
+                camera_name=None,
+                model_id=None,
             )
         )
 
@@ -2392,7 +2469,9 @@ async def test_genuine_midflight_crash_still_quarantines_profile(tmp_path):
                 priority="live",
                 work_id="midflight-1",
                 lease_token=1,
-                image_b64="payload",
+                image_rgb=b"\x00\x00\x00",
+                width=1,
+                height=1,
                 camera_name=None,
                 model_id=None,
             )
@@ -2452,7 +2531,9 @@ async def test_shutdown_suppresses_concurrent_retirement_event_quarantine(tmp_pa
             priority="live",
             work_id="shutdown-race",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name=None,
             model_id=None,
         )
@@ -2505,7 +2586,9 @@ async def test_concurrent_start_and_classify_during_shutdown_do_not_clear_shutdo
             priority="live",
             work_id="during-shutdown",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name=None,
             model_id=None,
         )
@@ -2575,7 +2658,9 @@ async def test_handle_worker_retirement_returns_early_when_shutting_down(tmp_pat
             priority="live",
             work_id="retire-during-shutdown",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name=None,
             model_id=None,
         )

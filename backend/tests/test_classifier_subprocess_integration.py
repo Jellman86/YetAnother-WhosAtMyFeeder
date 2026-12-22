@@ -18,7 +18,9 @@ async def classify(supervisor, priority, token):
         priority=priority,
         work_id=f"integration-{token}",
         lease_token=token,
-        image_b64="test-mode-image",
+        image_rgb=b"\x00\x00\x00",
+        width=1,
+        height=1,
         camera_name=None,
         model_id=None,
     )
@@ -82,7 +84,7 @@ async def test_real_inflight_failure_is_bounded_and_next_request_recovers(failur
 import asyncio, sys
 from app.services.classifier_worker_process import run_worker_main
 async def inference(**kwargs):
-    if kwargs['image_b64'] == 'stall':
+    if kwargs['width'] == 2:
         await asyncio.Event().wait()
     return [{'label': 'Recovered', 'score': 0.9}]
 asyncio.run(run_worker_main(classify_fn=inference, worker_generation=int(sys.argv[1]), heartbeat_interval_seconds=0.02))
@@ -123,7 +125,9 @@ asyncio.run(run_worker_main(classify_fn=inference, worker_generation=int(sys.arg
                 priority="background",
                 work_id="blocked",
                 lease_token=1,
-                image_b64="stall",
+                image_rgb=b"\x00" * 6,
+                width=2,
+                height=1,
                 camera_name=None,
                 model_id=None,
             )
@@ -411,7 +415,9 @@ classifier_worker_process.main()
             request_id="req-crash",
             work_id="work-crash",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name=None,
             model_id=None,
         )

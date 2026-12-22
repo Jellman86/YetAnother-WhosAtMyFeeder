@@ -576,7 +576,9 @@ async def test_classifier_worker_client_spawns_real_worker_process(monkeypatch: 
             request_id="req-real",
             work_id="live-real-1",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -609,7 +611,9 @@ async def test_classifier_worker_client_real_worker_accepts_large_classify_reque
             request_id="req-large",
             work_id="background-real-1",
             lease_token=2,
-            image_b64="x" * 200_000,
+            image_rgb=b"\x11" * (256 * 256 * 3),
+            width=256,
+            height=256,
             camera_name="feeder",
             model_id="default",
         )

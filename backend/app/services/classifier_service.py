@@ -4192,10 +4192,12 @@ class ClassifierService:
                 if not self._recover_from_invalid_bird_output(bird, exc):
                     raise
 
-    def _encode_image_for_worker(self, image: Image.Image) -> str:
-        buffer = io.BytesIO()
-        image.save(buffer, format="PNG")
-        return base64.b64encode(buffer.getvalue()).decode("ascii")
+    def _frame_image_for_worker(self, image: Image.Image) -> tuple[bytes, int, int]:
+        # Packed RGB crosses the local pipe as itself. PNG compression spent more
+        # time shrinking the picture than the worker spent looking at it.
+        from app.services.classifier_worker_protocol import frame_rgb_image
+
+        return frame_rgb_image(image)
 
     async def _run_supervised_inference(
         self,
@@ -4217,13 +4219,15 @@ class ClassifierService:
         # A lossless full frame (recording-frame identification and backfill send the
         # native picture) takes 0.3 to 1.4 s to encode; on the loop that stalled SSE,
         # MQTT and the API once per event.
-        image_b64 = await asyncio.to_thread(self._encode_image_for_worker, image)
+        image_rgb, width, height = await asyncio.to_thread(self._frame_image_for_worker, image)
         try:
             results = await self._classifier_supervisor.classify(
                 priority=priority,
                 work_id=str(work_id or f"{priority}-{time.monotonic_ns()}"),
                 lease_token=int(lease_token or 1),
-                image_b64=image_b64,
+                image_rgb=image_rgb,
+                width=width,
+                height=height,
                 camera_name=camera_name,
                 model_id=model_id,
                 input_context=dict(normalized_input_context.model_dump())
@@ -4241,10 +4245,13 @@ class ClassifierService:
                 self._raise_native_quarantine_error(priority)
             if on_assigned is not None:
                 on_assigned()
+            image_rgb, width, height = self._frame_image_for_worker(image)
             return await self._run_native_cpu_recovery(
                 priority,
                 {
-                    "image_b64": self._encode_image_for_worker(image),
+                    "image_rgb": image_rgb,
+                    "width": width,
+                    "height": height,
                     "camera_name": camera_name,
                     "model_id": model_id,
                     "input_context": dict(normalized_input_context.model_dump()) if normalized_input_context else None,
@@ -4408,10 +4415,13 @@ class ClassifierService:
                 if model_kind != "bird":
                     self._raise_native_quarantine_error(priority)
                 normalized = normalize_classification_input_context(input_context)
+                image_rgb, width, height = self._frame_image_for_worker(image)
                 return await self._run_native_cpu_recovery(
                     priority,
                     {
-                        "image_b64": self._encode_image_for_worker(image),
+                        "image_rgb": image_rgb,
+                        "width": width,
+                        "height": height,
                         "camera_name": camera_name,
                         "model_id": model_id,
                         "input_context": dict(normalized.model_dump()) if normalized else None,
