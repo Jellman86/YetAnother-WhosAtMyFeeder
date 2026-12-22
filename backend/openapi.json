@@ -12625,6 +12625,22 @@
               }
             ]
           },
+          "llm_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Label"
+          },
+          "llm_ready": {
+            "default": false,
+            "title": "Llm Ready",
+            "type": "boolean"
+          },
           "models": {
             "items": {
               "$ref": "#/components/schemas/GardenModelStatus"
@@ -13298,6 +13314,155 @@
           "review_token"
         ],
         "title": "GardenRenameRequest",
+        "type": "object"
+      },
+      "GardenSecondOpinionCandidate": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank"
+          },
+          "scientific_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scientific Name"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "species_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Species Id"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "GardenSecondOpinionCandidate",
+        "type": "object"
+      },
+      "GardenSecondOpinionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "default": "cpu",
+            "enum": [
+              "cpu",
+              "intel_cpu",
+              "intel_gpu",
+              "intel_npu",
+              "cuda"
+            ],
+            "title": "Provider",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "speciesnet_4.0.3a",
+              "speciesnet_4.0.3b",
+              "ai"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "title": "GardenSecondOpinionRequest",
+        "type": "object"
+      },
+      "GardenSecondOpinionResponse": {
+        "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/GardenSecondOpinionCandidate"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "capture_id": {
+            "title": "Capture Id",
+            "type": "string"
+          },
+          "devices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Devices",
+            "type": "array"
+          },
+          "latency_ms": {
+            "minimum": 0.0,
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "model_label": {
+            "title": "Model Label",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "speciesnet_4.0.3a",
+              "speciesnet_4.0.3b",
+              "ai"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          }
+        },
+        "required": [
+          "capture_id",
+          "source",
+          "model_label",
+          "latency_ms"
+        ],
+        "title": "GardenSecondOpinionResponse",
         "type": "object"
       },
       "GardenSpecies": {
@@ -39346,6 +39511,70 @@
           }
         ],
         "summary": "Restore Capture",
+        "tags": [
+          "garden"
+        ]
+      }
+    },
+    "/api/garden/{capture_id}/second-opinion": {
+      "post": {
+        "description": "Ask another model (SpeciesNet crop/whole-image or configured vision LLM) without mutating the capture.",
+        "operationId": "second_opinion_capture_api_garden__capture_id__second_opinion_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "capture_id",
+            "required": true,
+            "schema": {
+              "title": "Capture Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GardenSecondOpinionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GardenSecondOpinionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "Second Opinion Capture",
         "tags": [
           "garden"
         ]

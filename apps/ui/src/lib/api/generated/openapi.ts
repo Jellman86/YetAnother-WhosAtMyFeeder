@@ -1728,6 +1728,8 @@ export interface components {
     country: string | null;
     error?: string | null;
     last_execution?: components['schemas']['InferenceExecution'] | null;
+    llm_label?: string | null;
+    llm_ready?: boolean;
     models: Array<components['schemas']['GardenModelStatus']>;
     preferred_provider?: "cpu" | "intel_cpu" | "intel_gpu" | "intel_npu" | "cuda";
     saved_crops?: components['schemas']['GardenCropStorage'] | null;
@@ -1823,6 +1825,26 @@ export interface components {
     GardenRenameRequest: {
     review_token: string;
     species_id: number;
+};
+    GardenSecondOpinionCandidate: {
+    name: string;
+    rank?: string | null;
+    scientific_name?: string | null;
+    score?: number | null;
+    species_id?: number | null;
+};
+    GardenSecondOpinionRequest: {
+    provider?: "cpu" | "intel_cpu" | "intel_gpu" | "intel_npu" | "cuda";
+    source: "speciesnet_4.0.3a" | "speciesnet_4.0.3b" | "ai";
+};
+    GardenSecondOpinionResponse: {
+    candidates?: Array<components['schemas']['GardenSecondOpinionCandidate']>;
+    capture_id: string;
+    devices?: Array<string>;
+    latency_ms: number;
+    model_label: string;
+    source: "speciesnet_4.0.3a" | "speciesnet_4.0.3b" | "ai";
+    summary?: string | null;
 };
     GardenSpecies: {
     name: string;
@@ -5625,6 +5647,17 @@ export interface paths {
       query: never;
       requestBody: unknown;
       response: components['schemas']['GardenCaptureResponse'];
+    };
+  };
+  "/api/garden/{capture_id}/second-opinion": {
+    post: {
+      operationId: "second_opinion_capture_api_garden__capture_id__second_opinion_post";
+      path: {
+    capture_id: string;
+};
+      query: never;
+      requestBody: components['schemas']['GardenSecondOpinionRequest'];
+      response: components['schemas']['GardenSecondOpinionResponse'];
     };
   };
   "/api/garden/{capture_id}/snapshot": {

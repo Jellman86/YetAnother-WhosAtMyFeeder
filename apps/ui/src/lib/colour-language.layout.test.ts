@@ -165,6 +165,7 @@ const ATTENTION_COMPONENTS: Record<string, string> = {
     'components/GardenExplorerRow.svelte': 'a Garden capture waiting for review',
     'components/GardenCapturePreview.svelte': 'a Garden capture waiting for review',
     'components/GardenCaptureModal.svelte': 'a Garden capture waiting for review',
+    'components/GardenReviewQueueModal.svelte': 'the reason each queued Garden capture needs a decision',
     'components/GardenVisitCaptures.svelte': 'a Garden capture waiting for review',
     'components/DetectionRow.svelte': 'a visit below the naming threshold',
     'components/SpeciesChecks.svelte': 'species the range check asks the owner to look at',

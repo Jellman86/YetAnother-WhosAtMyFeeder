@@ -217,7 +217,8 @@
     "revert": "移除我的物种更正",
     "chosen_by_you": "由你选择的物种",
     "pick": "选择物种",
-    "chosen_by_owner": "由所有者选择的物种"
+    "chosen_by_owner": "由所有者选择的物种",
+    "confirm_and_save": "确认并保存物种"
   },
   "entry_dismiss_mixed": "这里的捕获处于不同的审核状态。请逐个忽略。",
   "capture_link_unavailable": "此花园捕获已不可用，或未在此处共享。",
@@ -254,5 +255,20 @@
   "confidence_high": "更少建议",
   "naming_low": "命名更多",
   "naming_high": "命名更少",
-  "capture_label": "花园拍摄"
+  "capture_label": "花园拍摄",
+  "confirmed_and_named": "已确认并命名为 {name}。",
+  "second_opinion": {
+    "title": "询问其他模型",
+    "help": "使用其他模型检查此照片，在您选择物种前不会更改记录。",
+    "ask_ai": "询问 AI",
+    "asking_ai": "正在询问 AI…",
+    "ask_whole": "SpeciesNet 整张照片",
+    "ask_crop": "SpeciesNet 动物裁剪图",
+    "checking": "正在检查照片…",
+    "running": "正在使用所选模型检查照片…",
+    "failed": "无法获取第二意见，请重试。",
+    "use_species": "使用 {name}",
+    "search_catalogue": "搜索物种目录",
+    "no_candidates": "无法从此照片中推荐动物物种。"
+  }
 }

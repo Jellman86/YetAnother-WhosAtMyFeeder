@@ -145,7 +145,7 @@
     "garden_loading": "Проверка снимков Garden, ожидающих вашего решения…",
     "garden_unavailable": "Не удалось проверить снимки Garden, ожидающие проверки.",
     "garden_stale": "Не удалось повторно загрузить ожидающие снимки Garden; список может быть устаревшим.",
-    "garden_open_all": "Открыть ожидающие снимки Garden"
+    "work_through_garden": "Разобрать очередь Garden"
   },
   "review_session": {
     "position": "{position} из {total}",

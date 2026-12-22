@@ -145,7 +145,7 @@
     "garden_loading": "Controllo delle catture Garden che richiedono la tua conferma…",
     "garden_unavailable": "Impossibile verificare le catture Garden in attesa di revisione.",
     "garden_stale": "Impossibile ricaricare le catture Garden in attesa: questo elenco potrebbe non essere aggiornato.",
-    "garden_open_all": "Apri le catture Garden in attesa"
+    "work_through_garden": "Esamina la coda Garden"
   },
   "review_session": {
     "position": "{position} di {total}",

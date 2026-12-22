@@ -217,7 +217,8 @@
     "revert": "自分による種の修正を削除",
     "chosen_by_you": "あなたが選んだ種",
     "pick": "種を選ぶ",
-    "chosen_by_owner": "所有者が選んだ種"
+    "chosen_by_owner": "所有者が選んだ種",
+    "confirm_and_save": "確定して種名を保存"
   },
   "entry_dismiss_mixed": "ここにあるキャプチャはレビュー状態が異なります。1件ずつ却下してください。",
   "capture_link_unavailable": "この庭の撮影はもう利用できないか、ここでは共有されていません。",
@@ -254,5 +255,20 @@
   "confidence_high": "提案を減らす",
   "naming_low": "多く名付ける",
   "naming_high": "名付けを減らす",
-  "capture_label": "庭の撮影"
+  "capture_label": "庭の撮影",
+  "confirmed_and_named": "{name} として確定・保存しました。",
+  "second_opinion": {
+    "title": "別のモデルに確認する",
+    "help": "種名を選ぶまで記録を変更せずに、別のモデルでこの写真を確認します。",
+    "ask_ai": "AIに聞く",
+    "asking_ai": "AIに確認中…",
+    "ask_whole": "SpeciesNet 全体写真",
+    "ask_crop": "SpeciesNet 動物クロップ",
+    "checking": "写真を確認中…",
+    "running": "選択したモデルで写真を確認しています…",
+    "failed": "セカンドオピニオンを取得できませんでした。もう一度お試しください。",
+    "use_species": "{name} を適用",
+    "search_catalogue": "カタログで検索",
+    "no_candidates": "この写真から動物の種名を提案できませんでした。"
+  }
 }

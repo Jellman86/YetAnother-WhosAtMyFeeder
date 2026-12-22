@@ -145,7 +145,7 @@
     "garden_loading": "Recherche des captures Garden en attente de votre avis…",
     "garden_unavailable": "Impossible de vérifier les captures Garden en attente de révision.",
     "garden_stale": "Les captures Garden en attente n'ont pas pu être rechargées, cette liste peut ne plus être à jour.",
-    "garden_open_all": "Ouvrir les captures Garden en attente"
+    "work_through_garden": "Traiter la file Garden"
   },
   "review_session": {
     "position": "{position} sur {total}",

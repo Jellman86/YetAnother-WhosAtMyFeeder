@@ -13,12 +13,14 @@ describe('Garden captures waiting on the owner appear in Needs your call and Unr
         expect(dashboardSource).toContain('ongardenreview={(visit) => gardenViewer.open(');
     });
 
-    it('ReviewQueueCard renders Garden rows with compact marker, attention reason, and avoids claiming every visit has a species while Garden waits', () => {
+    it('ReviewQueueCard renders Garden rows with compact marker, attention reason, walkthrough button, and avoids claiming every visit has a species while Garden waits', () => {
         expect(cardSource).toContain('const showGardenSection = $derived(!call.nothingWaiting && call.garden !== \'clear\' && call.garden !== \'off\');');
         expect(cardSource).toContain('const showBirdVisitsClear = $derived(call.visits === \'clear\' && !showGardenSection);');
         expect(cardSource).toContain('data-review-queue-garden={call.garden}');
         expect(cardSource).toContain('data-review-queue-garden-list');
         expect(cardSource).toContain('data-review-queue-garden-reason');
+        expect(cardSource).toContain('data-review-queue-garden-work-through');
         expect(cardSource).toContain('<GardenExplorerMarker compact />');
+        expect(dashboardSource).toContain('loadGardenReviewQueueModal');
     });
 });

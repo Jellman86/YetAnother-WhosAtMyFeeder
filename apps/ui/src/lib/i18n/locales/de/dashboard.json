@@ -145,7 +145,7 @@
     "garden_loading": "Suche nach Garden-Aufnahmen, die Ihre Einschätzung brauchen…",
     "garden_unavailable": "Garden-Aufnahmen zur Prüfung konnten nicht abgerufen werden.",
     "garden_stale": "Ausstehende Garden-Aufnahmen konnten nicht erneut geladen werden; diese Liste ist möglicherweise veraltet.",
-    "garden_open_all": "Ausstehende Garden-Aufnahmen öffnen"
+    "work_through_garden": "Garden-Warteschlange durchgehen"
   },
   "review_session": {
     "position": "{position} von {total}",

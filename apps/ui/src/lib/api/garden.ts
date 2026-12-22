@@ -5,6 +5,9 @@ export type GardenCapture = components['schemas']['GardenCaptureResponse'];
 type GardenPage = components['schemas']['GardenCapturePage'];
 export type GardenIdentificationStatus = components['schemas']['GardenIdentificationStatus'];
 export type GardenIdentifyRequest = components['schemas']['GardenIdentifyRequest'];
+export type GardenSecondOpinionRequest = components['schemas']['GardenSecondOpinionRequest'];
+export type GardenSecondOpinionSource = GardenSecondOpinionRequest['source'];
+export type GardenSecondOpinionResponse = components['schemas']['GardenSecondOpinionResponse'];
 export type GardenMotionStatus = components['schemas']['GardenMotionStatus'];
 
 export async function fetchGardenMotion(signal: AbortSignal): Promise<GardenMotionStatus> {
@@ -76,6 +79,22 @@ export async function installGardenModel(variant: GardenIdentifyRequest['variant
 
 export async function identifyGarden(id: string, request: GardenIdentifyRequest): Promise<GardenCapture> {
     return handleResponse<GardenCapture>(await apiFetch(`${API_BASE}/garden/${encodeURIComponent(id)}/identify`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request), timeoutMs: 160000 }));
+}
+
+export async function requestGardenSecondOpinion(
+    id: string,
+    request: GardenSecondOpinionRequest,
+    signal?: AbortSignal
+): Promise<GardenSecondOpinionResponse> {
+    return handleResponse<GardenSecondOpinionResponse>(
+        await apiFetch(`${API_BASE}/garden/${encodeURIComponent(id)}/second-opinion`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(request),
+            signal,
+            timeoutMs: 160000
+        })
+    );
 }
 
 export async function reviewGardenIdentification(id: string, action: 'accept' | 'dismiss'): Promise<GardenCapture> {

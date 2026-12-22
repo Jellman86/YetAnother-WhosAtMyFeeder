@@ -217,7 +217,8 @@
     "revert": "Meine Artenkorrektur entfernen",
     "chosen_by_you": "Art von Ihnen ausgewählt",
     "pick": "Art auswählen",
-    "chosen_by_owner": "Art vom Besitzer ausgewählt"
+    "chosen_by_owner": "Art vom Besitzer ausgewählt",
+    "confirm_and_save": "Bestätigen & Art speichern"
   },
   "entry_dismiss_mixed": "Die Aufnahmen hier haben unterschiedliche Prüfstatus. Verwerfen Sie sie einzeln.",
   "capture_link_unavailable": "Diese Gartenaufnahme ist nicht mehr verfügbar oder wird hier nicht geteilt.",
@@ -254,5 +255,20 @@
   "confidence_high": "Weniger Vorschläge",
   "naming_low": "Benennt mehr",
   "naming_high": "Benennt weniger",
-  "capture_label": "Gartenaufnahme"
+  "capture_label": "Gartenaufnahme",
+  "confirmed_and_named": "Bestätigt und als {name} benannt.",
+  "second_opinion": {
+    "title": "Anderes Modell fragen",
+    "help": "Prüfen Sie dieses Foto mit einem anderen Modell, ohne den Eintrag zu ändern, bis Sie eine Art auswählen.",
+    "ask_ai": "KI fragen",
+    "asking_ai": "KI wird gefragt…",
+    "ask_whole": "SpeciesNet Gesamtfoto",
+    "ask_crop": "SpeciesNet Tierausschnitt",
+    "checking": "Foto wird geprüft…",
+    "running": "Das Foto wird mit dem gewählten Modell geprüft…",
+    "failed": "Zweitmeinung konnte nicht abgerufen werden. Bitte erneut versuchen.",
+    "use_species": "{name} verwenden",
+    "search_catalogue": "Katalog durchsuchen",
+    "no_candidates": "Aus diesem Foto konnte keine Tierart vorgeschlagen werden."
+  }
 }

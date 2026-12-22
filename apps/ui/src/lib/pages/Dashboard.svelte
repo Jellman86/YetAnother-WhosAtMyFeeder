@@ -3,7 +3,7 @@
     import { settingsPartPath } from '../settings/settings-route';
     import { onMount, untrack, type Snippet } from 'svelte';
     import LazyModal from '../components/LazyModal.svelte';
-    import { loadGardenCaptureModal, loadReviewQueueModal, loadSpeciesDetailModal } from '../components/lazy-dialogs';
+    import { loadGardenCaptureModal, loadGardenReviewQueueModal, loadReviewQueueModal, loadSpeciesDetailModal } from '../components/lazy-dialogs';
     import DailyHistogram from '../components/DailyHistogram.svelte';
     import TopVisitors from '../components/TopVisitors.svelte';
     import FieldLog from '../components/FieldLog.svelte';
@@ -451,10 +451,56 @@
     }, DETECTION_REFRESH_DEBOUNCE_MS);
 
     const GARDEN_QUEUE_PREVIEW_LIMIT = 4;
+    const GARDEN_SESSION_READ_LIMIT = 200;
     let gardenReviewVisits = $state.raw<GardenServerVisit[]>([]);
     let gardenReviewTotal = $state(0);
     let gardenReviewStatus = $state<ReadingStatus>('loading');
     let gardenReviewWindow = $state.raw<{ start: string; end: string } | null>(null);
+    let gardenSessionOpen = $state(false);
+    let gardenSessionVisits = $state.raw<GardenServerVisit[]>([]);
+    let gardenSessionMoreWaiting = $state(0);
+    let gardenSessionWindow = $state.raw<{ start: string; end: string } | null>(null);
+    let gardenSessionOpening = false;
+    let gardenSessionRequest = 0;
+
+    async function openGardenReviewSession(): Promise<void> {
+        if (!gardenOwner || gardenSessionOpening) return;
+        gardenSessionOpening = true;
+        const request = ++gardenSessionRequest;
+        try {
+            const { value } = await readDeskDay(
+                async (window) => {
+                    const start = window.start.toISOString();
+                    const end = window.end.toISOString();
+                    const page = await fetchGardenVisits(
+                        { start, end, status: 'needs_review', order: 'oldest', limit: GARDEN_SESSION_READ_LIMIT }
+                    );
+                    return { page, start, end };
+                },
+                ({ start }) => [start]
+            );
+            if (request !== gardenSessionRequest) return;
+            gardenSessionVisits = value.page.visits;
+            gardenSessionMoreWaiting = Math.max(value.page.total - value.page.visits.length, 0);
+            gardenSessionWindow = { start: value.start, end: value.end };
+            gardenSessionOpen = true;
+        } catch (e) {
+            if (request !== gardenSessionRequest) return;
+            if (e instanceof DayTurnedError) rollOverIfNewDay();
+            else toastStore.show(getErrorMessage(e), 'error');
+        } finally {
+            gardenSessionOpening = false;
+        }
+    }
+
+    function closeGardenReviewSession(): void {
+        gardenSessionOpen = false;
+        gardenSessionVisits = [];
+        gardenSessionMoreWaiting = 0;
+        gardenSessionWindow = null;
+        loadGardenQueue();
+        void loadSummary();
+    }
 
     const gardenQueueLoader = createObservationProjectionLoader({
         fetch: (signal) => readDeskDay(
@@ -506,6 +552,8 @@
             return;
         }
         gardenQueueLoader.invalidate();
+        gardenSessionRequest += 1;
+        gardenSessionOpen = false;
     });
 
     $effect(() => {
@@ -825,6 +873,8 @@
         gardenQueueLoader.invalidate();
         speciesChecksLoader.invalidate();
         reviewSessionRequest += 1;
+        gardenSessionRequest += 1;
+        gardenSessionOpen = false;
         void loadSummary();
         if (birdnetEnabled) void audioSummaryLoader.load();
         loadReviewQueue();
@@ -1102,8 +1152,8 @@
                     onreview={openRecord}
                     onreviewall={() => void openReviewSession()}
                     ongardenreview={(visit) => gardenViewer.open(visit, undefined, gardenReviewWindow ? { ...gardenReviewWindow, status: 'needs_review' } : { status: 'needs_review' })}
+                    ongardenreviewall={() => void openGardenReviewSession()}
                     onretrygarden={retryGardenQueue}
-                    onopengardenqueue={() => onnavigate?.('/events?visitors=garden&garden_review=pending')}
                     onopenchecks={() => onnavigate?.(speciesChecksLink(deskKind))}
                     onretrychecks={() => loadSpeciesChecks({ retry: true })}
                     onkept={speciesKept}
@@ -1246,6 +1296,22 @@
     onundo={undoFromRecord}
     onblocksettled={blockSettledFromRecord}
 />
+
+{#if gardenSessionOpen && gardenOwner}
+    <LazyModal loader={loadGardenReviewQueueModal} onclose={closeGardenReviewSession}>
+        {#snippet children(GardenReviewQueueModal)}
+            <GardenReviewQueueModal
+                visits={gardenSessionVisits}
+                moreWaiting={gardenSessionMoreWaiting}
+                setAside={Boolean(gardenViewer.capture || video)}
+                onclose={closeGardenReviewSession}
+                onchanged={() => { loadGardenQueue(); void loadSummary(); }}
+                onopenrecord={(visit) => gardenViewer.open(visit, undefined, gardenSessionWindow ? { ...gardenSessionWindow, status: 'needs_review' } : { status: 'needs_review' })}
+                onplay={playGardenClip}
+            />
+        {/snippet}
+    </LazyModal>
+{/if}
 
 {#if gardenViewer.capture && gardenAvailable}
     <LazyModal loader={loadGardenCaptureModal} onclose={() => gardenViewer.close()}>

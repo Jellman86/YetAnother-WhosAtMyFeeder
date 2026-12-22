@@ -61,6 +61,7 @@ describe('one record, the same controls wherever it opens', () => {
             '../components/GardenExplorerCard.svelte': 'const canPlay = $derived(Boolean(onplay && canWatchRecordVideo(authStore) && capture.clip_event));',
             '../components/GardenExplorerRow.svelte': 'const canPlay = $derived(Boolean(onplay && canWatchRecordVideo(authStore) && capture.clip_event));',
             '../components/GardenCaptureModal.svelte': 'const canPlay = $derived(Boolean(onplay && canWatchRecordVideo(authStore) && capture.clip_event));',
+            '../components/GardenReviewQueueModal.svelte': 'const canPlay = $derived(Boolean(capture && onplay && canWatchRecordVideo(authStore) && capture.clip_event));',
             '../components/GardenVisitCaptures.svelte': '{#if onplay && canWatchRecordVideo(authStore) && capture.clip_event}'
         };
         for (const [path, rule] of Object.entries(gated)) {
