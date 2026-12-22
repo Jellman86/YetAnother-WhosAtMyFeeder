@@ -230,6 +230,7 @@ audio_detections = Table(
     Column("id", Integer, primary_key=True, autoincrement=True),
     Column("timestamp", TIMESTAMP, nullable=False),
     Column("species", String, nullable=False),
+    Column("scientific_name", String),
     Column("confidence", Float, nullable=False),
     Column("sensor_id", String),
     Column("source_event_id", String),
@@ -248,6 +249,8 @@ audio_detections = Table(
 
 Index("idx_audio_detections_time", audio_detections.c.timestamp)
 Index("idx_audio_detections_sensor", audio_detections.c.sensor_id)
+# A species-name lookup returns scientific_name without visiting the row.
+Index("idx_audio_detections_species", audio_detections.c.species, audio_detections.c.scientific_name)
 Index(
     "idx_audio_detections_source_identity",
     audio_detections.c.source_node,
