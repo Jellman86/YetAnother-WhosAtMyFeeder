@@ -163,9 +163,9 @@ describe('the live stream replaces polling where it announces changes', () => {
         expect(dashboardSource).toContain('announced && canReview ? readSpeciesChecksOnce() : Promise.resolve(true)');
         // Every part of the day, read by the scheduler or by the view itself, reports its failure
         // to the scheduler, and the two scheduled readers share one species-check read.
-        expect(dashboardSource.match(/settled: \(\) => reportDayRead\(\)/g) ?? []).toHaveLength(2);
+        expect(dashboardSource.match(/settled: \(\) => reportDayRead\(\)/g) ?? []).toHaveLength(3);
         expect(dashboardSource).toContain('settled: () => { summaryLoading = false; reportDayRead(); }');
-        expect(dashboardSource).toContain('return !dayReadFailed.summary && !dayReadFailed.checks && !dayReadFailed.queue;');
+        expect(dashboardSource).toContain('return !dayReadFailed.summary && !dayReadFailed.checks && !dayReadFailed.queue && !dayReadFailed.gardenQueue;');
         expect(dashboardSource).toContain('const readSpeciesChecksOnce = createSingleFlightRunner(() => speciesChecksLoader.load());');
         expect(recentAudioSource).toContain('async function loadAudio(): Promise<boolean> { return audioLoader.load(); }');
         expect(dashboardSource).toContain('quietMs: REFRESH_CADENCE_MS.liveSafetyRead,');
