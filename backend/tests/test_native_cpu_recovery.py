@@ -70,7 +70,7 @@ async def classify(recovery, priority="live", timeout=1):
     return await recovery.run(
         priority=priority,
         timeout_seconds=timeout,
-        payload={"image_b64": "unused", "camera_name": None, "model_id": None},
+        payload={"image_rgb": b"\x00\x00\x00", "width": 1, "height": 1, "camera_name": None, "model_id": None},
     )
 
 
@@ -638,7 +638,7 @@ async def test_caller_cancellation_allows_later_same_workload_to_recover(tmp_pat
         payload = (
             {"video_path": "/tmp/unused.mp4", "stride": 5, "max_frames": 3}
             if priority == "video"
-            else {"image_b64": "unused", "camera_name": None, "model_id": None}
+            else {"image_rgb": b"\x00\x00\x00", "width": 1, "height": 1, "camera_name": None, "model_id": None}
         )
         return await runner.run(priority=priority, timeout_seconds=5, payload=payload)
 
@@ -763,7 +763,7 @@ async def test_queued_live_recovery_runs_before_earlier_background_work(tmp_path
         return await runner.run(
             priority=priority,
             timeout_seconds=5,
-            payload={"image_b64": "unused", "camera_name": camera, "model_id": None},
+            payload={"image_rgb": b"\x00\x00\x00", "width": 1, "height": 1, "camera_name": camera, "model_id": None},
         )
 
     tasks = [asyncio.create_task(submit("background", "active"))]

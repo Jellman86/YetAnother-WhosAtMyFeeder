@@ -1,5 +1,4 @@
 import asyncio
-import base64
 import io
 from unittest.mock import MagicMock
 
@@ -37,11 +36,12 @@ def test_default_worker_dispatches_wildlife_without_using_bird_model(monkeypatch
     service = MagicMock()
     service.classify_wildlife.return_value = [{"label": "Fox", "score": 0.9}]
     monkeypatch.setattr(classifier_service, "ClassifierService", lambda **_: service)
-    payload = io.BytesIO()
-    Image.new("RGB", (8, 8)).save(payload, format="PNG")
+    frame = Image.new("RGB", (8, 8), (1, 2, 3))
     classify = _build_default_classify_fn()
     result = classify(
-        image_b64=base64.b64encode(payload.getvalue()).decode(),
+        image_rgb=frame.tobytes(),
+        width=8,
+        height=8,
         camera_name=None,
         model_id=None,
         model_kind="wildlife",
@@ -49,6 +49,10 @@ def test_default_worker_dispatches_wildlife_without_using_bird_model(monkeypatch
     )
     assert result[0]["label"] == "Fox"
     service.classify.assert_not_called()
+    sent = service.classify_wildlife.call_args.args[0]
+    assert sent.mode == "RGB"
+    assert sent.size == frame.size
+    assert sent.tobytes() == frame.tobytes()
     assert service.classify_wildlife.call_args.kwargs["input_context"] == {"is_cropped": True}
 
 
@@ -68,7 +72,9 @@ async def test_worker_protocol_keeps_wildlife_request_kind_and_context():
         request_id="req",
         work_id="work",
         lease_token=1,
-        image_b64="payload",
+        image_rgb=b"\x00\x00\x00",
+        width=1,
+        height=1,
         camera_name=None,
         model_id=None,
         model_kind="wildlife",
@@ -134,9 +140,9 @@ async def test_classifier_worker_process_handles_classify_request():
     writer = _MemoryWriter()
     seen: list[tuple[str | None, str | None]] = []
 
-    def _classify_fn(*, image_b64: str, camera_name: str | None, model_id: str | None):
+    def _classify_fn(*, image_rgb: bytes, width: int, height: int, camera_name: str | None, model_id: str | None):
         seen.append((camera_name, model_id))
-        assert image_b64 == "payload"
+        assert (width, height, image_rgb) == (1, 1, b"\x00\x00\x00")
         return [{"label": "Robin", "score": 0.92}]
 
     process = ClassifierWorkerProcess(
@@ -156,7 +162,9 @@ async def test_classifier_worker_process_handles_classify_request():
                 request_id="req-1",
                 work_id="live-1",
                 lease_token=4,
-                image_b64="payload",
+                image_rgb=b"\x00\x00\x00",
+                width=1,
+                height=1,
                 camera_name="front",
                 model_id="default",
             )
@@ -176,9 +184,9 @@ async def test_classifier_worker_process_handles_classify_request_with_input_con
     writer = _MemoryWriter()
     seen: list[tuple[str | None, str | None]] = []
 
-    def _classify_fn(*, image_b64: str, camera_name: str | None, model_id: str | None):
+    def _classify_fn(*, image_rgb: bytes, width: int, height: int, camera_name: str | None, model_id: str | None):
         seen.append((camera_name, model_id))
-        assert image_b64 == "payload"
+        assert (width, height, image_rgb) == (1, 1, b"\x00\x00\x00")
         return [{"label": "Robin", "score": 0.92}]
 
     process = ClassifierWorkerProcess(
@@ -198,7 +206,9 @@ async def test_classifier_worker_process_handles_classify_request_with_input_con
                 request_id="req-1",
                 work_id="live-1",
                 lease_token=4,
-                image_b64="payload",
+                image_rgb=b"\x00\x00\x00",
+                width=1,
+                height=1,
                 camera_name="front",
                 model_id="default",
                 input_context={"is_cropped": True},
@@ -219,9 +229,11 @@ async def test_classifier_worker_process_forwards_input_context_to_new_callback_
     writer = _MemoryWriter()
     seen: list[dict | None] = []
 
-    def _classify_fn(*, image_b64: str, camera_name: str | None, model_id: str | None, input_context=None):
+    def _classify_fn(
+        *, image_rgb: bytes, width: int, height: int, camera_name: str | None, model_id: str | None, input_context=None
+    ):
         seen.append(input_context)
-        assert image_b64 == "payload"
+        assert (width, height, image_rgb) == (1, 1, b"\x00\x00\x00")
         return [{"label": "Robin", "score": 0.92}]
 
     process = ClassifierWorkerProcess(
@@ -241,7 +253,9 @@ async def test_classifier_worker_process_forwards_input_context_to_new_callback_
                 request_id="req-1",
                 work_id="live-1",
                 lease_token=4,
-                image_b64="payload",
+                image_rgb=b"\x00\x00\x00",
+                width=1,
+                height=1,
                 camera_name="front",
                 model_id="default",
                 input_context={"is_cropped": True},
@@ -281,7 +295,9 @@ async def test_classifier_worker_process_emits_structured_error():
                 request_id="req-2",
                 work_id="live-2",
                 lease_token=5,
-                image_b64="payload",
+                image_rgb=b"\x00\x00\x00",
+                width=1,
+                height=1,
                 camera_name=None,
                 model_id=None,
             )
@@ -339,7 +355,9 @@ async def test_classifier_worker_process_emits_runtime_recovery_event():
                 request_id="req-3",
                 work_id="live-3",
                 lease_token=6,
-                image_b64="payload",
+                image_rgb=b"\x00\x00\x00",
+                width=1,
+                height=1,
                 camera_name="front",
                 model_id="default",
             )
@@ -610,3 +628,12 @@ async def test_windows_pipe_reader_rejects_oversize_frame_without_unbounded_read
     with pytest.raises(ValueError, match="stream limit"):
         await reader.readline()
     assert stream.tell() == 9
+
+
+@pytest.mark.asyncio
+async def test_windows_pipe_reader_refuses_a_short_image():
+    from app.services.classifier_worker_process import _WindowsStdinReader
+
+    reader = _WindowsStdinReader(io.BytesIO(b"\x00\x01"))
+    with pytest.raises(EOFError, match="cut short"):
+        await reader.readexactly(3)

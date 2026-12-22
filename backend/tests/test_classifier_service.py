@@ -315,7 +315,9 @@ async def test_native_crash_routes_same_image_to_isolated_cpu_without_loading_pa
     assert await service._run_supervised_inference(priority, Image.new("RGB", (4, 4)), None, None)
     arguments = service._native_cpu_recovery.run.call_args.kwargs
     assert arguments["priority"] == priority
-    assert arguments["payload"]["image_b64"]
+    assert arguments["payload"]["width"] == 4
+    assert arguments["payload"]["height"] == 4
+    assert len(arguments["payload"]["image_rgb"]) == 4 * 4 * 3
     assert arguments["timeout_seconds"] <= (30 if priority == "live" else 45)
     service._classify_in_process_as_last_resort.assert_not_awaited()
 
