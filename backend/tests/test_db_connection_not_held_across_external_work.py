@@ -1,10 +1,10 @@
 """A pooled connection must not be carried through external work.
 
-The pool holds five connections and serves every request. A handler that keeps
-one while it waits on Frigate, iNaturalist, a weather API, an LLM or model
-inference removes a fifth of the server's capacity for the duration. A handful
-of those at once is what produced the 17.8 s acquire waits, the ten-second
-request timeouts and the dashboard that would not load.
+The pool holds fifteen connections by default and serves every request. A handler
+that keeps one while it waits on Frigate, iNaturalist, a weather API, an LLM or
+model inference leaves the others waiting for the duration. A handful of those
+at once is what produced the 17.8 s acquire waits, the ten-second request
+timeouts and the dashboard that would not load.
 
 These tests assert the property directly: at the moment the slow call runs,
 nothing is checked out of the pool.
@@ -294,7 +294,7 @@ async def test_species_filter_does_not_hold_a_connection_across_taxonomy_lookups
     """The species filter resolves names for every species it offers.
 
     On a cache miss each of those is an iNaturalist request with a ten-second
-    timeout, and the handler resolves five at a time — against a pool of five.
+    timeout, and the handler resolves five at a time — against a pool of fifteen.
     Holding a connection across that loop is what made this filter the slowest
     of the three (reported as the Explorer species filter loading slowly, and
     then not loading at all).

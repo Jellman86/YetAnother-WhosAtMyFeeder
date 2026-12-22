@@ -4,7 +4,7 @@ The network guard (#393) stopped lookups waiting on iNaturalist inside a hold,
 but the audio helpers then stopped lending the caller's connection to the
 cache read as well, so a cache-only English lookup opened a second pooled
 connection beside the one the route already held. Quark logged it as
-"Nested DB connection acquire depth=2". With five connections and a dashboard
+"Nested DB connection acquire depth=2". With fifteen connections and a dashboard
 load fanning out a dozen requests, each such request took two.
 """
 

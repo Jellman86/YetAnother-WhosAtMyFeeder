@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from contextlib import asynccontextmanager, contextmanager, closing
 from contextvars import ContextVar
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from types import CodeType
 from typing import Any, Optional, ParamSpec, TypeVar
 from app.utils.system_stats import get_process_uid_gid
@@ -21,7 +21,19 @@ log = structlog.get_logger()
 _P = ParamSpec("_P")
 _R = TypeVar("_R")
 
-DEFAULT_DB_POOL_SIZE = int(os.environ.get("DB_POOL_SIZE", "5"))
+# Fifteen readers can be in a query at once. SQLite WAL allows that, and a dashboard
+# plus a couple of background jobs exhaust a pool of five as soon as one read is slow.
+# Each connection still carries its own 64 MB page cache, so this is a memory trade.
+DB_POOL_SIZE_DEFAULT = 15
+
+
+def configured_db_pool_size(environ: Mapping[str, str] | None = None) -> int:
+    """Pool size from ``DB_POOL_SIZE``, otherwise :data:`DB_POOL_SIZE_DEFAULT`."""
+    source = os.environ if environ is None else environ
+    return int(source.get("DB_POOL_SIZE", str(DB_POOL_SIZE_DEFAULT)))
+
+
+DEFAULT_DB_POOL_SIZE = configured_db_pool_size()
 DEFAULT_DB_BUSY_TIMEOUT_MS = int(os.environ.get("DB_BUSY_TIMEOUT_MS", "30000"))
 DB_POOL_SLOW_ACQUIRE_WARN_MS = float(os.environ.get("DB_POOL_SLOW_ACQUIRE_WARN_MS", "250"))
 # Window (seconds) over which `acquire_wait_max_ms` reflects recent waits.
@@ -32,8 +44,8 @@ DB_POOL_WAIT_WINDOW_SECONDS = float(os.environ.get("DB_POOL_WAIT_WINDOW_SECONDS"
 DB_POOL_WAIT_SAMPLE_CAP = int(os.environ.get("DB_POOL_WAIT_SAMPLE_CAP", "4096"))
 # A pooled connection exists to run statements, not to be carried through
 # network calls or inference. Anything holding one for longer than this is
-# almost certainly doing work that does not need it, and on a five-connection
-# pool a handful of such holds starve every other request.
+# almost certainly doing work that does not need it, and on the default
+# fifteen-connection pool a handful of such holds starve every other request.
 DB_POOL_SLOW_HOLD_WARN_MS = float(os.environ.get("DB_POOL_SLOW_HOLD_WARN_MS", "1000"))
 # Upper bound on waiting for a connection. It exists to turn an unbounded hang
 # into a diagnosable failure, not to shed load, so it is deliberately generous:
@@ -1026,7 +1038,7 @@ def pooled_connection_held() -> bool:
     """Whether the calling task is currently holding a pooled connection.
 
     Work that can wait on the network, a taxonomy provider or an LLM, asks this
-    before doing so, because carrying one of five connections through that wait
+    before doing so, because carrying one of the pool's connections through that wait
     starves every other caller (#300, #392).
     """
     return _acquire_depth.get() > 0

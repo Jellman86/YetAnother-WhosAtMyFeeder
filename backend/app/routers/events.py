@@ -721,7 +721,7 @@ async def _event_filter_options(
             return cached
     # Names are resolved without a connection. Each species that is not yet
     # cached costs an iNaturalist request with a ten-second timeout, five at a
-    # time, against a pool of five — so the connection is released around the
+    # time, against a pool of fifteen — so the connection is released around the
     # whole loop and each cache read takes its own.
     async with get_db() as db:
         repo = DetectionRepository(db)
@@ -1231,7 +1231,7 @@ async def present_events(
         manual_observation_metadata = await ManualObservationRepository(db).metadata_by_event_ids(event_ids)
 
     # Asking Frigate about every event on the page is a network round trip per
-    # event, and the pool has five connections. Holding one across that made a
+    # event, and the pool has fifteen connections. Holding one across that made a
     # busy page block everything else needing the database, which is what an
     # owner experienced as the whole interface being slow (#300). The rows are
     # already read, so the connection is given back first.

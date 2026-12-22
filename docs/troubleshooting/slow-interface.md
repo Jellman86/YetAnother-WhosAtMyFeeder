@@ -8,13 +8,13 @@ page requests need separate checks in [Diagnostics](diagnostics.md).
 
 ## What is happening
 
-YA-WAMF keeps a small pool of database connections (five by default) and serves every request from
+YA-WAMF keeps a pool of database connections (fifteen by default) and serves every request from
 it. A request is meant to hold one only while it is running statements. If something holds one
 while it waits on Frigate, on the weather archive, on iNaturalist, on an AI model or on image
 classification, that connection is unavailable to everyone else for as long as that call takes.
 
-With five connections, a handful of those at once leaves nothing for the page you are looking at.
-Requests queue, the browser times out, and the live-updates stream drops with them.
+With fifteen connections, a handful of long holds at once still leaves nothing for the page you are
+looking at. Requests queue, the browser times out, and the live-updates stream drops with them.
 
 ## Confirming it
 
@@ -47,7 +47,7 @@ do not affect health status.
 The backend log carries the same information:
 
 ```
-Slow DB connection hold   held_ms=12043.2  held_by=app.routers.ai:analyze_event  pool_size=5
+Slow DB connection hold   held_ms=12043.2  held_by=app.routers.ai:analyze_event  pool_size=15
 ```
 
 ## What to do
@@ -63,8 +63,8 @@ blocked by one offender. Consider whether background work is set too high:
   The legacy `video_classification_max_concurrent` field is ignored. Start with one and compare
   queue waiting ages, memory and database holds before increasing it. See
   [maintenance settings](../setup/configuration.md#maintenance).
-- `DB_POOL_SIZE` raises the pool itself. Each connection carries its own 64 MB page cache, so five
-  connections is roughly 320 MB of headroom; raising it costs memory in proportion, and SQLite does
+- `DB_POOL_SIZE` raises the pool itself. Each connection carries its own 64 MB page cache, so fifteen
+  connections is roughly 960 MB of headroom; raising it costs memory in proportion, and SQLite does
   not write faster with more connections.
 
 Durable ingestion uses an unbounded database-acquisition wait so this pool timeout does not

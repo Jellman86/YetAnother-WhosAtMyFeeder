@@ -199,7 +199,7 @@ async def backfill_catalog_identity_in_short_holds(
 
     Resolving a name means consulting the catalogue, which is not this
     database, and there can be hundreds of names on an older install. Holding
-    one of the pool's five connections for the whole pass, at startup, put the
+    one of the pool's fifteen connections for the whole pass, at startup, put the
     backfill in front of the dashboard's first load on every restart.
     """
     from app.database import get_db

@@ -1,6 +1,6 @@
 """A name lookup must never wait on iNaturalist while a pooled connection is held.
 
-The pool has five connections. Eleven call sites handed one to the taxonomy
+The pool has fifteen connections by default. Eleven call sites handed one to the taxonomy
 lookup and let it go to the network with a ten second timeout, so one uncached
 species could stall everything else needing the database (#392, and the same
 disease as #300). Rather than rewrite every caller, the lookup itself now knows
