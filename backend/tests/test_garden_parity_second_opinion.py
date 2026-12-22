@@ -196,6 +196,38 @@ async def test_garden_second_opinion_ai_works_on_pending_without_mutating_and_re
         assert after.owner_identification is None
 
 
+@pytest.mark.asyncio
+async def test_garden_second_opinion_ai_surfaces_provider_error_cleanly(monkeypatch):
+    from app.services.ai_service import AIAnalysisError
+
+    await _seed_pending("ai-error-1", has_snapshot=1)
+    monkeypatch.setattr(settings.llm, "enabled", True)
+    monkeypatch.setattr(settings.llm, "provider", "openrouter")
+    monkeypatch.setattr(settings.llm, "model", "openrouter/free")
+    monkeypatch.setattr(settings.llm, "api_key", "test-key")
+
+    sample_bytes = _sample_jpeg()
+
+    async def fake_snapshot(capture_id: str) -> bytes:
+        assert capture_id == "ai-error-1"
+        return sample_bytes
+
+    async def fake_analyze_images(prompt: str, images: list[tuple[bytes, str]], feature: str = "analysis"):
+        return AIAnalysisError(
+            "No provider is currently available for 'openrouter/free'.",
+            http_status_hint=503,
+            retryable=True,
+        )
+
+    monkeypatch.setattr(garden_capture_service, "snapshot", fake_snapshot)
+    monkeypatch.setattr(ai_service, "analyze_images", fake_analyze_images)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post("/api/garden/ai-error-1/second-opinion", json={"source": "ai"})
+        assert resp.status_code == 503
+        assert resp.json()["detail"] == "No provider is currently available for 'openrouter/free'."
+
+
 def test_parse_ai_garden_candidates_handles_variants():
     summary, items = _parse_ai_garden_candidates(
         "Small reddish mammal with bushy tail.\nCANDIDATES: Red Fox (Vulpes vulpes) | Domestic Cat (Felis catus)"

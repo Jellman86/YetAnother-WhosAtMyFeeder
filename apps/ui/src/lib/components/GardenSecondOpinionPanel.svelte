@@ -145,7 +145,7 @@
                 <button
                     type="button"
                     class="btn btn-secondary min-h-11 px-3 text-xs"
-                    disabled={busy || loadingSource !== null || !photoReady || Boolean(identification?.busy)}
+                    disabled={busy || loadingSource !== null || !photoReady}
                     onclick={() => void ask('speciesnet_4.0.3b')}
                     data-garden-second-opinion-whole
                 >
@@ -158,7 +158,7 @@
                 <button
                     type="button"
                     class="btn btn-secondary min-h-11 px-3 text-xs"
-                    disabled={busy || loadingSource !== null || !photoReady || Boolean(identification?.busy)}
+                    disabled={busy || loadingSource !== null || !photoReady}
                     onclick={() => void ask('speciesnet_4.0.3a')}
                     data-garden-second-opinion-crop
                 >
