@@ -274,6 +274,91 @@ def test_native_load_uses_its_own_weights_for_catalogue_labels(
     model.cleanup()
 
 
+def test_a_repeated_lookup_does_not_reopen_the_catalogue_and_returns_a_copy(catalogue, monkeypatch):
+    from app.services import catalogue_labels
+
+    catalogue_labels._LABEL_CACHE.clear()
+    calls = {"n": 0}
+    real_connect = sqlite3.connect
+
+    def counting(path, *args, **kwargs):
+        calls["n"] += 1
+        return real_connect(path, *args, **kwargs)
+
+    monkeypatch.setattr(catalogue_labels.sqlite3, "connect", counting)
+    first = catalogue_labels_for_model("sha-complete", catalog_path=catalogue)
+    second = catalogue_labels_for_model("sha-complete", catalog_path=catalogue)
+
+    assert calls["n"] == 1
+    assert first == second == ["Prunella modularis", "Erithacus rubecula", "Nothing resolved this"]
+    assert first is not second
+    first.append("mutated")
+    assert catalogue_labels_for_model("sha-complete", catalog_path=catalogue) == [
+        "Prunella modularis",
+        "Erithacus rubecula",
+        "Nothing resolved this",
+    ]
+    assert calls["n"] == 1
+
+
+def test_an_incomplete_catalogue_is_not_cached(catalogue, monkeypatch):
+    from app.services import catalogue_labels
+
+    catalogue_labels._LABEL_CACHE.clear()
+    calls = {"n": 0}
+    real_connect = sqlite3.connect
+
+    def counting(path, *args, **kwargs):
+        calls["n"] += 1
+        return real_connect(path, *args, **kwargs)
+
+    monkeypatch.setattr(catalogue_labels.sqlite3, "connect", counting)
+    assert catalogue_labels_for_model("sha-short", catalog_path=catalogue) is None
+    assert catalogue_labels_for_model("sha-short", catalog_path=catalogue) is None
+    assert calls["n"] == 2
+
+
+def test_a_changed_catalogue_or_its_journal_is_read_again(catalogue, monkeypatch):
+    from app.services import catalogue_labels
+
+    catalogue_labels._LABEL_CACHE.clear()
+    calls = {"n": 0}
+    real_connect = sqlite3.connect
+
+    def counting(path, *args, **kwargs):
+        calls["n"] += 1
+        return real_connect(path, *args, **kwargs)
+
+    monkeypatch.setattr(catalogue_labels.sqlite3, "connect", counting)
+    assert catalogue_labels_for_model("sha-complete", catalog_path=catalogue)[0] == "Prunella modularis"
+    assert calls["n"] == 1
+
+    journal = catalogue.parent / (catalogue.name + "-journal")
+    journal.write_bytes(b"write-in-progress")
+    # A rollback journal must not be answered from the committed cache. A
+    # read-only open cannot apply one, so the lookup declines until it is gone.
+    assert catalogue_labels_for_model("sha-complete", catalog_path=catalogue) is None
+    assert calls["n"] == 2
+    journal.unlink()
+    assert catalogue_labels_for_model("sha-complete", catalog_path=catalogue)[0] == "Prunella modularis"
+    # Opening the catalogue beside a journal can rewrite the header, so the
+    # committed file may be read once more once the journal is gone.
+    reads_after_journal = calls["n"]
+
+    with sqlite3.connect(catalogue) as connection:
+        connection.execute(
+            "UPDATE model_output_taxa SET source_label = 'Sylvia atricapilla' "
+            "WHERE model_artifact_id = 1 AND output_index = 0"
+        )
+
+    before_reread = calls["n"]
+    assert catalogue_labels_for_model("sha-complete", catalog_path=catalogue)[0] == "Sylvia atricapilla"
+    assert calls["n"] == before_reread + 1
+    assert catalogue_labels_for_model("sha-complete", catalog_path=catalogue)[0] == "Sylvia atricapilla"
+    assert calls["n"] == before_reread + 1
+    assert reads_after_journal >= 2
+
+
 def test_native_load_retains_file_fallback_for_incomplete_catalogue(native_loader, catalogue, monkeypatch, tmp_path):
     weights = tmp_path / "weights"
     weights.write_bytes(b"incompletely mapped model")

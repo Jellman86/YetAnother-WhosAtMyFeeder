@@ -288,3 +288,79 @@ async def test_review_queue_cache_leader_cancellation_does_not_abort_waiter():
     release.set()
     assert await waiter == {"items": ["ok"]}
     assert runs == 1
+
+
+@pytest.mark.asyncio
+async def test_rapid_invalidation_runs_one_compute_and_cancels_abandoned_work():
+    cache = ReviewQueueCache(ttl_seconds=30.0)
+    current = 0
+    peak = 0
+    started = asyncio.Event()
+    cancelled_computes = 0
+
+    async def compute():
+        nonlocal current, peak, cancelled_computes
+        current += 1
+        peak = max(peak, current)
+        started.set()
+        try:
+            await asyncio.sleep(30)
+            return {"items": ["late"]}
+        except asyncio.CancelledError:
+            cancelled_computes += 1
+            raise
+        finally:
+            current -= 1
+
+    for _ in range(5):
+        started.clear()
+        caller = asyncio.create_task(cache.get_or_compute(("k",), compute))
+        await started.wait()
+        # The browser gave up, then the edit invalidated the queue.
+        caller.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+        cache.invalidate()
+        await asyncio.sleep(0)
+
+    await asyncio.sleep(0.02)
+    assert peak == 1
+    assert cache.max_active_computes == 1
+    assert current == 0
+    assert cancelled_computes == 5
+    leftover = [
+        task
+        for task in asyncio.all_tasks()
+        if task is not asyncio.current_task() and not task.done() and task.get_name().startswith("review-queue")
+    ]
+    assert leftover == []
+    pending = [flight for flight in cache._in_flight.values() if flight.task is not None and not flight.task.done()]
+    assert pending == []
+
+
+@pytest.mark.asyncio
+async def test_invalidation_lets_a_waiting_caller_finish_then_reads_again():
+    cache = ReviewQueueCache(ttl_seconds=30.0)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    runs = 0
+
+    async def compute():
+        nonlocal runs
+        runs += 1
+        started.set()
+        await release.wait()
+        return {"version": runs}
+
+    waiting = asyncio.create_task(cache.get_or_compute(("k",), compute))
+    await started.wait()
+    cache.invalidate()
+    release.set()
+    assert await waiting == {"version": 1}
+
+    started.clear()
+    release.set()
+    fresh = await cache.get_or_compute(("k",), compute)
+    assert fresh == {"version": 2}
+    assert runs == 2
+    assert cache.max_active_computes == 1

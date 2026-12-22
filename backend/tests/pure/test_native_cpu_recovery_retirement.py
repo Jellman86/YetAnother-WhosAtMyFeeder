@@ -127,7 +127,7 @@ async def test_retire_released_closes_worker_clears_state_without_recording_faul
     result = await runner.run(
         priority="live",
         timeout_seconds=5,
-        payload={"image_b64": "unused", "camera_name": None, "model_id": None},
+        payload={"image_rgb": b"\x00\x00\x00", "width": 1, "height": 1, "camera_name": None, "model_id": None},
     )
     assert result
     assert runner.snapshot()["live"]["status"] == "degraded"
@@ -168,7 +168,7 @@ async def test_retire_released_is_noop_when_inactive_or_different_profile(tmp_pa
     await runner.run(
         priority="live",
         timeout_seconds=5,
-        payload={"image_b64": "unused", "camera_name": None, "model_id": None},
+        payload={"image_rgb": b"\x00\x00\x00", "width": 1, "height": 1, "camera_name": None, "model_id": None},
     )
     # Different profile must NOT retire the active recovery worker.
     other_profile = PROFILE | {"model_id": "different-model"}
@@ -192,7 +192,7 @@ async def test_retire_released_clears_failed_recovery_state_even_without_running
         await runner.run(
             priority="live",
             timeout_seconds=5,
-            payload={"image_b64": "unused", "camera_name": None, "model_id": None},
+            payload={"image_rgb": b"\x00\x00\x00", "width": 1, "height": 1, "camera_name": None, "model_id": None},
         )
     assert runner._worker is None
     assert runner.snapshot()["live"]["status"] == "failed"
@@ -370,7 +370,9 @@ async def test_supervisor_restart_pool_clears_quarantine_exit_reason_only_when_r
                 priority="live",
                 work_id="w1",
                 lease_token=1,
-                image_b64="unused",
+                image_rgb=b"\x00\x00\x00",
+                width=1,
+                height=1,
                 camera_name=None,
                 model_id=None,
             )
@@ -419,7 +421,7 @@ async def test_retire_released_rejects_queued_and_post_release_waiters_without_r
         return _BlockingCpuWorker()
 
     runner = NativeCpuRecovery(lambda: dict(PROFILE), policy, worker_factory=worker_factory)
-    payload = {"image_b64": "unused", "camera_name": None, "model_id": None}
+    payload = {"image_rgb": b"\x00\x00\x00", "width": 1, "height": 1, "camera_name": None, "model_id": None}
 
     first_task = asyncio.create_task(runner.run(priority="live", timeout_seconds=5, payload=payload))
     await first_in_flight.wait()

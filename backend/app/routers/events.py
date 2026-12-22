@@ -1151,46 +1151,95 @@ async def get_events(
         if hide_camera_names:
             camera = None
 
-    species_ids = await bird_taxon_members(taxon) if taxon else None
+    async def _compute() -> tuple[list[DetectionResponse] | list[dict[str, object]], str | None]:
+        species_ids = await bird_taxon_members(taxon) if taxon else None
 
-    async with get_db() as db:
-        repo = DetectionRepository(db)
+        async with get_db() as db:
+            repo = DetectionRepository(db)
 
-        species_name, taxa_id = parse_species_filter(species)
-        species_name, species_aliases = resolve_species_display_filter_aliases(species_name, taxa_id)
-        # One row past the page says whether another page exists, without a second count query.
-        events = await repo.get_all(
-            limit=limit + 1,
-            offset=offset,
-            start_date=start_datetime,
-            end_date=end_datetime,
-            species=species_name,
-            species_any=species_aliases,
-            taxa_id=taxa_id,
-            camera=camera,
-            sort=sort,
-            include_hidden=include_hidden,
-            hidden_only=only_hidden,
-            favorite_only=favorites,
-            audio_confirmed_only=audio_confirmed_only,
-            public_audio_evidence=not auth.is_owner,
-            multiple_species_only=multiple_species_only and auth.is_owner,
-            owner_confirmed_only=owner_confirmed_only and auth.is_owner,
-            frigate_event=event_id,
-            species_ids=species_ids,
+            species_name, taxa_id = parse_species_filter(species)
+            species_name, species_aliases = resolve_species_display_filter_aliases(species_name, taxa_id)
+            # One row past the page says whether another page exists, without a second count query.
+            events = await repo.get_all(
+                limit=limit + 1,
+                offset=offset,
+                start_date=start_datetime,
+                end_date=end_datetime,
+                species=species_name,
+                species_any=species_aliases,
+                taxa_id=taxa_id,
+                camera=camera,
+                sort=sort,
+                include_hidden=include_hidden,
+                hidden_only=only_hidden,
+                favorite_only=favorites,
+                audio_confirmed_only=audio_confirmed_only,
+                public_audio_evidence=not auth.is_owner,
+                multiple_species_only=multiple_species_only and auth.is_owner,
+                owner_confirmed_only=owner_confirmed_only and auth.is_owner,
+                frigate_event=event_id,
+                species_ids=species_ids,
+            )
+
+        next_offset: str | None = None
+        if len(events) > limit:
+            events = events[:limit]
+            next_offset = str(offset + limit)
+        presented = await present_events(
+            events,
+            request,
+            auth,
+            fields,
+            include_reading_evidence=bool(event_id or fields),
+            use_availability_cache=not bool(event_id),
         )
+        return presented, next_offset
 
-    if len(events) > limit:
-        events = events[:limit]
-        response.headers[NEXT_OFFSET_HEADER] = str(offset + limit)
-    return await present_events(
-        events,
-        request,
-        auth,
-        fields,
-        include_reading_evidence=bool(event_id or fields),
-        use_availability_cache=not bool(event_id),
+    from app.services.list_read_cache import (
+        events_list_cache,
+        list_read_cache_enabled,
+        list_read_settings_fingerprint,
     )
+
+    if event_id is not None or not list_read_cache_enabled():
+        presented, next_offset = await _compute()
+    else:
+        user_tz = calendar_timezone(request)
+        zone_key = getattr(user_tz, "key", None) or str(user_tz)
+        guest_day_bucket = ""
+        if not auth.is_owner and settings.public_access.enabled:
+            guest_day_bucket = (
+                today_so_far(now=utc_naive_now().replace(tzinfo=timezone.utc), zone=user_tz)[0].date().isoformat()
+            )
+        cache_key = (
+            "events",
+            get_user_language(request),
+            zone_key,
+            guest_day_bucket,
+            list_read_settings_fingerprint(auth.is_owner),
+            limit,
+            offset,
+            start_date,
+            end_date,
+            start_time.isoformat() if start_time is not None else None,
+            end_time.isoformat() if end_time is not None else None,
+            species,
+            camera,
+            taxon,
+            bool(favorites),
+            bool(audio_confirmed_only),
+            bool(multiple_species_only and auth.is_owner),
+            bool(owner_confirmed_only and auth.is_owner),
+            sort,
+            bool(include_hidden),
+            bool(only_hidden),
+            fields,
+        )
+        presented, next_offset = await events_list_cache.get_or_compute(cache_key, _compute)
+
+    if next_offset is not None:
+        response.headers[NEXT_OFFSET_HEADER] = next_offset
+    return presented
 
 
 async def present_events(

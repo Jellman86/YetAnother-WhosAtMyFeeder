@@ -1468,7 +1468,10 @@ stores it (parentheses included when the source writes them), or null when unrec
 
 ### Statistics
 
-- `GET /api/stats/daily-summary` Covers the last 24 hours by default (`window=rolling`). With
+- `GET /api/stats/daily-summary` Covers the last 24 hours by default (`window=rolling`). Identical
+  reads of the same window, language and viewer share one computation and a saved answer for
+  10 seconds. Naming, hiding, deleting or otherwise changing a capture drops that answer.
+  With
   `window=today` it covers today so far: from local midnight (in the zone chosen as in
   [Calendar days](#calendar-days-and-today)) to now. The response names the window it used in
   `window`, `window_start` and `window_end` (UTC). The window is half-open, from `window_start`

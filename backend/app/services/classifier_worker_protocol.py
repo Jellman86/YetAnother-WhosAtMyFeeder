@@ -1,5 +1,7 @@
 import json
-from typing import Any
+from typing import Any, BinaryIO
+
+from PIL import Image
 
 
 _REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
@@ -19,28 +21,82 @@ _REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
         "frame_score",
         "top_label",
     ),
-    "classify": ("worker_generation", "request_id", "work_id", "lease_token", "image_b64"),
+    "classify": ("worker_generation", "request_id", "work_id", "lease_token", "image"),
     "classify_video": ("worker_generation", "request_id", "work_id", "lease_token", "video_path"),
     "shutdown": (),
 }
 
 
-# One limit for both ends of the newline-framed pipe. A high-quality event
-# snapshot is ~3MB of JPEG and ~4MB as base64, and results can carry large
-# diagnostics, so the ceiling is generous - and enforced at encode time so an
-# oversized message fails one request instead of desynchronising the framing
-# and killing the worker (observed live as asyncio LimitOverrunError).
+# One limit for both ends of the newline-framed pipe. A classify request's JSON
+# line names the picture, and its raw RGB bytes follow that line. Results can
+# carry large diagnostics, so the ceiling is generous and enforced before
+# anything is written: an oversized message fails one request instead of
+# desynchronising the framing and killing the worker.
 WORKER_PROTOCOL_STREAM_LIMIT_BYTES = 32 * 1024 * 1024
+CLASSIFIER_IMAGE_CHANNELS = 3
+# A 4K frame is about 25 MB of RGB and fits. Larger than this is refused
+# before a single byte is written or allocated.
+MAX_CLASSIFIER_IMAGE_DIMENSION = 8192
+# Leave room for the JSON line that names the picture, so a frame at this
+# size still fits the stream limit once its header is attached.
+MAX_CLASSIFIER_IMAGE_BYTES = WORKER_PROTOCOL_STREAM_LIMIT_BYTES - 64 * 1024
+
+
+def classifier_image_nbytes(width: int, height: int) -> int:
+    """Byte length of one packed RGB frame, or a refusal if it cannot be sent."""
+    if type(width) is not int or type(height) is not int:
+        raise ValueError("Classifier image dimensions must be integers")
+    if not 1 <= width <= MAX_CLASSIFIER_IMAGE_DIMENSION or not 1 <= height <= MAX_CLASSIFIER_IMAGE_DIMENSION:
+        raise ValueError("Classifier image dimensions exceed their limit")
+    size = width * height * CLASSIFIER_IMAGE_CHANNELS
+    if size > MAX_CLASSIFIER_IMAGE_BYTES:
+        raise ValueError("Classifier image exceeds its limit")
+    return size
+
+
+def frame_rgb_image(image: Image.Image) -> tuple[bytes, int, int]:
+    """Packed RGB bytes for the worker pipe. Other modes are converted first."""
+    rgb = image if image.mode == "RGB" else image.convert("RGB")
+    width, height = rgb.size
+    raw = rgb.tobytes()
+    if len(raw) != classifier_image_nbytes(width, height):
+        raise ValueError("Classifier image byte length does not match its dimensions")
+    return raw, width, height
+
+
+def _require_image_header(value: Any) -> tuple[int, int]:
+    if not isinstance(value, dict) or set(value) != {"width", "height"}:
+        raise ValueError("Classifier image header is invalid")
+    width, height = value["width"], value["height"]
+    classifier_image_nbytes(width, height)
+    return width, height
 
 
 def encode_protocol_message(message: dict[str, Any]) -> bytes:
-    encoded = (json.dumps(message, separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
+    payload = dict(message)
+    image_rgb = payload.pop("image_rgb", None)
+    if payload.get("type") == "classify":
+        width, height = _require_image_header(payload.get("image"))
+        expected = classifier_image_nbytes(width, height)
+        if not isinstance(image_rgb, (bytes, bytearray)) or len(image_rgb) != expected:
+            raise ValueError("Classifier image byte length does not match its dimensions")
+    elif image_rgb is not None:
+        raise ValueError("image bytes belong only on a classify request")
+    encoded = (json.dumps(payload, separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
     if len(encoded) > WORKER_PROTOCOL_STREAM_LIMIT_BYTES:
         raise ValueError(
             f"protocol message of {len(encoded)} bytes exceeds the protocol stream limit "
             f"({WORKER_PROTOCOL_STREAM_LIMIT_BYTES} bytes)"
         )
-    return encoded
+    if image_rgb is None:
+        return encoded
+    framed = encoded + bytes(image_rgb)
+    if len(framed) > WORKER_PROTOCOL_STREAM_LIMIT_BYTES:
+        raise ValueError(
+            f"protocol message of {len(framed)} bytes exceeds the protocol stream limit "
+            f"({WORKER_PROTOCOL_STREAM_LIMIT_BYTES} bytes)"
+        )
+    return framed
 
 
 def decode_protocol_message(raw: bytes | str) -> dict[str, Any]:
@@ -61,7 +117,41 @@ def decode_protocol_message(raw: bytes | str) -> dict[str, Any]:
         if field not in payload:
             raise ValueError(f"protocol message missing required field: {field}")
 
+    if message_type == "classify":
+        _require_image_header(payload["image"])
+
     return payload
+
+
+def _read_exact(stream: BinaryIO, size: int) -> bytes:
+    remaining = size
+    chunks: list[bytes] = []
+    while remaining:
+        chunk = stream.read(remaining)
+        if not chunk:
+            raise EOFError("Classifier image was cut short")
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return b"".join(chunks)
+
+
+def read_worker_message(stream: BinaryIO) -> dict[str, Any]:
+    """One worker message. A classify request's RGB bytes follow its JSON line."""
+    header = stream.readline(WORKER_PROTOCOL_STREAM_LIMIT_BYTES + 1)
+    if not header:
+        raise EOFError("Classifier worker message ended")
+    if len(header) > WORKER_PROTOCOL_STREAM_LIMIT_BYTES:
+        raise ValueError(
+            f"protocol message of {len(header)} bytes exceeds the protocol stream limit "
+            f"({WORKER_PROTOCOL_STREAM_LIMIT_BYTES} bytes)"
+        )
+    message = decode_protocol_message(header)
+    if message["type"] != "classify":
+        return message
+    width, height = _require_image_header(message["image"])
+    received = dict(message)
+    received["image_rgb"] = _read_exact(stream, classifier_image_nbytes(width, height))
+    return received
 
 
 def build_ready_event(*, worker_generation: int, runtime: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -158,19 +248,26 @@ def build_classify_request(
     request_id: str,
     work_id: str,
     lease_token: int,
-    image_b64: str,
+    image_rgb: bytes,
+    width: int,
+    height: int,
     camera_name: str | None,
     model_id: str | None,
     input_context: dict[str, Any] | None = None,
     model_kind: str = "bird",
 ) -> dict[str, Any]:
+    """A classify request. ``image_rgb`` is packed RGB and is not part of the JSON line."""
+    expected = classifier_image_nbytes(width, height)
+    if not isinstance(image_rgb, (bytes, bytearray)) or len(image_rgb) != expected:
+        raise ValueError("Classifier image byte length does not match its dimensions")
     message = {
         "type": "classify",
         "worker_generation": int(worker_generation),
         "request_id": str(request_id),
         "work_id": str(work_id),
         "lease_token": int(lease_token),
-        "image_b64": str(image_b64),
+        "image": {"width": width, "height": height},
+        "image_rgb": bytes(image_rgb),
     }
     if model_kind not in {"bird", "wildlife"}:
         raise ValueError("unsupported classifier model kind")

@@ -45,6 +45,7 @@
     import { authStore } from '../stores/auth.svelte';
     import { guestRecentAudioPollDelayMs } from '../app/public-refresh-budget';
     import { REFRESH_CADENCE_MS } from '../app/refresh-cadence';
+    import { createTrailingDebounce, DETECTION_REFRESH_DEBOUNCE_MS } from '../app/trailing-debounce';
     import { startLiveReading, type LiveReading } from '../app/live-reading';
     import { createSingleFlightRunner } from '../app/single-flight';
     import { audioActivity } from '../stores/audio_activity.svelte';
@@ -220,15 +221,15 @@
             const result = await updateDetectionSpecies(detection.frigate_event, species, detection.category_name, modelId);
             detectionsStore.recordOwnerSpeciesChoice(applyManualTagResult(detection, result));
             // The dialog's own line says what was saved and offers Undo, so no toast competes with it.
-            loadReviewQueue();
-            void loadSummary();
+            reviewReading = withoutEvent(reviewReading, detection.frigate_event);
+            refreshDeskAfterReview.schedule();
             return result.undo_token ?? null;
         } catch (e) {
             if (e instanceof IdentificationChangedError) {
                 // Changed elsewhere: say what it reads now, and show that rather than the old copy.
                 detectionsStore.updateDetection({ ...detection, ...e.current });
                 toastStore.show(e.message, 'info');
-                loadReviewQueue();
+                refreshDeskAfterReview.schedule();
                 throw e;
             }
             toastStore.show(getErrorMessage(e), 'error');
@@ -242,8 +243,7 @@
             const result = await hideDetection(detection.frigate_event, true);
             detectionsStore.removeDetection(detection.frigate_event, detection.detection_time);
             reviewReading = withoutEvent(reviewReading, detection.frigate_event);
-            loadReviewQueue();
-            void loadSummary();
+            refreshDeskAfterReview.schedule();
             return result.undo_token ?? null;
         } catch (e) {
             toastStore.show(getErrorMessage(e), 'error');
@@ -256,8 +256,7 @@
             await deleteDetection(detection.frigate_event);
             detectionsStore.removeDetection(detection.frigate_event, detection.detection_time);
             reviewReading = withoutEvent(reviewReading, detection.frigate_event);
-            loadReviewQueue();
-            await loadSummary();
+            refreshDeskAfterReview.schedule();
         } catch (e) {
             toastStore.show(getErrorMessage(e), 'error');
             throw e;
@@ -267,19 +266,18 @@
     async function blockFromQueue(detection: Detection): Promise<BlockedCapture> {
         try {
             const blocked = await blockShownSpecies(detection);
-            loadReviewQueue();
-            void loadSummary();
+            reviewReading = withoutEvent(reviewReading, detection.frigate_event);
+            refreshDeskAfterReview.schedule();
             return blocked;
         } catch (e) {
-            if (e instanceof IdentificationChangedError) loadReviewQueue();
+            if (e instanceof IdentificationChangedError) refreshDeskAfterReview.schedule();
             throw e;
         }
     }
 
     async function undoFromQueue(detection: Detection, undoToken: string): Promise<Detection> {
         const restored = await undoOwnerDecision(detection, undoToken);
-        loadReviewQueue();
-        void loadSummary();
+        refreshDeskAfterReview.schedule();
         return restored;
     }
 
@@ -308,7 +306,7 @@
                     'error'
                 );
             }
-            loadReviewQueue();
+            refreshDeskAfterReview.schedule();
         });
     }
 
@@ -347,7 +345,7 @@
             return await write();
         } finally {
             reviewWrites = writeSettled(reviewWrites, ticket, tick());
-            fullReader.request();
+            refreshWalkthrough.schedule();
         }
     }
 
@@ -440,6 +438,14 @@
         reviewReadingStatus = 'loading';
         loadReviewQueue();
     }
+    // A burst of review edits updates the card at once, then reads the desk once it goes quiet.
+    const refreshDeskAfterReview = createTrailingDebounce(() => {
+        loadReviewQueue();
+        void loadSummary();
+    }, DETECTION_REFRESH_DEBOUNCE_MS);
+    const refreshWalkthrough = createTrailingDebounce(() => {
+        fullReader.request();
+    }, DETECTION_REFRESH_DEBOUNCE_MS);
 
     $effect(() => {
         if (canReview) {
@@ -825,7 +831,7 @@
             quietMs: REFRESH_CADENCE_MS.liveSafetyRead,
             readAtStart: false
         });
-        return () => { stopFollowingHistory(); daySafetyReading?.stop(); dayAudioReading?.stop(); summaryLoader.dispose(); audioSummaryLoader.dispose(); reviewQueueLoader.dispose(); };
+        return () => { refreshDeskAfterReview.cancel(); refreshWalkthrough.cancel(); stopFollowingHistory(); daySafetyReading?.stop(); dayAudioReading?.stop(); summaryLoader.dispose(); audioSummaryLoader.dispose(); reviewQueueLoader.dispose(); };
     });
 
     $effect(() => {
@@ -885,7 +891,7 @@
         if (version <= handledVisitMutation) return;
         handledVisitMutation = version;
         // An owner's correction can confirm a flagged species, so the range check is read again too.
-        const timeout = setTimeout(() => { void loadSummary(); loadSpeciesChecks(); }, 2000);
+        const timeout = setTimeout(() => { void loadSummary(); loadSpeciesChecks(); }, DETECTION_REFRESH_DEBOUNCE_MS);
         // Each read asks Frigate about every listed event, so a busy feeder reads this less often.
         // The owner's own decisions read it straight away.
         const queueTimeout = setTimeout(loadReviewQueue, Math.max(2000, lastReviewQueueRead + REVIEW_QUEUE_MIN_INTERVAL_MS - Date.now()));
@@ -970,8 +976,7 @@
 
     /** A bird correction, exclusion or recount changes the day's total and the log's summaries. */
     function handleBirdsChanged(): void {
-        void loadSummary();
-        loadReviewQueue();
+        refreshDeskAfterReview.schedule();
         void detectionsStore.refreshAfterOwnerEdit();
     }
 </script>

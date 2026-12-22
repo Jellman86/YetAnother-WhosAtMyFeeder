@@ -1,3 +1,4 @@
+from datetime import timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.auth import AuthContext, get_auth_context_with_legacy
@@ -15,8 +16,15 @@ from app.routers.events import (
     resolve_species_display_filter_aliases,
     visible_request_window,
 )
-from app.utils.api_datetime import ExactInstant
-from app.utils.calendar_day import CalendarDay
+from app.services.list_read_cache import (
+    list_read_cache_enabled,
+    list_read_settings_fingerprint,
+    visits_list_cache,
+)
+from app.utils.api_datetime import ExactInstant, utc_naive_now
+from app.utils.calendar_day import CalendarDay, today_so_far
+from app.utils.language import get_user_language
+from app.utils.timezone import calendar_timezone
 from app.ratelimit import guest_rate_limit
 from app.services.explorer_search import bird_taxon_members
 
@@ -56,77 +64,113 @@ async def get_visits(
             camera = None
         if not settings.public_access.show_audio:
             audio_confirmed_only = False
-    species_name, taxa_id = parse_species_filter(species)
-    species_name, aliases = resolve_species_display_filter_aliases(species_name, taxa_id)
-    species_ids = await bird_taxon_members(taxon) if taxon else None
-    # Read once, so the gap the response reports is the gap these visits were grouped with.
-    gap_seconds = settings.visits.gap_seconds
-    async with get_db() as db:
-        repo = VisitRepository(db)
-        headers, total, capture_total = await repo.list_visits(
-            gap_seconds=gap_seconds,
-            species_ids=species_ids,
-            start=start,
-            end=end,
-            camera=camera,
-            hidden_only=only_hidden,
-            limit=limit,
-            offset=offset,
-            species=species_name,
-            species_any=aliases,
-            taxa_id=taxa_id,
-            favorites=favorites,
-            audio_only=audio_confirmed_only,
-            public_audio=not auth.is_owner,
-            sort=sort,
-            multiple_species_only=multiple_species_only and auth.is_owner,
-            owner_confirmed_only=owner_confirmed_only and auth.is_owner,
-        )
-        event_ids = list(
-            dict.fromkeys(
-                str(header[key])
-                for header in headers
-                for key in ("representative_event", "latest_event", "peak_event")
-                if header.get(key)
+
+    async def _compute() -> DetectionVisitsResponse:
+        species_name, taxa_id = parse_species_filter(species)
+        species_name, aliases = resolve_species_display_filter_aliases(species_name, taxa_id)
+        species_ids = await bird_taxon_members(taxon) if taxon else None
+        # Read once, so the gap the response reports is the gap these visits were grouped with.
+        gap_seconds = settings.visits.gap_seconds
+        async with get_db() as db:
+            repo = VisitRepository(db)
+            headers, total, capture_total = await repo.list_visits(
+                gap_seconds=gap_seconds,
+                species_ids=species_ids,
+                start=start,
+                end=end,
+                camera=camera,
+                hidden_only=only_hidden,
+                limit=limit,
+                offset=offset,
+                species=species_name,
+                species_any=aliases,
+                taxa_id=taxa_id,
+                favorites=favorites,
+                audio_only=audio_confirmed_only,
+                public_audio=not auth.is_owner,
+                sort=sort,
+                multiple_species_only=multiple_species_only and auth.is_owner,
+                owner_confirmed_only=owner_confirmed_only and auth.is_owner,
             )
+            event_ids = list(
+                dict.fromkeys(
+                    str(header[key])
+                    for header in headers
+                    for key in ("representative_event", "latest_event", "peak_event")
+                    if header.get(key)
+                )
+            )
+            events = await repo.get_by_frigate_events(event_ids)
+        # Frigate is asked about each visit's photo only. Three checks per visit at 500 visits a page
+        # would be 1,500 Frigate calls; the latest and busiest captures report what is held here.
+        presented = await present_events(
+            [events[event_id] for event_id in event_ids if event_id in events],
+            request,
+            auth,
+            ask_frigate_about={
+                str(header["representative_event"]) for header in headers if header.get("representative_event")
+            },
+            use_availability_cache=True,
         )
-        events = await repo.get_by_frigate_events(event_ids)
-    # Frigate is asked about each visit's photo only. Three checks per visit at 500 visits a page
-    # would be 1,500 Frigate calls; the latest and busiest captures report what is held here.
-    presented = await present_events(
-        [events[event_id] for event_id in event_ids if event_id in events],
-        request,
-        auth,
-        ask_frigate_about={
-            str(header["representative_event"]) for header in headers if header.get("representative_event")
-        },
-        use_availability_cache=True,
+        by_id = {event.frigate_event: event for event in presented}
+        visits = []
+        for header in headers:
+            representative = by_id.get(header["representative_event"])
+            latest = by_id.get(header["latest_event"])
+            if representative is None or latest is None:
+                continue
+            visits.append(
+                DetectionVisitResponse(
+                    visit_id=header["visit_id"],
+                    start_time=header["start_time"],
+                    end_time=header["end_time"],
+                    capture_count=header["capture_count"],
+                    best_score=header["best_score"],
+                    needs_review=representative.display_name == "Unknown Bird"
+                    or (not header["manual_tagged"] and header["best_score"] < settings.classification.threshold),
+                    owner_confirmed=bool(header["owner_confirmed"]),
+                    audio_confirmed=bool(header["audio_confirmed"])
+                    and (auth.is_owner or settings.public_access.show_audio),
+                    representative=representative,
+                    latest=latest,
+                    peak_capture=by_id.get(header.get("peak_event")),
+                )
+            )
+        return DetectionVisitsResponse(visits=visits, total=total, capture_total=capture_total, gap_seconds=gap_seconds)
+
+    if not list_read_cache_enabled():
+        return await _compute()
+
+    user_tz = calendar_timezone(request)
+    zone_key = getattr(user_tz, "key", None) or str(user_tz)
+    guest_day_bucket = ""
+    if not auth.is_owner and settings.public_access.enabled:
+        guest_day_bucket = (
+            today_so_far(now=utc_naive_now().replace(tzinfo=timezone.utc), zone=user_tz)[0].date().isoformat()
+        )
+    cache_key = (
+        "visits",
+        get_user_language(request),
+        zone_key,
+        guest_day_bucket,
+        list_read_settings_fingerprint(auth.is_owner),
+        limit,
+        offset,
+        start_date,
+        end_date,
+        start_time.isoformat() if start_time is not None else None,
+        end_time.isoformat() if end_time is not None else None,
+        species,
+        camera,
+        bool(multiple_species_only and auth.is_owner),
+        bool(owner_confirmed_only and auth.is_owner),
+        bool(favorites),
+        bool(audio_confirmed_only),
+        bool(only_hidden),
+        sort,
+        taxon,
     )
-    by_id = {event.frigate_event: event for event in presented}
-    visits = []
-    for header in headers:
-        representative = by_id.get(header["representative_event"])
-        latest = by_id.get(header["latest_event"])
-        if representative is None or latest is None:
-            continue
-        visits.append(
-            DetectionVisitResponse(
-                visit_id=header["visit_id"],
-                start_time=header["start_time"],
-                end_time=header["end_time"],
-                capture_count=header["capture_count"],
-                best_score=header["best_score"],
-                needs_review=representative.display_name == "Unknown Bird"
-                or (not header["manual_tagged"] and header["best_score"] < settings.classification.threshold),
-                owner_confirmed=bool(header["owner_confirmed"]),
-                audio_confirmed=bool(header["audio_confirmed"])
-                and (auth.is_owner or settings.public_access.show_audio),
-                representative=representative,
-                latest=latest,
-                peak_capture=by_id.get(header.get("peak_event")),
-            )
-        )
-    return DetectionVisitsResponse(visits=visits, total=total, capture_total=capture_total, gap_seconds=gap_seconds)
+    return await visits_list_cache.get_or_compute(cache_key, _compute)
 
 
 @router.get("/visits/{visit_id}/captures", response_model=VisitCapturesResponse)

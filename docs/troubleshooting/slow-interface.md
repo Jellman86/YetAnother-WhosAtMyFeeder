@@ -13,6 +13,12 @@ it. A request is meant to hold one only while it is running statements. If somet
 while it waits on Frigate, on the weather archive, on iNaturalist, on an AI model or on image
 classification, that connection is unavailable to everyone else for as long as that call takes.
 
+Repeated reads of the day's summary, the visit list, and the event list share one in-flight query
+and a short-lived answer after authentication, and any capture change, background reclassification,
+or settings update drops those saved reads immediately. While those reads are being recomputed,
+only one summary read, one review-queue read, one visit-list read, and one event-list read hold a
+database connection at a time. Set `YAWAMF_READ_CACHE=0` to compare a page with that cache off.
+
 With five connections, a handful of those at once leaves nothing for the page you are looking at.
 Requests queue, the browser times out, and the live-updates stream drops with them.
 
@@ -63,9 +69,10 @@ blocked by one offender. Consider whether background work is set too high:
   The legacy `video_classification_max_concurrent` field is ignored. Start with one and compare
   queue waiting ages, memory and database holds before increasing it. See
   [maintenance settings](../setup/configuration.md#maintenance).
-- `DB_POOL_SIZE` raises the pool itself. Each connection carries its own 64 MB page cache, so five
-  connections is roughly 320 MB of headroom; raising it costs memory in proportion, and SQLite does
-  not write faster with more connections.
+- `DB_POOL_SIZE` raises the pool itself. Each connection carries its own SQLite page cache
+  (`DB_CACHE_SIZE_KB`, 64 MB by default), so five connections is roughly 320 MB of headroom; raising
+  `DB_POOL_SIZE` costs memory in proportion (lower `DB_CACHE_SIZE_KB` if raising the pool on a
+  memory-constrained host), and SQLite does not write faster with more connections.
 
 Durable ingestion uses an unbounded database-acquisition wait so this pool timeout does not
 refuse a sighting. That is not a guarantee against every source of lost events: a network outage,

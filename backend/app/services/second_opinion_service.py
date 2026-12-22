@@ -12,8 +12,6 @@ live, background, or video classifier worker pools.
 from __future__ import annotations
 
 import asyncio
-import base64
-import io
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -25,7 +23,7 @@ from PIL import Image
 
 from app.config import settings
 from app.services.classifier_worker_client import ClassifierWorkerClient
-from app.services.classifier_worker_protocol import build_classify_request
+from app.services.classifier_worker_protocol import build_classify_request, frame_rgb_image
 from app.services.model_manager import is_retired_model, model_manager
 from app.services.second_opinion_policy import (
     canonical_model_id,
@@ -81,13 +79,6 @@ def _notify_stage(
         on_stage(stage, warm)
     except Exception:
         pass
-
-
-def _encode_image_png_b64(image: Image.Image) -> str:
-    buffer = io.BytesIO()
-    rgb_image = image.convert("RGB") if image.mode != "RGB" else image
-    rgb_image.save(buffer, format="PNG")
-    return base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
 class SecondOpinionService:
@@ -221,7 +212,7 @@ class SecondOpinionService:
     ) -> SecondOpinionRunResult:
         """Run one image through the isolated second-opinion worker."""
         target_model_id, model_name, spec_runtime = self._resolve_and_validate_target(model_id)
-        image_b64 = await asyncio.to_thread(_encode_image_png_b64, image)
+        image_rgb, width, height = await asyncio.to_thread(frame_rgb_image, image)
 
         async with self._lock:
             self._cancel_idle_timer()
@@ -242,7 +233,9 @@ class SecondOpinionService:
                 request_id=request_id,
                 work_id=work_id,
                 lease_token=lease_token,
-                image_b64=image_b64,
+                image_rgb=image_rgb,
+                width=width,
+                height=height,
                 camera_name=camera_name,
                 model_id=target_model_id,
                 input_context=input_context,

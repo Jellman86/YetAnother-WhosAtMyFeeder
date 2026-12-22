@@ -101,13 +101,47 @@ def test_classifier_worker_protocol_rejects_malformed_message():
         decode_protocol_message(b'{"hello":"world"}\n')
 
 
+@pytest.mark.parametrize(
+    ("mode", "color"),
+    [("RGB", (12, 40, 90)), ("RGBA", (12, 40, 90, 200)), ("L", 180)],
+)
+def test_rgb_rgba_and_greyscale_frames_round_trip_as_packed_rgb(mode, color):
+    from io import BytesIO
+
+    from PIL import Image
+
+    from app.services.classifier_worker_protocol import frame_rgb_image, read_worker_message
+
+    frame = Image.new(mode, (6, 5), color)
+    raw, width, height = frame_rgb_image(frame)
+    message = build_classify_request(
+        worker_generation=1,
+        request_id="req",
+        work_id="work",
+        lease_token=1,
+        image_rgb=raw,
+        width=width,
+        height=height,
+        camera_name=None,
+        model_id=None,
+    )
+    stream = BytesIO(encode_protocol_message(message))
+    received = read_worker_message(stream)
+
+    assert received["image"] == {"width": width, "height": height}
+    assert received["image_rgb"] == frame.convert("RGB").tobytes()
+    assert stream.read() == b""
+
+
 def test_classifier_worker_protocol_builds_classify_request():
     message = build_classify_request(
         worker_generation=6,
         request_id="req-4",
         work_id="live-10",
         lease_token=2,
-        image_b64="abc123",
+        image_rgb=b"\x0a\x0b\x0c",
+        width=1,
+        height=1,
         camera_name="front",
         model_id="default",
         input_context={"is_cropped": True},
@@ -115,27 +149,42 @@ def test_classifier_worker_protocol_builds_classify_request():
 
     assert message["type"] == "classify"
     assert message["request_id"] == "req-4"
-    assert message["image_b64"] == "abc123"
+    assert message["image"] == {"width": 1, "height": 1}
+    assert message["image_rgb"] == b"\x0a\x0b\x0c"
     assert message["camera_name"] == "front"
     assert message["model_id"] == "default"
     assert message["input_context"]["is_cropped"] is True
 
 
 def test_classifier_worker_protocol_round_trips_classify_request_with_input_context():
+    from io import BytesIO
+
+    from app.services.classifier_worker_protocol import read_worker_message
+
+    raw = b"\x0a\x00\x0a" * 4
     message = build_classify_request(
         worker_generation=6,
         request_id="req-4",
         work_id="live-10",
         lease_token=2,
-        image_b64="abc123",
+        image_rgb=raw,
+        width=2,
+        height=2,
         camera_name="front",
         model_id="default",
         input_context={"is_cropped": False},
     )
+    stream = BytesIO()
+    stream.write(encode_protocol_message(message))
+    stream.write(encode_protocol_message({"type": "shutdown"}))
+    stream.seek(0)
 
-    decoded = decode_protocol_message(encode_protocol_message(message))
+    decoded = read_worker_message(stream)
+    following = read_worker_message(stream)
 
     assert decoded["input_context"]["is_cropped"] is False
+    assert decoded["image_rgb"] == raw
+    assert following == {"type": "shutdown"}
 
 
 def test_classifier_worker_protocol_round_trips_video_messages():
@@ -197,16 +246,50 @@ def test_oversized_request_fails_cleanly_instead_of_poisoning_the_pipe():
     """A message that cannot fit the stream limit must be refused before it is
     written: half-written giant lines desynchronise the newline framing and
     take the worker down with them."""
+    from io import BytesIO
+
     import pytest
 
     from app.services.classifier_worker_protocol import (
         WORKER_PROTOCOL_STREAM_LIMIT_BYTES,
+        classifier_image_nbytes,
         encode_protocol_message,
+        read_worker_message,
     )
 
-    huge = {"type": "classify", "image_b64": "x" * (WORKER_PROTOCOL_STREAM_LIMIT_BYTES + 1)}
+    with pytest.raises(ValueError, match="exceeds"):
+        classifier_image_nbytes(8000, 8000)
+    with pytest.raises(ValueError, match="byte length"):
+        build_classify_request(
+            worker_generation=1,
+            request_id="req",
+            work_id="work",
+            lease_token=1,
+            image_rgb=b"\x00\x00",
+            width=1,
+            height=1,
+            camera_name=None,
+            model_id=None,
+        )
+    huge = {"type": "shutdown", "note": "x" * (WORKER_PROTOCOL_STREAM_LIMIT_BYTES + 1)}
     with pytest.raises(ValueError, match="exceeds the protocol stream limit"):
         encode_protocol_message(huge)
+
+    frame = encode_protocol_message(
+        build_classify_request(
+            worker_generation=1,
+            request_id="req",
+            work_id="work",
+            lease_token=1,
+            image_rgb=b"\x01\x02\x03",
+            width=1,
+            height=1,
+            camera_name=None,
+            model_id=None,
+        )
+    )
+    with pytest.raises(EOFError):
+        read_worker_message(BytesIO(frame[:-1]))
 
 
 def test_ready_event_carries_the_runtime_the_worker_loaded():

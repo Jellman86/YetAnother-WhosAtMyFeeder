@@ -22,6 +22,19 @@ _P = ParamSpec("_P")
 _R = TypeVar("_R")
 
 DEFAULT_DB_POOL_SIZE = int(os.environ.get("DB_POOL_SIZE", "5"))
+MIN_DB_CACHE_SIZE_KB = 2000
+MAX_DB_CACHE_SIZE_KB = 262144
+
+
+def _parse_db_cache_size_kb(raw: Optional[str]) -> int:
+    try:
+        parsed = int(raw) if raw is not None and raw.strip() else 64000
+    except ValueError:
+        parsed = 64000
+    return max(MIN_DB_CACHE_SIZE_KB, min(MAX_DB_CACHE_SIZE_KB, parsed))
+
+
+DEFAULT_DB_CACHE_SIZE_KB = _parse_db_cache_size_kb(os.environ.get("DB_CACHE_SIZE_KB"))
 DEFAULT_DB_BUSY_TIMEOUT_MS = int(os.environ.get("DB_BUSY_TIMEOUT_MS", "30000"))
 DB_POOL_SLOW_ACQUIRE_WARN_MS = float(os.environ.get("DB_POOL_SLOW_ACQUIRE_WARN_MS", "250"))
 # Window (seconds) over which `acquire_wait_max_ms` reflects recent waits.
@@ -472,9 +485,15 @@ class DatabasePool:
     WAL mode enabled for better concurrent read performance.
     """
 
-    def __init__(self, database_path: str, pool_size: int = DEFAULT_DB_POOL_SIZE):
+    def __init__(
+        self,
+        database_path: str,
+        pool_size: int = DEFAULT_DB_POOL_SIZE,
+        cache_size_kb: int = DEFAULT_DB_CACHE_SIZE_KB,
+    ):
         self.database_path = database_path
         self.pool_size = pool_size
+        self.cache_size_kb = max(MIN_DB_CACHE_SIZE_KB, min(MAX_DB_CACHE_SIZE_KB, int(cache_size_kb)))
         self._pool: asyncio.Queue = asyncio.Queue(maxsize=pool_size)
         self._all_connections: set[aiosqlite.Connection] = set()
         self._initialized = False
@@ -513,8 +532,8 @@ class DatabasePool:
         await conn.execute("PRAGMA synchronous=NORMAL;")
         await conn.execute("PRAGMA foreign_keys=ON;")
         await conn.execute(f"PRAGMA busy_timeout={DEFAULT_DB_BUSY_TIMEOUT_MS};")
-        # Optimize for read-heavy workloads
-        await conn.execute("PRAGMA cache_size=-64000;")  # 64MB cache
+        # Optimize for read-heavy workloads (default 64 MB per connection; tunable via DB_CACHE_SIZE_KB)
+        await conn.execute(f"PRAGMA cache_size=-{self.cache_size_kb};")
         await conn.execute("PRAGMA temp_store=MEMORY;")
         await conn.commit()
         self._all_connections.add(conn)

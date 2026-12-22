@@ -1,0 +1,1 @@
+- Repeated visit-list and event-list reads now share an auth-safe, short-lived single-flight cache inside their route handlers (invalidated immediately on capture changes, settings updates, and background broadcasts, and toggleable via `YAWAMF_READ_CACHE=0`), catalogue label caching is bounded, and per-connection SQLite page cache size can be tuned with `DB_CACHE_SIZE_KB`.

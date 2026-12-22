@@ -20,9 +20,13 @@ import json, os, sys, time
 generation = int(sys.argv[1])
 behavior = sys.argv[2]
 runtime = json.loads(sys.argv[3]) if len(sys.argv) > 3 else {}
+stdin = sys.stdin.buffer
 print(json.dumps({'type': 'ready', 'worker_generation': generation, 'runtime': runtime}), flush=True)
-for line in sys.stdin:
+while line := stdin.readline():
     request = json.loads(line)
+    image = request.get('image')
+    if isinstance(image, dict):
+        stdin.read(int(image['width']) * int(image['height']) * 3)
     print(json.dumps({'type': 'heartbeat', 'worker_generation': generation,
                      'request_id': request['request_id'], 'busy': True}), flush=True)
     if behavior == 'hang':
@@ -83,7 +87,9 @@ async def test_failed_background_child_is_reaped_while_live_work_keeps_completin
             priority=priority,
             work_id=work_id,
             lease_token=1,
-            image_b64="unused",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name=None,
             model_id=None,
         )
@@ -165,7 +171,13 @@ async def test_failed_real_cpu_recovery_child_is_reaped_without_repeating_the_li
                 await runner.run(
                     priority="live",
                     timeout_seconds=0.2,
-                    payload={"image_b64": "unused", "camera_name": None, "model_id": None},
+                    payload={
+                        "image_rgb": b"\x00\x00\x00",
+                        "width": 1,
+                        "height": 1,
+                        "camera_name": None,
+                        "model_id": None,
+                    },
                 )
         assert len(processes) == 1
         assert processes[0].returncode is not None
