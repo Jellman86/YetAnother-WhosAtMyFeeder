@@ -14,7 +14,8 @@ while it waits on Frigate, on the weather archive, on iNaturalist, on an AI mode
 classification, that connection is unavailable to everyone else for as long as that call takes.
 
 Repeated reads of the dashboard, the visit list and the event list share one in-flight query and
-a short-lived answer, so an open tab does not take a connection per poll. A new or deleted capture
+a short-lived answer, so an open tab does not take a connection per poll. The day's summary does
+the same, and a named, hidden or deleted capture drops that saved summary. A new or deleted capture
 still shows on the next visit or event list. Set `YAWAMF_READ_CACHE=0` to compare a page with that
 cache off.
 

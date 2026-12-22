@@ -26,6 +26,7 @@ from app.services.detection_presenter import (
     resolve_local_localized_names,
     summary_detection_fields,
 )
+from app.services.daily_summary_cache import daily_summary_cache, daily_summary_cache_enabled
 from app.services.taxonomy.taxonomy_service import taxonomy_service
 from app.services.weather_service import weather_service
 from app.auth import AuthContext, require_owner
@@ -677,211 +678,244 @@ async def get_daily_summary(
         not auth.is_owner and settings.public_access.enabled and not settings.public_access.show_camera_names
     )
     user_tz = calendar_timezone(request)
-    end_dt = utc_naive_now()
+    zone_key = getattr(user_tz, "key", None) or str(user_tz)
+    day_bucket = ""
     if window == "today":
-        start_dt, _ = today_so_far(now=end_dt.replace(tzinfo=timezone.utc), zone=user_tz)
-    else:
-        start_dt = end_dt - timedelta(hours=24)
-    if not auth.is_owner:
-        floor, ceiling = public_events_window(end_dt.replace(tzinfo=timezone.utc))
-        start_dt, end_dt = clamp_window(
-            start_dt,
-            end_dt,
-            floor=floor.replace(tzinfo=None),
-            ceiling=ceiling.replace(tzinfo=None) if ceiling is not None else None,
-        )
-    # Every count reads the half-open window [start_dt, end_dt), as Needs your call does: a capture at
-    # window_end belongs to the next read. Queries that take an inclusive end get its last instant.
-    last_instant = end_dt - timedelta(microseconds=1)
-
-    async with get_db() as db:
-        repo = DetectionRepository(db)
-
-        # 1. Hourly distribution, each capture in the local hour it was made in, also off the whole hour
-        hourly = [0] * 24
-        for bucket_key, count in (
-            await _by_local_hour(repo.get_timebucket_counts_hourly, start_dt, end_dt, user_tz)
-        ).items():
-            hourly[_parse_utc_bucket_key(bucket_key).replace(tzinfo=timezone.utc).astimezone(user_tz).hour] += int(
-                count
-            )
-
-        # 2. Visits and species. One reading of the window's captures gives Visits, the Unknown birds
-        # among them and every species row, so they always agree and each visit counts once (#1096).
-        window_visits = await repo.get_window_visits(
-            start_dt, last_instant, extra_unknown_labels=settings.classification.unknown_bird_labels
-        )
-        openings = window_visits.visits
-
-        # 3. Latest detection (read before override batch so overrides cover both species and latest)
-        latest_raw = await repo.get_all(limit=1, start_date=start_dt, end_date=last_instant, sort="newest_utc")
-        latest_row = latest_raw[0] if latest_raw else None
-
-        manual_by_taxa, manual_by_sci = await load_manual_common_name_overrides(
-            db,
-            taxa_ids=[
-                *(s.get("taxa_id") for s in window_visits.species),
-                *([latest_row.taxa_id] if latest_row else []),
-            ],
-            scientific_names=[
-                *(s.get("scientific_name") for s in window_visits.species),
-                *([latest_row.scientific_name] if latest_row else []),
-            ],
-        )
-
-        summary_species = []
-        species_fallback_indices: list[tuple[int, int | None, str | None]] = []
-        for s in window_visits.species:
-            common_name = s.get("common_name")
-            taxa_id = s.get("taxa_id")
-            sci_key = str(s.get("scientific_name") or "").strip().casefold() or None
-            manual_override = (manual_by_taxa.get(taxa_id) if taxa_id else None) or (
-                manual_by_sci.get(sci_key) if sci_key else None
-            )
-            if manual_override:
-                common_name = manual_override
-            elif taxa_id:
-                if lang != "en":
-                    localized = await taxonomy_service.get_localized_common_name(taxa_id, lang, db=db)
-                else:
-                    localized = await taxonomy_service.get_canonical_english_name(taxa_id, db=db)
-                if localized:
-                    common_name = localized
-            elif lang != "en" and (s.get("species_id") is not None or sci_key):
-                species_fallback_indices.append((len(summary_species), s.get("species_id"), s.get("scientific_name")))
-
-            summary_species.append(
-                DailySpeciesSummary(
-                    species=s["species"],
-                    count=s["count"],
-                    visit_count=int(s.get("visit_count") or 0),
-                    latest_event=s["latest_event"],
-                    last_seen=s.get("latest_detection_time"),
-                    scientific_name=s.get("scientific_name"),
-                    common_name=common_name,
-                    taxa_id=taxa_id,
-                )
-            )
-
-        if window_visits.unknown:
-            unknown = window_visits.unknown
-            summary_species.append(
-                DailySpeciesSummary(
-                    species=unknown["species"],
-                    count=unknown["count"],
-                    visit_count=unknown["visit_count"],
-                    latest_event=unknown["latest_event"],
-                    last_seen=unknown["latest_detection_time"],
-                )
-            )
-
-        latest_detection = None
-        if latest_row is not None:
-            if not auth.is_owner:
-                await refresh_public_audio_fields(latest_row, AudioHistoryRepository(db))
-            names = await present_names(
-                latest_row,
-                lang,
-                db,
-                manual_overrides=(manual_by_taxa, manual_by_sci),
-                local_localized_names=({}, {}),
-            )
-            latest_detection = DetectionResponse(
-                **summary_detection_fields(latest_row, names, hides_camera_names=hide_camera_names),
-                manual_tagged=latest_row.manual_tagged,
-            )
-
-        if latest_detection is not None and not auth.is_owner and not settings.public_access.show_audio:
-            hide_public_audio_fields(latest_detection)
-        total_today = sum(hourly)
-        audio_confirmations = await repo.get_audio_confirmations_count(
-            start_dt, last_instant, public_evidence=not auth.is_owner
-        )
-        if not auth.is_owner and not settings.public_access.show_audio:
-            audio_confirmations = 0
-        bird_counts = await BirdObservationRepository(db).count_visible_between(start_dt, end_dt)
-
-        hourly_visits = [0] * 24
-        visits_by_camera: dict[str, int] = {}
-        for opening in openings:
-            local_hour = opening.opened_at.replace(tzinfo=timezone.utc).astimezone(user_tz).hour
-            hourly_visits[local_hour] += 1
-            camera = str(opening.camera or "")
-            visits_by_camera[camera] = visits_by_camera.get(camera, 0) + 1
-        camera_visits = None
-        if not hide_camera_names:
-            last_seen = await repo.get_camera_last_seen(start_dt, last_instant)
-            camera_visits = [
-                DailyCameraVisits(camera=camera, visits=visits, last_seen=last_seen.get(camera))
-                for camera, visits in sorted(visits_by_camera.items(), key=lambda item: (-item[1], item[0]))
-                if camera
-            ]
-
-        unresolved_count = await repo.count_unresolved_in_window(
-            window_start=start_dt,
-            window_end=end_dt,
-            threshold=settings.classification.threshold,
-        )
-
-    # Release the pooled DB connection before any off-loop local reference lookup for rows without taxa_id.
-    if lang != "en":
-        fallback_items: list[tuple[int | None, str | None]] = [
-            (sid, sci_name) for _, sid, sci_name in species_fallback_indices
-        ]
-        latest_needs_local = False
-        latest_sid: int | None = None
-        latest_sci_key: str | None = None
-        if latest_row is not None and latest_detection is not None and latest_row.taxa_id is None:
-            latest_sci_key = str(latest_detection.scientific_name or "").strip().casefold() or None
-            if latest_detection.scientific_name is not None and not (
-                latest_sci_key and latest_sci_key in manual_by_sci
-            ):
-                latest_sid = getattr(latest_row, "species_id", None)
-                if latest_sid is not None or latest_sci_key:
-                    latest_needs_local = True
-                    fallback_items.append((latest_sid, latest_detection.scientific_name))
-
-        if fallback_items:
-            local_by_species, local_by_sci = await resolve_local_localized_names(fallback_items, lang)
-            for idx, sid, sci_name in species_fallback_indices:
-                sci_key = str(sci_name or "").strip().casefold() or None
-                localized = (local_by_species.get(sid) if sid is not None else None) or (
-                    local_by_sci.get(sci_key) if sci_key else None
-                )
-                if localized:
-                    summary_species[idx] = summary_species[idx].model_copy(update={"common_name": localized})
-            if latest_needs_local and latest_detection is not None:
-                local_latest = (local_by_species.get(latest_sid) if latest_sid is not None else None) or (
-                    local_by_sci.get(latest_sci_key) if latest_sci_key else None
-                )
-                if local_latest:
-                    updates: dict[str, object] = {"common_name": local_latest}
-                    if latest_detection.audio_confirmed and latest_detection.audio_species:
-                        updates["audio_species"] = local_latest
-                    latest_detection = latest_detection.model_copy(update=updates)
-
-    # Visits first, as the dashboard counts them; frames break ties.
-    summary_species.sort(key=lambda x: (x.visit_count, x.count), reverse=True)
-
-    return DailySummaryResponse(
-        window=window,
-        window_start=serialize_api_datetime(start_dt),
-        window_end=serialize_api_datetime(end_dt),
-        hourly_distribution=hourly,
-        top_species=summary_species,
-        latest_detection=latest_detection,
-        total_count=total_today,
-        audio_confirmations=audio_confirmations,
-        counted_birds=bird_counts["birds"],
-        counted_captures=bird_counts["captures"],
-        visit_count=len(openings),
-        unknown_visit_count=sum(1 for opening in openings if opening.unknown),
-        species_count=window_visits.species_count,
-        capture_count=window_visits.capture_count,
-        hourly_visits=hourly_visits,
-        camera_visits=camera_visits,
-        unresolved_count=unresolved_count,
+        day_bucket = today_so_far(now=utc_naive_now().replace(tzinfo=timezone.utc), zone=user_tz)[0].date().isoformat()
+    public = settings.public_access
+    cache_key = (
+        window,
+        lang,
+        auth.is_owner,
+        hide_camera_names,
+        bool(public.show_audio) if not auth.is_owner else True,
+        zone_key,
+        os.environ.get("TZ", ""),
+        day_bucket,
+        round(float(settings.classification.threshold), 6),
+        tuple(settings.classification.unknown_bird_labels or ()),
+        bool(public.enabled),
+        public.historical_days_mode,
+        int(public.show_historical_days),
     )
+
+    async def _compute() -> DailySummaryResponse:
+        lang = getattr(request.state, "language", "en")
+        hide_camera_names = (
+            not auth.is_owner and settings.public_access.enabled and not settings.public_access.show_camera_names
+        )
+        user_tz = calendar_timezone(request)
+        end_dt = utc_naive_now()
+        if window == "today":
+            start_dt, _ = today_so_far(now=end_dt.replace(tzinfo=timezone.utc), zone=user_tz)
+        else:
+            start_dt = end_dt - timedelta(hours=24)
+        if not auth.is_owner:
+            floor, ceiling = public_events_window(end_dt.replace(tzinfo=timezone.utc))
+            start_dt, end_dt = clamp_window(
+                start_dt,
+                end_dt,
+                floor=floor.replace(tzinfo=None),
+                ceiling=ceiling.replace(tzinfo=None) if ceiling is not None else None,
+            )
+        # Every count reads the half-open window [start_dt, end_dt), as Needs your call does: a capture at
+        # window_end belongs to the next read. Queries that take an inclusive end get its last instant.
+        last_instant = end_dt - timedelta(microseconds=1)
+
+        async with get_db() as db:
+            repo = DetectionRepository(db)
+
+            # 1. Hourly distribution, each capture in the local hour it was made in, also off the whole hour
+            hourly = [0] * 24
+            for bucket_key, count in (
+                await _by_local_hour(repo.get_timebucket_counts_hourly, start_dt, end_dt, user_tz)
+            ).items():
+                hourly[_parse_utc_bucket_key(bucket_key).replace(tzinfo=timezone.utc).astimezone(user_tz).hour] += int(
+                    count
+                )
+
+            # 2. Visits and species. One reading of the window's captures gives Visits, the Unknown birds
+            # among them and every species row, so they always agree and each visit counts once (#1096).
+            window_visits = await repo.get_window_visits(
+                start_dt, last_instant, extra_unknown_labels=settings.classification.unknown_bird_labels
+            )
+            openings = window_visits.visits
+
+            # 3. Latest detection (read before override batch so overrides cover both species and latest)
+            latest_raw = await repo.get_all(limit=1, start_date=start_dt, end_date=last_instant, sort="newest_utc")
+            latest_row = latest_raw[0] if latest_raw else None
+
+            manual_by_taxa, manual_by_sci = await load_manual_common_name_overrides(
+                db,
+                taxa_ids=[
+                    *(s.get("taxa_id") for s in window_visits.species),
+                    *([latest_row.taxa_id] if latest_row else []),
+                ],
+                scientific_names=[
+                    *(s.get("scientific_name") for s in window_visits.species),
+                    *([latest_row.scientific_name] if latest_row else []),
+                ],
+            )
+
+            summary_species = []
+            species_fallback_indices: list[tuple[int, int | None, str | None]] = []
+            for s in window_visits.species:
+                common_name = s.get("common_name")
+                taxa_id = s.get("taxa_id")
+                sci_key = str(s.get("scientific_name") or "").strip().casefold() or None
+                manual_override = (manual_by_taxa.get(taxa_id) if taxa_id else None) or (
+                    manual_by_sci.get(sci_key) if sci_key else None
+                )
+                if manual_override:
+                    common_name = manual_override
+                elif taxa_id:
+                    if lang != "en":
+                        localized = await taxonomy_service.get_localized_common_name(taxa_id, lang, db=db)
+                    else:
+                        localized = await taxonomy_service.get_canonical_english_name(taxa_id, db=db)
+                    if localized:
+                        common_name = localized
+                elif lang != "en" and (s.get("species_id") is not None or sci_key):
+                    species_fallback_indices.append(
+                        (len(summary_species), s.get("species_id"), s.get("scientific_name"))
+                    )
+
+                summary_species.append(
+                    DailySpeciesSummary(
+                        species=s["species"],
+                        count=s["count"],
+                        visit_count=int(s.get("visit_count") or 0),
+                        latest_event=s["latest_event"],
+                        last_seen=s.get("latest_detection_time"),
+                        scientific_name=s.get("scientific_name"),
+                        common_name=common_name,
+                        taxa_id=taxa_id,
+                    )
+                )
+
+            if window_visits.unknown:
+                unknown = window_visits.unknown
+                summary_species.append(
+                    DailySpeciesSummary(
+                        species=unknown["species"],
+                        count=unknown["count"],
+                        visit_count=unknown["visit_count"],
+                        latest_event=unknown["latest_event"],
+                        last_seen=unknown["latest_detection_time"],
+                    )
+                )
+
+            latest_detection = None
+            if latest_row is not None:
+                if not auth.is_owner:
+                    await refresh_public_audio_fields(latest_row, AudioHistoryRepository(db))
+                names = await present_names(
+                    latest_row,
+                    lang,
+                    db,
+                    manual_overrides=(manual_by_taxa, manual_by_sci),
+                    local_localized_names=({}, {}),
+                )
+                latest_detection = DetectionResponse(
+                    **summary_detection_fields(latest_row, names, hides_camera_names=hide_camera_names),
+                    manual_tagged=latest_row.manual_tagged,
+                )
+
+            if latest_detection is not None and not auth.is_owner and not settings.public_access.show_audio:
+                hide_public_audio_fields(latest_detection)
+            total_today = sum(hourly)
+            audio_confirmations = await repo.get_audio_confirmations_count(
+                start_dt, last_instant, public_evidence=not auth.is_owner
+            )
+            if not auth.is_owner and not settings.public_access.show_audio:
+                audio_confirmations = 0
+            bird_counts = await BirdObservationRepository(db).count_visible_between(start_dt, end_dt)
+
+            hourly_visits = [0] * 24
+            visits_by_camera: dict[str, int] = {}
+            for opening in openings:
+                local_hour = opening.opened_at.replace(tzinfo=timezone.utc).astimezone(user_tz).hour
+                hourly_visits[local_hour] += 1
+                camera = str(opening.camera or "")
+                visits_by_camera[camera] = visits_by_camera.get(camera, 0) + 1
+            camera_visits = None
+            if not hide_camera_names:
+                last_seen = await repo.get_camera_last_seen(start_dt, last_instant)
+                camera_visits = [
+                    DailyCameraVisits(camera=camera, visits=visits, last_seen=last_seen.get(camera))
+                    for camera, visits in sorted(visits_by_camera.items(), key=lambda item: (-item[1], item[0]))
+                    if camera
+                ]
+
+            unresolved_count = await repo.count_unresolved_in_window(
+                window_start=start_dt,
+                window_end=end_dt,
+                threshold=settings.classification.threshold,
+            )
+
+        # Release the pooled DB connection before any off-loop local reference lookup for rows without taxa_id.
+        if lang != "en":
+            fallback_items: list[tuple[int | None, str | None]] = [
+                (sid, sci_name) for _, sid, sci_name in species_fallback_indices
+            ]
+            latest_needs_local = False
+            latest_sid: int | None = None
+            latest_sci_key: str | None = None
+            if latest_row is not None and latest_detection is not None and latest_row.taxa_id is None:
+                latest_sci_key = str(latest_detection.scientific_name or "").strip().casefold() or None
+                if latest_detection.scientific_name is not None and not (
+                    latest_sci_key and latest_sci_key in manual_by_sci
+                ):
+                    latest_sid = getattr(latest_row, "species_id", None)
+                    if latest_sid is not None or latest_sci_key:
+                        latest_needs_local = True
+                        fallback_items.append((latest_sid, latest_detection.scientific_name))
+
+            if fallback_items:
+                local_by_species, local_by_sci = await resolve_local_localized_names(fallback_items, lang)
+                for idx, sid, sci_name in species_fallback_indices:
+                    sci_key = str(sci_name or "").strip().casefold() or None
+                    localized = (local_by_species.get(sid) if sid is not None else None) or (
+                        local_by_sci.get(sci_key) if sci_key else None
+                    )
+                    if localized:
+                        summary_species[idx] = summary_species[idx].model_copy(update={"common_name": localized})
+                if latest_needs_local and latest_detection is not None:
+                    local_latest = (local_by_species.get(latest_sid) if latest_sid is not None else None) or (
+                        local_by_sci.get(latest_sci_key) if latest_sci_key else None
+                    )
+                    if local_latest:
+                        updates: dict[str, object] = {"common_name": local_latest}
+                        if latest_detection.audio_confirmed and latest_detection.audio_species:
+                            updates["audio_species"] = local_latest
+                        latest_detection = latest_detection.model_copy(update=updates)
+
+        # Visits first, as the dashboard counts them; frames break ties.
+        summary_species.sort(key=lambda x: (x.visit_count, x.count), reverse=True)
+
+        return DailySummaryResponse(
+            window=window,
+            window_start=serialize_api_datetime(start_dt),
+            window_end=serialize_api_datetime(end_dt),
+            hourly_distribution=hourly,
+            top_species=summary_species,
+            latest_detection=latest_detection,
+            total_count=total_today,
+            audio_confirmations=audio_confirmations,
+            counted_birds=bird_counts["birds"],
+            counted_captures=bird_counts["captures"],
+            visit_count=len(openings),
+            unknown_visit_count=sum(1 for opening in openings if opening.unknown),
+            species_count=window_visits.species_count,
+            capture_count=window_visits.capture_count,
+            hourly_visits=hourly_visits,
+            camera_visits=camera_visits,
+            unresolved_count=unresolved_count,
+        )
+
+    if not daily_summary_cache_enabled():
+        return await _compute()
+    return await daily_summary_cache.get_or_compute(cache_key, _compute)
 
 
 @router.get("/stats/detections/daily", response_model=DetectionsTimelineResponse)

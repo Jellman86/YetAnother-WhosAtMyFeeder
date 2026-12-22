@@ -277,7 +277,16 @@ def disable_dashboard_read_cache(monkeypatch):
     read_cache.entries.clear()
     read_cache.inflight.clear()
     read_cache.inflight_version.clear()
+    from app.services.daily_summary_cache import (
+        invalidate_daily_summary_cache,
+        set_daily_summary_cache_enabled,
+    )
+
+    set_daily_summary_cache_enabled(False)
+    invalidate_daily_summary_cache()
     yield
+    set_daily_summary_cache_enabled(False)
+    invalidate_daily_summary_cache()
     read_cache.entries.clear()
     read_cache.inflight.clear()
     read_cache.inflight_version.clear()
