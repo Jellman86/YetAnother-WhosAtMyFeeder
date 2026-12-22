@@ -19,7 +19,9 @@ every label after it onto the wrong class.
 from __future__ import annotations
 
 import hashlib
+import os
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Optional
 
@@ -63,7 +65,7 @@ def published_model_sha256(model_id: str, region: Optional[str] = None) -> Optio
     return None
 
 
-def catalogue_labels_for_model(
+def _catalogue_labels_for_model_uncached(
     model_sha256: Optional[str],
     *,
     catalog_path: Optional[Path] = None,
@@ -142,3 +144,106 @@ def catalogue_labels_for_model(
                 log.warning("Species catalogue output names failed checksum verification", model_sha256=checksum)
                 return None
     return labels
+
+
+# Successful lookups are reused while the catalogue file is unchanged. Status checks
+# and inference both call this on the hot path, and each call otherwise opens the
+# catalogue and reads every label row. Only a result that passed the completeness,
+# ordering and checksum checks is cached. A miss is never cached, so a later
+# successful read is still served. Callers always receive a fresh copy of the list.
+_LABEL_CACHE_LOCK = threading.Lock()
+_LABEL_CACHE: dict[tuple[str, str], tuple[tuple, tuple[str, ...]]] = {}
+
+
+def _sqlite_change_counter(path: Path) -> Optional[int]:
+    """SQLite's file change counter, which moves on every committed write.
+
+    A same-size update can leave the file's size and, on some filesystems, its
+    timestamp unchanged. The counter at byte 24 of the database header still
+    increments, and reading those bytes is much cheaper than parsing every label.
+    """
+    try:
+        with open(path, "rb") as handle:
+            header = handle.read(28)
+    except OSError:
+        return None
+    if len(header) < 28 or not header.startswith(b"SQLite format 3\x00"):
+        return None
+    return int.from_bytes(header[24:28], "big")
+
+
+def _catalogue_file_signature(path: Path) -> Optional[tuple]:
+    """Identity of the catalogue file contents, or None if it cannot be stat'ed.
+
+    Includes the rollback-journal and WAL siblings so a write in progress never
+    matches a committed catalogue, and the SQLite change counter so a committed
+    rewrite is visible even when size and mtime stay put.
+    """
+    try:
+        stat_result = os.stat(path)
+    except OSError:
+        return None
+    parts: list = [
+        stat_result.st_dev,
+        stat_result.st_ino,
+        stat_result.st_mtime_ns,
+        getattr(stat_result, "st_ctime_ns", 0),
+        stat_result.st_size,
+        _sqlite_change_counter(path),
+    ]
+    for suffix in ("-journal", "-wal"):
+        try:
+            extra = os.stat(str(path) + suffix)
+            parts.extend((extra.st_mtime_ns, extra.st_size))
+        except OSError:
+            parts.extend((None, None))
+    return tuple(parts)
+
+
+def catalogue_labels_for_model(
+    model_sha256: Optional[str],
+    *,
+    catalog_path: Optional[Path] = None,
+) -> Optional[list[str]]:
+    """Labels in output order, or None to fall back to the label file.
+
+    Same arguments, return values and failure behaviour as the uncached lookup.
+    A cached list is reused only while the catalogue file's signature is unchanged,
+    and only if that signature is the same after the read as it was before.
+    """
+    checksum = str(model_sha256 or "").strip().lower()
+    if not checksum:
+        return _catalogue_labels_for_model_uncached(model_sha256, catalog_path=catalog_path)
+
+    path = catalog_path
+    if path is None:
+        try:
+            from app.services.species_catalog_store import default_catalog_path
+
+            path = default_catalog_path()
+        except Exception:
+            return _catalogue_labels_for_model_uncached(model_sha256, catalog_path=catalog_path)
+    try:
+        path = Path(path)
+        key = (os.path.abspath(str(path)), checksum)
+    except (TypeError, ValueError, OSError):
+        return _catalogue_labels_for_model_uncached(model_sha256, catalog_path=catalog_path)
+
+    before = _catalogue_file_signature(path)
+    if before is not None:
+        with _LABEL_CACHE_LOCK:
+            cached = _LABEL_CACHE.get(key)
+        if cached is not None and cached[0] == before:
+            return list(cached[1])
+
+    labels = _catalogue_labels_for_model_uncached(model_sha256, catalog_path=path)
+
+    if labels is not None and before is not None:
+        # Only cache if the catalogue did not change while it was being read.
+        if _catalogue_file_signature(path) == before:
+            with _LABEL_CACHE_LOCK:
+                _LABEL_CACHE[key] = (before, tuple(labels))
+    elif before is None:
+        with _LABEL_CACHE_LOCK:
+            _LABEL_CACHE.pop(key, None)
+    return list(labels) if labels is not None else None
