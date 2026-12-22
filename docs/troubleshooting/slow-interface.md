@@ -14,7 +14,9 @@ while it waits on Frigate, on the weather archive, on iNaturalist, on an AI mode
 classification, that connection is unavailable to everyone else for as long as that call takes.
 
 Repeated reads of the day's summary share one in-flight query and a short-lived answer, and a
-named, hidden or deleted capture drops that saved summary.
+named, hidden or deleted capture drops that saved summary. While those reads are being recomputed,
+only one summary read and one review-queue read hold a database connection, however quickly
+captures are named.
 
 With five connections, a handful of those at once leaves nothing for the page you are looking at.
 Requests queue, the browser times out, and the live-updates stream drops with them.
