@@ -5503,7 +5503,7 @@ export interface paths {
     offset?: number;
     order?: "newest" | "oldest";
     start?: string | null;
-    status?: "reviewable" | "pending" | "confirmed" | "dismissed";
+    status?: "reviewable" | "pending" | "needs_review" | "confirmed" | "dismissed";
     taxon?: number | null;
 };
       requestBody: unknown;
@@ -5523,7 +5523,7 @@ export interface paths {
     page_end?: string | null;
     page_start?: string | null;
     start?: string | null;
-    status?: "reviewable" | "pending" | "confirmed" | "dismissed";
+    status?: "reviewable" | "pending" | "needs_review" | "confirmed" | "dismissed";
     taxon?: number | null;
 };
       requestBody: unknown;
@@ -5542,7 +5542,7 @@ export interface paths {
     limit?: number;
     offset?: number;
     start?: string | null;
-    status?: "reviewable" | "pending" | "confirmed" | "dismissed";
+    status?: "reviewable" | "pending" | "needs_review" | "confirmed" | "dismissed";
     taxon?: number | null;
 };
       requestBody: unknown;

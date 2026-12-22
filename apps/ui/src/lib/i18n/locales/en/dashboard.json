@@ -141,7 +141,11 @@
     "checks_unavailable": "The range check could not be read, so it is not known whether a species may be misnamed.",
     "checks_more": "{count} more",
     "visits_stale": "The visit history could not be read again, so this list may be out of date.",
-    "checks_stale": "The range check could not be read again, so this list may be out of date."
+    "checks_stale": "The range check could not be read again, so this list may be out of date.",
+    "garden_loading": "Checking for Garden captures that need you…",
+    "garden_unavailable": "Garden captures waiting for review could not be checked.",
+    "garden_stale": "Waiting Garden captures could not be read again, so this list may be out of date.",
+    "garden_open_all": "Open waiting Garden captures"
   },
   "review_session": {
     "position": "{position} of {total}",

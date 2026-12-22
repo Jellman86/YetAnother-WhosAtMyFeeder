@@ -141,7 +141,11 @@
     "checks_unavailable": "No se pudo leer la comprobación de distribución, así que no se sabe si alguna especie tiene un nombre erróneo.",
     "checks_more": "{count} más",
     "visits_stale": "No se pudo volver a leer el historial de visitas, así que esta lista puede estar desactualizada.",
-    "checks_stale": "No se pudo volver a leer la comprobación de distribución, así que esta lista puede estar desactualizada."
+    "checks_stale": "No se pudo volver a leer la comprobación de distribución, así que esta lista puede estar desactualizada.",
+    "garden_loading": "Comprobando si hay capturas de Garden que necesitan tu decisión…",
+    "garden_unavailable": "No se pudieron comprobar las capturas de Garden pendientes de revisión.",
+    "garden_stale": "No se pudieron volver a cargar las capturas pendientes de Garden, así que esta lista puede estar desactualizada.",
+    "garden_open_all": "Abrir capturas de Garden pendientes"
   },
   "review_session": {
     "position": "{position} de {total}",

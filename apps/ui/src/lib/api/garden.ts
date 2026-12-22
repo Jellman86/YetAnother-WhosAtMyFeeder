@@ -20,7 +20,7 @@ export interface GardenTimelineQuery {
     end?: string;
     camera?: string;
     order: 'newest' | 'oldest';
-    status?: 'reviewable' | 'pending' | 'confirmed' | 'dismissed';
+    status?: 'reviewable' | 'pending' | 'needs_review' | 'confirmed' | 'dismissed';
     /** A catalogue taxon: animals at or beneath it, from the Explorer search. */
     taxon?: number;
     limit: number;

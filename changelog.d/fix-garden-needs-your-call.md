@@ -1,0 +1,1 @@
+- Garden captures waiting for owner review now appear in the Dashboard's **Needs your call** panel and are counted in the **Unresolved** figure alongside bird captures, opening directly into the Garden review dialog when clicked.
