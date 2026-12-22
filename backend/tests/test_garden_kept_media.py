@@ -319,6 +319,30 @@ async def test_existing_confirmed_motion_capture_without_clip_is_backfilled(frig
 
 
 @pytest.mark.asyncio
+async def test_a_capture_saved_before_a_field_existed_settles_and_lets_older_ones_through(frigate):
+    """Its source JSON has no animal_confidence, which reading it fills in; that is not a change."""
+    older = await frigate_capture("confirmed", days=1)
+    capture_id = await motion_capture(photograph("gold"))
+    async with get_db() as db:
+        await db.execute(
+            "UPDATE garden_motion_sources SET source_json=json_remove(source_json,'$.animal_confidence') WHERE capture_id=?",
+            (capture_id,),
+        )
+        await db.commit()
+    frigate.gone()
+    frigate.clip_error = "clip_not_retained"
+
+    await garden_media_cache.collect_one()
+    settled = await record(capture_id)
+    assert settled is not None
+    assert (settled.photo_state, settled.clip_state, settled.retry_after) == ("kept", "missing", None)
+
+    await garden_media_cache.collect_one()
+    assert await record(older) is not None
+    assert frigate.calls["recording_clip"] == 1
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("status", ["pending", "dismissed"])
 async def test_unconfirmed_captures_are_never_kept(frigate, status):
     capture_id = await frigate_capture(status)

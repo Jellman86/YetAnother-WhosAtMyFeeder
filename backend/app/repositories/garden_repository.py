@@ -28,7 +28,7 @@ from app.models.garden_crop import CROP_BYTES_LIMIT, CROP_COUNT_LIMIT, GardenCro
 from app.models.garden_motion import MotionSource, MOTION_PADDING_SECONDS
 from app.models.garden_media import KeptMediaEntry, KeptMediaRecord
 from app.services.garden_automatic_policy import automatic_check_dismisses, saved_check_dismisses
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 MOTION_PHOTO_LIMIT = 128
 MOTION_PHOTO_BYTES = 512 * 1024
@@ -76,6 +76,15 @@ class GardenCapture:
             self.owner_identification.model_dump(mode="json") if self.owner_identification else None,
         ]
         return hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
+
+
+def _as_stored(value: BaseModel | None) -> str | None:
+    """A value read from the database, as the JSON it was read from.
+
+    Reading fills in fields added since the row was written. Comparing those too would make every
+    older row look changed, and each save guarded by the comparison would be refused for good.
+    """
+    return value.model_dump_json(exclude_unset=True) if value else None
 
 
 class GardenRepository:
@@ -763,7 +772,7 @@ class GardenRepository:
             (
                 result.model_dump_json(),
                 original.id,
-                original.automatic_check.model_dump_json(exclude_unset=True) if original.automatic_check else None,
+                _as_stored(original.automatic_check),
             ),
         )
         return cursor.rowcount > 0
@@ -797,18 +806,20 @@ class GardenRepository:
         if not confirmed.rowcount:
             await self.db.rollback()
             return False
+        # The crop below is saved against this name as it reads back, with every field present.
+        saved_name = GardenIdentification.model_validate_json(named.model_dump_json())
         await self.db.execute(
             """INSERT INTO garden_identifications(capture_id,result_json) VALUES(?,?)
                ON CONFLICT(capture_id) DO UPDATE SET result_json=excluded.result_json
                WHERE json_extract(garden_identifications.result_json,'$.review') != 'accepted'""",
-            (original.id, named.model_dump_json()),
+            (original.id, saved_name.model_dump_json()),
         )
         if route is not None:
             await self._insert_domestic_route(original.id, route)
         if crop is not None:
             evidence, image = crop
             await self.save_crop(
-                replace(original, status="confirmed", identification=named), evidence, image, commit=False
+                replace(original, status="confirmed", identification=saved_name), evidence, image, commit=False
             )
         await self.db.commit()
         return True
@@ -970,7 +981,7 @@ class GardenRepository:
                 original.id,
                 original.status,
                 original.reviewed_at,
-                original.identification.model_dump_json() if original.identification else None,
+                _as_stored(original.identification),
             ),
         )
         await self.db.commit()
@@ -996,8 +1007,8 @@ class GardenRepository:
                 capture_id,
                 expected_image_sha256,
                 expected_image_sha256,
-                expected.model_dump_json() if expected else None,
-                expected.model_dump_json() if expected else None,
+                _as_stored(expected),
+                _as_stored(expected),
                 action,
             ),
         )
@@ -1040,8 +1051,8 @@ class GardenRepository:
                 original.reviewed_at,
                 original.camera,
                 original.frigate_event,
-                original.identification.model_dump_json() if original.identification else None,
-                original.motion_source.model_dump_json() if original.motion_source else None,
+                _as_stored(original.identification),
+                _as_stored(original.motion_source),
             ),
         )
         if not cursor.rowcount:
@@ -1197,7 +1208,7 @@ class GardenRepository:
                 original.id,
                 original.camera,
                 original.frigate_event,
-                original.motion_source.model_dump_json() if original.motion_source else None,
+                _as_stored(original.motion_source),
             ),
         )
         if not cursor.rowcount:
