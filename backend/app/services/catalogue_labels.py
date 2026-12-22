@@ -152,6 +152,7 @@ def _catalogue_labels_for_model_uncached(
 # ordering and checksum checks is cached. A miss is never cached, so a later
 # successful read is still served. Callers always receive a fresh copy of the list.
 _LABEL_CACHE_LOCK = threading.Lock()
+_LABEL_CACHE_MAX_ENTRIES = 32
 _LABEL_CACHE: dict[tuple[str, str], tuple[tuple, tuple[str, ...]]] = {}
 
 
@@ -242,6 +243,11 @@ def catalogue_labels_for_model(
         # Only cache if the catalogue did not change while it was being read.
         if _catalogue_file_signature(path) == before:
             with _LABEL_CACHE_LOCK:
+                if key in _LABEL_CACHE:
+                    _LABEL_CACHE.pop(key, None)
+                elif len(_LABEL_CACHE) >= _LABEL_CACHE_MAX_ENTRIES:
+                    oldest_key = next(iter(_LABEL_CACHE))
+                    _LABEL_CACHE.pop(oldest_key, None)
                 _LABEL_CACHE[key] = (before, tuple(labels))
     elif before is None:
         with _LABEL_CACHE_LOCK:

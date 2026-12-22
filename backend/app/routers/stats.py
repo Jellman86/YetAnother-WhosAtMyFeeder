@@ -694,6 +694,7 @@ async def get_daily_summary(
         day_bucket,
         round(float(settings.classification.threshold), 6),
         tuple(settings.classification.unknown_bird_labels or ()),
+        int(settings.visits.gap_seconds),
         bool(public.enabled),
         public.historical_days_mode,
         int(public.show_historical_days),

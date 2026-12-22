@@ -138,7 +138,9 @@ review_queue_cache = ReviewQueueCache()
 
 def invalidate_review_queue_cache() -> None:
     review_queue_cache.invalidate()
-    # The day summary counts the same captures the queue just changed.
+    # The day summary and list caches read the same captures the queue just changed.
     from app.services.daily_summary_cache import invalidate_daily_summary_cache
+    from app.services.list_read_cache import invalidate_list_read_caches
 
     invalidate_daily_summary_cache()
+    invalidate_list_read_caches()

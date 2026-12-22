@@ -15,7 +15,9 @@ daily_summary_cache = ReviewQueueCache(
 
 
 def daily_summary_cache_enabled() -> bool:
-    return _enabled
+    from app.services.list_read_cache import read_cache_env_enabled
+
+    return _enabled and read_cache_env_enabled()
 
 
 def set_daily_summary_cache_enabled(enabled: bool) -> None:
