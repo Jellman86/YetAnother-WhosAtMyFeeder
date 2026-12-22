@@ -141,7 +141,11 @@
     "checks_unavailable": "Die Gebietsprüfung konnte nicht gelesen werden, daher ist unbekannt, ob eine Art falsch benannt ist.",
     "checks_more": "{count} weitere",
     "visits_stale": "Der Besuchsverlauf konnte nicht erneut gelesen werden, daher ist diese Liste möglicherweise veraltet.",
-    "checks_stale": "Die Gebietsprüfung konnte nicht erneut gelesen werden, daher ist diese Liste möglicherweise veraltet."
+    "checks_stale": "Die Gebietsprüfung konnte nicht erneut gelesen werden, daher ist diese Liste möglicherweise veraltet.",
+    "garden_loading": "Suche nach Garden-Aufnahmen, die Ihre Einschätzung brauchen…",
+    "garden_unavailable": "Garden-Aufnahmen zur Prüfung konnten nicht abgerufen werden.",
+    "garden_stale": "Ausstehende Garden-Aufnahmen konnten nicht erneut geladen werden; diese Liste ist möglicherweise veraltet.",
+    "garden_open_all": "Ausstehende Garden-Aufnahmen öffnen"
   },
   "review_session": {
     "position": "{position} von {total}",

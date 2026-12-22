@@ -38499,6 +38499,7 @@
               "enum": [
                 "reviewable",
                 "pending",
+                "needs_review",
                 "confirmed",
                 "dismissed"
               ],
@@ -38666,6 +38667,7 @@
               "enum": [
                 "reviewable",
                 "pending",
+                "needs_review",
                 "confirmed",
                 "dismissed"
               ],
@@ -38862,6 +38864,7 @@
               "enum": [
                 "reviewable",
                 "pending",
+                "needs_review",
                 "confirmed",
                 "dismissed"
               ],

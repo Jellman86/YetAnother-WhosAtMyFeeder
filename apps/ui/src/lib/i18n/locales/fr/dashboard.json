@@ -141,7 +141,11 @@
     "checks_unavailable": "La vérification de répartition n’a pas pu être lue. On ne sait donc pas si une espèce est mal nommée.",
     "checks_more": "{count} de plus",
     "visits_stale": "L’historique des visites n’a pas pu être relu. Cette liste n’est peut-être plus à jour.",
-    "checks_stale": "La vérification de répartition n’a pas pu être relue. Cette liste n’est peut-être plus à jour."
+    "checks_stale": "La vérification de répartition n’a pas pu être relue. Cette liste n’est peut-être plus à jour.",
+    "garden_loading": "Recherche des captures Garden en attente de votre avis…",
+    "garden_unavailable": "Impossible de vérifier les captures Garden en attente de révision.",
+    "garden_stale": "Les captures Garden en attente n'ont pas pu être rechargées, cette liste peut ne plus être à jour.",
+    "garden_open_all": "Ouvrir les captures Garden en attente"
   },
   "review_session": {
     "position": "{position} sur {total}",

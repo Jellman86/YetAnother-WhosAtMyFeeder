@@ -49,6 +49,7 @@ async function serve(page: Page, served: Served): Promise<void> {
             return route.fulfill({ json: { bird: 'chicken', declared: true, moved: 8, skipped: 0, remaining: 0 } });
         }
         if (url.pathname === '/api/events/review-queue') return route.fulfill({ json: { items: [], total: 0 } });
+        if (url.pathname === '/api/garden/visits') return route.fulfill({ json: { visits: [], total: 0, capture_total: 0, awaiting_check: 0, limit: 4, offset: 0 } });
         if (url.pathname === '/api/events') return route.fulfill({ json: [] });
         // Supporting dashboard readings are unavailable; the panel depends only on the readings above.
         return route.fulfill({ status: 503, json: { detail: 'Supporting fixture reading unavailable.' } });
@@ -200,4 +201,106 @@ test('a kept bird whose reload fails is not offered again, and the list is marke
     await expect(card.locator('[data-review-queue-checks-stale]')).toHaveText(STALE);
     await expect(card.locator('[data-spotlight-kept-bird]')).toHaveCount(0);
     expect(served.requests.filter((request) => request.startsWith('POST'))).toEqual(['POST /api/garden/domestic-birds/chicken/keep']);
+});
+
+test('waiting Garden captures appear in Needs your call and Unresolved even when bird visits are clear', async ({ page }) => {
+    const served: Served = { requests: [], leaderboard: (route) => route.fulfill({ json: cleared }) };
+    await serve(page, served);
+    const waitingVisit = {
+        id: 'garden-small-1',
+        kind: 'visit',
+        start_time: '2026-11-02T11:16:00Z',
+        end_time: '2026-11-02T11:16:00Z',
+        capture_count: 1,
+        representative: {
+            id: 'garden-small-1',
+            camera: 'greenhousecam',
+            frigate_label: 'animal',
+            observed_at: '2026-11-02T11:16:00Z',
+            status: 'pending',
+            reviewed_at: null,
+            snapshot_url: '/api/garden/garden-small-1/snapshot',
+            crop_url: null,
+            crop: null,
+            identification: null,
+            owner_identification: null,
+            domestic_route: null,
+            scientific_name: null,
+            source_kind: 'motion',
+            motion_source: null,
+            automatic_check: {
+                outcome: 'animal',
+                checked_at: '2026-11-02T11:16:05Z',
+                policy_version: 1,
+                decision_reason: 'crop_too_small',
+                domestic_candidate: null,
+                naming_score: null,
+                naming_threshold: null,
+                execution: null,
+                image_sha256: 'a'.repeat(64),
+                variant: '4.0.3a',
+                model_sha256: 'b'.repeat(64),
+                package_sha256: 'c'.repeat(64),
+                mass: { animal: 0.9, bird: 0, human: 0, non_animal: 0.05, other: 0.05 },
+                box_xywh: null,
+                devices: ['CPU']
+            },
+            automatic_check_overridden: false,
+            review_token: 'tok-1',
+            clip_event: null,
+            photo_kept: false,
+            clip_kept: false
+        }
+    };
+    await page.route((url) => url.pathname === '/api/garden/visits', (route) => {
+        const url = new URL(route.request().url());
+        if (url.searchParams.get('status') === 'needs_review') {
+            return route.fulfill({ json: { visits: [waitingVisit], total: 1, capture_total: 1, awaiting_check: 0, limit: 4, offset: 0 } });
+        }
+        return route.fulfill({ json: { visits: [waitingVisit], total: 1, capture_total: 1, awaiting_check: 0, limit: 24, offset: 0 } });
+    });
+    await page.route((url) => url.pathname === '/api/stats/daily-summary', (route) =>
+        route.fulfill({
+            json: {
+                window: 'rolling',
+                window_start: '2026-11-01T12:00:00Z',
+                window_end: '2026-11-02T12:00:00Z',
+                hourly_distribution: Array(24).fill(0),
+                hourly_visits: Array(24).fill(0),
+                camera_visits: [],
+                top_species: [],
+                latest_detection: null,
+                total_count: 0,
+                audio_confirmations: 0,
+                counted_birds: 0,
+                counted_captures: 0,
+                visit_count: 0,
+                unknown_visit_count: 0,
+                species_count: 0,
+                capture_count: 0,
+                unresolved_count: 0
+            }
+        })
+    );
+    await page.route((url) => url.pathname === '/api/visits', (route) =>
+        route.fulfill({ json: { visits: [], total: 0, capture_total: 0, gap_seconds: 60 } })
+    );
+    await page.route((url) => url.pathname === '/api/garden/garden-small-1/snapshot', (route) =>
+        route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"/>' })
+    );
+
+    await page.goto('/browser-tests/dashboard-species-checks.html');
+    const card = page.locator('[data-dashboard-review-queue]');
+    await expect(card.locator('[data-review-queue-count]')).toHaveText('1');
+    await expect(card.locator('[data-review-queue-garden="waiting"]')).toBeVisible();
+    await expect(card.locator('[data-review-queue-garden-reason]')).toContainText('Needs your call. The animal is too small in this photo to name reliably.');
+    await expect(card).not.toContainText(NOTHING_WAITING);
+    await expect(card.locator('[data-review-queue-visits-clear]')).toHaveCount(0);
+
+    const unresolved = page.locator('[data-day-bar-figure="unresolved"]');
+    await expect(unresolved).toContainText('1');
+    await expect(unresolved).not.toContainText('nothing needs your call');
+
+    await card.locator('[data-review-queue-garden-item="garden-small-1"]').click();
+    await expect(page.getByRole('dialog')).toBeVisible();
 });

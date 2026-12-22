@@ -35,8 +35,8 @@ MOTION_PHOTO_BYTES = 512 * 1024
 
 
 GardenStatus = Literal["pending", "confirmed", "dismissed"]
-# What the Explorer can ask for: its default view of animals, or one review state.
-GardenTimelineStatus = Literal["reviewable", "pending", "confirmed", "dismissed"]
+# What the Explorer and Dashboard can ask for: default animals, one review state, or everything waiting on a person.
+GardenTimelineStatus = Literal["reviewable", "pending", "needs_review", "confirmed", "dismissed"]
 
 
 class GardenPhotoUnavailable(ValueError):
@@ -269,9 +269,38 @@ class GardenRepository:
         # A pending capture without a photo cannot be reviewed, as on the review list.
         awaiting, held = self._awaiting_check()
         reviewable_pending = f"(status = 'pending' AND ({self._PHOTO_AVAILABLE}) AND NOT {awaiting})"
+        # Mirrors the UI's gardenEntryView(capture).review predicate: pending captures whose
+        # automatic check asked for a human call, plus confirmed captures carrying an unreviewed
+        # species suggestion with no owner/domestic naming yet.
+        needs_review_presence = (
+            f"({reviewable_pending} AND ("
+            "automation_overridden = 1 "
+            "OR EXISTS ("
+            "SELECT 1 FROM garden_automatic_checks ac "
+            "WHERE ac.capture_id = garden_captures.id AND ("
+            "json_extract(ac.result_json, '$.decision_reason') IN ("
+            "'naming_disabled', 'location_required', 'identity_unavailable', 'crop_too_small'"
+            ") OR ("
+            "json_extract(ac.result_json, '$.decision_reason') = 'below_threshold' "
+            "AND json_extract(ac.result_json, '$.outcome') = 'animal'"
+            ")))))"
+        )
+        needs_review_species = (
+            "(status = 'confirmed' "
+            "AND NOT EXISTS (SELECT 1 FROM garden_owner_identifications o WHERE o.capture_id = garden_captures.id) "
+            "AND NOT EXISTS (SELECT 1 FROM garden_domestic_routes d WHERE d.capture_id = garden_captures.id) "
+            "AND EXISTS ("
+            "SELECT 1 FROM garden_identifications i "
+            "WHERE i.capture_id = garden_captures.id "
+            "AND json_extract(i.result_json, '$.outcome') = 'suggestion' "
+            "AND COALESCE(json_extract(i.result_json, '$.review'), 'unreviewed') NOT IN ('accepted', 'dismissed') "
+            "AND NULLIF(TRIM(COALESCE(json_extract(i.result_json, '$.name'), '')), '') IS NOT NULL"
+            "))"
+        )
         status_clause = {
             "reviewable": f"(status = 'confirmed' OR {reviewable_pending})",
             "pending": reviewable_pending,
+            "needs_review": f"({needs_review_presence} OR {needs_review_species})",
             "confirmed": "status = 'confirmed'",
             "dismissed": "status = 'dismissed'",
         }[status]
@@ -280,7 +309,7 @@ class GardenRepository:
         if species_clause:
             scope.append(species_clause)
         return " AND ".join([status_clause, *scope]), [
-            *(held if status in {"reviewable", "pending"} else []),
+            *(held if status in {"reviewable", "pending", "needs_review"} else []),
             *values,
             *species_values,
         ]

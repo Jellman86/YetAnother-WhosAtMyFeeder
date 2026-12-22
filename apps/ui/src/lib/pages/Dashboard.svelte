@@ -396,10 +396,12 @@
     // Whether each part of the day failed on its last read. Reads the view takes itself (the first,
     // and those after an edit or an announcement) are counted by the day's reading too, so a failure
     // is retried at the poll cadence instead of waiting for the five-minute safety read.
-    const dayReadFailed = { summary: false, checks: false, queue: false };
+    const dayReadFailed = { summary: false, checks: false, queue: false, gardenQueue: false };
     let daySafetyReading: LiveReading | undefined;
     function reportDayRead(): void {
-        daySafetyReading?.report(!dayReadFailed.summary && !dayReadFailed.checks && !dayReadFailed.queue);
+        daySafetyReading?.report(
+            !dayReadFailed.summary && !dayReadFailed.checks && !dayReadFailed.queue && !dayReadFailed.gardenQueue
+        );
     }
 
     const reviewQueueLoader = createObservationProjectionLoader({
@@ -441,11 +443,70 @@
     // A burst of review edits updates the card at once, then reads the desk once it goes quiet.
     const refreshDeskAfterReview = createTrailingDebounce(() => {
         loadReviewQueue();
+        loadGardenQueue();
         void loadSummary();
     }, DETECTION_REFRESH_DEBOUNCE_MS);
     const refreshWalkthrough = createTrailingDebounce(() => {
         fullReader.request();
     }, DETECTION_REFRESH_DEBOUNCE_MS);
+
+    const GARDEN_QUEUE_PREVIEW_LIMIT = 4;
+    let gardenReviewVisits = $state.raw<GardenServerVisit[]>([]);
+    let gardenReviewTotal = $state(0);
+    let gardenReviewStatus = $state<ReadingStatus>('loading');
+    let gardenReviewWindow = $state.raw<{ start: string; end: string } | null>(null);
+
+    const gardenQueueLoader = createObservationProjectionLoader({
+        fetch: (signal) => readDeskDay(
+            async (window) => {
+                const start = window.start.toISOString();
+                const end = window.end.toISOString();
+                const page = await fetchGardenVisits(
+                    { start, end, status: 'needs_review', order: 'oldest', limit: GARDEN_QUEUE_PREVIEW_LIMIT },
+                    signal
+                );
+                return { page, start, end };
+            },
+            ({ start }) => [start]
+        ),
+        apply: ({ value: { page, start, end } }) => {
+            gardenReviewVisits = page.visits;
+            gardenReviewTotal = page.total;
+            gardenReviewWindow = { start, end };
+            gardenReviewStatus = 'ready';
+            dayReadFailed.gardenQueue = false;
+        },
+        clear: () => {
+            gardenReviewVisits = [];
+            gardenReviewTotal = 0;
+            gardenReviewWindow = null;
+            gardenReviewStatus = 'loading';
+            dayReadFailed.gardenQueue = false;
+        },
+        fail: (e) => {
+            if (e instanceof DayTurnedError) { rollOverIfNewDay(); return; }
+            gardenReviewStatus = 'unavailable';
+            dayReadFailed.gardenQueue = true;
+            logger.warn('Garden review queue unavailable', { message: getErrorMessage(e) });
+        },
+        settled: () => reportDayRead()
+    });
+    function loadGardenQueue(): void {
+        if (!gardenOwner) return;
+        void gardenQueueLoader.load();
+    }
+    function retryGardenQueue(): void {
+        gardenReviewStatus = 'loading';
+        loadGardenQueue();
+    }
+
+    $effect(() => {
+        if (gardenOwner) {
+            untrack(loadGardenQueue);
+            return;
+        }
+        gardenQueueLoader.invalidate();
+    });
 
     $effect(() => {
         if (canReview) {
@@ -698,8 +759,12 @@
     let summaryUnavailable = $derived(summary === null && !summaryLoading);
     let queueStatus = $derived<ReadingStatus>(reviewReadingStatus);
     let countedQueue = $derived(canReview && queueStatus === 'ready' ? reviewReading : null);
-    let unresolvedCount = $derived<number | null>(
+    let birdUnresolvedCount = $derived<number | null>(
         countedQueue?.unresolvedCount ?? (typeof summary?.unresolved_count === 'number' ? summary.unresolved_count : null)
+    );
+    let gardenUnresolvedCount = $derived(gardenOwner ? gardenReviewTotal : 0);
+    let unresolvedCount = $derived<number | null>(
+        birdUnresolvedCount === null ? null : birdUnresolvedCount + gardenUnresolvedCount
     );
 
     // A guest's Today starts where the owner's shared history does when that is after their midnight.
@@ -757,11 +822,13 @@
         summaryLoader.invalidate();
         audioSummaryLoader.invalidate();
         reviewQueueLoader.invalidate();
+        gardenQueueLoader.invalidate();
         speciesChecksLoader.invalidate();
         reviewSessionRequest += 1;
         void loadSummary();
         if (birdnetEnabled) void audioSummaryLoader.load();
         loadReviewQueue();
+        loadGardenQueue();
         loadSpeciesChecks();
         if (reviewSessionOpen) void refreshReviewSession();
     }
@@ -786,6 +853,8 @@
         canReview,
         queueStatus,
         queueTotal: reviewQueue.total,
+        gardenStatus: gardenOwner ? gardenReviewStatus : 'off',
+        gardenTotal: gardenOwner ? gardenReviewTotal : 0,
         checksStatus: checksView.status,
         checkCount: checksView.names.length
     }));
@@ -805,8 +874,9 @@
         daySafetyReading = startLiveReading({
             read: async () => {
                 loadReviewQueue();
+                loadGardenQueue();
                 await Promise.all([loadSummary(), canReview ? readSpeciesChecksOnce() : Promise.resolve(true)]);
-                return !dayReadFailed.summary && !dayReadFailed.checks && !dayReadFailed.queue;
+                return !dayReadFailed.summary && !dayReadFailed.checks && !dayReadFailed.queue && !dayReadFailed.gardenQueue;
             },
             live: () => detectionsStore.connected,
             pollMs: () => DAY_POLL_MS,
@@ -831,7 +901,7 @@
             quietMs: REFRESH_CADENCE_MS.liveSafetyRead,
             readAtStart: false
         });
-        return () => { refreshDeskAfterReview.cancel(); refreshWalkthrough.cancel(); stopFollowingHistory(); daySafetyReading?.stop(); dayAudioReading?.stop(); summaryLoader.dispose(); audioSummaryLoader.dispose(); reviewQueueLoader.dispose(); };
+        return () => { refreshDeskAfterReview.cancel(); refreshWalkthrough.cancel(); stopFollowingHistory(); daySafetyReading?.stop(); dayAudioReading?.stop(); summaryLoader.dispose(); audioSummaryLoader.dispose(); reviewQueueLoader.dispose(); gardenQueueLoader.dispose(); };
     });
 
     $effect(() => {
@@ -863,13 +933,13 @@
         untrack(() => { void loadSummary(); });
     });
 
-    // A Garden review here or elsewhere changes the log's rows; quick successive changes read once.
+    // A Garden review here or elsewhere changes the log's rows and waiting count; quick successive changes read once.
     let handledGardenHistory = gardenHistory.version;
     $effect(() => {
         const version = gardenHistory.version;
         if (version === handledGardenHistory || !gardenAvailable) return;
         handledGardenHistory = version;
-        const timer = setTimeout(() => { void loadSummary(); }, 350);
+        const timer = setTimeout(() => { void loadSummary(); loadGardenQueue(); }, 350);
         return () => clearTimeout(timer);
     });
 
@@ -877,6 +947,7 @@
         gardenHistory.invalidate();
         gardenViewer.close();
         void loadSummary();
+        loadGardenQueue();
         const message = $_('garden.batch_dismissed', { default: '{count, plural, one {# photo dismissed.} other {# photos dismissed.}}', values: { count: ids.length } });
         if (skipped > 0) {
             toastStore.warning(`${message} ${$_('garden.batch_skipped', { default: '{count, plural, one {# photo was unchanged because its review or availability changed.} other {# photos were unchanged because their review or availability changed.}}', values: { count: skipped } })}`);
@@ -952,6 +1023,7 @@
         void loadSummary();
         if (birdnetEnabled) void audioSummaryLoader.load();
         loadReviewQueue();
+        loadGardenQueue();
         loadSpeciesChecks();
     });
 
@@ -959,6 +1031,7 @@
         return pageRefreshAction.register(async () => {
             summaryLoading = true;
             notableRefreshKey += 1;
+            loadGardenQueue();
             loadSpeciesChecks({ retry: true });
             await Promise.all([
                 detectionsStore.loadInitial(),
@@ -991,7 +1064,7 @@
         speciesCount={summary ? windowSpeciesCount : null}
         unresolvedCount={unresolvedCount}
         additionalNewSpeciesCount={countedQueue?.additionalNewSpeciesCount ?? 0}
-        othersAwaitReview={canReview && ((needsCall.checks !== 'clear' && needsCall.checks !== 'off') || needsCall.visits !== 'clear')}
+        othersAwaitReview={canReview && ((needsCall.checks !== 'clear' && needsCall.checks !== 'off') || (needsCall.garden !== 'clear' && needsCall.garden !== 'off') || needsCall.visits !== 'clear')}
         audioCalls={audioSummary?.total ?? null}
         audioConfirmations={summary ? audioConfirmations : null}
         slots={daySlots}
@@ -1021,10 +1094,16 @@
                 <ReviewQueueCard
                     queue={reviewQueue}
                     status={queueStatus}
+                    gardenVisits={gardenOwner ? gardenReviewVisits : []}
+                    gardenTotal={gardenOwner ? gardenReviewTotal : 0}
+                    gardenStatus={gardenOwner ? gardenReviewStatus : 'off'}
                     checks={checksView}
                     onretry={retryReviewQueue}
                     onreview={openRecord}
                     onreviewall={() => void openReviewSession()}
+                    ongardenreview={(visit) => gardenViewer.open(visit, undefined, gardenReviewWindow ? { ...gardenReviewWindow, status: 'needs_review' } : { status: 'needs_review' })}
+                    onretrygarden={retryGardenQueue}
+                    onopengardenqueue={() => onnavigate?.('/events?visitors=garden&garden_review=pending')}
                     onopenchecks={() => onnavigate?.(speciesChecksLink(deskKind))}
                     onretrychecks={() => loadSpeciesChecks({ retry: true })}
                     onkept={speciesKept}
@@ -1182,7 +1261,7 @@
                     groupError={gardenViewer.error}
                     onpage={(index) => void gardenViewer.page(index)}
                     onclose={() => gardenViewer.close()}
-                    onchanged={(next) => { gardenViewer.changed(next); void loadSummary(); }}
+                    onchanged={(next) => { gardenViewer.changed(next); void loadSummary(); loadGardenQueue(); }}
                     onselect={(capture) => (gardenViewer.capture = capture)}
                     ongroupdismissed={gardenGroupDismissed}
                     onplay={(capture, title) => { gardenViewer.close(); playGardenClip(capture, title); }}

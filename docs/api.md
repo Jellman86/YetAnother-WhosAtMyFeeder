@@ -764,7 +764,7 @@ species identification have separate reviews; `frigate_label` remains an upstrea
   catalogue name (`domestic dog` becomes `Domestic Dog`); an owner's cased rename is kept as written.
   `scientific_name` is the catalogue's scientific name for that identification, or null.
 - `GET /api/garden/visits` returns Garden entries, grouped before pagination.
-  `start`/`end`, `camera` and `status` (`reviewable`, `pending`, `confirmed`, `dismissed`)
+  `start`/`end`, `camera` and `status` (`reviewable`, `pending`, `needs_review`, `confirmed`, `dismissed`)
   scope eligible captures. `order` is `newest` or `oldest`; `limit` (1–200) and `offset`
   count groups. The response has `visits`, group `total`, `capture_total`, `limit`,
   `offset` and `awaiting_check`. A motion candidate with no automatic check yet, on a camera
@@ -786,7 +786,7 @@ species identification have separate reviews; `frigate_label` remains an upstrea
   are the first eligible capture and can change when membership changes.
 - `GET /api/garden/timeline` — the Explorer's Garden view and review states. Optional `start` and `end` (ISO 8601;
   a time without an offset is UTC; `422` when `start` is after `end`), `camera`,
-  `status=reviewable|pending|confirmed|dismissed` (default `reviewable`, meaning confirmed plus
+  `status=reviewable|pending|needs_review|confirmed|dismissed` (default `reviewable`, meaning confirmed plus
   pending with an available photo; blocked captures are never listed),
   `order=newest|oldest` (default newest), `limit=1..200` (default 48) and `offset>=0`. Returns
   the same `items`, `total`, `limit`, `offset` page as `GET /api/garden`. Read-only.

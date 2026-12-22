@@ -81,7 +81,7 @@ describe('the Dashboard\'s Today (#1097)', () => {
     it('clears every reading and drops the reads in flight when the window changes', () => {
         const reread = between(dashboardSource, 'function rereadDesk(): void {', '\n    }');
         const loads = reread.indexOf('void loadSummary();');
-        for (const loader of ['summaryLoader', 'audioSummaryLoader', 'reviewQueueLoader', 'speciesChecksLoader']) {
+        for (const loader of ['summaryLoader', 'audioSummaryLoader', 'reviewQueueLoader', 'gardenQueueLoader', 'speciesChecksLoader']) {
             const at = reread.indexOf(`${loader}.invalidate();`);
             expect(at, loader).toBeGreaterThan(-1);
             expect(at).toBeLessThan(loads);
@@ -109,7 +109,7 @@ describe('the Dashboard\'s Today (#1097)', () => {
         expect(dashboardSource).toContain('(desk) => fetchAudioSummary({ start_date: desk.start.toISOString(), end_date: desk.end.toISOString() }, signal),');
         expect(dashboardSource).toContain('(value) => [value.window_start]');
         // Each loader that notices midnight passed rolls the whole desk over instead of failing.
-        expect(dashboardSource.match(/if \(e instanceof DayTurnedError\) \{ rollOverIfNewDay\(\); return; \}/g)).toHaveLength(4);
+        expect(dashboardSource.match(/if \(e instanceof DayTurnedError\) \{ rollOverIfNewDay\(\); return; \}/g)).toHaveLength(5);
         expect(statsApiSource).toContain('`${API_BASE}/stats/daily-summary?window=${window}`');
         expect(eventsApiSource).toContain("&window=${options.window ?? 'rolling'}");
     });

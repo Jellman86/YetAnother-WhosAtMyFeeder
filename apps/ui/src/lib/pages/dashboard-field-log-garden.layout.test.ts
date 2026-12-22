@@ -38,7 +38,7 @@ describe('Garden visits on the dashboard field log', () => {
     it('opens the Garden record on the dashboard and refreshes the log after a review', () => {
         expect(dashboardSource).toContain('ongardenopen={(visit) => gardenViewer.open(visit)}');
         expect(dashboardSource).toContain('<GardenCaptureModal');
-        expect(dashboardSource).toContain('onchanged={(next) => { gardenViewer.changed(next); void loadSummary(); }}');
+        expect(dashboardSource).toContain('onchanged={(next) => { gardenViewer.changed(next); void loadSummary(); loadGardenQueue(); }}');
         expect(dashboardSource).toContain('const version = gardenHistory.version;');
     });
 });

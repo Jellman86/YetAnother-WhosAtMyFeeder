@@ -141,7 +141,11 @@
     "checks_unavailable": "Impossibile leggere il controllo di areale, quindi non si sa se una specie ha un nome errato.",
     "checks_more": "altre {count}",
     "visits_stale": "Impossibile rileggere la cronologia delle visite, quindi questo elenco potrebbe non essere aggiornato.",
-    "checks_stale": "Impossibile rileggere il controllo di areale, quindi questo elenco potrebbe non essere aggiornato."
+    "checks_stale": "Impossibile rileggere il controllo di areale, quindi questo elenco potrebbe non essere aggiornato.",
+    "garden_loading": "Controllo delle catture Garden che richiedono la tua conferma…",
+    "garden_unavailable": "Impossibile verificare le catture Garden in attesa di revisione.",
+    "garden_stale": "Impossibile ricaricare le catture Garden in attesa: questo elenco potrebbe non essere aggiornato.",
+    "garden_open_all": "Apri le catture Garden in attesa"
   },
   "review_session": {
     "position": "{position} di {total}",

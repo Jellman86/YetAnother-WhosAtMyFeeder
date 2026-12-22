@@ -141,7 +141,11 @@
     "checks_unavailable": "分布チェックを読み込めなかったため、名前が誤っている種があるかは不明です。",
     "checks_more": "他{count}種",
     "visits_stale": "訪問履歴を再読み込みできなかったため、この一覧は古い可能性があります。",
-    "checks_stale": "分布チェックを再読み込みできなかったため、この一覧は古い可能性があります。"
+    "checks_stale": "分布チェックを再読み込みできなかったため、この一覧は古い可能性があります。",
+    "garden_loading": "確認待ちのGarden撮影を確認しています…",
+    "garden_unavailable": "確認待ちのGarden撮影を読み込めませんでした。",
+    "garden_stale": "確認待ちのGarden撮影を再読み込みできなかったため、この一覧は最新ではない可能性があります。",
+    "garden_open_all": "確認待ちのGarden撮影を開く"
   },
   "review_session": {
     "position": "{total} 件中 {position} 件目",
