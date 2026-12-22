@@ -208,7 +208,7 @@
   "visit_return_help": "退回待审核不会重新确认动物出现或物种名称。被忽略的照片可能会为新照片腾出空间。",
   "rename": {
     "search": "搜索动物物种",
-    "help": "输入常用名或学名的至少两个字符，然后选择物种。",
+    "help": "输入至少两个字符，然后选择物种。",
     "search_failed": "无法搜索物种。请修改搜索内容后重试。",
     "no_matches": "Garden 目录中没有匹配的动物物种。",
     "matches": "匹配的动物物种",
@@ -259,11 +259,11 @@
   "confirmed_and_named": "已确认并命名为 {name}。",
   "second_opinion": {
     "title": "询问其他模型",
-    "help": "使用其他模型检查此照片，在您选择物种前不会更改记录。",
+    "help": "在您选择物种之前，不会保存任何内容。",
     "ask_ai": "询问 AI",
     "asking_ai": "正在询问 AI…",
-    "ask_whole": "SpeciesNet 整张照片",
-    "ask_crop": "SpeciesNet 动物裁剪图",
+    "ask_whole": "整张照片",
+    "ask_crop": "动物裁剪图",
     "checking": "正在检查照片…",
     "running": "正在使用所选模型检查照片…",
     "failed": "无法获取第二意见，请重试。",

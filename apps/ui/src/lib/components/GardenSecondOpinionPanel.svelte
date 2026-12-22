@@ -12,7 +12,6 @@
     import { getErrorMessage } from '../utils/error-handling';
     import { SCORE_TEXT, scoreBand } from '../utils/score-tone';
     import MarkdownText from './MarkdownText.svelte';
-    import Panel from './ui/Panel.svelte';
 
     type Provider = NonNullable<GardenIdentifyRequest['provider']>;
 
@@ -20,6 +19,8 @@
         capture: GardenCapture;
         identification: GardenIdentificationStatus | null;
         provider: Provider;
+        /** The model status is still being read: the panel's place is held, so nothing below it moves. */
+        loading?: boolean;
         busy?: boolean;
         photoReady?: boolean;
         onusecandidate: (speciesId: number, name: string) => Promise<void> | void;
@@ -30,6 +31,7 @@
         capture,
         identification,
         provider,
+        loading = false,
         busy = false,
         photoReady = true,
         onusecandidate,
@@ -44,11 +46,39 @@
         installed.includes('4.0.3a') && Boolean(capture.motion_source || capture.source_kind === 'frigate_event')
     );
     const hasAi = $derived(Boolean(identification?.llm_ready));
-    const hasAnyOption = $derived(hasAi || hasWholeModel || hasCropModel);
+    // The configured model's own name, without its provider: "openrouter · google/gemini" reads "gemini".
+    const aiModel = $derived(identification?.llm_label?.split('·').at(-1)?.split('/').at(-1)?.trim() ?? '');
+
+    interface Choice {
+        source: GardenSecondOpinionSource;
+        label: string;
+        asking: string;
+        model: string;
+        hook: Record<`data-${string}`, true>;
+    }
+    const choices = $derived.by((): Choice[] => {
+        const checking = $_('garden.second_opinion.checking', { default: 'Checking photo…' });
+        const offered: Choice[] = [];
+        if (hasAi) offered.push({
+            source: 'ai', model: aiModel, hook: { 'data-garden-second-opinion-ai': true },
+            label: $_('garden.second_opinion.ask_ai', { default: 'Ask AI' }),
+            asking: $_('garden.second_opinion.asking_ai', { default: 'Asking AI…' })
+        });
+        if (hasWholeModel) offered.push({
+            source: 'speciesnet_4.0.3b', model: 'SpeciesNet', hook: { 'data-garden-second-opinion-whole': true },
+            label: $_('garden.second_opinion.ask_whole', { default: 'Whole photo' }), asking: checking
+        });
+        if (hasCropModel) offered.push({
+            source: 'speciesnet_4.0.3a', model: 'SpeciesNet', hook: { 'data-garden-second-opinion-crop': true },
+            label: $_('garden.second_opinion.ask_crop', { default: 'Animal crop' }), asking: checking
+        });
+        return offered;
+    });
 
     let loadingSource = $state<GardenSecondOpinionSource | null>(null);
     let result = $state.raw<GardenSecondOpinionResponse | null>(null);
     let error = $state<string | null>(null);
+    const headingId = $props.id();
     let applyingId = $state<number | null>(null);
     let controller: AbortController | null = null;
     let epoch = 0;
@@ -109,79 +139,48 @@
     }
 </script>
 
-{#if hasAnyOption}
-    <Panel padding="md" class="space-y-3" data-garden-second-opinion>
-        <div class="space-y-1">
-            <h4 class="text-xs font-semibold text-strong">
+{#if choices.length > 0}
+    <section class="space-y-2.5 rounded-xl bg-surface-raised p-3" aria-labelledby={headingId} data-garden-second-opinion>
+        <div class="space-y-0.5">
+            <h4 id={headingId} class="text-xs font-semibold text-strong">
                 {$_('garden.second_opinion.title', { default: 'Ask another model' })}
             </h4>
-            <p class="text-2xs text-muted">
-                {$_('garden.second_opinion.help', {
-                    default: 'Check this photo with another model without changing the record until you choose a species.'
-                })}
+            <!-- One line that says what asking does, then how it is going, so a check never moves the buttons. -->
+            <p class="flex items-center gap-2 text-xs text-muted" role="status">
+                {#if loadingSource}
+                    <span class="h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-accent-line border-t-transparent motion-reduce:animate-none" aria-hidden="true"></span>
+                    {$_('garden.second_opinion.running', { default: 'Checking the photo with the selected model…' })}
+                {:else}
+                    {$_('garden.second_opinion.help', { default: 'Nothing is saved until you choose a species.' })}
+                {/if}
             </p>
         </div>
 
+        <!-- Equal shares of one row, each naming what it reads and the model that reads it. A row breaks
+             only where a word would not fit; the model's name never widens its button. -->
         <div class="flex flex-wrap gap-2">
-            {#if hasAi}
+            {#each choices as choice (choice.source)}
                 <button
                     type="button"
-                    class="btn btn-secondary min-h-11 gap-2 px-3 text-xs"
+                    class="btn btn-secondary min-h-11 flex-1 basis-0 flex-col gap-0 px-1 py-1.5 text-xs"
                     disabled={busy || loadingSource !== null || !photoReady}
-                    onclick={() => void ask('ai')}
-                    data-garden-second-opinion-ai
+                    onclick={() => void ask(choice.source)}
+                    {...choice.hook}
                 >
-                    <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
-                    </svg>
-                    <span>
-                        {loadingSource === 'ai'
-                            ? $_('garden.second_opinion.asking_ai', { default: 'Asking AI…' })
-                            : $_('garden.second_opinion.ask_ai', { default: 'Ask AI' })}
-                    </span>
+                    <span>{loadingSource === choice.source ? choice.asking : choice.label}</span>
+                    {#if choice.model}
+                        <span class="w-0 min-w-full truncate text-3xs font-normal text-muted" title={choice.model}>{choice.model}</span>
+                    {/if}
                 </button>
-            {/if}
-            {#if hasWholeModel}
-                <button
-                    type="button"
-                    class="btn btn-secondary min-h-11 px-3 text-xs"
-                    disabled={busy || loadingSource !== null || !photoReady}
-                    onclick={() => void ask('speciesnet_4.0.3b')}
-                    data-garden-second-opinion-whole
-                >
-                    {loadingSource === 'speciesnet_4.0.3b'
-                        ? $_('garden.second_opinion.checking', { default: 'Checking photo…' })
-                        : $_('garden.second_opinion.ask_whole', { default: 'SpeciesNet whole photo' })}
-                </button>
-            {/if}
-            {#if hasCropModel}
-                <button
-                    type="button"
-                    class="btn btn-secondary min-h-11 px-3 text-xs"
-                    disabled={busy || loadingSource !== null || !photoReady}
-                    onclick={() => void ask('speciesnet_4.0.3a')}
-                    data-garden-second-opinion-crop
-                >
-                    {loadingSource === 'speciesnet_4.0.3a'
-                        ? $_('garden.second_opinion.checking', { default: 'Checking photo…' })
-                        : $_('garden.second_opinion.ask_crop', { default: 'SpeciesNet animal crop' })}
-                </button>
-            {/if}
+            {/each}
         </div>
-
-        {#if loadingSource}
-            <p class="flex items-center gap-2 text-xs text-muted" role="status" aria-live="polite">
-                <span class="h-3.5 w-3.5 animate-spin rounded-full border-2 border-accent-line border-t-transparent motion-reduce:animate-none" aria-hidden="true"></span>
-                {$_('garden.second_opinion.running', { default: 'Checking the photo with the selected model…' })}
-            </p>
-        {/if}
 
         {#if error}
             <p class="text-xs font-semibold text-status-fail" role="alert" data-garden-second-opinion-error>{error}</p>
         {/if}
 
         {#if result}
-            <div class="space-y-2.5 border-t border-line-soft pt-2.5" data-garden-second-opinion-result>
+            <div class="space-y-2.5 border-t border-line pt-2.5" data-garden-second-opinion-result>
                 <div class="flex flex-wrap items-center justify-between gap-2 text-2xs text-muted">
                     <span class="font-semibold text-ink">{result.model_label}</span>
                     <span class="tabular-nums">{(result.latency_ms / 1000).toFixed(1)}s</span>
@@ -194,9 +193,9 @@
                 {/if}
 
                 {#if (result.candidates ?? []).length > 0}
-                    <ul class="space-y-1.5" data-garden-second-opinion-candidates>
+                    <ul class="divide-y divide-line border-t border-line" data-garden-second-opinion-candidates>
                         {#each (result.candidates ?? []) as candidate (candidate.species_id ?? candidate.name)}
-                            <li class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line-soft bg-surface px-2.5 py-2">
+                            <li class="flex flex-wrap items-center justify-between gap-2 py-2 last:pb-0">
                                 <div class="min-w-0 flex-1">
                                     <p class="wrap-break-word text-xs font-semibold text-strong">{candidate.name}</p>
                                     {#if candidate.scientific_name && candidate.scientific_name !== candidate.name}
@@ -212,7 +211,7 @@
                                     {#if candidate.species_id !== null && candidate.species_id !== undefined}
                                         <button
                                             type="button"
-                                            class="btn btn-primary min-h-11 px-3 text-xs"
+                                            class="btn btn-secondary min-h-11 px-3 text-xs"
                                             disabled={busy || applyingId !== null || !capture.review_token}
                                             onclick={() => void applyCandidate(candidate.species_id!, candidate.name)}
                                             data-garden-second-opinion-apply={candidate.species_id}
@@ -245,5 +244,11 @@
                 {/if}
             </div>
         {/if}
-    </Panel>
+    </section>
+{:else if loading}
+    <div class="space-y-2.5 rounded-xl bg-surface-raised p-3" aria-hidden="true" data-garden-second-opinion-loading>
+        <div class="h-3 w-1/3 animate-pulse rounded-sm bg-line motion-reduce:animate-none"></div>
+        <div class="h-3 w-2/3 animate-pulse rounded-sm bg-line motion-reduce:animate-none"></div>
+        <div class="h-11 w-full animate-pulse rounded-xl bg-line motion-reduce:animate-none"></div>
+    </div>
 {/if}

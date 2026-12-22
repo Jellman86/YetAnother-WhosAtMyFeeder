@@ -208,7 +208,7 @@
   "visit_return_help": "Die Rückgabe bestätigt weder das Tier noch die Art. Verworfene Fotos können Platz für neue Aufnahmen machen.",
   "rename": {
     "search": "Tierart suchen",
-    "help": "Geben Sie mindestens zwei Buchstaben eines gebräuchlichen oder wissenschaftlichen Namens ein und wählen Sie eine Art.",
+    "help": "Geben Sie mindestens zwei Buchstaben ein und wählen Sie eine Art.",
     "search_failed": "Die Artensuche ist fehlgeschlagen. Ändern Sie die Suche und versuchen Sie es erneut.",
     "no_matches": "Keine passende Tierart im Garden-Katalog.",
     "matches": "Passende Tierarten",
@@ -259,11 +259,11 @@
   "confirmed_and_named": "Bestätigt und als {name} benannt.",
   "second_opinion": {
     "title": "Anderes Modell fragen",
-    "help": "Prüfen Sie dieses Foto mit einem anderen Modell, ohne den Eintrag zu ändern, bis Sie eine Art auswählen.",
+    "help": "Gespeichert wird erst, wenn Sie eine Art auswählen.",
     "ask_ai": "KI fragen",
     "asking_ai": "KI wird gefragt…",
-    "ask_whole": "SpeciesNet Gesamtfoto",
-    "ask_crop": "SpeciesNet Tierausschnitt",
+    "ask_whole": "Gesamtfoto",
+    "ask_crop": "Tierausschnitt",
     "checking": "Foto wird geprüft…",
     "running": "Das Foto wird mit dem gewählten Modell geprüft…",
     "failed": "Zweitmeinung konnte nicht abgerufen werden. Bitte erneut versuchen.",
