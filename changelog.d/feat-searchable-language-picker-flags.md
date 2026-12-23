@@ -1,0 +1,1 @@
+- Added a searchable language picker with crisp inline SVG flags, diacritic- and English-name-aware filtering, IME-safe keyboard navigation, and accessible live-region status updates.

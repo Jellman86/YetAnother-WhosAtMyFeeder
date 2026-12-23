@@ -43,10 +43,9 @@ test(`navigation targets fit narrow phones and keep distinct hit regions (${text
     await expect(sidebar.getByRole('button', { name: 'Log out', exact: true })).toBeVisible();
     await targetSizes(sidebar.locator('button:visible'));
     await sidebar.getByRole('button', { name: 'English', exact: true }).click();
-    await targetSizes(sidebar.getByRole('menuitemradio'));
-    await sidebar.getByRole('menu').focus();
+    await targetSizes(sidebar.getByRole('option'));
     await page.keyboard.press('Escape');
-    await expect(sidebar.getByRole('menu')).toHaveCount(0);
+    await expect(sidebar.getByRole('listbox')).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath(`navigation-targets-320-${textSize}.png`), fullPage: true });
     await sidebar.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();

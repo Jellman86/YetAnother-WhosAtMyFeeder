@@ -65,7 +65,7 @@ async function openFeeder(page: Page, path: string): Promise<void> {
 async function chooseRussian(page: Page): Promise<void> {
     await page.evaluate(() => { (window as { stillThisPage?: boolean }).stillThisPage = true; });
     await page.getByRole('button', { name: 'English', exact: true }).first().click();
-    await page.getByRole('menuitemradio', { name: 'Русский' }).click();
+    await page.getByRole('option', { name: 'Русский' }).click();
     await expect(page.locator('html')).toHaveAttribute('lang', 'ru');
 }
 
@@ -380,7 +380,7 @@ test('the change is shown where the language was chosen while the names are read
     });
 
     await page.getByRole('button', { name: 'English', exact: true }).first().click();
-    const russian = page.getByRole('menuitemradio', { name: 'Русский' });
+    const russian = page.getByRole('option', { name: 'Русский' });
     await russian.click();
 
     await expect(page.getByRole('status').filter({ hasText: 'Русский' })).toBeVisible();
@@ -399,7 +399,7 @@ test('the language still changes within about two seconds when the names cannot 
 
     await page.getByRole('button', { name: 'English', exact: true }).first().click();
     const chosenAt = Date.now();
-    await page.getByRole('menuitemradio', { name: 'Русский' }).click();
+    await page.getByRole('option', { name: 'Русский' }).click();
 
     await expect(page.getByRole('heading', { name: 'Рейтинг', exact: true })).toBeVisible({ timeout: 5000 });
     expect(Date.now() - chosenAt).toBeLessThan(3500);
