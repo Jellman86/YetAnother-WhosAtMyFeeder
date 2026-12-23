@@ -73,7 +73,7 @@ test('the progress line changes language with the page', async ({ page }) => {
         await menuButton.click();
     }
     await page.getByRole('button', { name: 'English', exact: true }).first().click();
-    await page.getByRole('menuitemradio', { name: 'Русский' }).click();
+    await page.getByRole('option', { name: 'Русский' }).click();
 
     await expect(strip.getByText('2 из 5 кадров', { exact: true })).toBeVisible();
     await expect(strip.locator('[data-global-progress-subline]')).toContainText('Анализ видео: подготовка к анализу клипа');
