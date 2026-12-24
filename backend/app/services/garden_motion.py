@@ -48,7 +48,10 @@ from app.services.garden_identification import (
 from app.services.garden_model_runtime import digest
 from app.services.garden_motion_decode import MotionDecoder, probe_motion_decoder
 from app.services.garden_motion_policy import (
+    ambient_motion_floor,
     camera_pressure,
+    count_motion_windows,
+    latest_completed_motion_end,
     motion_scan_interval,
     recent_scan_count,
     recording_queue,
@@ -123,6 +126,10 @@ class GardenMotionService:
         self.scan_starts: deque[float] = deque(maxlen=MOTION_CATCHUP_BUDGET)
         # camera -> (skipped windows not yet logged, time.monotonic() of the last skip log line).
         self.backlog_skips: dict[str, tuple[int, float | None]] = {}
+        # camera -> {(start, end): motion} observed in the current backlog window for ambient floor estimation.
+        self._recent_motion_samples: dict[str, dict[tuple[float, float], float]] = {}
+        # camera -> (ambient-filtered windows not yet logged, time.monotonic() of the last log line).
+        self._ambient_skips: dict[str, tuple[int, float | None]] = {}
         self.decoder: MotionDecoder | None = None
         self.decoder_reported = False
         self.hardware_fallbacks = 0
@@ -368,6 +375,49 @@ class GardenMotionService:
         else:
             self.backlog_skips[camera] = (pending, logged_at)
 
+    def _record_motion_samples(self, camera: str, records: object, *, now: float) -> list[dict[str, float]]:
+        """Maintain a bounded rolling window of completed motion segments per camera."""
+        floor = max(now - MOTION_CATCHUP_SECONDS, 0.0)
+        ceiling = now - 20.0
+        samples = self._recent_motion_samples.setdefault(camera, {})
+        for key in [k for k in samples if k[1] <= floor]:
+            samples.pop(key, None)
+        if isinstance(records, list) and len(records) <= 2048:
+            for record in records:
+                if not isinstance(record, dict):
+                    continue
+                start, end, motion = (record.get(k) for k in ("start_time", "end_time", "motion"))
+                if not all(type(v) in (float, int) and math.isfinite(v) for v in (start, end, motion)):
+                    continue
+                if 0 < start < end <= ceiling and end > floor and motion > 0:
+                    key = (round(float(start), 3), round(float(end), 3))
+                    motion_val = float(motion)
+                    previous = samples.get(key)
+                    if previous is None or motion_val > previous:
+                        samples[key] = motion_val
+        if len(samples) > 2048:
+            newest = sorted(samples.items(), key=lambda item: item[0][1])[-2048:]
+            samples.clear()
+            samples.update(newest)
+        return [{"start_time": start, "end_time": end, "motion": motion} for (start, end), motion in samples.items()]
+
+    def _note_ambient_filtered(self, camera: str, filtered: int, motion_floor: float) -> None:
+        """One log line per camera per backlog window when continuous ambient noise is filtered."""
+        pending, logged_at = self._ambient_skips.get(camera, (0, None))
+        pending += filtered
+        now = time.monotonic()
+        if pending and (logged_at is None or now - logged_at >= MOTION_CATCHUP_SECONDS):
+            log.info(
+                "garden_motion_ambient_noise_filtered",
+                camera=camera,
+                filtered_windows=pending,
+                motion_floor=round(motion_floor, 1),
+                window_seconds=MOTION_CATCHUP_SECONDS,
+            )
+            self._ambient_skips[camera] = (0, now)
+        else:
+            self._ambient_skips[camera] = (pending, logged_at)
+
     async def start(self) -> None:
         if self.task is not None:
             return
@@ -553,15 +603,36 @@ class GardenMotionService:
                     await GardenRepository(db).advance_motion_cursor(camera, floor)
                 self._note_skipped_backlog(camera, skipped, floor)
                 cursor = floor
-            windows = recording_queue(records, after=cursor or floor, now=now)
+            recent_samples = self._record_motion_samples(camera, records, now=now)
+            motion_floor = ambient_motion_floor(recent_samples, now=now)
+            scan_after = cursor or floor
+            windows = recording_queue(records, after=scan_after, now=now, min_motion=motion_floor)
             self.queued_windows = len(windows)
             self.queue_camera = camera
             self.queue_checked_at = utc_naive_now().isoformat() + "Z"
             if not windows:
+                if motion_floor > 0:
+                    completed_end = latest_completed_motion_end(records, after=scan_after, now=now)
+                    if completed_end is not None:
+                        filtered = count_motion_windows(records, floor=scan_after, ceiling=completed_end, now=now)
+                        async with get_db() as db:
+                            await GardenRepository(db).advance_motion_cursor(camera, completed_end)
+                        if filtered:
+                            self._note_ambient_filtered(camera, filtered, motion_floor)
+                        self.message = (
+                            "Continuous ambient motion is below the current noise floor; waiting for stronger movement."
+                        )
+                        self.last_outcome = "no_recording"
+                        return
                 self.message = "No recent completed motion recordings to scan."
                 self.last_outcome = "no_recording"
                 return
             start, end = windows[0]
+            filtered_before_start = (
+                count_motion_windows(records, floor=scan_after, ceiling=start, now=now)
+                if motion_floor > 0 and start > scan_after
+                else 0
+            )
             self.last_scan_at = utc_naive_now().isoformat() + "Z"
             # Every window taken from the queue spends the catch-up budget, rejected or not.
             self.scan_starts.append(time.monotonic())
@@ -572,6 +643,8 @@ class GardenMotionService:
                 )
                 async with get_db() as db:
                     await GardenRepository(db).advance_motion_cursor(camera, end)
+                if filtered_before_start:
+                    self._note_ambient_filtered(camera, filtered_before_start, motion_floor)
                 self.queued_windows -= 1
                 self.queue_checked_at = utc_naive_now().isoformat() + "Z"
                 return
@@ -640,6 +713,8 @@ class GardenMotionService:
                             return
                     else:
                         await repo.advance_motion_cursor(camera, end)
+            if filtered_before_start:
+                self._note_ambient_filtered(camera, filtered_before_start, motion_floor)
             self.queued_windows -= 1
             self.queue_checked_at = utc_naive_now().isoformat() + "Z"
             self.last_outcome = result["outcome"]
