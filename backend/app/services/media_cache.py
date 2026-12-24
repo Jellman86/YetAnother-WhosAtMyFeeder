@@ -1556,23 +1556,29 @@ class MediaCacheService:
     @staticmethod
     def _staged_deletions_sync() -> list[Path]:
         """Files an earlier sweep decided to delete but could not unlink, including before a restart."""
-        return [
-            path
-            for directory in (SNAPSHOTS_DIR, CLIPS_DIR, PREVIEWS_DIR)
-            if directory.exists()
-            for path in directory.iterdir()
-            if _STAGED_DELETION_NAME.fullmatch(path.name)
-        ]
+        staged: list[Path] = []
+        for directory in (SNAPSHOTS_DIR, CLIPS_DIR, PREVIEWS_DIR):
+            try:
+                with os.scandir(directory) as iterator:
+                    for entry in iterator:
+                        if entry.name.startswith(".") and _STAGED_DELETION_NAME.fullmatch(entry.name):
+                            staged.append(Path(entry.path))
+            except FileNotFoundError:
+                continue
+        return staged
 
     @staticmethod
     def _age_staged_leftovers_sync() -> list[Path]:
-        return [
-            path
-            for directory in (SNAPSHOTS_DIR, CLIPS_DIR, PREVIEWS_DIR)
-            if directory.exists()
-            for path in directory.iterdir()
-            if _AGE_STAGED_NAME.fullmatch(path.name)
-        ]
+        leftovers: list[Path] = []
+        for directory in (SNAPSHOTS_DIR, CLIPS_DIR, PREVIEWS_DIR):
+            try:
+                with os.scandir(directory) as iterator:
+                    for entry in iterator:
+                        if entry.name.startswith(".") and _AGE_STAGED_NAME.fullmatch(entry.name):
+                            leftovers.append(Path(entry.path))
+            except FileNotFoundError:
+                continue
+        return leftovers
 
     @staticmethod
     def _age_staged_original(staged: Path) -> Path:
@@ -1682,14 +1688,18 @@ class MediaCacheService:
     @staticmethod
     def _kept_copies_sync(event_id: str | None = None) -> list[Path]:
         """Recovery copies on disk, all of them or one capture's."""
-        kept = []
+        kept: list[Path] = []
         for directory in (SNAPSHOTS_DIR, CLIPS_DIR, PREVIEWS_DIR):
-            if not directory.exists():
+            try:
+                with os.scandir(directory) as iterator:
+                    for entry in iterator:
+                        if not entry.name.startswith("."):
+                            continue
+                        match = _KEPT_BESIDE_NAME.fullmatch(entry.name)
+                        if match and (event_id is None or cache_name_event_id(match.group(1)) == event_id):
+                            kept.append(Path(entry.path))
+            except FileNotFoundError:
                 continue
-            for path in directory.iterdir():
-                match = _KEPT_BESIDE_NAME.fullmatch(path.name)
-                if match and (event_id is None or cache_name_event_id(match.group(1)) == event_id):
-                    kept.append(path)
         return kept
 
     @property
@@ -1697,8 +1707,8 @@ class MediaCacheService:
         """Recovery copies kept beside a newer file at their name; Health shows them while any exist."""
         return self._kept_copies
 
-    async def _recount_kept_copies(self) -> None:
-        self._kept_copies = len(await asyncio.to_thread(self._kept_copies_sync))
+    def _sync_kept_copies_count(self, count: int) -> None:
+        self._kept_copies = count
         if self._kept_copies:
             from app.services.error_diagnostics import error_diagnostics_history
 
@@ -1710,6 +1720,9 @@ class MediaCacheService:
                 severity="warning",
                 context={"files": self._kept_copies},
             )
+
+    async def _recount_kept_copies(self) -> None:
+        self._sync_kept_copies_count(len(await asyncio.to_thread(self._kept_copies_sync)))
 
     @property
     def set_aside_pending_count(self) -> int:
@@ -2240,7 +2253,7 @@ class MediaCacheService:
         return stats
 
     def _get_cache_stats_sync(self) -> dict:
-        """Get cache statistics.
+        """Get cache statistics using a single os.scandir() pass per directory.
 
         Returns:
             Dict with cache stats
@@ -2255,106 +2268,135 @@ class MediaCacheService:
         film_size = 0
         garden_count = 0
         garden_size = 0
-        oldest_file = None
-        newest_file = None
+        oldest_mtime: float | None = None
+        newest_mtime: float | None = None
 
-        for path in SNAPSHOTS_DIR.glob("*.jpg"):
-            try:
-                stat = path.stat()
-                snapshot_count += 1
-                snapshot_size += stat.st_size
-                mtime = datetime.fromtimestamp(stat.st_mtime)
-                if oldest_file is None or mtime < oldest_file:
-                    oldest_file = mtime
-                if newest_file is None or mtime > newest_file:
-                    newest_file = mtime
-            except Exception:
-                pass
+        def _note_mtime(mtime: float) -> None:
+            nonlocal oldest_mtime, newest_mtime
+            if oldest_mtime is None or mtime < oldest_mtime:
+                oldest_mtime = mtime
+            if newest_mtime is None or mtime > newest_mtime:
+                newest_mtime = mtime
 
-        for path in CLIPS_DIR.glob("*.mp4"):
-            try:
-                stat = path.stat()
-                clip_count += 1
-                clip_size += stat.st_size
-                mtime = datetime.fromtimestamp(stat.st_mtime)
-                if oldest_file is None or mtime < oldest_file:
-                    oldest_file = mtime
-                if newest_file is None or mtime > newest_file:
-                    newest_file = mtime
-            except Exception:
-                pass
+        # Single pass over snapshots: photographs, `.meta.json` sidecars, and recovery copies.
+        try:
+            with os.scandir(SNAPSHOTS_DIR) as iterator:
+                for entry in iterator:
+                    name = entry.name
+                    if name.startswith("."):
+                        if _KEPT_BESIDE_NAME.fullmatch(name):
+                            try:
+                                snapshot_size += entry.stat().st_size
+                            except Exception:
+                                pass
+                        continue
+                    if name.endswith(".jpg"):
+                        try:
+                            st = entry.stat()
+                            snapshot_count += 1
+                            snapshot_size += st.st_size
+                            _note_mtime(st.st_mtime)
+                        except Exception:
+                            pass
+                    elif name.endswith(".meta.json"):
+                        try:
+                            snapshot_size += entry.stat().st_size
+                        except Exception:
+                            pass
+        except FileNotFoundError:
+            pass
 
-        # Each photograph and clip carries a `.meta.json` sidecar. It is part of the file it
-        # describes, so it counts towards the size but not as a cached file of its own.
-        for directory, kind in ((SNAPSHOTS_DIR, "snapshot"), (CLIPS_DIR, "clip")):
-            for path in directory.glob("*.meta.json"):
-                try:
-                    size = path.stat().st_size
-                except Exception:
-                    continue
-                if kind == "snapshot":
-                    snapshot_size += size
-                else:
-                    clip_size += size
+        # Single pass over clips: recordings, `.meta.json` sidecars, and recovery copies.
+        try:
+            with os.scandir(CLIPS_DIR) as iterator:
+                for entry in iterator:
+                    name = entry.name
+                    if name.startswith("."):
+                        if _KEPT_BESIDE_NAME.fullmatch(name):
+                            try:
+                                clip_size += entry.stat().st_size
+                            except Exception:
+                                pass
+                        continue
+                    if name.endswith(".mp4"):
+                        try:
+                            st = entry.stat()
+                            clip_count += 1
+                            clip_size += st.st_size
+                            _note_mtime(st.st_mtime)
+                        except Exception:
+                            pass
+                    elif name.endswith(".meta.json"):
+                        try:
+                            clip_size += entry.stat().st_size
+                        except Exception:
+                            pass
+        except FileNotFoundError:
+            pass
 
-        # A recovery copy is cached bytes on this disk, so it counts towards Space used.
-        for path in self._kept_copies_sync():
-            try:
-                size = path.stat().st_size
-            except Exception:
-                continue
-            if path.parent == SNAPSHOTS_DIR:
-                snapshot_size += size
-            elif path.parent == CLIPS_DIR:
-                clip_size += size
-            else:
-                preview_size += size
-
-        for path in PREVIEWS_DIR.glob("*"):
-            if not path.is_file() or path.name.endswith(".tmp"):
-                continue
-            try:
-                stat = path.stat()
-                preview_count += 1
-                preview_size += stat.st_size
-                mtime = datetime.fromtimestamp(stat.st_mtime)
-                if oldest_file is None or mtime < oldest_file:
-                    oldest_file = mtime
-                if newest_file is None or mtime > newest_file:
-                    newest_file = mtime
-            except Exception:
-                pass
+        # Single pass over previews: preview assets and recovery copies.
+        try:
+            with os.scandir(PREVIEWS_DIR) as iterator:
+                for entry in iterator:
+                    name = entry.name
+                    if name.startswith("."):
+                        if _KEPT_BESIDE_NAME.fullmatch(name):
+                            try:
+                                preview_size += entry.stat().st_size
+                            except Exception:
+                                pass
+                        continue
+                    if name.endswith(".tmp"):
+                        continue
+                    try:
+                        if not entry.is_file():
+                            continue
+                        st = entry.stat()
+                        preview_count += 1
+                        preview_size += st.st_size
+                        _note_mtime(st.st_mtime)
+                    except Exception:
+                        pass
+        except FileNotFoundError:
+            pass
 
         # Visit films are kept media under the same base directory; leaving
         # them out understates the very figure Settings calls Space used.
-        for path in FILMS_DIR.glob("*.webm"):
-            try:
-                stat = path.stat()
-                film_count += 1
-                film_size += stat.st_size
-                mtime = datetime.fromtimestamp(stat.st_mtime)
-                if oldest_file is None or mtime < oldest_file:
-                    oldest_file = mtime
-                if newest_file is None or mtime > newest_file:
-                    newest_file = mtime
-            except Exception:
-                pass
+        try:
+            with os.scandir(FILMS_DIR) as iterator:
+                for entry in iterator:
+                    name = entry.name
+                    if name.startswith(".") or not name.endswith(".webm"):
+                        continue
+                    try:
+                        st = entry.stat()
+                        film_count += 1
+                        film_size += st.st_size
+                        _note_mtime(st.st_mtime)
+                    except Exception:
+                        pass
+        except FileNotFoundError:
+            pass
 
         # Confirmed Garden animals' kept photographs and clips live under the same base folder.
-        for path in GARDEN_DIR.glob("*"):
-            if path.name.startswith(".") or path.suffix not in (".jpg", ".mp4"):
-                continue
-            try:
-                stat = path.stat()
-                garden_count += 1
-                garden_size += stat.st_size
-                mtime = datetime.fromtimestamp(stat.st_mtime)
-                if oldest_file is None or mtime < oldest_file:
-                    oldest_file = mtime
-                if newest_file is None or mtime > newest_file:
-                    newest_file = mtime
-            except Exception:
-                pass
+        try:
+            with os.scandir(GARDEN_DIR) as iterator:
+                for entry in iterator:
+                    name = entry.name
+                    if name.startswith(".") or not name.endswith((".jpg", ".mp4")):
+                        continue
+                    try:
+                        st = entry.stat()
+                        garden_count += 1
+                        garden_size += st.st_size
+                        _note_mtime(st.st_mtime)
+                    except Exception:
+                        pass
+        except FileNotFoundError:
+            pass
+
+        oldest_file = datetime.fromtimestamp(oldest_mtime) if oldest_mtime is not None else None
+        newest_file = datetime.fromtimestamp(newest_mtime) if newest_mtime is not None else None
 
         total_size = snapshot_size + clip_size + preview_size + film_size + garden_size
         return {

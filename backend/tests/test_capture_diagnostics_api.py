@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 import hashlib
+import time
 import uuid
 
 import httpx
@@ -167,7 +168,7 @@ async def _seed_garden_capture(
 ) -> str:
     global _GARDEN_SEED_SEQ
     _GARDEN_SEED_SEQ += 1
-    start_ts = clip_start if clip_start is not None else (1797780000.0 + _GARDEN_SEED_SEQ * 20.0)
+    start_ts = clip_start if clip_start is not None else (time.time() - 3600.0 + _GARDEN_SEED_SEQ * 20.0)
     image_bytes = b"\xff\xd8\xff\xe0test-garden-jpeg\xff\xd9"
     image_sha = _sha256(image_bytes)
     clip_sha = _sha256(b"clip")
@@ -561,7 +562,7 @@ async def test_garden_automatic_review_never_retains_traces_on_human_rejected(mo
 
     image_bytes = b"\xff\xd8\xff\xe0human-test-jpeg\xff\xd9"
     image_sha = _sha256(image_bytes)
-    start_ts = 1797789000.0 + float(uuid.uuid4().int % 10000)
+    start_ts = time.time() - 3600.0 + float(uuid.uuid4().int % 600)
     source = MotionSource(
         camera="patio",
         clip_start=start_ts,

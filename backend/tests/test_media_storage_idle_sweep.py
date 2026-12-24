@@ -66,15 +66,15 @@ async def test_limits_disabled_loop_skips_redundant_scans_until_hourly_orphan_ca
     monkeypatch.setattr(storage_module, "_monotonic", lambda: clock[0])
 
     service = MediaStorageService()
-    inventory_calls = 0
-    real_inventory = service._inventory
+    scan_calls = 0
+    real_orphan_inventory = service._orphan_inventory
 
-    def counting_inventory():
-        nonlocal inventory_calls
-        inventory_calls += 1
-        return real_inventory()
+    def counting_orphan_inventory(valid_ids):
+        nonlocal scan_calls
+        scan_calls += 1
+        return real_orphan_inventory(valid_ids)
 
-    monkeypatch.setattr(service, "_inventory", counting_inventory)
+    monkeypatch.setattr(service, "_orphan_inventory", counting_orphan_inventory)
 
     # First scheduled tick after startup runs orphan recovery once.
     first = await service._run_scheduled_tick(now=clock[0])
@@ -82,7 +82,7 @@ async def test_limits_disabled_loop_skips_redundant_scans_until_hourly_orphan_ca
     assert first["snapshots_deleted"] == 1
     assert not (snapshots / "orphan-1.jpg").exists()
     assert (snapshots / "keep-1.jpg").exists()
-    assert inventory_calls == 1
+    assert scan_calls == 1
 
     # Intermediate 5-minute ticks skip scanning completely while limits stay disabled.
     (snapshots / "orphan-2.jpg").write_bytes(b"later-orphan")
@@ -90,7 +90,7 @@ async def test_limits_disabled_loop_skips_redundant_scans_until_hourly_orphan_ca
         clock[0] += LIMIT_SWEEP_INTERVAL_SECONDS
         skipped = await service._run_scheduled_tick(now=clock[0])
         assert skipped is None
-    assert inventory_calls == 1
+    assert scan_calls == 1
     assert (snapshots / "orphan-2.jpg").exists()
 
     # Once the hourly orphan recovery interval elapses, recovery runs again.
@@ -99,7 +99,7 @@ async def test_limits_disabled_loop_skips_redundant_scans_until_hourly_orphan_ca
     assert hourly is not None
     assert hourly["snapshots_deleted"] == 1
     assert not (snapshots / "orphan-2.jpg").exists()
-    assert inventory_calls == 2
+    assert scan_calls == 2
 
 
 @pytest.mark.asyncio
@@ -245,3 +245,53 @@ async def test_inventory_scandir_resolves_sidecar_metadata_and_skips_hidden_and_
     assert sizes["evt-meta"] == 5 + meta_len
     assert len(files["evt-1"]) == 4
     assert len(files["evt-meta"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_orphan_recovery_skips_live_sidecars_and_protects_sidecar_remapped_visits(isolated_cache):
+    snapshots, _, _ = isolated_cache
+    await _seed_detection("keep-1")
+    await _seed_detection("evt-meta")
+
+    # Live visit files: filename owner is already in valid_ids, so sidecar must never be read.
+    (snapshots / "keep-1.jpg").write_bytes(b"live-image")
+    (snapshots / "keep-1.jpg.meta.json").write_text('{"event_id": "keep-1"}', encoding="utf-8")
+
+    # Variant filename whose sidecar points to a live visit: sidecar IS read and protects both files.
+    (snapshots / "variant_live.jpg").write_bytes(b"remapped-live")
+    (snapshots / "variant_live.jpg.meta.json").write_text('{"event_id": "evt-meta"}', encoding="utf-8")
+
+    # True orphan with sidecar: sidecar IS read and both files are removed.
+    (snapshots / "variant_orphan.jpg").write_bytes(b"dead-image")
+    (snapshots / "variant_orphan.jpg.meta.json").write_text('{"event_id": "evt-gone"}', encoding="utf-8")
+
+    # Hidden leftovers collected in the same single directory pass.
+    staged = snapshots / f".old-gone.jpg.{'a' * 32}.evicting.tmp"
+    staged.write_bytes(b"staged-bytes")
+    kept_orphan = snapshots / f".dead-kept.jpg.{'b' * 32}.kept.tmp"
+    kept_orphan.write_bytes(b"kept-bytes")
+
+    MediaStorageService._meta_event_id_cache.clear()
+    sidecar_reads: list[str] = []
+    real_event_id = cache_module.cache_file_event_id
+
+    def counting_event_id(path):
+        sidecar_reads.append(path.name)
+        return real_event_id(path)
+
+    service = MediaStorageService()
+    with patch.object(cache_module, "cache_file_event_id", counting_event_id):
+        stats = await service.recover_orphaned_media()
+
+    assert not any(name.startswith("keep-1") for name in sidecar_reads)
+    assert {"variant_live.jpg.meta.json", "variant_orphan.jpg.meta.json"} <= set(sidecar_reads)
+    assert (snapshots / "keep-1.jpg").exists()
+    assert (snapshots / "keep-1.jpg.meta.json").exists()
+    assert (snapshots / "variant_live.jpg").exists()
+    assert (snapshots / "variant_live.jpg.meta.json").exists()
+    assert not (snapshots / "variant_orphan.jpg").exists()
+    assert not (snapshots / "variant_orphan.jpg.meta.json").exists()
+    assert not staged.exists()
+    assert not kept_orphan.exists()
+    assert stats["snapshots_deleted"] == 3
+    assert stats["bytes_freed"] > 0
