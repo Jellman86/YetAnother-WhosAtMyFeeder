@@ -151,7 +151,7 @@ test('Health says an empty list in one plain sentence and lists every sample it 
 
     const captures = page.locator('[data-health-recent-captures]');
     const empty = captures.locator('[data-read-state="empty"]');
-    await expect(empty).toHaveText('No captures yet. Each new bird or Garden capture is listed here with its log.');
+    await expect(empty).toHaveText('No bird captures yet. Each new one is listed here with its log.');
     // Inside a panel the state is a line of text, not a box within the card, and has no filler heading.
     await expect(empty).toHaveCSS('border-top-width', '0px');
     await expect(empty).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');

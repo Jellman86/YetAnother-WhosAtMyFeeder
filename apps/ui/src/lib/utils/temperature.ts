@@ -25,14 +25,44 @@ export function formatTemperature(
     tempCelsius: number | null | undefined,
     preferredUnit: TemperatureUnit = 'celsius'
 ): string {
-    if (tempCelsius === null || tempCelsius === undefined) {
+    if (tempCelsius === null || tempCelsius === undefined || !Number.isFinite(tempCelsius)) {
         return '';
     }
 
-    if (preferredUnit === 'fahrenheit') {
-        const fahrenheit = celsiusToFahrenheit(tempCelsius);
-        return `${fahrenheit.toFixed(1)}°F`;
+    const displayValue = preferredUnit === 'fahrenheit' ? celsiusToFahrenheit(tempCelsius) : tempCelsius;
+    // Normalize "-0.0" after formatting so negative values near zero never render or compare as "-0.0".
+    const raw = displayValue.toFixed(1);
+    const formatted = raw === '-0.0' ? '0.0' : raw;
+    const suffix = preferredUnit === 'fahrenheit' ? '°F' : '°C';
+    return `${formatted}${suffix}`;
+}
+
+export interface FormattedTemperatureRange {
+    low: string;
+    high: string;
+}
+
+/**
+ * Format the low-to-high temperature span across a set of Celsius readings.
+ * Returns null when fewer than two distinct formatted values exist (including single
+ * visits and readings that round to the same displayed value after unit conversion).
+ */
+export function formatTemperatureRange(
+    temperaturesCelsius: readonly (number | null | undefined)[],
+    preferredUnit: TemperatureUnit = 'celsius'
+): FormattedTemperatureRange | null {
+    const finite = temperaturesCelsius.filter(
+        (value): value is number => typeof value === 'number' && Number.isFinite(value)
+    );
+    if (finite.length === 0) {
+        return null;
     }
 
-    return `${tempCelsius.toFixed(1)}°C`;
+    const low = formatTemperature(Math.min(...finite), preferredUnit);
+    const high = formatTemperature(Math.max(...finite), preferredUnit);
+    if (!low || !high || low === high) {
+        return null;
+    }
+
+    return { low, high };
 }

@@ -54,8 +54,10 @@ removal; nothing is added to them.
 
 ## Recent capture logs
 
-**Recent capture logs** lists the newest 25 bird and Garden captures, newest first, with **All**,
-**Birds** and **Garden** to narrow the list. Each row names the capture (or **Not named**), its
+**Recent capture logs** lists the newest 25 captures, newest first. When Garden animals is enabled,
+it includes both bird and Garden captures with **All**, **Birds** and **Garden** to narrow the
+list; when Garden is disabled, it lists bird captures only and hides the filter. Each row names the
+capture (or **Not named**), its
 camera, its outcome and its time, then says how its log was kept: **N steps recorded** when each
 step was written down as it happened, or **Reconstructed from what was saved** for a capture from
 before step logging. **A step failed or fell back** marks a capture whose log has an actual failed

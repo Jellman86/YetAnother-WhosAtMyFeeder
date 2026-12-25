@@ -36,6 +36,20 @@ export function healthPageVerdict(reported: string, connections: ServiceConnecti
 
 export type CaptureFilter = 'all' | RecentCaptureDiagnostic['capture_kind'];
 
+/** Effective capture filter: bird-only when Garden is disabled so Garden rows and copy stay out. */
+export function effectiveCaptureFilter(selected: CaptureFilter, gardenEnabled: boolean): CaptureFilter {
+    return gardenEnabled ? selected : 'bird';
+}
+
+/** Query parameter for `/api/diagnostics/captures/recent`: omitted only when showing both kinds. */
+export function captureListQueryKind(
+    selected: CaptureFilter,
+    gardenEnabled: boolean
+): RecentCaptureDiagnostic['capture_kind'] | null {
+    const active = effectiveCaptureFilter(selected, gardenEnabled);
+    return active === 'all' ? null : active;
+}
+
 /** How a capture's handling is known: steps written down as they happened, or worked out afterwards. */
 export type TraceReading = { kind: 'recorded'; steps: number } | { kind: 'reconstructed' };
 

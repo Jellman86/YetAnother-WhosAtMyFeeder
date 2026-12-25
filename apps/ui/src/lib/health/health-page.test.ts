@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MeasuredHealthProblem, ServiceConnections } from '../api/diagnostics';
-import { healthPageVerdict, otherMeasuredProblems, traceReading } from './health-page';
+import { captureListQueryKind, effectiveCaptureFilter, healthPageVerdict, otherMeasuredProblems, traceReading } from './health-page';
 
 const problem = (id: string, severity: MeasuredHealthProblem['severity'] = 'warning'): MeasuredHealthProblem => ({
     id,
@@ -52,5 +52,24 @@ describe('how a capture is known', () => {
 
     it('says a capture with no written steps was reconstructed', () => {
         expect(traceReading({ has_recorded_steps: false, recorded_steps_count: 0 })).toEqual({ kind: 'reconstructed' });
+    });
+});
+
+describe('the Health recent capture filter', () => {
+    it('narrows to bird captures whenever Garden is disabled', () => {
+        expect(effectiveCaptureFilter('all', false)).toBe('bird');
+        expect(effectiveCaptureFilter('bird', false)).toBe('bird');
+        expect(effectiveCaptureFilter('garden', false)).toBe('bird');
+        expect(captureListQueryKind('all', false)).toBe('bird');
+        expect(captureListQueryKind('garden', false)).toBe('bird');
+    });
+
+    it('keeps all, bird, and garden filters when Garden is enabled', () => {
+        expect(effectiveCaptureFilter('all', true)).toBe('all');
+        expect(effectiveCaptureFilter('bird', true)).toBe('bird');
+        expect(effectiveCaptureFilter('garden', true)).toBe('garden');
+        expect(captureListQueryKind('all', true)).toBeNull();
+        expect(captureListQueryKind('bird', true)).toBe('bird');
+        expect(captureListQueryKind('garden', true)).toBe('garden');
     });
 });

@@ -1,0 +1,2 @@
+- Dashboard's **At the feeder now** weather line now omits the `Visits ranged {low} to {high}` span when all visits in the window share a single displayed temperature (including readings that round to the same formatted value after unit conversion).
+- Health's **Recent capture logs** card now hides the capture kind filter (`All / Birds / Garden`), queries bird captures only, and uses bird-only empty-state copy when Garden animals is disabled.

@@ -177,6 +177,7 @@ describe('Health page', () => {
         expect(capturesSource).toContain('fetchRecentCaptureDiagnostics(');
         expect(capturesSource).toContain('loadCaptureDiagnosticModal');
         expect(capturesSource).toContain('data-health-capture-open');
+        expect(capturesSource).toContain('{#if gardenEnabled}');
         expect(capturesSource).toContain("optionAttribute=\"data-health-captures-filter\"");
         // Every row says how its log was kept: recorded as it happened, or rebuilt from what was saved.
         expect(capturesSource).toContain('data-health-capture-trace={trace.kind}');
