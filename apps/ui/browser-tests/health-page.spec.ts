@@ -46,15 +46,29 @@ interface Reads {
 
 async function openHealth(
     page: Page,
-    options: { theme?: Theme; problems?: unknown[]; guest?: boolean; captures?: unknown[]; viewport?: { width: number; height: number } } = {}
+    options: { theme?: Theme; problems?: unknown[]; guest?: boolean; garden?: boolean; captures?: unknown[]; viewport?: { width: number; height: number } } = {}
 ): Promise<Reads> {
     const reads: Reads = { workspace: [], snapshot: 0, captureLists: [], captureLogs: [] };
     const health = reading(options.problems ?? []);
     const captureList = options.captures ?? CAPTURES;
-    const guest = options.guest
-        ? { '/api/auth/status': { auth_required: true, public_access_enabled: true, is_authenticated: false, needs_initial_setup: false } }
-        : {};
-    await replayFeeder(page, options.theme ?? 'light', { '/api/diagnostics/health': health, ...guest });
+    const gardenEnabled = options.garden ?? true;
+    const authStatus = options.guest
+        ? { auth_required: true, public_access_enabled: true, is_authenticated: false, needs_initial_setup: false, garden_animals_enabled: gardenEnabled }
+        : gardenEnabled
+            ? undefined
+            : { auth_required: false, public_access_enabled: false, is_authenticated: false, needs_initial_setup: false, garden_animals_enabled: false };
+    const overrides: Record<string, unknown> = { '/api/diagnostics/health': health };
+    if (authStatus) overrides['/api/auth/status'] = authStatus;
+    if (!gardenEnabled) {
+        overrides['/api/settings'] = {
+            cameras: ['feeder', 'birdtable'],
+            garden_cameras: [],
+            beta_garden_animals: false,
+            birdnet_enabled: true,
+            auth_enabled: false
+        };
+    }
+    await replayFeeder(page, options.theme ?? 'light', overrides);
     page.on('request', (request: Request) => {
         const path = new URL(request.url()).pathname;
         if (path === '/api/diagnostics/workspace' || path.startsWith('/api/diagnostics/workspace/') || path.startsWith('/api/diagnostics/dismissals')) {
@@ -242,3 +256,74 @@ for (const theme of ['light', 'dark'] as const) {
         expect(results.violations.map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(' ')).join(', ')}`)).toEqual([]);
     });
 }
+
+test('when Garden is disabled, Health hides the capture kind filter and shows bird-only logs and empty copy', async ({ page }) => {
+    const reads = await openHealth(page, { garden: false });
+    const panel = page.locator('[data-health-recent-captures]');
+    const list = panel.locator('[data-health-captures-list]');
+    await expect(list.locator('[data-health-capture]')).toHaveCount(2, READY);
+    await expect(panel.locator('[data-health-captures-filter]')).toHaveCount(0);
+    await expect(panel.getByText('Captures shown')).toHaveCount(0);
+    await expect(list.locator('[data-health-capture="garden"]')).toHaveCount(0);
+    expect(reads.captureLists[0]).toBe('?limit=25&kind=bird');
+
+    const emptyReads = await openHealth(page, { garden: false, captures: [] });
+    const empty = page.locator('[data-health-captures-empty]');
+    await expect(empty).toBeVisible(READY);
+    await expect(empty).toContainText('No bird captures yet');
+    await expect(empty).not.toContainText('Garden');
+    await expect(page.locator('[data-health-captures-filter]')).toHaveCount(0);
+    expect(emptyReads.captureLists[0]).toBe('?limit=25&kind=bird');
+});
+
+test('disabling Garden while Health is open hides the filter and reloads bird-only captures once', async ({ page }) => {
+    let releaseSettings!: () => void;
+    const settingsGate = new Promise<void>((resolve) => {
+        releaseSettings = resolve;
+    });
+    const reads: string[] = [];
+
+    // Auth status initially reports Garden enabled; /api/settings settles later with Garden turned off.
+    await replayFeeder(page, 'light', { '/api/diagnostics/health': reading() });
+    await page.route((url) => url.pathname === '/api/settings', async (route) => {
+        await settingsGate;
+        return route.fulfill({
+            json: {
+                cameras: ['feeder', 'birdtable'],
+                garden_cameras: [],
+                beta_garden_animals: false,
+                birdnet_enabled: true,
+                auth_enabled: false
+            }
+        });
+    });
+    await page.route((url) => url.pathname === '/api/diagnostics/captures/recent', (route) => {
+        const url = new URL(route.request().url());
+        reads.push(url.search);
+        const kind = url.searchParams.get('kind');
+        return route.fulfill({
+            json: {
+                generated_at: ago(0),
+                items: CAPTURES.filter((item) => !kind || item.capture_kind === kind)
+            }
+        });
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/system-health');
+
+    const panel = page.locator('[data-health-recent-captures]');
+    const list = panel.locator('[data-health-captures-list]');
+    await expect(list.locator('[data-health-capture]')).toHaveCount(3, READY);
+    await panel.locator('[data-health-captures-filter="garden"]').click();
+    await expect(list.locator('[data-health-capture="garden"]')).toHaveCount(1);
+    expect(reads).toEqual(['?limit=25', '?limit=25&kind=garden']);
+
+    // Settings settles with Garden disabled while Health is still mounted on the Garden tab.
+    releaseSettings();
+    await expect(panel.locator('[data-health-captures-filter]')).toHaveCount(0, READY);
+    await expect(list.locator('[data-health-capture="bird"]')).toHaveCount(2);
+    await expect(list.locator('[data-health-capture="garden"]')).toHaveCount(0);
+    await settled(page);
+    expect(reads).toEqual(['?limit=25', '?limit=25&kind=garden', '?limit=25&kind=bird']);
+});

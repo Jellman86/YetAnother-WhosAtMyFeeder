@@ -2,9 +2,17 @@
     import { onMount, untrack } from 'svelte';
     import { _ } from 'svelte-i18n';
     import { fetchRecentCaptureDiagnostics, type RecentCaptureDiagnostic } from '../../api/diagnostics';
-    import { CAPTURE_OUTCOME_WORDS, traceReading, type CaptureFilter } from '../../health/health-page';
+    import {
+        CAPTURE_OUTCOME_WORDS,
+        captureListQueryKind,
+        effectiveCaptureFilter,
+        traceReading,
+        type CaptureFilter
+    } from '../../health/health-page';
+    import { authStore } from '../../stores/auth.svelte';
     import { detectionsStore } from '../../stores/detections.svelte';
     import { gardenHistory } from '../../stores/garden_history.svelte';
+    import { settingsStore } from '../../stores/settings.svelte';
     import { formatDateTime } from '../../utils/datetime';
     import { getErrorMessage } from '../../utils/error-handling';
     import { logger } from '../../utils/logger';
@@ -34,6 +42,8 @@
     let controller: AbortController | null = null;
     let token = 0;
 
+    const gardenEnabled = $derived(settingsStore.settings?.beta_garden_animals ?? authStore.gardenAnimalsEnabled);
+    const activeFilter = $derived(effectiveCaptureFilter(filter, gardenEnabled));
     const freshness = $derived(readFreshness(items !== null, settled));
     const filterLabelId = $props.id();
 
@@ -43,7 +53,7 @@
         const current = new AbortController();
         controller = current;
         const mine = ++token;
-        const kind = filter === 'all' ? null : filter;
+        const kind = captureListQueryKind(filter, gardenEnabled);
         reading = true;
         fetchRecentCaptureDiagnostics({ limit: LIMIT, kind, signal: current.signal })
             .then(
@@ -82,10 +92,31 @@
 
     // A new bird or Garden capture changes the list; the stores count those changes, and the read
     // is the network outside Svelte, so this follows the counts rather than deriving anything.
-    const initialChanges = `${untrack(() => detectionsStore.mutationVersion)}:${untrack(() => gardenHistory.version)}`;
+    let lastGardenEnabled = untrack(() => gardenEnabled);
+    let lastMutationChanges = untrack(
+        () => `${detectionsStore.mutationVersion}:${gardenEnabled ? gardenHistory.version : 0}`
+    );
+
     $effect(() => {
-        const changes = `${detectionsStore.mutationVersion}:${gardenHistory.version}`;
-        if (changes === initialChanges) return;
+        const current = gardenEnabled;
+        if (current === lastGardenEnabled) return;
+        lastGardenEnabled = current;
+        if (!current && filter === 'garden') {
+            // Reset so re-enabling Garden later opens on All instead of jumping straight back to Garden.
+            filter = 'all';
+        }
+        lastMutationChanges = untrack(
+            () => `${detectionsStore.mutationVersion}:${current ? gardenHistory.version : 0}`
+        );
+        items = null;
+        settled = { ...INITIAL_READ, token: settled.token };
+        untrack(refresh);
+    });
+
+    $effect(() => {
+        const changes = `${detectionsStore.mutationVersion}:${gardenEnabled ? gardenHistory.version : 0}`;
+        if (changes === lastMutationChanges) return;
+        lastMutationChanges = changes;
         const timer = setTimeout(() => untrack(refresh), LIVE_REFRESH_DELAY_MS);
         return () => clearTimeout(timer);
     });
@@ -109,8 +140,8 @@
     }
 
     function emptyCause(): string {
-        if (filter === 'bird') return $_('health.captures.empty.bird', { default: 'No bird captures yet. Each new one is listed here with its log.' });
-        if (filter === 'garden') return $_('health.captures.empty.garden', { default: 'No Garden captures yet. Each new one is listed here with its log.' });
+        if (activeFilter === 'bird') return $_('health.captures.empty.bird', { default: 'No bird captures yet. Each new one is listed here with its log.' });
+        if (activeFilter === 'garden') return $_('health.captures.empty.garden', { default: 'No Garden captures yet. Each new one is listed here with its log.' });
         return $_('health.captures.empty.all', { default: 'No captures yet. Each new bird or Garden capture is listed here with its log.' });
     }
 
@@ -146,22 +177,24 @@
         </button>
     {/snippet}
 
-    <div class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
-        <span id={filterLabelId} class="text-xs font-semibold text-ink">{$_('health.captures.filter_label', { default: 'Captures shown' })}</span>
-        <Segmented
-            value={filter}
-            labelledBy={filterLabelId}
-            width="content"
-            size="sm"
-            options={[
-                { value: 'all', label: $_('health.captures.filter.all', { default: 'All' }) },
-                { value: 'bird', label: $_('health.captures.filter.bird', { default: 'Birds' }) },
-                { value: 'garden', label: $_('health.captures.filter.garden', { default: 'Garden' }) }
-            ]}
-            onchange={choose}
-            optionAttribute="data-health-captures-filter"
-        />
-    </div>
+    {#if gardenEnabled}
+        <div class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
+            <span id={filterLabelId} class="text-xs font-semibold text-ink">{$_('health.captures.filter_label', { default: 'Captures shown' })}</span>
+            <Segmented
+                value={filter}
+                labelledBy={filterLabelId}
+                width="content"
+                size="sm"
+                options={[
+                    { value: 'all', label: $_('health.captures.filter.all', { default: 'All' }) },
+                    { value: 'bird', label: $_('health.captures.filter.bird', { default: 'Birds' }) },
+                    { value: 'garden', label: $_('health.captures.filter.garden', { default: 'Garden' }) }
+                ]}
+                onchange={choose}
+                optionAttribute="data-health-captures-filter"
+            />
+        </div>
+    {/if}
 
     {#if freshness === 'reading'}
         <StateBlock class="mt-4" state="loading" cause={$_('health.captures.loading', { default: 'Reading the newest captures…' })} />

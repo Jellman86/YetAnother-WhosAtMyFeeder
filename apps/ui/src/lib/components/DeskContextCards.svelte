@@ -7,7 +7,7 @@
     import type { DetectionVisit } from '../utils/visit-grouping';
     import { buildDashboardCameraRows } from '../utils/dashboard-cameras';
     import { formatTime } from '../utils/datetime';
-    import { formatTemperature } from '../utils/temperature';
+    import { formatTemperature, formatTemperatureRange } from '../utils/temperature';
     import { getTemperatureUnitForSystem, resolveWeatherUnitSystem } from '../utils/weather-units';
     import { settingsStore } from '../stores/settings.svelte';
     import { authStore } from '../stores/auth.svelte';
@@ -78,18 +78,16 @@
 
     const conditions = $derived.by(() => {
         const latest = detections.find(
-            (detection) => detection.temperature !== undefined && detection.temperature !== null
+            (detection) => typeof detection.temperature === 'number' && Number.isFinite(detection.temperature)
         );
-        const temperatures = detections
-            .map((detection) => detection.temperature)
-            .filter((value): value is number => value !== undefined && value !== null);
-
-        if (!latest || temperatures.length === 0) return null;
+        if (!latest) return null;
 
         return {
             latest,
-            low: Math.min(...temperatures),
-            high: Math.max(...temperatures)
+            span: formatTemperatureRange(
+                detections.map((detection) => detection.temperature),
+                temperatureUnit
+            )
         };
     });
 
@@ -198,16 +196,18 @@
             {#if conditionText(conditions.latest.weather_condition)}
                 <span>{conditionText(conditions.latest.weather_condition)}</span>
             {/if}
-            <Separator />
-            <span>
-                {$_('dashboard.desk.temperature_span', {
-                    values: {
-                        low: formatTemperature(conditions.low, temperatureUnit),
-                        high: formatTemperature(conditions.high, temperatureUnit)
-                    },
-                    default: 'Visits ranged {low} to {high}'
-                })}
-            </span>
+            {#if conditions.span}
+                <Separator />
+                <span data-desk-temperature-span>
+                    {$_('dashboard.desk.temperature_span', {
+                        values: {
+                            low: conditions.span.low,
+                            high: conditions.span.high
+                        },
+                        default: 'Visits ranged {low} to {high}'
+                    })}
+                </span>
+            {/if}
         </p>
     {/if}
 </section>

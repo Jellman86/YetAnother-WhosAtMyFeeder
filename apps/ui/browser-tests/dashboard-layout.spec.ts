@@ -983,3 +983,37 @@ for (const [when, at, shown] of [
         else await expect(heard.locator('[data-dashboard-latest-call]')).toHaveCount(0);
     });
 }
+
+test('At the feeder now omits a redundant temperature range when visits share one displayed temperature', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const now = Date.now();
+    // Two visits whose raw Celsius readings (-1.62 and -1.58) both format to -1.6°C.
+    const sameRoundedEvents = [
+        { ...detection(0, now - 5 * 60_000), temperature: -1.62, weather_condition: 'Partly cloudy' },
+        { ...detection(1, now - 20 * 60_000), temperature: -1.58, weather_condition: 'Partly cloudy' }
+    ];
+    await openDashboard(page, {
+        status: owner,
+        answer: (url) => (url.pathname === '/api/events' ? { json: sameRoundedEvents } : undefined)
+    });
+    const conditions = page.locator('[data-desk-conditions]');
+    await expect(conditions).toBeVisible({ timeout: 15_000 });
+    await expect(conditions).toContainText('-1.6°C');
+    await expect(conditions).toContainText('Partly cloudy');
+    await expect(conditions).not.toContainText('Visits ranged');
+    await expect(conditions.locator('[data-desk-temperature-span]')).toHaveCount(0);
+    await expect(conditions).not.toContainText('·');
+
+    // When formatted temperatures actually differ, the range is shown with a separator.
+    const rangedEvents = [
+        { ...detection(0, now - 5 * 60_000), temperature: 3.2, weather_condition: 'Partly cloudy' },
+        { ...detection(1, now - 20 * 60_000), temperature: -1.6, weather_condition: 'Partly cloudy' }
+    ];
+    await openDashboard(page, {
+        status: owner,
+        answer: (url) => (url.pathname === '/api/events' ? { json: rangedEvents } : undefined)
+    });
+    await expect(conditions).toBeVisible({ timeout: 15_000 });
+    await expect(conditions).toContainText('3.2°C');
+    await expect(conditions).toContainText('Visits ranged -1.6°C to 3.2°C');
+});
