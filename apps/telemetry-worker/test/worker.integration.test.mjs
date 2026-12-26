@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
-import { Miniflare } from "miniflare";
+import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 
 let mf;
 let usageDb;
@@ -19,13 +19,15 @@ async function applySql(db, path) {
 
 before(async () => {
   const script = await readFile(new URL("../.wrangler/dry-run/index.js", import.meta.url), "utf8");
-  mf = new Miniflare({
-    modules: true,
-    script,
-    compatibilityDate: "2024-01-01",
-    bindings: { ALLOWED_ORIGIN: "*", ALLOW_UNLIMITED_INGESTION_FOR_TESTS: "true" },
-    d1Databases: { DB: "test-usage", HEALTH_DB: "test-health" },
-  });
+  mf = new Miniflare(
+    convertV4MiniflareOptions({
+      modules: true,
+      script,
+      compatibilityDate: "2024-01-01",
+      bindings: { ALLOWED_ORIGIN: "*", ALLOW_UNLIMITED_INGESTION_FOR_TESTS: "true" },
+      d1Databases: { DB: "test-usage", HEALTH_DB: "test-health" },
+    }),
+  );
   usageDb = await mf.getD1Database("DB");
   healthDb = await mf.getD1Database("HEALTH_DB");
   await applySql(usageDb, "../schema.sql");
@@ -366,13 +368,13 @@ test("ingestion rejects oversized bodies before D1 writes", async () => {
 
 test("ingestion fails closed when rate-limit bindings are unavailable", async () => {
   const script = await readFile(new URL("../.wrangler/dry-run/index.js", import.meta.url), "utf8");
-  const guarded = new Miniflare({
+  const guarded = new Miniflare(convertV4MiniflareOptions({
     modules: true,
     script,
     compatibilityDate: "2024-01-01",
     bindings: { ALLOWED_ORIGIN: "*" },
     d1Databases: { DB: "guarded-usage", HEALTH_DB: "guarded-health" },
-  });
+  }));
   try {
     const response = await guarded.dispatchFetch("http://worker.test/heartbeat", {
       method: "POST",
