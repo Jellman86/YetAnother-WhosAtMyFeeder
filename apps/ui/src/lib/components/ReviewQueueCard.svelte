@@ -19,6 +19,9 @@
     import { displayDistance } from '../utils/display-distance.svelte';
     import { birdNames } from '../naming';
     import { settingsStore } from '../stores/settings.svelte';
+    import { analysisQueueStatusStore } from '../stores/analysis_queue_status.svelte';
+    import { unknownAnalysisStore } from '../stores/unknown_analysis.svelte';
+    import { batchAnalysisRemaining } from '../utils/analyse-unknowns';
     import { SCORE_TEXT, scoreBand } from '../utils/score-tone';
     import { gardenCapturePhoto } from '../utils/garden-photo';
     import { gardenEntryText, gardenEntryView } from '../utils/garden-explorer';
@@ -76,6 +79,7 @@
         })
     );
 
+    const analysisRemaining = $derived(batchAnalysisRemaining(analysisQueueStatusStore.analysisStatus));
     const gardenRemaining = $derived(Math.max(gardenTotal - gardenVisits.length, 0));
     const showGardenSection = $derived(!call.nothingWaiting && call.garden !== 'clear' && call.garden !== 'off');
     const showBirdVisitsClear = $derived(call.visits === 'clear' && !showGardenSection);
@@ -263,9 +267,32 @@
             </p>
         {/if}
 
-        <button class="btn btn-primary mt-3 min-h-11 px-4 py-2 text-xs" onclick={() => onreviewall?.()}>
-            {$_('dashboard.review_queue.work_through', { default: 'Work through the queue' })}
-        </button>
+        <div class="mt-3 flex flex-wrap gap-2">
+            <button class="btn btn-primary min-h-11 px-4 py-2 text-xs" onclick={() => onreviewall?.()}>
+                {$_('dashboard.review_queue.work_through', { default: 'Work through the queue' })}
+            </button>
+            <button
+                type="button"
+                class="btn btn-secondary min-h-11 px-4 py-2 text-xs"
+                onclick={() => void unknownAnalysisStore.start()}
+                disabled={unknownAnalysisStore.starting || analysisRemaining > 0}
+                aria-describedby="review-queue-analyse-note"
+                data-review-queue-analyse
+            >
+                {unknownAnalysisStore.starting
+                    ? $_('settings.data.batch_analysis_queueing', { default: 'Queueing…' })
+                    : $_('settings.data.batch_analysis_button', { default: 'Analyse all unknowns' })}
+            </button>
+        </div>
+        <!-- Why the button is off while a batch runs, else what it covers: more than the visits listed. -->
+        <p id="review-queue-analyse-note" class="mt-2 text-2xs text-muted" data-review-queue-analyse-note>
+            {analysisRemaining > 0
+                ? $_('jobs.analyse_unknowns.running', {
+                      values: { count: analysisRemaining },
+                      default: '{count, plural, one {Video analysis is running: # visit left.} other {Video analysis is running: # visits left.}}'
+                  })
+                : $_('jobs.analyse_unknowns.scope', { default: 'Analysing checks the clips of all Unknown bird visits again, not only the ones listed here.' })}
+        </p>
     {/if}
 
     {#if showGardenSection}

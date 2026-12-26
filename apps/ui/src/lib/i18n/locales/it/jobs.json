@@ -457,5 +457,16 @@
   "state_queued": "In coda",
   "state_waiting": "In attesa",
   "state_running": "In esecuzione",
-  "work_lane_analyze_unknowns": "Nominare le visite «uccello sconosciuto»"
+  "work_lane_analyze_unknowns": "Nominare le visite «uccello sconosciuto»",
+  "analyse_unknowns": {
+    "queued": "{count, plural, one {# visita «uccello sconosciuto» in coda per l’analisi video.} other {# visite «uccello sconosciuto» in coda per l’analisi video.}}",
+    "more_left": "Ne restano altre. Riavvia l’analisi quando queste saranno finite.",
+    "busy": "Un’altra attività di manutenzione è ancora in corso, quindi non è stato accodato nulla. Riavvia l’analisi quando sarà finita.",
+    "frigate_unavailable": "Frigate non ha risposto, quindi non è stato accodato nulla. Controlla che sia in funzione, poi riavvia l’analisi.",
+    "queue_full": "La coda dell’analisi video è piena, quindi non è stato accodato nulla. Riavvia l’analisi quando si sarà ridotta.",
+    "none": "Non ci sono visite «uccello sconosciuto» da analizzare.",
+    "nothing_new": "Non è stato accodato nulla di nuovo. Queste visite sono già in coda o non hanno più un clip in Frigate.",
+    "running": "{count, plural, one {Analisi video in corso: # visita rimasta.} other {Analisi video in corso: # visite rimaste.}}",
+    "scope": "L’analisi ricontrolla i clip di tutte le visite «uccello sconosciuto», non solo di quelle elencate qui."
+  }
 }

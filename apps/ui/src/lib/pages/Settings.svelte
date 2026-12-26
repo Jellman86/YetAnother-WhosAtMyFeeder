@@ -28,7 +28,6 @@
         resetDatabase,
         fetchResetPreview,
         clearClassificationFeedback,
-        analyzeUnknowns,
         fetchAudioSources,
         searchSpecies,
         fetchRecordingClipCapability,
@@ -62,6 +61,7 @@
     import { themeStore, type Theme } from '../stores/theme.svelte';
     import { settingsStore } from '../stores/settings.svelte';
     import { analysisQueueStatusStore } from '../stores/analysis_queue_status.svelte';
+    import { unknownAnalysisStore } from '../stores/unknown_analysis.svelte';
     import { pageRefreshAction } from '../stores/page_refresh_action.svelte';
     import { toAppPath } from '../app/url-base';
     import { applyRouteNavigation } from '../utils/modal-history';
@@ -253,7 +253,10 @@
     let frigateMissingBehavior = $state<'mark_missing' | 'keep' | 'delete'>('mark_missing');
     let autoPurgeMissingClips = $state(false);
     let autoPurgeMissingSnapshots = $state(false);
+    // The server's default (config_models.py), for a server too old to send the setting.
+    const DEFAULT_ANALYSIS_TIME = '02:00';
     let autoAnalyzeUnknowns = $state(false);
+    let autoAnalyzeUnknownsTime = $state(DEFAULT_ANALYSIS_TIME);
     let blockedLabels = $state<string[]>([]);
     let blockedSpecies = $state<BlockedSpeciesEntry[]>([]);
     let blockedLabelsBaseline = $state<string[]>([]);
@@ -818,6 +821,7 @@
                 saved: (s.auto_purge_missing_clips ?? false) || (s.auto_purge_missing_snapshots ?? false)
             },
             { field: 'auto_analyze_unknowns', draft: autoAnalyzeUnknowns, saved: s.auto_analyze_unknowns ?? false },
+            { field: 'auto_analyze_unknowns_time', draft: autoAnalyzeUnknownsTime, saved: s.auto_analyze_unknowns_time ?? DEFAULT_ANALYSIS_TIME },
             { field: 'blocked_labels', draft: JSON.stringify(blockedLabels), saved: JSON.stringify(blockedLabelsBaseline) },
             { field: 'blocked_species', draft: JSON.stringify(blockedSpecies), saved: JSON.stringify(blockedSpeciesBaseline) },
             { field: 'media_cache_clips', draft: cacheClips, saved: s.media_cache_clips ?? false },
@@ -1186,7 +1190,6 @@
     let exportingConfigBackup = $state(false);
     let importingConfigBackup = $state(false);
     let configImportFeedback = $state.raw<ConfigBackupImportResult | null>(null);
-    let analyzingUnknowns = $state(false);
     let analysisTotal = $state(0);
     let analysisStatus = $state<AnalysisStatus | null>(null);
 
@@ -2479,26 +2482,6 @@
         }
     }
 
-    async function handleAnalyzeUnknowns() {
-        analyzingUnknowns = true;
-        try {
-            const result = await analyzeUnknowns();
-            notify('success', result.message);
-            if (result.count > 0 || (result.skipped_duplicate ?? 0) > 0 || (result.dropped_full ?? 0) > 0) {
-                await analysisQueueStatusStore.refresh({ fresh: true });
-                const refreshedStatus = analysisQueueStatusStore.analysisStatus;
-                const remaining = (refreshedStatus?.pending ?? 0) + (refreshedStatus?.active ?? 0);
-                if (analysisTotal === 0 || analysisTotal < remaining) {
-                    analysisTotal = remaining;
-                }
-            }
-        } catch (e) {
-            notify('error', getErrorMessage(e) || 'Analysis failed');
-        } finally {
-            analyzingUnknowns = false;
-        }
-    }
-
     function applyAnalysisStatus(status: AnalysisStatus): void {
         analysisStatus = status;
         const remaining = status.pending + status.active;
@@ -2789,6 +2772,7 @@
             autoPurgeMissingSnapshots = autoMediaIntegrityScan;
         }
         autoAnalyzeUnknowns = settings.auto_analyze_unknowns ?? false;
+        autoAnalyzeUnknownsTime = settings.auto_analyze_unknowns_time ?? DEFAULT_ANALYSIS_TIME;
         // Media cache settings
         cacheClips = settings.media_cache_clips ?? false;
         cacheHighQualityEventSnapshots = settings.media_cache_high_quality_event_snapshots ?? false;
@@ -3244,6 +3228,7 @@
             auto_purge_missing_clips: autoPurgeMissingClips,
             auto_purge_missing_snapshots: autoPurgeMissingSnapshots,
             auto_analyze_unknowns: autoAnalyzeUnknowns,
+            auto_analyze_unknowns_time: autoAnalyzeUnknownsTime,
             blocked_labels: blockedLabels,
             blocked_species: blockedSpecies,
             media_cache_clips: cacheClips,
@@ -4045,6 +4030,7 @@
                 {handleImportConfigBackup}
                 bind:maintenanceMaxConcurrent
                 bind:autoAnalyzeUnknowns
+                bind:autoAnalyzeUnknownsTime
                 bind:backfillDateRange
                 bind:backfillStartDate
                 bind:backfillEndDate
@@ -4064,7 +4050,7 @@
                 {applyingTimezoneRepair}
                 {resettingDatabase}
                 {clearingFeedback}
-                {analyzingUnknowns}
+                analyzingUnknowns={unknownAnalysisStore.starting}
                 {analysisStatus}
                 {analysisTotal}
                 {handleClearFavorites}
@@ -4073,7 +4059,7 @@
                 {handleApplyTimezoneRepair}
                 {handleBackfill}
                 {handleWeatherBackfill}
-                {handleAnalyzeUnknowns}
+                handleAnalyzeUnknowns={() => unknownAnalysisStore.start()}
                 {handleResetDatabase}
                 {handleClearFeedback}
             />

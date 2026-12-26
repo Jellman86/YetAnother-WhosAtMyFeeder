@@ -69,12 +69,14 @@ from app.services.smtp_service import smtp_service
 from app.config_models import (
     BlockedSpeciesEntry,
     DEFAULT_LLM_MODEL,
+    DailyTime,
     ExplorerView,
     FrigateMissingBehavior,
     MediaIntegrityScanMedia,
 )
 from app.utils.enrichment import get_effective_enrichment_settings, is_ebird_active
 from app.utils.frigate_recording import get_camera_retention_days
+from app.utils.calendar_day import instance_timezone
 from app.utils.api_datetime import utc_naive_now  # noqa: F401 - compatibility for tests and maintenance helpers
 from app.utils.integration_url import validated_http_base_url
 
@@ -1034,7 +1036,12 @@ class SettingsUpdate(BaseModel):
     media_integrity_scan_batch_size: int = Field(
         1000, ge=1, le=20000, description="Maximum detections re-checked against Frigate in one scan"
     )
-    auto_analyze_unknowns: bool = Field(False, description="Analyze unknown detections during scheduled cleanup")
+    auto_analyze_unknowns: bool = Field(
+        False, description="Analyze unknown detections once a day, at auto_analyze_unknowns_time"
+    )
+    auto_analyze_unknowns_time: DailyTime = Field(
+        "02:00", description="When the daily unknown analysis starts, as HH:MM in the server's time zone"
+    )
     blocked_labels: List[str] = Field(default_factory=list, description="Labels to filter out from detections")
     blocked_species: List[BlockedSpeciesEntry] = Field(
         default_factory=list, description="Structured blocked species entries"
@@ -1505,6 +1512,8 @@ _settings_response_fields.update(
         "beta_garden_animals": (bool, False),
         "update_check_enabled": (bool, True),
         "active_model_id": (Optional[str], None),
+        # Read-only: the zone (TZ) that times of day such as auto_analyze_unknowns_time are in.
+        "instance_timezone": (str, "UTC"),
     }
 )
 SettingsResponse = create_model("SettingsResponse", **_settings_response_fields)
@@ -1982,6 +1991,8 @@ async def get_settings(auth: AuthContext = Depends(require_owner)):
         "media_integrity_scan_interval_hours": settings.maintenance.media_integrity_scan_interval_hours,
         "media_integrity_scan_batch_size": settings.maintenance.media_integrity_scan_batch_size,
         "auto_analyze_unknowns": settings.maintenance.auto_analyze_unknowns,
+        "auto_analyze_unknowns_time": settings.maintenance.auto_analyze_unknowns_time,
+        "instance_timezone": str(instance_timezone()),
         "blocked_labels": settings.classification.blocked_labels,
         "blocked_species": settings.classification.blocked_species,
         "trust_frigate_sublabel": settings.classification.trust_frigate_sublabel,

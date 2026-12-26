@@ -208,7 +208,8 @@ progress, let it finish before updating or start it again for the remaining capt
 - **Turning automatic analysis off stops automatic starts.** Work already running can finish.
   Waiting automatic jobs return to not analysed and can be started by hand or with
   **Analyse all unknowns**. Individual requests and batches you started on this version still run.
-  Scheduled **Analyse all unknowns** runs require automatic video analysis to be on.
+  Scheduled **Analyse all unknowns** runs require automatic video analysis to be on. They begin at
+  the **Start time** in **Settings → Storage & upkeep → More options**, never because YA-WAMF restarted.
 - **Automatic work expires after 24 hours.** A waiting automatic job whose capture is more than
   a day old goes back to not analysed. Older captures already waiting at upgrade follow the same
   rule. You can still start analysis by hand while Frigate has the clip.

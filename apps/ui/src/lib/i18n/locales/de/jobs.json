@@ -457,5 +457,16 @@
   "state_queued": "In der Warteschlange",
   "state_waiting": "Wartet",
   "state_running": "Läuft",
-  "work_lane_analyze_unknowns": "Benennung von „Unbekannter Vogel“-Besuchen"
+  "work_lane_analyze_unknowns": "Benennung von „Unbekannter Vogel“-Besuchen",
+  "analyse_unknowns": {
+    "queued": "{count, plural, one {# Besuch „Unbekannter Vogel“ für die Videoanalyse eingereiht.} other {# Besuche „Unbekannter Vogel“ für die Videoanalyse eingereiht.}}",
+    "more_left": "Es sind noch weitere übrig. Starten Sie die Analyse erneut, wenn diese fertig sind.",
+    "busy": "Es läuft noch eine andere Wartungsaufgabe, daher wurde nichts eingereiht. Starten Sie die Analyse erneut, wenn sie fertig ist.",
+    "frigate_unavailable": "Frigate hat nicht geantwortet, daher wurde nichts eingereiht. Prüfen Sie, ob es läuft, und starten Sie die Analyse dann erneut.",
+    "queue_full": "Die Warteschlange der Videoanalyse ist voll, daher wurde nichts eingereiht. Starten Sie die Analyse erneut, wenn sie kürzer geworden ist.",
+    "none": "Es gibt keine Besuche „Unbekannter Vogel“ zu analysieren.",
+    "nothing_new": "Es wurde nichts Neues eingereiht. Diese Besuche sind bereits eingereiht oder haben keinen Clip mehr in Frigate.",
+    "running": "{count, plural, one {Videoanalyse läuft: noch # Besuch.} other {Videoanalyse läuft: noch # Besuche.}}",
+    "scope": "Die Analyse prüft die Clips aller Besuche „Unbekannter Vogel“ erneut, nicht nur der hier aufgeführten."
+  }
 }

@@ -100,6 +100,8 @@ from app.routers import (
 from app.config import settings, _expand_trusted_hosts
 from app.middleware.language import LanguageMiddleware
 from app.middleware.public_calendar import PublicCalendarMiddleware
+from app.utils.calendar_day import instance_timezone
+from app.utils.daily_schedule import DailySchedule
 from app.utils.tasks import create_background_task
 from app.services.history_retention import RetentionPaused, delete_aged_captures
 from app.utils.diagnostic_redaction import configured_secrets, redact_connection_error, safe_connection_error
@@ -220,11 +222,13 @@ event_processor: EventProcessor | None = None
 # Cleanup task control
 cleanup_task = None
 media_integrity_task = None
+unknown_analysis_task = None
 cleanup_running = True
 heartbeat_task = None
 accel_caps_task = None
 heartbeat_running = True
 CLEANUP_INTERVAL_HOURS = 24  # Run cleanup every 24 hours
+UNKNOWN_ANALYSIS_POLL_SECONDS = 30
 UNKNOWN_ANALYSIS_RETRY_SECONDS = 120
 UNKNOWN_ANALYSIS_MAX_RETRIES = 5
 
@@ -248,17 +252,17 @@ async def _run_scheduled_unknown_analysis() -> bool:
 
 
 async def _retry_scheduled_unknown_analysis() -> None:
-    """Retry a startup Frigate outage without repeating unrelated cleanup work."""
+    """Retry the daily run while Frigate is out, a bounded number of times."""
     for _ in range(UNKNOWN_ANALYSIS_MAX_RETRIES):
         if not cleanup_running or not settings.maintenance.auto_analyze_unknowns:
             return
         await asyncio.sleep(UNKNOWN_ANALYSIS_RETRY_SECONDS)
         if not cleanup_running or not await _run_scheduled_unknown_analysis():
             return
-    log.warning("Scheduled unknown analysis retries exhausted; next cleanup will try again")
+    log.warning("Scheduled unknown analysis retries exhausted; the next daily run will try again")
 
 
-async def run_cleanup():
+async def run_cleanup() -> None:
     """Execute cleanup of old detections and media cache."""
     try:
         now = datetime.now(timezone.utc)
@@ -340,12 +344,8 @@ async def run_cleanup():
         if pruned_traces > 0:
             log.info("Capture diagnostic traces cleanup completed", deleted_count=pruned_traces)
 
-        # Scheduled analysis has its own bounded retry for Frigate startup races.
-        return await _run_scheduled_unknown_analysis()
-
     except Exception as e:
         log.error("Error during cleanup execution", error=str(e))
-        return False
 
 
 async def cleanup_scheduler():
@@ -354,8 +354,7 @@ async def cleanup_scheduler():
 
     # Run cleanup once on startup (handles missed cleanups from downtime)
     log.info("Running startup cleanup...")
-    if await run_cleanup():
-        await _retry_scheduled_unknown_analysis()
+    await run_cleanup()
 
     # Then run on fixed interval
     while cleanup_running:
@@ -367,8 +366,7 @@ async def cleanup_scheduler():
                 await asyncio.sleep(3600)  # check every hour
 
             if cleanup_running:
-                if await run_cleanup():
-                    await _retry_scheduled_unknown_analysis()
+                await run_cleanup()
 
         except asyncio.CancelledError:
             break
@@ -380,6 +378,32 @@ async def cleanup_scheduler():
             # Catch-all for anything else (unlikely but safe)
             log.critical("Cleanup task critical failure", error=str(e))
             await asyncio.sleep(3600)
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+async def unknown_analysis_scheduler(clock: Callable[[], datetime] = _utc_now) -> None:
+    """Analyse unknowns once a day at the owner's chosen time (#1357).
+
+    Separate from cleanup, which also runs at startup: this batch is heavy, so a restart must
+    neither start it nor move its time.
+    """
+    schedule = DailySchedule(settings.maintenance.auto_analyze_unknowns_time, now=clock(), zone=instance_timezone())
+    while cleanup_running:
+        try:
+            await asyncio.sleep(UNKNOWN_ANALYSIS_POLL_SECONDS)
+            if not cleanup_running:
+                break
+            if not schedule.take_due(settings.maintenance.auto_analyze_unknowns_time, now=clock()):
+                continue
+            if await _run_scheduled_unknown_analysis():
+                await _retry_scheduled_unknown_analysis()
+        except asyncio.CancelledError:
+            break
+        except Exception as e:
+            log.error("Unknown analysis schedule error", error=str(e))
 
 
 async def media_integrity_scheduler():
@@ -548,14 +572,16 @@ async def _start_heartbeat_scheduler_task(instance_id: str) -> None:
 
 
 async def _start_cleanup_scheduler_task() -> None:
-    global cleanup_task, media_integrity_task
+    global cleanup_task, media_integrity_task, unknown_analysis_task
     cleanup_task = create_background_task(cleanup_scheduler(), name="cleanup_scheduler")
     media_integrity_task = create_background_task(media_integrity_scheduler(), name="media_integrity_scheduler")
+    unknown_analysis_task = create_background_task(unknown_analysis_scheduler(), name="unknown_analysis_scheduler")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global cleanup_task, media_integrity_task, cleanup_running, heartbeat_task, heartbeat_running, accel_caps_task
+    global cleanup_task, media_integrity_task, unknown_analysis_task
+    global cleanup_running, heartbeat_task, heartbeat_running, accel_caps_task
     test_mode = _is_testing()
     from app.services.crop_process_session import open_crop_processes
 
@@ -567,6 +593,7 @@ async def lifespan(app: FastAPI):
     cleanup_running = True
     cleanup_task = None
     media_integrity_task = None
+    unknown_analysis_task = None
     heartbeat_running = not test_mode
     heartbeat_task = None
     accel_caps_task = None
@@ -856,6 +883,12 @@ async def lifespan(app: FastAPI):
         media_integrity_task.cancel()
         try:
             await media_integrity_task
+        except asyncio.CancelledError:
+            pass
+    if unknown_analysis_task and not test_mode:
+        unknown_analysis_task.cancel()
+        try:
+            await unknown_analysis_task
         except asyncio.CancelledError:
             pass
     if not test_mode:

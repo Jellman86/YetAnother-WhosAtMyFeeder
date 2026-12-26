@@ -457,5 +457,16 @@
   "state_queued": "Queued",
   "state_waiting": "Waiting",
   "state_running": "Running",
-  "work_lane_analyze_unknowns": "Naming Unknown bird visits"
+  "work_lane_analyze_unknowns": "Naming Unknown bird visits",
+  "analyse_unknowns": {
+    "queued": "{count, plural, one {# Unknown bird visit queued for video analysis.} other {# Unknown bird visits queued for video analysis.}}",
+    "more_left": "More are left. Start it again when these finish.",
+    "busy": "Other maintenance work is still running, so nothing was queued. Start the analysis again when it finishes.",
+    "frigate_unavailable": "Frigate did not answer, so nothing was queued. Check that it is running, then start the analysis again.",
+    "queue_full": "The video analysis queue is full, so nothing was queued. Start the analysis again when it has gone down.",
+    "none": "There are no Unknown bird visits to analyse.",
+    "nothing_new": "Nothing new was queued. These visits are already queued or have no clip left in Frigate.",
+    "running": "{count, plural, one {Video analysis is running: # visit left.} other {Video analysis is running: # visits left.}}",
+    "scope": "Analysing checks the clips of all Unknown bird visits again, not only the ones listed here."
+  }
 }

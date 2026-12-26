@@ -3,6 +3,7 @@
     import { onMount } from 'svelte';
     import { fetchMaintenanceLastRuns, type BackfillResult, type WeatherBackfillResult, type TaxonomySyncStatus, type AnalysisStatus, type TimezoneRepairPreview, type MaintenanceLastRun } from '../../api';
     import { formatDateTime, formatTime } from '../../utils/datetime';
+    import { settingsStore } from '../../stores/settings.svelte';
     import { lastRunSentence, timezoneRepairBlockedReason } from '../../utils/maintenance-runs';
     import SettingsCard from './_primitives/SettingsCard.svelte';
     import SettingsRow from './_primitives/SettingsRow.svelte';
@@ -12,10 +13,11 @@
     import AdvancedSection from './_primitives/AdvancedSection.svelte';
 
     // Jobs that repair or fill in the history, and the actions that delete it. Every button here
-    // acts at once; only the two settings (the daily analysis and jobs at once) wait for Save.
+    // acts at once; only the settings (the daily analysis, its time and jobs at once) wait for Save.
     let {
         maintenanceMaxConcurrent = $bindable(1),
         autoAnalyzeUnknowns = $bindable(false),
+        autoAnalyzeUnknownsTime = $bindable('02:00'),
         taxonomyStatus,
         syncingTaxonomy,
         timezoneRepairPreview,
@@ -44,6 +46,7 @@
     }: {
         maintenanceMaxConcurrent: number;
         autoAnalyzeUnknowns: boolean;
+        autoAnalyzeUnknownsTime: string;
         taxonomyStatus: TaxonomySyncStatus | null;
         syncingTaxonomy: boolean;
         timezoneRepairPreview: TimezoneRepairPreview | null;
@@ -499,6 +502,34 @@
             description={$_('settings.data.auto_analyze_unknowns_help', { default: 'Daily runs pause while Auto video analysis is off. You can still start an analysis here.' })}
             descriptionId="maintenance-auto-analyze-desc"
         >
+            {#snippet below()}
+                {#if autoAnalyzeUnknowns}
+                    <div class="space-y-1.5" data-auto-analyze-time>
+                        <label for="auto-analyze-time" class="block text-sm font-medium text-strong">
+                            {$_('settings.data.auto_analyze_time', { default: 'Start time' })}
+                        </label>
+                        <!-- Clearing the field keeps the last time: a daily run always has one. -->
+                        <input
+                            id="auto-analyze-time"
+                            type="time"
+                            required
+                            value={autoAnalyzeUnknownsTime}
+                            onchange={(event) => {
+                                if (event.currentTarget.value) autoAnalyzeUnknownsTime = event.currentTarget.value;
+                                else event.currentTarget.value = autoAnalyzeUnknownsTime;
+                            }}
+                            aria-describedby="auto-analyze-time-help"
+                            class="input-base min-h-11 w-36 tabular-nums"
+                        />
+                        <p id="auto-analyze-time-help" class="max-w-prose text-sm leading-snug text-muted">
+                            {$_('settings.data.auto_analyze_time_help', {
+                                values: { zone: settingsStore.settings?.instance_timezone ?? 'UTC' },
+                                default: "In the server's time zone, {zone}. If YA-WAMF is not running at this time, the run waits for the next day."
+                            })}
+                        </p>
+                    </div>
+                {/if}
+            {/snippet}
             <SettingsToggle
                 checked={autoAnalyzeUnknowns}
                 labelledBy="setting-auto-analyze"

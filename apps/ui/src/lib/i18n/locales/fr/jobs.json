@@ -457,5 +457,16 @@
   "state_queued": "En file d’attente",
   "state_waiting": "En attente",
   "state_running": "En cours",
-  "work_lane_analyze_unknowns": "Nommer les visites « oiseau inconnu »"
+  "work_lane_analyze_unknowns": "Nommer les visites « oiseau inconnu »",
+  "analyse_unknowns": {
+    "queued": "{count, plural, one {# visite « oiseau inconnu » mise en file pour l’analyse vidéo.} other {# visites « oiseau inconnu » mises en file pour l’analyse vidéo.}}",
+    "more_left": "Il en reste d’autres. Relancez l’analyse quand celles-ci seront terminées.",
+    "busy": "Une autre tâche de maintenance est encore en cours, rien n’a donc été mis en file. Relancez l’analyse quand elle sera terminée.",
+    "frigate_unavailable": "Frigate n’a pas répondu, rien n’a donc été mis en file. Vérifiez qu’il fonctionne, puis relancez l’analyse.",
+    "queue_full": "La file d’analyse vidéo est pleine, rien n’a donc été mis en file. Relancez l’analyse quand elle aura diminué.",
+    "none": "Il n’y a aucune visite « oiseau inconnu » à analyser.",
+    "nothing_new": "Rien de nouveau n’a été mis en file. Ces visites sont déjà en file ou n’ont plus de clip dans Frigate.",
+    "running": "{count, plural, one {Analyse vidéo en cours : # visite restante.} other {Analyse vidéo en cours : # visites restantes.}}",
+    "scope": "L’analyse vérifie à nouveau les clips de toutes les visites « oiseau inconnu », pas seulement celles listées ici."
+  }
 }

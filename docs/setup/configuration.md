@@ -673,7 +673,8 @@ history, are in [Maintenance](#maintenance). Telemetry, what leaves this install
 
 Under **More options**: jobs that repair or fill in the history. The actions that delete it are
 in **Delete data**, the last card of the section. Every button here acts
-straight away; only **Run automatically (daily)** and **Jobs at once** wait for **Save changes**.
+straight away; only **Run automatically (daily)**, its **Start time** and **Jobs at once** wait for
+**Save changes**.
 Each job says when to run it and what it changes, and has a line for its last run ("Last run
 15/11/2026 09:30: 7 of 120 names repaired.", or "No run recorded yet."), read from the server's
 maintenance history so it survives a restart. **Apply timezone repair** stays disabled until a
@@ -689,6 +690,10 @@ scan finds something, and says so beside the button.
 - **Batch analysis** — re-run classification over detections currently saved as Unknown Bird,
   either on demand or automatically each day. A capture that gets named can join a nearby visit
   of the same species on the same camera. That lowers the visit count, not the number of captures.
+  **Analyse all unknowns** is also on the Dashboard, beside **Work through the queue**. The daily
+  run begins at its **Start time** (02:00 unless you change it), in the server's time zone, which
+  the `TZ` environment variable sets. Restarting YA-WAMF does not start a run. If YA-WAMF is not
+  running at the start time, that day's run is skipped and the next one is a day later.
 - **Taxonomy repair** — normalise species names across your whole history against iNaturalist.
   It fills in missing names only and commits each detection as it goes, so live detections keep
   saving while it waits on lookups.

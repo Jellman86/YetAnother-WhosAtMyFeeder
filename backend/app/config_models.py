@@ -1,11 +1,11 @@
 import ipaddress
 import secrets as secrets_lib
 import socket
-from typing import Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 from urllib.parse import urlsplit
 
 import structlog
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from app.services.bird_model_region_resolver import normalize_bird_model_region
 from app.services.garden_domestic_birds import DomesticBirdKey, normalize_domestic_birds
@@ -16,6 +16,8 @@ log = structlog.get_logger()
 FrigateMissingBehavior = Literal["mark_missing", "keep", "delete"]
 MediaIntegrityScanMedia = Literal["any", "clip", "snapshot"]
 ExplorerView = Literal["cards", "list"]
+# A 24-hour time of day, 00:00 to 23:59.
+DailyTime = Annotated[str, StringConstraints(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")]
 
 
 def normalize_crop_model_override(value: Any) -> str:
@@ -685,7 +687,11 @@ class MaintenanceSettings(BaseModel):
         description="Maximum detections re-checked against Frigate in one scan",
     )
     auto_analyze_unknowns: bool = Field(
-        default=False, description="Analyze unknown detections during scheduled cleanup"
+        default=False, description="Analyze unknown detections once a day, at auto_analyze_unknowns_time"
+    )
+    auto_analyze_unknowns_time: DailyTime = Field(
+        default="02:00",
+        description="When the daily unknown analysis starts, as HH:MM in the server's time zone (TZ)",
     )
 
     @model_validator(mode="before")

@@ -50,6 +50,7 @@
         handleImportConfigBackup,
         maintenanceMaxConcurrent = $bindable(),
         autoAnalyzeUnknowns = $bindable(),
+        autoAnalyzeUnknownsTime = $bindable(),
         backfillDateRange = $bindable(),
         backfillStartDate = $bindable(),
         backfillEndDate = $bindable(),
@@ -178,6 +179,7 @@
             <MaintenanceSettings
                 bind:maintenanceMaxConcurrent
                 bind:autoAnalyzeUnknowns
+                bind:autoAnalyzeUnknownsTime
                 bind:backfillDateRange
                 bind:backfillStartDate
                 bind:backfillEndDate

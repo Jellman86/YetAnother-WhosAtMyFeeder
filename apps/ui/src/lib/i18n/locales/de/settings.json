@@ -165,6 +165,8 @@
     "auto_purge_missing_snapshots": "Automatisch ausführen (täglich)",
     "auto_analyze_unknowns": "Automatisch ausführen (täglich)",
     "auto_analyze_unknowns_help": "Tägliche Läufe pausieren, solange die automatische Videoanalyse ausgeschaltet ist. Sie können hier weiterhin eine Analyse starten.",
+    "auto_analyze_time": "Startzeit",
+    "auto_analyze_time_help": "In der Zeitzone des Servers, {zone}. Läuft YA-WAMF zu dieser Zeit nicht, wartet der Lauf bis zum nächsten Tag.",
     "purge_missing_scan_success": "Scan abgeschlossen: {checked} geprüft, {missing} fehlend, {deleted} gelöscht, {marked} als fehlend markiert, {kept} behalten, {restored} wiederhergestellt. {errors} konnten nicht geprüft werden; ihr gespeicherter Zustand blieb erhalten.",
     "clear_favorites_button": "Alle Favoriten löschen",
     "clear_favorites_desc": "Entfernt jede Favoritenmarkierung samt archiviertem Foto und Clip. Aufnahmen und zwischengespeicherte Medien bleiben.",
