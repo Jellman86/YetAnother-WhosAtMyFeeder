@@ -14,14 +14,11 @@
     "db:migrate:health": "wrangler d1 migrations apply yawamf-health-issues --remote"
   },
   "dependencies": {
-    "hono": "4.13.19"
+    "hono": "4.13.26"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "5.20261119.1",
-    "miniflare": "4.20260730.0",
-    "wrangler": "4.165.0"
-  },
-  "overrides": {
-    "undici": "7.29.0"
+    "@cloudflare/workers-types": "5.20261216.1",
+    "miniflare": "5.20261210.1",
+    "wrangler": "4.175.0"
   }
 }
