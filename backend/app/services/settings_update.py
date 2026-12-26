@@ -313,6 +313,8 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
         candidate.maintenance.media_integrity_scan_batch_size = update.media_integrity_scan_batch_size
     if "auto_analyze_unknowns" in fields_set:
         candidate.maintenance.auto_analyze_unknowns = update.auto_analyze_unknowns
+    if "auto_analyze_unknowns_time" in fields_set:
+        candidate.maintenance.auto_analyze_unknowns_time = update.auto_analyze_unknowns_time
     # With the list the editor loaded, only its own additions and removals are applied, so a block
     # or an undo made elsewhere meanwhile is kept. Without one, the list sent replaces the saved one.
     if "blocked_labels" in fields_set:

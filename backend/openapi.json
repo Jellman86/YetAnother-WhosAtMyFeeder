@@ -20438,6 +20438,11 @@
             "title": "Auto Analyze Unknowns",
             "type": "boolean"
           },
+          "auto_analyze_unknowns_time": {
+            "default": "02:00",
+            "title": "Auto Analyze Unknowns Time",
+            "type": "string"
+          },
           "auto_delete_missing_clips": {
             "default": false,
             "title": "Auto Delete Missing Clips",
@@ -21255,6 +21260,11 @@
             ],
             "default": "auto",
             "title": "Inference Provider"
+          },
+          "instance_timezone": {
+            "default": "UTC",
+            "title": "Instance Timezone",
+            "type": "string"
           },
           "live_worker_count": {
             "anyOf": [
@@ -22820,9 +22830,16 @@
           },
           "auto_analyze_unknowns": {
             "default": false,
-            "description": "Analyze unknown detections during scheduled cleanup",
+            "description": "Analyze unknown detections once a day, at auto_analyze_unknowns_time",
             "title": "Auto Analyze Unknowns",
             "type": "boolean"
+          },
+          "auto_analyze_unknowns_time": {
+            "default": "02:00",
+            "description": "When the daily unknown analysis starts, as HH:MM in the server's time zone",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "title": "Auto Analyze Unknowns Time",
+            "type": "string"
           },
           "auto_delete_missing_clips": {
             "default": false,

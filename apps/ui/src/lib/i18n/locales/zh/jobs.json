@@ -457,5 +457,16 @@
   "state_queued": "排队中",
   "state_waiting": "等待入队",
   "state_running": "运行中",
-  "work_lane_analyze_unknowns": "为“未知鸟类”访问命名"
+  "work_lane_analyze_unknowns": "为“未知鸟类”访问命名",
+  "analyse_unknowns": {
+    "queued": "{count, plural, other {已将 # 次“未知鸟类”到访排队等待视频分析。}}",
+    "more_left": "还有剩余。请在这些完成后再次开始。",
+    "busy": "另一项维护任务仍在运行，因此没有加入任何内容。请在其完成后再次开始分析。",
+    "frigate_unavailable": "Frigate 没有响应，因此没有加入任何内容。请确认它正在运行，然后再次开始分析。",
+    "queue_full": "视频分析队列已满，因此没有加入任何内容。请在队列减少后再次开始分析。",
+    "none": "没有需要分析的“未知鸟类”到访。",
+    "nothing_new": "没有新内容加入队列。这些到访已在队列中，或在 Frigate 中已没有片段。",
+    "running": "{count, plural, other {视频分析正在运行：还剩 # 次到访。}}",
+    "scope": "分析会重新检查所有“未知鸟类”到访的片段，而不只是此处列出的。"
+  }
 }

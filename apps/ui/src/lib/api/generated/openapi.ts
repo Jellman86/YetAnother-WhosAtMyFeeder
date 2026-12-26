@@ -2827,6 +2827,7 @@ export interface components {
     auth_session_expiry_hours?: number | null;
     auth_username?: string | null;
     auto_analyze_unknowns?: boolean;
+    auto_analyze_unknowns_time?: string;
     auto_delete_missing_clips?: boolean;
     auto_purge_missing_clips?: boolean;
     auto_purge_missing_snapshots?: boolean;
@@ -2907,6 +2908,7 @@ export interface components {
     inaturalist_default_place_guess?: string | null;
     inaturalist_enabled?: boolean | null;
     inference_provider?: string | null;
+    instance_timezone?: string;
     live_worker_count?: number | null;
     llm_analysis_prompt_template?: string | null;
     llm_api_key?: string | null;
@@ -3061,6 +3063,7 @@ export interface components {
     auth_session_expiry_hours?: number | null;
     auth_username?: string | null;
     auto_analyze_unknowns?: boolean;
+    auto_analyze_unknowns_time?: string;
     auto_delete_missing_clips?: boolean;
     auto_purge_missing_clips?: boolean;
     auto_purge_missing_snapshots?: boolean;

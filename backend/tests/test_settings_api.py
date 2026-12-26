@@ -55,6 +55,7 @@ async def reset_maintenance_coordinator():
     [
         ({"notifications_instance_url": "not-a-url"}, 422),
         ({"notifications_link_target": "elsewhere"}, 422),
+        ({"auto_analyze_unknowns_time": "25:00"}, 422),
         ({"auth_enabled": True}, 422),
     ],
 )

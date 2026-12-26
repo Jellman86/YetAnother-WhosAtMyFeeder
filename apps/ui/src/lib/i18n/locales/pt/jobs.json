@@ -457,5 +457,16 @@
   "state_queued": "Na fila",
   "state_waiting": "A aguardar",
   "state_running": "Em execução",
-  "work_lane_analyze_unknowns": "Nomear visitas de “ave desconhecida”"
+  "work_lane_analyze_unknowns": "Nomear visitas de “ave desconhecida”",
+  "analyse_unknowns": {
+    "queued": "{count, plural, one {# visita de “ave desconhecida” em fila para análise de vídeo.} other {# visitas de “ave desconhecida” em fila para análise de vídeo.}}",
+    "more_left": "Ainda restam mais. Inicie de novo quando estas terminarem.",
+    "busy": "Ainda há outra tarefa de manutenção em curso, por isso nada foi colocado em fila. Inicie a análise de novo quando terminar.",
+    "frigate_unavailable": "O Frigate não respondeu, por isso nada foi colocado em fila. Verifique se está a funcionar e inicie a análise de novo.",
+    "queue_full": "A fila de análise de vídeo está cheia, por isso nada foi colocado em fila. Inicie a análise de novo quando tiver diminuído.",
+    "none": "Não há visitas de “ave desconhecida” para analisar.",
+    "nothing_new": "Nada de novo foi colocado em fila. Estas visitas já estão em fila ou já não têm clipe no Frigate.",
+    "running": "{count, plural, one {Análise de vídeo em curso: falta # visita.} other {Análise de vídeo em curso: faltam # visitas.}}",
+    "scope": "A análise volta a verificar os clipes de todas as visitas de “ave desconhecida”, não só das que estão listadas aqui."
+  }
 }

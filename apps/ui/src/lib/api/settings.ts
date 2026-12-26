@@ -84,6 +84,10 @@ export interface Settings {
     auto_purge_missing_clips: boolean;
     auto_purge_missing_snapshots: boolean;
     auto_analyze_unknowns: boolean;
+    /** HH:MM in `instance_timezone`. */
+    auto_analyze_unknowns_time?: string;
+    /** Read-only: the server's time zone (TZ). */
+    instance_timezone?: string;
     blocked_labels: string[];
     blocked_species: BlockedSpeciesEntry[];
     trust_frigate_sublabel: boolean;
