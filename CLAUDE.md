@@ -7,9 +7,10 @@ with a standard here, surface the conflict instead of silently breaking the
 standard.
 
 Sections 1–10 are the contract (the *how*). The **Reference** section below is
-orientation (the *what* and *where*): architecture, components, schema, and
-troubleshooting. The current honest assessment of where the project sits against
-this bar — and the prioritised path to close the gaps — lives in
+orientation (the *what*): the project in one paragraph, configuration priority and
+sign-in. Layout, components and schema are in the code itself. The current honest
+assessment of where the project sits against this bar — and the prioritised path to
+close the gaps — lives in
 [`docs/reviews/2026-07-07-project-quality-and-gold-standard-review.md`](docs/reviews/2026-07-07-project-quality-and-gold-standard-review.md).
 
 ---
@@ -272,20 +273,6 @@ each test has a 120-second thread timeout, with all thread stacks dumped after
 
 ## 8. Project layout & dependency direction
 
-```
-backend/app/routers/        HTTP composition: FastAPI endpoints, request/response DTOs.
-backend/app/services/       Domain + orchestration: MQTT, classifier, taxonomy, audio, AI, notifications.
-backend/app/repositories/   Data access: async SQLAlchemy behind a repository API.
-backend/app/models/         Pydantic models.
-backend/migrations/         Alembic versioned schema.
-backend/tests/              pytest (unit + API via TestClient).
-apps/ui/src/lib/pages/      Svelte 5 pages.
-apps/ui/src/lib/components/ Reusable components.
-apps/ui/src/lib/api/        Typed API client (the only place fetch happens).
-docs/                       Product, setup, integrations, API, reviews.
-.github/workflows/          CI (see §9).
-```
-
 Dependency direction: `routers → services → repositories → SQLite`. Keep business
 rules out of routers and pure where possible. On the frontend, all API calls go
 through `apps/ui/src/lib/api/`, never inline `fetch`.
@@ -297,51 +284,18 @@ CI is where the Definition of Done is enforced. Keep CI and the local commands i
 workflow in the same commit. CI is allowed to be stricter than a local run, never
 looser.
 
-- [`.github/workflows/ci.yml`](.github/workflows/ci.yml) — **backend**: the immutable Action
-  reference check (`check_action_pins.py`), repo-wide `ruff check .` and `ruff format --check .`
-  (every tracked Python path, §7), Alembic migration smoke (`upgrade → downgrade → upgrade`) for
-  the detection history and, separately, for the species catalogue, migration path matrix
-  ([`backend/scripts/ci_migration_path_check.py`](backend/scripts/ci_migration_path_check.py)),
-  `pytest`, the single-Alembic-head check for both streams, and the OpenAPI artifact and frontend
-  OpenAPI types `--check`s. **frontend**: `npm ci` → `npm run check` → `npm run lint:dead` (knip:
-  no unused files, exports, or packages) → `npm run lint:tokens` (the design-token ratchet and
-  contrast proof) → on pull requests, `npm run tokens:check-base` and `npm run copy:check-base`
-  against the target branch (the token and copy-lint baselines may only fall) → `npm test` (which
-  includes the copy lint) → `npm run build` → `npm run check:cache` (chunk names stable across a
-  one-page change).
-  **production bundle**: `npm run build`, then `npm run test:browser:production`, a Chromium smoke of
-  the built bundle served from `dist`. It checks every page, every chunk, German and the lazy features,
-  with no console errors. The fixture suite runs on the dev server, which does not split code.
-  **browser**: the complete Chromium fixture suite in three shards, with failure screenshots and
-  traces retained.
-  **intel image**: when the Dockerfile, `docker/`, the Intel requirements or the motion decoder
-  change, builds the Intel image without publishing it and runs the flavor smoke test, including
-  the Garden motion VA-API decoder check.
-  A backend module reachable from nothing that runs fails
-  [`backend/tests/test_dead_modules.py`](backend/tests/test_dead_modules.py) inside `pytest`.
-  A backend module that can send a request to an outside service, a new outside host, or a new
-  dependency that is not in [`backend/outbound_requests.json`](backend/outbound_requests.json) fails
-  [`backend/tests/pure/test_outbound_registry.py`](backend/tests/pure/test_outbound_registry.py),
-  which reads each module's syntax tree (imports under any name, clients borrowed from another
-  module, downloading helpers). About's "What leaves your network" list is held to the same
-  registry by the frontend tests, so a new request needs a registry entry, a row and its wording in
-  every locale. What the guard cannot see is listed in the registry's `manual_review`; a change to
-  a registered module is reviewed by hand for a new destination.
-  **telemetry worker**: `npm ci` and `npm test`. **docs and compose**: the docs consistency check
-  and `docker compose config` for each compose file.
-- [`.github/workflows/codeql.yml`](.github/workflows/codeql.yml) — CodeQL scanning
-  for Python and TypeScript.
-- [`.github/workflows/docs-quality.yml`](.github/workflows/docs-quality.yml) — runs
-  [`backend/scripts/docs_consistency_check.py`](backend/scripts/docs_consistency_check.py):
-  local doc links resolve, documented endpoints in `docs/api.md` map to real routes,
-  and stale compose/nav terms are rejected.
-- [`.github/workflows/security.yml`](.github/workflows/security.yml) — scans the
-  complete Git history with Gitleaks on pull requests, protected-branch pushes,
-  a weekly schedule, and manual dispatch. It has read-only repository
-  permissions and may not expose repository or deployment secrets to
-  pull-request code.
-- [`.github/dependabot.yml`](.github/dependabot.yml) — dependency updates for pip,
-  npm, Docker, and Actions.
+- The workflows in [`.github/workflows/`](.github/workflows/) are the list of what runs. These gates
+  need something from you beyond passing the local commands:
+  - The token and copy-lint baselines may only fall; pull requests compare them with the target branch.
+  - A backend module reachable from nothing that runs fails
+    [`backend/tests/test_dead_modules.py`](backend/tests/test_dead_modules.py).
+  - A module that can send a request to an outside service, a new outside host, or a new dependency
+    must be in [`backend/outbound_requests.json`](backend/outbound_requests.json), with a row in
+    About's "What leaves your network" list and its wording in every locale. What the guard cannot
+    see is listed in the registry's `manual_review`; a change to a registered module is reviewed by
+    hand for a new destination.
+  - [`security.yml`](.github/workflows/security.yml) may not expose repository or deployment secrets
+    to pull-request code.
 
 **Anything in the Definition of Done that can be machine-checked should be a CI
 gate.** Ruff lint, Ruff format, backend coverage, OpenAPI artifact freshness, and
@@ -384,67 +338,7 @@ learning. It receives MQTT events from Frigate, classifies species with local ML
 models (TFLite/ONNX), correlates with audio detections from BirdNET-Go, and serves
 a real-time web dashboard with notifications.
 
-**Tech stack:** Python 3.13 + FastAPI + SQLite + Alembic (backend); Svelte 5 +
-TypeScript + Tailwind + Vite (frontend); ONNX Runtime / TensorFlow Lite (ML);
-MQTT (aiomqtt) for ingest, SSE for the frontend; Docker Compose deployment.
-
 ## Architecture
-
-### Data flow
-
-```
-Frigate (MQTT) → MQTTService → EventProcessor → ClassifierService → DetectionRepository → SQLite
-                                     ↓                                      ↓
-                              FrigateClient (snapshot)              Broadcaster (SSE)
-                              WeatherService                               ↓
-                              AudioService (BirdNET)                  Frontend (realtime)
-                              TaxonomyService
-                              NotificationService
-```
-
-### Key components
-
-**Backend services** (`backend/app/services/`):
-- `mqtt_service.py` — subscribes to the `frigate/events` MQTT topic
-- `event_processor.py` — orchestrates the detection pipeline
-- `classifier_service.py` — ML inference engine (ONNX/TFLite load + predict)
-- `frigate_client.py` — fetches snapshots and clips from the Frigate API
-- `audio/audio_service.py` — correlates visual detections with the BirdNET-Go buffer
-- `taxonomy/taxonomy_service.py` — iNaturalist scientific ↔ common name mapping
-- `ai_service.py` — LLM integration (Gemini, OpenAI, Claude, OpenRouter) for behavioural analysis
-- `broadcaster.py` — Server-Sent Events for real-time frontend updates
-- `notification_service.py` — Discord, Telegram, Pushover and email notifications
-- `auto_video_classifier_service.py` — background video-frame analysis
-- `model_manager.py` — model download and management
-- `telemetry_service.py` — anonymous, opt-in usage metrics
-
-**Backend routers** (`backend/app/routers/`): `events`, `species`, `settings`,
-`proxy` (Frigate media proxy with HTTP Range), `classifier`, `ai`, `audio`,
-`backfill`, `stats`, `models`, `auth`, `visits`, `garden`, and others. The SSE
-stream (`GET /api/sse`) is defined in `backend/app/main.py`.
-
-**Frontend pages** (`apps/ui/src/lib/pages/`): `Dashboard`, `Events`, `Species`,
-`AudioHistory`, `Settings`, and others. **Components**
-(`apps/ui/src/lib/components/`): `DetectionCard`, `VideoPlayer`,
-`SpeciesDetailModal`, `RecentAudio`, `Sidebar`, `AppPageHeader`, and more.
-
-### Database schema
-
-**Primary table `detections`** — all bird detections with classification scores,
-Frigate event IDs, camera names, weather, and audio correlation.
-- `frigate_event` is `UNIQUE` (idempotent ingest); `is_hidden` for soft deletion.
-- `audio_confirmed`, `audio_species` for BirdNET-Go correlation.
-- `scientific_name`, `common_name`, `taxa_id` for taxonomy enrichment.
-- Video fields: `video_classification_status`, `video_classification_label`,
-  `video_classification_score` and related `video_classification_*` columns.
-
-**`audio_detections`** — persisted BirdNET-Go detections (species, scientific name,
-confidence, timestamp, sensor, raw payload); indexed on `timestamp` and
-`scientific_name`.
-
-**`taxonomy_cache`** — caches iNaturalist lookups to reduce external calls.
-
-**Migrations:** Alembic under `backend/migrations/versions/` (§3).
 
 ### Configuration system
 
@@ -463,33 +357,3 @@ ticket from `POST /api/auth/stream-ticket`. Public/guest access and privacy cont
 live in the **Public access** card in the same section. The legacy `YA_WAMF_API_KEY`
 environment variable (`X-API-Key` header) still works but is deprecated and will be
 removed in v3.0; its comparison is timing-safe (`secrets.compare_digest`).
-
-## External integrations
-
-- **Frigate NVR** — MQTT events on `frigate/events`; HTTP API for media.
-- **BirdNET-Go** — audio detections; persisted history + spectrogram/clip proxy.
-- **iNaturalist** — taxonomy normalisation (cached in `taxonomy_cache`).
-- **Weather APIs** — local weather enrichment.
-- **LLMs** — Gemini, OpenAI, Claude or OpenRouter for behavioural analysis.
-- **BirdWeather / eBird / Home Assistant** — optional reporting and integration
-  (`custom_components/yawamf/`).
-
-## Troubleshooting
-
-**No detections appearing:**
-- Check the MQTT connection in the backend logs.
-- Verify Frigate is publishing to `frigate/events` and the camera is in the
-  configured list (Settings).
-- Confirm the model is loaded: `GET /api/classifier/status`.
-
-**Frontend not loading:**
-- Verify the backend is healthy (`/api/classifier/status`); check CORS in
-  `backend/app/main.py`; inspect the browser console.
-
-**Database errors:**
-- Apply migrations (`alembic upgrade head`); check permissions on
-  `data/speciesid.db`; look for schema mismatches.
-
-**Classification failures:**
-- Verify model files exist under `data/models/`; confirm the format matches the
-  classifier type; review classifier logs for shape/type mismatches.
