@@ -139,7 +139,7 @@ def test_publication_is_blocked_until_full_and_cpu_share_persistent_state() -> N
     assert "monolith_runtime_flavor_switch.sh" in workflow
     assert "verify-monolith-flavor-switch:" in workflow
     assert "needs: [build-monolith]" in workflow
-    assert "needs: [promote-monolith-flavors]" in workflow
+    assert "needs: [promote-monolith-flavors, promote-monolith-rpi]" in workflow
     assert "${{ env.CANARY }}-cpu" in workflow
     assert "/config/config.json" in switch_contract
     assert "/data/speciesid.db" in switch_contract
@@ -160,7 +160,7 @@ def test_mutable_monolith_tags_are_promoted_only_after_switch_verification() -> 
     assert "${{ env.CANARY }}${{ matrix.suffix }}" in build_job
     assert "docker buildx imagetools inspect" in promotion_job
     assert "docker buildx imagetools create" in promotion_job
-    assert "needs: [promote-monolith-flavors]" in workflow
+    assert "needs: [promote-monolith-flavors, promote-monolith-rpi]" in workflow
 
 
 def test_image_flavor_selection_cannot_change_persistent_mount_paths() -> None:
