@@ -1637,7 +1637,7 @@
     "run": "Comprobar perfil en cuarentena",
     "status": "Ver estado de la comprobación",
     "cancel": "Cancelar comprobación",
-    "scope": "La autorización solo se aplica a este perfil exacto hasta reiniciar la aplicación. Se conservan las pruebas del fallo. Los archivos se eliminan tras limpiar el proceso. Salir de esta página no cancela la comprobación. Si no se puede verificar la limpieza, los archivos privados se conservan para que el propietario los elimine tras reiniciar."
+    "scope": "La autorización solo se aplica a este perfil exacto hasta que vuelva a fallar, también después de reiniciar. Se conservan las pruebas del fallo. Los archivos se eliminan tras limpiar el proceso. Salir de esta página no cancela la comprobación. Si no se puede verificar la limpieza, los archivos privados se conservan para que el propietario los elimine tras reiniciar."
   },
   "range_filter": {
     "title": "Filtro de área de distribución",

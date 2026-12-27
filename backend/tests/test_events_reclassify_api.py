@@ -13,7 +13,7 @@ from app.config import settings
 from app.database import get_db
 from app.main import app
 from app.routers import classifier as classifier_router
-from app.services.detection_service import DetectionService
+from app.services.detection_service import DetectionService, OwnerRequestIdentity
 
 pytestmark = pytest.mark.usefixtures("history_pool")
 
@@ -104,6 +104,7 @@ async def test_reclassify_video_enqueues_canonical_manual_job(client: httpx.Asyn
             skip_delay=True,
             fallback_to_snapshot=True,
             source="manual",
+            requested_for=OwnerRequestIdentity("Unknown Bird", False),
         )
     finally:
         await _delete_detection(event_id)
@@ -878,3 +879,173 @@ async def test_notification_display_name_releases_db_before_local_offloop_lookup
     assert resolved == "Обыкновенный поползень"
     assert observed_checkouts_during_local_lookup == [0]
     assert active_db_checkouts == 0
+
+
+async def _visit(event_id: str) -> dict:
+    async with get_db() as db:
+        async with db.execute(
+            "SELECT display_name, category_name, manual_tagged, video_classification_label, "
+            "video_classification_status FROM detections WHERE frigate_event = ?",
+            (event_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+    return dict(zip(("display", "category", "manual", "video_label", "video_status"), row, strict=True))
+
+
+async def _owner_names(event_id: str, name: str) -> None:
+    async with get_db() as db:
+        await db.execute(
+            "UPDATE detections SET display_name=?, category_name=?, manual_tagged=1 WHERE frigate_event=?",
+            (name, name, event_id),
+        )
+        await db.commit()
+
+
+@pytest.fixture
+def quiet_names():
+    names = {"scientific_name": None, "common_name": None, "taxa_id": None}
+    with (
+        patch("app.services.detection_service.taxonomy_service.get_names", new=AsyncMock(return_value=names)),
+        patch("app.services.detection_service.broadcaster.broadcast", new=AsyncMock()),
+        patch("app.routers.events.broadcaster.broadcast", new=AsyncMock()),
+        patch.object(DetectionService, "is_known_nonbird", new=AsyncMock(return_value=False)),
+    ):
+        yield
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("then", ["nothing", "named", "restart", "restart_and_named"])
+async def test_a_name_the_owner_gives_after_asking_for_a_reclassification_stands(
+    client: httpx.AsyncClient, quiet_names, then
+):
+    """A queued video can take many minutes; its answer replaced the name typed meanwhile."""
+    from app.services.auto_video_classifier_service import auto_video_classifier
+
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+    event_id = f"evt-named-since-{then}"
+    await _insert_detection(event_id, "Unknown Bird", "cam1")
+    try:
+        with (
+            patch.object(auto_video_classifier, "_manual_request_identities", {}, create=True),
+            patch.object(auto_video_classifier, "_admit_video_job", new=AsyncMock(return_value="queued")),
+        ):
+            response = await client.post(f"/api/events/{event_id}/reclassify", params={"strategy": "video"})
+            assert response.status_code == 200, response.text
+            if "restart" in then:
+                auto_video_classifier._manual_request_identities.clear()
+            if "named" in then:
+                await _owner_names(event_id, "Dunnock")
+
+            await auto_video_classifier._save_results(
+                event_id, {"label": "House Sparrow", "score": 0.95, "index": 3}, manual_tagged=True
+            )
+
+        visit = await _visit(event_id)
+        assert visit["video_status"] == "completed"
+        assert visit["video_label"] == "House Sparrow"
+        assert visit["category"] == ("Dunnock" if "named" in then else "House Sparrow")
+    finally:
+        await _delete_detection(event_id)
+
+
+@pytest.mark.asyncio
+async def test_asking_again_still_replaces_the_owners_earlier_name(client: httpx.AsyncClient, quiet_names):
+    from app.repositories.detection_repository import DetectionRepository
+
+    event_id = "evt-asked-after-naming"
+    await _insert_detection(event_id, "Unknown Bird", "cam1")
+    await _owner_names(event_id, "Dunnock")
+    async with get_db() as db:
+        asked_about = OwnerRequestIdentity.of(await DetectionRepository(db).get_by_frigate_event(event_id))
+    try:
+        await DetectionService(MagicMock()).apply_video_result(
+            event_id,
+            "House Sparrow",
+            0.95,
+            3,
+            manual_tagged=True,
+            requested_for=asked_about,
+        )
+        assert (await _visit(event_id))["category"] == "House Sparrow"
+    finally:
+        await _delete_detection(event_id)
+
+
+@pytest.mark.asyncio
+async def test_confirming_the_shown_name_while_the_answer_is_being_saved_stands(client, quiet_names):
+    event_id = "evt-confirmed-while-saving"
+    await _insert_detection(event_id, "Dunnock", "cam1")
+
+    async def confirmed_meanwhile(*args, **kwargs):
+        await _owner_names(event_id, "Dunnock")
+        return {"scientific_name": None, "common_name": None, "taxa_id": None}
+
+    try:
+        with patch("app.services.detection_service.taxonomy_service.get_names", new=confirmed_meanwhile):
+            await DetectionService(MagicMock()).apply_video_result(
+                event_id,
+                "House Sparrow",
+                0.95,
+                3,
+                manual_tagged=True,
+                requested_for=OwnerRequestIdentity("Dunnock", False),
+            )
+        assert (await _visit(event_id))["category"] == "Dunnock"
+    finally:
+        await _delete_detection(event_id)
+
+
+@pytest.mark.asyncio
+async def test_a_request_that_waited_in_the_database_still_replaces_the_earlier_name(client, quiet_names):
+    """A full queue leaves a job to the database; the next request must not forget what it was for."""
+    from app.services.auto_video_classifier_service import auto_video_classifier
+
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+    waiting, other = "evt-deferred", "evt-asked-next"
+    await _insert_detection(waiting, "Unknown Bird", "cam1")
+    await _insert_detection(other, "Unknown Bird", "cam1")
+    await _owner_names(waiting, "Dunnock")
+    try:
+        with (
+            patch.object(auto_video_classifier, "_manual_request_identities", {}),
+            patch.object(auto_video_classifier, "_admit_video_job", new=AsyncMock(return_value="deferred")),
+        ):
+            for event_id in (waiting, other):
+                await client.post(f"/api/events/{event_id}/reclassify", params={"strategy": "video"})
+            await auto_video_classifier._save_results(
+                waiting, {"label": "House Sparrow", "score": 0.95, "index": 3}, manual_tagged=True
+            )
+        assert (await _visit(waiting))["category"] == "House Sparrow"
+    finally:
+        await _delete_detection(waiting)
+        await _delete_detection(other)
+
+
+@pytest.mark.asyncio
+async def test_a_name_given_while_the_snapshot_is_read_again_stands(client: httpx.AsyncClient, quiet_names):
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+    event_id = "evt-named-during-snapshot"
+    await _insert_detection(event_id, "Unknown Bird", "cam1")
+
+    async def classify(*args, **kwargs):
+        await _owner_names(event_id, "Dunnock")
+        return [{"label": "House Sparrow", "score": 0.95, "index": 3}]
+
+    classifier = MagicMock()
+    classifier.classify_async = classify
+    try:
+        with (
+            patch("app.routers.events.get_classifier", return_value=classifier),
+            patch("app.routers.events.frigate_client") as mock_frigate,
+        ):
+            mock_frigate.get_event_with_error = AsyncMock(return_value=({"has_clip": False}, None))
+            mock_frigate.get_snapshot = AsyncMock(return_value=_image_bytes())
+            response = await client.post(f"/api/events/{event_id}/reclassify", params={"strategy": "snapshot"})
+        assert response.status_code == 200, response.text
+        assert (await _visit(event_id))["category"] == "Dunnock"
+        assert response.json()["new_species"] == "Dunnock"
+    finally:
+        await _delete_detection(event_id)

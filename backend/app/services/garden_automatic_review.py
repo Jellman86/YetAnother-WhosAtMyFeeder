@@ -4,6 +4,7 @@ import asyncio
 from contextlib import suppress
 from datetime import timedelta
 import hashlib
+import math
 import sqlite3
 import time
 
@@ -106,8 +107,19 @@ def automatic_hold_cameras(now: float | None = None) -> tuple[str, ...]:
     )
 
 
+RETRY_FIRST_SECONDS = 5 * 60
+RETRY_LONGEST_SECONDS = 6 * 60 * 60
+RETRY_MEMORY_LIMIT = 4096
+
+
+class CaptureEventGone(HTTPException):
+    """Frigate no longer has the event this photo came from, so no later check can run either."""
+
+
 class GardenAutomaticReviewService:
     def __init__(self) -> None:
+        # Kept in memory: after a restart each capture gets one fresh try.
+        self._put_off_until: dict[str, tuple[int, float]] = {}
         self.task: asyncio.Task | None = None
         self.runtime = GardenAutomaticRuntime()
 
@@ -161,7 +173,7 @@ class GardenAutomaticReviewService:
             return capture.motion_source.box_xywh
         event = await frigate_client.get_event(capture.frigate_event)
         if not event or event.get("camera") != capture.camera:
-            raise HTTPException(404, "Capture metadata unavailable")
+            raise CaptureEventGone(404, "Capture metadata unavailable")
         label = str(event.get("label", "")).lower()
         if event.get("false_positive") or label in {"person", "human"}:
             async with get_db() as db:
@@ -186,6 +198,18 @@ class GardenAutomaticReviewService:
             if not service.busy:
                 await service.settle_worker(service.check_already_due)
 
+    def _waiting_to_retry(self) -> list[str]:
+        now = time.monotonic()
+        return [capture_id for capture_id, (_attempts, until) in self._put_off_until.items() if until > now]
+
+    def _put_off(self, capture_id: str, *, forever: bool) -> None:
+        """Wait longer after each failure, so checks that cannot run never crowd out motion scans."""
+        attempts = self._put_off_until.pop(capture_id, (0, 0.0))[0] + 1
+        delay = min(RETRY_FIRST_SECONDS * 2 ** min(attempts - 1, 10), RETRY_LONGEST_SECONDS)
+        self._put_off_until[capture_id] = (attempts, math.inf if forever else time.monotonic() + delay)
+        while len(self._put_off_until) > RETRY_MEMORY_LIMIT:
+            self._put_off_until.pop(next(iter(self._put_off_until)))
+
     async def _another_check_due(self, finished: GardenCapture, query: dict) -> bool:
         try:
             async with get_db() as db:
@@ -204,6 +228,7 @@ class GardenAutomaticReviewService:
         policy_version = AUTOMATIC_NAMING_POLICY_VERSION if settings.frigate.garden_automatic_naming else None
         country = normalize_country(settings.location.country) if settings.frigate.garden_automatic_naming else None
         due_query = {
+            "exclude": self._waiting_to_retry(),
             "cameras": cameras,
             "retry_before": retry_before,
             "policy_version": policy_version,
@@ -569,10 +594,11 @@ class GardenAutomaticReviewService:
             log.warning(
                 "garden_automatic_check_failed", error_type=type(error).__name__, **worker_failure_fields(error)
             )
-            service.automatic_message = (
-                "Automatic check unavailable. The photo stays in Needs review; retry after five minutes."
-            )
-            if not blocked():
+            self._put_off(original.id, forever=isinstance(error, CaptureEventGone))
+            service.automatic_message = "Automatic check unavailable. The photo stays in Needs review."
+            # A recheck that cannot run leaves the finished check standing: it still says what was seen.
+            finished_before = original.automatic_check is not None and original.automatic_check.outcome != "unavailable"
+            if not finished_before and not blocked():
                 async with garden_motion_privacy.lock:
                     if not blocked():
                         async with get_db() as db:

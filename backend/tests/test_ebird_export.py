@@ -986,3 +986,51 @@ async def test_precise_export_requires_authentication_when_private(client, monke
     monkeypatch.setattr(settings.public_access, "enabled", False)
     response = await client.get("/api/ebird/export")
     assert response.status_code == 401
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("history_pool")
+async def test_ebird_export_holds_no_database_connection_while_it_looks_names_up_or_downloads(monkeypatch):
+    """A slow name lookup or a slow download must not keep one of the pool's connections."""
+    from fastapi import Request
+
+    from app import database
+    from app.routers.ebird import export_ebird_csv
+
+    for index, species in enumerate(("Turdus merula", "Erithacus rubecula")):
+        await _insert_detection(
+            frigate_event=f"evt-hold-{index}",
+            detection_time=datetime(2026, 3, 12 + index, 7, 5, 22),
+            score=0.9,
+            display_name=species,
+            scientific_name=species,
+            common_name=species,
+        )
+    held = []
+
+    async def get_names(name):
+        held.append(len(database._db_pool._checked_out))
+        return {"scientific_name": name, "common_name": "English Name", "taxa_id": None}
+
+    monkeypatch.setattr(taxonomy_service, "get_names", get_names)
+    before = len(database._db_pool._checked_out)
+    route = export_ebird_csv
+    while hasattr(route, "__wrapped__"):
+        route = route.__wrapped__
+    request = Request({"type": "http", "method": "GET", "path": "/", "headers": [], "query_string": b""})
+
+    response = await route(**_export_arguments(route, request))
+    assert await anext(response.body_iterator)
+    held.append(len(database._db_pool._checked_out))
+    await response.body_iterator.aclose()
+
+    assert held == [before] * 3
+
+
+def _export_arguments(route, request):
+    import inspect
+
+    from app.auth import AuthContext, AuthLevel
+
+    values = {"request": request, "auth": AuthContext(auth_level=AuthLevel.OWNER, username="owner")}
+    return {name: values.get(name) for name in inspect.signature(route).parameters}

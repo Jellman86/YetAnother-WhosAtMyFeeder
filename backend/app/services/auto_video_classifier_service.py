@@ -57,7 +57,7 @@ from app.services.video_media_misses import VIDEO_MEDIA_MISS_REASONS, VideoMedia
 
 if TYPE_CHECKING:
     from app.repositories.detection_repository import Detection, VideoJobOrigin
-    from app.services.detection_service import NonBirdSaveRejection
+    from app.services.detection_service import NonBirdSaveRejection, OwnerRequestIdentity
 
 log = structlog.get_logger()
 
@@ -77,6 +77,8 @@ def decode_image_bytes(contents: bytes) -> Image.Image:
 
 
 MAX_PENDING_QUEUE = 1000
+# What an owner was looking at when they asked, for their latest requests; about 100 bytes each.
+MAX_REMEMBERED_REQUESTS = 2000
 # The durable queue is each capture's `video_classification_status`; the memory queue only holds
 # what runs next. Restore tops the memory queue up to this many jobs from the database, never to
 # its full capacity, so fresh captures and owner requests are never queued behind a reclaimed
@@ -371,6 +373,9 @@ class AutoVideoClassifierService:
         # physical event owner while preserving user-initiated fallback and
         # feedback semantics for the eventual result.
         self._manual_requested_ids: set[str] = set()
+        # What each visit was called when its owner asked for a reclassification. Outlives the
+        # marker above, which a finishing task clears before its own retry sets it again.
+        self._manual_request_identities: dict[str, "OwnerRequestIdentity"] = {}
         self._queue_lock = asyncio.Lock()
         self._processor_task: Optional[asyncio.Task] = None
         self._stale_task: Optional[asyncio.Task] = None
@@ -486,6 +491,7 @@ class AutoVideoClassifierService:
         self._pending_metadata.clear()
         self._active_metadata.clear()
         self._manual_requested_ids.clear()
+        self._manual_request_identities.clear()
         self._timeout_state = _empty_timeout_state()
         log.info("AutoVideoClassifierService stopped")
 
@@ -599,6 +605,7 @@ class AutoVideoClassifierService:
         self._pending_metadata.clear()
         self._active_metadata.clear()
         self._manual_requested_ids.clear()
+        self._manual_request_identities.clear()
 
         # Reset circuit breaker state
         self._reset_all_breakers()
@@ -1321,6 +1328,7 @@ class AutoVideoClassifierService:
         precheck_retry_attempt: int = 0,
         origin: VideoJobOrigin | None = None,
         captured_at_epoch: float | None = None,
+        requested_for: "OwnerRequestIdentity | None" = None,
     ) -> Literal["queued", "duplicate", "deferred", "full", "blocked"]:
         """
         Queue a video classification task.
@@ -1332,6 +1340,12 @@ class AutoVideoClassifierService:
         """
         async with self._queue_lock:
             self._cleanup_completed_tasks()
+            if requested_for is not None:
+                # Kept by age, not by who holds the job: a full queue leaves jobs to the database.
+                self._manual_request_identities.pop(frigate_event, None)
+                self._manual_request_identities[frigate_event] = requested_for
+                while len(self._manual_request_identities) > MAX_REMEMBERED_REQUESTS:
+                    self._manual_request_identities.pop(next(iter(self._manual_request_identities)))
             retry_tasks = (
                 self._precheck_retry_tasks.get(frigate_event),
                 self._worker_failure_retry_tasks.get(frigate_event),
@@ -3686,7 +3700,11 @@ class AutoVideoClassifierService:
         compare_snapshot: bool = True,
     ) -> bool | None | NonBirdSaveRejection:
         """Save final results via DetectionService to handle intelligent overrides."""
-        from app.services.detection_service import DetectionService, NonBirdSaveRejection
+        from app.services.detection_service import (
+            UNKNOWN_REQUEST_IDENTITY,
+            DetectionService,
+            NonBirdSaveRejection,
+        )
 
         svc = DetectionService(self._classifier)
 
@@ -3705,6 +3723,7 @@ class AutoVideoClassifierService:
             video_diagnostics=video_diagnostics,
             manual_tagged=manual_tagged,
             compare_snapshot=compare_snapshot,
+            requested_for=self._manual_request_identities.get(frigate_event, UNKNOWN_REQUEST_IDENTITY),
         )
         if publish_completion:
             await video_classification_waiter.publish(

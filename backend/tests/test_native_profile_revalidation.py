@@ -160,6 +160,25 @@ async def test_new_incident_during_probe_prevents_release(environment):
 
 
 @pytest.mark.asyncio
+async def test_a_crash_while_the_approval_is_saved_is_not_reported_as_a_disk_fault(environment, monkeypatch):
+    e = environment
+    save = e.policy.save_approval
+
+    def crash_then_save(profile):
+        e.policy.record(profile, -signal.SIGSEGV)
+        return save(profile)
+
+    monkeypatch.setattr(e.policy, "save_approval", crash_then_save)
+    await start(e)
+    status = await finish(e)
+
+    assert status.state == "superseded"
+    assert "/config" not in status.message
+    with pytest.raises(NativeCrashQuarantinedError):
+        e.policy.guard(e.profile)
+
+
+@pytest.mark.asyncio
 async def test_duplicate_start_coalesces_and_cancel_keeps_block(environment):
     e = environment
     entered = asyncio.Event()

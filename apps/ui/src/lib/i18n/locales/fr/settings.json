@@ -1637,7 +1637,7 @@
     "run": "Vérifier le profil en quarantaine",
     "status": "Voir l’état de la vérification",
     "cancel": "Annuler la vérification",
-    "scope": "L’autorisation concerne uniquement ce profil exact jusqu’au redémarrage. Les preuves du plantage sont conservées. Les fichiers sont supprimés après nettoyage du processus. Quitter cette page n’annule pas la vérification. Si le nettoyage ne peut pas être confirmé, les fichiers privés sont conservés pour être supprimés par le propriétaire après redémarrage."
+    "scope": "L’autorisation concerne uniquement ce profil exact jusqu’à son prochain plantage, y compris après un redémarrage. Les preuves du plantage sont conservées. Les fichiers sont supprimés après nettoyage du processus. Quitter cette page n’annule pas la vérification. Si le nettoyage ne peut pas être confirmé, les fichiers privés sont conservés pour être supprimés par le propriétaire après redémarrage."
   },
   "range_filter": {
     "title": "Filtre d'aire de répartition",

@@ -28,6 +28,7 @@ from app.database import (
     get_db_pool_status,
     DatabasePoolTimeout,
 )
+from app.services.native_crash_quarantine import set_aside_shutdown_aborts
 from app.services.media_integrity_scan import (
     get_media_integrity_scan_status,
     run_media_integrity_scan,
@@ -234,7 +235,7 @@ UNKNOWN_ANALYSIS_MAX_RETRIES = 5
 
 
 async def _run_scheduled_unknown_analysis() -> bool:
-    """Run scheduled analysis; return whether Frigate readiness needs a retry."""
+    """Run scheduled analysis; return whether it could not start yet and needs a retry."""
     if not (settings.maintenance.auto_analyze_unknowns and settings.classification.auto_video_classification):
         return False
     try:
@@ -242,6 +243,12 @@ async def _run_scheduled_unknown_analysis() -> bool:
         if result.get("reason") == "frigate_unavailable":
             log.info(
                 "Scheduled unknown analysis waiting for Frigate", retry_after_seconds=UNKNOWN_ANALYSIS_RETRY_SECONDS
+            )
+            return True
+        if result.get("status") in {"deferred", "in_progress"}:
+            log.info(
+                "Scheduled unknown analysis waiting for other maintenance work",
+                retry_after_seconds=UNKNOWN_ANALYSIS_RETRY_SECONDS,
             )
             return True
         if result.get("accepted", 0) > 0:
@@ -252,7 +259,7 @@ async def _run_scheduled_unknown_analysis() -> bool:
 
 
 async def _retry_scheduled_unknown_analysis() -> None:
-    """Retry the daily run while Frigate is out, a bounded number of times."""
+    """Retry the daily run while Frigate or other maintenance work is in the way, a bounded number of times."""
     for _ in range(UNKNOWN_ANALYSIS_MAX_RETRIES):
         if not cleanup_running or not settings.maintenance.auto_analyze_unknowns:
             return
@@ -606,6 +613,8 @@ async def lifespan(app: FastAPI):
         # Keep tests fast and deterministic: skip migrations + external/background services.
         log.info("Test mode enabled: skipping DB init and background services startup")
     else:
+        # Before anything can start a worker, which reads these records first.
+        await asyncio.to_thread(set_aside_shutdown_aborts)
         await _run_lifecycle_phase(
             app,
             "db_init",

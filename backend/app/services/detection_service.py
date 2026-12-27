@@ -223,6 +223,25 @@ class RangeSelection:
     chosen: RangeCandidate | None = None
 
 
+@dataclass(frozen=True)
+class OwnerRequestIdentity:
+    """What a visit was called, and whether by its owner, when they asked for a reclassification."""
+
+    category_name: str | None
+    owner_named: bool
+
+    @classmethod
+    def of(cls, detection: Detection) -> "OwnerRequestIdentity":
+        return cls(detection.category_name, bool(detection.manual_tagged))
+
+    def named_since(self, current: Detection) -> bool:
+        return bool(current.manual_tagged) and self != OwnerRequestIdentity.of(current)
+
+
+# A request restored after a restart: nobody can tell what the owner saw, so any name of theirs stands.
+UNKNOWN_REQUEST_IDENTITY = OwnerRequestIdentity(None, False)
+
+
 class NonBirdSaveRejection(NamedTuple):
     """Carry the admission decision while preserving two-value save callers."""
 
@@ -1057,6 +1076,7 @@ class DetectionService:
         range_fallback: dict | None = None,
         whole_frame_correction_of: ClassificationEvidence | None = None,
         compare_snapshot: bool = True,
+        requested_for: OwnerRequestIdentity | None = None,
     ) -> bool | None | NonBirdSaveRejection:
         """
         Process a trustworthy asynchronous classification result.
@@ -1068,6 +1088,10 @@ class DetectionService:
         ``whole_frame_correction_of`` is the whole-frame input an HQ crop consensus is
         correcting. That correction never touches a hidden visit, and the write applies only
         while the visit is still visible and still carries that input.
+
+        ``requested_for`` is what the visit was called when the owner asked for this
+        reclassification. If they named the bird themselves since, their name stands and the
+        result is only recorded, as an automatic one would be.
 
         Override the primary ID when:
         - the action is an explicit/manual reclassification, or
@@ -1088,6 +1112,10 @@ class DetectionService:
             if not existing:
                 log.warning("Cannot apply video result: event not found", event_id=frigate_event)
                 return
+
+            if manual_tagged and requested_for is not None and requested_for.named_since(existing):
+                log.info("The owner named this visit after asking for a reclassification", event_id=frigate_event)
+                manual_tagged = False
 
             # Check whether the video result is a blocked species. Resolve taxonomy
             # (from the cache) so a species blocked by scientific name or taxa_id is still
@@ -1374,6 +1402,7 @@ class DetectionService:
                     classification_model_id=_resolved_classification_model_id({"model_id": video_model_id}, shadow),
                     whole_frame_correction_of=whole_frame_correction_of,
                     expected_category_name=existing.category_name,
+                    expected_manual_tagged=bool(existing.manual_tagged),
                 )
                 if not primary_updated:
                     log.info(

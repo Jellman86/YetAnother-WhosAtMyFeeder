@@ -434,13 +434,21 @@ upload three different bird photos and a short clip, acknowledge the native
 execution risk and run a bounded disposable-worker check. Keep the host idle;
 classification demand aborts the check. Cancel waits for child cleanup.
 
-A pass permits only the exact checked isolated-worker profile until the next
-application restart. Saved crash evidence remains. Changing the video frame count
+A pass permits only the exact checked isolated-worker profile, and it stays
+permitted across restarts until that profile crashes again. A new crash withdraws the
+approval at once and needs a new check. Saved crash evidence remains. Changing the video frame count
 or crop/wildlife weights does not release a failed primary model/provider; the
 changed full configuration needs its own successful owner check. Earlier incident
 files remain intact and are checked for the same conservative block. Unreadable,
 malformed or excessive incident records prevent launch until the evidence can be
 verified; inspect `/config/native-crashes` without deleting records to force a retry.
+
+Versions before 2.27.0 could save a crash record for a GPU worker that aborted while YA-WAMF
+itself was stopping it, which left identification on the CPU after a restart. When 2.27.0 or later
+starts, it moves abort records (`SIGABRT`) saved by those versions into
+`/config/native-crashes/set-aside-shutdown-aborts` and gives the profile one new try in an isolated
+worker. Nothing is deleted, other faults keep their block, and a profile that aborts again is
+blocked again.
 
 If the check fails, its message identifies a safe cause where available: unreadable
 inputs, indistinguishable outputs, a failed crop check, provider/artifact mismatch

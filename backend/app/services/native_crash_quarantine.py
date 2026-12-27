@@ -18,7 +18,8 @@ import sys
 import tempfile
 import threading
 import time
-from typing import Any, Callable
+from collections.abc import Iterable
+from typing import Any, Callable, Literal
 
 import structlog
 
@@ -26,6 +27,10 @@ log = structlog.get_logger()
 ARTIFACT_STAT_SETTLE_NS = 2_000_000_000
 _MAX_INCIDENT_FILES = 1024
 _MAX_INCIDENT_BYTES = 65536
+_APPROVALS = "approvals"
+# Whether an owner check outlives this process; "withdrawn" is a newer crash, "not_written" the disk.
+SavedApproval = Literal["saved", "withdrawn", "not_written"]
+_SET_ASIDE = "set-aside-shutdown-aborts"
 _WINDOWS_NATIVE_FAULTS = {
     0xC0000005: "STATUS_ACCESS_VIOLATION",
     0xC000001D: "STATUS_ILLEGAL_INSTRUCTION",
@@ -80,6 +85,55 @@ def _hash_artifact_file(path: Path) -> str:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _write_json(path: Path, value: dict[str, Any]) -> None:
+    """Replace a file whole, so a crash part-way leaves the previous one."""
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, prefix=".crash-", delete=False) as stream:
+        temporary = Path(stream.name)
+    try:
+        with temporary.open("w") as stream:
+            json.dump(value, stream, sort_keys=True)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def set_aside_shutdown_aborts(root: Path | None = None) -> int:
+    """Move aside incidents that only show an older version stopping its own workers (#1306).
+
+    Until 2.27 a GPU worker could abort while it was being stopped, and that was saved as a crash,
+    so every restart left inference on the CPU. An abort from then cannot be told from a real one.
+    It gets one more try in an isolated worker, and a real fault is saved again at once. Records
+    written since carry ``clean_shutdown`` and are never moved. Nothing is deleted.
+    """
+    root = root or Path(os.environ.get("CONFIG_DIR", "/config")) / "native-crashes"
+    moved = 0
+    try:
+        for path in sorted(root.glob("*.json"))[:_MAX_INCIDENT_FILES]:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > _MAX_INCIDENT_BYTES:
+                continue
+            try:
+                record = json.loads(path.read_bytes())
+            except (ValueError, RecursionError):
+                continue
+            if (
+                isinstance(record, dict)
+                and _native_fault_name(record.get("exit_code")) == "SIGABRT"
+                and "retirement" not in record
+                and not record.get("clean_shutdown")
+            ):
+                aside = root / _SET_ASIDE
+                aside.mkdir(exist_ok=True)
+                os.replace(path, aside / path.name)
+                moved += 1
+    except OSError as error:
+        log.error("native_crash_set_aside_failed", error_type=type(error).__name__)
+    if moved:
+        log.info("Set aside crash records left by an older version's shutdown", count=moved, folder=_SET_ASIDE)
+    return moved
 
 
 class NativeCrashQuarantinedError(RuntimeError):
@@ -202,6 +256,68 @@ class NativeCrashQuarantine:
                 keys.add(self._negative_key(profile | {"runtime_signature": legacy}))
             return set().union(*(self._incident_index.get(key, set()) for key in keys)), identity
 
+    @staticmethod
+    def _file_identity(metadata: os.stat_result) -> list[int]:
+        return [metadata.st_dev, metadata.st_ino, metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns]
+
+    def _approval_path(self, key: str) -> Path:
+        return self._root / _APPROVALS / f"{key}.json"
+
+    def _read_evidence(self, incident_keys: Iterable[str]) -> dict[str, tuple[list[int], str]]:
+        """Each saved incident's file identity and what it says, both read from the one open file.
+
+        A crash replaces the file whole. Taking the two separately could pair one crash's identity
+        with the next one's contents, and so approve a fault nobody has checked.
+        """
+        evidence = {}
+        for key in sorted(incident_keys):
+            with (self._root / f"{key}.json").open("rb") as stream:
+                identity = self._file_identity(os.fstat(stream.fileno()))
+                evidence[key] = identity, hashlib.sha256(stream.read(_MAX_INCIDENT_BYTES + 1)).hexdigest()
+        return evidence
+
+    def save_approval(self, profile: dict[str, Any]) -> SavedApproval:
+        """Keep a passed owner check across restarts, for exactly the evidence it was made against."""
+        approval = self.worker_approval(profile)
+        if approval is None:
+            return "withdrawn"
+        checked = {key: identity for key, identity in approval["files"].items() if identity is not None}
+        try:
+            evidence = self._read_evidence(checked)
+            if {key: identity for key, (identity, _) in evidence.items()} != checked:
+                return "withdrawn"
+            path = self._approval_path(self._key(profile))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            digests = {key: digest for key, (_, digest) in evidence.items()}
+            _write_json(path, {"evidence": digests, "approved_at": time.time()})
+        except OSError:
+            log.error("native_crash_approval_not_saved", fingerprint=self._key(profile))
+            return "not_written"
+        if self.worker_approval(profile) != approval:
+            self._forget_approval(profile)
+            return "withdrawn"
+        return "saved"
+
+    def _saved_approval(self, key: str, persisted_keys: set[str]) -> dict[str, list[int]] | None:
+        """The incident files a saved owner check covers as they stand now, or None without one."""
+        if not persisted_keys:
+            return None
+        try:
+            with self._approval_path(key).open("rb") as stream:
+                approval = json.loads(stream.read(_MAX_INCIDENT_BYTES))
+            evidence = self._read_evidence(persisted_keys)
+        except (OSError, ValueError, RecursionError):
+            return None
+        if not isinstance(approval, dict) or approval.get("evidence") != {k: d for k, (_, d) in evidence.items()}:
+            return None
+        return {key: identity for key, (identity, _) in evidence.items()}
+
+    def _forget_approval(self, profile: dict[str, Any]) -> None:
+        try:
+            self._approval_path(self._key(profile)).unlink(missing_ok=True)
+        except OSError:
+            log.error("native_crash_approval_not_removed", fingerprint=self._key(profile))
+
     def guard(self, profile: dict[str, Any] | None = None, *, allow_revalidated: bool = True) -> dict[str, Any]:
         profile = json.loads(json.dumps(self._profile_getter() if profile is None else profile))
         key = self._key(profile)
@@ -211,9 +327,19 @@ class NativeCrashQuarantine:
             with self._lock:
                 self._inherited_approval = None
             raise NativeCrashEvidenceUnavailableError(_EVIDENCE_UNAVAILABLE) from None
+        approved_files = self._saved_approval(key, persisted_keys) if allow_revalidated else None
         with self._lock:
             try:
                 incidents = self._incident_snapshot(profile, persisted_keys)
+                # Only before this process has seen a fault of its own: from then on the saved
+                # check describes a device that has since failed. And only for the very files that
+                # were read: another process may have saved a new crash since.
+                if (
+                    approved_files is not None
+                    and approved_files == {k: v["file"] for k, v in incidents.items() if v["file"] is not None}
+                    and all(value["revision"] == 0 for value in incidents.values())
+                ):
+                    self._revalidated.setdefault(key, incidents)
                 approval, self._inherited_approval = self._inherited_approval, None
                 if allow_revalidated and isinstance(approval, dict) and approval.get("profile_key") == key:
                     files = {k: v["file"] for k, v in incidents.items()}
@@ -284,13 +410,7 @@ class NativeCrashQuarantine:
                 metadata = (self._root / f"{incident_key}.json").stat()
                 if not stat.S_ISREG(metadata.st_mode):
                     raise OSError("Quarantine evidence is not a regular file")
-                identity = [
-                    metadata.st_dev,
-                    metadata.st_ino,
-                    metadata.st_size,
-                    metadata.st_mtime_ns,
-                    metadata.st_ctime_ns,
-                ]
+                identity = self._file_identity(metadata)
             except FileNotFoundError:
                 identity = None
             incidents[incident_key] = {
@@ -314,7 +434,7 @@ class NativeCrashQuarantine:
             return {"profile_key": key, "incidents": incidents, "evidence_directory": directory}
 
     def release_after_revalidation(self, profile: dict[str, Any], token: dict[str, Any]) -> bool:
-        """Grant this process only; original evidence remains blocking on restart."""
+        """Grant in memory. `save_approval` keeps it across restarts; the evidence itself stays."""
         # Never perform a compatibility scan in this final, non-yielding grant.
         # A changed directory requires a fresh explicit check, even if its new
         # file belongs to another profile. Existing files are checked by stat.
@@ -330,9 +450,10 @@ class NativeCrashQuarantine:
             return True
 
     def revoke_revalidation(self, profile: dict[str, Any]) -> None:
-        """Drop process-local revalidation approval without touching saved evidence."""
+        """Withdraw approval, here and for later starts, without touching saved evidence."""
         with self._lock:
             self._revalidated.pop(self._key(profile), None)
+        self._forget_approval(profile)
 
     def remember(self, profile: dict[str, Any] | None, exit_code: int | None) -> bool:
         """Block in memory before any cancellable persistence await."""
@@ -435,6 +556,8 @@ class NativeCrashQuarantine:
         return True
 
     def _persist_incident(self, profile: dict[str, Any], evidence: dict[str, Any]) -> None:
+        self._forget_approval(profile)
+        evidence = {**evidence, "clean_shutdown": True}
         # Retain the full incident identity as well as its conservative base
         # alias; a later sibling fault must not overwrite the original profile.
         for key in dict.fromkeys((self._key(profile), self._negative_key(profile))):
@@ -467,13 +590,4 @@ class NativeCrashQuarantine:
                 merged["exit_code"] = existing["exit_code"]
             evidence = merged
         self._root.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(mode="w", dir=self._root, prefix=".crash-", delete=False) as stream:
-            temporary = Path(stream.name)
-        try:
-            with temporary.open("w") as stream:
-                json.dump(evidence, stream, sort_keys=True)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, self._root / f"{key}.json")
-        finally:
-            temporary.unlink(missing_ok=True)
+        _write_json(self._root / f"{key}.json", evidence)

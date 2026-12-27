@@ -109,3 +109,15 @@ async def test_the_saved_time_survives_a_reload_and_is_shown_with_the_servers_zo
     assert saved["maintenance"]["auto_analyze_unknowns_time"] == "04:45"
     assert shown["auto_analyze_unknowns_time"] == "04:45"
     assert shown["instance_timezone"] == "Europe/Moscow"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("busy", ["deferred", "in_progress"])
+async def test_the_daily_run_waits_for_other_maintenance_instead_of_skipping_the_day(monkeypatch, analysis, busy):
+    analysis.side_effect = [{"status": busy, "accepted": 0}] * 2 + [{"status": "queued", "accepted": 3}]
+    monkeypatch.setattr(main.asyncio, "sleep", AsyncMock())
+
+    assert await main._run_scheduled_unknown_analysis() is True
+    await main._retry_scheduled_unknown_analysis()
+
+    assert analysis.await_count == 3

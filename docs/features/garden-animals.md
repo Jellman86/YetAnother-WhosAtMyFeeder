@@ -40,8 +40,10 @@ count. Dawn and dusk bursts at one bush or shadow therefore wait behind candidat
 so a real animal is not queued behind them. The deferral lasts at most 30 minutes per
 candidate; after that it is checked next, even while new candidates keep arriving elsewhere.
 They are never skipped or dismissed without their own check.
-Model, download or runtime failures also stay there and retry no sooner than five
-minutes later. **Collection status** under **Settings → Identifying birds → More options → Garden animals → Automatic checks and naming** describes
+Model, download or runtime failures also stay there. The first retry comes no sooner than five
+minutes later, and each further failure doubles the wait, up to six hours. A capture whose Frigate
+event has expired is not tried again until YA-WAMF restarts. A new check that cannot run never
+replaces an earlier finished result. **Collection status** under **Settings → Identifying birds → More options → Garden animals → Automatic checks and naming** describes
 automatic work; refresh it to read updated results. No **Check photo** click is needed.
 
 The [labelled pipeline comparison](../reviews/2026-10-23-garden-labelled-pipeline-validation.md)
@@ -557,7 +559,7 @@ species threshold is authoritative;
 a separate coarse presence floor does not prevent an otherwise qualifying animal name.
 Without a recognised country in **Settings → Cameras & connection → Your feeder’s location**, or a catalogue identity, the
 capture stays pending with the missing requirement explained. Failed checks stay pending
-and retry after five minutes; failures are never treated as low confidence. Person evidence anywhere in the top results
+and retry after five minutes, then after longer waits; failures are never treated as low confidence. Person evidence anywhere in the top results
 removes the capture. Turn automatic naming off to review and name every animal yourself.
 
 An automatic name is not an owner review. **Discard identification** removes the name
