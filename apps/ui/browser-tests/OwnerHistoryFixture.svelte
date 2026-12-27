@@ -8,6 +8,9 @@
     import { authStore } from '../src/lib/stores/auth.svelte';
     import { settingsStore } from '../src/lib/stores/settings.svelte';
     import Toast from '../src/lib/components/Toast.svelte';
+    import { toDetection } from '../src/lib/app/live-updates';
+
+    type LiveUpdate = Parameters<typeof toDetection>[0];
 
     // Real pages own loading and controls; the spec supplies the HTTP boundary.
     authStore.statusLoaded = true;
@@ -40,10 +43,17 @@
         // A video run for one record settles, as the server's reclassification_completed event says.
         const settleRun = (event: Event) => detectionsStore.completeReclassification((event as CustomEvent<string>).detail, [], 'success');
         window.addEventListener('fixture-run-settled', settleRun);
+        // A raw detection_updated message, read as the app's live updates read it.
+        const updateLive = (event: Event) => {
+            const data = (event as CustomEvent<LiveUpdate>).detail;
+            detectionsStore.updateDetection(toDetection(data), { fromSse: true, movedToGarden: data.moved_to_garden === true });
+        };
+        window.addEventListener('fixture-detection-updated', updateLive);
         return () => {
             releaseShortcuts();
             window.removeEventListener('fixture-garden-change', invalidateGarden);
             window.removeEventListener('fixture-run-settled', settleRun);
+            window.removeEventListener('fixture-detection-updated', updateLive);
         };
     });
     if (params.get('theme') === 'dark') document.documentElement.classList.add('dark');

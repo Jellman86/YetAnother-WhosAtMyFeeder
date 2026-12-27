@@ -6,7 +6,7 @@ import {
     visitGapMs,
     needsReview,
     ownerConfirmationScope,
-    lostSpecies,
+    mayHaveLostConfirmation,
     fromServerVisit,
     withinDeskWindow
 } from './visit-grouping';
@@ -302,11 +302,17 @@ describe('ownerConfirmationScope (#918)', () => {
         expect(ownerConfirmationScope(named, { owner_confirmed: true }, true)).toBeNull();
     });
 
-    it('notices only a change that takes a species away', () => {
-        expect(lostSpecies(tagged, taggedUnknown)).toBe(true);
-        expect(lostSpecies(taggedUnknown, tagged)).toBe(false);
-        expect(lostSpecies(named, tagged)).toBe(false);
-        expect(lostSpecies(taggedUnknown, taggedUnknown)).toBe(false);
+    it('notices the model naming another bird over a confirmed one', () => {
+        const scoredAgain = { display_name: 'House Sparrow', manual_tagged: false } as Detection;
+        expect(mayHaveLostConfirmation(tagged, scoredAgain)).toBe(true);
+        expect(mayHaveLostConfirmation(named, scoredAgain)).toBe(false);
+    });
+
+    it('notices only a change that takes a species or a confirmation away', () => {
+        expect(mayHaveLostConfirmation(tagged, taggedUnknown)).toBe(true);
+        expect(mayHaveLostConfirmation(taggedUnknown, tagged)).toBe(false);
+        expect(mayHaveLostConfirmation(named, tagged)).toBe(false);
+        expect(mayHaveLostConfirmation(taggedUnknown, taggedUnknown)).toBe(false);
     });
 
     it('tagging a record as unknown confirms no species', () => {

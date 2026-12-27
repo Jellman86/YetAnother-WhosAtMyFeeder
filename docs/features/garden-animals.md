@@ -664,8 +664,10 @@ keeps what the model originally said as evidence.
   hen can be small and read as something else, for example a **Magpie**. A few minutes later,
   close crops of the photograph or the video may agree on **Red Junglefowl** and rename the
   visit. When that automatic rename lands on a declared bird, the visit moves to Garden exactly
-  as **Move to Garden** does: the bird record is hidden, not deleted. A name you chose yourself
-  is never moved automatically.
+  as **Move to Garden** does: the bird record is hidden, not deleted. The same happens when you
+  choose **Score again** and the model names a declared bird. If the record is open at the time,
+  it stays open and says it moved; **Unhide** is under **More actions**. A name you chose
+  yourself is never moved automatically.
 - **Garden checks.** When SpeciesNet names a declared bird at the naming threshold, the
   capture is confirmed and named on any Garden camera, and the bird's wild range does not
   rename it. A bird you have not declared is dismissed with the reason above. If SpeciesNet

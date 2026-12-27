@@ -92,3 +92,24 @@ describe('DetectionsStore settled reclassifications', () => {
         expect(store.getReclassificationProgress('A')?.frameResults[1]?.names).toEqual(names);
     });
 });
+
+describe('a record the server moved to Garden', () => {
+    const record = { frigate_event: 'hen', display_name: 'Red Junglefowl', camera_name: 'run', detection_time: '2026-10-31T09:00:00Z', score: 0.99 };
+
+    it('leaves the list and is remembered for a page that still shows it', () => {
+        const store = new DetectionsStore();
+        store.updateDetection({ ...record, is_hidden: false }, { fromSse: true });
+        store.updateDetection({ ...record, is_hidden: true }, { fromSse: true, movedToGarden: true });
+        expect(store.detections).toEqual([]);
+        expect(store.movedToGarden).toMatchObject({ frigate_event: 'hen', is_hidden: true });
+    });
+
+    it('is forgotten once the record is shown again, and an ordinary hide is not a move', () => {
+        const store = new DetectionsStore();
+        store.updateDetection({ ...record, is_hidden: true }, { fromSse: true });
+        expect(store.movedToGarden).toBeNull();
+        store.updateDetection({ ...record, is_hidden: true }, { fromSse: true, movedToGarden: true });
+        store.updateDetection({ ...record, is_hidden: false }, { fromSse: true });
+        expect(store.movedToGarden).toBeNull();
+    });
+});

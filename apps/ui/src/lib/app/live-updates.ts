@@ -54,6 +54,8 @@ interface SseData extends Omit<Partial<Detection>, 'id'> {
     frame_score?: number;
     frame_thumb?: string;
     id?: string | number;
+    /** An identification named a bird the owner keeps, so the server hid this record and Garden has it now. */
+    moved_to_garden?: boolean;
     job_id?: string;
     kind?: string;
     message?: string;
@@ -97,7 +99,7 @@ interface NotificationCenterLike {
 interface DetectionsStoreLike {
     setConnected(value: boolean): void;
     addDetection(detection: Detection): void;
-    updateDetection(detection: Detection, options?: { fromSse?: boolean }): void;
+    updateDetection(detection: Detection, options?: { fromSse?: boolean; movedToGarden?: boolean }): void;
     removeDetection(eventId: string, timestamp?: string): void;
     startReclassification(eventId: string, totalFrames: number, strategy: string | null): void;
     updateReclassificationProgress(
@@ -456,7 +458,10 @@ export class LiveUpdateCoordinator {
                     this.deps.logger.error('SSE Invalid detection_updated data', undefined, { payload });
                     return;
                 }
-                this.deps.detectionsStore.updateDetection(toDetection(payload.data), { fromSse: true });
+                this.deps.detectionsStore.updateDetection(toDetection(payload.data), {
+                    fromSse: true,
+                    movedToGarden: payload.data.moved_to_garden === true
+                });
                 this.reconcileReclassifyFromDetectionUpdate(payload.data);
                 return;
             }

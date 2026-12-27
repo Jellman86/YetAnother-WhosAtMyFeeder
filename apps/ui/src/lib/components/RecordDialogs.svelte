@@ -97,6 +97,21 @@
         if (next !== current) record = next;
     });
 
+    // An identification can name a bird the owner keeps, and the server then moves the record to
+    // Garden while it is open here. The record stays open, now as a hidden one, and says so.
+    $effect(() => {
+        const moved = detectionsStore.movedToGarden;
+        if (!moved) return;
+        untrack(() => {
+            const shown = record ?? playedFrom?.record;
+            if (shown?.frigate_event !== moved.frigate_event || shown.is_hidden) return;
+            const next = withLiveFields(shown, moved);
+            if (record) record = next;
+            else if (playedFrom) playedFrom = { ...playedFrom, record: next };
+            toastStore.success($_('detection.moved_to_garden', { default: 'Moved to Garden. The bird record is hidden; show it again from Hidden to restore it.' }));
+        });
+    });
+
     // An owner's record shows the snapshot and video readings when they disagree (#804). List reads
     // leave those out, so the record reads its own detail when it opens and again when its video
     // reading finishes. The key moves only for those, so an unrelated live edit neither repeats nor
