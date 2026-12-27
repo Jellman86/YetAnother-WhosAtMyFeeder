@@ -619,7 +619,8 @@ jobs:
   publish-version:
     name: Publish version to update endpoint
     runs-on: ubuntu-latest
-    needs: [promote-monolith-flavors]
+    # After every image, or a Raspberry Pi is offered an update it cannot pull yet.
+    needs: [promote-monolith-flavors, promote-monolith-rpi]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     env:
       # Only the API token is needed: wrangler infers the (single) account it belongs to.
