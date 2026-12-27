@@ -80,6 +80,18 @@ const MOVED_ACTIONS: ReadonlyArray<{ what: string; from: SettingsSection; to: Se
 ];
 
 /**
+ * Fields the page used to save beside the one its control sets. The server ignores each of these; the
+ * control still saves the field that works.
+ */
+const RETIRED_FIELDS: ReadonlyArray<{ section: SettingsSection; retired: string; kept: string }> = [
+    {
+        section: 'storage',
+        retired: 'media_cache_high_quality_event_snapshot_bird_crop',
+        kept: 'media_cache_high_quality_event_snapshots'
+    }
+];
+
+/**
  * Controls that still render, but whose effect on a saved field now runs through a module the
  * analysis does not read (it follows Svelte files). Each names the file that still renders it.
  */
@@ -229,6 +241,11 @@ describe('every control the twelve tabs rendered', () => {
             }
         }
         const now = countBySectionAndEntry(current.controls, (_control, area) => area);
+        for (const { section, retired, kept } of RETIRED_FIELDS) {
+            expect(now.get(`${section} | ${retired}`) ?? 0, retired).toBe(0);
+            expect(now.get(`${section} | ${kept}`) ?? 0, kept).toBeGreaterThan(0);
+            was.delete(`${section} | ${retired}`);
+        }
         const fewer = [...was].filter(([key, count]) => (now.get(key) ?? 0) < count).map(([key, count]) => `${key}: ${count} -> ${now.get(key) ?? 0}`);
         expect(fewer).toEqual([]);
     });
