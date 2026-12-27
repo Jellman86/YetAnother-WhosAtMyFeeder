@@ -635,36 +635,39 @@ class DatabasePool:
         """
         self._record_hold_sample(conn, hold_ms=hold_ms)
 
-        # A request in flight when the pool closed is releasing a connection
-        # `close_all` has already closed. Handing it back would fail its
-        # rollback, and the corrupt-connection path below would answer that by
-        # opening a replacement — leaving a closed pool holding a live
-        # connection nothing will ever close.
-        if not self._initialized:
+        # A closing pool takes back every connection first, checked out or not. One it no longer
+        # owns is only closed: handing it back would leave a closed connection in the pool, and
+        # replacing it would open one that nothing will ever close, or wait for ever on a pool
+        # that has been opened again and is full.
+        if conn in self._all_connections:
             try:
-                await conn.close()
-            except Exception:
-                pass
-            self._all_connections.discard(conn)
-            return
-
-        try:
-            # Rollback any uncommitted transactions
-            await conn.rollback()
-            await self._pool.put(conn)
-        except Exception as e:
-            # Connection is corrupt, create a new one
-            log.warning("Discarding corrupt connection", error=str(e))
-            try:
-                await conn.close()
-            except Exception:
-                pass
-            self._all_connections.discard(conn)
-            if not self._initialized:
+                # Rollback any uncommitted transactions
+                await conn.rollback()
+            except Exception as e:
+                if conn in self._all_connections:
+                    # Connection is corrupt, create a new one
+                    log.warning("Discarding corrupt connection", error=str(e))
+                    self._all_connections.discard(conn)
+                    await self._close_quietly(conn)
+                    replacement = await self._create_connection()
+                    if self._initialized and replacement in self._all_connections:
+                        self._pool.put_nowait(replacement)
+                    else:
+                        self._all_connections.discard(replacement)
+                        await self._close_quietly(replacement)
+                    return
+            # Nothing may wait between this check and the connection going back.
+            if conn in self._all_connections:
+                self._pool.put_nowait(conn)
                 return
-            # Create replacement connection
-            new_conn = await self._create_connection()
-            await self._pool.put(new_conn)
+        await self._close_quietly(conn)
+
+    @staticmethod
+    async def _close_quietly(conn: aiosqlite.Connection) -> None:
+        try:
+            await conn.close()
+        except Exception:
+            pass
 
     async def close_all(self):
         """Close all connections in the pool."""
@@ -673,23 +676,15 @@ class DatabasePool:
                 return
 
             log.info("Closing database connection pool")
-            # First, so a release that fails while the connections below close opens no new one.
-            self._initialized = False
+            closing = list(self._all_connections)
+            self._all_connections.clear()
             while not self._pool.empty():
+                self._pool.get_nowait()
+            for conn in closing:
                 try:
-                    conn = self._pool.get_nowait()
                     await conn.close()
-                    self._all_connections.discard(conn)
                 except Exception as e:
                     log.warning("Error closing connection", error=str(e))
-
-            for conn in list(self._all_connections):
-                try:
-                    await conn.close()
-                except Exception as e:
-                    log.warning("Error closing checked-out connection", error=str(e))
-                finally:
-                    self._all_connections.discard(conn)
 
             self._checked_out.clear()
             self._initialized = False

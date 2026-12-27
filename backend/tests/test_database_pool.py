@@ -553,6 +553,75 @@ async def test_a_release_that_fails_while_the_pool_is_still_closing_opens_nothin
     assert pool._all_connections == set()
 
 
+async def _close_while_releasing(pool, monkeypatch):
+    """Close the pool while a release is between its rollback and handing the connection back."""
+    releasing = await pool.acquire(label="test:releasing")
+    held = await pool.acquire(label="test:held")
+    closing = asyncio.Event()
+    released = asyncio.Event()
+    close_held = held.close
+
+    async def rollback_as_the_pool_closes():
+        await closing.wait()
+
+    async def close_after_the_release():
+        closing.set()
+        await asyncio.wait_for(released.wait(), 5)
+        await close_held()
+
+    monkeypatch.setattr(releasing, "rollback", rollback_as_the_pool_closes)
+    monkeypatch.setattr(held, "close", close_after_the_release)
+
+    async def release():
+        await pool.release(releasing)
+        released.set()
+
+    return asyncio.create_task(release()), asyncio.create_task(pool.close_all())
+
+
+@pytest.mark.asyncio
+async def test_a_release_that_succeeds_while_the_pool_closes_hands_nothing_back(tmp_path, monkeypatch):
+    pool = DatabasePool(str(tmp_path / "pool-late-release.db"), pool_size=2)
+    await pool.initialize()
+
+    await asyncio.wait_for(asyncio.gather(*await _close_while_releasing(pool, monkeypatch)), 10)
+
+    assert pool._pool.qsize() == 0
+    assert pool._all_connections == set()
+
+
+@pytest.mark.asyncio
+async def test_a_pool_opens_again_after_closing_around_a_release(tmp_path, monkeypatch):
+    pool = DatabasePool(str(tmp_path / "pool-reopened.db"), pool_size=2)
+    await pool.initialize()
+    await asyncio.wait_for(asyncio.gather(*await _close_while_releasing(pool, monkeypatch)), 10)
+
+    conn = await asyncio.wait_for(pool.acquire(label="test:again"), 10)
+    try:
+        cursor = await conn.execute("SELECT 1")
+        assert (await cursor.fetchone())[0] == 1
+    finally:
+        await pool.release(conn)
+    assert pool._pool.qsize() == 2
+    await pool.close_all()
+
+
+@pytest.mark.asyncio
+async def test_a_connection_from_before_the_pool_reopened_is_not_replaced(tmp_path):
+    pool = DatabasePool(str(tmp_path / "pool-generation.db"), pool_size=1)
+    await pool.initialize()
+    earlier = await pool.acquire(label="test:earlier")
+    await pool.close_all()
+    await pool.initialize()
+
+    # The reopened pool is full. A replacement for this one would wait for a place for ever.
+    await asyncio.wait_for(pool.release(earlier), 5)
+
+    assert pool._pool.qsize() == 1
+    assert len(pool._all_connections) == 1
+    await pool.close_all()
+
+
 @pytest.mark.asyncio
 async def test_a_task_holding_a_connection_never_waits_without_a_deadline(tmp_path, monkeypatch):
     """The unbounded wait must not apply to a caller that already holds one.
