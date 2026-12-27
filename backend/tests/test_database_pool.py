@@ -520,6 +520,40 @@ async def test_a_pool_that_closes_during_a_release_stays_closed(tmp_path, monkey
 
 
 @pytest.mark.asyncio
+async def test_a_release_that_fails_while_the_pool_is_still_closing_opens_nothing(tmp_path, monkeypatch):
+    pool = DatabasePool(str(tmp_path / "pool-mid-close.db"), pool_size=2)
+    await pool.initialize()
+    first = await pool.acquire(label="test:first")
+    second = await pool.acquire(label="test:second")
+    closing = asyncio.Event()
+    released = asyncio.Event()
+    close_first, close_second = first.close, second.close
+
+    async def rollback_until_closed():
+        await closing.wait()
+        raise ValueError("no active connection")
+
+    async def close_then_wait(close):
+        # Whichever of the two is closed first, the release fails before the pool finishes closing.
+        await close()
+        closing.set()
+        await asyncio.wait_for(released.wait(), 5)
+
+    monkeypatch.setattr(first, "rollback", rollback_until_closed)
+    monkeypatch.setattr(second, "close", lambda: close_then_wait(close_second))
+    monkeypatch.setattr(first, "close", close_first)
+
+    async def release():
+        await pool.release(first)
+        released.set()
+
+    await asyncio.gather(release(), pool.close_all())
+
+    assert pool._pool.qsize() == 0
+    assert pool._all_connections == set()
+
+
+@pytest.mark.asyncio
 async def test_a_task_holding_a_connection_never_waits_without_a_deadline(tmp_path, monkeypatch):
     """The unbounded wait must not apply to a caller that already holds one.
 

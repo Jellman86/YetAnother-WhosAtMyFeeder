@@ -673,6 +673,8 @@ class DatabasePool:
                 return
 
             log.info("Closing database connection pool")
+            # First, so a release that fails while the connections below close opens no new one.
+            self._initialized = False
             while not self._pool.empty():
                 try:
                     conn = self._pool.get_nowait()
