@@ -137,7 +137,7 @@
     import { unsavedChanges } from '../stores/unsaved-changes';
     import { SettingsDisclosures, provideSettingsDisclosures } from '../settings/disclosures.svelte';
     import { RUNTIME_PROBLEM_OPENS, runtimeProblemKey } from '../settings/runtime-problem';
-    import { currentAccessIdentity, draftFromForm, mergeDraft, unsavedDraft, type DraftConflict } from '../settings/unsaved-draft';
+    import { currentAccessIdentity, draftFromForm, mergeDraft, SECRET_FIELDS, unsavedDraft, type DraftConflict } from '../settings/unsaved-draft';
     import { conflictValueText } from '../settings/conflict-values';
     import {
         buildBirdModelRegionOverrideSettings,
@@ -148,7 +148,8 @@
         mergeBlockedSpeciesEntries,
         migrateLegacyBlockedLabels,
     } from '../settings/blocked-species';
-    import { blockedListsEdited, blockedListsMayHaveChanged, blockedListsRead, withBlockedListsSave, type BlockedListsRead } from '../settings/blocked-lists-sync';
+    import { blockedListsEdited, blockedListsMayHaveChanged, blockedListsRead, withBlockedListsSave, type BlockedLists, type BlockedListsRead } from '../settings/blocked-lists-sync';
+    import { changedSince, editedFields, replayListEdits } from '../settings/form-edits';
     import { getRecommendedLlmModel } from '../settings/llm-models';
     import { savedNotifyMode, savedTrustedProxyHosts, type NotifyMode } from '../settings/notification-mode';
 
@@ -1079,21 +1080,85 @@
         if (!saved) return;
         const edited = draftFromForm(buildSettingsPayload() as Record<string, unknown>, saved as unknown as Record<string, unknown>, [], 'form')?.values ?? {};
         const merged = { ...edited, ...values };
-        const typed = {
+        const typed = typedSecrets();
+        applySavedSettings({ ...saved, ...merged } as SettingsPayload);
+        if (Array.isArray(merged.blocked_labels)) blockedLabels = [...(merged.blocked_labels as string[])];
+        if (Array.isArray(merged.blocked_species)) blockedSpecies = [...(merged.blocked_species as BlockedSpeciesEntry[])];
+        typeSecrets(typed);
+    }
+
+    // The secrets typed into the form. Filling the form from the saved copy clears them, because
+    // the server never sends a saved secret back.
+    function typedSecrets() {
+        return {
             mqttPassword, birdweatherStationToken, haWeatherAccessToken, ebirdApiKey, inaturalistClientId,
             inaturalistClientSecret, discordWebhook, pushoverUser, pushoverToken, telegramToken, telegramChatId,
             emailGmailClientSecret, emailOutlookClientSecret, emailSmtpPassword, authPassword, authPasswordConfirm,
             llmApiKey: aiDraft.llmApiKey
         };
-        applySavedSettings({ ...saved, ...merged } as SettingsPayload);
-        if (Array.isArray(merged.blocked_labels)) blockedLabels = [...(merged.blocked_labels as string[])];
-        if (Array.isArray(merged.blocked_species)) blockedSpecies = [...(merged.blocked_species as BlockedSpeciesEntry[])];
+    }
+
+    type TypedSecrets = ReturnType<typeof typedSecrets>;
+    const NO_SECRETS: TypedSecrets = {
+        mqttPassword: '', birdweatherStationToken: '', haWeatherAccessToken: '', ebirdApiKey: '', inaturalistClientId: '',
+        inaturalistClientSecret: '', discordWebhook: '', pushoverUser: '', pushoverToken: '', telegramToken: '', telegramChatId: '',
+        emailGmailClientSecret: '', emailOutlookClientSecret: '', emailSmtpPassword: '', authPassword: '', authPasswordConfirm: '',
+        llmApiKey: ''
+    };
+
+    function typeSecrets(typed: TypedSecrets): void {
         ({
             mqttPassword, birdweatherStationToken, haWeatherAccessToken, ebirdApiKey, inaturalistClientId,
             inaturalistClientSecret, discordWebhook, pushoverUser, pushoverToken, telegramToken, telegramChatId,
             emailGmailClientSecret, emailOutlookClientSecret, emailSmtpPassword, authPassword, authPasswordConfirm
         } = typed);
         if (typed.llmApiKey) aiDraft = editAiDraft(aiDraft, { llmApiKey: typed.llmApiKey });
+    }
+
+    /** The form at one moment, to tell which edits came after it. */
+    interface FormMoment {
+        fields: SettingsUpdate;
+        lists: BlockedLists;
+        secrets: TypedSecrets;
+    }
+
+    const formNow = (): FormMoment => ({
+        fields: buildSettingsPayload(),
+        lists: { labels: [...blockedLabels], species: [...blockedSpecies] },
+        secrets: typedSecrets()
+    });
+
+    // The form as the saved settings last filled it. A save sends what differs from this.
+    let formAsFilled: SettingsUpdate = {};
+
+    const editsToSave = (): SettingsUpdate => editedFields(
+        buildSettingsPayload() as Record<string, unknown>,
+        formAsFilled as Record<string, unknown>,
+        (settingsStore.settings ?? {}) as unknown as Record<string, unknown>
+    ) as SettingsUpdate;
+
+    // Fills the form from a fresh read and puts back every edit made since `since`.
+    function refillKeepingEdits(settings: SettingsPayload, read: BlockedListsRead | null, since: FormMoment): void {
+        const now = formNow();
+        const edits = changedSince(now.fields as Record<string, unknown>, since.fields as Record<string, unknown>);
+        // Put back below, so the form still shows which secrets are saved.
+        for (const field of SECRET_FIELDS) delete edits[field];
+        const secrets = Object.fromEntries(
+            Object.entries(now.secrets).map(([name, value]) => [name, value === since.secrets[name as keyof TypedSecrets] ? '' : value])
+        ) as TypedSecrets;
+        // Half a typed pair would read as a mismatch.
+        if (secrets.authPassword || secrets.authPasswordConfirm) {
+            secrets.authPassword = now.secrets.authPassword;
+            secrets.authPasswordConfirm = now.secrets.authPasswordConfirm;
+        }
+        applySavedSettings(settings);
+        formAsFilled = buildSettingsPayload();
+        applySavedSettings({ ...settings, ...edits } as SettingsPayload);
+        typeSecrets(secrets);
+        if (read) showBlockedLists(read);
+        const lists = read ? replayListEdits(since.lists, now.lists, read.form) : now.lists;
+        blockedLabels = lists.labels;
+        blockedSpecies = lists.species;
     }
 
     function fieldLabelWithSection(field: string): string {
@@ -3102,7 +3167,8 @@
         untrack(followWaitingBlockedListsNotice);
     });
 
-    async function loadSettings(silent = false, shareShellRead = false, rethrowAuthError = false) {
+    // `keepEditsSince` keeps what was typed after that moment; without it the saved copy replaces the form.
+    async function loadSettings(silent = false, shareShellRead = false, rethrowAuthError = false, keepEditsSince: FormMoment | null = null) {
         if (!silent) loading = true;
         const blockedListsTurn = ++blockedListsReads;
         formReadsInFlight += 1;
@@ -3110,15 +3176,24 @@
             const settings = shareShellRead ? await settingsStore.read(SHARED_SETTINGS_READ_MS) : await fetchSettings();
             loadedSetupSettings = settings;
             // A shared read is the store's own copy; handing it back would restart its age.
+            // The older labels are looked up first, so nothing typed meanwhile falls between the two.
+            const readFirst = keepEditsSince ? await readBlockedLists(settings) : null;
             if (!shareShellRead) settingsStore.update(settings);
-            applySavedSettings(settings);
+            if (keepEditsSince) {
+                refillKeepingEdits(settings, blockedListsTurn === blockedListsReads ? readFirst : null, keepEditsSince);
+            } else {
+                applySavedSettings(settings);
+                formAsFilled = buildSettingsPayload();
+            }
             reportRuntimeProblem();
             loadedInferenceProvider = settings.inference_provider;
             loadedSecondaryModelId = settings.secondary_model_id ?? null;
             settingsFormLoads += 1;
             accessibilityFormFilled = true;
-            const read = await readBlockedLists(settings);
-            if (blockedListsTurn === blockedListsReads) showBlockedLists(read);
+            if (!keepEditsSince) {
+                const read = await readBlockedLists(settings);
+                if (blockedListsTurn === blockedListsReads) showBlockedLists(read);
+            }
             settingsLoadFailed = false;
         } catch (e) {
             if (rethrowAuthError && e instanceof ApiRequestError && e.status === 401) {
@@ -3160,7 +3235,7 @@
         }
     }
 
-    // What a save sends: every field the form edits, in the server's names.
+    // Every field the form edits, in the server's names. A save sends only the edited ones.
     function buildSettingsPayload(): SettingsUpdate {
         return {
             frigate_url: frigateUrl,
@@ -3399,10 +3474,11 @@
         if (draftConflicts.length > 0) return;
         saving = true;
         saveProblem = null;
-        const payload = buildSettingsPayload();
+        const sent = formNow();
+        const payload = editsToSave();
         const refusedHere = locallyRefusedFields();
         if (refusedHere.length > 0) {
-            refuse(refusedHere, payload);
+            refuse(refusedHere, sent.fields);
             saving = false;
             followWaitingBlockedListsNotice();
             return;
@@ -3413,20 +3489,21 @@
             return;
         }
         try {
-            await updateSettings(withBlockedListsSave(payload, blockedListsLastRead, { labels: blockedLabels, species: blockedSpecies }));
+            await updateSettings(withBlockedListsSave(payload, blockedListsLastRead, sent.lists));
             fieldErrors = [];
             forgetKeptDraft();
             // Public access flags are also used outside Settings (guest gating, etc.)
             await authStore.loadStatus();
-            // Sync local state to handle server-side normalization (e.g. stripped slashes)
-            await loadSettings(true);
+            // Show what the server stored (it strips a trailing slash, say), and keep anything
+            // typed while the save was on its way; that still waits to be saved.
+            await loadSettings(true, false, false, sent);
             rereadAfterSave();
             notify('success', $_('notifications.settings_saved'));
             // A saved provider or worker change re-plans the runtime.
             await Promise.all([loadMaintenanceStats(), loadCacheStats(), loadClassifierStatus()]);
         } catch (e) {
             if (e instanceof SettingsSaveRejected && e.fieldErrors.length > 0) {
-                refuse(e.fieldErrors, payload);
+                refuse(e.fieldErrors, sent.fields);
             } else {
                 fieldErrors = [];
                 saveProblem = saveFailure(e);
@@ -3456,6 +3533,7 @@
         const saved = settingsStore.settings;
         if (!saved) return;
         applySavedSettings(saved);
+        formAsFilled = buildSettingsPayload();
         fieldErrors = [];
         saveProblem = null;
         forgetKeptDraft();
@@ -3934,8 +4012,12 @@
                 initiateInaturalistOAuth={initiateInaturalistOAuth}
                 disconnectInaturalistOAuth={disconnectInaturalistOAuth}
                 refreshInaturalistStatus={async () => {
-                                    await settingsStore.load();
-                                    await loadSettings(true);
+                                    // Only the connection changed; other edits still wait to be saved.
+                                    await loadSettings(true, false, false, {
+                                        fields: formAsFilled,
+                                        lists: { labels: blockedLabelsBaseline, species: blockedSpeciesBaseline },
+                                        secrets: NO_SECRETS
+                                    });
                                 }}
                 exportEbirdCsv={exportEbirdCsv}
                 onActionFeedback={handleActionFeedback}
