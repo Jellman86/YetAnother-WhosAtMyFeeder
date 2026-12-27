@@ -3318,7 +3318,6 @@
             media_cache_clips: cacheClips,
             media_cache_high_quality_event_snapshots: cacheHighQualityEventSnapshots,
             // Compatibility field: best-available snapshots always attempt an automatic crop.
-            media_cache_high_quality_event_snapshot_bird_crop: cacheHighQualityEventSnapshots,
             media_cache_high_quality_event_snapshot_jpeg_quality: cacheHighQualityEventSnapshotJpegQuality,
             media_cache_retention_days: cacheRetentionDays,
             media_cache_per_species_maximum: cachePerSpeciesMaximum,

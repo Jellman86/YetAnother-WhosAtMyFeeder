@@ -222,8 +222,8 @@ test('automatic naming is on at 0.80 by default and both choices save with the p
     await expect(page.locator('[data-naming-garden]').getByText('Every animal waits in Needs your call for you to confirm and name it.')).toBeVisible();
     await page.getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect.poll(() => writes.length).toBe(2);
-    expect(writes[1]).toMatchObject({ garden_automatic_naming: false });
-    expect(writes[1].garden_naming_threshold as number).toBeCloseTo(0.9, 6);
+    // The threshold was saved a moment ago and has not been touched since.
+    expect(writes[1]).toEqual({ garden_automatic_naming: false });
 });
 
 test('a switched-off Garden states what it needs without asking the Garden API or offering downloads', async ({ page }) => {
