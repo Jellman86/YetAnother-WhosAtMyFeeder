@@ -77,6 +77,8 @@ def decode_image_bytes(contents: bytes) -> Image.Image:
 
 
 MAX_PENDING_QUEUE = 1000
+# What an owner was looking at when they asked, for their latest requests; about 100 bytes each.
+MAX_REMEMBERED_REQUESTS = 2000
 # The durable queue is each capture's `video_classification_status`; the memory queue only holds
 # what runs next. Restore tops the memory queue up to this many jobs from the database, never to
 # its full capacity, so fresh captures and owner requests are never queued behind a reclaimed
@@ -489,6 +491,7 @@ class AutoVideoClassifierService:
         self._pending_metadata.clear()
         self._active_metadata.clear()
         self._manual_requested_ids.clear()
+        self._manual_request_identities.clear()
         self._timeout_state = _empty_timeout_state()
         log.info("AutoVideoClassifierService stopped")
 
@@ -602,6 +605,7 @@ class AutoVideoClassifierService:
         self._pending_metadata.clear()
         self._active_metadata.clear()
         self._manual_requested_ids.clear()
+        self._manual_request_identities.clear()
 
         # Reset circuit breaker state
         self._reset_all_breakers()
@@ -1337,13 +1341,11 @@ class AutoVideoClassifierService:
         async with self._queue_lock:
             self._cleanup_completed_tasks()
             if requested_for is not None:
-                owned = self._owned_event_ids()
-                self._manual_request_identities = {
-                    event_id: identity
-                    for event_id, identity in self._manual_request_identities.items()
-                    if event_id in owned
-                }
+                # Kept by age, not by who holds the job: a full queue leaves jobs to the database.
+                self._manual_request_identities.pop(frigate_event, None)
                 self._manual_request_identities[frigate_event] = requested_for
+                while len(self._manual_request_identities) > MAX_REMEMBERED_REQUESTS:
+                    self._manual_request_identities.pop(next(iter(self._manual_request_identities)))
             retry_tasks = (
                 self._precheck_retry_tasks.get(frigate_event),
                 self._worker_failure_retry_tasks.get(frigate_event),

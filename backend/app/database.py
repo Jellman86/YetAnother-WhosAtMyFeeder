@@ -660,6 +660,8 @@ class DatabasePool:
             except Exception:
                 pass
             self._all_connections.discard(conn)
+            if not self._initialized:
+                return
             # Create replacement connection
             new_conn = await self._create_connection()
             await self._pool.put(new_conn)

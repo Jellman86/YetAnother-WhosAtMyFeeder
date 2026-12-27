@@ -410,14 +410,20 @@ class NativeProfileRevalidation:
                         self._terminal("superseded", "The profile or saved incidents changed. No profile was released.")
                     else:
                         saved = await asyncio.to_thread(context.policy.save_approval, released_profile)
-                        self._status.approval_scope = "until_next_crash" if saved else "process"
-                        self._terminal(
-                            "succeeded",
-                            "This exact profile passed and is approved until it crashes again. Saved crash evidence remains."
-                            if saved
-                            else "This exact profile passed and is approved until YA-WAMF restarts. The approval could not be saved; check that /config is writable.",
-                        )
-                        return
+                        if saved == "withdrawn":
+                            context.policy.revoke_revalidation(released_profile)
+                            self._terminal(
+                                "superseded", "The profile crashed again while its check was saved. It stays blocked."
+                            )
+                        else:
+                            self._status.approval_scope = "until_next_crash" if saved == "saved" else "process"
+                            self._terminal(
+                                "succeeded",
+                                "This exact profile passed and is approved until it crashes again. Saved crash evidence remains."
+                                if saved == "saved"
+                                else "This exact profile passed and is approved until YA-WAMF restarts. The approval could not be saved; check that /config is writable.",
+                            )
+                            return
         except asyncio.CancelledError:
             self._terminal("cancelled", "Check cancelled after diagnostic cleanup. The profile remains blocked.")
         except Exception as error:

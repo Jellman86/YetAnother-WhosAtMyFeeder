@@ -973,6 +973,57 @@ async def test_asking_again_still_replaces_the_owners_earlier_name(client: httpx
 
 
 @pytest.mark.asyncio
+async def test_confirming_the_shown_name_while_the_answer_is_being_saved_stands(client, quiet_names):
+    event_id = "evt-confirmed-while-saving"
+    await _insert_detection(event_id, "Dunnock", "cam1")
+
+    async def confirmed_meanwhile(*args, **kwargs):
+        await _owner_names(event_id, "Dunnock")
+        return {"scientific_name": None, "common_name": None, "taxa_id": None}
+
+    try:
+        with patch("app.services.detection_service.taxonomy_service.get_names", new=confirmed_meanwhile):
+            await DetectionService(MagicMock()).apply_video_result(
+                event_id,
+                "House Sparrow",
+                0.95,
+                3,
+                manual_tagged=True,
+                requested_for=OwnerRequestIdentity("Dunnock", False),
+            )
+        assert (await _visit(event_id))["category"] == "Dunnock"
+    finally:
+        await _delete_detection(event_id)
+
+
+@pytest.mark.asyncio
+async def test_a_request_that_waited_in_the_database_still_replaces_the_earlier_name(client, quiet_names):
+    """A full queue leaves a job to the database; the next request must not forget what it was for."""
+    from app.services.auto_video_classifier_service import auto_video_classifier
+
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+    waiting, other = "evt-deferred", "evt-asked-next"
+    await _insert_detection(waiting, "Unknown Bird", "cam1")
+    await _insert_detection(other, "Unknown Bird", "cam1")
+    await _owner_names(waiting, "Dunnock")
+    try:
+        with (
+            patch.object(auto_video_classifier, "_manual_request_identities", {}),
+            patch.object(auto_video_classifier, "_admit_video_job", new=AsyncMock(return_value="deferred")),
+        ):
+            for event_id in (waiting, other):
+                await client.post(f"/api/events/{event_id}/reclassify", params={"strategy": "video"})
+            await auto_video_classifier._save_results(
+                waiting, {"label": "House Sparrow", "score": 0.95, "index": 3}, manual_tagged=True
+            )
+        assert (await _visit(waiting))["category"] == "House Sparrow"
+    finally:
+        await _delete_detection(waiting)
+        await _delete_detection(other)
+
+
+@pytest.mark.asyncio
 async def test_a_name_given_while_the_snapshot_is_read_again_stands(client: httpx.AsyncClient, quiet_names):
     settings.auth.enabled = False
     settings.public_access.enabled = False

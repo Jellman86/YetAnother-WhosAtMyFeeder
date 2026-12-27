@@ -1402,6 +1402,7 @@ class DetectionService:
                     classification_model_id=_resolved_classification_model_id({"model_id": video_model_id}, shadow),
                     whole_frame_correction_of=whole_frame_correction_of,
                     expected_category_name=existing.category_name,
+                    expected_manual_tagged=bool(existing.manual_tagged),
                 )
                 if not primary_updated:
                     log.info(

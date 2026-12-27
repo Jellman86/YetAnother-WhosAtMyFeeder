@@ -502,6 +502,24 @@ async def test_releasing_into_a_closed_pool_does_not_resurrect_a_connection(tmp_
 
 
 @pytest.mark.asyncio
+async def test_a_pool_that_closes_during_a_release_stays_closed(tmp_path, monkeypatch):
+    pool = DatabasePool(str(tmp_path / "pool-closing.db"), pool_size=2)
+    await pool.initialize()
+    in_flight = await pool.acquire(label="test:in-flight")
+
+    async def closed_meanwhile():
+        await pool.close_all()
+        raise ValueError("Connection closed")
+
+    monkeypatch.setattr(in_flight, "rollback", closed_meanwhile)
+
+    await pool.release(in_flight)
+
+    assert pool._pool.qsize() == 0
+    assert pool._all_connections == set()
+
+
+@pytest.mark.asyncio
 async def test_a_task_holding_a_connection_never_waits_without_a_deadline(tmp_path, monkeypatch):
     """The unbounded wait must not apply to a caller that already holds one.
 

@@ -285,7 +285,7 @@ def test_classifier_launch_profile_keeps_pre_upgrade_crash_blocked(tmp_path, mon
 
 def _approved(policy, profile):
     assert policy.release_after_revalidation(profile, policy.capture_revalidation(profile))
-    assert policy.save_approval(profile)
+    assert policy.save_approval(profile) == "saved"
 
 
 def test_a_passed_owner_check_survives_restarts_until_the_profile_crashes_again(tmp_path):
@@ -354,6 +354,63 @@ def test_a_withdrawn_approval_stays_withdrawn_after_a_restart(tmp_path):
 
     with pytest.raises(NativeCrashQuarantinedError):
         NativeCrashQuarantine(lambda: profile, root=tmp_path).guard()
+
+
+def test_an_approval_saved_while_the_gpu_crashes_again_does_not_cover_the_new_crash(tmp_path, monkeypatch):
+    profile = {"model": "birds/eu", "provider": "intel_gpu"}
+    policy = NativeCrashQuarantine(lambda: profile, root=tmp_path)
+    policy.record(profile, -signal.SIGSEGV)
+    assert policy.release_after_revalidation(profile, policy.capture_revalidation(profile))
+    held = policy.worker_approval
+
+    def approved_then_crashed(value):
+        approval = held(value)
+        monkeypatch.setattr(policy, "worker_approval", held)
+        # Another process sharing /config, so this one still believes in its approval.
+        NativeCrashQuarantine(lambda: profile, root=tmp_path).record(profile, -signal.SIGBUS)
+        return approval
+
+    monkeypatch.setattr(policy, "worker_approval", approved_then_crashed)
+
+    assert policy.save_approval(profile) == "withdrawn"
+    with pytest.raises(NativeCrashQuarantinedError):
+        NativeCrashQuarantine(lambda: profile, root=tmp_path).guard()
+
+
+def test_a_crash_while_a_restarted_process_reads_the_approval_still_blocks_it(tmp_path, monkeypatch):
+    profile = {"model": "birds/eu", "provider": "intel_gpu"}
+    policy = NativeCrashQuarantine(lambda: profile, root=tmp_path)
+    policy.record(profile, -signal.SIGSEGV)
+    _approved(policy, profile)
+    restarted = NativeCrashQuarantine(lambda: profile, root=tmp_path)
+    snapshot = restarted._incident_snapshot
+
+    def crashed_elsewhere_first(*args):
+        monkeypatch.setattr(restarted, "_incident_snapshot", snapshot)
+        NativeCrashQuarantine(lambda: profile, root=tmp_path).record(profile, -signal.SIGBUS)
+        return snapshot(*args)
+
+    monkeypatch.setattr(restarted, "_incident_snapshot", crashed_elsewhere_first)
+
+    for _ in range(2):
+        with pytest.raises(NativeCrashQuarantinedError):
+            restarted.guard()
+
+
+def test_an_approval_that_could_not_be_written_is_told_apart_from_one_a_crash_withdrew(tmp_path, monkeypatch):
+    import app.services.native_crash_quarantine as module
+
+    profile = {"model": "birds/eu", "provider": "intel_gpu"}
+    policy = NativeCrashQuarantine(lambda: profile, root=tmp_path)
+    policy.record(profile, -signal.SIGSEGV)
+    assert policy.release_after_revalidation(profile, policy.capture_revalidation(profile))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(module, "_write_json", lambda *args: (_ for _ in ()).throw(OSError("read-only")))
+        assert policy.save_approval(profile) == "not_written"
+
+    policy.record(profile, -signal.SIGBUS)
+    assert policy.save_approval(profile) == "withdrawn"
 
 
 def _strip_clean_shutdown(root):

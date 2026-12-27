@@ -1694,6 +1694,7 @@ class DetectionRepository:
         classification_input: ClassificationEvidence | None = None,
         whole_frame_correction_of: ClassificationEvidence | None = None,
         expected_category_name: str | None = None,
+        expected_manual_tagged: bool | None = None,
     ) -> bool:
         """Update the canonical identity without racing a manual correction.
 
@@ -1708,7 +1709,8 @@ class DetectionRepository:
         identification landing, after the service's read wins over the correction.
 
         A video result can take time to resolve taxonomy. With `expected_category_name`,
-        it leaves a capture alone if its identification changed during that work.
+        it leaves a capture alone if its identification changed during that work, and with
+        `expected_manual_tagged` also if the owner confirmed the same name meanwhile.
         """
         expected_input = (
             _classification_input_json(whole_frame_correction_of) if whole_frame_correction_of is not None else None
@@ -1751,6 +1753,7 @@ class DetectionRepository:
               AND (:manual_override OR COALESCE(manual_tagged, 0) = 0)
               AND (:expected_input IS NULL OR (COALESCE(is_hidden, 0) = 0 AND classification_input_json IS :expected_input))
               AND (:expected_category IS NULL OR category_name IS :expected_category)
+              AND (:expected_manual IS NULL OR COALESCE(manual_tagged, 0) = :expected_manual)
             """,
             {
                 "display_name": display_name,
@@ -1772,6 +1775,7 @@ class DetectionRepository:
                 "frigate_event": frigate_event,
                 "expected_input": expected_input,
                 "expected_category": expected_category_name,
+                "expected_manual": None if expected_manual_tagged is None else int(expected_manual_tagged),
                 "unresolved": unresolved,
             },
         )
