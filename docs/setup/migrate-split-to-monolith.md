@@ -1,9 +1,9 @@
 # Split-to-Monolith Migration
 
 > [!IMPORTANT]
-> **The v2.26 releases (v2.26.0 to v2.26.3) are the last published as the split images.** Move to
-> the single-container deployment before updating past v2.26. Reuse your existing mounts to carry over your
-> settings and history.
+> **v2.26.5 is the last release published as the split images.** Their `latest` tag stays on it, so a
+> split install gets no fixes from v2.27.0 on. Move to the single-container deployment first, then
+> update. Reuse your existing mounts to carry over your settings and history.
 
 This guide replaces the two legacy Compose services with one `yawamf` service.
 
@@ -15,7 +15,7 @@ This guide replaces the two legacy Compose services with one `yawamf` service.
 ## Before you start
 
 - Match the version of your running split install for the first monolith start. For the final
-  split release, set `YAWAMF_MONALITHIC_TAG=v2.26.3` in `.env` (or the earlier v2.26 tag that your
+  split release, set `YAWAMF_MONALITHIC_TAG=v2.26.5` in `.env` (or the earlier v2.26 tag that your
   split install still runs). Use the unsuffixed release
   tag to keep the full set of inference runtimes. Check the running version at `/api/version`
   if you are unsure.

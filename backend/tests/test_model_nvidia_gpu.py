@@ -15,17 +15,17 @@ QUICK START
 Ensure your Docker container has GPU access (--gpus all or deploy.resources
 in compose), then run inside the container:
 
-    docker exec yawamf-backend python -m pytest \\
+    docker exec yawamf-monalithic python -m pytest \\
         tests/test_model_nvidia_gpu.py -v -s
 
 Or to target a specific probe:
 
     # Full per-model survey across all strategies:
-    docker exec yawamf-backend python -m pytest \\
+    docker exec yawamf-monalithic python -m pytest \\
         tests/test_model_nvidia_gpu.py::test_nvidia_gpu_full_probe -v -s
 
     # ConvNeXt-only focused probe:
-    docker exec yawamf-backend python -m pytest \\
+    docker exec yawamf-monalithic python -m pytest \\
         tests/test_model_nvidia_gpu.py::test_convnext_nvidia_probe -v -s
 
 SHARING RESULTS
@@ -43,7 +43,7 @@ HOW TO EXPOSE GPU TO DOCKER
 docker-compose.yml (NVIDIA Container Toolkit required):
 
     services:
-      yawamf-backend:
+      yawamf-monalithic:
         deploy:
           resources:
             reservations:
@@ -54,7 +54,7 @@ docker-compose.yml (NVIDIA Container Toolkit required):
 
 Or for a one-off run:
 
-    docker run --gpus all ghcr.io/jellman86/wamf-backend:dev \\
+    docker run --gpus all ghcr.io/jellman86/yawamf-monalithic:dev-cuda \\
         python -m pytest tests/test_model_nvidia_gpu.py -v -s
 """
 
