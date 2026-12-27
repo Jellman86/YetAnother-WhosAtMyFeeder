@@ -1635,7 +1635,7 @@
     "run": "Verifica profilo in quarantena",
     "status": "Visualizza stato della verifica",
     "cancel": "Annulla verifica",
-    "scope": "L’autorizzazione vale solo per questo profilo esatto fino al riavvio. Le prove degli arresti vengono conservate. I file vengono eliminati dopo la pulizia del processo. Uscire dalla pagina non annulla la verifica. Se la pulizia non può essere verificata, i file privati restano per la rimozione da parte del proprietario dopo il riavvio."
+    "scope": "L’autorizzazione vale solo per questo profilo esatto fino al prossimo arresto anomalo, anche dopo un riavvio. Le prove degli arresti vengono conservate. I file vengono eliminati dopo la pulizia del processo. Uscire dalla pagina non annulla la verifica. Se la pulizia non può essere verificata, i file privati restano per la rimozione da parte del proprietario dopo il riavvio."
   },
   "range_filter": {
     "title": "Filtro di areale",

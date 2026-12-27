@@ -1635,7 +1635,7 @@
     "run": "Verificar perfil em quarentena",
     "status": "Ver estado da verificação",
     "cancel": "Cancelar verificação",
-    "scope": "A autorização aplica-se apenas a este perfil exato até reiniciar a aplicação. As provas da falha são preservadas. Os ficheiros são eliminados após a limpeza do processo. Sair da página não cancela a verificação. Se a limpeza não puder ser confirmada, os ficheiros privados são preservados para o proprietário os eliminar após reiniciar."
+    "scope": "A autorização aplica-se apenas a este perfil exato até voltar a falhar, mesmo depois de reiniciar. As provas da falha são preservadas. Os ficheiros são eliminados após a limpeza do processo. Sair da página não cancela a verificação. Se a limpeza não puder ser confirmada, os ficheiros privados são preservados para o proprietário os eliminar após reiniciar."
   },
   "range_filter": {
     "title": "Filtro de área de distribuição",

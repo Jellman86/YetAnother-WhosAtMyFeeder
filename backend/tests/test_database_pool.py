@@ -632,3 +632,46 @@ async def test_a_hold_taken_through_the_privacy_wrapper_names_the_route_not_the_
         await pool.close_all()
 
     assert seen["label"] == f"{__name__}:guest_history_route"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel_with", ["task", "anyio"])
+async def test_a_cancelled_request_still_returns_its_connection(tmp_path, monkeypatch, cancel_with):
+    """Closing a download part-way once lost a pooled connection for good; five emptied the pool."""
+    import anyio
+
+    from app import database as database_module
+
+    pool = DatabasePool(str(tmp_path / "pool-cancel.db"), pool_size=2)
+    await pool.initialize()
+    monkeypatch.setattr(database_module, "_db_pool", pool)
+    holding = asyncio.Event()
+
+    async def download():
+        async with database_module.get_db() as db:
+            await db.execute("SELECT 1")
+            holding.set()
+            await asyncio.sleep(30)
+
+    async def scoped():
+        async with anyio.create_task_group() as group:
+            group.start_soon(download)
+            await holding.wait()
+            group.cancel_scope.cancel()
+
+    for _ in range(4):
+        holding.clear()
+        if cancel_with == "task":
+            task = asyncio.create_task(download())
+            await holding.wait()
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        else:
+            await scoped()
+        for _ in range(100):
+            if pool._pool.qsize() == 2:
+                break
+            await asyncio.sleep(0.01)
+        assert pool._pool.qsize() == 2
+        assert not pool._checked_out
+    await pool.close_all()

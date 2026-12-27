@@ -346,3 +346,31 @@ async def test_cleanup_seals_offset_captures_on_their_utc_day_before_deleting_th
         (date(2036, 2, 9), "Turdus merula", 1, 1),
         (date(2036, 2, 10), "Parus major", 1, 1),
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_capture_favourited_while_the_cleanup_runs_is_kept(repo, monkeypatch):
+    await blackbird_day(repo)
+    execute = repo.db.execute
+    marked = False
+
+    def owner_favourites_just_before_the_delete(sql, *args):
+        nonlocal marked
+        if marked or "DELETE FROM detections" not in sql:
+            return execute(sql, *args)
+        marked = True
+
+        async def favourite_then_delete(_connection):
+            await execute(
+                "INSERT INTO detection_favorites (detection_id) SELECT id FROM detections WHERE frigate_event = 'bb-1'"
+            )
+            return await execute(sql, *args)
+
+        return aiosqlite.context.contextmanager(favourite_then_delete)(repo.db)
+
+    monkeypatch.setattr(repo.db, "execute", owner_favourites_just_before_the_delete)
+    deleted = await repo.seal_and_delete_older_than(CUTOFF, zone=UTC, now=NOW)
+
+    assert marked
+    assert deleted == 4
+    assert await stored(repo) == {"bb-1"}

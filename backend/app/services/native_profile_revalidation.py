@@ -36,10 +36,10 @@ class RevalidationStatus(BaseModel):
     profile_fingerprint: str | None = None
     model_id: str | None = None
     provider: str | None = None
-    message: str = "No owner revalidation has run in this process."
+    message: str = "No owner revalidation has run since YA-WAMF started."
     started_at: str | None = None
     finished_at: str | None = None
-    approval_scope: Literal["process"] = "process"
+    approval_scope: Literal["process", "until_next_crash"] = "until_next_crash"
 
 
 class RevalidationProfile(BaseModel):
@@ -194,7 +194,7 @@ class NativeProfileRevalidation:
             evidence_reason is None
             and await asyncio.to_thread(context.policy.worker_approval, context.profile) is not None
         ):
-            reason = "This exact profile is approved in this process. Restart requires another explicit check."
+            reason = "This exact profile passed an owner check. It stays approved until it crashes again."
         if self._status.state == "succeeded" and (
             blocked or self._status.profile_fingerprint != context.policy._key(context.profile)
         ):
@@ -409,9 +409,13 @@ class NativeProfileRevalidation:
                         context.policy.revoke_revalidation(released_profile)
                         self._terminal("superseded", "The profile or saved incidents changed. No profile was released.")
                     else:
+                        saved = await asyncio.to_thread(context.policy.save_approval, released_profile)
+                        self._status.approval_scope = "until_next_crash" if saved else "process"
                         self._terminal(
                             "succeeded",
-                            "This exact profile passed and is available in this process. Saved crash evidence remains; restart requires another explicit check.",
+                            "This exact profile passed and is approved until it crashes again. Saved crash evidence remains."
+                            if saved
+                            else "This exact profile passed and is approved until YA-WAMF restarts. The approval could not be saved; check that /config is writable.",
                         )
                         return
         except asyncio.CancelledError:

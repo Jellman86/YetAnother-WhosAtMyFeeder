@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from contextlib import asynccontextmanager, contextmanager, closing
 from contextvars import ContextVar
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from types import CodeType
 from typing import Any, Optional, ParamSpec, TypeVar
 from app.utils.system_stats import get_process_uid_gid
@@ -1041,6 +1041,17 @@ def _caller_label() -> str:
     return "unlabelled"
 
 
+_returns_in_flight: set[asyncio.Task[None]] = set()
+
+
+def _returning(release: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+    """Run a connection's return as its own task, kept alive after its caller has gone."""
+    task = asyncio.create_task(release)
+    _returns_in_flight.add(task)
+    task.add_done_callback(_returns_in_flight.discard)
+    return task
+
+
 def pooled_connection_held() -> bool:
     """Whether the calling task is currently holding a pooled connection.
 
@@ -1088,4 +1099,6 @@ async def get_db():
     finally:
         _acquire_label.reset(label_token)
         _acquire_depth.reset(depth_token)
-        await _db_pool.release(conn)
+        # Cancelling the caller (a browser that closed a download) must not cancel the return: the
+        # pool holds five connections, and each one lost here is gone until a restart.
+        await asyncio.shield(_returning(_db_pool.release(conn)))

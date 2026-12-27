@@ -1394,3 +1394,63 @@ async def test_repository_rejects_automatic_naming_when_assessment_has_blocking_
     async with get_db() as db:
         with pytest.raises(ValueError):
             await GardenRepository(db).save_automatic_naming(original, blocked_check, named)
+
+
+async def _tracked_capture(c, monkeypatch):
+    """Turn the fixture's capture into one from a Frigate event, whose check needs that event."""
+    async with get_db() as db:
+        await db.execute("DELETE FROM garden_motion_sources WHERE capture_id=?", (c.capture_id,))
+        await db.commit()
+    get_event = AsyncMock(return_value=None)
+    monkeypatch.setattr(c.module.frigate_client, "get_event", get_event)
+    monkeypatch.setattr(GardenRepository, "_PHOTO_AVAILABLE", "1")
+    return get_event
+
+
+@pytest.mark.asyncio
+async def test_a_recheck_that_cannot_run_keeps_the_finished_check_and_frees_the_slot(naming, monkeypatch):
+    """Raising the naming policy rechecks old captures. One whose Frigate event has expired lost
+    its result and was tried again every five minutes, ahead of every motion scan."""
+    c = naming
+    c.native.return_value["assessment"]["mass"] = {
+        "bird": 0,
+        "animal": 0.5,
+        "non_animal": 0.3,
+        "human": 0,
+        "other": 0.2,
+    }
+    monkeypatch.setattr(c.module, "AUTOMATIC_NAMING_POLICY_VERSION", 1)
+    await c.service.process_once()
+    before = (await capture(c.capture_id)).automatic_check
+    assert before.outcome != "unavailable"
+    get_event = await _tracked_capture(c, monkeypatch)
+    async with get_db() as db:
+        await db.execute(
+            "UPDATE garden_captures SET status='pending' WHERE id=?",
+            (c.capture_id,),
+        )
+        await db.commit()
+    monkeypatch.setattr(c.module, "AUTOMATIC_NAMING_POLICY_VERSION", 99)
+
+    for _ in range(5):
+        await c.service.process_once()
+
+    assert get_event.await_count == 1
+    assert (await capture(c.capture_id)).automatic_check == before
+    assert c.identification.check_due is False
+
+
+@pytest.mark.asyncio
+async def test_checks_that_keep_failing_wait_longer_each_time(context, monkeypatch):
+    from app.services import garden_automatic_review as module
+
+    now = [1000.0]
+    monkeypatch.setattr(module.time, "monotonic", lambda: now[0])
+    waits = []
+    for _ in range(9):
+        context.service._put_off("capture", forever=False)
+        waits.append(context.service._put_off_until["capture"][1] - now[0])
+    assert waits[:4] == [300, 600, 1200, 2400] and waits[-1] == 6 * 3600
+    assert context.service._waiting_to_retry() == ["capture"]
+    now[0] += 6 * 3600 + 1
+    assert context.service._waiting_to_retry() == []

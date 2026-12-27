@@ -57,7 +57,7 @@ from app.services.video_media_misses import VIDEO_MEDIA_MISS_REASONS, VideoMedia
 
 if TYPE_CHECKING:
     from app.repositories.detection_repository import Detection, VideoJobOrigin
-    from app.services.detection_service import NonBirdSaveRejection
+    from app.services.detection_service import NonBirdSaveRejection, OwnerRequestIdentity
 
 log = structlog.get_logger()
 
@@ -371,6 +371,9 @@ class AutoVideoClassifierService:
         # physical event owner while preserving user-initiated fallback and
         # feedback semantics for the eventual result.
         self._manual_requested_ids: set[str] = set()
+        # What each visit was called when its owner asked for a reclassification. Outlives the
+        # marker above, which a finishing task clears before its own retry sets it again.
+        self._manual_request_identities: dict[str, "OwnerRequestIdentity"] = {}
         self._queue_lock = asyncio.Lock()
         self._processor_task: Optional[asyncio.Task] = None
         self._stale_task: Optional[asyncio.Task] = None
@@ -1321,6 +1324,7 @@ class AutoVideoClassifierService:
         precheck_retry_attempt: int = 0,
         origin: VideoJobOrigin | None = None,
         captured_at_epoch: float | None = None,
+        requested_for: "OwnerRequestIdentity | None" = None,
     ) -> Literal["queued", "duplicate", "deferred", "full", "blocked"]:
         """
         Queue a video classification task.
@@ -1332,6 +1336,14 @@ class AutoVideoClassifierService:
         """
         async with self._queue_lock:
             self._cleanup_completed_tasks()
+            if requested_for is not None:
+                owned = self._owned_event_ids()
+                self._manual_request_identities = {
+                    event_id: identity
+                    for event_id, identity in self._manual_request_identities.items()
+                    if event_id in owned
+                }
+                self._manual_request_identities[frigate_event] = requested_for
             retry_tasks = (
                 self._precheck_retry_tasks.get(frigate_event),
                 self._worker_failure_retry_tasks.get(frigate_event),
@@ -3686,7 +3698,11 @@ class AutoVideoClassifierService:
         compare_snapshot: bool = True,
     ) -> bool | None | NonBirdSaveRejection:
         """Save final results via DetectionService to handle intelligent overrides."""
-        from app.services.detection_service import DetectionService, NonBirdSaveRejection
+        from app.services.detection_service import (
+            UNKNOWN_REQUEST_IDENTITY,
+            DetectionService,
+            NonBirdSaveRejection,
+        )
 
         svc = DetectionService(self._classifier)
 
@@ -3705,6 +3721,7 @@ class AutoVideoClassifierService:
             video_diagnostics=video_diagnostics,
             manual_tagged=manual_tagged,
             compare_snapshot=compare_snapshot,
+            requested_for=self._manual_request_identities.get(frigate_event, UNKNOWN_REQUEST_IDENTITY),
         )
         if publish_completion:
             await video_classification_waiter.publish(

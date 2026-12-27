@@ -1635,7 +1635,7 @@
     "run": "Check quarantined profile",
     "status": "View check status",
     "cancel": "Cancel check",
-    "scope": "Approval applies only to this exact profile until application restart. Saved crash evidence remains. Inputs are deleted after child cleanup. Leaving this page does not cancel a running check. If cleanup cannot be verified, private inputs remain for owner cleanup after restart."
+    "scope": "Approval applies only to this exact profile until it crashes again, including after a restart. Saved crash evidence remains. Inputs are deleted after child cleanup. Leaving this page does not cancel a running check. If cleanup cannot be verified, private inputs remain for owner cleanup after restart."
   },
   "range_filter": {
     "title": "Range filter",

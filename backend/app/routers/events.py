@@ -23,6 +23,7 @@ from app.repositories.detection_repository import REVIEW_QUEUE_MAX_NEW_SPECIES_D
 from app.repositories.explorer_facet_repository import ExplorerFacetRepository, FacetCount, OptionFilter
 from app.repositories.visit_repository import VisitRepository
 from app.config import settings
+from app.services.detection_service import OwnerRequestIdentity
 from app.services.classifier_service import get_classifier
 from app.services.frigate_client import frigate_client
 from app.services.frigate_event_absence import frigate_event_absence
@@ -2691,6 +2692,7 @@ async def reclassify_event(
             skip_delay=True,
             fallback_to_snapshot=True,
             source="manual",
+            requested_for=OwnerRequestIdentity.of(detection),
         )
         if queue_state == "blocked":
             raise HTTPException(
@@ -2855,6 +2857,7 @@ async def reclassify_event(
             video_score=top["score"],
             video_index=top["index"],
             manual_tagged=True,
+            requested_for=OwnerRequestIdentity.of(detection),
             persist_video_result=False,
             video_provider=top.get("inference_provider"),
             video_backend=top.get("inference_backend"),
@@ -2871,6 +2874,9 @@ async def reclassify_event(
         if applied is False or isinstance(applied, NonBirdSaveRejection):
             rejection_reason = "non_bird" if isinstance(applied, NonBirdSaveRejection) else "no_confident_result"
             await broadcast_reclassification_completed([], "no_result", rejection_reason)
+            # The owner may have named the visit while the photo was being read.
+            async with get_db() as db:
+                detection = await DetectionRepository(db).get_by_frigate_event(event_id) or detection
             return ReclassifyResponse(
                 status="no_result",
                 reason=rejection_reason,

@@ -19759,8 +19759,11 @@
       "RevalidationStatus": {
         "properties": {
           "approval_scope": {
-            "const": "process",
-            "default": "process",
+            "default": "until_next_crash",
+            "enum": [
+              "process",
+              "until_next_crash"
+            ],
             "title": "Approval Scope",
             "type": "string"
           },
@@ -19787,7 +19790,7 @@
             "title": "Finished At"
           },
           "message": {
-            "default": "No owner revalidation has run in this process.",
+            "default": "No owner revalidation has run since YA-WAMF started.",
             "title": "Message",
             "type": "string"
           },

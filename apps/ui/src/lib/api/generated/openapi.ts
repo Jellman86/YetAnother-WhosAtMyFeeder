@@ -2729,7 +2729,7 @@ export interface components {
     reason?: string | null;
 };
     RevalidationStatus: {
-    approval_scope?: "process";
+    approval_scope?: "process" | "until_next_crash";
     attempt_id?: string | null;
     finished_at?: string | null;
     message?: string;

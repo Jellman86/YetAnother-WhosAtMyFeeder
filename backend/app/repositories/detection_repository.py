@@ -5316,30 +5316,26 @@ class DetectionRepository:
 
         trace_repo = CaptureDiagnosticsRepository(self.db)
         eligible_sql = self._retention_eligible_sql(preserve_favorites, species_floor)
-        select_chunk_query = f"""
-            SELECT id, frigate_event FROM detections
+        # One statement chooses and deletes, so a capture the owner favourites meanwhile is kept.
+        delete_chunk_query = f"""
+            DELETE FROM detections
             WHERE id IN (
                 {eligible_sql}
                 LIMIT ?
             )
+            RETURNING frigate_event
         """
 
         while True:
-            async with self.db.execute(select_chunk_query, (cutoff_str, chunk_size)) as cursor:
+            async with self.db.execute(delete_chunk_query, (cutoff_str, chunk_size)) as cursor:
                 rows = await cursor.fetchall()
             if not rows:
                 break
-            ids = [row[0] for row in rows]
-            event_ids = [str(row[1]) for row in rows if row[1]]
-            placeholders = ",".join("?" for _ in ids)
-            async with self.db.execute(f"DELETE FROM detections WHERE id IN ({placeholders})", ids) as cursor:
-                deleted = cursor.rowcount
+            event_ids = [str(row[0]) for row in rows if row[0]]
             if event_ids:
                 await trace_repo.delete_for_captures("bird", event_ids, commit=False)
             await self.db.commit()
-            if deleted == 0:
-                break
-            total_deleted += deleted
+            total_deleted += len(rows)
             # Brief sleep to yield the event loop and allow other queries
             await asyncio.sleep(0.01)
 

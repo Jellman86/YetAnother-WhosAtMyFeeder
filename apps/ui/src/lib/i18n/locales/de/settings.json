@@ -1635,7 +1635,7 @@
     "run": "Quarantänisiertes Profil prüfen",
     "status": "Prüfstatus anzeigen",
     "cancel": "Prüfung abbrechen",
-    "scope": "Die Freigabe gilt nur für dieses genaue Profil bis zum Anwendungsneustart. Absturzbelege bleiben erhalten. Eingaben werden nach der Prozessbereinigung gelöscht. Das Verlassen der Seite bricht die Prüfung nicht ab. Kann die Bereinigung nicht bestätigt werden, bleiben private Eingaben zur manuellen Bereinigung nach dem Neustart erhalten."
+    "scope": "Die Freigabe gilt nur für dieses genaue Profil bis es erneut abstürzt, auch nach einem Neustart. Absturzbelege bleiben erhalten. Eingaben werden nach der Prozessbereinigung gelöscht. Das Verlassen der Seite bricht die Prüfung nicht ab. Kann die Bereinigung nicht bestätigt werden, bleiben private Eingaben zur manuellen Bereinigung nach dem Neustart erhalten."
   },
   "range_filter": {
     "title": "Verbreitungsfilter",

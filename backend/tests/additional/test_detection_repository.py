@@ -177,8 +177,7 @@ class TestDetectionRepository:
         from app.repositories.detection_repository import DetectionRepository
 
         repo = DetectionRepository(mock_db)
-        mock_db.queue_cursor(MockCursor(fetchall_result=[(1, "evt-1"), (2, "evt-2")]))
-        mock_db.queue_cursor(MockCursor(rowcount=2))
+        mock_db.queue_cursor(MockCursor(fetchall_result=[("evt-1",), ("evt-2",)]))
         mock_db.queue_cursor(MockCursor(rowcount=2))
         mock_db.queue_cursor(MockCursor(fetchall_result=[]))
 
@@ -186,9 +185,9 @@ class TestDetectionRepository:
         deleted_count = await repo.delete_older_than(cutoff)
 
         assert deleted_count == 2
-        assert len(mock_db.execute_calls) == 4
-        assert "DELETE FROM detections" in mock_db.execute_calls[1][0][0]
-        assert "capture_diagnostic_traces" in mock_db.execute_calls[2][0][0]
+        assert len(mock_db.execute_calls) == 3
+        assert "DELETE FROM detections" in mock_db.execute_calls[0][0][0]
+        assert "capture_diagnostic_traces" in mock_db.execute_calls[1][0][0]
         assert mock_db.commit.await_count == 1
 
     @pytest.mark.asyncio

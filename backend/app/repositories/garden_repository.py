@@ -734,6 +734,7 @@ class GardenRepository:
         policy_version: int | None = None,
         country: str | None = None,
         per_camera: int = MOTION_PHOTO_LIMIT,
+        exclude: Collection[str] = (),
     ) -> list[GardenCapture]:
         """Captures whose automatic check is due, up to ``per_camera`` on each camera.
 
@@ -753,6 +754,7 @@ class GardenRepository:
                   ) AS due_rank
                   FROM garden_captures
                   WHERE status='pending' AND automation_overridden=0 AND ({self._PHOTO_AVAILABLE})
+                  AND id NOT IN (SELECT value FROM json_each(?))
                   AND camera IN ({placeholders}) AND (
                     NOT EXISTS (SELECT 1 FROM garden_automatic_checks WHERE capture_id=garden_captures.id)
                     OR EXISTS (SELECT 1 FROM garden_automatic_checks WHERE capture_id=garden_captures.id
@@ -765,7 +767,15 @@ class GardenRepository:
                       AND json_extract(result_json,'$.decision_reason')='location_required' AND ? IS NOT NULL))
                 )
                 SELECT * FROM due WHERE due_rank <= ? ORDER BY due_rank""",
-            (*cameras, retry_before, policy_version, policy_version, country, per_camera),
+            (
+                json.dumps(sorted(exclude)),
+                *cameras,
+                retry_before,
+                policy_version,
+                policy_version,
+                country,
+                per_camera,
+            ),
         ) as cursor:
             return [self._capture(row[:-1]) for row in await cursor.fetchall()]
 
