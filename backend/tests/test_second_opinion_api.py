@@ -159,6 +159,12 @@ async def test_settings_round_trip_and_validation_for_secondary_model_idle_unloa
 
 @pytest.mark.asyncio
 async def test_settings_import_applies_second_opinion_idle_policy_and_invalidation(client: httpx.AsyncClient):
+    from app.services.model_manager import model_manager
+    from app.services.second_opinion_policy import canonical_model_id
+
+    # An import stores the model's canonical id, so start from it: otherwise the first import also
+    # counts as a model change, unless an earlier test happened to leave the canonical id behind.
+    settings.classification.model = canonical_model_id(model_manager.active_model_id or settings.classification.model)
     settings.auth.enabled = False
     settings.public_access.enabled = False
     settings.classification.secondary_model_id = "convnext_large_inat21"

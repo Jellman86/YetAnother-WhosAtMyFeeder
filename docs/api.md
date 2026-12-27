@@ -1934,17 +1934,21 @@ return 422. It does not reclassify saved detections or wait indefinitely for an 
 - `GET /api/settings/export` (owner): downloads `/config/config.json` as one JSON backup envelope.
   Installation-bound keys (`auth.session_secret`, `auth.oauth_token_secret`, `auth.session_version`,
   `telemetry.installation_id`, and env-only `api_key`) are never exported. Pass
-  `include_secrets=false` to redact passwords, API keys, webhooks, tokens, and `auth.password_hash`
-  as `"***REDACTED***"` (with a `-redacted.json` filename) so a backup can be shared safely as a
-  template. With the default `include_secrets=true`, **the export contains your secrets in the
+  `include_secrets=false` for a file of preferences you can share (with a `-redacted.json` filename).
+  It leaves out everything that belongs to one install: passwords, API keys and tokens, server and
+  web addresses, MQTT topics, camera names, location, sign-in, guest access, telemetry, notification
+  channels, and the eBird, iNaturalist, BirdWeather, Home Assistant and AI service connections. AI
+  prompts and species lists are included as you wrote them. With the default `include_secrets=true`, **the export contains your secrets in the
   clear** so it can restore them on a new install; treat the file like a password.
 - `POST /api/settings/import` (owner): restores a settings backup envelope (or raw config JSON).
   Unknown envelope `format` or unsupported `format_version` values are refused (`422`), legacy
   config migrations run before validation, and the same URL, MQTT topic, range, enum, and
   second-opinion checks as `POST /api/settings` apply. Host-bound keys (`auth.session_secret`,
-  `auth.oauth_token_secret`, `telemetry.installation_id`, and `api_key`) are always preserved, and
-  any secret carrying `"***REDACTED***"` (or omitted when `includes_secrets` is `false`) keeps the
-  existing live value on this host. Enabling authentication requires a valid bcrypt `password_hash`
+  `auth.oauth_token_secret`, `telemetry.installation_id`, and `api_key`) are always preserved. A
+  file with `includes_secrets: false`, or with any value still `"***REDACTED***"`, changes
+  preferences only: everything the shareable export leaves out keeps this install's value, whatever
+  the file says, so stored credentials are never paired with another server's address. `warnings`
+  says so, and also says when a backup turns sign-in off or shortens how long history is kept. Enabling authentication requires a valid bcrypt `password_hash`
   and valid `username` (`422` otherwise) so a redacted or corrupted backup cannot lock out the
   owner. If the imported `classification.model` is installed on disk it is activated via the model
   manager (`active_model.json`); otherwise the current active model is kept with a warning.

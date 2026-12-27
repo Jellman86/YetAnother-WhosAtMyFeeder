@@ -2136,9 +2136,10 @@ async def test_settings_export_strips_installation_keys_and_supports_redacted_mo
         assert "-redacted.json" in redacted_resp.headers["Content-Disposition"]
         redacted_payload = redacted_resp.json()
         assert redacted_payload["includes_secrets"] is False
-        assert redacted_payload["config"]["frigate"]["mqtt_password"] == "***REDACTED***"
-        assert redacted_payload["config"]["llm"]["api_key"] == "***REDACTED***"
-        assert redacted_payload["config"]["auth"]["password_hash"] == "***REDACTED***"
+        assert "auth" not in redacted_payload["config"]
+        assert "mqtt_password" not in redacted_payload["config"]["frigate"]
+        assert "mqtt-secret-password" not in redacted_resp.text
+        assert "llm-secret-key" not in redacted_resp.text
     finally:
         publish_settings(settings, snapshot)
 
@@ -2167,7 +2168,7 @@ async def test_settings_import_redacted_backup_preserves_live_secrets_and_valid_
         assert export_resp.status_code == 200, export_resp.text
         redacted_backup = export_resp.json()
         redacted_backup["config"]["maintenance"]["retention_days"] = 45
-        redacted_backup["config"]["telemetry"]["installation_id"] = "cloned-id"
+        redacted_backup["config"]["telemetry"] = {"installation_id": "cloned-id"}
         redacted_backup["config"]["api_key"] = "cloned-api-key"
 
         import_resp = await client.post("/api/settings/import", json=redacted_backup, headers=headers)
@@ -2185,6 +2186,51 @@ async def test_settings_import_redacted_backup_preserves_live_secrets_and_valid_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("claims_secrets", [False, True])
+async def test_importing_a_shared_file_never_moves_stored_credentials_or_opens_the_install(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, claims_secrets: bool
+):
+    """A shared file once paired this install's Frigate token with the file's own server address,
+    and could turn sign-in off."""
+    from app.auth import create_access_token, hash_password
+    from app.services.frigate_client import frigate_client
+
+    snapshot = settings.model_copy(deep=True)
+    monkeypatch.setattr(Settings, "save", AsyncMock())
+    settings.auth.enabled = True
+    settings.auth.username = "owner"
+    settings.auth.password_hash = hash_password("OwnerSecret1")
+    settings.public_access.enabled = False
+    settings.frigate.frigate_url = "http://my-frigate:5000"
+    settings.frigate.frigate_auth_token = "my-frigate-token"
+    settings.notifications.email.smtp_host = "smtp.mine.example"
+    settings.notifications.email.smtp_password = "my-smtp-password"
+    headers = {"Authorization": f"Bearer {create_access_token('owner')}"}
+    backup = _backup_of_current_settings()
+    backup["includes_secrets"] = claims_secrets
+    config = backup["config"]
+    config["frigate"].update(frigate_url="http://other.example", frigate_auth_token="***REDACTED***")
+    config["notifications"]["email"].update(smtp_host="smtp.other.example", smtp_password="***REDACTED***")
+    config["auth"].update(enabled=False, password_hash="***REDACTED***")
+    config["public_access"]["enabled"] = True
+    config["classification"]["threshold"] = 0.61
+    try:
+        response = await client.post("/api/settings/import", json=backup, headers=headers)
+        assert response.status_code == 200, response.text
+        assert any("kept its own" in note for note in response.json()["warnings"])
+
+        assert settings.classification.threshold == 0.61
+        assert settings.frigate.frigate_url == "http://my-frigate:5000"
+        assert frigate_client.base_url == "http://my-frigate:5000"
+        assert settings.notifications.email.smtp_host == "smtp.mine.example"
+        assert settings.notifications.email.smtp_password == "my-smtp-password"
+        assert settings.public_access.enabled is False
+        assert (await client.get("/api/settings")).status_code == 401
+    finally:
+        publish_settings(settings, snapshot)
+
+
+@pytest.mark.asyncio
 async def test_settings_import_rejects_invalid_auth_hash_and_username(
     client: httpx.AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
@@ -2197,10 +2243,10 @@ async def test_settings_import_rejects_invalid_auth_hash_and_username(
     settings.auth.password_hash = None
     settings.public_access.enabled = False
     try:
-        # Redacted password hash when host has no live hash -> 422
+        # Sign-in turned on without any password hash -> 422
         backup = _backup_of_current_settings()
         backup["config"]["auth"]["enabled"] = True
-        backup["config"]["auth"]["password_hash"] = "***REDACTED***"
+        backup["config"]["auth"]["password_hash"] = None
         resp = await client.post("/api/settings/import", json=backup)
         assert resp.status_code == 422
 
