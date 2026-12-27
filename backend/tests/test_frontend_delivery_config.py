@@ -130,6 +130,24 @@ def test_hls_assets_stream_without_nginx_buffering(
     assert block_start < clip_location
 
 
+@pytest.mark.parametrize(("config_path", "backend_upstream"), FRONTEND_NGINX_UPSTREAMS)
+def test_slow_api_answers_outlast_the_browser_that_waits_for_them(
+    config_path: Path,
+    backend_upstream: str,
+) -> None:
+    """Checking a model on this machine, or writing an analysis, can take minutes.
+
+    nginx gives up after 60 seconds unless told otherwise, so the page said a check had failed
+    that then finished and passed.
+    """
+    config = config_path.read_text(encoding="utf-8")
+    block_start = config.index("location /api/ {")
+    block = config[block_start : config.index("\n    }", block_start)]
+
+    assert f"proxy_pass {backend_upstream}/api/;" in block
+    assert "proxy_read_timeout 300s;" in block
+
+
 def test_monolith_healthcheck_exercises_public_readiness_route() -> None:
     healthcheck = (REPOSITORY_ROOT / "docker/monolith/healthcheck.sh").read_text(encoding="utf-8")
 

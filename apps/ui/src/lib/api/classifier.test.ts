@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { apiFetchMock, handleResponseMock } = vi.hoisted(() => ({
     apiFetchMock: vi.fn(),
@@ -27,6 +27,7 @@ import {
     categorizeModel,
     MODEL_CATEGORY_LABEL,
     selectSetupModelId,
+    validateModel,
     type ClassifierStatus,
     type InstalledModel,
     type ModelMetadata
@@ -575,5 +576,72 @@ describe('the shared reading of what names birds', () => {
         answer({ loaded: true, active_model_id: 'before' });
         await direct;
         await expect(readClassifierStatus()).resolves.toMatchObject({ active_model_id: 'after' });
+    });
+});
+
+describe('validateModel', () => {
+    const answer = (status: number, body: unknown = {}) => ({ ok: status < 400, status, body });
+    const checked = (over: Partial<InstalledModel>) =>
+        answer(200, [{ id: 'small_birds', validated: true, validation_reason: 'validated', ...over }]);
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        apiFetchMock.mockReset();
+        handleResponseMock.mockReset();
+        handleResponseMock.mockImplementation(async (response: ReturnType<typeof answer>) => {
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            return response.body;
+        });
+    });
+    afterEach(() => vi.useRealTimers());
+
+    function serverSays(...activity: Array<ReturnType<typeof answer> | Error>) {
+        return (post: ReturnType<typeof answer>, installed: ReturnType<typeof answer>) =>
+            apiFetchMock.mockImplementation(async (url: string) => {
+                if (url.endsWith('/validate')) return post;
+                if (url.endsWith('/models/installed')) return installed;
+                const next = activity.length > 1 ? activity.shift() : activity[0];
+                if (next instanceof Error) throw next;
+                return next;
+            });
+    }
+    const busy = answer(200, { activity: { small_birds: 'validating' } });
+    const idle = answer(200, { activity: {} });
+
+    it('gives the server\'s own result when it arrives in time', async () => {
+        serverSays(idle)(answer(200, { model_id: 'small_birds', ok: true, provider: 'cpu', reason: '' }), checked({}));
+        await expect(validateModel('small_birds')).resolves.toMatchObject({ ok: true, provider: 'cpu' });
+        expect(apiFetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([504, 524])('waits for a check that outlasts a proxy (%i), then reports how it ended', async (status) => {
+        serverSays(busy, new Error('offline for a moment'), busy, idle)(
+            answer(status),
+            checked({ preferred_inference_provider: 'intel_gpu' })
+        );
+        const result = validateModel('small_birds');
+        await vi.advanceTimersByTimeAsync(20_000);
+        await expect(result).resolves.toMatchObject({
+            model_id: 'small_birds', ok: true, provider: 'intel_gpu', best_provider: 'intel_gpu'
+        });
+    });
+
+    it('says the check failed, and why, when it ended that way after the proxy gave up', async () => {
+        serverSays(busy, idle)(answer(504), checked({ validated: false, validation_reason: 'no provider ran it' }));
+        const result = validateModel('small_birds');
+        await vi.advanceTimersByTimeAsync(20_000);
+        await expect(result).resolves.toMatchObject({ ok: false, reason: 'no provider ran it' });
+    });
+
+    it('does not wait on an ordinary refusal', async () => {
+        serverSays(busy)(answer(409), checked({}));
+        await expect(validateModel('small_birds')).rejects.toThrow('HTTP 409');
+    });
+
+    it('stops waiting when the server cannot be reached again', async () => {
+        serverSays(new Error('unreachable'))(answer(504), checked({}));
+        const result = expect(validateModel('small_birds')).rejects.toThrow('unreachable');
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+        await result;
     });
 });
