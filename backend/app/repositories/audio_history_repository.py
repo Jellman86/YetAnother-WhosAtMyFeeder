@@ -1157,12 +1157,16 @@ class AudioHistoryRepository:
         if not 0 < birdnet_id <= 2**63 - 1:
             return False
         payload = "CASE WHEN json_valid(raw_data) THEN raw_data ELSE '{}' END"
-        predicate = " OR ".join(
-            f"CAST(json_extract({payload}, '$.{key}') AS INTEGER) = ?" for key in ("detectionId", "detection_id", "id")
+        # One lookup per field, as a range from the ID to itself. A field no payload fills holds one
+        # value throughout, so SQLite's statistics say that `=` matches every row, and it then scans
+        # the table (in an OR) or the whole index. Those statistics do not apply to a range.
+        matching_ids = " UNION ".join(
+            f"SELECT id FROM audio_detections WHERE CAST(json_extract({payload}, '$.{key}') AS INTEGER) BETWEEN ? AND ?"
+            for key in ("detectionId", "detection_id", "id")
         )
         async with self.db.execute(
-            f"SELECT raw_data, is_hidden, sensor_id, timestamp FROM audio_detections WHERE {predicate}",
-            (birdnet_id, birdnet_id, birdnet_id),
+            f"SELECT raw_data, is_hidden, sensor_id, timestamp FROM audio_detections WHERE id IN ({matching_ids})",
+            (birdnet_id,) * 6,
         ) as cursor:
             identity: tuple[str, str] | None = None
             lower = serialize_storage_datetime(minimum_start)
