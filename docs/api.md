@@ -466,9 +466,10 @@ not satisfy it. A visit matches if one of its captures qualifies, and under the 
 that holds the species. Guest requests ignore the flag.
 
 The same three reads accept the owner-only `owner_confirmed_only=true` filter. A capture matches
-when it has `manual_tagged` set and a named species: an owner's species pick, an owner-confirmed
-upload and an owner-requested video reclassification all set it, and a capture tagged Unknown
-Bird (or any label shown as Unknown Bird) confirms nothing. It is the rule the visit's
+when it has `manual_tagged` set and a named species. An owner's species pick or confirmation and
+an owner-confirmed upload set it. An owner-requested reclassification does not, and it clears the
+flag when the model names a different species. A capture tagged Unknown Bird (or any label shown
+as Unknown Bird) confirms nothing. It is the rule the visit's
 `owner_confirmed` badge uses. A visit matches when any of its accessible captures in the window
 qualifies, and expanding it returns all of its accessible captures. The visit is matched as a
 whole, so with `favorites=true` one capture may be the favourite and another the confirmed one.

@@ -1703,6 +1703,9 @@ class DetectionRepository:
         The permission check belongs in the same SQL statement as the write so a
         concurrent manual tag cannot be lost between a service read and update.
 
+        ``manual_override`` is an owner asking for another score. It may replace a name they
+        gave earlier, and the visit then carries the model's name, not an owner's confirmation.
+
         ``whole_frame_correction_of`` marks a crop-consensus correction of a name read
         from one whole frame. It is applied only while the visit is still visible and
         still carries exactly that whole-frame input, so hiding the visit, or a newer
@@ -1748,7 +1751,12 @@ class DetectionRepository:
                 audio_confirmed = :audio_confirmed,
                 audio_species = :audio_species,
                 audio_score = :audio_score,
-                manual_tagged = CASE WHEN :manual_override THEN 1 ELSE manual_tagged END
+                -- Asking for another score is not naming the bird. A confirmation stands only
+                -- while the name the owner confirmed does.
+                manual_tagged = CASE
+                    WHEN category_name = :category_name COLLATE NOCASE
+                      OR scientific_name = :scientific_name COLLATE NOCASE
+                    THEN manual_tagged ELSE 0 END
             WHERE frigate_event = :frigate_event
               AND (:manual_override OR COALESCE(manual_tagged, 0) = 0)
               AND (:expected_input IS NULL OR (COALESCE(is_hidden, 0) = 0 AND classification_input_json IS :expected_input))

@@ -59,7 +59,9 @@ model prediction. Old visits without preserved initial evidence still use availa
 consensus; YA-WAMF does not invent their original classification.
 
 **Score again** requests a model decision. It does not turn the output into a human species choice
-or erase an explicit choice. A below-threshold or abstaining run tries the retained snapshot; if
+or erase the record of one you made. If you had named the bird and the model now names another, the
+visit carries the model's name and is no longer **Owner confirmed**; if the model agrees with you,
+your confirmation stands. A below-threshold or abstaining run tries the retained snapshot; if
 neither route qualifies, it keeps the identification and reports **No confident result**.
 
 When the retained photo is a whole frame from the photo search, an automatic snapshot fallback

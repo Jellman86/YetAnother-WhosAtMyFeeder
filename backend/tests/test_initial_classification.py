@@ -145,7 +145,8 @@ async def test_explicit_owner_species_choice_survives_requested_model_reclassifi
             manual_override=True,
         )
         assert await repo.get_owner_species_choice_labels(event) == [expected]
-        assert (await repo.get_by_frigate_event(event)).manual_tagged
+        # The model naming another bird is not the owner confirming it.
+        assert (await repo.get_by_frigate_event(event)).manual_tagged is model_agrees
         assert await repo.get_initial_classification_labels(event) == ["Dryobates pubescens"]
 
 

@@ -973,6 +973,36 @@ async def test_asking_again_still_replaces_the_owners_earlier_name(client: httpx
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("owner_named", "confirmed"), [(None, False), ("Dunnock", False), ("House Sparrow", True)])
+async def test_scoring_again_is_the_models_decision_not_the_owners(
+    client: httpx.AsyncClient, quiet_names, owner_named, confirmed
+):
+    """Asking for another score marked the visit owner confirmed, whatever the model said."""
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+    event_id = f"evt-scored-again-{owner_named}"
+    await _insert_detection(event_id, "Unknown Bird", "cam1")
+    if owner_named:
+        await _owner_names(event_id, owner_named)
+    classifier = MagicMock()
+    classifier.classify_async = AsyncMock(return_value=[{"label": "House Sparrow", "score": 0.95, "index": 3}])
+    try:
+        with (
+            patch("app.routers.events.get_classifier", return_value=classifier),
+            patch("app.routers.events.frigate_client") as mock_frigate,
+        ):
+            mock_frigate.get_event_with_error = AsyncMock(return_value=({"has_clip": False}, None))
+            mock_frigate.get_snapshot = AsyncMock(return_value=_image_bytes())
+            response = await client.post(f"/api/events/{event_id}/reclassify", params={"strategy": "snapshot"})
+        assert response.status_code == 200, response.text
+        assert (await _visit(event_id))["category"] == "House Sparrow"
+        listed = await client.get("/api/events", params={"owner_confirmed_only": True, "limit": 100})
+        assert (event_id in {row["frigate_event"] for row in listed.json()}) is confirmed
+    finally:
+        await _delete_detection(event_id)
+
+
+@pytest.mark.asyncio
 async def test_confirming_the_shown_name_while_the_answer_is_being_saved_stands(client, quiet_names):
     event_id = "evt-confirmed-while-saving"
     await _insert_detection(event_id, "Dunnock", "cam1")

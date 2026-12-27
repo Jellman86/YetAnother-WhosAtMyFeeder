@@ -1,9 +1,10 @@
 """When a capture counts as owner confirmed: a person named a species for it.
 
-``manual_tagged`` is set by an owner's species pick, an owner-confirmed upload and an
-owner-requested video reclassification, so all three confirm. Tagging a capture as Unknown
-Bird, or as any label the Explorer shows as Unknown Bird, confirms nothing. The visit badge,
-the capture badge and the Explorer's Owner confirmed filter all read this one rule.
+``manual_tagged`` is set by an owner's species pick or confirmation and by an owner-confirmed
+upload. Asking for another score sets nothing: the model names the bird, and an earlier
+confirmation ends if it names a different one. Tagging a capture as Unknown Bird, or as any
+label the Explorer shows as Unknown Bird, confirms nothing. The visit badge, the capture badge
+and the Explorer's Owner confirmed filter all read this one rule.
 """
 
 import aiosqlite
