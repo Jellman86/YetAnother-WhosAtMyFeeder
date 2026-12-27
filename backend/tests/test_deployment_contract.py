@@ -139,7 +139,7 @@ def test_publication_is_blocked_until_full_and_cpu_share_persistent_state() -> N
     assert "monolith_runtime_flavor_switch.sh" in workflow
     assert "verify-monolith-flavor-switch:" in workflow
     assert "needs: [build-monolith]" in workflow
-    assert "needs: [promote-monolith-flavors]" in workflow
+    assert "needs: [promote-monolith-flavors, promote-monolith-rpi]" in workflow
     assert "${{ env.CANARY }}-cpu" in workflow
     assert "/config/config.json" in switch_contract
     assert "/data/speciesid.db" in switch_contract
@@ -160,7 +160,7 @@ def test_mutable_monolith_tags_are_promoted_only_after_switch_verification() -> 
     assert "${{ env.CANARY }}${{ matrix.suffix }}" in build_job
     assert "docker buildx imagetools inspect" in promotion_job
     assert "docker buildx imagetools create" in promotion_job
-    assert "needs: [promote-monolith-flavors]" in workflow
+    assert "needs: [promote-monolith-flavors, promote-monolith-rpi]" in workflow
 
 
 def test_image_flavor_selection_cannot_change_persistent_mount_paths() -> None:
@@ -231,7 +231,19 @@ def test_rpi_image_is_smoked_before_mutable_tags_are_promoted() -> None:
     assert 'platform="${3:-}"' in smoke
     assert 'docker_args+=(--platform "$platform")' in smoke
     assert "yawamf-monalithic-rpi:${{ env.IMAGE_TAG }}" not in rpi_job.split("Smoke-test Raspberry Pi image", 1)[0]
-    assert rpi_job.index("Smoke-test Raspberry Pi image") < rpi_job.index("Promote Raspberry Pi monolithic tag")
+    # Its tags move only after its own smoke test and with the other images, never ahead of them.
+    assert "imagetools create" not in rpi_job
+    promotion_job = workflow.split("  promote-monolith-rpi:", 1)[1].split("  # Record the version", 1)[0]
+    assert "needs: [build-monolith-rpi, promote-monolith-flavors]" in promotion_job
+    assert "yawamf-monalithic-rpi:latest" in promotion_job
+
+
+def test_the_split_images_are_no_longer_published() -> None:
+    """v2.26.5 was their last release, as the README and the migration guide say."""
+    workflow = (REPO_ROOT / ".github/workflows/build-and-push.yml").read_text(encoding="utf-8")
+    assert "wamf-backend" not in workflow
+    assert "wamf-frontend" not in workflow
+    assert "v2.26.5 is the last release" in (REPO_ROOT / "README.md").read_text(encoding="utf-8")
 
 
 def test_each_run_promotes_only_the_canary_it_built() -> None:
@@ -251,9 +263,10 @@ def test_each_run_promotes_only_the_canary_it_built() -> None:
         "build-monolith-rpi:",
         "verify-monolith-flavor-switch:",
         "promote-monolith-flavors:",
+        "promote-monolith-rpi:",
     ):
         assert job in monolith_jobs
-    assert monolith_jobs.count(canary_step) == 4, "every monolith job names the canary the same way"
+    assert monolith_jobs.count(canary_step) == 5, "every monolith job names the canary the same way"
     assert "yawamf-monalithic:${{ github.sha }}" not in monolith_jobs
     assert "yawamf-monalithic-rpi:${{ github.sha }}" not in monolith_jobs
     assert "yawamf-monalithic:${GITHUB_SHA}${suffix}" not in monolith_jobs
@@ -357,7 +370,7 @@ def test_every_published_image_names_its_git_revision() -> None:
     """
     workflow = (REPO_ROOT / ".github/workflows/build-and-push.yml").read_text(encoding="utf-8")
     steps = workflow.split("uses: docker/build-push-action@")[1:]
-    assert len(steps) >= 4, "expected the backend, frontend, monolith and rpi image builds"
+    assert len(steps) == 2, "expected the monolith and rpi image builds"
     for step in steps:
         with_block = step.split("\n      - name:", 1)[0]
         assert "labels: |" in with_block

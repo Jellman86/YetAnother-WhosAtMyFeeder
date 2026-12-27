@@ -866,7 +866,8 @@ in-app and in docs; the release makes them final.
 
 - **Monolith-only deployment.** The monolithic `nginx + backend` image becomes the *only*
   supported runtime shape. The legacy split `wamf-frontend` / `wamf-backend` deployment is
-  removed from the default setup path and receives no further updates from `3.0`. Compose
+  removed from the default setup path. Its images stopped at v2.26.5; from v2.27.0 only the
+  single container is published. Compose
   examples, CI, and reverse-proxy guidance assume the monolith by default.
   (Already flagged: [`docs/setup/migrate-split-to-monolith.md`](docs/setup/migrate-split-to-monolith.md).)
 - **API-key auth removed.** Optional `X-API-Key` authentication is removed in favour of the

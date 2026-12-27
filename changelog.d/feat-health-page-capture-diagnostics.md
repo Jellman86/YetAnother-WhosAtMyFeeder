@@ -3,7 +3,7 @@
   passes, so the old **Dismiss**, **Show dismissed**, **Earlier incidents** and **Clear error
   history** controls are gone, along with the warning history this browser used to keep.
 - **Recent capture logs** on Health lists the newest bird and Garden captures with **All**,
-  **Birds** and **Garden** filters. Each row says whether its log was recorded step by step or
+  **Birds** and **Garden** filters, or birds alone while Garden animals is off. Each row says whether its log was recorded step by step or
   rebuilt from what was saved, and flags a capture where a step failed or was held back; select one
   to open its diagnostic log.
 - **System snapshot** replaces **Diagnostics export**: select **Generate fresh snapshot** to have

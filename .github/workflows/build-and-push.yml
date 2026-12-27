@@ -36,8 +36,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Always build both images together so frontend/backend dev tags
-          # share the same git hash and are safe to deploy as one versioned pair.
+          # Every image carries the backend and the frontend from one commit, so both are always tested.
           echo "backend=true" >> "$GITHUB_OUTPUT"
           echo "frontend=true" >> "$GITHUB_OUTPUT"
           echo "monolith=true" >> "$GITHUB_OUTPUT"
@@ -274,166 +273,6 @@ jobs:
           bash tests/e2e/monolith_smoke.sh
           bash tests/e2e/monolith_nonroot_smoke.sh
 
-  build-backend:
-    needs: [detect-changes, test-backend]
-    if: needs.detect-changes.outputs.backend == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Set lowercase owner name
-        run: echo "OWNER_LC=${GITHUB_REPOSITORY_OWNER,,}" >> $GITHUB_ENV
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Get version
-        run: |
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            # Prefer tag version for releases (strip leading 'v')
-            echo "APP_VERSION_BASE=${GITHUB_REF_NAME#v}" >> $GITHUB_ENV
-          else
-            echo "APP_VERSION_BASE=$(cat VERSION)" >> $GITHUB_ENV
-          fi
-
-      - name: Get branch and SHA
-        run: |
-          echo "SHORT_SHA=${GITHUB_SHA::7}" >> $GITHUB_ENV
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            # Avoid embedding tag name into APP_VERSION (it already encodes the version)
-            echo "APP_BRANCH=stable" >> $GITHUB_ENV
-          else
-            echo "APP_BRANCH=${GITHUB_REF_NAME}" >> $GITHUB_ENV
-          fi
-
-      - name: Determine image tag
-        run: |
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            echo "IMAGE_TAG=${GITHUB_REF_NAME}" >> $GITHUB_ENV
-            echo "PUBLISH_LATEST=true" >> $GITHUB_ENV
-          elif [[ "${{ github.ref }}" == refs/heads/main ]]; then
-            echo "IMAGE_TAG=main" >> $GITHUB_ENV
-            echo "PUBLISH_LATEST=false" >> $GITHUB_ENV
-          else
-            echo "IMAGE_TAG=dev" >> $GITHUB_ENV
-            echo "PUBLISH_LATEST=false" >> $GITHUB_ENV
-          fi
-
-      - name: Build and push backend
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        with:
-          context: ./backend
-          push: true
-          build-args: |
-            GIT_HASH=${{ env.SHORT_SHA }}
-            APP_VERSION_BASE=${{ env.APP_VERSION_BASE }}
-            APP_BRANCH=${{ env.APP_BRANCH }}
-          # OCI labels tie a pulled image to its commit for `docker inspect` and Dockhand.
-          # The in-app update prompt ignores them: it compares the GIT_HASH build-arg
-          # with the commit published to D1, so adding a label cannot trigger a prompt.
-          labels: |
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.version=${{ env.APP_VERSION_BASE }}
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-          tags: |
-            ghcr.io/${{ env.OWNER_LC }}/wamf-backend:${{ env.IMAGE_TAG }}
-            ghcr.io/${{ env.OWNER_LC }}/wamf-backend:${{ github.sha }}
-      - name: Tag backend latest
-        if: env.PUBLISH_LATEST == 'true'
-        run: |
-          docker buildx imagetools create \
-            -t ghcr.io/${{ env.OWNER_LC }}/wamf-backend:latest \
-            ghcr.io/${{ env.OWNER_LC }}/wamf-backend:${{ env.IMAGE_TAG }}
-
-  build-frontend:
-    needs: [detect-changes, test-frontend]
-    if: needs.detect-changes.outputs.frontend == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Set lowercase owner name
-        run: echo "OWNER_LC=${GITHUB_REPOSITORY_OWNER,,}" >> $GITHUB_ENV
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Get version
-        run: |
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            # Prefer tag version for releases (strip leading 'v')
-            echo "APP_VERSION_BASE=${GITHUB_REF_NAME#v}" >> $GITHUB_ENV
-          else
-            echo "APP_VERSION_BASE=$(cat VERSION)" >> $GITHUB_ENV
-          fi
-
-      - name: Get branch and SHA
-        run: |
-          echo "SHORT_SHA=${GITHUB_SHA::7}" >> $GITHUB_ENV
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            # Avoid embedding tag name into APP_VERSION (it already encodes the version)
-            echo "APP_BRANCH=stable" >> $GITHUB_ENV
-          else
-            echo "APP_BRANCH=${GITHUB_REF_NAME}" >> $GITHUB_ENV
-          fi
-
-      - name: Determine image tag
-        run: |
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            echo "IMAGE_TAG=${GITHUB_REF_NAME}" >> $GITHUB_ENV
-            echo "PUBLISH_LATEST=true" >> $GITHUB_ENV
-          elif [[ "${{ github.ref }}" == refs/heads/main ]]; then
-            echo "IMAGE_TAG=main" >> $GITHUB_ENV
-            echo "PUBLISH_LATEST=false" >> $GITHUB_ENV
-          else
-            echo "IMAGE_TAG=dev" >> $GITHUB_ENV
-            echo "PUBLISH_LATEST=false" >> $GITHUB_ENV
-          fi
-
-      - name: Build and push frontend
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        with:
-          context: ./apps/ui
-          push: true
-          build-args: |
-            GIT_HASH=${{ env.SHORT_SHA }}
-            APP_VERSION_BASE=${{ env.APP_VERSION_BASE }}
-            APP_BRANCH=${{ env.APP_BRANCH }}
-          # OCI labels tie a pulled image to its commit for `docker inspect` and Dockhand.
-          # The in-app update prompt ignores them: it compares the GIT_HASH build-arg
-          # with the commit published to D1, so adding a label cannot trigger a prompt.
-          labels: |
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.version=${{ env.APP_VERSION_BASE }}
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-          tags: |
-            ghcr.io/${{ env.OWNER_LC }}/wamf-frontend:${{ env.IMAGE_TAG }}
-            ghcr.io/${{ env.OWNER_LC }}/wamf-frontend:${{ github.sha }}
-      - name: Tag frontend latest
-        if: env.PUBLISH_LATEST == 'true'
-        run: |
-          docker buildx imagetools create \
-            -t ghcr.io/${{ env.OWNER_LC }}/wamf-frontend:latest \
-            ghcr.io/${{ env.OWNER_LC }}/wamf-frontend:${{ env.IMAGE_TAG }}
-
   build-monolith:
     needs: [detect-changes, test-backend, test-frontend, test-monolith]
     if: needs.detect-changes.outputs.monolith == 'true'
@@ -595,19 +434,6 @@ jobs:
             echo "APP_BRANCH=${GITHUB_REF_NAME}" >> $GITHUB_ENV
           fi
 
-      - name: Determine image tag
-        run: |
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            echo "IMAGE_TAG=${GITHUB_REF_NAME}" >> $GITHUB_ENV
-            echo "PUBLISH_LATEST=true" >> $GITHUB_ENV
-          elif [[ "${{ github.ref }}" == refs/heads/main ]]; then
-            echo "IMAGE_TAG=main" >> $GITHUB_ENV
-            echo "PUBLISH_LATEST=false" >> $GITHUB_ENV
-          else
-            echo "IMAGE_TAG=dev" >> $GITHUB_ENV
-            echo "PUBLISH_LATEST=false" >> $GITHUB_ENV
-          fi
-
       - name: Build and push Raspberry Pi canary image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
@@ -635,19 +461,6 @@ jobs:
             "ghcr.io/${{ env.OWNER_LC }}/yawamf-monalithic-rpi:${{ env.CANARY }}" \
             "rpi" \
             "linux/arm64"
-
-      - name: Promote Raspberry Pi monolithic tag
-        run: |
-          docker buildx imagetools create \
-            -t ghcr.io/${{ env.OWNER_LC }}/yawamf-monalithic-rpi:${{ env.IMAGE_TAG }} \
-            ghcr.io/${{ env.OWNER_LC }}/yawamf-monalithic-rpi:${{ env.CANARY }}
-
-      - name: Tag Raspberry Pi monolithic latest
-        if: env.PUBLISH_LATEST == 'true'
-        run: |
-          docker buildx imagetools create \
-            -t ghcr.io/${{ env.OWNER_LC }}/yawamf-monalithic-rpi:latest \
-            ghcr.io/${{ env.OWNER_LC }}/yawamf-monalithic-rpi:${{ env.CANARY }}
 
   verify-monolith-flavor-switch:
     name: Verify full ↔ CPU persistent-state switching
@@ -747,13 +560,67 @@ jobs:
             fi
           done
 
+  # After the other images, so a release whose other images failed never leaves the Pi alone on it.
+  promote-monolith-rpi:
+    name: Promote the verified Raspberry Pi image
+    needs: [build-monolith-rpi, promote-monolith-flavors]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Set lowercase owner name
+        run: echo "OWNER_LC=${GITHUB_REPOSITORY_OWNER,,}" >> $GITHUB_ENV
+
+      # Three runs can build this commit at once: a push to main, its release tag, and the
+      # dev fast-forward. Each stamps a different APP_BRANCH, and until 2.19.6 they all pushed
+      # the same `<sha>` canary tag, so the tag run promoted whichever build landed last
+      # (v2.19.4 shipped labelled `dev`, v2.19.5 `main`; #437). Keying the canary on the ref
+      # too means each run promotes only what it built.
+      - name: Name this run's canary image
+        run: echo "CANARY=${GITHUB_SHA}-$(printf '%s' "${GITHUB_REF_NAME}" | tr -c 'A-Za-z0-9_.-' '-')" >> $GITHUB_ENV
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Determine image tag
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            echo "IMAGE_TAG=${GITHUB_REF_NAME}" >> $GITHUB_ENV
+            echo "PUBLISH_LATEST=true" >> $GITHUB_ENV
+          elif [[ "${{ github.ref }}" == refs/heads/main ]]; then
+            echo "IMAGE_TAG=main" >> $GITHUB_ENV
+            echo "PUBLISH_LATEST=false" >> $GITHUB_ENV
+          else
+            echo "IMAGE_TAG=dev" >> $GITHUB_ENV
+            echo "PUBLISH_LATEST=false" >> $GITHUB_ENV
+          fi
+
+      - name: Promote Raspberry Pi monolithic tag
+        run: |
+          docker buildx imagetools create \
+            -t ghcr.io/${{ env.OWNER_LC }}/yawamf-monalithic-rpi:${{ env.IMAGE_TAG }} \
+            ghcr.io/${{ env.OWNER_LC }}/yawamf-monalithic-rpi:${{ env.CANARY }}
+
+      - name: Tag Raspberry Pi monolithic latest
+        if: env.PUBLISH_LATEST == 'true'
+        run: |
+          docker buildx imagetools create \
+            -t ghcr.io/${{ env.OWNER_LC }}/yawamf-monalithic-rpi:latest \
+            ghcr.io/${{ env.OWNER_LC }}/yawamf-monalithic-rpi:${{ env.CANARY }}
+
   # Record the version that was just built so the in-app update prompt is authoritative.
   # Writes one row per built branch plus the latest release row to the telemetry worker's D1
   # (read by GET /version). No-ops without the Cloudflare secret.
   publish-version:
     name: Publish version to update endpoint
     runs-on: ubuntu-latest
-    needs: [promote-monolith-flavors]
+    # After every image, or a Raspberry Pi is offered an update it cannot pull yet.
+    needs: [promote-monolith-flavors, promote-monolith-rpi]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     env:
       # Only the API token is needed: wrangler infers the (single) account it belongs to.

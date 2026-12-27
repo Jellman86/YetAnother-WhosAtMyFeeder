@@ -1,1 +1,0 @@
-- Re-classification notifications now display the saved localized bird name from the notification language instead of the raw English model label.
