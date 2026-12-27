@@ -1058,6 +1058,81 @@ class DetectionService:
             return "out_of_range"
         return None
 
+    async def _broadcast_identification_update(
+        self, frigate_event: str, updated: Detection, *, moved_to_garden: bool = False
+    ) -> None:
+        """Tell open pages what a visit's identification reads now, and whether it just left for Garden."""
+        # NOTE: same SSE raw-name limitation as the detection broadcast above.
+        public_species = user_facing_species_fields(
+            display_name=updated.display_name,
+            category_name=updated.category_name,
+            scientific_name=updated.scientific_name,
+            common_name=updated.common_name,
+            taxa_id=updated.taxa_id,
+        )
+        model_id, model_name, model_artifact_id, model_output_index = detection_model_provenance(
+            classification_model_id=updated.classification_model_id,
+            model_artifact_id=updated.model_artifact_id,
+            model_output_index=updated.model_output_index,
+        )
+        await self.broadcaster.broadcast(
+            {
+                "type": "detection_updated",
+                "data": {
+                    "frigate_event": frigate_event,
+                    "display_name": public_species["display_name"],
+                    "category_name": public_species["category_name"],
+                    "score": updated.score,
+                    "timestamp": serialize_api_datetime(updated.detection_time),
+                    "camera": updated.camera_name,
+                    "is_hidden": updated.is_hidden,
+                    "is_favorite": updated.is_favorite,
+                    "manual_tagged": updated.manual_tagged,
+                    **{
+                        field: value.model_dump(mode="json")
+                        if isinstance(value := getattr(updated, field, None), ClassificationEvidence)
+                        else None
+                        for field in ("classification_input", "initial_classification_input")
+                    },
+                    "audio_confirmed": updated.audio_confirmed,
+                    "audio_species": updated.audio_species,
+                    "audio_score": updated.audio_score,
+                    "scientific_name": public_species["scientific_name"],
+                    "common_name": public_species["common_name"],
+                    "taxa_id": public_species["taxa_id"],
+                    "model_id": model_id,
+                    "model_name": model_name,
+                    "model_artifact_id": model_artifact_id,
+                    "model_output_index": model_output_index,
+                    "video_classification_label": updated.video_classification_label,
+                    "video_classification_score": updated.video_classification_score,
+                    "video_classification_status": updated.video_classification_status,
+                    "video_classification_provider": updated.video_classification_provider,
+                    "video_classification_backend": updated.video_classification_backend,
+                    "video_classification_model_id": updated.video_classification_model_id,
+                    "video_classification_input_source": updated.video_classification_input_source,
+                    "video_classification_timestamp": serialize_api_datetime(updated.video_classification_timestamp),
+                    "moved_to_garden": moved_to_garden,
+                },
+            }
+        )
+
+    async def _announce_garden_move(self, frigate_event: str) -> None:
+        """Say that a visit announced as visible a moment ago is now hidden, because Garden has it.
+
+        Without this an open page keeps the visit in bird history and offers a Move to Garden that
+        can only fail. The name and the move are already saved, so a failure here stays here.
+        """
+        try:
+            async with get_db() as db:
+                hidden = await DetectionRepository(db).get_by_frigate_event(frigate_event)
+            if hidden:
+                await self._broadcast_identification_update(frigate_event, hidden, moved_to_garden=True)
+        except Exception as exc:
+            log.warning(
+                "Open pages were not told of a move to Garden", event_id=frigate_event, error=type(exc).__name__
+            )
+
     async def apply_video_result(
         self,
         frigate_event: str,
@@ -1456,61 +1531,7 @@ class DetectionService:
                 # Broadcast the update
                 updated = await repo.get_by_frigate_event(frigate_event)
                 if updated:
-                    # NOTE: same SSE raw-name limitation as the detection broadcast above.
-                    public_species = user_facing_species_fields(
-                        display_name=updated.display_name,
-                        category_name=updated.category_name,
-                        scientific_name=updated.scientific_name,
-                        common_name=updated.common_name,
-                        taxa_id=updated.taxa_id,
-                    )
-                    model_id, model_name, model_artifact_id, model_output_index = detection_model_provenance(
-                        classification_model_id=updated.classification_model_id,
-                        model_artifact_id=updated.model_artifact_id,
-                        model_output_index=updated.model_output_index,
-                    )
-                    await self.broadcaster.broadcast(
-                        {
-                            "type": "detection_updated",
-                            "data": {
-                                "frigate_event": frigate_event,
-                                "display_name": public_species["display_name"],
-                                "category_name": public_species["category_name"],
-                                "score": updated.score,
-                                "timestamp": serialize_api_datetime(updated.detection_time),
-                                "camera": updated.camera_name,
-                                "is_hidden": updated.is_hidden,
-                                "is_favorite": updated.is_favorite,
-                                "manual_tagged": updated.manual_tagged,
-                                **{
-                                    field: value.model_dump(mode="json")
-                                    if isinstance(value := getattr(updated, field, None), ClassificationEvidence)
-                                    else None
-                                    for field in ("classification_input", "initial_classification_input")
-                                },
-                                "audio_confirmed": updated.audio_confirmed,
-                                "audio_species": updated.audio_species,
-                                "audio_score": updated.audio_score,
-                                "scientific_name": public_species["scientific_name"],
-                                "common_name": public_species["common_name"],
-                                "taxa_id": public_species["taxa_id"],
-                                "model_id": model_id,
-                                "model_name": model_name,
-                                "model_artifact_id": model_artifact_id,
-                                "model_output_index": model_output_index,
-                                "video_classification_label": updated.video_classification_label,
-                                "video_classification_score": updated.video_classification_score,
-                                "video_classification_status": updated.video_classification_status,
-                                "video_classification_provider": updated.video_classification_provider,
-                                "video_classification_backend": updated.video_classification_backend,
-                                "video_classification_model_id": updated.video_classification_model_id,
-                                "video_classification_input_source": updated.video_classification_input_source,
-                                "video_classification_timestamp": serialize_api_datetime(
-                                    updated.video_classification_timestamp
-                                ),
-                            },
-                        }
-                    )
+                    await self._broadcast_identification_update(frigate_event, updated)
             else:
                 log.debug(
                     "Video analysis completed but did not override primary ID",
@@ -1537,8 +1558,9 @@ class DetectionService:
 
         # The rename is already saved; a failed move leaves the visit in bird history,
         # where Move to Garden still offers it, rather than failing the identification job.
+        moved = False
         try:
-            await garden_domestic_service.move_renamed_detection(frigate_event)
+            moved = await garden_domestic_service.move_renamed_detection(frigate_event) is not None
         except Exception as exc:
             log.warning(
                 "Kept bird stayed in bird history after its rename",
@@ -1548,4 +1570,6 @@ class DetectionService:
         from app.services.review_queue_cache import invalidate_review_queue_cache
 
         invalidate_review_queue_cache()
+        if moved:
+            await self._announce_garden_move(frigate_event)
         return True

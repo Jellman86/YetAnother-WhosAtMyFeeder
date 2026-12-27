@@ -102,6 +102,11 @@ export class DetectionsStore {
      */
     publicNarrowingEpoch = $state(0);
     patchMap = $state<Map<string, Partial<Detection>>>(new Map());
+    /**
+     * The last record the server moved to Garden after an identification named a bird the owner
+     * keeps. It has left the lists, so a page still showing it learns of the move here.
+     */
+    movedToGarden = $state.raw<Detection | null>(null);
 
     private MAX_ITEMS = 50;
     private MAX_RECLASSIFICATION_FRAMES = 240;
@@ -220,6 +225,7 @@ export class DetectionsStore {
         this.detections = [];
         this.totalToday = 0;
         this.patchMap = new Map();
+        this.movedToGarden = null;
         if (hadHistory) this.markMutated();
     }
 
@@ -374,7 +380,7 @@ export class DetectionsStore {
         void this.refreshAfterOwnerEdit();
     }
 
-    updateDetection(updated: Detection, options?: { fromSse?: boolean }) {
+    updateDetection(updated: Detection, options?: { fromSse?: boolean; movedToGarden?: boolean }) {
         let effectiveUpdate = updated;
         const activeLanguage = requestLanguage();
         if (options?.fromSse && activeLanguage && activeLanguage !== 'en') {
@@ -393,9 +399,11 @@ export class DetectionsStore {
         }
         this.rememberPatch(effectiveUpdate);
         if (effectiveUpdate.is_hidden) {
+            if (options?.movedToGarden) this.movedToGarden = effectiveUpdate;
             this.removeDetection(effectiveUpdate.frigate_event, effectiveUpdate.detection_time);
             return;
         }
+        if (this.movedToGarden?.frigate_event === effectiveUpdate.frigate_event) this.movedToGarden = null;
 
         const index = this.detections.findIndex(d => d.frigate_event === effectiveUpdate.frigate_event);
         const definedEntries = liveDetectionEntries(effectiveUpdate);

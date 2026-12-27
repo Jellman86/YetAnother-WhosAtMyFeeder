@@ -276,8 +276,9 @@ describe('LiveUpdateCoordinator reclassify fallback', () => {
         expect(calls.upsertRunning.length).toBe(1);
     });
 
-    it('preserves category_name from detection_updated payloads', () => {
+    it('preserves category_name from detection_updated payloads, and passes on a move to Garden', () => {
         const updates: any[] = [];
+        const moves: unknown[] = [];
         const coordinator = new LiveUpdateCoordinator({
             t: (key: string) => key,
             shouldNotify: () => false,
@@ -288,7 +289,7 @@ describe('LiveUpdateCoordinator reclassify fallback', () => {
             detectionsStore: {
                 setConnected: () => undefined,
                 addDetection: () => undefined,
-                updateDetection: (detection: any) => updates.push(detection),
+                updateDetection: (detection: any, options: any) => { updates.push(detection); moves.push(options?.movedToGarden); },
                 removeDetection: () => undefined,
                 startReclassification: () => undefined,
                 updateReclassificationProgress: () => undefined,
@@ -321,6 +322,12 @@ describe('LiveUpdateCoordinator reclassify fallback', () => {
 
         expect(updates).toHaveLength(1);
         expect(updates[0].category_name).toBe('blue jay');
+
+        coordinator.handlePayload({
+            type: 'detection_updated',
+            data: { frigate_event: 'evt-category', display_name: 'Red Junglefowl', is_hidden: true, moved_to_garden: true }
+        });
+        expect(moves).toEqual([false, true]);
     });
 
     it('warns the owner only when the media folder cannot be written, and clears the retired cache notice', () => {
