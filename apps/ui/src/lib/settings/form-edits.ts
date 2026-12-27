@@ -17,6 +17,8 @@ const SENT_TOGETHER: readonly (readonly string[])[] = [
     // One row per camera on the page, spread over these lists.
     ['cameras', 'camera_roles', 'garden_cameras', 'garden_motion_cameras'],
     ['llm_provider', 'llm_model'],
+    // One choice of three on the page.
+    ['display_common_names', 'scientific_name_primary'],
     // A finder is checked on the device beside it, not on the one chosen in another tab.
     ['bird_crop_accurate_detector', 'bird_crop_inference_provider'],
     ['public_access_historical_days_mode', 'public_access_historical_days'],

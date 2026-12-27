@@ -53,6 +53,13 @@ describe('settings that only make sense together', () => {
         const form = { notifications_filter_species_mode: 'whitelist', notifications_filter_species_whitelist_structured: [robin, jay] };
         expect(withCompanions({ notifications_filter_species_whitelist_structured: [robin, jay] }, form)).toEqual(form);
     });
+
+    it('sends both halves of the one choice of how names are written', () => {
+        const filled = { display_common_names: false, scientific_name_primary: false };
+        // Common names only. The other half has not moved here, but another tab may have moved it.
+        expect(editedFields({ ...filled, display_common_names: true }, filled, filled))
+            .toEqual({ display_common_names: true, scientific_name_primary: false });
+    });
 });
 
 describe('a value saved by something other than this form', () => {
