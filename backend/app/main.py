@@ -35,7 +35,7 @@ from app.services.media_integrity_scan import (
 from app.version import compose_app_version, normalize_app_branch
 from app.models.classifier_reports import ClassifierHealthReport
 from app.services.mqtt_service import mqtt_service
-from app.services.service_connections import frigate_reachability
+from app.services.service_connections import current_frigate_reachability
 from app.services.classifier_service import (
     CLASSIFIER_ACCEL_PROBE_TTL_SECONDS,
     get_classifier,
@@ -1388,6 +1388,7 @@ def build_health_payload(files: HealthFileReadings) -> dict[str, object]:
     startup_started_at = getattr(app.state, "startup_started_at", None)
     classifier_health = files["ml"]
     mqtt_health = mqtt_service.get_status()
+    frigate_api = current_frigate_reachability()
     video_health = auto_video_classifier.get_status()
     high_quality_snapshot_health = high_quality_snapshot_service.get_status()
     notification_dispatch_health = notification_dispatcher.get_status()
@@ -1436,7 +1437,7 @@ def build_health_payload(files: HealthFileReadings) -> dict[str, object]:
             "kept_copies": media_cache.kept_copies_count,
         },
         "mqtt": mqtt_health,
-        "frigate_api": {"state": frigate_reachability.state, "last_failure": frigate_reachability.last_failure},
+        "frigate_api": {"state": frigate_api.state, "last_failure": frigate_api.last_failure},
         "video_classifier": video_health,
         "high_quality_snapshots": high_quality_snapshot_health,
         "notification_dispatcher": notification_dispatch_health,
@@ -1473,7 +1474,7 @@ def build_health_payload(files: HealthFileReadings) -> dict[str, object]:
         or not media_cache.available
         # No new detection can arrive without the broker, and none can be saved without Frigate.
         or mqtt_health.get("connection_state") in {"disconnected", "not_configured"}
-        or frigate_reachability.state == "unreachable"
+        or frigate_api.state == "unreachable"
     ):
         health["status"] = "degraded"
 

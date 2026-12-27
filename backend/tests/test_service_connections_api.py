@@ -360,3 +360,70 @@ async def test_a_reading_cancelled_mid_probe_records_nothing_and_frees_the_next_
     finally:
         await mock_client.aclose()
     assert result.frigate.state == "reachable"
+
+
+@pytest.mark.asyncio
+async def test_a_slow_request_that_fails_late_does_not_overrule_a_newer_answer(monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(service_connections, "_refresh_frigate_reading", REAL_REFRESH)
+    monkeypatch.setattr(settings.frigate, "frigate_url", "http://frigate-a:5000")
+    give_up = asyncio.Event()
+
+    async def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/slow":
+            await give_up.wait()
+            raise httpx.ReadTimeout("timed out", request=request)
+        return httpx.Response(200, json="0.16.0")
+
+    mock_client = _frigate_answering(monkeypatch, answer)
+    try:
+        slow = asyncio.create_task(frigate_client.get("slow"))
+        await asyncio.sleep(0.01)
+        # The owner tries another address, then goes back.
+        for address in ("http://frigate-b:5000", "http://frigate-a:5000"):
+            settings.frigate.frigate_url = address
+            result = await service_connections.collect_service_connections(refresh_frigate=True)
+            assert result.frigate.state == "reachable"
+        give_up.set()
+        with pytest.raises(httpx.ReadTimeout):
+            await slow
+    finally:
+        await mock_client.aclose()
+
+    assert service_connections.current_frigate_reachability().state == "reachable"
+
+
+@pytest.mark.asyncio
+async def test_an_address_changed_while_it_is_being_checked_is_checked_too(monkeypatch):
+    monkeypatch.setattr(service_connections, "_refresh_frigate_reading", REAL_REFRESH)
+    monkeypatch.setattr(settings.frigate, "frigate_url", "http://frigate-old:5000")
+    asked: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.host)
+        settings.frigate.frigate_url = "http://frigate-new:5000"
+        if request.url.host == "frigate-old":
+            raise httpx.ConnectError("no such host", request=request)
+        return httpx.Response(200, json="0.16.0")
+
+    mock_client = _frigate_answering(monkeypatch, answer)
+    try:
+        result = await service_connections.collect_service_connections(refresh_frigate=True)
+    finally:
+        await mock_client.aclose()
+
+    assert asked == ["frigate-old", "frigate-new"]
+    assert (result.frigate.url, result.frigate.state) == ("http://frigate-new:5000", "reachable")
+
+
+@pytest.mark.asyncio
+async def test_health_drops_the_failure_of_an_address_that_was_replaced(client, monkeypatch):
+    app.state.startup_warnings = []
+    monkeypatch.setattr(settings.frigate, "frigate_url", "http://frigate-bad:5000")
+    service_connections.current_frigate_reachability().record_failure("connection", datetime.now(timezone.utc))
+    assert (await client.get("/health")).json()["frigate_api"]["state"] == "unreachable"
+
+    settings.frigate.frigate_url = "http://frigate-good:5000"
+
+    assert (await client.get("/health")).json()["frigate_api"] == {"state": "unchecked", "last_failure": None}

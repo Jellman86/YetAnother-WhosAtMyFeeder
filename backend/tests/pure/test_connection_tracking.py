@@ -181,3 +181,21 @@ def test_frigate_tracker_keeps_its_reading_while_the_address_is_the_same():
     tracker.measuring("http://frigate:5000")
 
     assert tracker.state == "reachable"
+
+
+def test_frigate_tracker_treats_a_trailing_slash_as_the_same_address():
+    tracker = FrigateReachabilityTracker()
+    tracker.measuring("http://frigate:5000/")
+    tracker.record_response(200, T0)
+
+    tracker.measuring("http://frigate:5000")
+
+    assert tracker.state == "reachable"
+
+
+def test_frigate_tracker_newer_requests_outrank_older_ones_that_finish_late():
+    tracker = FrigateReachabilityTracker()
+    assert tracker.supersedes(20.0)
+    assert not tracker.supersedes(10.0)
+    assert tracker.supersedes(20.0)
+    assert tracker.supersedes(21.0)

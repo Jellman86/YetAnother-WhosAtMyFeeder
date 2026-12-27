@@ -43,11 +43,37 @@ def test_a_variable_set_to_nothing_undoes_a_saved_password_too():
 
 
 def test_the_variable_named_is_the_one_that_is_set():
-    at_start = {"classification": {"inference_provider": "cpu"}, "frigate": {"recording_frame_delay_seconds": 12}}
-    current = {"classification": {"inference_provider": "auto"}, "frigate": {"recording_frame_delay_seconds": 20}}
-    environ = {"CLASSIFICATION__INFERENCE_PROVIDER": "cpu", "RECORDING_FRAME_READY_SECONDS": "12"}
+    at_start = {"classification": {"inference_provider": "cuda"}}
+    current = {"classification": {"inference_provider": "auto"}}
+    legacy = {"CLASSIFICATION__INFERENCE_PROVIDER": "", "CLASSIFICATION__USE_CUDA": "true"}
 
-    assert find_settings_undone_at_restart(current, at_start, environ) == [
-        "CLASSIFICATION__INFERENCE_PROVIDER",
-        "RECORDING_FRAME_READY_SECONDS",
-    ]
+    assert find_settings_undone_at_restart(current, at_start, legacy) == ["CLASSIFICATION__USE_CUDA"]
+    assert find_settings_undone_at_restart(
+        current, at_start, {**legacy, "CLASSIFICATION__INFERENCE_PROVIDER": "cuda"}
+    ) == ["CLASSIFICATION__INFERENCE_PROVIDER"]
+
+
+def test_an_older_variable_that_a_saved_value_outranks_is_not_named():
+    # RECORDING_FRAME_READY_SECONDS only fills in the default; config.json wins over it.
+    at_start = _with(recording_frame_delay_seconds=12)
+    current = _with(recording_frame_delay_seconds=20)
+
+    assert find_settings_undone_at_restart(current, at_start, {"RECORDING_FRAME_READY_SECONDS": "12"}) == []
+
+
+def test_the_same_value_tidied_by_a_save_is_not_a_change():
+    at_start = {
+        "frigate": {"frigate_url": "http://frigate:5000/", "refill_topic": " feeder/refill "},
+        "ha_weather": {"base_url": ""},
+    }
+    current = {
+        "frigate": {"frigate_url": "http://frigate:5000", "refill_topic": "feeder/refill"},
+        "ha_weather": {"base_url": None},
+    }
+    environ = {
+        "FRIGATE__FRIGATE_URL": "http://frigate:5000/",
+        "FRIGATE__REFILL_TOPIC": " feeder/refill ",
+        "HA_WEATHER__BASE_URL": "",
+    }
+
+    assert find_settings_undone_at_restart(current, at_start, environ) == []

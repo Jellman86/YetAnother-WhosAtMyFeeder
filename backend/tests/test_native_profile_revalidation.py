@@ -701,7 +701,8 @@ async def test_revalidation_retires_cpu_recovery_and_restores_status_health_and_
             "media_cache",
             SimpleNamespace(available=True, unavailable_reason=None, set_aside_pending_count=0, kept_copies_count=0),
         )
-        monkeypatch.setattr(app_main, "frigate_reachability", SimpleNamespace(state="reachable", last_failure=None))
+        reachable = SimpleNamespace(state="reachable", last_failure=None)
+        monkeypatch.setattr(app_main, "current_frigate_reachability", lambda: reachable)
         monkeypatch.setattr(app_main.app.state, "startup_warnings", [], raising=False)
 
         pre_http_health = app_main.build_health_payload(

@@ -60,13 +60,25 @@ async def _refresh_frigate_reading(now: datetime) -> None:
             )
 
 
+def current_frigate_reachability() -> FrigateReachabilityTracker:
+    """What is known about the Frigate address saved now, and nothing about one it replaced."""
+    frigate_reachability.measuring(settings.frigate.frigate_url or "")
+    return frigate_reachability
+
+
 async def collect_service_connections(*, refresh_frigate: bool) -> ServiceConnectionsResponse:
     from app.services.mqtt_service import mqtt_service
 
     now = datetime.now(timezone.utc)
-    frigate_reachability.measuring(settings.frigate.frigate_url)
-    if refresh_frigate and (settings.frigate.frigate_url or "").strip():
-        await _refresh_frigate_reading(now)
+    if refresh_frigate:
+        # A second pass only when the address was changed while the first was being asked.
+        for _ in range(2):
+            address = settings.frigate.frigate_url
+            current_frigate_reachability()
+            if (address or "").strip():
+                await _refresh_frigate_reading(now)
+            if settings.frigate.frigate_url == address:
+                break
     availability: FrigateAvailability = mqtt_service.frigate_availability()
     # Addresses and errors are typed or produced from owner input and can carry credentials; this
     # reading is shown, exported in diagnostics bundles and logged, so none of it goes out raw.
@@ -79,7 +91,7 @@ async def collect_service_connections(*, refresh_frigate: bool) -> ServiceConnec
         mqtt = mqtt.model_copy(update={"last_error": redact_connection_error(mqtt.last_error, secrets)})
     return ServiceConnectionsResponse(
         mqtt=mqtt,
-        frigate=frigate_reachability.snapshot(
+        frigate=current_frigate_reachability().snapshot(
             url=redact_address(settings.frigate.frigate_url or "", secrets), availability=availability
         ),
         generated_at=serialize_api_datetime(datetime.now(timezone.utc)) or "",

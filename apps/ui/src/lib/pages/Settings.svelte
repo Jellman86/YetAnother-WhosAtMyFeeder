@@ -2320,6 +2320,7 @@
     async function handleImportConfigBackup(file: File) {
         if (file.size > MAX_CONFIG_BACKUP_BYTES) {
             configImportFeedback = null;
+            keptImportNotes.keep(null);
             notify('error', $_('settings.data.config_backup_import_error', {
                 default: 'Could not import the settings backup. Check the file and try again.'
             }));

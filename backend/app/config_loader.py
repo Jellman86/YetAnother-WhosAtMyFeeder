@@ -519,18 +519,17 @@ def _environment_variables_by_field(config: dict[str, Any], env: Mapping[str, st
                 continue
             if section == "auth" and key == "session_version":
                 continue
-            env_keys = [f"{prefix}__{key.upper()}"]
-            if section == "frigate" and key == "recording_frame_delay_seconds":
-                env_keys.append("RECORDING_FRAME_READY_SECONDS")
-            env_key = next((name for name in env_keys if name in env), None)
-            if env_key is not None:
+            env_key = f"{prefix}__{key.upper()}"
+            if env_key in env:
                 pinned[f"{section}.{key}"] = env_key
 
     classification = config.get("classification")
     if isinstance(classification, dict):
         for key in classification:
-            env_key = next((name for name in CLASSIFICATION_ENV_OVERRIDES.get(key, ()) if name in env), None)
-            if env_key is not None:
+            names = [name for name in CLASSIFICATION_ENV_OVERRIDES.get(key, ()) if name in env]
+            if names:
+                # An empty provider falls through to the older variable, as it does when loading.
+                env_key = next((name for name in names if env[name]), names[0])
                 pinned[f"classification.{key}"] = env_key
 
     notifications = config.get("notifications")
@@ -567,6 +566,11 @@ def _field_value(config: dict[str, Any], dotted_field: str) -> Any:
     return value
 
 
+def _as_saved(value: Any) -> Any:
+    """A value as a save would write it: no trailing slash or stray space, and empty for none."""
+    return value.strip().rstrip("/") if isinstance(value, str) else "" if value is None else value
+
+
 def find_settings_undone_at_restart(
     current: dict[str, Any], at_start: dict[str, Any], environ: Mapping[str, str] | None = None
 ) -> list[str]:
@@ -581,7 +585,7 @@ def find_settings_undone_at_restart(
         {
             env_key
             for field, env_key in _environment_variables_by_field(current, env).items()
-            if _field_value(current, field) != _field_value(at_start, field)
+            if _as_saved(_field_value(current, field)) != _as_saved(_field_value(at_start, field))
         }
     )
 
