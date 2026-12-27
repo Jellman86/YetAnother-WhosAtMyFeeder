@@ -1,4 +1,5 @@
 {
+  "undone_at_restart": "Ihre gespeicherten Werte gehen beim Neustart des YA-WAMF-Containers verloren, weil Ihre Compose-Datei oder .env ebenfalls Folgendes setzt: {variables}. Ändern Sie die Werte auch dort.",
   "title": "Einstellungen",
   "subtitle": "Konfigurieren und verwalten Sie Ihre YA-WAMF-Instanz",
   "load_failed": "Ihre Einstellungen konnten nicht gelesen werden, daher wird nichts zum Bearbeiten angezeigt. Prüfen Sie, ob das YA-WAMF-Backend läuft, und versuchen Sie es erneut.",
@@ -62,7 +63,7 @@
     "config_backup_restore_note": "Der Import einer Sicherung ohne Geheimnisse ändert nur allgemeine Einstellungen. Diese Installation behält ihre eigenen Adressen, Kameras, ihren Standort, die Anmeldung, Passwörter und Tokens. Verwenden Sie für den Umzug auf eine neue Installation eine vollständige Sicherung und führen Sie danach „Verpasste Besuche“ aus, um Ihren Verlauf aus Frigate wiederherzustellen.",
     "config_backup_export_confirm": "Diese Sicherung enthält Passwörter, API-Schlüssel, Webhooks und Tokens im Klartext. Möchten Sie sie an einem sicheren Ort speichern?",
     "config_backup_export_confirm_button": "Einstellungen exportieren",
-    "config_backup_import_confirm": "Durch den Import dieser Sicherung werden die aktuellen YA-WAMF-Einstellungen ersetzt. Diese Installation behält ihre eigenen Signaturschlüssel sowie den Schlüssel für gespeicherte OAuth-Tokens und übernimmt vorhandene Geheimnisse beim Import einer geschwärzten Sicherung. Wenn sich die Anmeldedaten ändern, werden aktive Sitzungen abgemeldet und Sie müssen sich erneut anmelden. Möchten Sie fortfahren?",
+    "config_backup_import_confirm": "Der Import dieser Datei ersetzt die aktuellen YA-WAMF-Einstellungen. Eine vollständige Sicherung ersetzt auch die Verbindungen, Kameras, den Standort und die Anmeldung dieser Installation; ändert sich die Anmeldung, werden alle abgemeldet und Sie müssen sich erneut anmelden. Eine ohne Geheimnisse exportierte Datei lässt diese unverändert. Fortfahren?",
     "config_backup_import_confirm_button": "Einstellungen ersetzen",
     "config_backup_exported": "Einstellungssicherung exportiert.",
     "config_backup_exported_redacted": "Einstellungssicherung ohne Geheimnisse exportiert.",

@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from typing import Optional
 from app.config import settings
 from app.models.garden_motion import MOTION_RECORDING_BYTE_LIMIT
+from app.models.service_connections import FrigateFailureKind
 from app.services.frigate_readiness import (
     FRIGATE_NOT_READY,
     NOT_READY_CONNECTION,
@@ -101,19 +102,30 @@ class FrigateClient:
         client = self._get_client()
         return await self._recorded(client.post(url, json=json, headers=self._get_headers(), timeout=timeout))
 
-    @staticmethod
-    async def _recorded(request: Awaitable[httpx.Response]) -> httpx.Response:
+    async def _recorded(self, request: Awaitable[httpx.Response]) -> httpx.Response:
         """Note whether Frigate answered, so Health reports what the last request saw."""
+        asked = self.base_url
         try:
             response = await request
         except httpx.TimeoutException:
-            frigate_reachability.record_failure("timeout", datetime.now(timezone.utc))
+            self._record_failure(asked, "timeout")
             raise
         except httpx.RequestError:
-            frigate_reachability.record_failure("connection", datetime.now(timezone.utc))
+            self._record_failure(asked, "connection")
             raise
-        frigate_reachability.record_response(response.status_code, datetime.now(timezone.utc))
+        self._record_response(asked, response.status_code)
         return response
+
+    def _record_response(self, asked: str, status_code: int) -> None:
+        # The address can change while a request waits; the old address says nothing about the new one.
+        if asked == self.base_url:
+            frigate_reachability.measuring(asked)
+            frigate_reachability.record_response(status_code, datetime.now(timezone.utc))
+
+    def _record_failure(self, asked: str, kind: FrigateFailureKind) -> None:
+        if asked == self.base_url:
+            frigate_reachability.measuring(asked)
+            frigate_reachability.record_failure(kind, datetime.now(timezone.utc))
 
     async def _answers_readiness_check(self) -> bool:
         """Whether Frigate's API is up. A refused token is still an answer: that is a
@@ -187,13 +199,14 @@ class FrigateClient:
         max_bytes: int = 16 * 1024 * 1024,
     ) -> tuple[Optional[bytes], Optional[str]]:
         """Stream a Frigate snapshot with a hard byte ceiling so oversized bodies are never buffered."""
-        url = f"{self.base_url}/api/events/{event_id}/snapshot.jpg"
+        asked = self.base_url
+        url = f"{asked}/api/events/{event_id}/snapshot.jpg"
         params = {"crop": 1 if crop else 0, "quality": quality}
         headers = {**self._get_headers(), "Accept-Encoding": "identity"}
         client = self._get_client()
         try:
             async with client.stream("GET", url, params=params, headers=headers, timeout=timeout) as resp:
-                frigate_reachability.record_response(resp.status_code, datetime.now(timezone.utc))
+                self._record_response(asked, resp.status_code)
                 if resp.status_code == 404:
                     log.debug("Snapshot not found", event_id=event_id)
                     return None, "snapshot_not_found"
@@ -233,11 +246,11 @@ class FrigateClient:
                     buf.extend(chunk)
                 return bytes(buf), None
         except httpx.TimeoutException:
-            frigate_reachability.record_failure("timeout", datetime.now(timezone.utc))
+            self._record_failure(asked, "timeout")
             log.warning("Snapshot fetch timed out", event_id=event_id)
             return None, "snapshot_timeout"
         except httpx.RequestError as e:
-            frigate_reachability.record_failure("connection", datetime.now(timezone.utc))
+            self._record_failure(asked, "connection")
             log.error("Error fetching snapshot", event_id=event_id, error=safe_connection_error(e))
             return None, "snapshot_request_error"
         except Exception as e:

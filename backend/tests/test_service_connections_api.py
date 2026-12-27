@@ -106,6 +106,47 @@ async def test_a_stale_frigate_reading_is_refreshed(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_a_new_frigate_address_is_measured_rather_than_given_the_old_ones_answer(monkeypatch):
+    # The setup wizard shows a wrong default address first; the owner corrects it within the minute.
+    monkeypatch.setattr(service_connections, "_refresh_frigate_reading", REAL_REFRESH)
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "frigate":
+            raise httpx.ConnectError("Name or service not known", request=request)
+        return httpx.Response(200, json="0.16.0")
+
+    mock_client = _frigate_answering(monkeypatch, answer)
+    try:
+        monkeypatch.setattr(settings.frigate, "frigate_url", "http://frigate:5000")
+        before = await service_connections.collect_service_connections(refresh_frigate=True)
+        monkeypatch.setattr(settings.frigate, "frigate_url", "http://my-frigate:5000")
+        after = await service_connections.collect_service_connections(refresh_frigate=True)
+    finally:
+        await mock_client.aclose()
+
+    assert before.frigate.state == "unreachable"
+    assert after.frigate.state == "reachable"
+
+
+@pytest.mark.asyncio
+async def test_a_late_answer_from_the_old_frigate_address_is_not_recorded(monkeypatch):
+    monkeypatch.setattr(settings.frigate, "frigate_url", "http://frigate:5000")
+
+    def replaced_while_waiting(request: httpx.Request) -> httpx.Response:
+        settings.frigate.frigate_url = "http://my-frigate:5000"
+        raise httpx.ConnectTimeout("slow", request=request)
+
+    mock_client = _frigate_answering(monkeypatch, replaced_while_waiting)
+    try:
+        with pytest.raises(httpx.ConnectTimeout):
+            await frigate_client.get("api/version")
+    finally:
+        await mock_client.aclose()
+
+    assert service_connections.frigate_reachability.state == "unchecked"
+
+
+@pytest.mark.asyncio
 async def test_frigate_requests_record_what_they_saw(monkeypatch):
     mock_client = _frigate_answering(monkeypatch, lambda request: httpx.Response(404))
     try:

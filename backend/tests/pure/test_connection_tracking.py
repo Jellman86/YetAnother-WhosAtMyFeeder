@@ -158,3 +158,26 @@ def test_frigate_tracker_announces_only_state_changes():
     tracker.record_response(200, T0)
     tracker.record_response(200, T0)
     assert changes == ["unreachable", "reachable"]
+
+
+def test_frigate_tracker_forgets_a_reading_of_an_address_that_was_replaced():
+    changes: list[str] = []
+    tracker = FrigateReachabilityTracker(on_change=lambda: changes.append(tracker.state))
+    tracker.measuring("http://frigate:5000")
+    tracker.record_failure("connection", T0)
+
+    tracker.measuring("http://192.0.2.10:5000")
+
+    assert tracker.state == "unchecked"
+    assert tracker.age_seconds(T0) is None
+    assert tracker.last_failure is None
+
+
+def test_frigate_tracker_keeps_its_reading_while_the_address_is_the_same():
+    tracker = FrigateReachabilityTracker()
+    tracker.measuring("http://frigate:5000")
+    tracker.record_response(200, T0)
+
+    tracker.measuring("http://frigate:5000")
+
+    assert tracker.state == "reachable"

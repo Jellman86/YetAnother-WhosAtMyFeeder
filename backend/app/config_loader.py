@@ -501,18 +501,13 @@ _TOP_LEVEL_ENV_MAP: dict[str, str] = {
 }
 
 
-def find_env_overridden_fields(config: dict[str, Any], environ: Mapping[str, str] | None = None) -> list[str]:
-    """Return dotted config field paths currently pinned by environment variables.
-
-    Environment variables take precedence over config.json on startup, so an
-    import reports any overlapping fields to the owner.
-    """
-    env = os.environ if environ is None else environ
-    overridden: set[str] = set()
+def _environment_variables_by_field(config: dict[str, Any], env: Mapping[str, str]) -> dict[str, str]:
+    """The variable that is set for each dotted config field, for the fields one is set for."""
+    pinned: dict[str, str] = {}
 
     for field, env_key in _TOP_LEVEL_ENV_MAP.items():
         if field in config and env_key in env:
-            overridden.add(field)
+            pinned[field] = env_key
 
     for section in _FLAT_ENV_SECTIONS:
         section_data = config.get(section)
@@ -524,19 +519,19 @@ def find_env_overridden_fields(config: dict[str, Any], environ: Mapping[str, str
                 continue
             if section == "auth" and key == "session_version":
                 continue
+            env_keys = [f"{prefix}__{key.upper()}"]
             if section == "frigate" and key == "recording_frame_delay_seconds":
-                if "FRIGATE__RECORDING_FRAME_DELAY_SECONDS" in env or "RECORDING_FRAME_READY_SECONDS" in env:
-                    overridden.add("frigate.recording_frame_delay_seconds")
-                continue
-            if f"{prefix}__{key.upper()}" in env:
-                overridden.add(f"{section}.{key}")
+                env_keys.append("RECORDING_FRAME_READY_SECONDS")
+            env_key = next((name for name in env_keys if name in env), None)
+            if env_key is not None:
+                pinned[f"{section}.{key}"] = env_key
 
     classification = config.get("classification")
     if isinstance(classification, dict):
         for key in classification:
-            env_keys = CLASSIFICATION_ENV_OVERRIDES.get(key, ())
-            if any(env_key in env for env_key in env_keys):
-                overridden.add(f"classification.{key}")
+            env_key = next((name for name in CLASSIFICATION_ENV_OVERRIDES.get(key, ()) if name in env), None)
+            if env_key is not None:
+                pinned[f"classification.{key}"] = env_key
 
     notifications = config.get("notifications")
     if isinstance(notifications, dict):
@@ -544,15 +539,51 @@ def find_env_overridden_fields(config: dict[str, Any], environ: Mapping[str, str
             sub_data = notifications.get(sub)
             if not isinstance(sub_data, dict):
                 continue
-            sub_prefix = f"NOTIFICATIONS__{sub.upper()}"
             for key in sub_data:
-                if f"{sub_prefix}__{key.upper()}" in env:
-                    overridden.add(f"notifications.{sub}.{key}")
+                env_key = f"NOTIFICATIONS__{sub.upper()}__{key.upper()}"
+                if env_key in env:
+                    pinned[f"notifications.{sub}.{key}"] = env_key
         for key in _NOTIFICATION_TOP_ENV_KEYS:
-            if key in notifications and f"NOTIFICATIONS__{key.upper()}" in env:
-                overridden.add(f"notifications.{key}")
+            env_key = f"NOTIFICATIONS__{key.upper()}"
+            if key in notifications and env_key in env:
+                pinned[f"notifications.{key}"] = env_key
 
-    return sorted(overridden)
+    return pinned
+
+
+def find_env_overridden_fields(config: dict[str, Any], environ: Mapping[str, str] | None = None) -> list[str]:
+    """Return dotted config field paths currently pinned by environment variables.
+
+    Environment variables take precedence over config.json on startup, so an
+    import reports any overlapping fields to the owner.
+    """
+    return sorted(_environment_variables_by_field(config, os.environ if environ is None else environ))
+
+
+def _field_value(config: dict[str, Any], dotted_field: str) -> Any:
+    value: Any = config
+    for part in dotted_field.split("."):
+        value = value.get(part) if isinstance(value, dict) else None
+    return value
+
+
+def find_settings_undone_at_restart(
+    current: dict[str, Any], at_start: dict[str, Any], environ: Mapping[str, str] | None = None
+) -> list[str]:
+    """Name the environment variables whose value will replace a choice made since the app started.
+
+    ``at_start`` is the configuration as it was loaded, so for a field with a variable set it holds
+    that variable's value. The stock Compose file sets the Frigate and broker addresses, which is
+    how an address corrected in the setup wizard was lost at the next container update.
+    """
+    env = os.environ if environ is None else environ
+    return sorted(
+        {
+            env_key
+            for field, env_key in _environment_variables_by_field(current, env).items()
+            if _field_value(current, field) != _field_value(at_start, field)
+        }
+    )
 
 
 def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:

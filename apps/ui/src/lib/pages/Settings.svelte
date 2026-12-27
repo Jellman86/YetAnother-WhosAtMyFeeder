@@ -87,6 +87,7 @@
     import { formatTerminalBackfillMessage, isBackfillTerminalTransition } from '../backfill/terminal-message';
     import { _, json, locale } from 'svelte-i18n';
     import { setAppLocale } from '../i18n';
+    import UndoneAtRestart from '../components/settings/UndoneAtRestart.svelte';
     import SettingsTabs from '../components/settings/SettingsTabs.svelte';
     import type { SettingsSearchLanding } from '../components/settings/SettingsSearch.svelte';
     import { settingsSearchEntry, settingsSearchSection, type SettingsSearchEntry } from '../settings/settings-search-index';
@@ -2315,7 +2316,7 @@
         const confirmed = await confirmAction({
             title: $_('settings.data.config_backup_import', { default: 'Import settings' }),
             message: $_('settings.data.config_backup_import_confirm', {
-                default: 'Importing this backup replaces the current YA-WAMF settings. This install keeps its own signing keys and stored OAuth token key, and preserves existing secrets when importing a redacted backup. If sign-in credentials change, active sessions will be signed out and you will need to sign back in. Continue?'
+                default: "Importing this file replaces the current YA-WAMF settings. A full backup also replaces this install's connections, cameras, location and sign-in; if the sign-in changes, everyone is signed out and you will need to sign in again. A file exported without secrets leaves those as they are. Continue?"
             }),
             confirmLabel: $_('settings.data.config_backup_import_confirm_button', { default: 'Replace settings' })
         });
@@ -3728,6 +3729,7 @@
     aside={sectionAside}
 >
     {#snippet children()}
+        <UndoneAtRestart variables={settingsStore.settings?.undone_at_restart ?? []} />
         {#if activeSection === 'cameras'}
             <!-- Cameras & connection: Frigate, MQTT and the cameras -->
             <CamerasSection

@@ -1636,3 +1636,22 @@ test('connection step saves optional browser link to Frigate and refreshes setup
     await expect.poll(() => fake.requests.filter((r) => r.path === '/api/setup/state').length).toBeGreaterThan(stateReadsBefore);
     expect(errors).toEqual([]);
 });
+
+test('an address the Compose file also sets is saved with a warning that a restart undoes it', async ({ page }) => {
+    const fake = new FakeBackend({ settings: { frigate_url: 'http://frigate:5000', mqtt_server: 'mqtt', undone_at_restart: [] } });
+    await openRerun(page, fake);
+    await openSectionFromReview(page, 'Frigate & MQTT connection');
+    const note = wizard(page).locator('[data-undone-at-restart]');
+    await expect(wizard(page).getByLabel('Frigate URL', { exact: true })).toHaveValue('http://frigate:5000');
+    await expect(note).toHaveCount(0);
+
+    // What the server answers once the saved address differs from the one it started with.
+    fake.settings.undone_at_restart = ['CLASSIFICATION__INFERENCE_PROVIDER', 'FRIGATE__FRIGATE_URL'];
+    await wizard(page).getByLabel('Frigate URL', { exact: true }).fill('http://192.0.2.10:5000');
+    await wizard(page).getByRole('button', { name: 'Save & test connection' }).click();
+
+    await expect(note).toContainText('FRIGATE__FRIGATE_URL');
+    await expect(note).toContainText('Compose file or .env');
+    await expect(note).not.toContainText('INFERENCE_PROVIDER');
+    await expect(continueButton(page)).toBeEnabled();
+});

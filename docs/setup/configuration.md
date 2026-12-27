@@ -1,7 +1,10 @@
 # Configuration
 
 Configure YA-WAMF under **Settings**. Saved choices persist in `/config/config.json`;
-supported [environment overrides](environment-variables.md) take precedence on restart.
+supported [environment overrides](environment-variables.md) take precedence on restart. The supplied
+Compose file sets the Frigate address and the MQTT broker, port and sign-in this way. If you change
+one of those in the setup wizard or in Settings, YA-WAMF uses it at once and names the variable to
+change in your Compose file or `.env` too, because otherwise the next restart brings the old value back.
 
 ## How Settings is laid out
 

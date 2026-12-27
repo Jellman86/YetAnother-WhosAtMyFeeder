@@ -64,6 +64,7 @@ async def collect_service_connections(*, refresh_frigate: bool) -> ServiceConnec
     from app.services.mqtt_service import mqtt_service
 
     now = datetime.now(timezone.utc)
+    frigate_reachability.measuring(settings.frigate.frigate_url)
     if refresh_frigate and (settings.frigate.frigate_url or "").strip():
         await _refresh_frigate_reading(now)
     availability: FrigateAvailability = mqtt_service.frigate_availability()

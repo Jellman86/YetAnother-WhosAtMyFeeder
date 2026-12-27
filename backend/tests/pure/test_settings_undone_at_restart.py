@@ -1,0 +1,53 @@
+"""Which saved choices a container's own environment will undo when it next starts."""
+
+from app.config_loader import find_settings_undone_at_restart
+
+STOCK_COMPOSE = {
+    "FRIGATE__FRIGATE_URL": "http://frigate:5000",
+    "FRIGATE__MQTT_SERVER": "mqtt",
+    "FRIGATE__MQTT_PASSWORD": "",
+}
+AT_START = {
+    "frigate": {"frigate_url": "http://frigate:5000", "mqtt_server": "mqtt", "mqtt_password": "", "camera": []},
+    "date_format": "locale",
+}
+
+
+def _with(**frigate):
+    return {**AT_START, "frigate": {**AT_START["frigate"], **frigate}}
+
+
+def test_an_address_corrected_in_the_app_is_undone_by_the_compose_file():
+    current = _with(frigate_url="http://192.0.2.10:5000")
+
+    assert find_settings_undone_at_restart(current, AT_START, STOCK_COMPOSE) == ["FRIGATE__FRIGATE_URL"]
+
+
+def test_nothing_is_undone_while_the_app_agrees_with_the_environment():
+    assert find_settings_undone_at_restart(AT_START, AT_START, STOCK_COMPOSE) == []
+
+
+def test_a_choice_the_environment_does_not_make_is_kept():
+    current = {**_with(camera=["feeder"]), "date_format": "ymd"}
+
+    assert find_settings_undone_at_restart(current, AT_START, STOCK_COMPOSE) == []
+
+
+def test_a_variable_set_to_nothing_undoes_a_saved_password_too():
+    # Compose passes MQTT_PASSWORD through as an empty value, and an empty value still wins.
+    current = _with(mqtt_password="typed-in-the-wizard")
+
+    undone = find_settings_undone_at_restart(current, AT_START, STOCK_COMPOSE)
+
+    assert undone == ["FRIGATE__MQTT_PASSWORD"]
+
+
+def test_the_variable_named_is_the_one_that_is_set():
+    at_start = {"classification": {"inference_provider": "cpu"}, "frigate": {"recording_frame_delay_seconds": 12}}
+    current = {"classification": {"inference_provider": "auto"}, "frigate": {"recording_frame_delay_seconds": 20}}
+    environ = {"CLASSIFICATION__INFERENCE_PROVIDER": "cpu", "RECORDING_FRAME_READY_SECONDS": "12"}
+
+    assert find_settings_undone_at_restart(current, at_start, environ) == [
+        "CLASSIFICATION__INFERENCE_PROVIDER",
+        "RECORDING_FRAME_READY_SECONDS",
+    ]

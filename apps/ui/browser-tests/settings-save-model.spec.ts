@@ -310,3 +310,13 @@ test('a refused value inside a collapsed Advanced section on another tab opens i
     await expect(tabLink(page, 'Cameras & connection')).toHaveAttribute('aria-current', 'page');
     await expect(page.locator('#recording-clip-before')).toBeFocused();
 });
+
+test('Settings says which saved values the container environment undoes at a restart', async ({ page }) => {
+    await openSettings(page, { undone_at_restart: ['FRIGATE__MQTT_SERVER'] });
+    await expect(page.locator('[data-undone-at-restart]')).toContainText('FRIGATE__MQTT_SERVER');
+});
+
+test('Settings warns of nothing while its values match the container environment', async ({ page }) => {
+    await openSettings(page, { undone_at_restart: [] });
+    await expect(page.locator('[data-undone-at-restart]')).toHaveCount(0);
+});

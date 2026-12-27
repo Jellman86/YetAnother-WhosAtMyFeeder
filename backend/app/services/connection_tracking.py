@@ -91,6 +91,13 @@ class FrigateReachabilityTracker:
         self.last_success_at: datetime | None = None
         self.last_failure_at: datetime | None = None
         self.last_failure: FrigateFailureKind | None = None
+        self._address: str | None = None
+
+    def measuring(self, address: str) -> None:
+        """Name the address the next readings are of; a reading of another address is dropped."""
+        if self._address is not None and self._address != address:
+            self.reset()
+        self._address = address
 
     def _set_state(self, state: FrigateApiState) -> None:
         if state == self.state:
