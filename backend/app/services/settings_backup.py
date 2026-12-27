@@ -43,26 +43,59 @@ INSTALLATION_BOUND_PATHS: tuple[tuple[str, ...], ...] = (
     ("api_key",),
 )
 
-# Secret fields that are redacted when include_secrets=False and preserved on
-# import when redacted or intentionally omitted.
-BACKUP_SECRET_PATHS: tuple[tuple[str, ...], ...] = (
-    ("frigate", "frigate_auth_token"),
-    ("frigate", "mqtt_password"),
-    ("birdweather", "station_token"),
-    ("ha_weather", "access_token"),
+# Everything that describes one install rather than how its owner likes YA-WAMF to behave: where it
+# connects and with which credentials, who may sign in or look, where it is, whom it messages and
+# what its cameras are called. A backup without secrets leaves these out, and importing one keeps
+# the install's own. A credential and the address it is sent to are always listed together, so a
+# shared file can never point a stored credential at somebody else's server.
+OWN_INSTALL_PATHS: tuple[tuple[str, ...], ...] = (
+    *(
+        ("frigate", field)
+        for field in (
+            "frigate_url",
+            "frigate_external_url",
+            "frigate_auth_token",
+            "main_topic",
+            "camera",
+            "mqtt_server",
+            "mqtt_port",
+            "mqtt_auth",
+            "mqtt_username",
+            "mqtt_password",
+            "birdnet_enabled",
+            "birdnet_url",
+            "birdnet_external_url",
+            "audio_topic",
+            "refill_topic",
+            "camera_audio_mapping",
+            "camera_roles",
+            "garden_cameras",
+            "garden_motion_cameras",
+        )
+    ),
+    *(("location", field) for field in ("latitude", "longitude", "state", "country", "automatic")),
+    ("birdweather",),
+    ("ha_weather",),
+    ("inaturalist",),
+    ("ebird", "enabled"),
     ("ebird", "api_key"),
-    ("inaturalist", "client_id"),
-    ("inaturalist", "client_secret"),
-    ("llm", "api_key"),
-    ("notifications", "discord", "webhook_url"),
-    ("notifications", "pushover", "user_key"),
-    ("notifications", "pushover", "api_token"),
-    ("notifications", "telegram", "bot_token"),
-    ("notifications", "telegram", "chat_id"),
-    ("notifications", "email", "gmail_client_secret"),
-    ("notifications", "email", "outlook_client_secret"),
-    ("notifications", "email", "smtp_password"),
-    ("auth", "password_hash"),
+    *(("llm", field) for field in ("enabled", "provider", "model", "api_key")),
+    ("telemetry",),
+    *(("notifications", channel) for channel in ("discord", "pushover", "telegram", "email")),
+    ("notifications", "instance_url"),
+    ("notifications", "filters", "camera_filters"),
+    ("system", "trusted_proxy_hosts"),
+    ("auth",),
+    ("public_access",),
+    ("api_key",),
+)
+
+OWN_INSTALL_KEPT_NOTE = (
+    "This file has no secrets, so this install kept its own connections, sign-in and guest access, "
+    "location, cameras, notification channels and online services. Only preferences were imported."
+)
+SIGN_IN_TURNED_OFF_WARNING = (
+    "This backup turned sign-in off. Anyone who can reach YA-WAMF now has owner access until you turn it back on."
 )
 
 # Settings read only at application startup that require a container restart to
@@ -72,6 +105,21 @@ RESTART_REQUIRED_PATHS: tuple[tuple[str, ...], ...] = (
     ("system", "broadcaster_max_queue_size"),
     ("classification", "live_event_stale_drop_seconds"),
 )
+
+
+def import_consequences(current: Settings, imported: Settings) -> list[str]:
+    """What an import is about to loosen or delete, in words the owner can act on."""
+    notes: list[str] = []
+    if current.auth.enabled and not imported.auth.enabled:
+        notes.append(SIGN_IN_TURNED_OFF_WARNING)
+    before, after = current.maintenance.retention_days, imported.maintenance.retention_days
+    if after > 0 and (before <= 0 or after < before):
+        notes.append(
+            f"History is now kept for {after} days instead of {before if before > 0 else 'forever'}"
+            f"{' days' if before > 0 else ''}. The next daily cleanup permanently deletes older captures, "
+            "so change it under Storage & upkeep first if you want to keep them."
+        )
+    return notes
 
 
 def _delete_nested_key(data: dict[str, Any], path: tuple[str, ...]) -> None:
@@ -84,16 +132,12 @@ def _delete_nested_key(data: dict[str, Any], path: tuple[str, ...]) -> None:
         target.pop(path[-1], None)
 
 
-def _redact_nested_key(data: dict[str, Any], path: tuple[str, ...]) -> None:
-    target: Any = data
-    for segment in path[:-1]:
-        if not isinstance(target, dict):
-            return
-        target = target.get(segment)
-    if isinstance(target, dict) and path[-1] in target:
-        value = target[path[-1]]
-        if isinstance(value, str) and value:
-            target[path[-1]] = REDACTED_VALUE
+def _contains_redaction_marker(value: Any) -> bool:
+    if isinstance(value, dict):
+        return any(_contains_redaction_marker(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_contains_redaction_marker(item) for item in value)
+    return value == REDACTED_VALUE
 
 
 def _get_nested_attr(obj: Any, path: tuple[str, ...]) -> Any:
@@ -103,26 +147,22 @@ def _get_nested_attr(obj: Any, path: tuple[str, ...]) -> Any:
     return current
 
 
-def _set_nested_attr(obj: Any, path: tuple[str, ...], value: Any) -> None:
-    target = obj
-    for segment in path[:-1]:
-        target = getattr(target, segment)
-    setattr(target, path[-1], value)
-
-
 def build_config_backup_payload(
     current: Settings,
     *,
     config_path: Path,
     include_secrets: bool = True,
 ) -> dict[str, Any]:
-    """Serialize persisted settings into a backup envelope, stripping host-bound keys."""
+    """Serialize persisted settings into a backup envelope, stripping host-bound keys.
+
+    Without secrets the file holds preferences only, so it can be shared.
+    """
     dumped = current.model_dump(mode="json")
     for path in INSTALLATION_BOUND_PATHS:
         _delete_nested_key(dumped, path)
     if not include_secrets:
-        for path in BACKUP_SECRET_PATHS:
-            _redact_nested_key(dumped, path)
+        for path in OWN_INSTALL_PATHS:
+            _delete_nested_key(dumped, path)
 
     return {
         "format": CONFIG_BACKUP_FORMAT,
@@ -130,13 +170,16 @@ def build_config_backup_payload(
         "app": "YA-WAMF",
         "exported_at": datetime.now(timezone.utc).isoformat(),
         "includes_secrets": bool(include_secrets),
-        "config_path": str(config_path),
+        **({"config_path": str(config_path)} if include_secrets else {}),
         "config": dumped,
     }
 
 
 def extract_import_config(payload: dict[str, Any]) -> tuple[dict[str, Any], bool]:
-    """Validate backup envelope metadata and return a deep copy of the config dict plus includes_secrets."""
+    """Validate backup envelope metadata and return a deep copy of the config dict plus includes_secrets.
+
+    A file still holding a redaction marker was not written with its secrets, whatever it says.
+    """
     if not isinstance(payload, dict):
         raise HTTPException(status_code=422, detail="Invalid YA-WAMF config backup")
 
@@ -168,31 +211,47 @@ def extract_import_config(payload: dict[str, Any]) -> tuple[dict[str, Any], bool
                 status_code=422,
                 detail="Invalid YA-WAMF config backup: includes_secrets must be a boolean",
             )
-        return copy.deepcopy(config), includes_secrets
+        return copy.deepcopy(config), includes_secrets and not _contains_redaction_marker(config)
 
     if "frigate" in payload and "classification" in payload:
-        return copy.deepcopy(payload), True
+        return copy.deepcopy(payload), not _contains_redaction_marker(payload)
 
     raise HTTPException(status_code=422, detail="Invalid YA-WAMF config backup")
 
 
-def preserve_installation_and_redacted_secrets(
-    imported: Settings,
-    current: Settings,
-    *,
-    includes_secrets: bool,
-) -> None:
-    """Keep host-bound keys and preserve live secrets when the import carries redacted or omitted values."""
+def preferences_only(config: dict[str, Any]) -> dict[str, Any]:
+    """The part of a config that may move between installs."""
+    preferences = copy.deepcopy(config)
+    for path in OWN_INSTALL_PATHS:
+        _delete_nested_key(preferences, path)
+    return preferences
+
+
+def with_own_install_settings(preferences: dict[str, Any], current: Settings) -> dict[str, Any]:
+    """Complete imported preferences with everything this install must keep as its own."""
+    config = copy.deepcopy(preferences)
+    own = current.model_dump(mode="json")
+    for path in OWN_INSTALL_PATHS:
+        source: Any = own
+        target: Any = config
+        for segment in path[:-1]:
+            source = source[segment]
+            target = target.setdefault(segment, {})
+            if not isinstance(target, dict):
+                raise HTTPException(
+                    status_code=422, detail=f"Invalid YA-WAMF config backup: {segment} must be an object"
+                )
+        target[path[-1]] = source[path[-1]]
+    return config
+
+
+def keep_installation_bound_keys(imported: Settings, current: Settings) -> None:
+    """Keep the keys and identity that belong to this host, whatever the backup holds."""
     imported.auth.session_secret = current.auth.session_secret
     imported.auth.oauth_token_secret = current.auth.oauth_token_secret
     imported.auth.session_version = current.auth.session_version
     imported.telemetry.installation_id = current.telemetry.installation_id
     imported.api_key = current.api_key
-
-    for path in BACKUP_SECRET_PATHS:
-        imported_value = _get_nested_attr(imported, path)
-        if imported_value == REDACTED_VALUE or (not includes_secrets and imported_value in (None, "", REDACTED_VALUE)):
-            _set_nested_attr(imported, path, _get_nested_attr(current, path))
 
 
 def _validate_http_url_value(value: str, *, field_name: str, allow_empty: bool) -> str:

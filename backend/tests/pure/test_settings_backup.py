@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 import pytest
 from fastapi import HTTPException
 
@@ -13,12 +16,17 @@ from app.config_models import (
 )
 from app.routers import settings as settings_router
 from app.services.settings_backup import (
-    BACKUP_SECRET_PATHS,
     CONFIG_BACKUP_FORMAT,
     CONFIG_BACKUP_FORMAT_VERSION,
     diff_restart_required_fields,
     extract_import_config,
-    preserve_installation_and_redacted_secrets,
+    OWN_INSTALL_PATHS,
+    SIGN_IN_TURNED_OFF_WARNING,
+    build_config_backup_payload,
+    import_consequences,
+    keep_installation_bound_keys,
+    preferences_only,
+    with_own_install_settings,
     validate_and_normalize_imported_settings,
 )
 from app.utils.diagnostic_redaction import REDACTED_VALUE
@@ -60,38 +68,132 @@ def test_config_backup_payload_includes_unredacted_config_secrets_and_strips_ins
         settings_router.settings.api_key = original_api_key
 
 
-def test_config_backup_payload_redacts_secrets_when_include_secrets_false():
-    snapshot = settings_router.settings.model_copy(deep=True)
-    try:
-        settings_router.settings.frigate.frigate_auth_token = "frigate-tok"
-        settings_router.settings.frigate.mqtt_password = "mqtt-pw"
-        settings_router.settings.birdweather.station_token = "bw-tok"
-        settings_router.settings.ha_weather.access_token = "ha-tok"
-        settings_router.settings.ebird.api_key = "ebird-key"
-        settings_router.settings.inaturalist.client_id = "inat-id"
-        settings_router.settings.inaturalist.client_secret = "inat-secret"
-        settings_router.settings.llm.api_key = "llm-key"
-        settings_router.settings.notifications.discord.webhook_url = "https://discord.com/api/webhooks/1/secret"
-        settings_router.settings.notifications.pushover.user_key = "po-user"
-        settings_router.settings.notifications.pushover.api_token = "po-token"
-        settings_router.settings.notifications.telegram.bot_token = "tg-bot"
-        settings_router.settings.notifications.telegram.chat_id = "tg-chat"
-        settings_router.settings.notifications.email.gmail_client_secret = "gmail-secret"
-        settings_router.settings.notifications.email.outlook_client_secret = "outlook-secret"
-        settings_router.settings.notifications.email.smtp_password = "smtp-pw"
-        settings_router.settings.auth.password_hash = hash_password("SecretPass1")
+# Every text, list, map or coordinate a shared file may carry, each checked by hand for anything that
+# names a person, place, address or credential. A new setting fails the test below until it is either
+# added here or to OWN_INSTALL_PATHS.
+SHAREABLE_PATHS = {
+    "frigate": "ingest_labels classification_image_source garden_labels garden_notification_channels "
+    "garden_domestic_birds",
+    "classification": "model secondary_model_id bird_crop_detector_tier bird_crop_accurate_detector "
+    "bird_crop_inference_provider bird_crop_source_priority blocked_labels blocked_species unknown_bird_labels "
+    "range_filter_region_level inference_provider image_execution_mode live_worker_count background_worker_count "
+    "ai_pricing_json bird_model_region_override crop_model_overrides crop_source_overrides wildlife_model "
+    "wildlife_labels",
+    "maintenance": "per_kind_capacity frigate_missing_behavior media_integrity_scan_media auto_analyze_unknowns_time",
+    "media_cache": "bird_scan_mode",
+    "location": "weather_unit_system",
+    "ebird": "locale",
+    "enrichment": "mode single_provider summary_source taxonomy_source sightings_source seasonality_source "
+    "rarity_source links_sources",
+    "llm": "analysis_prompt_template conversation_prompt_template chart_prompt_template",
+    "notifications": "notification_language link_target mode",
+    "notifications.filters": "species_mode species_whitelist species_whitelist_structured species_blacklist_structured",
+    "appearance": "explorer_view font_theme color_theme",
+    "": "species_info_source date_format time_format",
+}
 
-        payload = settings_router._config_backup_payload(include_secrets=False)
-        assert payload["includes_secrets"] is False
-        cfg = payload["config"]
-        for path in BACKUP_SECRET_PATHS:
-            node = cfg
-            for part in path:
-                node = node[part]
-            assert node == REDACTED_VALUE, f"Expected {'.'.join(path)} to be redacted"
-    finally:
-        for field in Settings.model_fields:
-            setattr(settings_router.settings, field, getattr(snapshot, field))
+
+def _shared_config(source: Settings) -> dict:
+    return build_config_backup_payload(source, config_path=Path("/config/config.json"), include_secrets=False)
+
+
+def _leaves(node: dict, prefix: tuple[str, ...] = ()):
+    for key, value in node.items():
+        if isinstance(value, dict) and value and not (prefix + (key,))[-1].endswith(("_overrides", "_capacity")):
+            yield from _leaves(value, prefix + (key,))
+        else:
+            yield prefix + (key,), value
+
+
+def test_a_backup_without_secrets_carries_only_settings_reviewed_as_shareable():
+    reviewed = {
+        tuple(filter(None, section.split("."))) + (name,)
+        for section, names in SHAREABLE_PATHS.items()
+        for name in names.split()
+    }
+    shared = _shared_config(_sample_settings())["config"]
+    carried = {path for path, value in _leaves(shared) if not isinstance(value, (bool, int, float))}
+
+    assert carried == reviewed
+
+
+def test_a_backup_without_secrets_never_contains_addresses_people_places_or_credentials():
+    source = _sample_settings()
+    private = {
+        "http://admin:hunter2@frigate.lan:5000": lambda v: setattr(source.frigate, "frigate_url", v),
+        "http://u:pw2@ha.lan:8123": lambda v: setattr(source.ha_weather, "base_url", v),
+        "broker.lan": lambda v: setattr(source.frigate, "mqtt_server", v),
+        "childs-bedroom": lambda v: setattr(source.frigate, "camera", [v]),
+        "nursery-microphone": lambda v: setattr(source.frigate, "camera_audio_mapping", {"cam": v}),
+        "51.50123": lambda v: setattr(source.location, "latitude", float(v)),
+        "-0.14189": lambda v: setattr(source.inaturalist, "default_longitude", float(v)),
+        "owner@example.org": lambda v: setattr(source.notifications.email, "to_email", v),
+        "smtp.example.org": lambda v: setattr(source.notifications.email, "smtp_host", v),
+        "https://birds.example.org": lambda v: setattr(source.public_access, "external_base_url", v),
+        "llm-key": lambda v: setattr(source.llm, "api_key", v),
+        "ebird-key": lambda v: setattr(source.ebird, "api_key", v),
+        "bot-token": lambda v: setattr(source.notifications.telegram, "bot_token", v),
+        "owner-name": lambda v: setattr(source.auth, "username", v),
+    }
+    for value, assign in private.items():
+        assign(value)
+
+    text = json.dumps(_shared_config(source))
+
+    assert [value for value in private if value in text] == []
+
+
+def test_preferences_take_the_files_values_and_everything_else_stays_this_installs_own():
+    current = _sample_settings()
+    current.frigate.frigate_auth_token = "live-token"
+    current.auth.enabled = True
+    current.auth.password_hash = hash_password("HostPass123")
+    template = _sample_settings()
+    template.frigate.frigate_url = "http://other.example"
+    template.auth.enabled = False
+    template.llm.provider = "openrouter"
+    template.public_access.enabled = True
+    template.classification.threshold = 0.55
+
+    config = with_own_install_settings(preferences_only(template.model_dump(mode="json")), current)
+    imported = Settings.model_validate(config)
+
+    assert imported.classification.threshold == 0.55
+    for path in OWN_INSTALL_PATHS:
+        ours, theirs = current, imported
+        for segment in path:
+            ours, theirs = getattr(ours, segment), getattr(theirs, segment)
+        assert theirs == ours, ".".join(path)
+
+
+@pytest.mark.parametrize("enveloped", [True, False])
+def test_a_file_with_redacted_values_is_never_treated_as_a_full_backup(enveloped):
+    config = _sample_settings().model_dump(mode="json")
+    config["frigate"]["mqtt_password"] = REDACTED_VALUE
+    payload = {"format": CONFIG_BACKUP_FORMAT, "includes_secrets": True, "config": config} if enveloped else config
+
+    assert extract_import_config(payload)[1] is False
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "warned"), [(0, 30, True), (90, 30, True), (30, 90, False), (30, 0, False), (30, 30, False)]
+)
+def test_import_says_when_it_shortens_how_long_history_is_kept(before, after, warned):
+    current, imported = _sample_settings(), _sample_settings()
+    current.maintenance.retention_days, imported.maintenance.retention_days = before, after
+
+    notes = import_consequences(current, imported)
+
+    assert bool(notes) is warned
+    if warned:
+        assert f"{after} days" in notes[0] and "permanently deletes" in notes[0]
+
+
+def test_import_says_when_it_turns_sign_in_off():
+    current, imported = _sample_settings(), _sample_settings()
+    current.auth.enabled = True
+
+    assert import_consequences(current, imported) == [SIGN_IN_TURNED_OFF_WARNING]
 
 
 def test_config_backup_import_payload_roundtrip_validates_as_settings():
@@ -123,40 +225,26 @@ def test_extract_import_config_rejects_bad_envelopes(bad_payload):
     assert exc_info.value.status_code == 422
 
 
-def test_preserve_installation_and_redacted_secrets_keeps_host_keys_and_live_secrets():
+def test_installation_bound_keys_survive_any_import():
     current = _sample_settings()
     current.auth.session_secret = "host-session-secret"
     current.auth.oauth_token_secret = "host-oauth-secret"
-    current.auth.password_hash = hash_password("HostPass123")
+    current.auth.session_version = 4
     current.telemetry.installation_id = "host-install-id"
     current.api_key = "host-env-api-key"
-    current.frigate.mqtt_password = "live-mqtt-password"
-    current.llm.api_key = "live-llm-key"
-    current.notifications.discord.webhook_url = "https://discord.com/api/webhooks/1/live"
-
     imported = _sample_settings()
     imported.auth.session_secret = "other-host-secret"
     imported.auth.oauth_token_secret = "other-oauth-secret"
-    imported.auth.password_hash = REDACTED_VALUE
     imported.telemetry.installation_id = "other-install-id"
     imported.api_key = "injected-api-key"
-    imported.frigate.mqtt_password = REDACTED_VALUE
-    imported.llm.api_key = None
-    imported.notifications.discord.webhook_url = ""
 
-    current.auth.session_version = 4
-    imported.auth.session_version = 0
-    preserve_installation_and_redacted_secrets(imported, current, includes_secrets=False)
+    keep_installation_bound_keys(imported, current)
 
     assert imported.auth.session_secret == "host-session-secret"
     assert imported.auth.oauth_token_secret == "host-oauth-secret"
     assert imported.auth.session_version == 4
-    assert imported.auth.password_hash == current.auth.password_hash
     assert imported.telemetry.installation_id == "host-install-id"
     assert imported.api_key == "host-env-api-key"
-    assert imported.frigate.mqtt_password == "live-mqtt-password"
-    assert imported.llm.api_key == "live-llm-key"
-    assert imported.notifications.discord.webhook_url == "https://discord.com/api/webhooks/1/live"
 
 
 def test_bcrypt_and_username_validation_helpers():

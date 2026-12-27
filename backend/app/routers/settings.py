@@ -31,7 +31,11 @@ from app.services.settings_backup import (
     build_config_backup_payload,
     diff_restart_required_fields,
     extract_import_config,
-    preserve_installation_and_redacted_secrets,
+    OWN_INSTALL_KEPT_NOTE,
+    import_consequences,
+    keep_installation_bound_keys,
+    preferences_only,
+    with_own_install_settings,
     validate_and_normalize_imported_settings,
 )
 from app.auth import (
@@ -1654,15 +1658,20 @@ async def _import_settings(
 
     config, includes_secrets = extract_import_config(payload)
     migrate_legacy_config_dict(config)
+    if not includes_secrets:
+        config = preferences_only(config)
+    env_overridden_fields = find_env_overridden_fields(config)
+    if not includes_secrets:
+        config = with_own_install_settings(config, settings)
     try:
         imported = AppSettings.model_validate(config)
     except ValidationError as e:
         raise HTTPException(status_code=422, detail=json.loads(e.json())) from e
 
-    # Keep installation-bound keys and live secrets when the backup omits or redacts them.
-    preserve_installation_and_redacted_secrets(imported, settings, includes_secrets=includes_secrets)
+    keep_installation_bound_keys(imported, settings)
 
-    warnings: list[str] = []
+    warnings: list[str] = [] if includes_secrets else [OWN_INSTALL_KEPT_NOTE]
+    warnings.extend(import_consequences(settings, imported))
 
     # Check whether the imported active model is installed before mutating anything.
     requested_model_raw = (imported.classification.model or "").strip()
@@ -1787,7 +1796,6 @@ async def _import_settings(
         field for field in AppSettings.model_fields if getattr(settings, field) != getattr(imported, field)
     ]
     restart_required_fields = diff_restart_required_fields(previous_settings, imported)
-    env_overridden_fields = find_env_overridden_fields(config)
 
     await apply_update(settings, imported)
 
