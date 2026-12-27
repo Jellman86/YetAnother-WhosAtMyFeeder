@@ -65,7 +65,7 @@ test('the illuminance entity is optional, sits beside the weather entity and sav
     if (shots) await page.locator('#ha-weather-illuminance').locator('xpath=ancestor::section[1]').screenshot({ path: `${shots}/settings-illuminance-field.png` });
     await page.getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect.poll(() => harness.writes.length).toBe(1);
-    expect(harness.writes[0]).toMatchObject({ ha_weather_illuminance_entity: 'sensor.feeder_illuminance', ha_weather_entity: 'weather.home' });
+    expect(harness.writes[0]).toEqual({ ha_weather_illuminance_entity: 'sensor.feeder_illuminance' });
 });
 
 test('a value that is not an entity id is explained in words beside the field', async ({ page }) => {

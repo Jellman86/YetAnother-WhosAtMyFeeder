@@ -241,7 +241,7 @@ async function applySettings(page: Page, counters: { saves: Record<string, unkno
     return counters.saves[0];
 }
 
-test('a provider saved on the server replaces the loaded one in the form and in the next save', async ({ page }) => {
+test('a provider saved on the server replaces the loaded one in the form, and the next save leaves it alone', async ({ page }) => {
     const counters = await openDetectionWithCompatibilityRun(page, () => ({ status: 200, json: npuStatus }), 'cpu');
     const provider = page.locator('#inference-provider');
     // An unsaved edit on the same tab, which a runtime refresh must not undo.
@@ -256,8 +256,20 @@ test('a provider saved on the server replaces the loaded one in the form and in 
     expect(counters.settingsReads).toBe(settingsReads);
 
     const saved = await applySettings(page, counters);
-    expect(saved.inference_provider).toBe('intel_npu');
-    expect(saved.bird_model_region_override).toBe('eu');
+    expect(saved).toEqual({ bird_model_region_override: 'eu' });
+    await expect(provider).toHaveValue('intel_npu');
+});
+
+test('setting the provider back after the server changed it saves that choice', async ({ page }) => {
+    const counters = await openDetectionWithCompatibilityRun(page, () => ({ status: 200, json: npuStatus }), 'cpu');
+    const provider = page.locator('#inference-provider');
+    await expect(provider).toHaveValue('cpu');
+
+    await refreshRuntimeFromModels(page, counters, 'intel_npu');
+    await expect(provider).toHaveValue('intel_npu');
+    await provider.selectOption('cpu');
+
+    expect(await applySettings(page, counters)).toEqual({ inference_provider: 'cpu' });
 });
 
 for (const { loaded, chosen } of [{ loaded: 'cpu', chosen: 'auto' }, { loaded: 'auto', chosen: 'cpu' }]) {
@@ -302,8 +314,8 @@ test('an Auto preference stays Auto while the worker runs on the NPU', async ({ 
     await expect(provider).toHaveValue('auto');
 
     const saved = await applySettings(page, counters);
-    expect(saved.inference_provider).toBe('auto');
-    expect(saved.bird_model_region_override).toBe('eu');
+    expect(saved).toEqual({ bird_model_region_override: 'eu' });
+    await expect(provider).toHaveValue('auto');
 });
 
 test('the recording delay survives navigation and saves with its selected source', async ({ page }) => {

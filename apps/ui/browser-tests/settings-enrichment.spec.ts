@@ -14,7 +14,7 @@ const SAVED_PROVIDERS = {
     enrichment_links_sources: ['ebird', 'wikipedia']
 };
 
-test('the species information sources load with Integrations, show the stored providers and save them back unchanged', async ({ page }) => {
+test('the species information sources load with Integrations, show the stored providers and are left alone by an unrelated save', async ({ page }) => {
     const harness = await openSettings(page, SAVED_PROVIDERS);
     expect(harness.moduleRequests('EnrichmentSettings.svelte')).toBe(0);
 
@@ -29,5 +29,5 @@ test('the species information sources load with Integrations, show the stored pr
     await page.locator('#mqtt-server').fill('mqtt-broker');
     await page.getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect.poll(() => harness.writes.length).toBe(1);
-    expect(harness.writes[0]).toMatchObject({ ...SAVED_PROVIDERS, enrichment_single_provider: 'wikipedia' });
+    expect(harness.writes[0]).toEqual({ mqtt_server: 'mqtt-broker' });
 });

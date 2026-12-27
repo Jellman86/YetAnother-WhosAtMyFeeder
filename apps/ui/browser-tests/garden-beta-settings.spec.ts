@@ -119,8 +119,8 @@ test('Garden cameras chosen in Connection save with Beta settings without touchi
     await page.getByRole('button', { name: 'Save changes', exact: true }).click();
 
     await expect.poll(() => writes.length).toBe(1);
+    expect(writes[0]).not.toHaveProperty('beta_garden_animals');
     expect(writes[0]).toMatchObject({
-        beta_garden_animals: true,
         garden_cameras: ['patio'],
         garden_motion_cameras: ['patio'],
         garden_labels: ['cat', 'dog', 'squirrel'],
@@ -141,7 +141,8 @@ test('switching Garden off hides its settings and keeps them for later', async (
     await expect(page.locator('[data-garden-beta-off]')).toContainText('hidden in the Explorer, its alerts stop, and birds you keep are recorded as wild birds');
     await page.getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect.poll(() => writes.length).toBe(1);
-    expect(writes[0]).toMatchObject({ beta_garden_animals: false, garden_cameras: ['patio'], garden_motion_confidence: 0.63 });
+    // Only the switch is sent, so the saved cameras and score stay as they are.
+    expect(writes[0]).toEqual({ beta_garden_animals: false });
 });
 
 test('without Garden cameras, Beta features says where to choose them, once', async ({ page }) => {
@@ -213,7 +214,7 @@ test('automatic naming is on at 0.80 by default and both choices save with the p
     await expect(threshold).toHaveAttribute('aria-valuetext', '90%');
     await page.getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect.poll(() => writes.length).toBe(1);
-    expect(writes[0]).toMatchObject({ garden_automatic_naming: true });
+    expect(Object.keys(writes[0])).toEqual(['garden_naming_threshold']);
     expect(writes[0].garden_naming_threshold as number).toBeCloseTo(0.9, 6);
 
     await naming.click();
@@ -221,8 +222,8 @@ test('automatic naming is on at 0.80 by default and both choices save with the p
     await expect(page.locator('[data-naming-garden]').getByText('Every animal waits in Needs your call for you to confirm and name it.')).toBeVisible();
     await page.getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect.poll(() => writes.length).toBe(2);
-    expect(writes[1]).toMatchObject({ garden_automatic_naming: false });
-    expect(writes[1].garden_naming_threshold as number).toBeCloseTo(0.9, 6);
+    // The threshold was saved a moment ago and has not been touched since.
+    expect(writes[1]).toEqual({ garden_automatic_naming: false });
 });
 
 test('a switched-off Garden states what it needs without asking the Garden API or offering downloads', async ({ page }) => {
@@ -567,9 +568,7 @@ test('Garden alerts follow the enabled bird channels by default, attach the phot
     await expect(garden.locator('[data-garden-notification-status]')).toContainText('Accepted by channel: 2');
     await page.getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect.poll(() => harness.writes.length).toBe(1);
-    expect(harness.writes[0]).toMatchObject({ garden_notifications_enabled: true,
-        garden_notifications_use_bird_channels: true, garden_notifications_include_photo: true,
-        notifications_telegram_enabled: true });
+    expect(harness.writes[0]).toEqual({ garden_notifications_enabled: true });
     expect(harness.otherWrites).toEqual([]);
 });
 
@@ -589,7 +588,8 @@ test('chosen Garden channels use saved credentials without enabling bird alerts,
     await expect.poll(() => harness.writes.length).toBe(1);
     expect(harness.writes[0]).toMatchObject({ garden_notifications_enabled: true,
         garden_notifications_use_bird_channels: false, garden_notification_channels: ['telegram'],
-        garden_notifications_include_photo: false, notifications_telegram_enabled: false });
+        garden_notifications_include_photo: false });
+    expect(harness.writes[0]).not.toHaveProperty('notifications_telegram_enabled');
     expect(harness.otherWrites).toEqual([]);
     // Reflow at 320px, and text resized to 200% on a tablet; the bird cards beside it have their own tests.
     for (const [width, fontSize] of [[320, '100%'], [768, '200%']] as const) {
@@ -783,8 +783,8 @@ test('the camera selector in Connection follows the staged Garden switch and kee
     await page.locator('#mqtt-server').fill('broker.lan');
     await page.getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect.poll(() => writes.length).toBe(1);
-    // Off keeps the Garden cameras for when it is turned on again.
-    expect(writes[0]).toMatchObject({ beta_garden_animals: false, garden_cameras: ['patio'] });
+    // Off keeps the Garden cameras for when it is turned on again: an unrelated save sends neither.
+    expect(writes[0]).toEqual({ mqtt_server: 'broker.lan' });
 });
 
 for (const width of [390, 320]) {

@@ -77,14 +77,64 @@ test('the save bar counts the changes, names their sections, and Discard restore
     await expect(page.locator('#llm-model')).toHaveValue('gemini-3.1-pro-preview');
     expect(harness.writes).toEqual([]);
 
-    // A save after Discard sends the saved values, and a stored secret stays stored: its field is
-    // empty and the redaction placeholder is never written back.
+    // A save after Discard sends the new edit alone: none of the discarded ones, and no secret.
     await tabLink(page, 'Cameras & connection').click();
     await page.locator('#mqtt-server').fill('broker.lan');
     await saveButton(page).click();
     await expect.poll(() => harness.writes.length).toBe(1);
-    expect(harness.writes[0]).toMatchObject({ mqtt_server: 'broker.lan', mqtt_password: '', llm_provider: 'gemini', llm_api_key: '' });
-    expect(JSON.stringify(harness.writes[0])).not.toContain('***REDACTED***');
+    expect(harness.writes[0]).toEqual({ mqtt_server: 'broker.lan' });
+});
+
+test('a save keeps what another tab saved since this one was opened', async ({ page }) => {
+    const harness = await openSettings(page, { retention_days: 30, mqtt_username: 'feeder' });
+    harness.changeSaved({ retention_days: 365, frigate_url: 'http://frigate.elsewhere:5000' });
+
+    await page.locator('#mqtt-server').fill('broker.lan');
+    await saveButton(page).click();
+    await expect.poll(() => harness.writes.length).toBe(1);
+    expect(harness.writes[0]).toEqual({ mqtt_server: 'broker.lan' });
+
+    // The form then shows both: this save and the one made elsewhere.
+    await expect(page.locator('#frigate-url')).toHaveValue('http://frigate.elsewhere:5000');
+    await expect(page.locator('#mqtt-server')).toHaveValue('broker.lan');
+    await expect(saveBar(page)).toHaveCount(0);
+});
+
+test('an edit made while a save is on its way stays in the form, still waiting to be saved', async ({ page }) => {
+    let finishSave: () => void = () => undefined;
+    let held = true;
+    const harness = await openSettings(page, { mqtt_auth: true, mqtt_username: 'feeder', mqtt_password: '***REDACTED***' }, {
+        refuseWrite: () => held ? new Promise<undefined>((resolve) => { finishSave = () => resolve(undefined); }) : undefined
+    });
+    await page.locator('#mqtt-server').fill('broker.lan');
+    await saveButton(page).click();
+    await expect.poll(() => harness.writes.length).toBe(1);
+    await page.locator('#frigate-url').fill('http://frigate.lan:5000');
+    held = false;
+    finishSave();
+
+    await expect(page.locator('[data-toast]').filter({ hasText: 'Settings saved' })).toBeVisible();
+    await expect(page.locator('#frigate-url')).toHaveValue('http://frigate.lan:5000');
+    await expect(saveBar(page)).toContainText('1 unsaved change');
+
+    await saveButton(page).click();
+    await expect.poll(() => harness.writes.length).toBe(2);
+    expect(harness.writes[1]).toEqual({ frigate_url: 'http://frigate.lan:5000' });
+    await expect(saveBar(page)).toHaveCount(0);
+});
+
+test('checking the iNaturalist connection keeps edits that are not saved yet', async ({ page }) => {
+    const harness = await openSettings(page, { inaturalist_enabled: true, inaturalist_connected_user: null });
+    await page.locator('#mqtt-server').fill('broker.lan');
+    await tabLink(page, 'Integrations').click();
+    await openMoreOptions(page);
+    harness.changeSaved({ inaturalist_connected_user: 'wren' });
+    await page.getByRole('button', { name: 'Refresh iNaturalist connection', exact: true }).click();
+
+    await expect(page.getByText('Connected as wren')).toBeVisible();
+    await expect(saveBar(page)).toContainText('1 unsaved change');
+    await tabLink(page, 'Cameras & connection').click();
+    await expect(page.locator('#mqtt-server')).toHaveValue('broker.lan');
 });
 
 test('a refused save puts each reason on its own field, in plain words, until the field is corrected', async ({ page }) => {
@@ -245,7 +295,7 @@ test('a stored secret still shows as stored after its field is typed in and clea
     await page.locator('#mqtt-server').fill('broker.lan');
     await saveButton(page).click();
     await expect.poll(() => harness.writes.length).toBe(1);
-    expect(harness.writes[0].mqtt_password).toBe('');
+    expect(harness.writes[0]).toEqual({ mqtt_server: 'broker.lan' });
 });
 
 test('a refused value inside a collapsed section opens that section and focuses the value', async ({ page }) => {

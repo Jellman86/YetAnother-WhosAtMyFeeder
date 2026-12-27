@@ -118,12 +118,8 @@ for (const channel of ['discord', 'pushover', 'telegram'] as const) {
         await expect(saveBar(page)).toContainText('1 unsaved change');
         await saveButton(page).click();
         await expect.poll(() => harness.writes.length).toBe(1);
-        expect(harness.writes[0][`notifications_${channel}_include_snapshot`]).toBe(false);
-        for (const other of ['discord', 'pushover', 'telegram'].filter((name) => name !== channel)) {
-            expect(harness.writes[0][`notifications_${other}_include_snapshot`], other).toBe(true);
-        }
-        // A stored secret stays stored: the redaction placeholder is never written back.
-        expect(JSON.stringify(harness.writes[0])).not.toContain('***REDACTED***');
+        // The other channels and every stored secret stay as they are saved.
+        expect(harness.writes[0]).toEqual({ [`notifications_${channel}_include_snapshot`]: false });
         await expect(saveBar(page)).toHaveCount(0);
         await expect(photo).toHaveAttribute('aria-checked', 'false');
     });

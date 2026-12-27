@@ -975,11 +975,11 @@ for (const change of ['location', 'cameras', 'quality', 'integrations'] as const
         await page.getByRole('button', { name: 'Save changes', exact: true }).click();
         await expect.poll(() => fake.settingsWrites().length).toBeGreaterThan(1);
         const save = fake.settingsWrites().at(-1);
-        expect(save?.classification_threshold).toBe(0.75);
-        if (change === 'location') expect(save).toMatchObject({ location_automatic: false, location_latitude: 12.5, location_longitude: -45.25, location_country: 'United States', location_state: 'Oregon' });
-        if (change === 'cameras') expect(save?.cameras).toEqual(['feeder', 'nestbox']);
-        if (change === 'quality') expect(save?.media_cache_high_quality_event_snapshots).toBe(false);
-        if (change === 'integrations') expect(save?.ebird_enabled).toBe(true);
+        expect(save).toEqual({ classification_threshold: 0.75 });
+        if (change === 'location') expect(fake.settings).toMatchObject({ location_automatic: false, location_latitude: 12.5, location_longitude: -45.25, location_country: 'United States', location_state: 'Oregon' });
+        if (change === 'cameras') expect(fake.settings.cameras).toEqual(['feeder', 'nestbox']);
+        if (change === 'quality') expect(fake.settings.media_cache_high_quality_event_snapshots).toBe(false);
+        if (change === 'integrations') expect(fake.settings.ebird_enabled).toBe(true);
         expect(errors).toEqual([]);
     });
 }

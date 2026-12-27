@@ -22,8 +22,11 @@ export interface SettingsHarnessOptions {
      * A promise holds the answer until it settles, as a slow upstream does.
      */
     respond?: (path: string, method: string, request: Request) => HarnessAnswer | undefined | Promise<HarnessAnswer | undefined>;
-    /** Answers a settings write instead of accepting it, e.g. to refuse it; undefined accepts it. */
-    refuseWrite?: (payload: FixtureSettings) => { status: number; json: unknown } | undefined;
+    /**
+     * Answers a settings write instead of accepting it, e.g. to refuse it; undefined accepts it.
+     * A promise holds the save until it settles, as a slow server does.
+     */
+    refuseWrite?: (payload: FixtureSettings) => { status: number; json: unknown } | undefined | Promise<undefined>;
     /** The tab to open on, as its route; Connection when omitted. */
     route?: string;
 }
@@ -44,7 +47,7 @@ export async function openSettings(page: Page, saved: FixtureSettings = {}, opti
             if (request.method() === 'POST') {
                 const payload = request.postDataJSON() as FixtureSettings;
                 writes.push(payload);
-                const refusal = options.refuseWrite?.(payload);
+                const refusal = await options.refuseWrite?.(payload);
                 if (refusal) return route.fulfill(refusal);
                 settings = { ...settings, ...payload };
                 return route.fulfill({ json: { status: 'updated' } });
@@ -84,8 +87,12 @@ export async function openSaveDetails(page: Page): Promise<void> {
 /** Opens the open section's "More options", where the settings fewer owners need are kept. */
 export async function openMoreOptions(page: Page): Promise<void> {
     const toggle = page.locator('[data-settings-more] > h3 > button');
-    if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
-    await expect(page.locator('[data-settings-more-body]')).toBeVisible();
+    // A runtime problem opens it by itself, and a click that lands just after would close it again.
+    await expect(async () => {
+        if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+        await expect(page.locator('[data-settings-more-body]')).toBeVisible({ timeout: 1_000 });
+        await expect(toggle).toHaveAttribute('aria-expanded', 'true', { timeout: 1_000 });
+    }).toPass({ timeout: 15_000 });
 }
 
 export const saveButton = (page: Page) => saveBar(page).getByRole('button', { name: 'Save changes', exact: true });

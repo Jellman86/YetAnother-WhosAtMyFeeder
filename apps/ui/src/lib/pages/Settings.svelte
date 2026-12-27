@@ -137,7 +137,7 @@
     import { unsavedChanges } from '../stores/unsaved-changes';
     import { SettingsDisclosures, provideSettingsDisclosures } from '../settings/disclosures.svelte';
     import { RUNTIME_PROBLEM_OPENS, runtimeProblemKey } from '../settings/runtime-problem';
-    import { currentAccessIdentity, draftFromForm, mergeDraft, unsavedDraft, type DraftConflict } from '../settings/unsaved-draft';
+    import { currentAccessIdentity, draftFromForm, mergeDraft, SECRET_FIELDS, unsavedDraft, type DraftConflict } from '../settings/unsaved-draft';
     import { conflictValueText } from '../settings/conflict-values';
     import {
         buildBirdModelRegionOverrideSettings,
@@ -148,7 +148,8 @@
         mergeBlockedSpeciesEntries,
         migrateLegacyBlockedLabels,
     } from '../settings/blocked-species';
-    import { blockedListsEdited, blockedListsMayHaveChanged, blockedListsRead, withBlockedListsSave, type BlockedListsRead } from '../settings/blocked-lists-sync';
+    import { blockedListsEdited, blockedListsMayHaveChanged, blockedListsRead, withBlockedListsSave, type BlockedLists, type BlockedListsRead } from '../settings/blocked-lists-sync';
+    import { changedSince, editedFields, filledAfterAdopting, replayListEdits, withCompanions } from '../settings/form-edits';
     import { getRecommendedLlmModel } from '../settings/llm-models';
     import { savedNotifyMode, savedTrustedProxyHosts, type NotifyMode } from '../settings/notification-mode';
 
@@ -1079,21 +1080,95 @@
         if (!saved) return;
         const edited = draftFromForm(buildSettingsPayload() as Record<string, unknown>, saved as unknown as Record<string, unknown>, [], 'form')?.values ?? {};
         const merged = { ...edited, ...values };
-        const typed = {
+        const typed = typedSecrets();
+        applySavedSettings({ ...saved, ...merged } as SettingsPayload);
+        if (Array.isArray(merged.blocked_labels)) blockedLabels = [...(merged.blocked_labels as string[])];
+        if (Array.isArray(merged.blocked_species)) blockedSpecies = [...(merged.blocked_species as BlockedSpeciesEntry[])];
+        typeSecrets(typed);
+    }
+
+    // The secrets typed into the form. Filling the form from the saved copy clears them, because
+    // the server never sends a saved secret back.
+    function typedSecrets() {
+        return {
             mqttPassword, birdweatherStationToken, haWeatherAccessToken, ebirdApiKey, inaturalistClientId,
             inaturalistClientSecret, discordWebhook, pushoverUser, pushoverToken, telegramToken, telegramChatId,
             emailGmailClientSecret, emailOutlookClientSecret, emailSmtpPassword, authPassword, authPasswordConfirm,
             llmApiKey: aiDraft.llmApiKey
         };
-        applySavedSettings({ ...saved, ...merged } as SettingsPayload);
-        if (Array.isArray(merged.blocked_labels)) blockedLabels = [...(merged.blocked_labels as string[])];
-        if (Array.isArray(merged.blocked_species)) blockedSpecies = [...(merged.blocked_species as BlockedSpeciesEntry[])];
+    }
+
+    type TypedSecrets = ReturnType<typeof typedSecrets>;
+    const NO_SECRETS: TypedSecrets = {
+        mqttPassword: '', birdweatherStationToken: '', haWeatherAccessToken: '', ebirdApiKey: '', inaturalistClientId: '',
+        inaturalistClientSecret: '', discordWebhook: '', pushoverUser: '', pushoverToken: '', telegramToken: '', telegramChatId: '',
+        emailGmailClientSecret: '', emailOutlookClientSecret: '', emailSmtpPassword: '', authPassword: '', authPasswordConfirm: '',
+        llmApiKey: ''
+    };
+
+    function typeSecrets(typed: TypedSecrets): void {
         ({
             mqttPassword, birdweatherStationToken, haWeatherAccessToken, ebirdApiKey, inaturalistClientId,
             inaturalistClientSecret, discordWebhook, pushoverUser, pushoverToken, telegramToken, telegramChatId,
             emailGmailClientSecret, emailOutlookClientSecret, emailSmtpPassword, authPassword, authPasswordConfirm
         } = typed);
         if (typed.llmApiKey) aiDraft = editAiDraft(aiDraft, { llmApiKey: typed.llmApiKey });
+    }
+
+    /** The form at one moment, to tell which edits came after it. */
+    interface FormMoment {
+        fields: SettingsUpdate;
+        lists: BlockedLists;
+        secrets: TypedSecrets;
+    }
+
+    const formNow = (): FormMoment => ({
+        fields: buildSettingsPayload(),
+        lists: { labels: [...blockedLabels], species: [...blockedSpecies] },
+        secrets: typedSecrets()
+    });
+
+    // The form as the saved settings last filled it. A save sends what differs from this.
+    let formAsFilled: SettingsUpdate = {};
+
+    const editsToSave = (): SettingsUpdate => editedFields(
+        buildSettingsPayload() as Record<string, unknown>,
+        formAsFilled as Record<string, unknown>,
+        (settingsStore.settings ?? {}) as unknown as Record<string, unknown>
+    ) as SettingsUpdate;
+
+    /** Takes in what something else saved, so the form is measured against it from now on. */
+    function adoptSaved(saved: Partial<SettingsPayload>, write: () => void): void {
+        const fields = (): Record<string, unknown> => buildSettingsPayload() as Record<string, unknown>;
+        const before = fields();
+        write();
+        formAsFilled = filledAfterAdopting(formAsFilled as Record<string, unknown>, before, fields(), saved) as SettingsUpdate;
+        settingsStore.patch(saved);
+    }
+
+    // Fills the form from a fresh read and puts back every edit made since `since`.
+    function refillKeepingEdits(settings: SettingsPayload, read: BlockedListsRead | null, since: FormMoment): void {
+        const now = formNow();
+        const fields = now.fields as Record<string, unknown>;
+        const edits = withCompanions(changedSince(fields, since.fields as Record<string, unknown>), fields);
+        // Put back below, so the form still shows which secrets are saved.
+        for (const field of SECRET_FIELDS) delete edits[field];
+        const secrets = Object.fromEntries(
+            Object.entries(now.secrets).map(([name, value]) => [name, value === since.secrets[name as keyof TypedSecrets] ? '' : value])
+        ) as TypedSecrets;
+        // Half a typed pair would read as a mismatch.
+        if (secrets.authPassword || secrets.authPasswordConfirm) {
+            secrets.authPassword = now.secrets.authPassword;
+            secrets.authPasswordConfirm = now.secrets.authPasswordConfirm;
+        }
+        applySavedSettings(settings);
+        formAsFilled = buildSettingsPayload();
+        applySavedSettings({ ...settings, ...edits } as SettingsPayload);
+        typeSecrets(secrets);
+        if (read) showBlockedLists(read);
+        const lists = read ? replayListEdits(since.lists, now.lists, read.form) : now.lists;
+        blockedLabels = lists.labels;
+        blockedSpecies = lists.species;
     }
 
     function fieldLabelWithSection(field: string): string {
@@ -2552,8 +2627,7 @@
         const update = reconcileSavedInferenceProvider(reportedProvider, loadedInferenceProvider, inferenceProvider);
         if (!update) return;
         loadedInferenceProvider = update.saved;
-        inferenceProvider = update.form;
-        settingsStore.patch({ inference_provider: update.saved });
+        adoptSaved({ inference_provider: update.saved }, () => (inferenceProvider = update.form));
     }
 
     // Activating the configured second-opinion model clears secondary_model_id on the
@@ -2571,8 +2645,7 @@
         );
         if (!update) return;
         loadedSecondaryModelId = update.saved;
-        secondaryModelId = update.form;
-        settingsStore.patch({ secondary_model_id: update.saved });
+        adoptSaved({ secondary_model_id: update.saved }, () => (secondaryModelId = update.form));
     }
 
     // A re-run overlays this form. Adopt confirmed wizard writes only for fields
@@ -2588,57 +2661,58 @@
             if (JSON.stringify(current) === JSON.stringify(previous)) write(value);
             confirmed[key] = value;
         }
-        adopt('frigate_url', frigateUrl, baseline.frigate_url, value => frigateUrl = value);
-        adopt('frigate_external_url', frigateExternalUrl, baseline.frigate_external_url || '', value => frigateExternalUrl = value || '');
-        adopt('mqtt_server', mqttServer, baseline.mqtt_server, value => mqttServer = value);
-        adopt('mqtt_port', mqttPort, baseline.mqtt_port, value => mqttPort = value);
-        adopt('mqtt_auth', mqttAuth, baseline.mqtt_auth, value => mqttAuth = value);
-        adopt('mqtt_username', mqttUsername, baseline.mqtt_username || '', value => mqttUsername = value || '');
-        adopt('cameras', selectedCameras, baseline.cameras || [], value => selectedCameras = value);
-        adopt('camera_roles', cameraRoles, baseline.camera_roles || {}, value => cameraRoles = { ...value });
-        adopt('media_cache_high_quality_event_snapshots', cacheHighQualityEventSnapshots, baseline.media_cache_high_quality_event_snapshots ?? false, value => cacheHighQualityEventSnapshots = value);
-        adopt('media_cache_max_size_mb', cacheMaxSizeMb, baseline.media_cache_max_size_mb ?? 0, value => cacheMaxSizeMb = value);
-        adopt('birdnet_enabled', birdnetEnabled, baseline.birdnet_enabled ?? true, value => birdnetEnabled = value);
-        adopt('birdnet_url', birdnetUrl, baseline.birdnet_url || '', value => birdnetUrl = value);
-        adopt('ha_weather_enabled', haWeatherEnabled, baseline.ha_weather_enabled ?? false, value => haWeatherEnabled = value ?? false);
-        adopt('ebird_enabled', ebirdEnabled, baseline.ebird_enabled ?? false, value => ebirdEnabled = value ?? false);
-        adopt('ebird_locale', ebirdLocale, baseline.ebird_locale ?? 'en', value => ebirdLocale = value ?? 'en');
-        adopt('inaturalist_enabled', inaturalistEnabled, baseline.inaturalist_enabled ?? false, value => inaturalistEnabled = value ?? false);
-        adopt('birdweather_enabled', birdweatherEnabled, baseline.birdweather_enabled ?? false, value => birdweatherEnabled = value);
-        adopt('llm_enabled', aiDraft.llmEnabled, baseline.llm_enabled ?? false, value => aiDraft = { ...aiDraft, llmEnabled: value });
-        adopt('telemetry_enabled', telemetryEnabled, baseline.telemetry_enabled ?? true, value => telemetryEnabled = value);
-        adopt('telemetry_health_enabled', telemetryHealthEnabled, baseline.telemetry_health_enabled ?? false, value => telemetryHealthEnabled = value ?? false);
-        adopt('notification_language', notificationLanguage, baseline.notification_language ?? 'en', value => notificationLanguage = value);
-        adopt('location_automatic', locationAuto, baseline.location_automatic ?? true, value => locationAuto = value ?? true);
-        if (patch.location_state !== undefined) {
-            if (locationState === (baseline.location_state || '')) {
-                locationState = patch.location_state || '';
+        adoptSaved(confirmed, () => {
+            adopt('frigate_url', frigateUrl, baseline.frigate_url, value => frigateUrl = value);
+            adopt('frigate_external_url', frigateExternalUrl, baseline.frigate_external_url || '', value => frigateExternalUrl = value || '');
+            adopt('mqtt_server', mqttServer, baseline.mqtt_server, value => mqttServer = value);
+            adopt('mqtt_port', mqttPort, baseline.mqtt_port, value => mqttPort = value);
+            adopt('mqtt_auth', mqttAuth, baseline.mqtt_auth, value => mqttAuth = value);
+            adopt('mqtt_username', mqttUsername, baseline.mqtt_username || '', value => mqttUsername = value || '');
+            adopt('cameras', selectedCameras, baseline.cameras || [], value => selectedCameras = value);
+            adopt('camera_roles', cameraRoles, baseline.camera_roles || {}, value => cameraRoles = { ...value });
+            adopt('media_cache_high_quality_event_snapshots', cacheHighQualityEventSnapshots, baseline.media_cache_high_quality_event_snapshots ?? false, value => cacheHighQualityEventSnapshots = value);
+            adopt('media_cache_max_size_mb', cacheMaxSizeMb, baseline.media_cache_max_size_mb ?? 0, value => cacheMaxSizeMb = value);
+            adopt('birdnet_enabled', birdnetEnabled, baseline.birdnet_enabled ?? true, value => birdnetEnabled = value);
+            adopt('birdnet_url', birdnetUrl, baseline.birdnet_url || '', value => birdnetUrl = value);
+            adopt('ha_weather_enabled', haWeatherEnabled, baseline.ha_weather_enabled ?? false, value => haWeatherEnabled = value ?? false);
+            adopt('ebird_enabled', ebirdEnabled, baseline.ebird_enabled ?? false, value => ebirdEnabled = value ?? false);
+            adopt('ebird_locale', ebirdLocale, baseline.ebird_locale ?? 'en', value => ebirdLocale = value ?? 'en');
+            adopt('inaturalist_enabled', inaturalistEnabled, baseline.inaturalist_enabled ?? false, value => inaturalistEnabled = value ?? false);
+            adopt('birdweather_enabled', birdweatherEnabled, baseline.birdweather_enabled ?? false, value => birdweatherEnabled = value);
+            adopt('llm_enabled', aiDraft.llmEnabled, baseline.llm_enabled ?? false, value => aiDraft = { ...aiDraft, llmEnabled: value });
+            adopt('telemetry_enabled', telemetryEnabled, baseline.telemetry_enabled ?? true, value => telemetryEnabled = value);
+            adopt('telemetry_health_enabled', telemetryHealthEnabled, baseline.telemetry_health_enabled ?? false, value => telemetryHealthEnabled = value ?? false);
+            adopt('notification_language', notificationLanguage, baseline.notification_language ?? 'en', value => notificationLanguage = value);
+            adopt('location_automatic', locationAuto, baseline.location_automatic ?? true, value => locationAuto = value ?? true);
+            if (patch.location_state !== undefined) {
+                if (locationState === (baseline.location_state || '')) {
+                    locationState = patch.location_state || '';
+                }
+                confirmed.location_state = patch.location_state;
             }
-            confirmed.location_state = patch.location_state;
-        }
-        if (patch.location_country !== undefined) {
-            if (locationCountry === (baseline.location_country || '')) {
-                locationCountry = patch.location_country || '';
+            if (patch.location_country !== undefined) {
+                if (locationCountry === (baseline.location_country || '')) {
+                    locationCountry = patch.location_country || '';
+                }
+                confirmed.location_country = patch.location_country;
             }
-            confirmed.location_country = patch.location_country;
-        }
-        adopt('location_weather_unit_system', locationWeatherUnitSystem, baseline.location_weather_unit_system ?? 'metric', value => locationWeatherUnitSystem = (value === 'imperial' || value === 'british' ? value : 'metric'));
-        // Coordinates form one input: never combine half an unsaved pair with setup.
-        if (patch.location_latitude !== undefined && patch.location_longitude !== undefined) {
-            if (locationLat === (baseline.location_latitude ?? null) && locationLon === (baseline.location_longitude ?? null)) {
-                locationLat = patch.location_latitude;
-                locationLon = patch.location_longitude;
+            adopt('location_weather_unit_system', locationWeatherUnitSystem, baseline.location_weather_unit_system ?? 'metric', value => locationWeatherUnitSystem = (value === 'imperial' || value === 'british' ? value : 'metric'));
+            // Coordinates form one input: never combine half an unsaved pair with setup.
+            if (patch.location_latitude !== undefined && patch.location_longitude !== undefined) {
+                if (locationLat === (baseline.location_latitude ?? null) && locationLon === (baseline.location_longitude ?? null)) {
+                    locationLat = patch.location_latitude;
+                    locationLon = patch.location_longitude;
+                }
+                confirmed.location_latitude = patch.location_latitude;
+                confirmed.location_longitude = patch.location_longitude;
             }
-            confirmed.location_latitude = patch.location_latitude;
-            confirmed.location_longitude = patch.location_longitude;
-        }
-        if (patch.inference_provider !== undefined) adoptSavedInferenceProvider(patch.inference_provider);
-        if (patch.mqtt_password && patch.mqtt_password !== '***REDACTED***') {
-            mqttPasswordSaved = !mqttPassword;
-            confirmed.mqtt_password = '***REDACTED***';
-        }
+            if (patch.inference_provider !== undefined) adoptSavedInferenceProvider(patch.inference_provider);
+            if (patch.mqtt_password && patch.mqtt_password !== '***REDACTED***') {
+                mqttPasswordSaved = !mqttPassword;
+                confirmed.mqtt_password = '***REDACTED***';
+            }
+        });
         loadedSetupSettings = { ...baseline, ...confirmed };
-        settingsStore.patch(confirmed);
     }
 
     /** BirdNET-Go sources heard recently, offered on Integrations when mapping a camera's audio. */
@@ -3102,7 +3176,8 @@
         untrack(followWaitingBlockedListsNotice);
     });
 
-    async function loadSettings(silent = false, shareShellRead = false, rethrowAuthError = false) {
+    // `keepEditsSince` keeps what was typed after that moment; without it the saved copy replaces the form.
+    async function loadSettings(silent = false, shareShellRead = false, rethrowAuthError = false, keepEditsSince: FormMoment | null = null) {
         if (!silent) loading = true;
         const blockedListsTurn = ++blockedListsReads;
         formReadsInFlight += 1;
@@ -3110,15 +3185,24 @@
             const settings = shareShellRead ? await settingsStore.read(SHARED_SETTINGS_READ_MS) : await fetchSettings();
             loadedSetupSettings = settings;
             // A shared read is the store's own copy; handing it back would restart its age.
+            // The older labels are looked up first, so nothing typed meanwhile falls between the two.
+            const readFirst = keepEditsSince ? await readBlockedLists(settings) : null;
             if (!shareShellRead) settingsStore.update(settings);
-            applySavedSettings(settings);
+            if (keepEditsSince) {
+                refillKeepingEdits(settings, blockedListsTurn === blockedListsReads ? readFirst : null, keepEditsSince);
+            } else {
+                applySavedSettings(settings);
+                formAsFilled = buildSettingsPayload();
+            }
             reportRuntimeProblem();
             loadedInferenceProvider = settings.inference_provider;
             loadedSecondaryModelId = settings.secondary_model_id ?? null;
             settingsFormLoads += 1;
             accessibilityFormFilled = true;
-            const read = await readBlockedLists(settings);
-            if (blockedListsTurn === blockedListsReads) showBlockedLists(read);
+            if (!keepEditsSince) {
+                const read = await readBlockedLists(settings);
+                if (blockedListsTurn === blockedListsReads) showBlockedLists(read);
+            }
             settingsLoadFailed = false;
         } catch (e) {
             if (rethrowAuthError && e instanceof ApiRequestError && e.status === 401) {
@@ -3160,7 +3244,7 @@
         }
     }
 
-    // What a save sends: every field the form edits, in the server's names.
+    // Every field the form edits, in the server's names. A save sends only the edited ones.
     function buildSettingsPayload(): SettingsUpdate {
         return {
             frigate_url: frigateUrl,
@@ -3234,7 +3318,6 @@
             media_cache_clips: cacheClips,
             media_cache_high_quality_event_snapshots: cacheHighQualityEventSnapshots,
             // Compatibility field: best-available snapshots always attempt an automatic crop.
-            media_cache_high_quality_event_snapshot_bird_crop: cacheHighQualityEventSnapshots,
             media_cache_high_quality_event_snapshot_jpeg_quality: cacheHighQualityEventSnapshotJpegQuality,
             media_cache_retention_days: cacheRetentionDays,
             media_cache_per_species_maximum: cachePerSpeciesMaximum,
@@ -3399,10 +3482,11 @@
         if (draftConflicts.length > 0) return;
         saving = true;
         saveProblem = null;
-        const payload = buildSettingsPayload();
+        const sent = formNow();
+        const payload = editsToSave();
         const refusedHere = locallyRefusedFields();
         if (refusedHere.length > 0) {
-            refuse(refusedHere, payload);
+            refuse(refusedHere, sent.fields);
             saving = false;
             followWaitingBlockedListsNotice();
             return;
@@ -3413,20 +3497,21 @@
             return;
         }
         try {
-            await updateSettings(withBlockedListsSave(payload, blockedListsLastRead, { labels: blockedLabels, species: blockedSpecies }));
+            await updateSettings(withBlockedListsSave(payload, blockedListsLastRead, sent.lists));
             fieldErrors = [];
             forgetKeptDraft();
             // Public access flags are also used outside Settings (guest gating, etc.)
             await authStore.loadStatus();
-            // Sync local state to handle server-side normalization (e.g. stripped slashes)
-            await loadSettings(true);
+            // Show what the server stored (it strips a trailing slash, say), and keep anything
+            // typed while the save was on its way; that still waits to be saved.
+            await loadSettings(true, false, false, sent);
             rereadAfterSave();
             notify('success', $_('notifications.settings_saved'));
             // A saved provider or worker change re-plans the runtime.
             await Promise.all([loadMaintenanceStats(), loadCacheStats(), loadClassifierStatus()]);
         } catch (e) {
             if (e instanceof SettingsSaveRejected && e.fieldErrors.length > 0) {
-                refuse(e.fieldErrors, payload);
+                refuse(e.fieldErrors, sent.fields);
             } else {
                 fieldErrors = [];
                 saveProblem = saveFailure(e);
@@ -3456,6 +3541,7 @@
         const saved = settingsStore.settings;
         if (!saved) return;
         applySavedSettings(saved);
+        formAsFilled = buildSettingsPayload();
         fieldErrors = [];
         saveProblem = null;
         forgetKeptDraft();
@@ -3934,8 +4020,12 @@
                 initiateInaturalistOAuth={initiateInaturalistOAuth}
                 disconnectInaturalistOAuth={disconnectInaturalistOAuth}
                 refreshInaturalistStatus={async () => {
-                                    await settingsStore.load();
-                                    await loadSettings(true);
+                                    // Only the connection changed; other edits still wait to be saved.
+                                    await loadSettings(true, false, false, {
+                                        fields: formAsFilled,
+                                        lists: { labels: blockedLabelsBaseline, species: blockedSpeciesBaseline },
+                                        secrets: NO_SECRETS
+                                    });
                                 }}
                 exportEbirdCsv={exportEbirdCsv}
                 onActionFeedback={handleActionFeedback}

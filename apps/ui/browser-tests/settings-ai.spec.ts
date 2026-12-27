@@ -44,11 +44,10 @@ test('AI loads on first open, follows a provider switch and saves with Save chan
     await page.getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect.poll(() => harness.writes.length).toBe(1);
     expect(harness.writes[0]).toMatchObject({
-        llm_enabled: true,
         llm_provider: 'claude',
-        llm_model: 'claude-opus-4-8',
-        llm_api_key: ''
+        llm_model: 'claude-opus-4-8'
     });
+    expect(harness.writes[0]).not.toHaveProperty('llm_api_key');
     expect(String(harness.writes[0].llm_analysis_prompt_template)).toContain('ornithologist');
     await expect(unsavedChanges(page)).toHaveCount(0);
     expect(errors).toEqual([]);

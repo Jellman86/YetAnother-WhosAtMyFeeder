@@ -30,13 +30,14 @@ test('the bird finder choice waits for Save changes and saves with the rest of t
     expect(errors).toEqual([]);
 });
 
-test('an unchanged form still sends the saved finder, so an unrelated save never resets it', async ({ page }) => {
+test('an unrelated save leaves the saved finder alone', async ({ page }) => {
     const state = await openDetectionSettings(page, { savedFinder: 'rfdetr_nano' });
     await expect(finder(page).getByRole('radio', { name: /Wide frame/ })).toBeChecked();
     await page.locator('#bird-model-region-override').selectOption('na');
     await page.getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect.poll(() => state.saves.length).toBe(1);
-    expect(state.saves[0].bird_crop_accurate_detector).toBe('rfdetr_nano');
+    expect(state.saves[0]).toEqual({ bird_model_region_override: 'na' });
+    await expect(finder(page).getByRole('radio', { name: /Wide frame/ })).toBeChecked();
 });
 
 test('a failed save keeps the staged finder and says the settings were not saved', async ({ page }) => {
@@ -246,8 +247,8 @@ test('memory and isolation open from the keyboard and keep their values through 
     await expect(unsaved(page)).toBeVisible();
     await page.getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect.poll(() => state.saves.length).toBe(1);
-    expect(state.saves[0].live_worker_count).toBe(2);
-    expect(state.saves[0].image_execution_mode).toBe('subprocess');
+    expect(state.saves[0]).toEqual({ live_worker_count: 2 });
+    await expect(page.locator('#image-execution-mode')).toHaveValue('subprocess');
 });
 
 for (const width of [320, 393]) {
