@@ -1,5 +1,6 @@
 <script lang="ts">
     import { onMount, onDestroy, tick, untrack } from 'svelte';
+    import { hasImportNotes, keptImportNotes } from '../settings/kept-import-notes';
     import type { NotificationLinkTarget } from '../settings/notification-link';
     import { canonicalSettingsPath, settingsPartFromAnchor, settingsPartPath, settingsSectionFromRoute, settingsSectionOfPart, settingsSectionPath, SETTINGS_SECTION_PARTS, type SettingsPart, type SettingsSection } from '../settings/settings-route';
     import {
@@ -1190,7 +1191,7 @@
     let clearingFeedback = $state(false);
     let exportingConfigBackup = $state(false);
     let importingConfigBackup = $state(false);
-    let configImportFeedback = $state.raw<ConfigBackupImportResult | null>(null);
+    let configImportFeedback = $state.raw<ConfigBackupImportResult | null>(keptImportNotes.read());
     let analysisTotal = $state(0);
     let analysisStatus = $state<AnalysisStatus | null>(null);
 
@@ -2305,6 +2306,17 @@
 
     const MAX_CONFIG_BACKUP_BYTES = 2 * 1024 * 1024;
 
+    function signInAgainMessage(result: ConfigBackupImportResult): string {
+        return hasImportNotes(result)
+            ? $_('settings.data.config_backup_imported_reauth_notes', {
+                values: { section: sectionLabel('storage') },
+                default: 'Settings imported. Sign in with the imported account, then read the import notes in Settings, under {section}.'
+            })
+            : $_('settings.data.config_backup_imported_reauth', {
+                default: 'Settings imported. Please sign in with the imported credentials.'
+            });
+    }
+
     async function handleImportConfigBackup(file: File) {
         if (file.size > MAX_CONFIG_BACKUP_BYTES) {
             configImportFeedback = null;
@@ -2324,19 +2336,19 @@
 
         importingConfigBackup = true;
         configImportFeedback = null;
+        keptImportNotes.keep(null);
         try {
             const payload = JSON.parse(await file.text());
             const result = await importConfigBackup(payload);
             configImportFeedback = result;
+            keptImportNotes.keep(result);
             fieldErrors = [];
             saveProblem = null;
             forgetKeptDraft();
 
             if (result.reauth_required) {
                 settingsStore.clear();
-                notify('success', $_('settings.data.config_backup_imported_reauth', {
-                    default: 'Settings imported. Please sign in with the imported credentials.'
-                }));
+                notify('success', signInAgainMessage(result));
                 await authStore.handleAuthError();
                 if (authStore.authRequired && !authStore.isAuthenticated) {
                     authStore.requestLogin();
@@ -2348,9 +2360,7 @@
                 await authStore.loadStatus();
                 if (authStore.authRequired && !authStore.isAuthenticated) {
                     settingsStore.clear();
-                    notify('success', $_('settings.data.config_backup_imported_reauth', {
-                        default: 'Settings imported. Please sign in with the imported credentials.'
-                    }));
+                    notify('success', signInAgainMessage(result));
                     authStore.requestLogin();
                     return;
                 }
@@ -2364,9 +2374,7 @@
             } catch (refreshError) {
                 if (refreshError instanceof ApiRequestError && refreshError.status === 401) {
                     settingsStore.clear();
-                    notify('success', $_('settings.data.config_backup_imported_reauth', {
-                        default: 'Settings imported. Please sign in with the imported credentials.'
-                    }));
+                    notify('success', signInAgainMessage(result));
                     await authStore.handleAuthError();
                     if (authStore.authRequired && !authStore.isAuthenticated) {
                         authStore.requestLogin();

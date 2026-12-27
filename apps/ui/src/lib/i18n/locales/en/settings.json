@@ -77,6 +77,7 @@
     "config_backup_export_error": "Could not export the settings backup. Try again or check Health for errors.",
     "config_backup_imported": "Settings imported ({count, plural, one {# section changed} other {# sections changed}}).",
     "config_backup_imported_reauth": "Settings imported. Please sign in with the imported credentials.",
+    "config_backup_imported_reauth_notes": "Settings imported. Sign in with the imported account, then read the import notes in Settings, under {section}.",
     "config_backup_invalid_json": "The selected file is not valid JSON. Choose an unmodified YA-WAMF backup file.",
     "config_backup_import_error": "Could not import the settings backup. Check the file and try again.",
     "config_backup_warnings_heading": "Import notes",

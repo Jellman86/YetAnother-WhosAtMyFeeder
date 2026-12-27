@@ -70,6 +70,7 @@
     "config_backup_export_error": "Die Einstellungssicherung konnte nicht exportiert werden. Versuchen Sie es erneut oder prüfen Sie den Zustand.",
     "config_backup_imported": "Einstellungen importiert ({count, plural, one {# Bereich geändert} other {# Bereiche geändert}}).",
     "config_backup_imported_reauth": "Einstellungen importiert. Melden Sie sich bitte mit den importierten Zugangsdaten an.",
+    "config_backup_imported_reauth_notes": "Einstellungen importiert. Melden Sie sich mit dem importierten Konto an und lesen Sie dann die Hinweise zum Import in den Einstellungen unter {section}.",
     "config_backup_invalid_json": "Die ausgewählte Datei ist kein gültiges JSON. Wählen Sie eine unveränderte YA-WAMF-Sicherungsdatei.",
     "config_backup_import_error": "Die Einstellungssicherung konnte nicht importiert werden. Prüfen Sie die Datei und versuchen Sie es erneut.",
     "config_backup_warnings_heading": "Hinweise zum Import",

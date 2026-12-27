@@ -70,6 +70,7 @@
     "config_backup_export_error": "无法导出设置备份。请重试或检查运行状况中的错误。",
     "config_backup_imported": "{count, plural, other {设置已导入（更改了 # 个部分）。}}",
     "config_backup_imported_reauth": "设置已导入。请使用导入的凭据重新登录。",
+    "config_backup_imported_reauth_notes": "设置已导入。请使用导入的账号登录，然后在设置的“{section}”中查看导入提示。",
     "config_backup_invalid_json": "所选文件不是有效的 JSON。请选择未经修改的 YA-WAMF 备份文件。",
     "config_backup_import_error": "无法导入设置备份。请检查文件并重试。",
     "config_backup_warnings_heading": "导入提示",

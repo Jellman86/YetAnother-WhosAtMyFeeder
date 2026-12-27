@@ -70,6 +70,7 @@
     "config_backup_export_error": "Não foi possível exportar a cópia de segurança das configurações. Tente novamente ou verifique Saúde.",
     "config_backup_imported": "Configurações importadas ({count, plural, one {# seção alterada} other {# seções alteradas}}).",
     "config_backup_imported_reauth": "Configurações importadas. Entre com as credenciais importadas.",
+    "config_backup_imported_reauth_notes": "Configurações importadas. Entre com a conta importada e depois leia os avisos da importação nas configurações, em {section}.",
     "config_backup_invalid_json": "O arquivo selecionado não é um JSON válido. Escolha um arquivo de cópia do YA-WAMF sem alterações.",
     "config_backup_import_error": "Não foi possível importar a cópia de segurança das configurações. Verifique o arquivo e tente novamente.",
     "config_backup_warnings_heading": "Avisos da importação",

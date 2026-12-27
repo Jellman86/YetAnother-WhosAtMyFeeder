@@ -70,6 +70,7 @@
     "config_backup_export_error": "設定のバックアップをエクスポートできませんでした。もう一度試すか、ヘルス画面でエラーを確認してください。",
     "config_backup_imported": "{count, plural, other {設定をインポートしました（# セクション変更）。}}",
     "config_backup_imported_reauth": "設定をインポートしました。インポートした資格情報でサインインしてください。",
+    "config_backup_imported_reauth_notes": "設定をインポートしました。インポートしたアカウントでサインインし、設定の「{section}」でインポートの注意事項を確認してください。",
     "config_backup_invalid_json": "選択したファイルは有効な JSON ではありません。変更されていない YA-WAMF バックアップファイルを選択してください。",
     "config_backup_import_error": "設定のバックアップをインポートできませんでした。ファイルを確認してもう一度お試しください。",
     "config_backup_warnings_heading": "インポートの注意事項",

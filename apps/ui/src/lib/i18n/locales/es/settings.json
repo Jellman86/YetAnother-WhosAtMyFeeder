@@ -70,6 +70,7 @@
     "config_backup_export_error": "No se pudo exportar la copia de seguridad de los ajustes. Inténtalo de nuevo o revisa Estado.",
     "config_backup_imported": "Ajustes importados ({count, plural, one {# sección cambiada} other {# secciones cambiadas}}).",
     "config_backup_imported_reauth": "Ajustes importados. Inicia sesión con las credenciales importadas.",
+    "config_backup_imported_reauth_notes": "Ajustes importados. Inicia sesión con la cuenta importada y lee después las notas de importación en Ajustes, en {section}.",
     "config_backup_invalid_json": "El archivo seleccionado no es un JSON válido. Elige un archivo de copia de YA-WAMF sin modificar.",
     "config_backup_import_error": "No se pudo importar la copia de seguridad de los ajustes. Revisa el archivo e inténtalo de nuevo.",
     "config_backup_warnings_heading": "Notas de importación",

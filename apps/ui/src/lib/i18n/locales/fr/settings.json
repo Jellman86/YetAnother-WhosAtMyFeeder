@@ -70,6 +70,7 @@
     "config_backup_export_error": "Impossible d'exporter la sauvegarde des paramètres. Réessayez ou vérifiez Santé.",
     "config_backup_imported": "Paramètres importés ({count, plural, one {# section modifiée} other {# sections modifiées}}).",
     "config_backup_imported_reauth": "Paramètres importés. Veuillez vous connecter avec les identifiants importés.",
+    "config_backup_imported_reauth_notes": "Paramètres importés. Connectez-vous avec le compte importé, puis lisez les notes d'importation dans les paramètres, sous {section}.",
     "config_backup_invalid_json": "Le fichier sélectionné n'est pas un JSON valide. Choisissez un fichier de sauvegarde YA-WAMF non modifié.",
     "config_backup_import_error": "Impossible d'importer la sauvegarde des paramètres. Vérifiez le fichier et réessayez.",
     "config_backup_warnings_heading": "Notes d'importation",

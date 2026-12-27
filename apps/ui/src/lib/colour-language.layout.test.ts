@@ -201,6 +201,7 @@ const ATTENTION_COMPONENTS: Record<string, string> = {
     'components/settings/_primitives/FieldRefusal.svelte': 'a field in conflict',
     'components/settings/AuthenticationSettings.svelte': 'an access setting that leaves the instance exposed',
     'components/settings/CameraWatchRow.svelte': 'a camera Frigate does not know',
+    'components/settings/UndoneAtRestart.svelte': 'saved values a restart will undo until the Compose file is changed',
     'components/settings/ConnectionSettings.svelte': 'a camera list that could not be read',
     'components/settings/DataSettings.svelte': 'records due for deletion and a media folder that cannot be written',
     'components/settings/MaintenanceSettings.svelte': 'repairs to review and analysis paused after failures',

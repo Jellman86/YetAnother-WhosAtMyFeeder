@@ -70,6 +70,7 @@
     "config_backup_export_error": "Impossibile esportare il backup delle impostazioni. Riprova o controlla Stato.",
     "config_backup_imported": "Impostazioni importate ({count, plural, one {# sezione modificata} other {# sezioni modificate}}).",
     "config_backup_imported_reauth": "Impostazioni importate. Accedi con le credenziali importate.",
+    "config_backup_imported_reauth_notes": "Impostazioni importate. Accedi con l'account importato, poi leggi le note di importazione nelle impostazioni, sotto {section}.",
     "config_backup_invalid_json": "Il file selezionato non è un JSON valido. Scegli un file di backup YA-WAMF non modificato.",
     "config_backup_import_error": "Impossibile importare il backup delle impostazioni. Controlla il file e riprova.",
     "config_backup_warnings_heading": "Note di importazione",
