@@ -1818,7 +1818,7 @@ async def test_an_automatic_rename_asks_whether_the_visit_is_now_a_kept_bird(moc
 
 
 @pytest.mark.asyncio
-async def test_the_owners_reclassify_leaves_a_kept_bird_where_the_owner_put_it(mock_deps):
+async def test_a_kept_bird_the_model_names_when_scored_again_is_asked_about_too(mock_deps):
     mock_deps["repo"].get_by_frigate_event = AsyncMock(return_value=_renamed_visit())
     move = AsyncMock(return_value="capture-1")
     with patch("app.services.garden_domestic_service.garden_domestic_service.move_renamed_detection", move):
@@ -1826,7 +1826,7 @@ async def test_the_owners_reclassify_leaves_a_kept_bird_where_the_owner_put_it(m
             "event1", "Gallus gallus", 0.99, 3632, manual_tagged=True
         )
     assert applied is True
-    move.assert_not_awaited()
+    move.assert_awaited_once_with("event1")
 
 
 @pytest.mark.asyncio

@@ -3761,7 +3761,7 @@ class AutoVideoClassifierService:
                 "frames_analyzed": (
                     video_diagnostics.get("frames_analyzed") if isinstance(video_diagnostics, dict) else None
                 ),
-                "manual_tagged": manual_tagged,
+                "owner_requested": manual_tagged,
                 "accepted": bool(usable_result) and not isinstance(usable_result, NonBirdSaveRejection),
             },
         )

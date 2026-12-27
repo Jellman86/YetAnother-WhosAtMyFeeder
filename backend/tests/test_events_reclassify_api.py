@@ -1003,6 +1003,58 @@ async def test_scoring_again_is_the_models_decision_not_the_owners(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("video_label", "confirmed"), [("Picoides pubescens", True), ("House Sparrow", False)])
+async def test_a_video_the_owner_asked_for_keeps_only_a_confirmation_it_agrees_with(
+    client: httpx.AsyncClient, video_label, confirmed
+):
+    """The same species can carry an older scientific name in the model's label list."""
+    from app.repositories.detection_repository import DetectionRepository
+    from app.services.auto_video_classifier_service import auto_video_classifier
+
+    event_id = f"evt-video-agrees-{confirmed}"
+    downy = {"scientific_name": "Dryobates pubescens", "common_name": "Downy Woodpecker", "taxa_id": 792990}
+    sparrow = {"scientific_name": "Passer domesticus", "common_name": "House Sparrow", "taxa_id": 13858}
+    await _insert_detection(event_id, "Unknown Bird", "cam1")
+    async with get_db() as db:
+        repo = DetectionRepository(db)
+        await repo.apply_manual_species_tag(
+            frigate_event=event_id,
+            display_name="Downy Woodpecker",
+            category_name="Dryobates pubescens",
+            audio_confirmed=False,
+            audio_species=None,
+            audio_score=None,
+            **downy,
+        )
+        await db.commit()
+        asked_about = OwnerRequestIdentity.of(await repo.get_by_frigate_event(event_id))
+    broadcast = AsyncMock()
+    try:
+        with (
+            patch.object(auto_video_classifier, "_manual_request_identities", {event_id: asked_about}),
+            patch(
+                "app.services.detection_service.taxonomy_service.get_names",
+                new=AsyncMock(return_value=downy if confirmed else sparrow),
+            ),
+            patch("app.services.detection_service.broadcaster.broadcast", new=broadcast),
+            patch.object(DetectionService, "is_known_nonbird", new=AsyncMock(return_value=False)),
+        ):
+            await auto_video_classifier._save_results(
+                event_id, {"label": video_label, "score": 0.95, "index": 3}, manual_tagged=True
+            )
+        async with get_db() as db:
+            visit = await DetectionRepository(db).get_by_frigate_event(event_id)
+        assert visit.score == 0.95
+        assert bool(visit.manual_tagged) is confirmed
+        named_by = visit.classification_input.source if visit.classification_input else None
+        assert (named_by == "owner_species_choice") is confirmed
+        live = [c.args[0]["data"] for c in broadcast.await_args_list if c.args[0]["type"] == "detection_updated"]
+        assert [bool(data["manual_tagged"]) for data in live] == [confirmed]
+    finally:
+        await _delete_detection(event_id)
+
+
+@pytest.mark.asyncio
 async def test_confirming_the_shown_name_while_the_answer_is_being_saved_stands(client, quiet_names):
     event_id = "evt-confirmed-while-saving"
     await _insert_detection(event_id, "Dunnock", "cam1")

@@ -23,6 +23,7 @@ from app.services.taxonomy.taxonomy_service import taxonomy_service
 from app.services.birdweather_service import birdweather_service
 from app.services.ha_weather import valid_illuminance_lux
 from app.utils.classifier_labels import normalize_classifier_label
+from app.utils.owner_confirmation import BirdIdentity, is_same_bird
 from app.utils.canonical_species import (
     UNKNOWN_BIRD_DISPLAY_LABEL,
     rewrite_label,
@@ -1377,6 +1378,30 @@ class DetectionService:
                 ):
                     return False
 
+                evidence = input_evidence or classification_evidence({"input_source": video_input_source})
+                confirmation_stands = existing.manual_tagged is True and is_same_bird(
+                    BirdIdentity(
+                        species_id=existing.species_id,
+                        taxa_id=existing.taxa_id,
+                        scientific_name=existing.scientific_name,
+                        category_name=existing.category_name,
+                        common_name=existing.common_name,
+                    ),
+                    BirdIdentity(
+                        species_id=shadow.species_id,
+                        taxa_id=taxa_id,
+                        scientific_name=scientific_name,
+                        category_name=new_species,
+                        common_name=common_name,
+                    ),
+                )
+                if (
+                    confirmation_stands
+                    and existing.classification_input is not None
+                    and existing.classification_input.source == "owner_species_choice"
+                ):
+                    evidence = existing.classification_input
+
                 primary_updated = await repo.update_primary_classification(
                     frigate_event=frigate_event,
                     display_name=display_name,
@@ -1390,12 +1415,8 @@ class DetectionService:
                     audio_species=audio_species,
                     audio_score=audio_score,
                     manual_override=manual_tagged,
-                    classification_input=input_evidence
-                    or classification_evidence(
-                        {
-                            "input_source": video_input_source,
-                        }
-                    ),
+                    confirmation_stands=confirmation_stands,
+                    classification_input=evidence,
                     species_id=shadow.species_id,
                     model_artifact_id=shadow.model_artifact_id,
                     model_output_index=shadow.model_output_index,
@@ -1510,20 +1531,20 @@ class DetectionService:
                 invalidate_review_queue_cache()
                 return False
         # Only a promoted identification reaches this point. It runs after the database block,
-        # so moving a renamed kept bird to Garden starts from the committed rename.
-        if not manual_tagged:
-            from app.services.garden_domestic_service import garden_domestic_service
+        # so moving a renamed kept bird to Garden starts from the committed rename. The move itself
+        # leaves alone a name the owner confirmed.
+        from app.services.garden_domestic_service import garden_domestic_service
 
-            # The rename is already saved; a failed move leaves the visit in bird history,
-            # where Move to Garden still offers it, rather than failing the identification job.
-            try:
-                await garden_domestic_service.move_renamed_detection(frigate_event)
-            except Exception as exc:
-                log.warning(
-                    "Kept bird stayed in bird history after its rename",
-                    event_id=frigate_event,
-                    error=type(exc).__name__,
-                )
+        # The rename is already saved; a failed move leaves the visit in bird history,
+        # where Move to Garden still offers it, rather than failing the identification job.
+        try:
+            await garden_domestic_service.move_renamed_detection(frigate_event)
+        except Exception as exc:
+            log.warning(
+                "Kept bird stayed in bird history after its rename",
+                event_id=frigate_event,
+                error=type(exc).__name__,
+            )
         from app.services.review_queue_cache import invalidate_review_queue_cache
 
         invalidate_review_queue_cache()

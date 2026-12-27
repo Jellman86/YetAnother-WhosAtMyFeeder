@@ -18,7 +18,7 @@
     import { gardenOmittedWithoutSettings, isBirdOnlyEmptyState, shouldReconcileRecoveredSettings, type SettingsGardenFallback } from '../utils/explorer-garden-fallback';
     import { reviewGardenBatch } from '../api/garden';
     import type { DetectionVisit } from '../api/visits';
-    import { lostSpecies, ownerConfirmationScope } from '../utils/visit-grouping';
+    import { mayHaveLostConfirmation, ownerConfirmationScope } from '../utils/visit-grouping';
     import { onDestroy, onMount, untrack } from 'svelte';
     import { MediaQuery } from 'svelte/reactivity';
     import {
@@ -157,8 +157,8 @@
     let selectionMode = $state(false);
     let groupVisits = $state(true);
     let pageVisits = $state<DetectionVisit[]>([]);
-    /** Cards this page saw lose their species since the visits were read; their visit's confirmation waits for the next read. */
-    let unnamedSinceVisitRead = $state.raw<ReadonlySet<string>>(new Set());
+    /** Cards this page saw lose their species or confirmation since the visits were read; their visit's confirmation waits for the next read. */
+    let unconfirmedSinceVisitRead = $state.raw<ReadonlySet<string>>(new Set());
     /** The visit just before this page, which bounds the calls this page owns. */
     let previousVisit = $state<DetectionVisit | null>(null);
     let heardGroups = $state.raw<HeardGroup[] | null>(null);
@@ -456,7 +456,7 @@
             shownWindow.publish(range);
             events = newEvents;
             pageVisits = nextVisits;
-            unnamedSinceVisitRead = new Set();
+            unconfirmedSinceVisitRead = new Set();
             previousVisit = nextPrevious;
             totalCount = nextTotal;
             otherCount = nextOther;
@@ -929,17 +929,17 @@
     function applyStoreUpdatesToEventList() {
         if (!events.length) return;
         let changed = false;
-        const unnamed = new Set(unnamedSinceVisitRead);
+        const unconfirmed = new Set(unconfirmedSinceVisitRead);
         const nextEvents = events.map((event) => {
             const merged = withLiveFields(event, detectionsStore.getDetectionPatch(event.frigate_event));
             if (merged === event) return event;
             changed = true;
-            if (lostSpecies(event, merged)) unnamed.add(event.frigate_event);
+            if (mayHaveLostConfirmation(event, merged)) unconfirmed.add(event.frigate_event);
             return merged;
         });
         if (changed) {
             events = nextEvents;
-            if (unnamed.size !== unnamedSinceVisitRead.size) unnamedSinceVisitRead = unnamed;
+            if (unconfirmed.size !== unconfirmedSinceVisitRead.size) unconfirmedSinceVisitRead = unconfirmed;
         }
     }
 
@@ -2846,7 +2846,7 @@
                             onPlay={() => playClip(event)}
                             selectionMode={selectionMode}
                             selected={selectedEventIds.includes(event.frigate_event)}
-                            ownerConfirmation={ownerConfirmationScope(event, visit, unnamedSinceVisitRead.has(event.frigate_event))}
+                            ownerConfirmation={ownerConfirmationScope(event, visit, unconfirmedSinceVisitRead.has(event.frigate_event))}
                             companions={visitCompanionSpecies(visit)}
                             matchedCalls={entry.matchedCalls}
                             onopenCapture={(capture) => openCaptureOfVisit(capture, visit)}
@@ -2893,7 +2893,7 @@
                         selectionMode={selectionMode}
                         selected={selectedEventIds.includes(event.frigate_event)}
                         footer={visit && hasCaptureFooter(visit) ? captures : undefined}
-                        ownerConfirmation={ownerConfirmationScope(event, visit, unnamedSinceVisitRead.has(event.frigate_event))}
+                        ownerConfirmation={ownerConfirmationScope(event, visit, unconfirmedSinceVisitRead.has(event.frigate_event))}
                         companions={visitCompanionSpecies(visit)}
                         onopenCapture={(capture) => openCaptureOfVisit(capture, visit)}
                         matchedCalls={entry.matchedCalls}

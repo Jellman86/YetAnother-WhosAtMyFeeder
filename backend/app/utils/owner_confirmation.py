@@ -7,6 +7,8 @@ label the Explorer shows as Unknown Bird, confirms nothing. The visit badge, the
 and the Explorer's Owner confirmed filter all read this one rule.
 """
 
+from typing import NamedTuple
+
 import aiosqlite
 
 from app.utils.canonical_species import UNKNOWN_BIRD_DISPLAY_LABEL, user_facing_species_label
@@ -31,6 +33,41 @@ def owner_named_species(display_name: object, category_name: object) -> int:
 def is_owner_confirmed(manual_tagged: object, display_name: str | None, category_name: str | None) -> bool:
     """An owner named a species: the capture would not be shown as Unknown Bird."""
     return bool(manual_tagged) and owner_named_species(display_name, category_name) == 1
+
+
+class BirdIdentity(NamedTuple):
+    """The names and ids a visit's identification carries, any of which may be missing."""
+
+    species_id: int | None = None
+    taxa_id: int | None = None
+    scientific_name: str | None = None
+    category_name: str | None = None
+    common_name: str | None = None
+
+
+def _name_key(value: str | None) -> str:
+    return " ".join((value or "").split()).casefold()
+
+
+def is_same_bird(confirmed: BirdIdentity, named: BirdIdentity) -> bool:
+    """Whether a model names the bird the owner confirmed, however either of them spells it.
+
+    Scientific names and ids decide when both sides have them, because two species can share a
+    common name. Any shared name counts only while one side is still without those.
+    """
+    scientific = _name_key(confirmed.scientific_name), _name_key(named.scientific_name)
+    if all(scientific) and scientific[0] == scientific[1]:
+        return True
+    for ids in ((confirmed.species_id, named.species_id), (confirmed.taxa_id, named.taxa_id)):
+        if None not in ids:
+            return ids[0] == ids[1]
+    if all(scientific):
+        return False
+
+    def names(bird: BirdIdentity) -> set[str]:
+        return {_name_key(bird.scientific_name), _name_key(bird.category_name), _name_key(bird.common_name)} - {""}
+
+    return not names(confirmed).isdisjoint(names(named))
 
 
 async def owner_confirmed_sql(db: aiosqlite.Connection, alias: str = "d") -> str:
