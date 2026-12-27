@@ -77,3 +77,31 @@ def test_the_same_value_tidied_by_a_save_is_not_a_change():
     }
 
     assert find_settings_undone_at_restart(current, at_start, environ) == []
+
+
+def test_a_space_or_slash_that_is_used_as_set_is_a_real_change():
+    at_start = _with(mqtt_server=" mqtt ", mqtt_password="secret/", main_topic="frigate/")
+    current = _with(mqtt_server="mqtt", mqtt_password="secret", main_topic="frigate")
+    environ = {"FRIGATE__MQTT_SERVER": " mqtt ", "FRIGATE__MQTT_PASSWORD": "secret/", "FRIGATE__MAIN_TOPIC": "frigate/"}
+
+    assert find_settings_undone_at_restart(current, at_start, environ) == [
+        "FRIGATE__MAIN_TOPIC",
+        "FRIGATE__MQTT_PASSWORD",
+        "FRIGATE__MQTT_SERVER",
+    ]
+
+
+def test_an_empty_variable_is_named_where_it_is_the_one_that_wins():
+    at_start = {"classification": {"inference_provider": "cpu", "strict_non_finite_output": False}}
+    current = {"classification": {"inference_provider": "auto", "strict_non_finite_output": True}}
+    environ = {
+        "CLASSIFICATION__INFERENCE_PROVIDER": "",
+        "CLASSIFICATION__USE_CUDA": "",
+        "CLASSIFICATION__STRICT_NON_FINITE_OUTPUT": "",
+        "CLASSIFIER_STRICT_NON_FINITE_OUTPUT": "true",
+    }
+
+    assert find_settings_undone_at_restart(current, at_start, environ) == [
+        "CLASSIFICATION__STRICT_NON_FINITE_OUTPUT",
+        "CLASSIFICATION__USE_CUDA",
+    ]

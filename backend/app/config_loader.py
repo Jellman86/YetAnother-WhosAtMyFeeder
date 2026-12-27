@@ -527,9 +527,11 @@ def _environment_variables_by_field(config: dict[str, Any], env: Mapping[str, st
     if isinstance(classification, dict):
         for key in classification:
             names = [name for name in CLASSIFICATION_ENV_OVERRIDES.get(key, ()) if name in env]
-            if names:
+            if key == "inference_provider" and names and not env[names[0]]:
                 # An empty provider falls through to the older variable, as it does when loading.
-                env_key = next((name for name in names if env[name]), names[0])
+                names.reverse()
+            if names:
+                env_key = names[0]
                 pinned[f"classification.{key}"] = env_key
 
     notifications = config.get("notifications")
@@ -566,9 +568,21 @@ def _field_value(config: dict[str, Any], dotted_field: str) -> Any:
     return value
 
 
-def _as_saved(value: Any) -> Any:
-    """A value as a save would write it: no trailing slash or stray space, and empty for none."""
-    return value.strip().rstrip("/") if isinstance(value, str) else "" if value is None else value
+def _as_saved(field: str, value: Any) -> Any:
+    """A value as a save would write it, so tidying alone is not a change.
+
+    Only addresses and names that a save trims are trimmed here. A password, a broker name or a
+    Frigate topic is used exactly as it is set, so a space or slash there is a real difference.
+    """
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        return value
+    if field.endswith("_url"):
+        return value.strip().rstrip("/")
+    if field == "frigate.refill_topic" or (field.startswith("ha_weather.") and field.endswith("_entity")):
+        return value.strip()
+    return value
 
 
 def find_settings_undone_at_restart(
@@ -585,7 +599,7 @@ def find_settings_undone_at_restart(
         {
             env_key
             for field, env_key in _environment_variables_by_field(current, env).items()
-            if _as_saved(_field_value(current, field)) != _as_saved(_field_value(at_start, field))
+            if _as_saved(field, _field_value(current, field)) != _as_saved(field, _field_value(at_start, field))
         }
     )
 

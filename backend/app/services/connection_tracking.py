@@ -98,7 +98,10 @@ class FrigateReachabilityTracker:
         """Name the address the next readings are of; a reading of another address is dropped."""
         address = address.strip().rstrip("/")
         if self._address is not None and self._address != address:
+            # When requests began still orders them: one from before the change stays older evidence.
+            latest_request_started = self._latest_request_started
             self.reset()
+            self._latest_request_started = latest_request_started
         self._address = address
 
     def supersedes(self, request_started: float) -> bool:

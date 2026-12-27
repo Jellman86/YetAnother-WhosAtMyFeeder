@@ -199,3 +199,15 @@ def test_frigate_tracker_newer_requests_outrank_older_ones_that_finish_late():
     assert not tracker.supersedes(10.0)
     assert tracker.supersedes(20.0)
     assert tracker.supersedes(21.0)
+
+
+def test_frigate_tracker_a_request_from_before_an_address_change_stays_old_after_changing_back():
+    tracker = FrigateReachabilityTracker()
+    tracker.measuring("http://frigate-a:5000")
+    tracker.measuring("http://frigate-b:5000")
+    assert tracker.supersedes(20.0)
+
+    tracker.measuring("http://frigate-a:5000")
+
+    assert not tracker.supersedes(10.0)
+    assert tracker.state == "unchecked"
