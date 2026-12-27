@@ -22,8 +22,8 @@ from app.services.analysis_status import (
     AnalysisStatusResponse,
     build_analysis_status,
 )
-from app.config import CONFIG_PATH, Settings as AppSettings, settings
-from app.config_loader import find_env_overridden_fields, migrate_legacy_config_dict
+from app.config import CONFIG_PATH, Settings as AppSettings, settings, settings_at_start
+from app.config_loader import find_env_overridden_fields, find_settings_undone_at_restart, migrate_legacy_config_dict
 from app.services.settings_backup import (
     CONFIG_BACKUP_FORMAT as CONFIG_BACKUP_FORMAT,
     CONFIG_BACKUP_FORMAT_VERSION as CONFIG_BACKUP_FORMAT_VERSION,
@@ -1518,6 +1518,8 @@ _settings_response_fields.update(
         "active_model_id": (Optional[str], None),
         # Read-only: the zone (TZ) that times of day such as auto_analyze_unknowns_time are in.
         "instance_timezone": (str, "UTC"),
+        # Read-only: environment variables whose value replaces a saved choice at the next start.
+        "undone_at_restart": (list[str], []),
     }
 )
 SettingsResponse = create_model("SettingsResponse", **_settings_response_fields)
@@ -1554,7 +1556,8 @@ async def _broadcast_settings_imported(changed_fields: list[str], username: str)
 async def export_settings(
     include_secrets: bool = Query(
         True,
-        description="Include secrets in the clear when true; redact passwords, tokens, and API keys when false.",
+        description="Include secrets in the clear when true. When false, leave out secrets and everything that belongs "
+        "to this install alone: server addresses, account names, cameras, location and sign-in.",
     ),
     auth: AuthContext = Depends(require_owner),
 ):
@@ -1946,6 +1949,9 @@ async def get_settings(auth: AuthContext = Depends(require_owner)):
     ebird_active = is_ebird_active()
 
     return {
+        "undone_at_restart": find_settings_undone_at_restart(
+            settings.model_dump(mode="json"), settings_at_start.model_dump(mode="json")
+        ),
         "frigate_url": settings.frigate.frigate_url,
         "frigate_ingest_labels": settings.frigate.ingest_labels,
         "frigate_external_url": settings.frigate.frigate_external_url,

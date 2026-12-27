@@ -22528,6 +22528,14 @@
             ],
             "title": "Trusted Proxy Hosts"
           },
+          "undone_at_restart": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Undone At Restart",
+            "type": "array"
+          },
           "update_check_enabled": {
             "default": true,
             "title": "Update Check Enabled",
@@ -42686,13 +42694,13 @@
         "operationId": "export_settings_api_settings_export_get",
         "parameters": [
           {
-            "description": "Include secrets in the clear when true; redact passwords, tokens, and API keys when false.",
+            "description": "Include secrets in the clear when true. When false, leave out secrets and everything that belongs to this install alone: server addresses, account names, cameras, location and sign-in.",
             "in": "query",
             "name": "include_secrets",
             "required": false,
             "schema": {
               "default": true,
-              "description": "Include secrets in the clear when true; redact passwords, tokens, and API keys when false.",
+              "description": "Include secrets in the clear when true. When false, leave out secrets and everything that belongs to this install alone: server addresses, account names, cameras, location and sign-in.",
               "title": "Include Secrets",
               "type": "boolean"
             }

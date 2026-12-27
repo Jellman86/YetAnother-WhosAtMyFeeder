@@ -11,6 +11,7 @@
     import { loadBlockedReason } from './continue-blocked';
     import WizardLoadState, { type WizardLoadStatus } from './WizardLoadState.svelte';
     import SettingsToggle from '../settings/_primitives/SettingsToggle.svelte';
+    import UndoneAtRestart from '../settings/UndoneAtRestart.svelte';
 
     type TestState = { ok: boolean; message: string } | null;
 
@@ -33,6 +34,7 @@
     let saveError = $state('');
     let frigateResult = $state<TestState>(null);
     let mqttResult = $state<TestState>(null);
+    let undoneAtRestart = $state.raw<readonly string[]>([]);
     let formSignature = $derived(JSON.stringify([
         frigateUrl.trim(),
         frigateExternalUrl.trim(),
@@ -55,6 +57,11 @@
         || (savedOnce ? '' : $_('setup.connection.blocked', { default: 'Save and test the connection to continue, or choose “Set up later”.' }))
     );
 
+    /** Only what this step asks for; Settings names the rest beside the choices they belong to. */
+    function connectionVariables(s: Awaited<ReturnType<typeof fetchSettings>>): string[] {
+        return (s.undone_at_restart ?? []).filter((name) => /^FRIGATE__(FRIGATE_(EXTERNAL_)?URL|MQTT_\w+)$/.test(name));
+    }
+
     async function load(): Promise<void> {
         loadState = 'loading';
         try {
@@ -69,6 +76,7 @@
             mqttUsername = s.mqtt_username ?? '';
             mqttPasswordSaved = s.mqtt_password === '***REDACTED***';
             mqttPassword = '';
+            undoneAtRestart = connectionVariables(s);
         } catch {
             loadState = 'error';
             return;
@@ -112,6 +120,11 @@
                 mqttPassword = '';
             }
             savedSignature = formSignature;
+            try {
+                undoneAtRestart = connectionVariables(await fetchSettings());
+            } catch {
+                // The save stands without this note, and Settings shows it too.
+            }
             try {
                 const f = await testFrigateConnection(frigateUrl.trim());
                 frigateResult = { ok: true, message: $_('setup.connection.frigate_ok', { values: { version: (f as { version?: string }).version ?? '' }, default: `Connected to Frigate ${(f as { version?: string }).version ?? ''}` }) };
@@ -252,6 +265,8 @@
         {#if saveError}
             <div role="alert" class="border-l-2 border-status-fail-line bg-status-fail-soft px-3 py-2 text-sm text-status-fail">{saveError}</div>
         {/if}
+
+        <UndoneAtRestart variables={undoneAtRestart} />
 
         {#if results.length > 0}
             <!-- The checklist shape every connection test uses: one bordered list, a row per check,

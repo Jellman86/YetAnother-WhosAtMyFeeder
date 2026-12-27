@@ -84,10 +84,14 @@ class Settings(BaseSettings):
 
 settings = Settings.load()
 
+# What this process started with, so Settings can say which later choices the environment undoes.
+settings_at_start = settings.model_copy(deep=True)
+
 __all__ = [
     "CONFIG_PATH",
     "Settings",
     "settings",
+    "settings_at_start",
     "_expand_trusted_hosts",
     "FrigateSettings",
     "ClassificationSettings",

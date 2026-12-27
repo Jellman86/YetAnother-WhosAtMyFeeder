@@ -91,6 +91,28 @@ class FrigateReachabilityTracker:
         self.last_success_at: datetime | None = None
         self.last_failure_at: datetime | None = None
         self.last_failure: FrigateFailureKind | None = None
+        self._address: str | None = None
+        self._latest_request_started: float | None = None
+
+    def measuring(self, address: str) -> None:
+        """Name the address the next readings are of; a reading of another address is dropped."""
+        address = address.strip().rstrip("/")
+        if self._address is not None and self._address != address:
+            # When requests began still orders them: one from before the change stays older evidence.
+            latest_request_started = self._latest_request_started
+            self.reset()
+            self._latest_request_started = latest_request_started
+        self._address = address
+
+    def supersedes(self, request_started: float) -> bool:
+        """Whether a request that began then is the newest evidence, and note it if so.
+
+        A download can time out long after a newer request was answered. What it learned is older.
+        """
+        if self._latest_request_started is not None and request_started < self._latest_request_started:
+            return False
+        self._latest_request_started = request_started
+        return True
 
     def _set_state(self, state: FrigateApiState) -> None:
         if state == self.state:

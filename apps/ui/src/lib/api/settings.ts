@@ -86,6 +86,8 @@ export interface Settings {
     auto_analyze_unknowns: boolean;
     /** HH:MM in `instance_timezone`. */
     auto_analyze_unknowns_time?: string;
+    /** Read-only: environment variables that will replace a saved setting at the next restart. */
+    undone_at_restart?: string[];
     /** Read-only: the server's time zone (TZ). */
     instance_timezone?: string;
     blocked_labels: string[];

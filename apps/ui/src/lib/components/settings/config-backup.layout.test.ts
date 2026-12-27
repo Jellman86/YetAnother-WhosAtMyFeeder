@@ -45,7 +45,7 @@ describe('configuration backup UI and post-import flow', () => {
         expect(handler).toContain('loadCacheStats()');
         expect(handler).toContain('loadClassifierStatus()');
         expect(handler).toContain('refreshError.status === 401');
-        expect(handler).toContain('config_backup_imported_reauth');
+        expect(handler).toContain('signInAgainMessage(result)');
     });
 
     it('treats classification section imports as potential secondary_model_id changes over SSE', () => {

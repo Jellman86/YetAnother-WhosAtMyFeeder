@@ -7,7 +7,7 @@ import pytest
 import pytest_asyncio
 
 import app.config as config_module
-from app.config import Settings, settings
+from app.config import Settings, settings, settings_at_start
 from app.main import app
 from app.routers import settings as settings_router
 from app.routers import backfill as backfill_router
@@ -2876,3 +2876,20 @@ async def test_two_settings_tabs_save_independent_list_edits_to_the_same_config_
     config = json.loads(config_module.CONFIG_PATH.read_text())
     assert config["classification"]["blocked_labels"] == saved["blocked_labels"]
     assert config["classification"]["blocked_species"] == saved["blocked_species"]
+
+
+@pytest.mark.asyncio
+async def test_settings_name_the_variables_that_undo_a_saved_address_at_restart(client: httpx.AsyncClient, monkeypatch):
+    monkeypatch.setattr(settings.auth, "enabled", False)
+    monkeypatch.setattr(settings.frigate, "frigate_url", settings_at_start.frigate.frigate_url)
+    monkeypatch.setattr(settings.frigate, "mqtt_password", "typed-in-the-wizard")
+    monkeypatch.setenv("FRIGATE__FRIGATE_URL", settings_at_start.frigate.frigate_url)
+    monkeypatch.setenv("FRIGATE__MQTT_PASSWORD", "")
+
+    before = await client.get("/api/settings")
+    settings.frigate.frigate_url = "http://my-frigate:5000"
+    after = await client.get("/api/settings")
+
+    assert before.json()["undone_at_restart"] == ["FRIGATE__MQTT_PASSWORD"]
+    assert after.json()["undone_at_restart"] == ["FRIGATE__FRIGATE_URL", "FRIGATE__MQTT_PASSWORD"]
+    assert "typed-in-the-wizard" not in after.text

@@ -1,6 +1,7 @@
 <script lang="ts">
     import { _ } from 'svelte-i18n';
     import { formatDate } from '../../utils/datetime';
+    import { hasImportNotes } from '../../settings/kept-import-notes';
     import type { MaintenanceStats, CacheStats, ConfigBackupImportResult } from '../../api';
     import type { ClassifierStatus } from '../../api/classifier';
     import SettingsCard from './_primitives/SettingsCard.svelte';
@@ -217,14 +218,7 @@
         ].filter((part): part is string => part !== null).join(' ')
     );
 
-    const hasConfigImportNotes = $derived(Boolean(
-        configImportFeedback
-        && (
-            (configImportFeedback.warnings?.length ?? 0) > 0
-            || (configImportFeedback.restart_required_fields?.length ?? 0) > 0
-            || (configImportFeedback.env_overridden_fields?.length ?? 0) > 0
-        )
-    ));
+    const hasConfigImportNotes = $derived(hasImportNotes(configImportFeedback));
 
     const buttonNeutralClass = 'btn btn-secondary min-h-11 px-4 py-3';
     const buttonDangerOutlineClass = 'btn btn-danger min-h-11 px-4 py-3';
@@ -460,7 +454,7 @@
             label={$_('settings.data.storage_limit', { default: 'Limit the space photos and video use' })}
             description={storagePolicy}
         >
-            <div class="flex flex-wrap items-center justify-end gap-3">
+            {#snippet below()}
                 {#if cacheMaxSizeMb > 0}
                     <label class="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-200">
                         <span class="sr-only">{$_('settings.data.storage_limit_size', { default: 'Storage limit in GB' })}</span>
@@ -479,21 +473,21 @@
                         <span aria-hidden="true">GB</span>
                     </label>
                 {/if}
-                <SettingsToggle
-                    checked={cacheMaxSizeMb > 0}
-                    labelledBy="setting-cache-max_size_mb"
-                    srLabel={$_('settings.data.storage_limit', { default: 'Limit the space photos and video use' })}
-                    onchange={setStorageLimit}
-                />
-            </div>
-            {#if cacheMaxSizeInvalid && cacheMaxSizeMb > 0}
-                <p id="storage-limit-error" class="mt-2 text-sm font-medium text-red-700 dark:text-red-300" role="alert" data-storage-limit-error>
-                    {$_('settings.data.storage_limit_invalid', {
-                        values: { size: storedMegabytesToGigabytes(cacheMaxSizeMb) },
-                        default: 'Enter a size from 0.5 to 1024 GB. The limit stays at {size} GB until you do.'
-                    })}
-                </p>
-            {/if}
+                {#if cacheMaxSizeInvalid && cacheMaxSizeMb > 0}
+                    <p id="storage-limit-error" class="mt-2 text-sm font-medium text-red-700 dark:text-red-300" role="alert" data-storage-limit-error>
+                        {$_('settings.data.storage_limit_invalid', {
+                            values: { size: storedMegabytesToGigabytes(cacheMaxSizeMb) },
+                            default: 'Enter a size from 0.5 to 1024 GB. The limit stays at {size} GB until you do.'
+                        })}
+                    </p>
+                {/if}
+            {/snippet}
+            <SettingsToggle
+                checked={cacheMaxSizeMb > 0}
+                labelledBy="setting-cache-max_size_mb"
+                srLabel={$_('settings.data.storage_limit', { default: 'Limit the space photos and video use' })}
+                onchange={setStorageLimit}
+            />
         </SettingsRow>
 
         <div>

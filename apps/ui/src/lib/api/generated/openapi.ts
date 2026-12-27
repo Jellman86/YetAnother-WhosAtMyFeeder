@@ -3032,6 +3032,7 @@ export interface components {
     time_format?: string | null;
     trust_frigate_sublabel?: boolean;
     trusted_proxy_hosts?: Array<string> | null;
+    undone_at_restart?: Array<string>;
     update_check_enabled?: boolean;
     video_classification_circuit_failures?: number;
     video_classification_circuit_open?: boolean;
