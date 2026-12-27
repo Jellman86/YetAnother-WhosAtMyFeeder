@@ -131,21 +131,26 @@ def test_hls_assets_stream_without_nginx_buffering(
 
 
 @pytest.mark.parametrize(("config_path", "backend_upstream"), FRONTEND_NGINX_UPSTREAMS)
-def test_slow_api_answers_outlast_the_browser_that_waits_for_them(
-    config_path: Path,
-    backend_upstream: str,
+@pytest.mark.parametrize(
+    ("location", "upstream_path", "limit"),
+    [
+        ("location /api/ {", "/api/", "300s"),
+        (r"location ~ ^/api/models/[^/]+/validate$ {", "", "1800s"),
+    ],
+)
+def test_nginx_waits_as_long_as_the_page_for_a_slow_answer(
+    config_path: Path, backend_upstream: str, location: str, upstream_path: str, limit: str
 ) -> None:
-    """Checking a model on this machine, or writing an analysis, can take minutes.
+    """nginx gives up after 60 seconds unless told otherwise.
 
-    nginx gives up after 60 seconds unless told otherwise, so the page said a check had failed
-    that then finished and passed.
+    Model Manager then said a check had failed that went on to finish and pass.
     """
     config = config_path.read_text(encoding="utf-8")
-    block_start = config.index("location /api/ {")
+    block_start = config.index(location)
     block = config[block_start : config.index("\n    }", block_start)]
 
-    assert f"proxy_pass {backend_upstream}/api/;" in block
-    assert "proxy_read_timeout 300s;" in block
+    assert f"proxy_pass {backend_upstream}{upstream_path};" in block
+    assert f"proxy_read_timeout {limit};" in block
 
 
 def test_monolith_healthcheck_exercises_public_readiness_route() -> None:

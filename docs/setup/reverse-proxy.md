@@ -222,6 +222,8 @@ server {
 
     location /api/ {
         proxy_pass http://yawamf-monalithic:8080;
+        # Checking a large model can take many minutes; nginx gives up after 60 seconds by default.
+        proxy_read_timeout 1800s;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
@@ -279,6 +281,12 @@ your-domain.com {
 * **Fix:** Confirm buffering is disabled and each proxy's active-response read timeout
   exceeds the 20-second heartbeat interval. Test the direct app address as well as
   the public URL to distinguish an app/network outage from a proxy timeout.
+
+### A model check fails after about a minute, but only through the proxy
+*   **Cause:** The proxy stopped waiting for the answer. The check carries on in YA-WAMF, so the
+    model is usually ready to use when you reload the page a few minutes later.
+*   **Fix:** Raise the proxy's response timeout for `/api/`, as in the nginx example above, or run
+    the check from the direct app address.
 
 ### "Authentication enabled over HTTP" Warning
 *   **Cause:** Backend sees `X-Forwarded-Proto: http` instead of `https`.

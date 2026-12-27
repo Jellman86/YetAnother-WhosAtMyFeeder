@@ -430,52 +430,19 @@ export async function deleteModel(modelId: string): Promise<ModelDeleteResult> {
 
 export type ModelValidateResult = components['schemas']['ModelValidateResponse'];
 
-/** A proxy in front of the server stopped waiting for its answer; the check itself carries on. */
-const PROXY_STOPPED_WAITING: ReadonlySet<number> = new Set([504, 524]);
-const CHECK_POLL_MS = 3000;
-/** Reads in a row that may fail before the server counts as gone: about a minute. */
-const CHECK_POLL_FAILURES = 20;
-
 /**
  * Validate an installed model on this host. The backend trial-activates it and
  * isolates every provider in the running image/host/model intersection, requiring
  * finite CPU-baseline-consistent output before recording eligibility and restoring
  * the previously active model.
- *
- * A large model on a small machine can take longer than a proxy will wait, so a
- * proxy's timeout is not taken for the check's own failure.
  */
 export async function validateModel(modelId: string): Promise<ModelValidateResult> {
     return changingModels(async () => {
         const response = await apiFetch(`${API_BASE}/models/${encodeURIComponent(modelId)}/validate`, {
             method: 'POST',
         });
-        if (PROXY_STOPPED_WAITING.has(response.status)) return checkResultOnceFinished(modelId);
         return handleResponse<ModelValidateResult>(response);
     });
-}
-
-async function checkResultOnceFinished(modelId: string): Promise<ModelValidateResult> {
-    let failures = 0;
-    for (;;) {
-        await new Promise((resolve) => setTimeout(resolve, CHECK_POLL_MS));
-        try {
-            if ((await fetchModelActivity())[modelId] !== 'validating') break;
-            failures = 0;
-        } catch (error) {
-            failures += 1;
-            if (failures >= CHECK_POLL_FAILURES) throw error;
-        }
-    }
-    const model = (await fetchInstalledModels()).find((installed) => installed.id === modelId);
-    const provider = model?.preferred_inference_provider ?? null;
-    return {
-        model_id: modelId,
-        ok: model?.validated ?? false,
-        provider: provider ?? 'cpu',
-        best_provider: provider,
-        reason: model?.validation_reason ?? '',
-    };
 }
 
 /** Several model calls of up to 30 s each on the server, with room to spare. */
