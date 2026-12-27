@@ -623,6 +623,37 @@ async def test_a_connection_from_before_the_pool_reopened_is_not_replaced(tmp_pa
 
 
 @pytest.mark.asyncio
+async def test_a_replacement_opened_as_the_pool_closes_is_closed_again(tmp_path, monkeypatch):
+    pool = DatabasePool(str(tmp_path / "pool-replacing.db"), pool_size=1)
+    await pool.initialize()
+    corrupt = await pool.acquire(label="test:corrupt")
+    create = pool._create_connection
+    opened = []
+
+    async def create_as_the_pool_closes():
+        monkeypatch.setattr(pool, "_create_connection", create)
+        await pool.close_all()
+        await pool.initialize()
+        opened.append(await create())
+        return opened[0]
+
+    async def refuse():
+        raise ValueError("corrupt")
+
+    monkeypatch.setattr(corrupt, "rollback", refuse)
+    monkeypatch.setattr(pool, "_create_connection", create_as_the_pool_closes)
+
+    await asyncio.wait_for(pool.release(corrupt), 5)
+
+    assert pool._pool.qsize() == 1
+    assert len(pool._all_connections) == 1
+    assert opened[0] not in pool._all_connections
+    with pytest.raises(ValueError):
+        await opened[0].execute("SELECT 1")
+    await pool.close_all()
+
+
+@pytest.mark.asyncio
 async def test_a_task_holding_a_connection_never_waits_without_a_deadline(tmp_path, monkeypatch):
     """The unbounded wait must not apply to a caller that already holds one.
 

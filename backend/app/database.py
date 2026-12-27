@@ -497,6 +497,8 @@ class DatabasePool:
         self._pool: asyncio.Queue = asyncio.Queue(maxsize=pool_size)
         self._all_connections: set[aiosqlite.Connection] = set()
         self._initialized = False
+        # Counts closings, so work that began before one can tell.
+        self._closings = 0
         self._lock = asyncio.Lock()
         self._acquire_count = 0
         self._slow_acquire_count = 0
@@ -647,10 +649,11 @@ class DatabasePool:
                 if conn in self._all_connections:
                     # Connection is corrupt, create a new one
                     log.warning("Discarding corrupt connection", error=str(e))
+                    closings = self._closings
                     self._all_connections.discard(conn)
                     await self._close_quietly(conn)
                     replacement = await self._create_connection()
-                    if self._initialized and replacement in self._all_connections:
+                    if closings == self._closings:
                         self._pool.put_nowait(replacement)
                     else:
                         self._all_connections.discard(replacement)
@@ -676,6 +679,7 @@ class DatabasePool:
                 return
 
             log.info("Closing database connection pool")
+            self._closings += 1
             closing = list(self._all_connections)
             self._all_connections.clear()
             while not self._pool.empty():
