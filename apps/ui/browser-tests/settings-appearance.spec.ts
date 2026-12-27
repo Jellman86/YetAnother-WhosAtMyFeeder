@@ -47,8 +47,7 @@ test('Appearance loads on first open, shows the saved choices and saves edits wi
 
     await page.getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect.poll(() => harness.writes.length).toBe(1);
-    expect(harness.writes[0]).toMatchObject({
-        ...SAVED_APPEARANCE,
+    expect(harness.writes[0]).toEqual({
         time_format: '24h',
         appearance_color_theme: 'bluetit'
     });

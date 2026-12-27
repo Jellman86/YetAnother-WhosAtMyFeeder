@@ -13,8 +13,16 @@ export function changedSince(now: Fields, before: Fields): Record<string, unknow
 
 /** Settings that only make sense together: editing one sends them all, never half of each page's. */
 const SENT_TOGETHER: readonly (readonly string[])[] = [
-    ['location_latitude', 'location_longitude', 'location_state', 'location_country'],
+    ['location_automatic', 'location_latitude', 'location_longitude', 'location_state', 'location_country'],
+    // One row per camera on the page, spread over these lists.
+    ['cameras', 'camera_roles', 'garden_cameras', 'garden_motion_cameras'],
     ['llm_provider', 'llm_model'],
+    // A finder is checked on the device beside it, not on the one chosen in another tab.
+    ['bird_crop_accurate_detector', 'bird_crop_inference_provider'],
+    ['public_access_historical_days_mode', 'public_access_historical_days'],
+    ['public_access_media_days_mode', 'public_access_media_historical_days'],
+    ['garden_notifications_use_bird_channels', 'garden_notification_channels'],
+    ['notifications_mode', 'notifications_notify_on_insert', 'notifications_notify_on_update', 'notifications_delay_until_video'],
     ['inaturalist_default_latitude', 'inaturalist_default_longitude', 'inaturalist_default_place_guess'],
     [
         'notifications_filter_species_mode',
@@ -23,6 +31,26 @@ const SENT_TOGETHER: readonly (readonly string[])[] = [
         'notifications_filter_species_blacklist_structured'
     ]
 ];
+
+/** `edits` with the rest of every group it touches, as `form` shows them. */
+export function withCompanions(edits: Fields, form: Fields): Record<string, unknown> {
+    const complete: Record<string, unknown> = { ...edits };
+    for (const group of SENT_TOGETHER) {
+        if (!group.some((field) => field in edits)) continue;
+        for (const field of group) if (form[field] !== undefined) complete[field] = form[field];
+    }
+    return complete;
+}
+
+/**
+ * The filled form after something other than its own Save saved `saved` and it was taken in.
+ * A field with an edit waiting is measured against the new saved value from now on; any other is
+ * whatever the form now shows. Left at its old value, setting a field back would send nothing.
+ */
+export function filledAfterAdopting(filled: Fields, before: Fields, after: Fields, saved: Fields): Record<string, unknown> {
+    const waiting = changedSince(before, filled);
+    return { ...filled, ...Object.fromEntries(Object.entries(saved).map(([field, value]) => [field, field in waiting ? value : after[field]])) };
+}
 
 /**
  * What a save sends: the fields edited since the form was filled. Sending the whole form would
@@ -33,11 +61,7 @@ const SENT_TOGETHER: readonly (readonly string[])[] = [
  */
 export function editedFields(form: Fields, filled: Fields, saved: Fields): Record<string, unknown> {
     const edited = Object.fromEntries(Object.entries(changedSince(form, filled)).filter(([field, value]) => !same(value, saved[field])));
-    for (const group of SENT_TOGETHER) {
-        if (!group.some((field) => field in edited)) continue;
-        for (const field of group) if (form[field] !== undefined) edited[field] = form[field];
-    }
-    return edited;
+    return withCompanions(edited, form);
 }
 
 /** `onto`, with the additions and removals that turned `before` into `now`. */

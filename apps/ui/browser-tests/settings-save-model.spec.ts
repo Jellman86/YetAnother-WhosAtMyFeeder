@@ -295,7 +295,7 @@ test('a stored secret still shows as stored after its field is typed in and clea
     await page.locator('#mqtt-server').fill('broker.lan');
     await saveButton(page).click();
     await expect.poll(() => harness.writes.length).toBe(1);
-    expect(harness.writes[0].mqtt_password).toBe('');
+    expect(harness.writes[0]).toEqual({ mqtt_server: 'broker.lan' });
 });
 
 test('a refused value inside a collapsed section opens that section and focuses the value', async ({ page }) => {

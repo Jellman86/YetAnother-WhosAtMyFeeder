@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changedSince, editedFields, replayListEdits } from './form-edits';
+import { changedSince, editedFields, filledAfterAdopting, replayListEdits, withCompanions } from './form-edits';
 
 const robin = { taxa_id: 1, scientific_name: 'Erithacus rubecula', common_name: 'Robin' };
 const magpie = { taxa_id: 2, scientific_name: 'Pica pica', common_name: 'Magpie' };
@@ -34,6 +34,45 @@ describe('what a settings save sends', () => {
     it('sends coordinates as one place, never half of a place saved elsewhere', () => {
         const place = { location_latitude: 51.5, location_longitude: -0.1, location_state: '', location_country: 'GB' };
         expect(editedFields({ ...place, location_latitude: 52 }, place, place)).toEqual({ ...place, location_latitude: 52 });
+    });
+});
+
+describe('settings that only make sense together', () => {
+    it.each([
+        ['custom alert rules', { notifications_mode: 'standard', notifications_notify_on_insert: true, notifications_notify_on_update: false, notifications_delay_until_video: false }, { notifications_mode: 'custom' }],
+        ['a bird finder and its device', { bird_crop_accurate_detector: 'yolox_tiny', bird_crop_inference_provider: 'auto' }, { bird_crop_accurate_detector: 'rfdetr_nano' }],
+        ['a custom day limit', { public_access_historical_days_mode: 'retention', public_access_historical_days: 7 }, { public_access_historical_days_mode: 'custom' }],
+        ['a location no longer detected', { location_automatic: true, location_latitude: 51.5, location_longitude: -0.1, location_state: '', location_country: 'GB' }, { location_automatic: false }],
+        ['chosen Garden channels', { garden_notifications_use_bird_channels: true, garden_notification_channels: ['telegram'] }, { garden_notifications_use_bird_channels: false }],
+        ['one camera of several lists', { cameras: ['patio'], camera_roles: {}, garden_cameras: ['patio'], garden_motion_cameras: [] }, { garden_cameras: [] }]
+    ])('sends %s as this page shows them, never mixed with another tab', (_name, shown, edit) => {
+        expect(editedFields({ ...shown, ...edit }, shown, shown)).toEqual({ ...shown, ...edit });
+    });
+
+    it('keeps a filter list with the mode it was typed under when the saved mode changed', () => {
+        const form = { notifications_filter_species_mode: 'whitelist', notifications_filter_species_whitelist_structured: [robin, jay] };
+        expect(withCompanions({ notifications_filter_species_whitelist_structured: [robin, jay] }, form)).toEqual(form);
+    });
+});
+
+describe('a value saved by something other than this form', () => {
+    const filled = { inference_provider: 'auto', retention_days: 30 };
+    const adopted = { inference_provider: 'intel_gpu', retention_days: 30 };
+
+    it('can be set back to what the form first showed', () => {
+        const now = filledAfterAdopting(filled, filled, adopted, { inference_provider: 'intel_gpu' });
+        expect(editedFields(filled, now, adopted)).toEqual({ inference_provider: 'auto' });
+    });
+
+    it('is no edit of the owner’s once taken in', () => {
+        const now = filledAfterAdopting(filled, filled, adopted, { inference_provider: 'intel_gpu' });
+        expect(changedSince(adopted, now)).toEqual({});
+    });
+
+    it('leaves an edit already waiting as an edit', () => {
+        const waiting = { ...filled, inference_provider: 'cpu' };
+        const now = filledAfterAdopting(filled, waiting, waiting, { inference_provider: 'intel_gpu' });
+        expect(editedFields(waiting, now, adopted)).toEqual({ inference_provider: 'cpu' });
     });
 });
 

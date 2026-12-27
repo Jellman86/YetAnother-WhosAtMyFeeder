@@ -149,7 +149,7 @@
         migrateLegacyBlockedLabels,
     } from '../settings/blocked-species';
     import { blockedListsEdited, blockedListsMayHaveChanged, blockedListsRead, withBlockedListsSave, type BlockedLists, type BlockedListsRead } from '../settings/blocked-lists-sync';
-    import { changedSince, editedFields, replayListEdits } from '../settings/form-edits';
+    import { changedSince, editedFields, filledAfterAdopting, replayListEdits, withCompanions } from '../settings/form-edits';
     import { getRecommendedLlmModel } from '../settings/llm-models';
     import { savedNotifyMode, savedTrustedProxyHosts, type NotifyMode } from '../settings/notification-mode';
 
@@ -1137,10 +1137,20 @@
         (settingsStore.settings ?? {}) as unknown as Record<string, unknown>
     ) as SettingsUpdate;
 
+    /** Takes in what something else saved, so the form is measured against it from now on. */
+    function adoptSaved(saved: Partial<SettingsPayload>, write: () => void): void {
+        const fields = (): Record<string, unknown> => buildSettingsPayload() as Record<string, unknown>;
+        const before = fields();
+        write();
+        formAsFilled = filledAfterAdopting(formAsFilled as Record<string, unknown>, before, fields(), saved) as SettingsUpdate;
+        settingsStore.patch(saved);
+    }
+
     // Fills the form from a fresh read and puts back every edit made since `since`.
     function refillKeepingEdits(settings: SettingsPayload, read: BlockedListsRead | null, since: FormMoment): void {
         const now = formNow();
-        const edits = changedSince(now.fields as Record<string, unknown>, since.fields as Record<string, unknown>);
+        const fields = now.fields as Record<string, unknown>;
+        const edits = withCompanions(changedSince(fields, since.fields as Record<string, unknown>), fields);
         // Put back below, so the form still shows which secrets are saved.
         for (const field of SECRET_FIELDS) delete edits[field];
         const secrets = Object.fromEntries(
@@ -2617,8 +2627,7 @@
         const update = reconcileSavedInferenceProvider(reportedProvider, loadedInferenceProvider, inferenceProvider);
         if (!update) return;
         loadedInferenceProvider = update.saved;
-        inferenceProvider = update.form;
-        settingsStore.patch({ inference_provider: update.saved });
+        adoptSaved({ inference_provider: update.saved }, () => (inferenceProvider = update.form));
     }
 
     // Activating the configured second-opinion model clears secondary_model_id on the
@@ -2636,8 +2645,7 @@
         );
         if (!update) return;
         loadedSecondaryModelId = update.saved;
-        secondaryModelId = update.form;
-        settingsStore.patch({ secondary_model_id: update.saved });
+        adoptSaved({ secondary_model_id: update.saved }, () => (secondaryModelId = update.form));
     }
 
     // A re-run overlays this form. Adopt confirmed wizard writes only for fields
@@ -2653,57 +2661,58 @@
             if (JSON.stringify(current) === JSON.stringify(previous)) write(value);
             confirmed[key] = value;
         }
-        adopt('frigate_url', frigateUrl, baseline.frigate_url, value => frigateUrl = value);
-        adopt('frigate_external_url', frigateExternalUrl, baseline.frigate_external_url || '', value => frigateExternalUrl = value || '');
-        adopt('mqtt_server', mqttServer, baseline.mqtt_server, value => mqttServer = value);
-        adopt('mqtt_port', mqttPort, baseline.mqtt_port, value => mqttPort = value);
-        adopt('mqtt_auth', mqttAuth, baseline.mqtt_auth, value => mqttAuth = value);
-        adopt('mqtt_username', mqttUsername, baseline.mqtt_username || '', value => mqttUsername = value || '');
-        adopt('cameras', selectedCameras, baseline.cameras || [], value => selectedCameras = value);
-        adopt('camera_roles', cameraRoles, baseline.camera_roles || {}, value => cameraRoles = { ...value });
-        adopt('media_cache_high_quality_event_snapshots', cacheHighQualityEventSnapshots, baseline.media_cache_high_quality_event_snapshots ?? false, value => cacheHighQualityEventSnapshots = value);
-        adopt('media_cache_max_size_mb', cacheMaxSizeMb, baseline.media_cache_max_size_mb ?? 0, value => cacheMaxSizeMb = value);
-        adopt('birdnet_enabled', birdnetEnabled, baseline.birdnet_enabled ?? true, value => birdnetEnabled = value);
-        adopt('birdnet_url', birdnetUrl, baseline.birdnet_url || '', value => birdnetUrl = value);
-        adopt('ha_weather_enabled', haWeatherEnabled, baseline.ha_weather_enabled ?? false, value => haWeatherEnabled = value ?? false);
-        adopt('ebird_enabled', ebirdEnabled, baseline.ebird_enabled ?? false, value => ebirdEnabled = value ?? false);
-        adopt('ebird_locale', ebirdLocale, baseline.ebird_locale ?? 'en', value => ebirdLocale = value ?? 'en');
-        adopt('inaturalist_enabled', inaturalistEnabled, baseline.inaturalist_enabled ?? false, value => inaturalistEnabled = value ?? false);
-        adopt('birdweather_enabled', birdweatherEnabled, baseline.birdweather_enabled ?? false, value => birdweatherEnabled = value);
-        adopt('llm_enabled', aiDraft.llmEnabled, baseline.llm_enabled ?? false, value => aiDraft = { ...aiDraft, llmEnabled: value });
-        adopt('telemetry_enabled', telemetryEnabled, baseline.telemetry_enabled ?? true, value => telemetryEnabled = value);
-        adopt('telemetry_health_enabled', telemetryHealthEnabled, baseline.telemetry_health_enabled ?? false, value => telemetryHealthEnabled = value ?? false);
-        adopt('notification_language', notificationLanguage, baseline.notification_language ?? 'en', value => notificationLanguage = value);
-        adopt('location_automatic', locationAuto, baseline.location_automatic ?? true, value => locationAuto = value ?? true);
-        if (patch.location_state !== undefined) {
-            if (locationState === (baseline.location_state || '')) {
-                locationState = patch.location_state || '';
+        adoptSaved(confirmed, () => {
+            adopt('frigate_url', frigateUrl, baseline.frigate_url, value => frigateUrl = value);
+            adopt('frigate_external_url', frigateExternalUrl, baseline.frigate_external_url || '', value => frigateExternalUrl = value || '');
+            adopt('mqtt_server', mqttServer, baseline.mqtt_server, value => mqttServer = value);
+            adopt('mqtt_port', mqttPort, baseline.mqtt_port, value => mqttPort = value);
+            adopt('mqtt_auth', mqttAuth, baseline.mqtt_auth, value => mqttAuth = value);
+            adopt('mqtt_username', mqttUsername, baseline.mqtt_username || '', value => mqttUsername = value || '');
+            adopt('cameras', selectedCameras, baseline.cameras || [], value => selectedCameras = value);
+            adopt('camera_roles', cameraRoles, baseline.camera_roles || {}, value => cameraRoles = { ...value });
+            adopt('media_cache_high_quality_event_snapshots', cacheHighQualityEventSnapshots, baseline.media_cache_high_quality_event_snapshots ?? false, value => cacheHighQualityEventSnapshots = value);
+            adopt('media_cache_max_size_mb', cacheMaxSizeMb, baseline.media_cache_max_size_mb ?? 0, value => cacheMaxSizeMb = value);
+            adopt('birdnet_enabled', birdnetEnabled, baseline.birdnet_enabled ?? true, value => birdnetEnabled = value);
+            adopt('birdnet_url', birdnetUrl, baseline.birdnet_url || '', value => birdnetUrl = value);
+            adopt('ha_weather_enabled', haWeatherEnabled, baseline.ha_weather_enabled ?? false, value => haWeatherEnabled = value ?? false);
+            adopt('ebird_enabled', ebirdEnabled, baseline.ebird_enabled ?? false, value => ebirdEnabled = value ?? false);
+            adopt('ebird_locale', ebirdLocale, baseline.ebird_locale ?? 'en', value => ebirdLocale = value ?? 'en');
+            adopt('inaturalist_enabled', inaturalistEnabled, baseline.inaturalist_enabled ?? false, value => inaturalistEnabled = value ?? false);
+            adopt('birdweather_enabled', birdweatherEnabled, baseline.birdweather_enabled ?? false, value => birdweatherEnabled = value);
+            adopt('llm_enabled', aiDraft.llmEnabled, baseline.llm_enabled ?? false, value => aiDraft = { ...aiDraft, llmEnabled: value });
+            adopt('telemetry_enabled', telemetryEnabled, baseline.telemetry_enabled ?? true, value => telemetryEnabled = value);
+            adopt('telemetry_health_enabled', telemetryHealthEnabled, baseline.telemetry_health_enabled ?? false, value => telemetryHealthEnabled = value ?? false);
+            adopt('notification_language', notificationLanguage, baseline.notification_language ?? 'en', value => notificationLanguage = value);
+            adopt('location_automatic', locationAuto, baseline.location_automatic ?? true, value => locationAuto = value ?? true);
+            if (patch.location_state !== undefined) {
+                if (locationState === (baseline.location_state || '')) {
+                    locationState = patch.location_state || '';
+                }
+                confirmed.location_state = patch.location_state;
             }
-            confirmed.location_state = patch.location_state;
-        }
-        if (patch.location_country !== undefined) {
-            if (locationCountry === (baseline.location_country || '')) {
-                locationCountry = patch.location_country || '';
+            if (patch.location_country !== undefined) {
+                if (locationCountry === (baseline.location_country || '')) {
+                    locationCountry = patch.location_country || '';
+                }
+                confirmed.location_country = patch.location_country;
             }
-            confirmed.location_country = patch.location_country;
-        }
-        adopt('location_weather_unit_system', locationWeatherUnitSystem, baseline.location_weather_unit_system ?? 'metric', value => locationWeatherUnitSystem = (value === 'imperial' || value === 'british' ? value : 'metric'));
-        // Coordinates form one input: never combine half an unsaved pair with setup.
-        if (patch.location_latitude !== undefined && patch.location_longitude !== undefined) {
-            if (locationLat === (baseline.location_latitude ?? null) && locationLon === (baseline.location_longitude ?? null)) {
-                locationLat = patch.location_latitude;
-                locationLon = patch.location_longitude;
+            adopt('location_weather_unit_system', locationWeatherUnitSystem, baseline.location_weather_unit_system ?? 'metric', value => locationWeatherUnitSystem = (value === 'imperial' || value === 'british' ? value : 'metric'));
+            // Coordinates form one input: never combine half an unsaved pair with setup.
+            if (patch.location_latitude !== undefined && patch.location_longitude !== undefined) {
+                if (locationLat === (baseline.location_latitude ?? null) && locationLon === (baseline.location_longitude ?? null)) {
+                    locationLat = patch.location_latitude;
+                    locationLon = patch.location_longitude;
+                }
+                confirmed.location_latitude = patch.location_latitude;
+                confirmed.location_longitude = patch.location_longitude;
             }
-            confirmed.location_latitude = patch.location_latitude;
-            confirmed.location_longitude = patch.location_longitude;
-        }
-        if (patch.inference_provider !== undefined) adoptSavedInferenceProvider(patch.inference_provider);
-        if (patch.mqtt_password && patch.mqtt_password !== '***REDACTED***') {
-            mqttPasswordSaved = !mqttPassword;
-            confirmed.mqtt_password = '***REDACTED***';
-        }
+            if (patch.inference_provider !== undefined) adoptSavedInferenceProvider(patch.inference_provider);
+            if (patch.mqtt_password && patch.mqtt_password !== '***REDACTED***') {
+                mqttPasswordSaved = !mqttPassword;
+                confirmed.mqtt_password = '***REDACTED***';
+            }
+        });
         loadedSetupSettings = { ...baseline, ...confirmed };
-        settingsStore.patch(confirmed);
     }
 
     /** BirdNET-Go sources heard recently, offered on Integrations when mapping a camera's audio. */

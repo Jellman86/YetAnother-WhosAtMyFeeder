@@ -193,14 +193,13 @@ test('Activating the configured second-opinion model clears it cleanly without d
     await expect(page.locator('#secondary-model-id-note')).toHaveCount(0);
     await expect(saveBar(page)).toHaveCount(0);
 
-    // Saving an unrelated setting must send secondary_model_id: null and succeed (not 422).
+    // Saving an unrelated setting must not send the cleared model back, which the server refuses (422).
     await page.locator('#bird-model-region-override').selectOption('eu');
     await expect(saveBar(page)).toBeVisible();
     await saveButton(page).click();
 
     await expect.poll(() => harness.writes.length).toBe(1);
-    expect(harness.writes[0].secondary_model_id).toBeNull();
-    expect(harness.writes[0].bird_model_region_override).toBe('eu');
+    expect(harness.writes[0]).toEqual({ bird_model_region_override: 'eu' });
     await expect(saveBar(page)).toHaveCount(0);
 });
 
