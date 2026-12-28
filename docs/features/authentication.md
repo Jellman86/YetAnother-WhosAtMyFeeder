@@ -129,6 +129,10 @@ and model-evaluation artifacts require owner access even when public viewing is 
 history or media window does not grant access to these operational reports. Saved credentials remain
 redacted in API responses and are preserved when you save other settings.
 
+Guests get no sign of how busy the computer is. The CPU, GPU and Disk meters in the sidebar are the
+owner's alone, `/api/system-telemetry` refuses anyone else, and without the owner's sign-in `/health`
+and `/api/classifier/status` leave out queues, timings and load.
+
 Guests can never request the current live frame from a camera. Header camera previews and
 `/api/frigate/camera/{camera}/latest.jpg` always require owner access, even when camera names and
 historical media are shared.

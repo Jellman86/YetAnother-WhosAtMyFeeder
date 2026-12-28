@@ -87,15 +87,16 @@ class SystemTelemetryResponse(APIModel):
 
 
 @router.get("/system-telemetry", response_model=SystemTelemetryResponse)
-@guest_rate_limit()
-async def get_system_telemetry(request: Request, response: Response) -> SystemTelemetryResponse:
-    """Return one live host-utilization sample for the sidebar's rolling graph."""
+async def get_system_telemetry(
+    response: Response, _auth: AuthContext = Depends(require_owner)
+) -> SystemTelemetryResponse:
+    """Return one live host-utilization sample. Visitors must not learn how busy the computer is."""
 
     def _sample():
-        # GPU engine time is published per DRM client, so the sidebar needs
-        # the app's own pids to measure it at all. They only attribute
-        # counters and never reach the response. The sidebar sampler keeps
-        # its own baselines, separate from the history sampler's.
+        # GPU engine time is published per DRM client, so measuring it at all
+        # needs the app's own pids. They only attribute counters and never
+        # reach the response. This sampler keeps its own baselines, separate
+        # from the history sampler's.
         return system_telemetry_sampler.sample(process_load_sampler.own_pids())
 
     sample = await asyncio.to_thread(_sample)

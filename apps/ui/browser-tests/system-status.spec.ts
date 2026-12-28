@@ -304,18 +304,19 @@ test('owner sidebar shows a detected GPU as Not measured before its first numeri
     await expect(gpu.locator('[data-telemetry-figure]')).toHaveText('Not measured');
 });
 
-test('guest sidebar shows a detected GPU as Not measured from live telemetry (#1088)', async ({ page }) => {
-    await openShell(page, 'light', {
-        '/api/auth/status': { auth_required: true, public_access_enabled: true, is_authenticated: false, needs_initial_setup: false },
-        '/api/system-telemetry': {
-            sampled_at: new Date().toISOString(),
-            cpu_percent: 19.0,
-            accelerator: { kind: 'gpu', label: 'Intel GPU', utilization_percent: null }
-        }
+for (const publicPath of ['/', '/about']) {
+    test(`a visitor on ${publicPath} sees no load meters and asks for no load reading (#1371)`, async ({ page }) => {
+        const asked: string[] = [];
+        page.on('request', (request) => asked.push(new URL(request.url()).pathname));
+        await replayFeeder(page, 'light', {
+            '/api/auth/status': { auth_required: true, public_access_enabled: true, is_authenticated: false, needs_initial_setup: false }
+        });
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto(publicPath);
+        await expect(card(page).locator('[data-status-list]')).toBeVisible({ timeout: 15_000 });
+        await settled(page);
+        await expect(page.locator('[data-system-telemetry]')).toHaveCount(0);
+        await expect(card(page)).not.toContainText(/CPU|GPU|NPU|Disk/);
+        for (const path of ['/api/system-telemetry', '/api/debug/system', '/api/status']) expect(asked, path).not.toContain(path);
     });
-    const readout = card(page).locator('[data-telemetry-readout]');
-    await expect(readout.locator('[data-telemetry-meter="cpu"]')).toContainText('19%');
-    const gpu = readout.locator('[data-telemetry-meter="accelerator"]');
-    await expect(gpu.locator('dt')).toHaveText('Intel GPU');
-    await expect(gpu.locator('[data-telemetry-figure]')).toHaveText('Not measured');
-});
+}

@@ -1,6 +1,8 @@
 """Operational classifier status, preserving optional runtime-specific fields."""
 
+from collections.abc import Mapping
 from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from app.models.inference_execution import InferenceExecution
 
@@ -23,9 +25,10 @@ class ClassifierNativeQuarantine(_StatusSection):
 
 class ClassifierWorkerFallback(_StatusSection):
     active: bool
-    reason: str | None
-    active_seconds: float | None
-    classifications: int
+    # Absent for a visitor, who is told only that the fallback is in use.
+    reason: str | None = None
+    active_seconds: float | None = None
+    classifications: int = 0
 
 
 class ClassifierHostEligibility(_StatusSection):
@@ -213,3 +216,34 @@ class ClassifierStatusResponse(_StatusSection):
     inference_health: ClassifierInferenceHealth | None = None
     crop_detector: ClassifierCropStatus | None = None
     worker_pools: ClassifierWorkerPools | None = None
+
+
+# What About tells a visitor: which model names the birds, where it runs and whether it works.
+# Queues, latencies, worker pools and counts show how busy the computer is, so a field reaches
+# a visitor only when it is listed here.
+_VISITOR_FIELDS = (
+    "image_execution_mode",
+    "loaded",
+    "error",
+    "labels_count",
+    "enabled",
+    "active_model_id",
+    "effective_model_id",
+    "effective_model_name",
+    "active_model_installed",
+    "runtime_source",
+    "active_provider",
+    "inference_backend",
+    "fallback_reason",
+)
+_VISITOR_SECTION_FIELDS = {"worker_in_process_fallback": "active", "inference_health": "status"}
+
+
+def visitor_classifier_status(status: Mapping[str, object]) -> dict[str, object]:
+    """The part of a classifier report a visitor may read."""
+    shared = {field: status[field] for field in _VISITOR_FIELDS if field in status}
+    for section, field in _VISITOR_SECTION_FIELDS.items():
+        report = status.get(section)
+        if isinstance(report, Mapping) and field in report:
+            shared[section] = {field: report[field]}
+    return shared

@@ -112,7 +112,7 @@ from app.services.localized_names import start_background_refresh
 from app.services.startup_status import startup_status
 from app.ratelimit import limiter
 from app.auth import StreamAuth, get_stream_auth_context
-from app.auth import get_auth_context_with_legacy
+from app.auth import caller_is_owner, get_auth_context_with_legacy
 from app.auth import get_oauth_router_auth_context
 
 
@@ -1490,10 +1490,23 @@ def build_health_payload(files: HealthFileReadings) -> dict[str, object]:
     return health
 
 
+# What `/health` tells a caller who isn't the owner: whether the app works, never how busy the
+# computer is or what the cameras saw. New report fields stay with the owner unless listed here.
+_VISITOR_HEALTH_FIELDS = (
+    "status",
+    "service",
+    "version",
+    "startup_warnings",
+    "startup_instance_id",
+    "startup_started_at",
+)
+
+
 @app.get("/health")
-async def health_check(response: Response) -> dict[str, object]:
+async def health_check(response: Response, is_owner: bool = Depends(caller_is_owner)) -> dict[str, object]:
     response.headers["Cache-Control"] = "no-store, max-age=0"
-    return await collect_health_payload()
+    health = await collect_health_payload()
+    return health if is_owner else {field: health[field] for field in _VISITOR_HEALTH_FIELDS}
 
 
 @app.get("/ready", response_model=ReadinessResponse)
