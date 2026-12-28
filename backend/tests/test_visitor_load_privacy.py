@@ -101,15 +101,20 @@ async def test_health_tells_a_visitor_whether_it_works_and_not_how_busy_it_is(
 
 
 @pytest.mark.asyncio
-async def test_health_gives_the_full_report_to_the_deprecated_api_key(
-    shared_with_visitors: None, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("public_access", [True, False])
+async def test_the_deprecated_api_key_gets_the_owners_reports(
+    shared_with_visitors: None, classifier_report: None, monkeypatch: pytest.MonkeyPatch, public_access: bool
 ) -> None:
     monkeypatch.setattr(settings, "api_key", "legacy-key")
-    monkeypatch.setattr(settings.public_access, "enabled", False)
+    monkeypatch.setattr(settings.public_access, "enabled", public_access)
     async with _client() as client:
-        response = await client.get("/health", headers={"X-API-Key": "legacy-key"})
+        health = await client.get("/health", headers={"X-API-Key": "legacy-key"})
+        classifier = await client.get("/api/classifier/status", headers={"X-API-Key": "legacy-key"})
+        wrong_key = await client.get("/health", headers={"X-API-Key": "not-the-key"})
 
-    assert "db_pool" in response.json()
+    assert "db_pool" in health.json()
+    assert "live_image" in classifier.json()
+    assert set(wrong_key.json()) == VISITOR_HEALTH_FIELDS
 
 
 @pytest.mark.asyncio

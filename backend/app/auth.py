@@ -342,13 +342,21 @@ async def get_auth_context_with_legacy(
     header_key: str = Security(api_key_header),
     query_key: str = Security(api_key_query),
 ) -> AuthContext:
-    """Return auth context with deprecated API-key fallback support."""
+    """Return auth context with deprecated API-key fallback support.
+
+    The key names the owner whether or not visitors are let in, so public access must not
+    turn its holder into a guest.
+    """
+    legacy_owner = AuthContext(auth_level=AuthLevel.OWNER, username="legacy_api_key")
     try:
-        return await get_auth_context(request, credentials)
-    except HTTPException as exc:
+        context = await get_auth_context(request, credentials)
+    except HTTPException:
         if await verify_api_key_legacy(header_key, query_key):
-            return AuthContext(auth_level=AuthLevel.OWNER, username="legacy_api_key")
-        raise exc
+            return legacy_owner
+        raise
+    if not context.is_owner and await verify_api_key_legacy(header_key, query_key):
+        return legacy_owner
+    return context
 
 
 async def caller_is_owner(

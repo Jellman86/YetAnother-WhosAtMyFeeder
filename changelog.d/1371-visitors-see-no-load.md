@@ -6,3 +6,6 @@
   `status` keep working. **If a script reads more than that, such as `db_pool` or
   `event_pipeline`, send the owner's [bearer token](docs/api.md#authentication).** Nothing changes
   when sign-in is off.
+- The old API key (`YA_WAMF_API_KEY`) now counts as the owner while public access is on, as it
+  already did with public access off. Before, a script using it was answered as a visitor on pages
+  visitors can also read.
