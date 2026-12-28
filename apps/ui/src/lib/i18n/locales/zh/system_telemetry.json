@@ -1,5 +1,4 @@
 {
-  "last_reading": "最近一次读数",
   "cpu": "CPU",
   "disk": "磁盘",
   "disk_free": "{free} 可用",

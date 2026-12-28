@@ -6479,6 +6479,7 @@
             "title": "Active Seconds"
           },
           "classifications": {
+            "default": 0,
             "title": "Classifications",
             "type": "integer"
           },
@@ -6495,10 +6496,7 @@
           }
         },
         "required": [
-          "active",
-          "reason",
-          "active_seconds",
-          "classifications"
+          "active"
         ],
         "title": "ClassifierWorkerFallback",
         "type": "object"
@@ -44250,7 +44248,7 @@
     },
     "/api/system-telemetry": {
       "get": {
-        "description": "Return one live host-utilization sample for the sidebar's rolling graph.",
+        "description": "Return one live host-utilization sample. Visitors must not learn how busy the computer is.",
         "operationId": "get_system_telemetry_api_system_telemetry_get",
         "responses": {
           "200": {
@@ -45408,6 +45406,17 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
         "summary": "Health Check"
       }
     },

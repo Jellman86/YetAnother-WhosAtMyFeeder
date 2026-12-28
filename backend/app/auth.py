@@ -351,6 +351,20 @@ async def get_auth_context_with_legacy(
         raise exc
 
 
+async def caller_is_owner(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
+    header_key: str = Security(api_key_header),
+    query_key: str = Security(api_key_query),
+) -> bool:
+    """Whether the caller is the owner, for a route that answers everyone but tells the owner more."""
+    try:
+        context = await get_auth_context_with_legacy(request, credentials, header_key, query_key)
+    except HTTPException:
+        return False
+    return context.is_owner
+
+
 async def get_oauth_router_auth_context(
     request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),

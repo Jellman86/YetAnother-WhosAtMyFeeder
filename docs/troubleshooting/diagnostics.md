@@ -376,7 +376,8 @@ This usually tells you whether the problem is:
 
 On an authenticated instance, use an owner bearer token for protected API requests, as described
 in the [API authentication reference](../api.md#authentication). Do not paste tokens into a public
-report. The examples below show service addresses without credentials.
+report. The examples below show service addresses without credentials. With sign-in on, only the
+owner gets the hardware and image fields: a visitor's answer names the model and where it runs.
 
 From the host (monolithic deployment):
 
@@ -462,7 +463,8 @@ not a substitute for installing the published artifact.
 ### Startup Health Signals
 Use these endpoints and lifecycle logs to quickly pinpoint startup failures:
 
-- `GET /health`: includes `startup_warnings` and sets `status=degraded` if a non-fatal startup
+- `GET /health`: with sign-in on, the full report needs the owner's bearer token; without it you get
+  `status`, the version and the startup fields. It includes `startup_warnings` and sets `status=degraded` if a non-fatal startup
   phase failed, the model or live image runtime is unhealthy, the database pool is degraded, the
   MQTT broker is not connected or Frigate is unreachable, among other checks. It still answers
   HTTP `200`, so read `status` rather than the response code. `garden_motion_decode` says whether Garden motion recordings decode on the

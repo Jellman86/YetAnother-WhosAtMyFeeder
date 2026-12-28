@@ -142,7 +142,11 @@ curl -N "http://localhost:9852/api/sse?ticket=$TICKET"
 
 ## Health, Readiness, Version, Streaming
 
-- `GET /health`: process + classifier health. The response is not cacheable.
+- `GET /health`: process + classifier health. The response is not cacheable. It answers `200` to
+  everyone, so container checks and uptime monitors need no sign-in, but only the owner gets the full
+  report described here (send the bearer token, or run with sign-in off). Anyone else gets `status`,
+  `service`, `version`, `startup_warnings`, `startup_instance_id` and `startup_started_at`, and
+  nothing about how busy the computer is.
   `video_classifier` includes `pending_by_source`, `oldest_pending_age_seconds_by_source`,
   `active_by_source`, and `active_by_phase`. Source maps
   distinguish `live`, `manual`, and `maintenance`; an empty source has a `null` waiting age.
@@ -190,11 +194,10 @@ curl -N "http://localhost:9852/api/sse?ticket=$TICKET"
   started. When the latest check failed, `error` is `fetch_failed` and `latest_version` and
   `update_available` still come from that last successful check; the app logs the reason (for
   example `timeout`) when the failures start or the reason changes.
-- `GET /api/system-telemetry`: one live host-utilization sample (the sidebar's rolling CPU/NPU
-  graph). Guest rate limits apply; the response is not cacheable. A visitor's UI samples it at a
-  fifth of the public rate limit and never faster than every 15 s (every 15 s at the default 30 a
-  minute), pausing while the tab is hidden and backing off after failed samples. An owner's UI
-  draws the same line from the `telemetry` part of the pushed status instead (`GET /api/status`).
+- `GET /api/system-telemetry` (owner): one live host-utilization sample. Not cacheable. Visitors are
+  refused with `403`, because the figures say how busy the computer is. The sidebar's meters are the
+  owner's alone and draw the same figures from the `telemetry` part of the pushed status instead
+  (`GET /api/status`).
 - `GET /api/system-telemetry/history` (owner): the last thirty minutes of host CPU and accelerator
   load, sampled every five seconds while the app runs, with what this container's own processes
   (the app, each classifier worker, any ffmpeg it spawned) took of it by CPU and memory. Anything
@@ -1609,6 +1612,12 @@ Worker/crop sections are optional. The `loaded`, `error` and `enabled` fields
 describe a model resident in this process. When classification runs only in
 isolated workers these fields remain absent; absence does not mean classification
 is inactive. Diagnostic extension fields are retained.
+
+A visitor gets only what About shows them: the execution mode, the active and effective model, the
+label count, whether the model is installed and loaded (with `error` and `enabled`), the runtime
+source, provider and backend, the fallback reason, `worker_in_process_fallback.active` and
+`inference_health.status`. Queues, timings, worker pools, hardware probes and crop detection need
+the owner's sign-in.
 
 The status separates packaging, hardware availability, and the active model session. Important deployment fields are:
 

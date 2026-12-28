@@ -24,10 +24,12 @@ Requests queue, the browser times out, and the live-updates stream drops with th
 
 ## Confirming it
 
-Open the **Health** page and generate a system snapshot, or read the health endpoint directly:
+Open the **Health** page and generate a system snapshot, or read the health endpoint directly. With sign-in on,
+`db_pool` is only in the owner's report, so send your
+[bearer token](../api.md#authentication):
 
 ```bash
-curl -fsS http://localhost:9852/health | jq .db_pool
+curl -fsS -H "Authorization: Bearer <token>" http://localhost:9852/health | jq .db_pool
 ```
 
 The fields that matter:

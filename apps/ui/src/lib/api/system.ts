@@ -145,13 +145,6 @@ export function fetchSystemTelemetryHistory(signal?: AbortSignal): Guarded<Syste
     });
 }
 
-export function fetchSystemTelemetry(): Guarded<SystemTelemetry> {
-    return apiFetchJson<SystemTelemetry>(`${API_BASE}/system-telemetry`, {
-        cache: 'no-store',
-        timeoutMs: 2_500
-    });
-}
-
 /**
  * The owner-only `/api/debug/system` response: host platform, data-partition disk figures,
  * and a bounded SQLite database health probe, typed from the generated contract.

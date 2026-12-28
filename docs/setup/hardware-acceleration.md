@@ -477,7 +477,8 @@ Intel GPU through VA-API, using the same `/dev/dri` passthrough and render group
 It ships a small ffmpeg (`yawamf-ffmpeg`) built only for this and Debian's iHD media driver,
 which covers Broadwell and newer. The Cedar detector still runs on CPU. On start, YA-WAMF
 decodes a tiny test recording on each render node and uses the first that works.
-`GET /health` reports the result under `garden_motion_decode`:
+`GET /health`, read with the owner's [bearer token](../api.md#authentication) when sign-in is on,
+reports the result under `garden_motion_decode`:
 
 | `state` | Meaning |
 |---|---|

@@ -390,7 +390,9 @@
                             {$_('status.title')}
                         </h2>
                         {@render status?.(false, null)}
-                        <SystemLoadMeters watchFrom="[data-sidebar-status-readings]" />
+                        {#if authStore.showSettings}
+                            <SystemLoadMeters watchFrom="[data-sidebar-status-readings]" />
+                        {/if}
                     </div>
                     {#if authStore.showSettings}
                         <!-- One line, one control: with issues open the count is the link's wording and

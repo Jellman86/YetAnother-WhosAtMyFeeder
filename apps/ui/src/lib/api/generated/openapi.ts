@@ -903,9 +903,9 @@ export interface components {
 };
     ClassifierWorkerFallback: {
     active: boolean;
-    active_seconds: number | null;
-    classifications: number;
-    reason: string | null;
+    active_seconds?: number | null;
+    classifications?: number;
+    reason?: string | null;
     [key: string]: components['schemas']['JsonValue'];
 };
     ClassifierWorkerPool: {

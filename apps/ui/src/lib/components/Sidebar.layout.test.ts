@@ -106,7 +106,8 @@ describe('Sidebar hybrid refresh', () => {
     it('shows the load as labelled meters in the card, on a neutral surface', () => {
         expect(sidebarSource).toContain("import SystemLoadMeters from './SystemLoadMeters.svelte'");
         // Seen while the readings that scroll them are on screen, not by their own clip (see shell-heights).
-        expect(sidebarSource).toContain('<SystemLoadMeters watchFrom="[data-sidebar-status-readings]" />');
+        // The owner's alone: a visitor gets no sign of how busy the computer is (#1371).
+        expect(sidebarSource).toMatch(/\{#if authStore\.showSettings\}\s*<SystemLoadMeters watchFrom="\[data-sidebar-status-readings\]" \/>\s*\{\/if\}/);
         // The readings are text in the card's own flow: nothing is drawn behind the rows, and
         // nothing is positioned over them, so the rows and the link can grow or wrap freely.
         expect(loadMetersSource).not.toContain('absolute');
@@ -138,16 +139,6 @@ describe('Sidebar hybrid refresh', () => {
         expect(loadMetersSource).not.toContain('setInterval');
     });
 
-    it('paces telemetry to the visitor budget and keeps a failed reading marked as not current', () => {
-        expect(loadMetersSource).toContain('telemetrySampleDelayMs({');
-        expect(loadMetersSource).toContain('guest: authStore.isGuest');
-        expect(loadMetersSource).toContain('cap: authStore.publicAccessRateLimitPerMinute');
-        const failure = loadMetersSource.slice(loadMetersSource.indexOf('} catch {'), loadMetersSource.indexOf('} finally {'));
-        expect(failure).toContain('stale = history.length > 0;');
-        expect(failure).not.toContain('history = []');
-        expect(loadMetersSource).toContain("system_telemetry.last_reading");
-    });
-
     it('shows the status readings in whole lines at rest, instead of cutting a line of words', () => {
         // Never fewer than the heading and the first reading (fitStatus's floor).
         expect(sidebarSource).toMatch(/floor:\s*'\[data-status-row\]'/);
@@ -164,9 +155,8 @@ describe('Sidebar hybrid refresh', () => {
         expect(connectionStatusSource).not.toContain('ml-auto text-right');
     });
 
-    it('says a failed sample\'s figures are old before they are read, and mutes them', () => {
-        expect(loadMetersSource.indexOf('data-telemetry-last-reading')).toBeLessThan(loadMetersSource.indexOf('data-telemetry-readout'));
-        expect(loadMetersSource).toContain("stale || !meter.measured ? 'text-muted' : 'text-ink'");
+    it('mutes a meter the latest sample did not read', () => {
+        expect(loadMetersSource).toContain("!meter.measured ? 'text-muted' : 'text-ink'");
     });
 
     it('sets the rows in one weight, and only a state that needs a person apart', () => {
