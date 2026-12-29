@@ -6,6 +6,393 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ## [Unreleased]
 
+## [2.27.0] - 2026-12-29
+
+- Swiping or pressing Back on phones and in the installed web app now closes open
+  modals, dialogs, filter sheets, and the mobile navigation drawer one layer at a time
+  instead of leaving the page or exiting the app. Closing an overlay with its close button
+  or Escape unwinds the extra history entry cleanly so Back continues to navigate normally.
+
+- About's Database pipeline step now runs a bounded SQLite probe via `/api/debug/system` for owners (showing Connected when readable and Check when failing) and shows Owner only for public guests instead of permanently reading Not checked.
+
+- System health now labels bird crop and garden child workers by role (such as `crop worker`) instead of repeating `python3.13`, and collapses repeated process names in grouped rows with counts (such as `crop worker ×3`).
+
+- System health now refreshes its load history every 5 seconds while the tab is visible to match the backend's 5-second sampling interval, so chart points and current resource figures update one sample at a time instead of jumping once a minute.
+
+- A notification sent after you reclassify a visit now names the bird in your notification language,
+  also when you had named it by hand, and translates **Unknown bird**. It used to show the model's
+  English label. (#1256)
+
+- Public guests no longer see the owner update banner or sidebar update indicator, and `/api/update-status` now requires owner access.
+
+- Live bird visits can survive a classifier worker restart. If a worker stalls
+  or is reloading its model, waiting visits get a limited chance to continue
+  when the worker is ready. The inference timeout starts when the worker takes
+  the request.
+
+- The Leaderboard remembers the time range you chose in this browser. Links that
+  specify a range still open on that range and leave your saved choice intact.
+
+- Unconfirmed new species stay in **Needs your call** as a single item when multiple
+  detections arrive in a burst on the same day instead of dropping out after 3 sightings.
+  The queue now counts distinct calendar days seen (default 3) and checks durable daily totals
+  so already-established feeder regulars stay excluded on short-retention installs.
+
+- Optional camera connection alerts now notify through your enabled notification channels when Frigate stops receiving frames from a monitored camera beyond a configurable grace window, and can send a follow-up alert when the camera comes back online (#1276).
+
+- Checking a quarantined model profile no longer crashes the Models page when YA-WAMF is
+  opened over plain HTTP: the attempt id is generated without `crypto.randomUUID`, which a
+  browser only exposes in a secure context, so the check can run on a LAN address again.
+
+- Re-checking a quarantined model profile no longer fails with HTTP 413 on installs served
+  through the bundled nginx. Uploads that respect the limits the card states now reach the
+  backend instead of being refused by nginx's 1 MiB default.
+
+- Re-checking a quarantined model profile now retires the temporary CPU recovery worker
+  and clears its degraded status as soon as the profile passes. Health, classifier status,
+  and subsequent inference telemetry now return to the revalidated accelerator instead of
+  staying stuck on the pre-check CPU recovery snapshot (#1284).
+
+- Hovering a stacked bar on the Leaderboard's "Captures over time" chart now shows the
+  total number of visible captures for that time bucket in the tooltip footer alongside
+  the per-species breakdown.
+
+- Searching for species in Settings (including the blocked-species picker) and reclassification pickers now matches capital and lowercase Cyrillic, German umlauts and sharp s, and accented Latin names reliably across cached, translated, and recorded detections.
+
+- Model labels with dropped apostrophes (such as "Krupers nuthatch" or "Audouins gull") now resolve to their scientific and localized common names using the bundled model output mappings, clearing stale not-found cache entries, refreshing raw display labels and missing taxon IDs automatically, and localizing repaired detections in non-English views even without a cached iNaturalist translation.
+
+- Keeping the Dashboard open on a large detection history no longer pushes Health to
+  degraded by holding a database connection for seconds during **Needs your call**
+  refreshes (#1291). New-species discovery now reads only the recent arrival window
+  through the time index with indexed prior-history probes instead of scanning the full
+  detections table twice, and `/api/events/review-queue` caches recent answers for
+  30 seconds with single-flight coalescing and immediate invalidation on detection or
+  settings changes.
+
+- Clearing the Notifications history now removes completed and failed background job
+  rows alongside saved notifications while leaving running jobs untouched, and Undo
+  restores both. The page header now counts notifications and background jobs separately
+  instead of labelling finished tasks as notifications.
+
+- Idle systems with media cache size and per-species limits turned off no longer see
+  periodic CPU spikes every 5 minutes from walking the entire media cache (#1293). The
+  background sweep now skips redundant cache scans while limits are disabled, running
+  orphan recovery on startup and hourly thereafter; when limits are enabled, directory
+  walks use `os.scandir()`, reuse a single inventory pass per sweep, and log a warning if
+  slow storage pushes a sweep past 5 seconds.
+
+- Switching time spans on the Leaderboard now immediately cancels in-flight capture wall and species portrait requests for the previous period, preventing slow responses from overwriting the wall or portraits after you have already moved to another range (#1299).
+
+- The Video analysis card in an open record now shows the species name in your selected language and naming preference (including custom common-name overrides and Unknown bird labels) instead of the raw English model label when the video result agrees with or was not compared against the snapshot (#1302).
+
+- **Custom date range on Leaderboard and Audio history** (#1305): Choose **Custom** in the Leaderboard period bar or Audio history window bar to pick any inclusive **From** and **To** calendar dates (for example, from the start of the month to today), matching Explorer's custom date controls. Switching custom dates immediately cancels older in-flight requests, keeps guest history clamped to the configured public window, and validates missing or inverted ranges cleanly.
+
+- Stopping, restarting, or updating the container no longer puts Intel GPU inference into CPU recovery on the next start. Classifier, crop, and Garden workers now exit cleanly on shutdown signals without running unstable native GPU teardown hooks, and worker supervisors no longer record crash quarantine files for intentional stops or pool restarts (#1306).
+
+- A wrong name can now be blocked from any capture's full record, wherever it opens: choose **More
+  actions → Block this species**. The record says what it will do first, then shows **Unknown bird**
+  straight away with an **Undo**, as **Needs your call** does. It is for the owner only, and is not
+  offered on an Unknown bird, a hidden capture or a name a person chose.
+
+- **Last 7 days now draws 7 bars, and Last 30 days draws 30** (#1312): The Leaderboard's "Captures
+  over time" chart had an extra bar on the left for the last few hours of a day that had mostly gone,
+  often reading zero and pulling the average down. Each range is now today so far and the 6 or 29
+  full days before it, on your own clock, so every earlier bar covers its whole day. **Last 24 hours**
+  draws 24 hourly bars instead of 25, in the same way.
+- **The whole Leaderboard counts those same days.** The rankings, calls heard, heatmap, photographs,
+  comparison lines and weather follow the chart, and **Last 7 days** and **Last 30 days** now match
+  Explorer's. Counts for a range can be a little lower than before, because part of an extra day is no
+  longer included. Trends compare with a stretch of the same length 7 or 30 days earlier.
+- **The weather lines show in India, Nepal and other places whose clocks are not a whole number of
+  hours from UTC.** Temperature, wind and rain were missing from the Leaderboard's charts there.
+
+- Explorer and Audio history reopen on the time range you last chose in this browser, and Explorer
+  also keeps your **Visits** or **Captures** choice (#1313). Links that carry their own filters, or
+  open one record, still open exactly as they say and leave your saved choice as it was. Species,
+  camera and other filters are not remembered, so none is left hiding captures.
+
+- While a video is analysed again, the frame counter on the capture card and in the record now counts the
+  frames being read ("Frame 2/5"), so it agrees with the percentage and the bars beside it. It used to
+  show where the frame sat in the clip ("Frame 59/202"), which looked like a run that was jumping about
+  or far from done (#1319).
+
+- The progress line above every page names what it counts in your language. The unit came from the
+  server as an English word and stood untranslated in the sentence, so Russian read "2 из 5 frames"
+  and every other language mixed in "frames", "items" or "detections" the same way. Each language now
+  has a whole sentence for each kind of work, so the word agrees with the number ("2 из 5 кадров",
+  "1 из 21 кадра") and the numbers are written as that language writes them. Imports count captures
+  checked, a model download says how much of it has arrived ("42% downloaded", not "42 / 100 items"),
+  and a kind of work the page has no word for shows the count alone. (#1320)
+- The same line, and the Jobs list on Notifications, word the step a job is at in your language.
+  Steps such as "preparing", "analyzing" and "archiving" were shown as the server's own words. A step
+  the page has no words for reads "Processing work". (#1320)
+
+- The live video analysis now names its birds as the rest of the app does: in your language, with your
+  own renames and your choice of common or scientific names. This covers the frame being read, the bars,
+  the final result and the browser notification, for video and snapshot runs alike.
+  An unnamed bird shows as "Unknown bird" in your language instead of a raw "Unknown" or "Background"
+  (#1321).
+- A run that ends without a result no longer leaves the last frame's bird on the capture card as if it
+  were the answer. The card says the identification is unchanged, or that the run could not finish.
+- When a snapshot run skips an "Unknown" first guess and saves the next one, the final result now shows
+  the bird that was saved.
+- The Video analysis card in the record uses the same common name as the record's heading. The two could
+  differ for one species, such as "Common Wood-Pigeon" and "Common Wood Pigeon".
+
+- **Give a bird your own name from wherever you meet it.** Until now the common name could only be
+  changed from a bird's record, so a bird you had only heard, or that was only reported nearby, could
+  not be renamed at all. Open the species from Notable nearby, the Leaderboard or Audio history and
+  select **Change the common name**. The new name shows at once, with no reload, and everywhere that
+  bird is named, in every language; **Go back to** its original name undoes it everywhere. Calls in
+  the Audio history list now open their species, too. Only the owner can rename a bird. (#1326)
+- Your own names for birds are now used for calls heard, eBird's nearby reports, live updates and the
+  About page, also when BirdNET-Go or eBird knows the bird by another scientific name. (#1326)
+
+- The banner above every page and Notifications now say the same thing about video analysis. While
+  clips were queued, the banner read "1 running · Queue depth not reported" with no bar, or followed
+  the frames of a single clip, while Notifications showed "Pending: 23 • Active: 1, 411 / 435". Both
+  now read one count, so the banner says "1 running · 23 queued", "411 of 435 captures checked" and
+  draws the bar. Work that is only queued is no longer called running, a paused queue says why, and
+  "Queue depth not reported" is kept for when the depth really is unknown. (#1328)
+- The Batch analysis entry in Notifications no longer disappears for a moment each time a clip
+  finishes, a new batch starts its own count instead of adding to the last one, and work still waiting
+  in the database is listed instead of being called complete. (#1328)
+
+- Birds that BirdNET-Go or eBird still lists under an older scientific name, such as *Corvus monedula*
+  for the jackdaw, are matched to the right species. The bundled catalogue holds some of these names
+  twice, and YA-WAMF used to give up on them.
+
+- Clips from Frigate versions that add track numbers to their streaming file names play again. YA-WAMF
+  refused those files, so the player showed an error.
+
+- Dashboard's **At the feeder now** weather line now omits the `Visits ranged {low} to {high}` span when all visits in the window share a single displayed temperature (including readings that round to the same formatted value after unit conversion).
+
+- You can choose when the daily **Analyse all unknowns** run starts. Set **Start time** under
+  **Run automatically (daily)** in Settings; it uses the server's time zone and is 02:00 until you
+  change it. Before, the run began every time YA-WAMF started, so an update could set it off while
+  your feeder was busy. A restart no longer starts a run or moves its time.
+- **Analyse all unknowns** is on the Dashboard too, beside **Work through the queue**. It is off
+  while an analysis is running and shows how many visits are left. The message after pressing it,
+  there or in Settings, is now one plain sentence in your language.
+
+- Visitors who aren't signed in no longer see how busy your computer is. The CPU, GPU and Disk
+  meters in the sidebar are now yours alone, and the addresses behind them no longer tell a visitor
+  anything about load: `/api/system-telemetry` is for the owner only, and `/health` and
+  `/api/classifier/status` leave out queues, timings and worker figures unless you are signed in
+  (#1371). Container health checks and uptime monitors that read `/health` for its answer or its
+  `status` keep working. **If a script reads more than that, such as `db_pool` or
+  `event_pipeline`, send the owner's [bearer token](docs/api.md#authentication).** Nothing changes
+  when sign-in is off.
+- The old API key (`YA_WAMF_API_KEY`) now counts as the owner while public access is on, as it
+  already did with public access off. Before, a script using it was answered as a visitor on pages
+  visitors can also read.
+
+- Check any capture on demand with a second bird model without keeping two models loaded in memory (#804). Download, select, or remove a second-opinion model under Settings → Identifying birds without changing your active model, choose when it unloads from memory (right after each check, 90 seconds default, 10 minutes, 1 hour, or keep loaded), then press Check on a record or in Needs your call to watch live stage progress, compare both models side by side, and apply a suggestion in one click; nothing is renamed automatically.
+
+- Public links to a YA-WAMF dashboard now include OpenGraph and Twitter Card
+  metadata for link previews, and `robots.txt` disallows owner-only pages
+  (`/system-health`, `/diagnostics`, `/notifications`, `/jobs`, and
+  `/observations/new`). Container images, the Unraid template, and the README
+  now carry updated descriptions and search terms covering ONNX, OpenVINO,
+  CUDA, BirdNET-Go, Garden wildlife, and Home Assistant.
+
+- **The old diagnostics workspace routes are deprecated.** `GET /api/diagnostics/workspace`,
+  `POST /api/diagnostics/clear`, `POST /api/diagnostics/dismissals` and
+  `POST /api/diagnostics/dismissals/restore` keep working for now and are marked deprecated in
+  [docs/api.md](docs/api.md). Use `/api/diagnostics/errors` and `/health` instead.
+
+- The system status card shows free disk space beside the CPU and accelerator as a used-share
+  meter, in the same formatted size System health reads out: amber below 5 GiB free and red
+  below 1 GiB, where the figure itself says how much is left rather than leaving the warning
+  to the bar colour, and the free and total sizes are read out as well as shown on hover.
+  System health shows the same free and total disk reading below the memory reading, even
+  when the load history cannot be read.
+
+- **The two-container images end here.** From this release YA-WAMF is published as the single container
+  only. If you still run `wamf-backend` and `wamf-frontend`, they stay on v2.26.5 and get no more
+  fixes; the [migration guide](docs/setup/migrate-split-to-monolith.md) moves you across with the same
+  settings and history.
+- The Raspberry Pi image now moves to a new release only once every other image of it has passed its
+  checks.
+
+- **Owner-only per-capture diagnostic logs**: Bird and Garden record dialogs now include a quiet log icon button (owner-only, fetched on demand) opening a viewer with two views, **Timeline** and **Formatted JSON**, and icon buttons to copy, download or refresh the log. New captures record bounded, sanitized pipeline steps (with 14-day retention and automatic cleanup on deletion or privacy revocation), while older captures reconstruct their full timeline from saved database evidence.
+
+- Garden captures waiting for your review now appear in the Dashboard's **Needs your call** panel, count towards its **Unresolved** figure, and open into a guided walkthrough modal (**Work through the queue**); pending captures can be confirmed and named in one step via the species picker, and both the walkthrough and Garden capture records support **Ask another model** (SpeciesNet whole-photo/crop models and the configured vision AI model) with one-click species selection.
+
+- **Garden automatic naming holds distant small crops for owner review**: Animals whose tracked crop is smaller than 64 px on its longest edge (scaled to a 1280 px reference frame) now stay in **Needs your call** with a clear explanation (`crop_too_small`) instead of being automatically named from low-detail pixels. Privacy revocations, below-threshold dismissals, and existing confirmed captures keep their behaviour.
+
+- **Health** now lists only what is measured wrong right now, each problem with what to do about
+  it, and the sidebar counts the same problems. A problem leaves the list by itself once its check
+  passes, so the old **Dismiss**, **Show dismissed**, **Earlier incidents** and **Clear error
+  history** controls are gone, along with the warning history this browser used to keep.
+- **Recent capture logs** on Health lists the newest bird and Garden captures with **All**,
+  **Birds** and **Garden** filters, or birds alone while Garden animals is off. Each row says whether its log was recorded step by step or
+  rebuilt from what was saved, and flags a capture where a step failed or was held back; select one
+  to open its diagnostic log.
+- **System snapshot** replaces **Diagnostics export**: select **Generate fresh snapshot** to have
+  the server build one JSON file of every part's state, the connections, the problems measured now,
+  the host's load and the newest capture logs, then view, copy or download it. Nothing is read until
+  you ask. Diagnostics an earlier version saved in this browser are offered once for download or
+  removal. See [Capture current evidence for a report](docs/troubleshooting/diagnostics.md#capture-current-evidence-for-a-report).
+
+- **Owner-only Health and recent capture diagnostic contracts**: Added `GET /api/diagnostics/captures/recent`, `GET /api/diagnostics/health`, and `GET /api/diagnostics/snapshot` (see [docs/api.md](docs/api.md)) so Health can browse recent bird and Garden capture logs, surface live measured problems without historical incident noise, and export sanitized support snapshots without probing Frigate media.
+
+- Added a searchable language picker with crisp inline SVG flags, diacritic- and English-name-aware filtering, IME-safe keyboard navigation, and accessible live-region status updates.
+
+- Fixed the Frigate authentication hint in the setup wizard and visit records to
+  name `FRIGATE__FRIGATE_AUTH_TOKEN`, matching the environment variable the
+  backend actually reads.
+- Improved the guided setup wizard with a dedicated Location and units step
+  (persisting manual coordinates with reverse-geocoded region metadata and
+  weather units), Home Assistant weather toggle and readiness checks, direct
+  "Open in Settings" links from the Review step for credentialed integrations
+  and notifications, honest storage cap and bird finder status in the Snapshots
+  step, per-camera Feeder/Nest roles, first-run language syncing to backend
+  defaults, an optional browser Frigate link field, and health diagnostics opt-in
+  in Optional extras.
+
+- The screen a record shows while its bird is being analysed again has been redrawn. The progress circle,
+  which was cut off at the edges, is gone. In its place are a larger, sharper picture of the frame being
+  read, the bird's name and its match beside it, and one row of bars in the app's own colours with the
+  frame count in words underneath.
+- When the run ends, the picture is the clearest frame of the bird it settled on rather than the last
+  frame read. If the connection dropped and some frames never reached the page, it now says how many
+  are shown instead of claiming that all were read.
+
+- **Last 7 days in Audio history is now 7 days**: "Calls heard over time" showed an extra point on
+  the left for the last few hours of a day that had mostly gone. **Last 7**, **30**, **90** and
+  **365 days** are now today so far and the full days before it, on your own clock, and **Last 24
+  hours** is this hour so far and the 23 before it. The list, the figures, the chart and the hour and
+  weekday grid all count those same calls, and they match the Leaderboard's **Heard** ranking. Counts
+  can be a little lower than before, because part of an extra day is no longer included.
+- A page left open on one of these ranges moves on to the new day at midnight, as **Today** does, and
+  a guest is told when the shared history starts later than the range they chose.
+- **For API clients:** `days` on `GET /api/audio/history`, `/summary` and `/activity-heatmap` now
+  counts local calendar days (`days=1` is the last 24 hours, opening on the hour) instead of exact
+  multiples of 24 hours. For an exact length of time, send `start_date` and `end_date`. See
+  [the API reference](docs/api.md).
+
+- YA-WAMF no longer asks Frigate for the same old Garden recording every ten seconds. A capture saved by an earlier version looked changed because a detail had been added since, so its result was never saved and older captures waited behind it. The same mistake could stop such a capture's crop or species suggestion from being saved or reviewed.
+
+- **Play Garden clips from the Dashboard and from motion captures.** Confirmed Garden captures found
+  by the motion scanner now fetch and keep their Frigate recording clip using your Full-visit clip
+  padding setting (checked against Frigate person events over that window) for owner-only playback,
+  while Frigate-event Garden clips keep following your Public Access settings. Opening a Garden
+  capture or expanding its visit from the Dashboard now offers **Play clip**, matching Explorer and
+  bird visits.
+- **Group Garden visits by when each capture ends.** Repeat Garden captures on the same camera now
+  measure the visit gap from the previous capture's end time rather than its start time, matching
+  how bird visits fold long events and closely following captures into one visit.
+
+- When a bird's video finished being analysed again while its record or Explorer card was open, the bird's
+  name switched to the English one until the page was reloaded. It now stays in the language you read the
+  app in, and the spoken "analysis finished" message uses the same name.
+
+- A name you give a visit is no longer replaced by a reclassification you asked for earlier. Queued
+  videos can take several minutes, and the late answer used to overwrite the name typed meanwhile.
+  Asking again after naming the bird still replaces it.
+- An Intel or NVIDIA profile that passed **Check quarantined profile** stays approved after a restart,
+  until it crashes again. Before, every restart put identification back on the CPU.
+- GPU owners whose card was switched off by an older version's own shutdown get it back on upgrade.
+  Those false crash records are moved aside, not deleted, and a card that crashes again is still
+  switched off. See [the hardware guide](docs/setup/hardware-acceleration.md#check-a-quarantined-native-profile).
+- Marking a capture as a favourite while the nightly cleanup is running now always keeps it.
+- Cancelling an eBird export, or closing the page during any other slow request, no longer uses up a
+  database connection for good. Five of these could stop the app from answering. The export also no
+  longer holds a connection while it looks up names or while a slow download finishes.
+- Garden rechecks that cannot run, such as photos whose Frigate event has expired, no longer retry
+  every five minutes ahead of new motion scans, and no longer erase the result the photo already had.
+- The daily analysis of unknown birds waits and tries again when other maintenance work is running at
+  its scheduled time. Before, it skipped that day.
+
+- You can share your settings without sharing your home. **Export without secrets** in **Settings → Storage & upkeep**
+  saves preferences only: no passwords or keys, and no addresses, camera names, location, sign-in or notification
+  channels. Importing such a file changes preferences and leaves everything about your own install as it was.
+- Importing a settings backup checks it first and tells you what it did. A backup that could lock you out is refused. The
+  import notes say when it turns sign-in off or shortens how long history is kept, and when a model or graphics device is
+  not available on this computer.
+- Pre-migration database backups now snapshot `species_catalog.db` alongside `speciesid.db` so custom species names are protected before schema upgrades.
+
+- Saving Settings now sends only what you changed. Before, it sent the whole page, so saving one
+  thing in a tab that had been open for a while undid settings saved since on another device.
+- Something you change while a save is still on its way stays in the form and waits for the next save.
+- **Refresh status** and **Disconnect** for iNaturalist no longer throw away your other unsaved changes.
+- Settings that only make sense together, such as a location, a camera's row or a custom alert rule,
+  are saved together, so two open tabs can no longer leave half of each.
+
+- Setup and Settings now warn you when a restart will undo what you saved. The supplied Compose file
+  sets the Frigate and MQTT addresses, and what it sets wins whenever the container starts, so an
+  address corrected in the setup wizard worked until the next update and was then lost without a
+  word. Both places now name what to change in your Compose file or `.env` as well.
+- The setup summary checks the Frigate address you just entered. For up to a minute after a successful
+  test it could still say "Could not reach: Frigate", about the address you had replaced.
+- Restoring a full settings backup on another machine no longer loses the notes about what could not be
+  carried over, such as a bird model that is not downloaded there. The import signs you out, and the
+  notes went with the page. They now wait in Settings, under Storage & upkeep, after you sign in.
+- The description of the storage limit in Settings uses the width of its card, instead of a narrow
+  column on a laptop-sized window.
+
+- Closing a video while it is still loading no longer replaces the whole page with "This page
+  stopped working". A late answer about the clip or a share link can no longer break the page, and
+  a closed player no longer tries to play again in the background.
+- A clip you started keeps its sound when the player switches to another copy of it, to the full
+  clip, or after Retry, and pausing a clip that is still loading keeps it paused. Only a browser
+  that refuses to start sound makes the player start muted.
+
+- Checking a model in Settings no longer says it failed after a minute while the check is still
+  running, which happened with larger models on slower machines. Long AI analyses and Garden checks
+  get more time too. If you use your own reverse proxy, its limit still applies.
+
+- A heard species name is resolved from an index on audio detections instead of reading the whole
+  audio history.
+
+- Analysing a visit's video takes less time. The bird finder runs in its own process, and every picture
+  sent to it was first turned into text and back, which on an Intel NPU took about half as long as
+  looking for the bird. Pictures are now handed over as they are. What the finder sees is unchanged.
+
+- Species names for an installed model are read from the catalogue once, and read again only when
+  that catalogue file changes.
+
+- Sending a picture to a classifier worker no longer turns it into a compressed PNG. The picture
+  crosses as packed RGB bytes, the same way the bird finder already receives its pictures, and the
+  worker sees the same pixels.
+
+- The day's summary is read once and shared for a few seconds, including while several
+  copies of the same read arrive together. Naming, hiding or deleting a capture drops that
+  saved summary, so the next read counts the change.
+
+- Visit and event lists can be answered from one covering index on detections.
+
+- Event, visit, and review-queue pages now share in-flight Frigate event availability checks across concurrent requests, cap upstream Frigate lookups to 12 at once process-wide, and briefly cache upstream Frigate answers while always merging live local media state and keeping single-event lookups live.
+
+- Repeated visit-list and event-list reads now share an auth-safe, short-lived single-flight cache inside their route handlers (invalidated immediately on capture changes, settings updates, and background broadcasts, and toggleable via `YAWAMF_READ_CACHE=0`), catalogue label caching is bounded, and per-connection SQLite page cache size can be tuned with `DB_CACHE_SIZE_KB`.
+
+- Media cache sweeps skip sidecar files that have not changed since the last sweep, and forget a
+  sidecar as soon as it changes or is removed. Idle sweeps are unchanged: with cache limits off,
+  the cache is still not walked every five minutes.
+
+- Media orphan recovery now scans cache directories in a single pass and skips statting or reading `.meta.json` sidecars for files whose filename already belongs to a live visit, eliminating multi-second hourly sweep stalls on large caches while preserving sidecar-remapped orphan safety. Cache size walks also use a single `os.scandir()` pass per folder.
+- Garden motion collection now applies an adaptive ambient noise floor when a camera has continuous wall-to-wall motion (such as wind, rain, fog, or night IR grain), skipping sub-floor noise segments and advancing the cursor cleanly so peak animal movement is scanned promptly without recurring 10-minute backlog skips.
+
+- Needs your call no longer rechecks the same species name on every recent capture.
+
+- Naming several unknown birds in a row no longer starts a new day's-summary read and a new
+  review-queue read for every click while the previous ones are still running. One of each
+  finishes at a time, and a read nobody is waiting for is stopped.
+
+- Naming several birds in Needs your call updates the card straight away and reads the day
+  again once the clicks pause, instead of starting a fresh summary and queue read after every
+  click.
+
+- **Score again** no longer marks a visit **Owner confirmed**. The model chose that name, so the visit
+  now counts as the model's work: it can ask for your review again, it follows the normal clean-up
+  rules, and it moves to Garden if the model names a bird you keep. If you had already named the bird
+  and the model agrees, your confirmation stays. Visits scored again before this update keep the mark
+  they have.
+- When a new name moves a visit to Garden, open pages now follow at once: the visit leaves bird
+  history, and an open record says it moved. Before, it kept offering a **Move to Garden** that
+  could only fail.
+
 ## [2.26.5] - 2026-12-11
 
 - The Dashboard header now keeps the **Dashboard** title, the period switch,

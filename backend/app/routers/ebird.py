@@ -679,7 +679,7 @@ async def get_nearby_observations(
         )
     except Exception as e:
         log.error("eBird nearby search failed", error=safe_connection_error(e))
-        return {"status": "error", "message": safe_connection_error(e), "results": []}
+        return {"status": "error", "message": "Unable to fetch nearby eBird sightings.", "results": []}
 
     results = ebird_service.simplify_observations(items)
     await _use_owner_names(results)
@@ -716,7 +716,7 @@ async def get_notable_observations(
         )
     except Exception as e:
         log.error("eBird notable search failed", error=safe_connection_error(e))
-        return {"status": "error", "message": safe_connection_error(e), "results": []}
+        return {"status": "error", "message": "Unable to fetch notable eBird sightings.", "results": []}
 
     results = ebird_service.simplify_observations(items)
 

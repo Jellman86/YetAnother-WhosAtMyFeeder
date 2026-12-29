@@ -1,1 +1,0 @@
-- Dashboard's **At the feeder now** weather line now omits the `Visits ranged {low} to {high}` span when all visits in the window share a single displayed temperature (including readings that round to the same formatted value after unit conversion).

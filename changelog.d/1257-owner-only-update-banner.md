@@ -1,1 +1,0 @@
-- Public guests no longer see the owner update banner or sidebar update indicator, and `/api/update-status` now requires owner access.
