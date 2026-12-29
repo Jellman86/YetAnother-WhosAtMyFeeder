@@ -59,8 +59,30 @@ async def test_actual_media_identity_query_uses_three_guarded_indexes(indexed_hi
     query = await actual_media_query(indexed_history)
     with closing(sqlite3.connect(indexed_history)) as db:
         plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + query)]
-    assert any("MULTI-INDEX OR" in row for row in plan), plan
     assert not any("SCAN audio_detections" in row for row in plan), plan
+    for name in INDEX_NAMES:
+        assert any(name in row for row in plan), plan
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unused_fields", [{}, {"id": 0}])
+async def test_media_identity_query_stays_indexed_when_statistics_say_an_unused_field_matches_every_row(
+    indexed_history, unused_fields
+):
+    """A current BirdNET-Go fills one of the three fields, so ANALYZE records that a lookup in
+    either of the others returns the whole table. Every guest spectrogram then read it all."""
+    with closing(sqlite3.connect(indexed_history)) as db:
+        db.execute("DELETE FROM audio_detections")
+        db.executemany(
+            "INSERT INTO audio_detections(timestamp,species,confidence,sensor_id,raw_data) VALUES('2026-09-30 00:00:01','Robin',.9,'mic',?)",
+            [(json.dumps({"detectionId": number, **unused_fields}),) for number in range(101, 2101)],
+        )
+        db.execute("ANALYZE audio_detections")
+        db.commit()
+    query = await actual_media_query(indexed_history)
+    with closing(sqlite3.connect(indexed_history)) as db:
+        plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + query)]
+    assert not any("SCAN" in row for row in plan), plan
     for name in INDEX_NAMES:
         assert any(name in row for row in plan), plan
 
@@ -94,7 +116,7 @@ async def test_identity_index_upgrade_downgrade_upgrade_is_idempotent_and_preser
     with closing(sqlite3.connect(indexed_history)) as db:
         assert db.execute(HISTORY).fetchall() == before
         plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + query)]
-        assert any("MULTI-INDEX OR" in row for row in plan), plan
+        assert not any("SCAN audio_detections" in row for row in plan), plan
         names = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='index'")}
         assert INDEX_NAMES <= names
     # Explicitly rerun the revision's operations, not only Alembic's no-op head check.

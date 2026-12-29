@@ -39,6 +39,7 @@
         ongardenopen?: (visit: GardenServerVisit) => void;
         gardenScope?: GardenCaptureScope;
         ongardencapture?: (visit: GardenServerVisit, capture: GardenCapture, index: number) => void;
+        ongardenplay?: (capture: GardenCapture, title: string) => void;
         /** The header's link: the whole history, no window. */
         onseeall?: () => void;
         /** The truncation line's link: the Explorer on this log's own window. */
@@ -64,6 +65,7 @@
         ongardenopen,
         gardenScope,
         ongardencapture,
+        ongardenplay,
         onseeall,
         onseewindow,
         onretry
@@ -221,7 +223,9 @@
                     </li>
                 {:else if row.kind === 'garden'}
                     <FieldLogGardenRow visit={row.visit} {grid} {showCamera} scope={gardenScope}
-                        onopen={(visit) => ongardenopen?.(visit)} oncapture={ongardencapture ? (capture, index) => ongardencapture?.(row.visit, capture, index) : undefined} />
+                        onopen={(visit) => ongardenopen?.(visit)}
+                        oncapture={ongardencapture ? (capture, index) => ongardencapture?.(row.visit, capture, index) : undefined}
+                        onplay={ongardenplay} />
                 {:else}
                     <FieldLogVisitRow visit={row.visit} {grid} {showCamera} {canIdentify} onselect={onselect ? (detection) => onselect(detection, row.visit) : undefined} {onidentify} {onplay} />
                 {/if}

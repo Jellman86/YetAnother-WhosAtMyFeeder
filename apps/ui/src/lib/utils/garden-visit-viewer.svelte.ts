@@ -5,6 +5,7 @@ import { gardenBelongs, gardenVisitIdentity, type GardenReview, type GardenVisit
 const CAPTURE_PAGE_SIZE = 128;
 
 export type GardenCaptureScope = Pick<GardenTimelineQuery, 'start' | 'end' | 'camera'> & { status: GardenReview };
+export type GardenVisitPagingScope = Pick<GardenTimelineQuery, 'start' | 'end' | 'camera' | 'status'>;
 
 /**
  * One Garden visit opened in the capture record: its photos, read a page at a time, and where the
@@ -18,6 +19,7 @@ export class GardenVisitViewer {
     error = $state<string | null>(null);
 
     #scope: () => GardenCaptureScope;
+    #pagingScope: GardenVisitPagingScope | null = null;
     #failure: () => string;
     #generation = 0;
 
@@ -26,8 +28,13 @@ export class GardenVisitViewer {
         this.#failure = failure;
     }
 
-    open(visit: GardenServerVisit, selected?: { capture: GardenCapture; index: number }): void {
+    open(
+        visit: GardenServerVisit,
+        selected?: { capture: GardenCapture; index: number },
+        pagingScope?: GardenVisitPagingScope
+    ): void {
         this.#generation++;
+        this.#pagingScope = pagingScope ?? null;
         this.capture = selected?.capture ?? visit.representative;
         this.group = { id: visit.id, kind: visit.kind, captureCount: visit.capture_count, items: [this.capture] };
         this.offset = Math.floor((selected?.index ?? 0) / CAPTURE_PAGE_SIZE) * CAPTURE_PAGE_SIZE;
@@ -45,7 +52,7 @@ export class GardenVisitViewer {
         this.loading = true;
         this.error = null;
         try {
-            const page = await fetchGardenVisitCaptures(group.id, this.#scope(), offset);
+            const page = await fetchGardenVisitCaptures(group.id, this.#pagingScope ?? this.#scope(), offset);
             if (generation !== this.#generation || this.capture?.id !== selectedId) return;
             this.group = { ...group, captureCount: page.total, items: page.items };
             this.offset = offset;
@@ -91,6 +98,7 @@ export class GardenVisitViewer {
 
     close(): void {
         this.#generation++;
+        this.#pagingScope = null;
         this.capture = null;
         this.group = null;
         this.offset = 0;

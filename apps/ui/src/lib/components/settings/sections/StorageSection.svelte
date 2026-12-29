@@ -42,6 +42,7 @@
         cleaningCache,
         exportingConfigBackup,
         importingConfigBackup,
+        configImportFeedback,
         handleCleanup,
         handlePurgeMissingMedia,
         handleCacheCleanup,
@@ -49,6 +50,7 @@
         handleImportConfigBackup,
         maintenanceMaxConcurrent = $bindable(),
         autoAnalyzeUnknowns = $bindable(),
+        autoAnalyzeUnknownsTime = $bindable(),
         backfillDateRange = $bindable(),
         backfillStartDate = $bindable(),
         backfillEndDate = $bindable(),
@@ -116,6 +118,7 @@
             {cleaningCache}
             {exportingConfigBackup}
             {importingConfigBackup}
+            {configImportFeedback}
             {handleCleanup}
             {handlePurgeMissingMedia}
             {handleCacheCleanup}
@@ -158,6 +161,7 @@
                 {cleaningCache}
                 {exportingConfigBackup}
                 {importingConfigBackup}
+                {configImportFeedback}
                 {handleCleanup}
                 {handlePurgeMissingMedia}
                 {handleCacheCleanup}
@@ -175,6 +179,7 @@
             <MaintenanceSettings
                 bind:maintenanceMaxConcurrent
                 bind:autoAnalyzeUnknowns
+                bind:autoAnalyzeUnknownsTime
                 bind:backfillDateRange
                 bind:backfillStartDate
                 bind:backfillEndDate

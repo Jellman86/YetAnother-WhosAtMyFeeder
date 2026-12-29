@@ -1,3 +1,4 @@
+from contextvars import ContextVar
 from fastapi import APIRouter, HTTPException, Request, Depends, Query
 from datetime import datetime, timedelta, timezone, tzinfo
 from urllib.parse import quote
@@ -13,7 +14,7 @@ from app.utils.diagnostic_redaction import safe_error_message
 from app.database import get_db
 from app.repositories.audio_history_repository import AudioHistoryRepository
 from app.repositories.daily_totals_repository import DailyTotalsRepository
-from app.repositories.detection_repository import DetectionRepository
+from app.repositories.detection_repository import DetectionRepository, clear_species_alias_cache
 from app.services.daily_history import DayCoverage, coverage, first_whole_day, local_midnight_utc, sealed_ranges
 from app.services.daily_totals_lookup import species_history_keys
 from app.services.sealed_species_counts import (
@@ -23,7 +24,7 @@ from app.services.sealed_species_counts import (
     with_sealed_species,
 )
 from app.utils.calendar_day import instance_timezone, local_date
-from app.repositories.species_repository import SpeciesRepository
+from app.repositories.species_repository import SpeciesRepository, fold_species_search_text
 from app.models import (
     DailyTotalsCoverage,
     SpeciesStats,
@@ -35,7 +36,17 @@ from app.models import (
     SpeciesSearchResult,
 )
 from app.config import settings
-from app.services.detection_presenter import present_names, summary_detection_fields
+from app.services.owner_species_names import (
+    cached_names_of_species,
+    load_manual_common_name_overrides,
+    species_behind_owner_name,
+)
+from app.utils.audio_localization import name_without_owner
+from app.services.detection_presenter import (
+    present_names,
+    resolve_local_localized_names,
+    summary_detection_fields,
+)
 from app.services.taxonomy.taxonomy_service import taxonomy_service
 from app.services.i18n_service import i18n_service
 from app.services.classifier_service import get_classifier
@@ -49,6 +60,7 @@ from app.services.reference_identity import (
 )
 from app.services.species_catalog_resolver import species_catalog_resolver
 from app.services.leaderboard_window import (
+    CustomWindowError,
     LEADERBOARD_SPAN_DESCRIPTION,
     WindowMismatch,
     LeaderboardSpan,
@@ -57,6 +69,7 @@ from app.services.leaderboard_window import (
     sealed_history_cuts,
     span_windows,
 )
+from app.utils.calendar_day import CALENDAR_DAY_HELP, CalendarDay, resolve_calendar_day
 from app.services.nearby_species_service import nearby_species_service, reported_nearby
 from app.utils.classifier_labels import collapse_classifier_label
 from app.utils.species_aliases import (
@@ -282,6 +295,11 @@ def _canonical_species_response_name(
     return species_label
 
 
+_ACTIVE_SPECIES_SEARCH_REPO: ContextVar[SpeciesRepository | None] = ContextVar(
+    "_ACTIVE_SPECIES_SEARCH_REPO", default=None
+)
+
+
 async def _lookup_species_search_taxonomy(
     db,
     *,
@@ -295,7 +313,9 @@ async def _lookup_species_search_taxonomy(
         if text and text not in candidates:
             candidates.append(text)
 
-    taxonomy = await SpeciesRepository(db).lookup_taxonomy_for_names(candidates, lang, accept_not_found=False)
+    active_repo = _ACTIVE_SPECIES_SEARCH_REPO.get()
+    species_repo = active_repo if (active_repo is not None and active_repo.db is db) else SpeciesRepository(db)
+    taxonomy = await species_repo.lookup_taxonomy_for_names(candidates, lang, accept_not_found=False)
     if taxonomy:
         return taxonomy
 
@@ -569,7 +589,7 @@ async def search_species(
 
     async with get_db() as db:
         if q:
-            q_lower = q.lower()
+            q_folded = fold_species_search_text(q)
             labels = [label for label in get_classifier().labels if not should_hide_species_label(label)]
             # Each source keeps its own budget: truncating the union let a
             # model whose label list matched the query fifty times push every
@@ -577,11 +597,11 @@ async def search_species(
             # can only offer what this search returns (#311).
             stored_matches = [
                 label
-                for label in await SpeciesRepository(db).search_labels(q_lower, lang)
+                for label in await SpeciesRepository(db).search_labels(q, lang, limit=limit * 4)
                 if not should_hide_species_label(label)
             ][:limit]
             label_budget = max(limit - len(stored_matches), limit // 2)
-            label_matches = [label for label in labels if q_lower in label.lower()][:label_budget]
+            label_matches = [label for label in labels if q_folded in fold_species_search_text(label)][:label_budget]
 
             seen = set()
             matches = [m for m in label_matches + stored_matches if not (m in seen or seen.add(m))]
@@ -603,28 +623,32 @@ async def search_species(
 
         looked_up: list[dict] = []
         kept_species: set[str] = set()
-        for label in matches:
-            if not q and len(kept_species) >= limit:
-                break
-            sci_name, common_name, taxa_id = await _lookup_species_search_taxonomy(
-                db,
-                label=label,
-                lang=lang,
-            )
-            canonical_id = sci_name or common_name or label
-            result = {
-                "id": canonical_id,
-                "display_name": canonical_id,
-                "scientific_name": sci_name,
-                "common_name": common_name,
-                "taxa_id": taxa_id,
-            }
-            # A blocked species is never named again, so it is not offered as seen here. A typed
-            # search still finds it: the block list in Settings is chosen from that search.
-            if not q and _is_blocked_search_result(label, result):
-                continue
-            kept_species.add(_species_search_result_key(result))
-            looked_up.append(result)
+        repo_token = _ACTIVE_SPECIES_SEARCH_REPO.set(SpeciesRepository(db))
+        try:
+            for label in matches:
+                if not q and len(kept_species) >= limit:
+                    break
+                sci_name, common_name, taxa_id = await _lookup_species_search_taxonomy(
+                    db,
+                    label=label,
+                    lang=lang,
+                )
+                canonical_id = sci_name or common_name or label
+                result = {
+                    "id": canonical_id,
+                    "display_name": canonical_id,
+                    "scientific_name": sci_name,
+                    "common_name": common_name,
+                    "taxa_id": taxa_id,
+                }
+                # A blocked species is never named again, so it is not offered as seen here. A typed
+                # search still finds it: the block list in Settings is chosen from that search.
+                if not q and _is_blocked_search_result(label, result):
+                    continue
+                kept_species.add(_species_search_result_key(result))
+                looked_up.append(result)
+        finally:
+            _ACTIVE_SPECIES_SEARCH_REPO.reset(repo_token)
 
         results = _dedupe_species_search_results(looked_up)[:limit]
 
@@ -1025,116 +1049,152 @@ async def get_species_list(request: Request, auth: AuthContext = Depends(get_aut
             await repo.get_species_leaderboard_base(**bounds, sealed_ranges=sealed.ranges), sealed.by_key
         )
         unified_metrics = await repo.get_unified_species_window_metrics(**bounds)
-
-        # Transform unknown bird labels for display and aggregate counts
-        unknown_labels = settings.classification.unknown_bird_labels
-        filtered_stats = []
-
-        # One batched lookup for the whole page rather than a query per row.
-        # A group is named from its catalogue identity so a merged taxon reads
-        # consistently, instead of taking whichever of its rows sorted last.
-        from app.services.species_names import species_name_lookup
-
-        catalogue_names = await asyncio.to_thread(
-            species_name_lookup.display_names,
-            [s.get("species_id") for s in stats if s.get("species_id") is not None],
-            language=lang,
+        manual_by_taxa, manual_by_sci = await load_manual_common_name_overrides(
+            db,
+            taxa_ids=(s.get("taxa_id") for s in stats),
+            scientific_names=(s.get("scientific_name") for s in stats),
         )
-
-        for s in stats:
-            if s["species"] in unknown_labels or should_hide_species_label(s["species"]):
-                continue
-            metrics_key = _species_unified_metrics_key(s)
-            metrics = unified_metrics.get(metrics_key or "", {})
-            trend_delta = metrics.get("count_7d", 0) - metrics.get("count_prev_7d", 0)
-            trend_pct = 0.0
-            prev = metrics.get("count_prev_7d", 0)
-            if prev > 0:
-                trend_pct = (trend_delta / prev) * 100.0
-
-            common_name = s.get("common_name")
-            taxa_id = s.get("taxa_id")
-            # An owner rename is the person's own decision and outranks every
-            # source. Below it the catalogue is preferred, because its names are
-            # curated per language and cover locales the providers do not.
-            owner_renamed = bool(str(s.get("manual_common_name") or "").strip())
-            catalogue_name = None if owner_renamed else catalogue_names.get(s.get("species_id"))
-            if catalogue_name:
-                common_name = catalogue_name
-            elif taxa_id:
-                if lang != "en":
-                    localized = await taxonomy_service.get_localized_common_name(taxa_id, lang)
-                    if localized:
-                        common_name = localized
-                else:
-                    canonical = await taxonomy_service.get_canonical_english_name(taxa_id)
-                    if canonical:
-                        common_name = canonical
-
-            filtered_stats.append(
-                {
-                    "species": _canonical_species_response_name(
-                        s["species"],
-                        common_name,
-                        s.get("scientific_name"),
-                    ),
-                    "count": s["count"],
-                    "scientific_name": s.get("scientific_name"),
-                    "common_name": common_name,
-                    "taxa_id": taxa_id,
-                    "first_seen": s.get("first_seen"),
-                    "last_seen": s.get("last_seen"),
-                    "avg_confidence": s.get("avg_confidence"),
-                    "max_confidence": s.get("max_confidence"),
-                    "min_confidence": s.get("min_confidence"),
-                    "camera_count": s.get("camera_count"),
-                    "count_1d": metrics.get("count_1d", 0),
-                    "count_7d": metrics.get("count_7d", 0),
-                    "count_30d": metrics.get("count_30d", 0),
-                    "days_seen_14d": metrics.get("days_seen_14d", 0),
-                    "days_seen_30d": metrics.get("days_seen_30d", 0),
-                    "trend_delta": trend_delta,
-                    "trend_percent": trend_pct,
-                }
-            )
-
-        # Add aggregated "Unknown Bird" entry if any were found
         unknown_stats = await repo.get_species_aggregate_for_name("Unknown Bird", **bounds, sealed_ranges=sealed.ranges)
         if sealed_unknown:
             unknown_stats = unknown_stats or {"count": 0}
             unknown_stats["count"] += sum(species.captures[0] for species in sealed_unknown)
-        if unknown_stats and unknown_stats["count"] > 0:
-            unknown_rollup = await repo.get_window_metrics_for_species_name("Unknown Bird", **bounds)
-            trend_delta = unknown_rollup.get("count_7d", 0) - unknown_rollup.get("count_prev_7d", 0)
-            trend_pct = 0.0
-            prev = unknown_rollup.get("count_prev_7d", 0)
-            if prev > 0:
-                trend_pct = (trend_delta / prev) * 100.0
-            filtered_stats.append(
-                {
-                    "species": "Unknown Bird",
-                    "count": unknown_stats["count"],
-                    "scientific_name": None,
-                    "common_name": None,
-                    "first_seen": unknown_stats.get("first_seen"),
-                    "last_seen": unknown_stats.get("last_seen"),
-                    "avg_confidence": unknown_stats.get("avg_confidence"),
-                    "max_confidence": unknown_stats.get("max_confidence"),
-                    "min_confidence": unknown_stats.get("min_confidence"),
-                    "camera_count": unknown_stats.get("camera_count"),
-                    "count_1d": unknown_rollup.get("count_1d", 0),
-                    "count_7d": unknown_rollup.get("count_7d", 0),
-                    "count_30d": unknown_rollup.get("count_30d", 0),
-                    "days_seen_14d": unknown_rollup.get("days_seen_14d", 0),
-                    "days_seen_30d": unknown_rollup.get("days_seen_30d", 0),
-                    "trend_delta": trend_delta,
-                    "trend_percent": trend_pct,
-                }
-            )
-            # Re-sort by count descending
-            filtered_stats.sort(key=lambda x: x["count"], reverse=True)
+        unknown_rollup = (
+            await repo.get_window_metrics_for_species_name("Unknown Bird", **bounds)
+            if unknown_stats and unknown_stats["count"] > 0
+            else None
+        )
 
-        return filtered_stats
+    # Transform unknown bird labels for display and aggregate counts
+    unknown_labels = settings.classification.unknown_bird_labels
+    filtered_stats = []
+
+    # One batched lookup for the whole page rather than a query per row.
+    # A group is named from its catalogue identity so a merged taxon reads
+    # consistently, instead of taking whichever of its rows sorted last.
+    from app.services.species_names import species_name_lookup
+
+    catalogue_names = await asyncio.to_thread(
+        species_name_lookup.display_names,
+        [s.get("species_id") for s in stats if s.get("species_id") is not None],
+        language=lang,
+    )
+    local_by_species: dict[int, str] = {}
+    local_by_sci: dict[str, str] = {}
+    if lang != "en":
+        fallback_items = [
+            (s.get("species_id"), s.get("scientific_name"))
+            for s in stats
+            if s.get("taxa_id") is None
+            and not bool(str(s.get("manual_common_name") or "").strip())
+            and str(s.get("scientific_name") or "").strip().casefold() not in manual_by_sci
+            and not catalogue_names.get(s.get("species_id"))
+            and (s.get("species_id") is not None or s.get("scientific_name"))
+        ]
+        if fallback_items:
+            local_by_species, local_by_sci = await resolve_local_localized_names(fallback_items, lang)
+
+    for s in stats:
+        if s["species"] in unknown_labels or should_hide_species_label(s["species"]):
+            continue
+        metrics_key = _species_unified_metrics_key(s)
+        metrics = unified_metrics.get(metrics_key or "", {})
+        trend_delta = metrics.get("count_7d", 0) - metrics.get("count_prev_7d", 0)
+        trend_pct = 0.0
+        prev = metrics.get("count_prev_7d", 0)
+        if prev > 0:
+            trend_pct = (trend_delta / prev) * 100.0
+
+        common_name = s.get("common_name")
+        taxa_id = s.get("taxa_id")
+        sci_key = str(s.get("scientific_name") or "").strip().casefold() or None
+        # An owner rename is the person's own decision and outranks every
+        # source. Below it the catalogue is preferred, because its names are
+        # curated per language and cover locales the providers do not.
+        manual_override = (
+            str(s.get("manual_common_name") or "").strip()
+            or (manual_by_taxa.get(taxa_id) if taxa_id else None)
+            or (manual_by_sci.get(sci_key) if sci_key else None)
+        )
+        owner_renamed = bool(manual_override)
+        if manual_override:
+            common_name = manual_override
+        catalogue_name = None if owner_renamed else catalogue_names.get(s.get("species_id"))
+        if catalogue_name:
+            common_name = catalogue_name
+        elif not owner_renamed:
+            localized = None
+            if taxa_id:
+                if lang != "en":
+                    localized = await taxonomy_service.get_localized_common_name(taxa_id, lang)
+                else:
+                    localized = await taxonomy_service.get_canonical_english_name(taxa_id)
+            elif lang != "en":
+                sid = s.get("species_id")
+                localized = (local_by_species.get(sid) if sid is not None else None) or (
+                    local_by_sci.get(sci_key) if sci_key else None
+                )
+            if localized:
+                common_name = localized
+
+        filtered_stats.append(
+            {
+                "species": _canonical_species_response_name(
+                    s["species"],
+                    common_name,
+                    s.get("scientific_name"),
+                ),
+                "count": s["count"],
+                "scientific_name": s.get("scientific_name"),
+                "common_name": common_name,
+                "taxa_id": taxa_id,
+                "first_seen": s.get("first_seen"),
+                "last_seen": s.get("last_seen"),
+                "avg_confidence": s.get("avg_confidence"),
+                "max_confidence": s.get("max_confidence"),
+                "min_confidence": s.get("min_confidence"),
+                "camera_count": s.get("camera_count"),
+                "count_1d": metrics.get("count_1d", 0),
+                "count_7d": metrics.get("count_7d", 0),
+                "count_30d": metrics.get("count_30d", 0),
+                "days_seen_14d": metrics.get("days_seen_14d", 0),
+                "days_seen_30d": metrics.get("days_seen_30d", 0),
+                "trend_delta": trend_delta,
+                "trend_percent": trend_pct,
+            }
+        )
+
+    # Add aggregated "Unknown Bird" entry if any were found
+    if unknown_stats and unknown_stats["count"] > 0 and unknown_rollup is not None:
+        trend_delta = unknown_rollup.get("count_7d", 0) - unknown_rollup.get("count_prev_7d", 0)
+        trend_pct = 0.0
+        prev = unknown_rollup.get("count_prev_7d", 0)
+        if prev > 0:
+            trend_pct = (trend_delta / prev) * 100.0
+        filtered_stats.append(
+            {
+                "species": "Unknown Bird",
+                "count": unknown_stats["count"],
+                "scientific_name": None,
+                "common_name": None,
+                "first_seen": unknown_stats.get("first_seen"),
+                "last_seen": unknown_stats.get("last_seen"),
+                "avg_confidence": unknown_stats.get("avg_confidence"),
+                "max_confidence": unknown_stats.get("max_confidence"),
+                "min_confidence": unknown_stats.get("min_confidence"),
+                "camera_count": unknown_stats.get("camera_count"),
+                "count_1d": unknown_rollup.get("count_1d", 0),
+                "count_7d": unknown_rollup.get("count_7d", 0),
+                "count_30d": unknown_rollup.get("count_30d", 0),
+                "days_seen_14d": unknown_rollup.get("days_seen_14d", 0),
+                "days_seen_30d": unknown_rollup.get("days_seen_30d", 0),
+                "trend_delta": trend_delta,
+                "trend_percent": trend_pct,
+            }
+        )
+        # Re-sort by count descending
+        filtered_stats.sort(key=lambda x: x["count"], reverse=True)
+
+    return filtered_stats
 
 
 def _measured_confidence(row: dict) -> float | None:
@@ -1177,26 +1237,41 @@ async def get_leaderboard_species(
         "week",
         description=f"{LEADERBOARD_SPAN_DESCRIPTION} `all`: the whole history, with no window before it to compare.",
     ),
+    start_date: CalendarDay | None = Query(
+        None,
+        description=f"First day (inclusive, required when `span` is `custom`): {CALENDAR_DAY_HELP}",
+    ),
+    end_date: CalendarDay | None = Query(
+        None,
+        description=f"Last day (inclusive, required when `span` is `custom`): {CALENDAR_DAY_HELP}",
+    ),
 ):
-    """Leaderboard species stats for a window aligned to the current time.
+    """Leaderboard species stats for a window aligned to the current time or a custom date range.
 
     Span definitions:
     - today: local midnight to now, compared with yesterday up to the same time of day
-    - day: last 24 hours
-    - week: last 7 days
-    - month: last 30 days
+    - day: last 24 hours, this local hour so far and the 23 before it
+    - week: last 7 days, today so far and the 6 whole local days before it
+    - month: last 30 days, today so far and the 29 whole local days before it
+    - day, week and month are compared with the same elapsed length 1, 7 or 30 days earlier
     - all: the whole history, counted by the same visit rule, with nothing earlier to compare
+    - custom: inclusive local calendar days [start_date, end_date], compared with the preceding N days
     """
     lang = get_user_language(request)
     now = datetime.now(timezone.utc)
     bounds = {} if auth.is_owner else public_event_query_bounds(now)
-    windows = span_windows(
-        span,
-        now=now,
-        zone=calendar_timezone(request),
-        floor=bounds["start_date"].replace(tzinfo=None) if bounds else None,
-        ceiling=bounds["end_date"].replace(tzinfo=None) if bounds.get("end_date") else None,
-    )
+    try:
+        windows = span_windows(
+            span,
+            now=now,
+            zone=calendar_timezone(request),
+            start_date=start_date,
+            end_date=end_date,
+            floor=bounds["start_date"].replace(tzinfo=None) if bounds else None,
+            ceiling=bounds["end_date"].replace(tzinfo=None) if bounds.get("end_date") else None,
+        )
+    except CustomWindowError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     window_start, window_end = windows.start, windows.end
     prev_start, prev_end = windows.prev_start, windows.prev_end
     unknown_labels = settings.classification.unknown_bird_labels
@@ -1213,9 +1288,10 @@ async def get_leaderboard_species(
         guest_start = None if auth.is_owner else bounds["start_date"].replace(tzinfo=None)
         # A guest sees no sealed day that began before their window, not even its boundary day.
         history_floor = first_whole_day(guest_start, zone) if guest_start else None
-        # Today counts stored captures alone, as its hourly chart does: a local day lengthened by a
-        # clock change can hold a whole sealed instance day whose total the chart would not show.
-        totals_count = span != "today"
+        # Today (and custom today..today) counts stored captures alone, as its hourly chart does:
+        # a local day lengthened by a clock change can hold a whole sealed instance day whose total
+        # the chart would not show.
+        totals_count = not windows.single_day_today
         sealed = await sealed_species_counts(
             db,
             [CountWindow(window_start, window_end), CountWindow(prev_start, prev_end)],
@@ -1266,7 +1342,7 @@ async def get_leaderboard_species(
         # A compared window that takes in a sealed day its total cannot stand for counts only the
         # captures cleanup kept, so the trend would compare a part with a whole.
         sealed_nearby = await totals_repo.sealed_days(
-            local_date(min(window_start, prev_start), zone=zone), local_date(window_end, zone=zone)
+            local_date(min(window_start, prev_start), zone=zone), local_date(windows.reported_end, zone=zone)
         )
         cleanup_cut = any(
             sealed_history_cuts(start, end, sealed_nearby, zone, totals_count=totals_count)
@@ -1290,8 +1366,29 @@ async def get_leaderboard_species(
             default=None,
         )
 
+        manual_by_taxa, manual_by_sci = await load_manual_common_name_overrides(
+            db,
+            taxa_ids=(r.get("taxa_id") for r in rows),
+            scientific_names=(r.get("scientific_name") for r in rows),
+        )
+
     nearby_lookup = await nearby_species_service.lookup()
     nearby = nearby_lookup.report
+
+    local_by_species: dict[int, str] = {}
+    local_by_sci: dict[str, str] = {}
+    if lang != "en":
+        fallback_items = [
+            (r.get("species_id"), r.get("scientific_name"))
+            for r in rows
+            if r["window_count"] > 0
+            and r.get("taxa_id") is None
+            and not (r["species"] in unknown_labels or should_hide_species_label(r["species"]))
+            and str(r.get("scientific_name") or "").strip().casefold() not in manual_by_sci
+            and (r.get("species_id") is not None or r.get("scientific_name"))
+        ]
+        if fallback_items:
+            local_by_species, local_by_sci = await resolve_local_localized_names(fallback_items, lang)
 
     # Filter to species present in the selected window only.
     filtered = []
@@ -1303,15 +1400,26 @@ async def get_leaderboard_species(
 
         common_name = r.get("common_name")
         taxa_id = r.get("taxa_id")
-        if taxa_id:
-            if lang != "en":
-                localized = await taxonomy_service.get_localized_common_name(taxa_id, lang)
-                if localized:
-                    common_name = localized
-            else:
-                canonical = await taxonomy_service.get_canonical_english_name(taxa_id)
-                if canonical:
-                    common_name = canonical
+        sci_key = str(r.get("scientific_name") or "").strip().casefold() or None
+        manual_override = (manual_by_taxa.get(taxa_id) if taxa_id else None) or (
+            manual_by_sci.get(sci_key) if sci_key else None
+        )
+        if manual_override:
+            common_name = manual_override
+        else:
+            localized = None
+            if taxa_id:
+                if lang != "en":
+                    localized = await taxonomy_service.get_localized_common_name(taxa_id, lang)
+                else:
+                    localized = await taxonomy_service.get_canonical_english_name(taxa_id)
+            elif lang != "en":
+                sid = r.get("species_id")
+                localized = (local_by_species.get(sid) if sid is not None else None) or (
+                    local_by_sci.get(sci_key) if sci_key else None
+                )
+            if localized:
+                common_name = localized
 
         delta = r["window_count"] - r["prev_count"]
         pct = 0.0
@@ -1382,7 +1490,7 @@ async def get_leaderboard_species(
     return {
         "span": span,
         "window_start": window_start.replace(tzinfo=timezone.utc).isoformat(),
-        "window_end": window_end.replace(tzinfo=timezone.utc).isoformat(),
+        "window_end": windows.reported_end.replace(tzinfo=timezone.utc).isoformat(),
         "window_shortened": windows.shortened,
         "previous_window_mismatch": mismatch,
         "history_start": serialize_api_datetime(history_start) if history_start else None,
@@ -1584,26 +1692,6 @@ async def get_species_stats(
         )
         recent = recent[:5]
 
-        # Convert dataclass detections to Pydantic models
-        # Also transform display_name for unknown bird labels
-        recent_detections = []
-        public_audio = (
-            await AudioHistoryRepository(db).get_public_audio_for_detections(recent)
-            if not auth.is_owner and settings.public_access.show_audio
-            else {}
-        )
-        for d in recent:
-            if not auth.is_owner:
-                await refresh_public_audio_fields(d, AudioHistoryRepository(db), public_audio.get(d.frigate_event, {}))
-            names = await present_names(d, lang, db)
-            recent_detections.append(
-                Detection(**summary_detection_fields(d, names, hides_camera_names=hide_camera_names))
-            )
-
-        if not auth.is_owner and not settings.public_access.show_audio:
-            for detection in recent_detections:
-                hide_public_audio_fields(detection)
-
         # Get taxonomy names for the main species
         if alias_info:
             taxonomy = {
@@ -1615,43 +1703,119 @@ async def get_species_stats(
                 taxonomy = await repo.get_taxonomy_names(species_name, language=lang)
         else:
             taxonomy = await repo.get_taxonomy_names(species_name, language=lang)
+        lookup_scientific_name = taxonomy.get("scientific_name") or (recent[0].scientific_name if recent else None)
         common_name = taxonomy["common_name"]
         taxa_id = taxonomy.get("taxa_id")
         if not taxa_id and recent:
             taxa_id = recent[0].taxa_id
 
-        # Normalize/localize main common name
-        if taxa_id:
+        # One batched override lookup for both the main species and its recent sightings.
+        manual_by_taxa, manual_by_sci = await load_manual_common_name_overrides(
+            db,
+            taxa_ids=[taxa_id, *(d.taxa_id for d in recent)],
+            scientific_names=[lookup_scientific_name, *(d.scientific_name for d in recent)],
+        )
+
+        # Convert dataclass detections to Pydantic models without holding db across off-loop reads.
+        recent_detections = []
+        public_audio = (
+            await AudioHistoryRepository(db).get_public_audio_for_detections(recent)
+            if not auth.is_owner and settings.public_access.show_audio
+            else {}
+        )
+        for d in recent:
+            if not auth.is_owner:
+                await refresh_public_audio_fields(d, AudioHistoryRepository(db), public_audio.get(d.frigate_event, {}))
+            names = await present_names(
+                d,
+                lang,
+                db,
+                manual_overrides=(manual_by_taxa, manual_by_sci),
+                local_localized_names=({}, {}),
+            )
+            recent_detections.append(
+                Detection(**summary_detection_fields(d, names, hides_camera_names=hide_camera_names))
+            )
+
+        if not auth.is_owner and not settings.public_access.show_audio:
+            for detection in recent_detections:
+                hide_public_audio_fields(detection)
+
+        # Normalize/localize main common name from DB caches before releasing the connection.
+        sci_key = str(lookup_scientific_name or "").strip().casefold() or None
+        manual_override = (manual_by_taxa.get(taxa_id) if taxa_id else None) or (
+            manual_by_sci.get(sci_key) if sci_key else None
+        )
+        if manual_override:
+            common_name = manual_override
+        elif taxa_id:
             if lang != "en":
                 localized = await taxonomy_service.get_localized_common_name(taxa_id, lang, db=db)
-                if localized:
-                    common_name = localized
             else:
-                canonical = await taxonomy_service.get_canonical_english_name(taxa_id, db=db)
-                if canonical:
-                    common_name = canonical
+                localized = await taxonomy_service.get_canonical_english_name(taxa_id, db=db)
+            if localized:
+                common_name = localized
 
-        return SpeciesStats(
-            species_name=species_name,
-            scientific_name=taxonomy["scientific_name"],
-            common_name=common_name,
-            taxa_id=taxa_id,
-            total_sightings=total_stats["total"],
-            first_seen=total_stats["first_seen"],
-            last_seen=total_stats["last_seen"],
-            cameras=[CameraStats(**c) for c in camera_breakdown],
-            hourly_distribution=hourly,
-            daily_distribution=daily,
-            monthly_distribution=monthly,
-            avg_confidence=total_stats["avg_confidence"],
-            max_confidence=total_stats["max_confidence"],
-            min_confidence=total_stats["min_confidence"],
-            recent_sightings=recent_detections,
-            history_first_day=history_first_day,
-            daily_totals=DailyTotalsCoverage(
-                totals_through=covered.totals_through, complete_from=covered.complete_from, partial=covered.partial
-            ),
-        )
+    # Release the DB connection before any off-loop local reference lookup for rows without taxa_id.
+    if lang != "en":
+        recent_sid = getattr(recent[0], "species_id", None) if recent else None
+        fallback_items: list[tuple[int | None, str | None]] = []
+        if taxa_id is None and not manual_override and (sci_key or recent_sid is not None):
+            fallback_items.append((recent_sid, lookup_scientific_name))
+        for d, det in zip(recent, recent_detections):
+            if d.taxa_id is not None or det.scientific_name is None:
+                continue
+            d_sci_key = str(det.scientific_name or "").strip().casefold() or None
+            if d_sci_key and d_sci_key in manual_by_sci:
+                continue
+            d_sid = getattr(d, "species_id", None)
+            if d_sid is not None or d_sci_key:
+                fallback_items.append((d_sid, det.scientific_name))
+        if fallback_items:
+            local_by_species, local_by_sci = await resolve_local_localized_names(fallback_items, lang)
+            if taxa_id is None and not manual_override:
+                local_main = (local_by_species.get(recent_sid) if recent_sid is not None else None) or (
+                    local_by_sci.get(sci_key) if sci_key else None
+                )
+                if local_main:
+                    common_name = local_main
+            for idx, (d, det) in enumerate(zip(recent, recent_detections)):
+                if d.taxa_id is not None or det.scientific_name is None:
+                    continue
+                d_sci_key = str(det.scientific_name or "").strip().casefold() or None
+                if d_sci_key and d_sci_key in manual_by_sci:
+                    continue
+                d_sid = getattr(d, "species_id", None)
+                local_recent = (local_by_species.get(d_sid) if d_sid is not None else None) or (
+                    local_by_sci.get(d_sci_key) if d_sci_key else None
+                )
+                if local_recent:
+                    updates: dict[str, object] = {"common_name": local_recent}
+                    if det.audio_confirmed and det.audio_species:
+                        updates["audio_species"] = local_recent
+                    recent_detections[idx] = det.model_copy(update=updates)
+
+    return SpeciesStats(
+        species_name=species_name,
+        scientific_name=taxonomy["scientific_name"],
+        common_name=common_name,
+        taxa_id=taxa_id,
+        total_sightings=total_stats["total"],
+        first_seen=total_stats["first_seen"],
+        last_seen=total_stats["last_seen"],
+        cameras=[CameraStats(**c) for c in camera_breakdown],
+        hourly_distribution=hourly,
+        daily_distribution=daily,
+        monthly_distribution=monthly,
+        avg_confidence=total_stats["avg_confidence"],
+        max_confidence=total_stats["max_confidence"],
+        min_confidence=total_stats["min_confidence"],
+        recent_sightings=recent_detections,
+        history_first_day=history_first_day,
+        daily_totals=DailyTotalsCoverage(
+            totals_through=covered.totals_through, complete_from=covered.complete_from, partial=covered.partial
+        ),
+    )
 
 
 class SpeciesCacheClearResponse(BaseModel):
@@ -1666,63 +1830,111 @@ class CommonNameOverrideRequest(BaseModel):
 
 class CommonNameOverrideResponse(BaseModel):
     scientific_name: str
-    provider_common_name: str | None = None
-    manual_common_name: str | None = None
+    provider_common_name: str | None = Field(default=None, description="The taxonomy provider's English name.")
+    manual_common_name: str | None = Field(
+        default=None, description="The owner's name, shown in every language; null when the species has none."
+    )
     effective_common_name: str | None = None
+    original_common_name: str | None = Field(
+        default=None,
+        description="What the species is called in the language asked for without the owner's name: "
+        "what a reset brings back. Null when nothing names it.",
+    )
+
+
+async def _override_response(names: dict[str, str | None], request: Request) -> CommonNameOverrideResponse:
+    """Call it with no pooled connection held: the original name can ask a provider for a translation."""
+    original = await name_without_owner(
+        str(names["scientific_name"]),
+        get_user_language(request) or "en",
+        provider_name=names["provider_common_name"],
+    )
+    return CommonNameOverrideResponse(**names, original_common_name=original)
+
+
+async def _apply_common_name(scientific_name: str, common_name: str | None) -> dict[str, str | None]:
+    """Store or clear the owner's name, carry it into the captures it names, and drop what was cached with it."""
+    from app.routers.events import invalidate_event_filters_cache
+    from app.services.review_queue_cache import invalidate_review_queue_cache
+    from app.services.species_catalog_resolver import species_catalog_resolver
+
+    catalogue_names = await asyncio.to_thread(species_catalog_resolver.accepted_scientific_names, scientific_name)
+    async with get_db() as db:
+        before = {
+            name: await taxonomy_service.get_common_name_override(name, db)
+            for name in await cached_names_of_species(db, scientific_name, catalogue_names=catalogue_names)
+        }
+        if common_name is None:
+            result = await taxonomy_service.clear_common_name_override(
+                scientific_name, db, catalogue_names=catalogue_names, mirror_to_catalogue=False
+            )
+        else:
+            result = await taxonomy_service.set_common_name_override(
+                scientific_name, common_name, db, catalogue_names=catalogue_names, mirror_to_catalogue=False
+            )
+        repo = DetectionRepository(db)
+        for name, earlier in before.items():
+            await repo.apply_owner_common_name(
+                name,
+                owner_name=common_name,
+                provider_name=earlier["provider_common_name"],
+                previous_owner_name=earlier["manual_common_name"],
+            )
+        await db.commit()
+    await taxonomy_service.mirror_override_to_catalogue(scientific_name, common_name)
+    invalidate_review_queue_cache()
+    invalidate_event_filters_cache()
+    clear_species_alias_cache()
+    return {
+        "scientific_name": result["scientific_name"],
+        "provider_common_name": result["provider_common_name"],
+        "manual_common_name": common_name,
+        "effective_common_name": common_name or result["provider_common_name"],
+    }
 
 
 @router.get("/species/common-name-override", response_model=CommonNameOverrideResponse)
 async def get_common_name_override(
+    request: Request,
     scientific_name: str = Query(min_length=1, max_length=200),
     _auth: AuthContext = Depends(require_owner),
 ) -> CommonNameOverrideResponse:
-    """Read the manual common-name override for one cached taxon."""
+    """Read the owner's name for a species, and what it is called without one."""
     async with get_db() as db:
         result = await taxonomy_service.get_common_name_override(scientific_name.strip(), db)
-    if not result:
-        raise HTTPException(status_code=404, detail="Species not found in taxonomy cache")
-    return CommonNameOverrideResponse(**result)
+    return await _override_response(result, request)
 
 
 @router.put("/species/common-name-override", response_model=CommonNameOverrideResponse)
 async def set_common_name_override(
     payload: CommonNameOverrideRequest,
+    request: Request,
     _auth: AuthContext = Depends(require_owner),
 ) -> CommonNameOverrideResponse:
-    """Set a durable common-name override while retaining provider data."""
+    """Set a durable common-name override while retaining provider data.
+
+    The species need not have been photographed: a bird only heard, or only reported nearby, can be named too.
+    """
     scientific_name = payload.scientific_name.strip()
     common_name = payload.common_name.strip()
     if not scientific_name or not common_name:
         raise HTTPException(status_code=422, detail="Names cannot be blank")
-    async with get_db() as db:
-        result = await taxonomy_service.set_common_name_override(scientific_name, common_name, db)
-        if not result:
-            raise HTTPException(status_code=404, detail="Species not found in taxonomy cache")
-        await DetectionRepository(db).update_common_name_for_scientific_name(
-            scientific_name, result["effective_common_name"]
-        )
-        await db.commit()
+    result = await _apply_common_name(scientific_name, common_name)
     log.info("Set manual common name", scientific_name=scientific_name)
-    return CommonNameOverrideResponse(**result)
+    return await _override_response(result, request)
 
 
 @router.delete("/species/common-name-override", response_model=CommonNameOverrideResponse)
 async def clear_common_name_override(
+    request: Request,
     scientific_name: str = Query(min_length=1, max_length=200),
     _auth: AuthContext = Depends(require_owner),
 ) -> CommonNameOverrideResponse:
-    """Clear a common-name override and restore the cached provider value."""
+    """Clear a common-name override and bring the species' own name back."""
     normalized_name = scientific_name.strip()
-    async with get_db() as db:
-        result = await taxonomy_service.clear_common_name_override(normalized_name, db)
-        if not result:
-            raise HTTPException(status_code=404, detail="Species not found in taxonomy cache")
-        await DetectionRepository(db).update_common_name_for_scientific_name(
-            normalized_name, result["effective_common_name"]
-        )
-        await db.commit()
+    result = await _apply_common_name(normalized_name, None)
     log.info("Cleared manual common name", scientific_name=normalized_name)
-    return CommonNameOverrideResponse(**result)
+    return await _override_response(result, request)
 
 
 @router.delete("/species/{species_name}/cache", response_model=SpeciesCacheClearResponse)
@@ -1785,6 +1997,10 @@ async def get_species_info(
         if not identity:
             raise HTTPException(422, "Scientific name cannot be blank")
         return await _get_taxon_reference_info(species_name, identity, lang, refresh, rank=rank)
+    async with get_db() as db:
+        renamed = await species_behind_owner_name(db, species_name)
+    # Reference sources know the bird, not the owner's name for it (#1326).
+    species_name = renamed or species_name
     log.info("Fetching species info", species=species_name, refresh=refresh, language=lang)
 
     # Skip Wikipedia lookup for non-identifiable species (e.g., "Unknown Bird")
@@ -1955,6 +2171,9 @@ async def get_species_range(
     scientific_name: str | None = None,
     auth: AuthContext = Depends(get_auth_context_with_legacy),
 ):
+    if not scientific_name:
+        async with get_db() as db:
+            scientific_name = await species_behind_owner_name(db, species_name)
     query_name = scientific_name or species_name
     if not query_name:
         return SpeciesRangeMap(status="error", message="No species name provided")
@@ -2894,7 +3113,17 @@ async def _get_wikipedia_summary(
 PORTRAITS_DEFAULT_LIMIT = 9
 PORTRAIT_CANDIDATES_PER_SPECIES = 8
 PORTRAITS_CACHE_SECONDS = 300
+PORTRAITS_CACHE_MAX_ENTRIES = 64
 _portraits_cache: dict[tuple[str, int, bool, str], tuple[float, list[dict]]] = {}
+
+
+def _prune_portraits_cache(now_monotonic: float) -> None:
+    expired = [k for k, (ts, _) in _portraits_cache.items() if (now_monotonic - ts) >= PORTRAITS_CACHE_SECONDS]
+    for k in expired:
+        _portraits_cache.pop(k, None)
+    while len(_portraits_cache) >= PORTRAITS_CACHE_MAX_ENTRIES:
+        oldest_key = min(_portraits_cache.items(), key=lambda item: item[1][0])[0]
+        _portraits_cache.pop(oldest_key, None)
 
 
 class LeaderboardPortraitResponse(BaseModel):
@@ -2928,17 +3157,30 @@ async def _portrait_responses(portraits: list[dict], *, films_allowed: bool) -> 
 
 
 class LeaderboardPortraitsResponse(BaseModel):
-    span: Literal["today", "day", "week", "month", "all"]
-    # For today, the start of the window the photographs were chosen from, as the rankings count it,
-    # so a page loaded across midnight can compare it with theirs; null for the other spans.
+    span: LeaderboardSpan
+    # For today (and custom ranges), the start of the window the photographs were chosen from, as
+    # the rankings count it, so a page loaded across midnight can compare it with theirs; null for the other spans.
     window_start: str | None = None
     portraits: list[LeaderboardPortraitResponse]
 
 
-def _portraits_window(span: str, now: datetime, zone: tzinfo) -> tuple[datetime, datetime]:
+def _portraits_window(
+    span: LeaderboardSpan,
+    now: datetime,
+    zone: tzinfo,
+    *,
+    start_date: CalendarDay | None = None,
+    end_date: CalendarDay | None = None,
+) -> tuple[datetime, datetime]:
     if span == "all":
         return datetime(2000, 1, 1), now
-    windows = leaderboard_windows(span, now=now.replace(tzinfo=timezone.utc), zone=zone)
+    windows = leaderboard_windows(
+        span,
+        now=now.replace(tzinfo=timezone.utc),
+        zone=zone,
+        start_date=start_date,
+        end_date=end_date,
+    )
     return windows.start, windows.end
 
 
@@ -2946,8 +3188,16 @@ def _portraits_window(span: str, now: datetime, zone: tzinfo) -> tuple[datetime,
 @guest_rate_limit()
 async def get_leaderboard_portraits(
     request: Request,
-    span: Literal["today", "day", "week", "month", "all"] = Query(
+    span: LeaderboardSpan = Query(
         "month", description=f"The leaderboard's window. {LEADERBOARD_SPAN_DESCRIPTION} `all`: every stored capture."
+    ),
+    start_date: CalendarDay | None = Query(
+        None,
+        description=f"First day (inclusive, required when `span` is `custom`): {CALENDAR_DAY_HELP}",
+    ),
+    end_date: CalendarDay | None = Query(
+        None,
+        description=f"Last day (inclusive, required when `span` is `custom`): {CALENDAR_DAY_HELP}",
     ),
     limit: int = Query(PORTRAITS_DEFAULT_LIMIT, ge=1, le=24, description="Ranked species to find a photograph for"),
     auth: AuthContext = Depends(get_auth_context_with_legacy),
@@ -2962,20 +3212,34 @@ async def get_leaderboard_portraits(
     from app.services.media_cache import media_cache
     from app.utils.public_access import public_media_window
 
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    user_tz = calendar_timezone(request)
+    try:
+        window_start, window_end = _portraits_window(span, now, user_tz, start_date=start_date, end_date=end_date)
+    except CustomWindowError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     is_guest = not auth.is_owner and settings.public_access.enabled
     if is_guest and not settings.public_access.show_snapshots:
         return LeaderboardPortraitsResponse(span=span, portraits=[])
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
-    window_start, window_end = _portraits_window(span, now, calendar_timezone(request))
-    # Today begins at the viewer's own midnight, so its cache is keyed by the start that resolved:
-    # another zone, or the same one after midnight, is a different window.
-    cache_key = (span, limit, is_guest, window_start.isoformat() if span == "today" else "")
-    counted_from = window_start if span == "today" else None
+
+    # Every window but all time opens at a local hour or midnight of the viewer's, and custom ranges
+    # vary by dates, so each keys the cache by its resolved bounds (never microsecond `now_utc`, so
+    # ranges touching today still hit cache within the TTL).
+    if span == "custom":
+        assert end_date is not None
+        resolved_end_day = resolve_calendar_day(end_date, now=now.replace(tzinfo=timezone.utc), zone=user_tz)
+        cache_window_key = f"{window_start.isoformat()}|{resolved_end_day.isoformat()}"
+    else:
+        cache_window_key = window_start.isoformat()
+    cache_key = (span, limit, is_guest, cache_window_key)
+    counted_from = window_start if span in ("today", "custom") else None
     if is_guest and counted_from is not None:
         counted_from = max(counted_from, public_events_window(now.replace(tzinfo=timezone.utc))[0].replace(tzinfo=None))
     reported_start = serialize_api_datetime(counted_from) if counted_from is not None else None
+    now_monotonic = asyncio.get_running_loop().time()
     cached = _portraits_cache.get(cache_key)
-    if not is_guest and cached and (asyncio.get_running_loop().time() - cached[0]) < PORTRAITS_CACHE_SECONDS:
+    if not is_guest and cached and (now_monotonic - cached[0]) < PORTRAITS_CACHE_SECONDS:
         return LeaderboardPortraitsResponse(
             span=span,
             window_start=reported_start,
@@ -2995,13 +3259,16 @@ async def get_leaderboard_portraits(
         if public_end is not None:
             window_end = min(window_end, public_end.replace(tzinfo=None))
 
+    if window_end <= window_start:
+        return LeaderboardPortraitsResponse(span=span, window_start=reported_start, portraits=[])
+
     unknown_labels = settings.classification.unknown_bird_labels
     async with get_db() as db:
         repo = DetectionRepository(db)
         rows = await repo.get_species_leaderboard_window(
             window_start=window_start,
             window_end=window_end,
-            prev_start=window_start - (window_end - window_start),
+            prev_start=window_start,
             prev_end=window_start,
         )
         ranked = [
@@ -3015,9 +3282,9 @@ async def get_leaderboard_portraits(
             r["species"]: await repo.get_recent_by_species(
                 r["species"],
                 limit=PORTRAIT_CANDIDATES_PER_SPECIES,
-                # Today's photograph is one of today's captures, never yesterday's crop.
-                start_date=window_start if is_guest or span == "today" else None,
-                end_date=window_end if is_guest or span == "today" else None,
+                # Today's and custom range's photograph is one of the window's captures, never outside it.
+                start_date=window_start if is_guest or span in ("today", "custom") else None,
+                end_date=window_end if is_guest or span in ("today", "custom") else None,
             )
             for r in ranked
         }
@@ -3042,7 +3309,9 @@ async def get_leaderboard_portraits(
             break
 
     if not is_guest:
-        _portraits_cache[cache_key] = (asyncio.get_running_loop().time(), portraits)
+        write_now = asyncio.get_running_loop().time()
+        _prune_portraits_cache(write_now)
+        _portraits_cache[cache_key] = (write_now, portraits)
     films_allowed = not is_guest or settings.public_access.show_clips
     return LeaderboardPortraitsResponse(
         span=span,

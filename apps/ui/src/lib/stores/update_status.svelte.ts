@@ -1,5 +1,6 @@
 import { readUpdateStatus, shouldShowUpdateBanner, type UpdateStatus } from '../api';
 import { StaleTracker } from '../utils/stale_tracker';
+import { authStore } from './auth.svelte';
 import { refreshCoordinator } from './refresh_coordinator.svelte';
 
 // Dismissal is keyed on the version, so dismissing one update doesn't hide a later, newer one.
@@ -21,9 +22,13 @@ export class UpdateStatusStore {
 
     constructor() {
         refreshCoordinator.register(() => this.refreshIfStale());
+        authStore.onSessionChange(() => {
+            if (!authStore.showSettings) this.clear();
+        });
     }
 
     async load(): Promise<void> {
+        if (!authStore.showSettings) return;
         if (!this.initialized) {
             this.initialized = true;
             if (typeof localStorage !== 'undefined') {
@@ -35,13 +40,17 @@ export class UpdateStatusStore {
     }
 
     async refreshIfStale(): Promise<void> {
+        if (!authStore.showSettings) return;
         if (this.loadPromise) return this.loadPromise;
         if (!this.staleTracker.isStale()) return;
 
         this.loadPromise = (async () => {
             try {
-                this.status = await readUpdateStatus();
-                this.staleTracker.touch();
+                const next = await readUpdateStatus();
+                if (authStore.showSettings) {
+                    this.status = next;
+                    this.staleTracker.touch();
+                }
             } catch {
                 // Keep a last-known status if one exists. A failed first check remains stale,
                 // so navigation, visibility recovery, or the poll will retry automatically.
@@ -52,10 +61,20 @@ export class UpdateStatusStore {
         return this.loadPromise;
     }
 
+    private clear(): void {
+        this.status = null;
+        this.initialized = false;
+        this.staleTracker.reset();
+        if (this.pollTimer !== null) {
+            clearInterval(this.pollTimer);
+            this.pollTimer = null;
+        }
+    }
+
     private startPolling(): void {
         if (this.pollTimer !== null || typeof window === 'undefined') return;
         this.pollTimer = window.setInterval(() => {
-            if (document.hidden) return;
+            if (document.hidden || !authStore.showSettings) return;
             void this.refreshIfStale();
         }, UPDATE_STATUS_MAX_AGE_MS);
     }
@@ -71,12 +90,12 @@ export class UpdateStatusStore {
 
     /** True when an update exists at all (drives the subtle, persistent sidebar indicator). */
     get updateAvailable(): boolean {
-        return this.status?.update_available === true;
+        return authStore.showSettings && this.status?.update_available === true;
     }
 
     /** True when the dismissable banner should show (an update the user hasn't dismissed). */
     get shouldShowBanner(): boolean {
-        return shouldShowUpdateBanner(this.status, this.dismissedVersion);
+        return authStore.showSettings && shouldShowUpdateBanner(this.status, this.dismissedVersion);
     }
 
     get latestVersion(): string | null {

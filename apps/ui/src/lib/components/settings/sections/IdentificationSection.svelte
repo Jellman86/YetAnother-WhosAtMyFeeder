@@ -64,6 +64,8 @@
         liveWorkerCount = $bindable(),
         backgroundWorkerCount = $bindable(),
         birdModelRegionOverride = $bindable(),
+        secondaryModelId = $bindable(),
+        secondaryModelIdleUnloadSeconds = $bindable(),
         birdFinder = $bindable(),
         birdFinderProvider = $bindable(),
         imageExecutionMode = $bindable(),
@@ -137,6 +139,8 @@
         <ModelSettings
             {autoVideoClassification}
             bind:birdModelRegionOverride
+            bind:secondaryModelId
+            bind:secondaryModelIdleUnloadSeconds
             bind:birdFinder
             bind:birdFinderProvider
             {imageExecutionMode}

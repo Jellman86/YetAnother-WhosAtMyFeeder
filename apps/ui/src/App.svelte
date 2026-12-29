@@ -23,7 +23,6 @@
   import { setupWizardStore } from './lib/stores/setup_wizard.svelte';
   import { announceSettingsChanged, checkHealth, fetchEventClassificationStatus, invalidateClassifierStatus, setAuthErrorCallback } from './lib/api';
   import { isSystemStatus } from './lib/api/status';
-  import { mapGuarded } from './lib/api/core';
   import { systemStatusStore } from './lib/stores/system_status.svelte';
   import { serverJobsStore } from './lib/stores/server_jobs.svelte';
   import { createStreamTicket } from './lib/api/auth';
@@ -35,12 +34,11 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
   import { settingsStore } from './lib/stores/settings.svelte';
   import { publicSettingsStore } from './lib/stores/public_settings.svelte';
   import { detectionsStore } from './lib/stores/detections.svelte';
-  import { rereadOnLanguageChange } from './lib/i18n/api-language.svelte';
+  import { liveLabelNames } from './lib/live-label-names';
+  import { rereadWhenNamesChange } from './lib/i18n/api-language.svelte';
   import { authStore } from './lib/stores/auth.svelte';
   import { notificationCenter } from './lib/stores/notification_center.svelte';
   import { jobProgressStore } from './lib/stores/job_progress.svelte';
-  import { jobDiagnosticsStore } from './lib/stores/job_diagnostics.svelte';
-  import { incidentWorkspaceStore } from './lib/stores/incident_workspace.svelte';
   import { analysisQueueStatusStore } from './lib/stores/analysis_queue_status.svelte';
   import { toastStore } from './lib/stores/toast.svelte';
   import { notificationPolicy } from './lib/notifications/policy';
@@ -73,6 +71,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
   import { appApiPath, fromAppPath, toAppPath } from './lib/app/url-base';
   import { documentTitle, routeIdFor, routeOffersRefresh, type RouteId } from './lib/app/route-title';
   import { createRoutePrefetch } from './lib/app/route-prefetch';
+  import { applyRouteNavigation, handleModalPopState } from './lib/utils/modal-history';
 
   // Card analyses are spoken once for the page, aggregated, through the shared announcer below.
   installAnalysisAnnouncements();
@@ -84,7 +83,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
   const loadSettingsPage = lazyComponent(() => import('./lib/pages/Settings.svelte'));
   const loadAboutPage = lazyComponent(() => import('./lib/pages/About.svelte'));
   const loadNotificationsPage = lazyComponent(() => import('./lib/pages/Notifications.svelte'));
-  const loadHealthPage = lazyComponent(() => import('./lib/pages/Errors.svelte'));
+  const loadHealthPage = lazyComponent(() => import('./lib/pages/Health.svelte'));
   const loadModelEvaluationPage = lazyComponent(() => import('./lib/pages/ModelEvaluation.svelte'));
   const loadManualObservationPage = lazyComponent(() => import('./lib/pages/ManualObservation.svelte'));
   // The setup wizard runs once per install, so every later visit skips downloading it.
@@ -247,12 +246,14 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
       currentRoute = hashAt < 0 ? targetPath : targetPath.slice(0, hashAt);
       currentHash = hashAt < 0 ? '' : targetPath.slice(hashAt);
       const browserPath = toAppPath(currentRoute) + currentHash;
-      if (opts.replace) window.history.replaceState(null, '', browserPath);
-      else window.history.pushState(null, '', browserPath);
+      applyRouteNavigation(browserPath, { replace: Boolean(opts.replace) });
       refreshCoordinator.onNavigate();
   }
 
   // Setup left unfinished comes back for the owner, who may have had to sign in first.
+  $effect(() => {
+      return setupWizardStore.registerNavigator(navigate);
+  });
   $effect(() => {
       if (authStore.statusLoaded && !authStore.needsInitialSetup && authStore.hasOwnerAccess) {
           untrack(() => setupWizardStore.resumeInterrupted());
@@ -334,7 +335,13 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
   });
 
   type TranslationValue = string | number | boolean | Date | null | undefined;
-  const t = (key: string, values: Record<string, TranslationValue> = {}) => get(_)(key, { values });
+  const t = (key: string, values: Record<string, TranslationValue> = {}) => {
+      const { default: defaultValue, ...rest } = values;
+      return get(_)(key, {
+          values: rest,
+          ...(typeof defaultValue === 'string' ? { default: defaultValue } : {})
+      });
+  };
 
   function shouldNotify() {
       return !authStore.isGuest;
@@ -395,14 +402,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
       accessibility: accessibilityApplied,
       announcer,
       logger,
-      diagnostics: jobDiagnosticsStore,
-      // Read when the server records a new fault, not on a timer; its health reading also goes
-      // into the browser's own diagnostics, as the two-minute health check used to.
-      syncDiagnosticsWorkspace: (signal) => mapGuarded(incidentWorkspaceStore.refresh(200, signal), (applied) => {
-          const health = incidentWorkspaceStore.workspacePayload?.health;
-          if (applied && health) jobDiagnosticsStore.ingestHealth(health);
-          return applied;
-      }),
+      nameLabel: (label, names) => get(liveLabelNames)(label, names, settingsStore.displayCommonNames, settingsStore.scientificNamePrimary),
       onStatus: (snapshot) => {
           if (isSystemStatus(snapshot)) systemStatusStore.ingest(snapshot);
       },
@@ -436,10 +436,6 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
           detectionsStore.markPublicHistoryNarrowed();
           window.location.reload();
       }
-  });
-
-  $effect(() => {
-      incidentWorkspaceStore.ingestLocalDiagnosticGroups(jobDiagnosticsStore.groups);
   });
 
   const reclassifyRecovery = createReclassifyRecovery({
@@ -516,7 +512,8 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
               authStore.handleAuthError();
           });
 
-          const handlePopState = () => {
+          const handlePopState = (event: PopStateEvent) => {
+              if (handleModalPopState(event)) return;
               currentRoute = normalizeRouteForCurrentAccess(fromAppPath(window.location.pathname));
               currentHash = window.location.hash;
               refreshCoordinator.onNavigate();
@@ -534,14 +531,6 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
                   ? { message: event.error.message, stack: event.error.stack, name: event.error.name }
                   : { message: event.message, error: event.error };
               logger.error('window_runtime_error', payload);
-              jobDiagnosticsStore.recordError({
-                  source: 'runtime',
-                  component: 'browser',
-                  reasonCode: 'window_error',
-                  message: String(payload.message || 'Uncaught window error'),
-                  severity: 'error',
-                  context: payload
-              });
               if (deployRecovery.handleRuntimeFailure(payload) !== 'ignore') {
                   event.preventDefault();
               }
@@ -553,16 +542,6 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
                   ? { message: reason.message, stack: reason.stack, name: reason.name }
                   : { reason };
               logger.error('window_unhandled_rejection', payload);
-              jobDiagnosticsStore.recordError({
-                  source: 'runtime',
-                  component: 'browser',
-                  reasonCode: 'unhandled_rejection',
-                  message: 'message' in payload
-                      ? String(payload.message || 'Unhandled promise rejection')
-                      : 'Unhandled promise rejection',
-                  severity: 'error',
-                  context: payload
-              });
               if (deployRecovery.handleRuntimeFailure(payload) !== 'ignore') {
                   event.preventDefault();
               }
@@ -577,7 +556,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
           currentRoute = canonicalPath;
           currentHash = window.location.hash;
           if (canonicalPath !== resolvedPath) {
-              window.history.replaceState(null, '', toAppPath(canonicalPath) + currentHash);
+              window.history.replaceState(window.history.state, '', toAppPath(canonicalPath) + currentHash);
           }
 
           await authStore.loadStatus();
@@ -585,11 +564,10 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
               const accessAdjustedPath = canonicalizeNotificationRouteForAccess(currentRoute, authStore.showSettings);
               if (accessAdjustedPath !== currentRoute) {
                   currentRoute = accessAdjustedPath;
-                  window.history.replaceState(null, '', toAppPath(accessAdjustedPath));
+                  window.history.replaceState(window.history.state, '', toAppPath(accessAdjustedPath));
               }
           }
           notificationCenter.hydrate();
-          jobDiagnosticsStore.hydrate();
           liveUpdates.pruneStaleProcessNotifications();
 
           // Handle page visibility changes - reconnect when tab becomes visible
@@ -653,7 +631,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
   let cleanupFn: (() => void) | null = null;
 
   // The recent history is shared by every view that shows it, so it is read again here, once.
-  rereadOnLanguageChange(() => detectionsStore.languageChanged());
+  rereadWhenNamesChange(() => detectionsStore.namesChanged());
 
   $effect(() => {
       if (!authStore.statusLoaded) {
@@ -673,7 +651,6 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
               untrack(() => serviceConnectionsStore.clear());
               untrack(() => systemStatusStore.clear());
               untrack(() => serverJobsStore.clear());
-              untrack(() => incidentWorkspaceStore.clear());
               liveUpdates.resetForAccessChange();
               if (authStore.isAuthenticated || !authStore.authRequired) {
                   settingsStore.load();
@@ -699,7 +676,6 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
           untrack(() => serviceConnectionsStore.clear());
           untrack(() => systemStatusStore.clear());
           untrack(() => serverJobsStore.clear());
-          untrack(() => incidentWorkspaceStore.clear());
           liveUpdates.resetForAccessChange();
           settingsStore.clear();
           activeAccessIdentity = null;
@@ -895,7 +871,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
                   staleSince={systemStatusStore.stale ? systemStatusStore.receivedAt : null}
                   {summary}
               />
-              {#if !summary}
+              {#if !summary && authStore.showSettings}
                   <UpdateIndicator {collapsed} />
               {/if}
           {/snippet}
@@ -916,7 +892,9 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
           ></div>
           <!-- Banners live inside the content wrapper so they align to the main column and
                respect the sidebar offset (like the footer), instead of spanning under it. -->
-          <UpdateBanner />
+          {#if authStore.showSettings}
+              <UpdateBanner />
+          {/if}
 
           {#if !isNotificationRoute(currentRoute) && !authStore.isGuest}
               <div data-jobs-strip class={globalProgressHasScrolled
@@ -930,6 +908,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
           <main id="main-content" class="mx-auto min-h-svh w-full max-w-shell flex-1 px-4 pt-4 pb-8 sm:px-6 lg:px-8 2xl:px-12">
               {#snippet dashboardHeaderActions()}
                   <AppPageHeader
+                      {currentRoute}
                       onNavigate={navigate}
                       showOwnerActions={authStore.showSettings}
                       refreshExpected={routeOffersRefresh('dashboard')}
@@ -939,6 +918,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
               {/snippet}
               {#if showPageHeader}
                   <AppPageHeader
+                      {currentRoute}
                       title={pageTitle}
                       subtitle={pageSubtitle}
                       onNavigate={navigate}

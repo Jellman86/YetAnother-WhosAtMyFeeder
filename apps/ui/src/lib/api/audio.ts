@@ -1,6 +1,6 @@
 import { API_BASE, apiFetch, apiFetchJson, handleResponse, type Guarded } from './core';
 import type { components, paths } from './generated/openapi';
-import type { LeaderboardSpan } from './leaderboard';
+import type { LeaderboardDateRange, LeaderboardSpan } from './leaderboard';
 
 export type AudioDetection = paths['/api/audio/recent']['get']['response'][number];
 
@@ -33,9 +33,9 @@ function buildAudioHistoryParams(params: AudioHistoryParams | AudioActivityHeatm
     return query;
 }
 
-export async function fetchAudioHistory(params: AudioHistoryParams = {}): Promise<AudioHistoryResponse> {
+export async function fetchAudioHistory(params: AudioHistoryParams = {}, signal?: AbortSignal): Promise<AudioHistoryResponse> {
     const query = buildAudioHistoryParams(params);
-    const response = await apiFetch(`${API_BASE}/audio/history?${query.toString()}`);
+    const response = await apiFetch(`${API_BASE}/audio/history?${query.toString()}`, { signal });
     return handleResponse<AudioHistoryResponse>(response);
 }
 
@@ -70,9 +70,15 @@ export type AudioSpeciesLeaderboardResponse = paths['/api/audio/species']['get']
 
 export async function fetchAudioSpeciesLeaderboard(
     span: LeaderboardSpan = 'week',
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    range?: LeaderboardDateRange
 ): Promise<AudioSpeciesLeaderboardResponse> {
-    const response = await apiFetch(`${API_BASE}/audio/species?span=${encodeURIComponent(span)}`, {
+    const params = new URLSearchParams({ span: span ?? 'week' });
+    if (span === 'custom' && range) {
+        if (range.startDate) params.set('start_date', range.startDate);
+        if (range.endDate) params.set('end_date', range.endDate);
+    }
+    const response = await apiFetch(`${API_BASE}/audio/species?${params.toString()}`, {
         signal,
         timeoutMs: 15_000
     });

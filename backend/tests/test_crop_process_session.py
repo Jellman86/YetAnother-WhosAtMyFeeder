@@ -21,7 +21,7 @@ def child_module_path(monkeypatch):
 def child(tmp_path):
     script = tmp_path / "detector.py"
     script.write_text("""import json, os, sys, time
-from app.services.crop_process_protocol import encode_array, decode_array, read_message, write_message
+from app.services.crop_process_protocol import read_message, write_message
 try:
  import resource
  resource.setrlimit(resource.RLIMIT_CORE,(0,0))
@@ -44,8 +44,7 @@ while True:
  if mode.endswith('error'):
   write_message(sys.stdout.buffer,{'error':'inference_failed','device_error':'CL_EXEC_STATUS_ERROR_FOR_EVENTS_IN_WAIT_LIST'})
   os._exit(3)
- value=decode_array(request['feeds']['images'])
- write_message(sys.stdout.buffer,{'outputs':[encode_array(value+1)]})
+ write_message(sys.stdout.buffer,{'results':[request['feeds']['images']+1]})
 """)
     return [sys.executable, str(script)]
 
@@ -125,30 +124,6 @@ def test_deadline_reaps_child_without_recording_native_crash(tmp_path, child):
         assert not list((tmp_path / "incidents").glob("*.json"))
     finally:
         detector.close()
-
-
-def test_protocol_rejects_object_arrays_and_oversized_headers_before_allocation():
-    import base64
-    from io import BytesIO
-    from app.services.crop_process_protocol import decode_array, encode_array
-
-    with pytest.raises(ValueError):
-        encode_array(np.array([object()], dtype=object))
-    stream = BytesIO()
-    np.lib.format.write_array_header_1_0(stream, {"descr": "<f4", "fortran_order": False, "shape": (2**40,)})
-    with pytest.raises(ValueError):
-        decode_array(base64.b64encode(stream.getvalue()).decode())
-
-
-def test_protocol_preserves_fortran_layout_values_and_rejects_trailing_data():
-    import base64
-    from app.services.crop_process_protocol import decode_array, encode_array
-
-    value = np.asfortranarray(np.arange(12, dtype=np.float32).reshape(3, 4))
-    encoded = encode_array(value)
-    assert np.array_equal(decode_array(encoded), value)
-    with pytest.raises(ValueError):
-        decode_array(base64.b64encode(base64.b64decode(encoded) + b"extra").decode())
 
 
 def test_native_model_loading_is_not_performed_by_the_api_service(tmp_path, monkeypatch):
@@ -326,7 +301,7 @@ main()
 @pytest.mark.asyncio
 async def test_owner_pipe_eof_terminates_worker_even_while_native_inference_is_hung(tmp_path):
     import asyncio
-    from app.services.crop_process_protocol import message_bytes, parse_message
+    from app.services.crop_process_protocol import message_frames, parse_message
 
     script = tmp_path / "hung_native.py"
     script.write_text("""from types import SimpleNamespace
@@ -358,11 +333,11 @@ main()
         stderr=asyncio.subprocess.DEVNULL,
     )
     try:
-        process.stdin.write(message_bytes({"model_path": "unused", "provider": "cpu"}))
+        process.stdin.writelines(message_frames({"model_path": "unused", "provider": "cpu"}))
         await process.stdin.drain()
-        ready = parse_message(await asyncio.wait_for(process.stdout.readline(), 10))
+        ready, _ = parse_message(await asyncio.wait_for(process.stdout.readline(), 10))
         assert ready["ready"]
-        process.stdin.write(message_bytes({"feeds": {}}))
+        process.stdin.writelines(message_frames({"feeds": {}}))
         await process.stdin.drain()
         async with asyncio.timeout(5):
             while not script.with_suffix(".running").exists():
@@ -615,13 +590,13 @@ main()
     owner = tmp_path / "owner.py"
     owner.write_text("""import os, subprocess, sys, time
 from pathlib import Path
-from app.services.crop_process_protocol import message_bytes, read_message
+from app.services.crop_process_protocol import message_frames, read_message
 os.environ['YAWAMF_CROP_OWNER_PID']=str(os.getpid())
 worker=Path(sys.argv[1])
 p=subprocess.Popen([sys.executable,str(worker)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
-p.stdin.write(message_bytes({'model_path':'unused','provider':'cpu'}));p.stdin.flush()
+p.stdin.writelines(message_frames({'model_path':'unused','provider':'cpu'}));p.stdin.flush()
 assert read_message(p.stdout)['ready']
-p.stdin.write(message_bytes({'feeds':{}}));p.stdin.flush()
+p.stdin.writelines(message_frames({'feeds':{}}));p.stdin.flush()
 while not worker.with_suffix('.running').exists(): time.sleep(.01)
 os._exit(0)
 """)
@@ -729,3 +704,159 @@ main()
     finally:
         detector.close()
     assert detector.exit_code is not None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX SIGTERM handling")
+def test_crop_sigterm_teardown_abort_on_timeout_does_not_quarantine(tmp_path):
+    from app.services.crop_process_session import CropProcessError
+
+    script = tmp_path / "abort_on_sigterm.py"
+    script.write_text("""import os, resource, signal, sys, time
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+from app.services.crop_process_protocol import read_message, write_message
+signal.signal(signal.SIGTERM, lambda _s, _f: os.kill(os.getpid(), signal.SIGABRT))
+read_message(sys.stdin.buffer)
+write_message(sys.stdout.buffer, {
+    'ready': True,
+    'inputs': [{'name': 'images', 'shape': [1, 3, 2, 2], 'type': 'tensor(float)'}],
+    'outputs': [{'name': 'boxes', 'shape': [1, 4], 'type': 'tensor(float)'}],
+    'providers': ['OpenVINO:GPU'],
+})
+while True:
+    read_message(sys.stdin.buffer)
+    time.sleep(20)
+""")
+    detector = session(tmp_path, [sys.executable, str(script)], "sigterm-abort", inference_timeout=0.1)
+    try:
+        with pytest.raises(CropProcessError):
+            detector.run(None, {"images": np.zeros((1, 3, 2, 2), dtype=np.float32)})
+        assert list((tmp_path / "incidents").glob("*.json")) == []
+    finally:
+        detector.close()
+    assert list((tmp_path / "incidents").glob("*.json")) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX SIGTERM handling")
+async def test_crop_dispose_during_inflight_sigterm_abort_does_not_quarantine(tmp_path):
+    import asyncio
+    from app.services.crop_process_session import CropProcessError, _Session
+
+    script = tmp_path / "dispose_abort_on_sigterm.py"
+    script.write_text("""import os, resource, signal, sys, time
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+from pathlib import Path
+from app.services.crop_process_protocol import read_message, write_message
+signal.signal(signal.SIGTERM, lambda _s, _f: os.kill(os.getpid(), signal.SIGABRT))
+read_message(sys.stdin.buffer)
+write_message(sys.stdout.buffer, {
+    'ready': True,
+    'inputs': [{'name': 'images', 'shape': [1, 3, 2, 2], 'type': 'tensor(float)'}],
+    'outputs': [{'name': 'boxes', 'shape': [1, 4], 'type': 'tensor(float)'}],
+    'providers': ['OpenVINO:GPU'],
+})
+while True:
+    read_message(sys.stdin.buffer)
+    Path(__file__).with_suffix('.running').touch()
+    time.sleep(20)
+""")
+    profile = {
+        "operation": "crop_detector",
+        "model_id": "dispose-sigterm",
+        "provider": "intel_gpu",
+        "runtime_signature": "test-runtime",
+        "model_sha256": "b" * 64,
+    }
+    guard = NativeCrashQuarantine(lambda: profile, root=tmp_path / "incidents")
+    detector = _Session(tmp_path / "dispose-sigterm", "intel_gpu", [sys.executable, str(script)], profile, guard, 5, 10)
+    infer_task = None
+    try:
+        await detector.start()
+        infer_task = asyncio.create_task(detector.infer({"images": np.zeros((1, 3, 2, 2), dtype=np.float32)}))
+        async with asyncio.timeout(5):
+            while not script.with_suffix(".running").exists():
+                await asyncio.sleep(0.01)
+        await detector.dispose()
+        with pytest.raises(CropProcessError):
+            await infer_task
+        assert list((tmp_path / "incidents").glob("*.json")) == []
+    finally:
+        await detector.dispose()
+        if infer_task is not None and not infer_task.done():
+            infer_task.cancel()
+            await asyncio.gather(infer_task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX SIGTERM handling")
+async def test_crop_worker_terminates_cleanly_on_sigterm_even_if_native_runtime_installed_bad_handler(tmp_path):
+    import asyncio
+    import signal
+    from app.services.crop_process_protocol import message_frames, parse_message
+
+    script = tmp_path / "crop_sigterm_clean.py"
+    script.write_text("""import atexit, os, signal, sys
+from types import ModuleType, SimpleNamespace
+atexit.register(os.abort)
+class Native:
+    def get_inputs(self): return [SimpleNamespace(name='images', shape=[1], type='tensor(float)')]
+    def get_outputs(self): return [SimpleNamespace(name='boxes', shape=[1], type='tensor(float)')]
+    def get_providers(self): return ['OpenVINO:GPU']
+    def run(self, *_args): return []
+class BirdCropService:
+    def _create_native_session(self, *_args, **_kwargs):
+        signal.signal(signal.SIGTERM, lambda _s, _f: os.abort())
+        return Native()
+stub = ModuleType('app.services.bird_crop_service')
+stub.BirdCropService = BirdCropService
+sys.modules[stub.__name__] = stub
+from app.services.crop_process_worker import main
+main()
+""")
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        str(script),
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        process.stdin.writelines(message_frames({"model_path": "unused", "provider": "intel_gpu"}))
+        await process.stdin.drain()
+        ready, _ = parse_message(await asyncio.wait_for(process.stdout.readline(), 10))
+        assert ready["ready"]
+        process.send_signal(signal.SIGTERM)
+        assert await asyncio.wait_for(process.wait(), 5) == -signal.SIGTERM
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+
+
+@pytest.mark.asyncio
+async def test_crop_record_fault_suppresses_quarantine_when_runtime_not_accepting(tmp_path):
+    from types import SimpleNamespace
+    from app.services.crop_process_session import _Session, _runtime, open_crop_processes
+
+    profile = {
+        "operation": "crop_detector",
+        "model_id": "shutdown-window",
+        "provider": "intel_gpu",
+        "runtime_signature": "test-runtime",
+        "model_sha256": "c" * 64,
+    }
+    guard = NativeCrashQuarantine(lambda: profile, root=tmp_path / "incidents")
+    detector = _Session(tmp_path / "shutdown-window", "intel_gpu", [sys.executable], profile, guard, 5, 10)
+    detector.process = SimpleNamespace(returncode=-6)
+    detector._terminated_by_owner = False
+    rt = _runtime()
+    previous = rt.accepting
+    try:
+        rt.accepting = False
+        await detector.record_fault()
+        assert detector.fault_recorded is True
+        assert list((tmp_path / "incidents").glob("*.json")) == []
+    finally:
+        rt.accepting = previous
+        if previous:
+            open_crop_processes()

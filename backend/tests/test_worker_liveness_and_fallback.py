@@ -101,7 +101,9 @@ def _classify_task(supervisor, work_id):
             priority="live",
             work_id=work_id,
             lease_token=2,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )

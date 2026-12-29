@@ -14,7 +14,11 @@ import reviewQueueCard from './components/ReviewQueueCard.svelte?raw';
 import dayBar from './components/DayBar.svelte?raw';
 import toast from './components/Toast.svelte?raw';
 import notifications from './pages/Notifications.svelte?raw';
-import errors from './pages/Errors.svelte?raw';
+import health from './pages/Health.svelte?raw';
+import healthSystemStatus from './components/health/HealthSystemStatus.svelte?raw';
+import healthConnections from './components/health/HealthConnections.svelte?raw';
+import healthSubsystemDetail from './components/health/HealthSubsystemDetail.svelte?raw';
+import healthRecentCaptures from './components/health/HealthRecentCaptures.svelte?raw';
 import audioHistory from './pages/AudioHistory.svelte?raw';
 import scoreTone from './utils/score-tone.ts?raw';
 import statusTone from './utils/status-tone.ts?raw';
@@ -48,7 +52,11 @@ const SCORE_AND_STATE_CODE: Record<string, string> = {
     'DayBar.svelte': dayBar,
     'Toast.svelte': toast,
     'Notifications.svelte': notifications,
-    'Errors.svelte': errors,
+    'Health.svelte': health,
+    'HealthSystemStatus.svelte': healthSystemStatus,
+    'HealthConnections.svelte': healthConnections,
+    'HealthSubsystemDetail.svelte': healthSubsystemDetail,
+    'HealthRecentCaptures.svelte': healthRecentCaptures,
     'AudioHistory.svelte': audioHistory,
     'score-tone.ts': scoreTone,
     'status-tone.ts': statusTone
@@ -157,6 +165,7 @@ const ATTENTION_COMPONENTS: Record<string, string> = {
     'components/GardenExplorerRow.svelte': 'a Garden capture waiting for review',
     'components/GardenCapturePreview.svelte': 'a Garden capture waiting for review',
     'components/GardenCaptureModal.svelte': 'a Garden capture waiting for review',
+    'components/GardenReviewQueueModal.svelte': 'the reason each queued Garden capture needs a decision',
     'components/GardenVisitCaptures.svelte': 'a Garden capture waiting for review',
     'components/DetectionRow.svelte': 'a visit below the naming threshold',
     'components/SpeciesChecks.svelte': 'species the range check asks the owner to look at',
@@ -179,7 +188,7 @@ const ATTENTION_COMPONENTS: Record<string, string> = {
     'components/LanguageSelector.svelte': 'a language that could not load',
     'components/ProviderWarning.svelte': 'an accelerator that is not being used',
     'components/FamilyTreeDialog.svelte': 'part of the tree that could not load',
-    'pages/Errors.svelte': 'subsystems that are degraded',
+    'components/health/HealthSystemStatus.svelte': 'a Frigate snapshot setting that needs the owner',
     'pages/Notifications.svelte': 'notifications and jobs that need the owner',
     'pages/AudioHistory.svelte': 'filters changed but not yet applied',
     'pages/ModelEvaluation.svelte': 'checks that did not match',
@@ -192,6 +201,7 @@ const ATTENTION_COMPONENTS: Record<string, string> = {
     'components/settings/_primitives/FieldRefusal.svelte': 'a field in conflict',
     'components/settings/AuthenticationSettings.svelte': 'an access setting that leaves the instance exposed',
     'components/settings/CameraWatchRow.svelte': 'a camera Frigate does not know',
+    'components/settings/UndoneAtRestart.svelte': 'saved values a restart will undo until the Compose file is changed',
     'components/settings/ConnectionSettings.svelte': 'a camera list that could not be read',
     'components/settings/DataSettings.svelte': 'records due for deletion and a media folder that cannot be written',
     'components/settings/MaintenanceSettings.svelte': 'repairs to review and analysis paused after failures',
@@ -206,7 +216,8 @@ const ATTENTION_COMPONENTS: Record<string, string> = {
     'components/setup/WizardShell.svelte': 'skipping setup',
     'components/setup/CamerasStep.svelte': 'a camera Frigate does not know',
     'components/setup/ModelStep.svelte': 'a model or device that cannot run as chosen',
-    'components/setup/ReviewStep.svelte': 'a setup step that still needs attention'
+    'components/setup/ReviewStep.svelte': 'a setup step that still needs attention',
+    'components/SystemLoadMeters.svelte': 'a nearly full disk needs the owner to free space'
 };
 
 /** Amber, as a step of its scale or as the semantic status token. */

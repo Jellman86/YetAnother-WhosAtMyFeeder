@@ -11,13 +11,14 @@ describe('audio history filters', () => {
         expect(audioHistorySource).toContain('data-audio-window-bar');
         expect(audioHistorySource).toContain('data-audio-window-select');
         expect(audioHistorySource).toContain('onchange={(next) => chooseWindow(next)}');
-        expect(audioHistorySource).toContain('applied = { ...DEFAULT_AUDIO_HISTORY_FILTERS, window: applied.window };');
+        expect(audioHistorySource).toContain('customStartDate: applied.customStartDate');
+        expect(audioHistorySource).toContain('customEndDate: applied.customEndDate');
     });
 
     it('go back to the first page and drop the selection when another window is chosen', () => {
         const chooseWindow = audioHistorySource.slice(audioHistorySource.indexOf('function chooseWindow('));
         const body = chooseWindow.slice(0, chooseWindow.indexOf('\n    }\n'));
-        expect(body).toContain('if (!isAudioHistoryWindow(next) || next === applied.window) return;');
+        expect(body).toContain('if (!isAudioHistoryWindow(next) || next === selectedWindow) return;');
         expect(body).toContain('offset = 0;');
         expect(body).toContain('selectedIds = [];');
     });
@@ -35,11 +36,11 @@ describe('audio history filters', () => {
         }
     });
 
-    it('read every figure from one request per load, and read Today again after midnight', () => {
+    it('read every figure from one request per load, abort stale reads, and read Today again after midnight', () => {
         expect(audioHistorySource).toContain('resolveRequest: () => audioHistoryRequest(');
-        expect(audioHistorySource).toContain('fetchHistory: (request) => fetchAudioHistory(request.list)');
-        expect(audioHistorySource).toContain('fetchSummary: (request) => fetchAudioSummary(request.aggregate)');
-        expect(audioHistorySource).toContain('fetchHeatmap: (request) => fetchAudioActivityHeatmap(request.aggregate)');
+        expect(audioHistorySource).toContain('fetchHistory: (request, signal) => fetchAudioHistory(request.list, signal)');
+        expect(audioHistorySource).toContain('fetchSummary: (request, signal) => fetchAudioSummary(request.aggregate, signal)');
+        expect(audioHistorySource).toContain('fetchHeatmap: (request, signal) => fetchAudioActivityHeatmap(request.aggregate, signal)');
         expect(audioHistorySource).toContain('const reading = audioHeatmapReading(request.aggregate);');
         expect(audioHistorySource).toContain('msUntilNextLocalMidnight(new Date()) + 1000');
     });

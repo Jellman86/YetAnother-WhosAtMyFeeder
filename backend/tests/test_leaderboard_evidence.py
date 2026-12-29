@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 import uuid
 
 import httpx
@@ -189,12 +189,17 @@ async def test_leaderboard_species_counts_visits_the_way_the_dashboard_groups_th
 async def test_a_visit_that_straddles_the_window_start_counts_in_the_window(client: httpx.AsyncClient):
     prefix = f"lb-straddle-{uuid.uuid4().hex[:8]}"
     species = f"Straddle Finch {prefix}"
-    boundary = datetime.now(timezone.utc) - timedelta(hours=24)
+    # A custom range and the days before it meet at the local midnight it opens at.
+    today = datetime.now(timezone.utc).date()
+    opens = today - timedelta(days=1)
+    boundary = datetime.combine(opens, time.min, tzinfo=timezone.utc)
     await _insert_on_camera(f"{prefix}-before", species, boundary - timedelta(minutes=3), "feeder")
     await _insert_on_camera(f"{prefix}-after", species, boundary + timedelta(minutes=3), "feeder")
 
     try:
-        response = await client.get("/api/leaderboard/species?span=day")
+        response = await client.get(
+            f"/api/leaderboard/species?span=custom&start_date={opens}&end_date={today}", headers={"X-Timezone": "UTC"}
+        )
         rows = {row["species"]: row for row in response.json()["species"]}
         assert rows[species]["window_visit_count"] == 1
         assert rows[species]["window_prev_visit_count"] == 1

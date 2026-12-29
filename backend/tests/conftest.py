@@ -267,6 +267,31 @@ def isolate_system_status(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def disable_read_caches():
+    """Repeated dashboard, visit, and event reads are cached in-process. Tests
+    change the database directly and would otherwise see another request's
+    response. Each cache's own tests turn it back on."""
+    from app.services.daily_summary_cache import (
+        invalidate_daily_summary_cache,
+        set_daily_summary_cache_enabled,
+    )
+    from app.services.list_read_cache import (
+        invalidate_list_read_caches,
+        set_list_read_cache_enabled,
+    )
+
+    set_daily_summary_cache_enabled(False)
+    set_list_read_cache_enabled(False)
+    invalidate_daily_summary_cache()
+    invalidate_list_read_caches()
+    yield
+    set_daily_summary_cache_enabled(False)
+    set_list_read_cache_enabled(False)
+    invalidate_daily_summary_cache()
+    invalidate_list_read_caches()
+
+
+@pytest.fixture(autouse=True)
 def disable_rate_limiting():
     """Disable rate limiting for all tests by default."""
     from app.ratelimit import limiter
@@ -318,7 +343,12 @@ def clear_species_alias_cache_between_tests():
 
 @pytest_asyncio.fixture(autouse=True)
 async def cleanup_async_singletons():
+    from app.services.frigate_event_availability import frigate_event_availability
+
+    await frigate_event_availability.clear()
     yield
+    await frigate_event_availability.clear()
+
     from app.services.notification_dispatcher import notification_dispatcher
 
     await notification_dispatcher.stop()

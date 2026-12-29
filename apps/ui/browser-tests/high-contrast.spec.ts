@@ -265,7 +265,7 @@ test('an unknown bird is renamed on screen the moment the language changes', asy
     await expect(card.getByText('Unknown bird').first()).toBeVisible(READY);
 
     await page.getByRole('button', { name: 'English', exact: true }).first().click();
-    await page.getByRole('menuitemradio', { name: /Deutsch/ }).click();
+    await page.getByRole('option', { name: /Deutsch/ }).click();
 
     // No reload and no new data: the names already on the page follow the language.
     await expect(card.getByText('Unbekannter Vogel').first()).toBeVisible(READY);
@@ -279,10 +279,10 @@ test('the chosen language keeps its fill, its check and its checked state in hig
     await expect(page.locator('html')).toHaveClass(/\bhigh-contrast\b/);
     await page.getByRole('button', { name: 'English', exact: true }).first().click();
 
-    const chosen = page.getByRole('menuitemradio', { name: 'English' });
-    const other = page.getByRole('menuitemradio', { name: /Deutsch/ });
-    await expect(chosen).toHaveAttribute('aria-checked', 'true');
-    await expect(other).toHaveAttribute('aria-checked', 'false');
+    const chosen = page.getByRole('option', { name: 'English' });
+    const other = page.getByRole('option', { name: /Deutsch/ });
+    await expect(chosen).toHaveAttribute('aria-selected', 'true');
+    await expect(other).toHaveAttribute('aria-selected', 'false');
     await expect(chosen.locator('[data-language-check]')).toBeVisible();
     await expect(other.locator('[data-language-check]')).toHaveCount(0);
     // The mode paints every button black; the chosen one keeps its yellow fill under black words.

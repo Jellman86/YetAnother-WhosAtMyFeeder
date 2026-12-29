@@ -6,7 +6,7 @@ import speciesSource from '../pages/Species.svelte?raw';
 import settingsSource from '../pages/Settings.svelte?raw';
 import aboutSource from '../pages/About.svelte?raw';
 import notificationsSource from '../pages/Notifications.svelte?raw';
-import healthSource from '../pages/Errors.svelte?raw';
+import healthSource from '../pages/Health.svelte?raw';
 
 describe('routeIdFor', () => {
     it('names the page each address opens', () => {

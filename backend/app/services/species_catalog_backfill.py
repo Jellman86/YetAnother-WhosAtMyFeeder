@@ -224,6 +224,15 @@ async def backfill_catalog_identity_in_short_holds(
 async def start_background_catalog_backfill() -> None:
     """Run the backfill detached from startup; never fatal, always reported."""
     try:
+        from app.services.canonical_identity_repair_service import repair_mapped_model_labels_in_short_holds
+
+        mapped_summary = await repair_mapped_model_labels_in_short_holds()
+        if mapped_summary["negative_cache_cleared"] or mapped_summary["detections_repaired"]:
+            log.info("Mapped model label taxonomy repair finished", **mapped_summary)
+    except Exception as error:
+        log.warning("Mapped model label taxonomy repair skipped", error=str(error))
+
+    try:
         summary = await backfill_catalog_identity_in_short_holds()
         log.info("Catalogue identity backfill finished", **summary)
     except Exception as error:

@@ -107,9 +107,10 @@ describe('About surface polish', () => {
     it('never prints the same unknown twice, and marks unprobed steps as unchecked', () => {
         expect(pipelineSource).toContain('detail: noReading, state: unknown');
         expect(pipelineSource).not.toContain('detail: unknown, state: unknown');
-        // The database has no health endpoint, and the broker stays unchecked until its
-        // measured session is read; saying so beats a blank chip.
-        expect(pipelineSource.match(/state: notChecked/g)?.length).toBe(2);
+        // The database step is measured via /api/debug/system for owners; the broker stays
+        // unchecked until its measured session is read.
+        expect(pipelineSource.match(/state: notChecked/g)?.length).toBe(1);
+        expect(pipelineSource).toContain('fetchSystemDebug(controller.signal)');
         expect(pipelineSource).toContain('serviceConnectionsStore.connections?.mqtt.state');
     });
 

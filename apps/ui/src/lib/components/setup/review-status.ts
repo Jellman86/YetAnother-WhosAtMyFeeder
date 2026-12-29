@@ -59,3 +59,37 @@ function modelFollowsReadiness(section: SetupSectionState, model: ModelReadiness
     if (section.id !== 'model' || model === null || model === 'checking') return false;
     return section.detail_code !== 'model_retired' && section.detail_code !== 'model_wrong_kind';
 }
+
+export type ReviewSettingsTarget = 'integrations' | 'notifications';
+
+const INTEGRATIONS_SETTINGS_NAMES = new Set([
+    'eBird',
+    'iNaturalist',
+    'BirdWeather',
+    'AI analysis',
+    'Home Assistant weather'
+]);
+
+/**
+ * Settings sections that can finish an incomplete Integrations item the wizard cannot collect
+ * credentials for (eBird, iNaturalist, BirdWeather, AI analysis, HA Weather, Notifications).
+ */
+export function reviewSettingsTargets(section: SetupSectionState): ReviewSettingsTarget[] {
+    if (section.id !== 'integrations' || section.status !== 'attention') return [];
+    const values = section.detail_values ?? {};
+    const explicit = typeof values.settings_targets === 'string'
+        ? values.settings_targets
+            .split(',')
+            .map((part) => part.trim())
+            .filter((part): part is ReviewSettingsTarget => part === 'integrations' || part === 'notifications')
+        : [];
+    if (explicit.length > 0) return [...new Set(explicit)];
+
+    const incomplete = typeof values.incomplete === 'string'
+        ? values.incomplete.split(',').map((part) => part.trim()).filter(Boolean)
+        : [];
+    const inferred: ReviewSettingsTarget[] = [];
+    if (incomplete.some((name) => INTEGRATIONS_SETTINGS_NAMES.has(name))) inferred.push('integrations');
+    if (incomplete.includes('Notifications')) inferred.push('notifications');
+    return inferred;
+}

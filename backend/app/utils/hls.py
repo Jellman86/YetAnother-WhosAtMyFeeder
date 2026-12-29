@@ -4,7 +4,7 @@ from urllib.parse import urlencode
 
 
 _HLS_ASSET_PATTERN = re.compile(
-    r"^(?:master\.m3u8|index-v\d+(?:-a\d+)?\.m3u8|init-v\d+(?:-a\d+)?\.mp4|seg-\d+-v\d+(?:-a\d+)?\.m4s)$"
+    r"^(?:master\.m3u8|index(?:-f\d+)?-v\d+(?:-a\d+)?(?:-x\d+)?\.m3u8|init(?:-f\d+)?-v\d+(?:-a\d+)?(?:-x\d+)?\.mp4|seg-\d+(?:-f\d+)?-v\d+(?:-a\d+)?(?:-x\d+)?\.m4s)$"
 )
 _HLS_URI_ATTRIBUTE_PATTERN = re.compile(r'URI="([^"]+)"')
 

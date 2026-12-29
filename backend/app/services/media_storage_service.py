@@ -3,7 +3,10 @@
 import asyncio
 from contextlib import AsyncExitStack
 from collections import defaultdict
+import os
 from pathlib import Path
+import threading
+import time
 
 import structlog
 
@@ -17,10 +20,21 @@ from app.services.garden_media_policy import capture_id_from_eviction_key, evict
 
 log = structlog.get_logger()
 
+LIMIT_SWEEP_INTERVAL_SECONDS = 300.0
+ORPHAN_RECOVERY_INTERVAL_SECONDS = 3600.0
+SLOW_SWEEP_WARN_SECONDS = 5.0
+# A cache with tens of thousands of sidecars must not peg a core for the whole scan.
+META_CACHE_YIELD_EVERY = 5000
+META_CACHE_YIELD_SECONDS = 0.001
+_monotonic = time.monotonic
+
 
 class MediaStorageService:
     def __init__(self) -> None:
         self._task: asyncio.Task | None = None
+        self._last_orphan_recovery_monotonic: float | None = None
+        self.limit_sweep_interval_seconds: float = LIMIT_SWEEP_INTERVAL_SECONDS
+        self.orphan_recovery_interval_seconds: float = ORPHAN_RECOVERY_INTERVAL_SECONDS
 
     async def start(self) -> None:
         if self._task is None or self._task.done():
@@ -32,33 +46,240 @@ class MediaStorageService:
             await asyncio.gather(self._task, return_exceptions=True)
             self._task = None
 
+    @staticmethod
+    def _limits_enabled() -> bool:
+        options = settings.media_cache
+        return bool(options.per_species_maximum or options.max_size_mb)
+
+    async def _run_scheduled_tick(self, now: float | None = None) -> dict[str, int] | None:
+        current = _monotonic() if now is None else now
+        if self._limits_enabled():
+            return await self.enforce_limits()
+        if (
+            self._last_orphan_recovery_monotonic is None
+            or (current - self._last_orphan_recovery_monotonic) >= self.orphan_recovery_interval_seconds
+        ):
+            return await self.recover_orphaned_media()
+        return None
+
     async def _loop(self) -> None:
         while True:
+            tick_started = _monotonic()
             try:
-                await self.enforce_limits()
+                await self._run_scheduled_tick(now=tick_started)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 log.warning("Media cache limit sweep failed", error=str(exc))
-            await asyncio.sleep(300)
+            elapsed = _monotonic() - tick_started
+            sleep_for = max(0.0, self.limit_sweep_interval_seconds - elapsed)
+            await asyncio.sleep(sleep_for)
+
+    # Parsed sidecar event ids, kept across sweeps. The key is the sidecar path;
+    # the value is (mtime_ns, size, event id). A changed or removed file never matches.
+    _meta_event_id_cache: dict[str, tuple[int, int, str]] = {}
+    _meta_cache_lock = threading.Lock()
 
     @staticmethod
-    def _inventory() -> tuple[dict[str, int], dict[str, list[Path]]]:
+    def _meta_cache_key(path: Path) -> str:
+        return os.path.normpath(str(path))
+
+    @classmethod
+    def _event_id_from_sidecar(
+        cls,
+        meta_path: Path,
+        stat_result: os.stat_result | None,
+        cache_snapshot: dict[str, tuple[int, int, str]],
+        updated_meta: dict[str, tuple[int, int, str]],
+        seen_meta: set[str],
+        *,
+        cache_key: str | None = None,
+    ) -> str:
+        """Event id for one sidecar, without re-reading it while mtime and size match."""
+        if stat_result is None:
+            try:
+                stat_result = meta_path.stat()
+            except FileNotFoundError:
+                return cache_module.cache_file_event_id(meta_path)
+        key = cache_key if cache_key is not None else cls._meta_cache_key(meta_path)
+        seen_meta.add(key)
+        cached = cache_snapshot.get(key)
+        if cached is not None and cached[0] == stat_result.st_mtime_ns and cached[1] == stat_result.st_size:
+            return cached[2]
+        event_id = cache_module.cache_file_event_id(meta_path)
+        updated_meta[key] = (stat_result.st_mtime_ns, stat_result.st_size, event_id)
+        return event_id
+
+    @classmethod
+    def _inventory(cls) -> tuple[dict[str, int], dict[str, list[Path]]]:
         sizes: dict[str, int] = defaultdict(int)
         files: dict[str, list[Path]] = defaultdict(list)
+        seen_meta: set[str] = set()
+        processed = 0
+        with cls._meta_cache_lock:
+            cache_snapshot = dict(cls._meta_event_id_cache)
+        updated_meta: dict[str, tuple[int, int, str]] = {}
+
         for directory in (cache_module.SNAPSHOTS_DIR, cache_module.CLIPS_DIR, cache_module.PREVIEWS_DIR):
-            if not directory.exists():
+            try:
+                with os.scandir(directory) as iterator:
+                    entries = list(iterator)
+            except FileNotFoundError:
                 continue
-            for path in directory.iterdir():
-                temporary = path.name.endswith(".tmp") or path.name.startswith(".")
-                if not temporary and path.is_file() and path.name.endswith((".jpg", ".mp4", ".json")):
+            norm_dir = os.path.normpath(str(directory))
+            # Track sidecar filenames up front so each existing .meta.json is read
+            # at most once per directory and missing sidecars never incur open() syscalls.
+            entry_names = {entry.name for entry in entries}
+            meta_stats: dict[str, os.stat_result] = {}
+            for entry in entries:
+                if not entry.name.endswith(".meta.json"):
+                    continue
+                try:
+                    if entry.is_file():
+                        meta_stats[entry.name] = entry.stat()
+                except FileNotFoundError:
+                    continue
+            meta_event_ids: dict[str, str] = {}
+            for entry in entries:
+                name = entry.name
+                if name.startswith(".") or name.endswith(".tmp") or not name.endswith((".jpg", ".mp4", ".json")):
+                    continue
+                is_meta = name.endswith(".meta.json")
+                if is_meta:
+                    stat_result = meta_stats.get(name)
+                    if stat_result is None:
+                        continue
+                else:
                     try:
-                        event_id = cache_module.cache_file_event_id(path)
-                        sizes[event_id] += path.stat().st_size
-                        files[event_id].append(path)
+                        if not entry.is_file():
+                            continue
+                        stat_result = entry.stat()
                     except FileNotFoundError:
                         continue
+                processed += 1
+                if processed % META_CACHE_YIELD_EVERY == 0:
+                    time.sleep(META_CACHE_YIELD_SECONDS)
+                path = Path(entry.path)
+                meta_name = name if is_meta else (f"{name}.meta.json" if name.endswith((".jpg", ".mp4")) else None)
+                if meta_name is not None and meta_name in entry_names:
+                    event_id = meta_event_ids.get(meta_name)
+                    if event_id is None:
+                        meta_path = path if is_meta else directory / meta_name
+                        event_id = cls._event_id_from_sidecar(
+                            meta_path,
+                            meta_stats.get(meta_name),
+                            cache_snapshot,
+                            updated_meta,
+                            seen_meta,
+                            cache_key=f"{norm_dir}{os.sep}{meta_name}",
+                        )
+                        meta_event_ids[meta_name] = event_id
+                else:
+                    event_id = cache_module.cache_name_event_id(name)
+                sizes[event_id] += stat_result.st_size
+                files[event_id].append(path)
+
+        with cls._meta_cache_lock:
+            cls._meta_event_id_cache.update(updated_meta)
+            # Drop sidecars that were not on disk this sweep, including ones removed
+            # while the cache still held as many entries as the files that remain.
+            for stale in [key for key in cls._meta_event_id_cache if key not in seen_meta]:
+                cls._meta_event_id_cache.pop(stale, None)
         return dict(sizes), dict(files)
+
+    @classmethod
+    def _orphan_inventory(
+        cls,
+        valid_ids: set[str],
+    ) -> tuple[dict[str, list[Path]], int, list[Path], list[Path], list[Path]]:
+        """Single-pass directory scan for orphan recovery without statting or opening live sidecars.
+
+        Any file whose filename-derived visit ID is already in ``valid_ids`` is guaranteed not to be
+        an orphan because ``possible_cache_owners`` always includes the filename-derived owner. Only
+        files whose filename-derived ID is absent from ``valid_ids`` resolve their ``.meta.json``
+        sidecars before candidate deletion. Hidden recovery files (age-staged, staged deletions, and
+        kept copies) are collected in the same pass.
+        """
+        orphan_files: dict[str, list[Path]] = defaultdict(list)
+        scanned_event_ids: set[str] = set()
+        age_staged: list[Path] = []
+        staged_deletions: list[Path] = []
+        kept_copies: list[Path] = []
+        seen_meta: set[str] = set()
+        updated_meta: dict[str, tuple[int, int, str]] = {}
+        cache_snapshot: dict[str, tuple[int, int, str]] | None = None
+        processed = 0
+
+        for directory in (cache_module.SNAPSHOTS_DIR, cache_module.CLIPS_DIR, cache_module.PREVIEWS_DIR):
+            try:
+                with os.scandir(directory) as iterator:
+                    entries = list(iterator)
+            except FileNotFoundError:
+                continue
+            candidate_entries: list[os.DirEntry[str]] = []
+            for entry in entries:
+                name = entry.name
+                if name.startswith("."):
+                    if cache_module._AGE_STAGED_NAME.fullmatch(name):
+                        age_staged.append(Path(entry.path))
+                    elif cache_module._STAGED_DELETION_NAME.fullmatch(name):
+                        staged_deletions.append(Path(entry.path))
+                    elif cache_module._KEPT_BESIDE_NAME.fullmatch(name):
+                        kept_copies.append(Path(entry.path))
+                    continue
+                if name.endswith(".tmp") or not name.endswith((".jpg", ".mp4", ".json")):
+                    continue
+                processed += 1
+                if processed % (META_CACHE_YIELD_EVERY * 5) == 0:
+                    time.sleep(META_CACHE_YIELD_SECONDS)
+                name_owner = cache_module.cache_name_event_id(name)
+                if name_owner in valid_ids:
+                    scanned_event_ids.add(name_owner)
+                    continue
+                candidate_entries.append(entry)
+
+            if not candidate_entries:
+                continue
+
+            if cache_snapshot is None:
+                with cls._meta_cache_lock:
+                    cache_snapshot = dict(cls._meta_event_id_cache)
+            norm_dir = os.path.normpath(str(directory))
+            entry_names = {entry.name for entry in entries}
+            meta_event_ids: dict[str, str] = {}
+            for entry in candidate_entries:
+                try:
+                    if not entry.is_file():
+                        continue
+                except FileNotFoundError:
+                    continue
+                name = entry.name
+                path = Path(entry.path)
+                is_meta = name.endswith(".meta.json")
+                meta_name = name if is_meta else (f"{name}.meta.json" if name.endswith((".jpg", ".mp4")) else None)
+                if meta_name is not None and meta_name in entry_names:
+                    event_id = meta_event_ids.get(meta_name)
+                    if event_id is None:
+                        meta_path = path if is_meta else directory / meta_name
+                        event_id = cls._event_id_from_sidecar(
+                            meta_path,
+                            None,
+                            cache_snapshot,
+                            updated_meta,
+                            seen_meta,
+                            cache_key=f"{norm_dir}{os.sep}{meta_name}",
+                        )
+                        meta_event_ids[meta_name] = event_id
+                else:
+                    event_id = cache_module.cache_name_event_id(name)
+                scanned_event_ids.add(event_id)
+                if event_id not in valid_ids:
+                    orphan_files[event_id].append(path)
+
+        if updated_meta:
+            with cls._meta_cache_lock:
+                cls._meta_event_id_cache.update(updated_meta)
+        return dict(orphan_files), len(scanned_event_ids), age_staged, staged_deletions, kept_copies
 
     @staticmethod
     def _protected_event_ids() -> set[str]:
@@ -122,14 +343,27 @@ class MediaStorageService:
             media._remove_staged_deletions_sync, [target for _original, target in staged]
         )
 
-    async def _recover_orphaned_media_stats(self, files: dict[str, list[Path]]) -> dict[str, int]:
+    async def _recover_orphaned_media_stats(
+        self,
+        files: dict[str, list[Path]],
+        *,
+        deleted_event_ids: set[str] | None = None,
+        valid_ids: set[str] | None = None,
+        staged_deletions: list[Path] | None = None,
+        kept_copies: list[Path] | None = None,
+    ) -> dict[str, int]:
         """Retry post-delete filesystem cleanup independently of optional cache budgets."""
         media = cache_module.media_cache
         # Files staged by an earlier orphan cleanup were already proved orphaned; finish deleting them.
-        staged = await asyncio.to_thread(media._staged_deletions_sync)
-        stats = await media._complete_file_operation(media._remove_staged_deletions_sync, staged)
-        async with get_db() as db:
-            valid_ids = set(await DetectionRepository(db).get_all_frigate_event_ids())
+        staged = await asyncio.to_thread(media._staged_deletions_sync) if staged_deletions is None else staged_deletions
+        stats = (
+            await media._complete_file_operation(media._remove_staged_deletions_sync, staged)
+            if staged
+            else {"snapshots_deleted": 0, "clips_deleted": 0, "previews_deleted": 0, "bytes_freed": 0}
+        )
+        if valid_ids is None:
+            async with get_db() as db:
+                valid_ids = set(await DetectionRepository(db).get_all_frigate_event_ids())
         for event_id in files.keys() - valid_ids - self._protected_event_ids():
             # A legacy variant suffix can also be part of a literal event ID.
             # Keep ambiguous files while any possible parent still exists.
@@ -155,17 +389,24 @@ class MediaStorageService:
                     )
                     if deleted is None:
                         continue
+                    if deleted_event_ids is not None:
+                        deleted_event_ids.add(event_id)
                     stats["bytes_freed"] += deleted["bytes_freed"]
                     stats["snapshots_deleted"] += deleted["snapshots_deleted"]
                     stats["clips_deleted"] += deleted["clips_deleted"]
                     stats["previews_deleted"] += deleted["previews_deleted"]
                 except OSError as exc:
                     log.warning("Orphaned media recovery failed; will retry", event_id=event_id, error=str(exc))
-        for key, value in (await self._remove_orphaned_kept_copies(valid_ids)).items():
+        for key, value in (await self._remove_orphaned_kept_copies(valid_ids, kept_copies=kept_copies)).items():
             stats[key] += value
         return stats
 
-    async def _remove_orphaned_kept_copies(self, valid_ids: set[str]) -> dict[str, int]:
+    async def _remove_orphaned_kept_copies(
+        self,
+        valid_ids: set[str],
+        *,
+        kept_copies: list[Path] | None = None,
+    ) -> dict[str, int]:
         """Spare copies whose capture no longer exists go with its other files; a living one stays.
 
         The inventory skips hidden names, so a capture deleted from history would otherwise leave
@@ -173,10 +414,16 @@ class MediaStorageService:
         """
         media = cache_module.media_cache
         removed = {"snapshots_deleted": 0, "clips_deleted": 0, "previews_deleted": 0, "bytes_freed": 0}
-        if not media.kept_copies_count:
-            return removed
+        if kept_copies is None:
+            if not media.kept_copies_count:
+                return removed
+            kept_list = await asyncio.to_thread(media._kept_copies_sync)
+        else:
+            if not kept_copies:
+                return removed
+            kept_list = kept_copies
         by_owner: dict[str, list[Path]] = defaultdict(list)
-        for kept in await asyncio.to_thread(media._kept_copies_sync):
+        for kept in kept_list:
             by_owner[cache_module.cache_name_event_id(cache_module.kept_copy_original(kept).name)].append(kept)
         for event_id, kept_copies in by_owner.items():
             possible_owners = self._possible_owners(
@@ -225,12 +472,62 @@ class MediaStorageService:
         it before the inventory lets this pass weigh it."""
         await cache_module.media_cache.return_age_staged_files()
 
+    @staticmethod
+    def _log_if_slow_sweep(
+        operation: str,
+        *,
+        duration_seconds: float,
+        events_scanned: int,
+        bytes_freed: int,
+        visits_evicted: int = 0,
+    ) -> None:
+        if duration_seconds >= SLOW_SWEEP_WARN_SECONDS:
+            log.warning(
+                "Slow media storage sweep",
+                operation=operation,
+                duration_seconds=duration_seconds,
+                events_scanned=events_scanned,
+                visits_evicted=visits_evicted,
+                bytes_freed=bytes_freed,
+            )
+
+    async def _run_orphan_recovery_locked(self) -> tuple[dict[str, int], int]:
+        """Run orphan recovery under housekeeping_lock in one fast directory pass."""
+        media = cache_module.media_cache
+        async with get_db() as db:
+            valid_ids = set(await DetectionRepository(db).get_all_frigate_event_ids())
+        orphan_files, events_scanned, age_staged, staged_deletions, kept_copies = await asyncio.to_thread(
+            self._orphan_inventory, valid_ids
+        )
+        if age_staged or media.set_aside_pending_count:
+            await self._return_interrupted_age_cleanup()
+            orphan_files, events_scanned, _age_staged, staged_deletions, kept_copies = await asyncio.to_thread(
+                self._orphan_inventory, valid_ids
+            )
+        elif not kept_copies:
+            media._sync_kept_copies_count(0)
+        stats = await self._recover_orphaned_media_stats(
+            orphan_files,
+            valid_ids=valid_ids,
+            staged_deletions=staged_deletions,
+            kept_copies=kept_copies,
+        )
+        return stats, events_scanned
+
     async def recover_orphaned_media(self) -> dict[str, int]:
         """Run locked orphan cleanup with full lifecycle guards for manual cache cleanup."""
+        started = _monotonic()
         async with cache_module.media_cache.housekeeping_lock:
-            await self._return_interrupted_age_cleanup()
-            _sizes, files = await asyncio.to_thread(self._inventory)
-            return await self._recover_orphaned_media_stats(files)
+            stats, events_scanned = await self._run_orphan_recovery_locked()
+        finished = _monotonic()
+        self._last_orphan_recovery_monotonic = started
+        self._log_if_slow_sweep(
+            "recover_orphaned_media",
+            duration_seconds=round(finished - started, 3),
+            events_scanned=events_scanned,
+            bytes_freed=stats["bytes_freed"],
+        )
+        return stats
 
     async def _evict_budget_visit(self, event_id: str, paths: list[Path]) -> int | None:
         from app.repositories.processing_job_repository import ProcessingJobRepository
@@ -296,9 +593,13 @@ class MediaStorageService:
 
     async def _weigh_cached_visits(
         self,
+        inventory: tuple[dict[str, int], dict[str, list[Path]]] | None = None,
     ) -> tuple[list[CachedVisit], dict[str, list[Path]], dict[str, set[str]], set[str]]:
         """Every cached visit as the limits weigh it now: its files, possible owners and protection."""
-        sizes, files = await asyncio.to_thread(self._inventory)
+        if inventory is None:
+            sizes, files = await asyncio.to_thread(self._inventory)
+        else:
+            sizes, files = inventory
         photo_sizes, manual_selected = await asyncio.to_thread(self._photo_protection_inventory, files)
         owners = {event_id: self._possible_owners(event_id, paths) for event_id, paths in files.items()}
         async with get_db() as db:
@@ -347,6 +648,7 @@ class MediaStorageService:
     async def enforce_limits(self) -> dict[str, int]:
         from app.services.garden_media_cache import garden_media_cache
 
+        started = _monotonic()
         result = {
             "visits_evicted": 0,
             "bytes_freed": 0,
@@ -355,17 +657,37 @@ class MediaStorageService:
             "orphan_previews_deleted": 0,
         }
         options = settings.media_cache
+        events_scanned = 0
         async with cache_module.media_cache.housekeeping_lock:
+            if not (options.per_species_maximum or options.max_size_mb):
+                orphan_stats, events_scanned = await self._run_orphan_recovery_locked()
+                result["bytes_freed"] += orphan_stats["bytes_freed"]
+                result["orphan_snapshots_deleted"] = orphan_stats["snapshots_deleted"]
+                result["orphan_clips_deleted"] = orphan_stats["clips_deleted"]
+                result["orphan_previews_deleted"] = orphan_stats["previews_deleted"]
+                finished = _monotonic()
+                self._last_orphan_recovery_monotonic = finished
+                self._log_if_slow_sweep(
+                    "enforce_limits",
+                    duration_seconds=round(finished - started, 3),
+                    events_scanned=events_scanned,
+                    visits_evicted=result["visits_evicted"],
+                    bytes_freed=result["bytes_freed"],
+                )
+                return result
             await self._return_interrupted_age_cleanup()
-            _sizes, files = await asyncio.to_thread(self._inventory)
-            orphan_stats = await self._recover_orphaned_media_stats(files)
+            sizes, files = await asyncio.to_thread(self._inventory)
+            events_scanned = len(files)
+            deleted_event_ids: set[str] = set()
+            orphan_stats = await self._recover_orphaned_media_stats(files, deleted_event_ids=deleted_event_ids)
             result["bytes_freed"] += orphan_stats["bytes_freed"]
             result["orphan_snapshots_deleted"] = orphan_stats["snapshots_deleted"]
             result["orphan_clips_deleted"] = orphan_stats["clips_deleted"]
             result["orphan_previews_deleted"] = orphan_stats["previews_deleted"]
-            if not (options.per_species_maximum or options.max_size_mb):
-                return result
-            visits, files, owners, protected = await self._weigh_cached_visits()
+            if deleted_event_ids:
+                sizes = {event_id: size for event_id, size in sizes.items() if event_id not in deleted_event_ids}
+                files = {event_id: paths for event_id, paths in files.items() if event_id not in deleted_event_ids}
+            visits, files, owners, protected = await self._weigh_cached_visits(inventory=(sizes, files))
             max_bytes = options.max_size_mb * 1024 * 1024
             evictions = select_media_evictions(
                 visits,
@@ -438,6 +760,15 @@ class MediaStorageService:
                 )[1]
             if result["visits_evicted"]:
                 log.info("Media cache limits enforced", **result)
+        finished = _monotonic()
+        self._last_orphan_recovery_monotonic = started
+        self._log_if_slow_sweep(
+            "enforce_limits",
+            duration_seconds=round(finished - started, 3),
+            events_scanned=events_scanned,
+            visits_evicted=result["visits_evicted"],
+            bytes_freed=result["bytes_freed"],
+        )
         return result
 
 

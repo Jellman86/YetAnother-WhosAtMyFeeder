@@ -25,6 +25,23 @@ api_key_query = APIKeyQuery(name="api_key", auto_error=False)
 
 BCRYPT_MAX_PASSWORD_BYTES = 72
 BCRYPT_PASSWORD_MAX_BYTES_MESSAGE = "Password must use 72 UTF-8 bytes or fewer"
+AUTH_USERNAME_PATTERN = re.compile(r"^[a-zA-Z0-9_.-]+$")
+BCRYPT_HASH_PATTERN = re.compile(r"^\$2[aby]\$(?:0[4-9]|[12][0-9]|3[01])\$[./A-Za-z0-9]{21}[.Oeu][./A-Za-z0-9]{31}$")
+
+
+def is_valid_auth_username(username: Optional[str]) -> bool:
+    """Return True when username is non-empty, bounded, and contains only allowed characters."""
+    if not isinstance(username, str):
+        return False
+    stripped = username.strip()
+    return 1 <= len(stripped) <= 50 and bool(AUTH_USERNAME_PATTERN.fullmatch(stripped))
+
+
+def is_valid_bcrypt_hash(password_hash: Optional[str]) -> bool:
+    """Return True when password_hash is a well-formed 60-character bcrypt hash ($2a$, $2b$, or $2y$)."""
+    if not isinstance(password_hash, str):
+        return False
+    return bool(BCRYPT_HASH_PATTERN.fullmatch(password_hash))
 
 
 def validate_bcrypt_password_length(password: str) -> str:
@@ -325,13 +342,35 @@ async def get_auth_context_with_legacy(
     header_key: str = Security(api_key_header),
     query_key: str = Security(api_key_query),
 ) -> AuthContext:
-    """Return auth context with deprecated API-key fallback support."""
+    """Return auth context with deprecated API-key fallback support.
+
+    The key names the owner whether or not visitors are let in, so public access must not
+    turn its holder into a guest.
+    """
+    legacy_owner = AuthContext(auth_level=AuthLevel.OWNER, username="legacy_api_key")
     try:
-        return await get_auth_context(request, credentials)
-    except HTTPException as exc:
+        context = await get_auth_context(request, credentials)
+    except HTTPException:
         if await verify_api_key_legacy(header_key, query_key):
-            return AuthContext(auth_level=AuthLevel.OWNER, username="legacy_api_key")
-        raise exc
+            return legacy_owner
+        raise
+    if not context.is_owner and await verify_api_key_legacy(header_key, query_key):
+        return legacy_owner
+    return context
+
+
+async def caller_is_owner(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
+    header_key: str = Security(api_key_header),
+    query_key: str = Security(api_key_query),
+) -> bool:
+    """Whether the caller is the owner, for a route that answers everyone but tells the owner more."""
+    try:
+        context = await get_auth_context_with_legacy(request, credentials, header_key, query_key)
+    except HTTPException:
+        return False
+    return context.is_owner
 
 
 async def get_oauth_router_auth_context(

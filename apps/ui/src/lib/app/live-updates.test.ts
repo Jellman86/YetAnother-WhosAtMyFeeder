@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { asGuarded } from '../test-support/guarded';
 import type { SystemStatus } from '../api/status';
 import { LiveUpdateCoordinator, toDetection } from './live-updates';
-import { READ_RETRY_MS as WORKSPACE_RETRY_MS } from './retrying-reader';
 
 describe('toDetection', () => {
     it('normalizes required fields at the untrusted SSE boundary', () => {
@@ -44,7 +42,6 @@ function buildCoordinator(options?: {
     refreshOwnerHistory?: () => Promise<void>;
     onGardenHistoryChanged?: () => void;
     onStatus?: (snapshot: unknown) => void;
-    syncDiagnosticsWorkspace?: () => Promise<void>;
     onAudioChanged?: () => void;
     onSettingsChanged?: () => void;
     onPublicHistoryChanged?: () => void;
@@ -58,14 +55,13 @@ function buildCoordinator(options?: {
         remove: [] as any[],
         notificationUpserts: [] as any[],
         notificationRemoves: [] as any[],
-        recordError: [] as any[],
+        warnings: [] as Array<{ message: string; payload: unknown }>,
         startReclassification: [] as any[],
         updateReclassificationProgress: [] as any[],
         completeReclassification: [] as any[],
         failReclassification: [] as any[],
         markReclassificationStrategyChanged: [] as any[],
-        addDetection: [] as unknown[],
-        syncDiagnosticsWorkspace: [] as any[]
+        addDetection: [] as unknown[]
     };
 
     const notificationItems: any[] = [];
@@ -132,18 +128,11 @@ function buildCoordinator(options?: {
             announce: () => undefined
         },
         logger: {
-            warn: () => undefined,
+            warn: (message: string, payload?: unknown) => { calls.warnings.push({ message, payload }); },
             error: () => undefined,
             sseEvent: () => undefined
         },
-        diagnostics: {
-            recordError: (input: any) => calls.recordError.push(input)
-        },
-        syncDiagnosticsWorkspace: options?.syncDiagnosticsWorkspace
-            ? () => asGuarded(options.syncDiagnosticsWorkspace!())
-            : () => asGuarded((async () => {
-                calls.syncDiagnosticsWorkspace.push(true);
-            })())
+        nameLabel: (label) => label
     });
 
     return { coordinator, calls, notificationItems, jobProgress };
@@ -287,8 +276,9 @@ describe('LiveUpdateCoordinator reclassify fallback', () => {
         expect(calls.upsertRunning.length).toBe(1);
     });
 
-    it('preserves category_name from detection_updated payloads', () => {
+    it('preserves category_name from detection_updated payloads, and passes on a move to Garden', () => {
         const updates: any[] = [];
+        const moves: unknown[] = [];
         const coordinator = new LiveUpdateCoordinator({
             t: (key: string) => key,
             shouldNotify: () => false,
@@ -299,7 +289,7 @@ describe('LiveUpdateCoordinator reclassify fallback', () => {
             detectionsStore: {
                 setConnected: () => undefined,
                 addDetection: () => undefined,
-                updateDetection: (detection: any) => updates.push(detection),
+                updateDetection: (detection: any, options: any) => { updates.push(detection); moves.push(options?.movedToGarden); },
                 removeDetection: () => undefined,
                 startReclassification: () => undefined,
                 updateReclassificationProgress: () => undefined,
@@ -310,7 +300,7 @@ describe('LiveUpdateCoordinator reclassify fallback', () => {
             accessibility: { liveAnnouncements: false },
             announcer: { announce: () => undefined },
             logger: { warn: () => undefined, error: () => undefined, sseEvent: () => undefined },
-            diagnostics: { recordError: () => undefined }
+            nameLabel: (label) => label
         });
 
         coordinator.handlePayload({
@@ -332,6 +322,12 @@ describe('LiveUpdateCoordinator reclassify fallback', () => {
 
         expect(updates).toHaveLength(1);
         expect(updates[0].category_name).toBe('blue jay');
+
+        coordinator.handlePayload({
+            type: 'detection_updated',
+            data: { frigate_event: 'evt-category', display_name: 'Red Junglefowl', is_hidden: true, moved_to_garden: true }
+        });
+        expect(moves).toEqual([false, true]);
     });
 
     it('warns the owner only when the media folder cannot be written, and clears the retired cache notice', () => {
@@ -366,100 +362,25 @@ describe('LiveUpdateCoordinator reclassify fallback', () => {
         expect(notificationItems.some((item) => String(item.id).startsWith('system:health'))).toBe(false);
     });
 
-    it('reads the incident workspace on the first status and when the server records a new fault, not on every push', async () => {
-        const { coordinator, calls } = buildCoordinator();
-        const first = status();
-        coordinator.applySystemStatus(first, null);
-        await vi.waitFor(() => expect(calls.syncDiagnosticsWorkspace).toHaveLength(1));
-        const figures = status({ generated_at: '2026-11-16T09:00:15Z' });
-        coordinator.applySystemStatus(figures, first);
-        await Promise.resolve();
-        expect(calls.syncDiagnosticsWorkspace).toHaveLength(1);
-        coordinator.applySystemStatus(status({ revision: 2, diagnostics_revision: 4 }), figures);
-        await vi.waitFor(() => expect(calls.syncDiagnosticsWorkspace).toHaveLength(2));
-    });
-
-    it('reads the incident workspace again when a verdict changes, so a recovery closes its incident', async () => {
-        const { coordinator, calls } = buildCoordinator();
-        const onCpu = status({ incident_revision: 'finder-cpu', subsystems: [{ key: 'finder', state: 'degraded', cause: 'cpu_fallback' }] });
-        coordinator.applySystemStatus(onCpu, null);
-        // The finder is back on its accelerator; no new fault was recorded for that.
-        coordinator.applySystemStatus(status({ revision: 2, incident_revision: 'finder-ok', subsystems: [{ key: 'finder', state: 'ok', cause: 'ready' }] }), onCpu);
-        await vi.waitFor(() => expect(calls.syncDiagnosticsWorkspace).toHaveLength(2));
-    });
-
-    it('retries a failed workspace read with a growing wait until one succeeds', async () => {
-        vi.useFakeTimers();
+    it('reads no diagnostics on a status push: Health reads its own detail while it is open', () => {
+        const fetchSpy = vi.spyOn(globalThis, 'fetch');
         try {
-            const sync = vi.fn<() => Promise<void>>()
-                .mockRejectedValueOnce(new Error('HTTP 502'))
-                .mockRejectedValueOnce(new Error('HTTP 502'))
-                .mockResolvedValue(undefined);
-            const { coordinator } = buildCoordinator({ syncDiagnosticsWorkspace: sync });
-            coordinator.applySystemStatus(status(), null);
-            await vi.advanceTimersByTimeAsync(0);
-            expect(sync).toHaveBeenCalledTimes(1);
-            await vi.advanceTimersByTimeAsync(WORKSPACE_RETRY_MS[0]);
-            expect(sync).toHaveBeenCalledTimes(2);
-            await vi.advanceTimersByTimeAsync(WORKSPACE_RETRY_MS[0]);
-            expect(sync).toHaveBeenCalledTimes(2);
-            await vi.advanceTimersByTimeAsync(WORKSPACE_RETRY_MS[1] - WORKSPACE_RETRY_MS[0]);
-            expect(sync).toHaveBeenCalledTimes(3);
-            await vi.advanceTimersByTimeAsync(10 * WORKSPACE_RETRY_MS[WORKSPACE_RETRY_MS.length - 1]);
-            expect(sync).toHaveBeenCalledTimes(3);
+            const { coordinator } = buildCoordinator();
+            const first = status();
+            coordinator.applySystemStatus(first, null);
+            coordinator.applySystemStatus(status({ revision: 2, diagnostics_revision: 4, incident_revision: 'moved' }), first);
+            expect(fetchSpy).not.toHaveBeenCalled();
         } finally {
-            vi.useRealTimers();
+            fetchSpy.mockRestore();
         }
     });
 
-    it('reads the incident workspace again when a video breaker closes, though nothing else changed', async () => {
+    it('logs a lost live connection without keeping a browser error history', () => {
         const { coordinator, calls } = buildCoordinator();
-        const tripped = status({ incident_revision: 'breaker-open' });
-        coordinator.applySystemStatus(tripped, null);
-        coordinator.applySystemStatus(status({ revision: 2, incident_revision: 'breaker-closed' }), tripped);
-        await vi.waitFor(() => expect(calls.syncDiagnosticsWorkspace).toHaveLength(2));
-    });
-
-    it('stops retrying the workspace once owner access is gone, and after an access change', async () => {
-        vi.useFakeTimers();
-        try {
-            let owner = true;
-            const sync = vi.fn<() => Promise<void>>().mockRejectedValue(new Error('HTTP 502'));
-            const { coordinator } = buildCoordinator({ syncDiagnosticsWorkspace: sync, hasOwnerAccess: () => owner });
-            coordinator.applySystemStatus(status(), null);
-            await vi.advanceTimersByTimeAsync(0);
-            owner = false;
-            await vi.advanceTimersByTimeAsync(10 * WORKSPACE_RETRY_MS[WORKSPACE_RETRY_MS.length - 1]);
-            expect(sync).toHaveBeenCalledTimes(1);
-
-            owner = true;
-            coordinator.applySystemStatus(status({ revision: 2, diagnostics_revision: 3 }), status());
-            await vi.advanceTimersByTimeAsync(0);
-            expect(sync).toHaveBeenCalledTimes(2);
-            coordinator.resetForAccessChange();
-            await vi.advanceTimersByTimeAsync(10 * WORKSPACE_RETRY_MS[WORKSPACE_RETRY_MS.length - 1]);
-            expect(sync).toHaveBeenCalledTimes(2);
-        } finally {
-            vi.useRealTimers();
-        }
-    });
-
-    it('ignores a workspace read that fails after the access it was made for has gone', async () => {
-        vi.useFakeTimers();
-        try {
-            let fail: (error: Error) => void = () => undefined;
-            const sync = vi.fn<() => Promise<void>>()
-                .mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }))
-                .mockResolvedValue(undefined);
-            const { coordinator } = buildCoordinator({ syncDiagnosticsWorkspace: sync });
-            coordinator.applySystemStatus(status(), null);
-            coordinator.resetForAccessChange();
-            fail(new Error('HTTP 502'));
-            await vi.advanceTimersByTimeAsync(10 * WORKSPACE_RETRY_MS[WORKSPACE_RETRY_MS.length - 1]);
-            expect(sync).toHaveBeenCalledTimes(1);
-        } finally {
-            vi.useRealTimers();
-        }
+        coordinator.handleDisconnect(new Event('error'), false);
+        expect(calls.warnings).toEqual([
+            { message: 'sse_disconnected', payload: { message: 'Live updates disconnected', hidden: false, signature: 'error|visible' } }
+        ]);
     });
 
     it('refreshes stale owner history when the status changes, even when notifications are off', () => {
@@ -475,10 +396,9 @@ describe('LiveUpdateCoordinator reclassify fallback', () => {
 
     it('does nothing with a status for a guest', () => {
         const refreshOwnerHistory = vi.fn(async () => undefined);
-        const { coordinator, calls } = buildCoordinator({ refreshOwnerHistory, hasOwnerAccess: false });
+        const { coordinator } = buildCoordinator({ refreshOwnerHistory, hasOwnerAccess: false });
         coordinator.applySystemStatus(status({ overall: { state: 'degraded', cause: 'disconnected', subsystem: 'mqtt' } }), null);
         expect(refreshOwnerHistory).not.toHaveBeenCalled();
-        expect(calls.syncDiagnosticsWorkspace).toEqual([]);
     });
 
     it('clears synthetic batch analysis state when the backend instance changes', () => {
@@ -562,16 +482,17 @@ describe('LiveUpdateCoordinator reclassify fallback', () => {
         expect(terminalNotification.read).toBe(true);
     });
 
-    it('does not add a synthetic batch job when per-event reclassify jobs are already active', () => {
+    it('keeps the queue\'s row while one of its clips is followed on its own, so its depth stays known (#1328)', () => {
         const { coordinator, calls } = buildCoordinator({
             activeJobs: [{ id: 'reclassify:evt-1', kind: 'reclassify', status: 'running' }]
         });
 
         coordinator.applySystemStatus(status({ analysis: queue(2, 1) }), null);
 
-        expect(calls.upsertRunning.length).toBe(0);
-        expect(calls.notificationUpserts.length).toBe(1);
-        expect(calls.remove).toContain('reclassify:progress');
+        expect(calls.upsertRunning).toHaveLength(1);
+        expect(calls.upsertRunning[0]).toMatchObject({ id: 'reclassify:progress', queue: { queued: 2, running: 1, waiting: 0 } });
+        expect(calls.notificationUpserts).toHaveLength(1);
+        expect(calls.remove).not.toContain('reclassify:progress');
     });
 
     it('marks a queued reclassification as the server\'s job, and a snapshot one as this browser\'s', () => {
@@ -615,6 +536,26 @@ describe('LiveUpdateCoordinator reclassify fallback', () => {
         expect(calls.startReclassification.length).toBe(0);
         expect(calls.updateReclassificationProgress.length).toBe(0);
         expect(calls.completeReclassification.length).toBe(1);
+    });
+
+    it('passes each frame its sampled place and its names, and leaves the clip position out (#1319, #1321)', () => {
+        const { coordinator, calls } = buildCoordinator();
+        coordinator.handlePayload({ type: 'reclassification_started', data: { event_id: 'evt-ru', total_frames: 5, strategy: 'video' } });
+        const frame = {
+            event_id: 'evt-ru', current_frame: 2, total_frames: 5, frame_score: 0.93, top_label: 'Great tit',
+            frame_thumb: 'abc', frame_index: 59, clip_total: 202, model_name: 'Focal', ram_usage: '1 GB'
+        };
+        coordinator.handlePayload({
+            type: 'reclassification_progress',
+            data: { ...frame, top_label_names: { label: 'Great tit', scientific_name: 'Parus major', common_names: { ru: 'Большая синица' } } }
+        });
+        coordinator.handlePayload({ type: 'reclassification_progress', data: frame });
+
+        const names = { label: 'Great tit', scientificName: 'Parus major', commonNames: { ru: 'Большая синица' } };
+        expect(calls.updateReclassificationProgress).toEqual([
+            ['evt-ru', 2, 5, 0.93, 'Great tit', 'abc', 'Focal', '1 GB', names],
+            ['evt-ru', 2, 5, 0.93, 'Great tit', 'abc', 'Focal', '1 GB', null]
+        ]);
     });
 
     it('settles a no-result reclassification without reporting a failure', () => {
@@ -684,6 +625,204 @@ describe('LiveUpdateCoordinator reclassify fallback', () => {
             ['evt-legacy-empty', [], 'no_result', null, null]
         ]);
         expect(calls.markCompleted[0].message).toBe('notifications.reclassify_no_result');
+    });
+
+    it('uses localized display_name in reclassification notifications instead of raw model label (#1256)', () => {
+        const notificationItems: any[] = [];
+        const upserts: any[] = [];
+        const coordinator = new LiveUpdateCoordinator({
+            t: (key: string, values?: Record<string, unknown>) =>
+                key === 'notifications.event_reclassify_desc' ? String(values?.species ?? '') : key,
+            shouldNotify: () => true,
+            hasOwnerAccess: () => true,
+            applyNotificationPolicy: () => true,
+            notificationCenter: {
+                items: notificationItems,
+                add: () => undefined,
+                upsert: (item: any) => {
+                    upserts.push(item);
+                },
+                remove: () => undefined
+            },
+            jobProgress: {
+                activeJobs: [],
+                upsertRunning: () => undefined,
+                markCompleted: () => undefined,
+                markFailed: () => undefined,
+                markStale: () => undefined,
+                remove: () => undefined
+            },
+            detectionsStore: {
+                setConnected: () => undefined,
+                addDetection: () => undefined,
+                updateDetection: () => undefined,
+                removeDetection: () => undefined,
+                startReclassification: () => undefined,
+                updateReclassificationProgress: () => undefined,
+                completeReclassification: () => undefined,
+                failReclassification: () => undefined,
+                markReclassificationStrategyChanged: () => undefined
+            },
+            announcer: { announce: () => undefined },
+            accessibility: { liveAnnouncements: false },
+            logger: { sseEvent: () => undefined, warn: () => undefined, error: () => undefined },
+            nameLabel: (label, names) => names?.commonNames.ru ?? label
+        });
+
+        coordinator.handlePayload({
+            type: 'reclassification_completed',
+            data: {
+                event_id: 'evt-ru-1',
+                results: [{ label: 'Great tit', score: 0.94 }],
+                outcome: 'success',
+                display_name: 'Большая синица'
+            }
+        });
+        expect(upserts.at(-1)?.message).toBe('Большая синица');
+
+        coordinator.handlePayload({
+            type: 'reclassification_completed',
+            data: {
+                event_id: 'evt-fallback-1',
+                results: [{ label: 'Eurasian nuthatch', score: 0.91 }],
+                outcome: 'success'
+            }
+        });
+        expect(upserts.at(-1)?.message).toBe('Eurasian nuthatch');
+
+        const names = { label: 'Eurasian nuthatch', scientific_name: 'Sitta europaea', common_names: { ru: 'Поползень' } };
+        coordinator.handlePayload({
+            type: 'reclassification_completed',
+            data: {
+                event_id: 'evt-fallback-2',
+                results: [{ label: 'Eurasian nuthatch', score: 0.91, label_names: names }],
+                outcome: 'success'
+            }
+        });
+        expect(upserts.at(-1)?.message).toBe('Поползень');
+
+        // When the server sends display_name_names beside an English display_name, the reader's language wins.
+        coordinator.handlePayload({
+            type: 'reclassification_completed',
+            data: {
+                event_id: 'evt-reader-lang',
+                results: [{ label: 'Eurasian nuthatch', score: 0.91, label_names: names }],
+                outcome: 'success',
+                display_name: 'Eurasian Nuthatch',
+                display_name_names: names
+            }
+        });
+        expect(upserts.at(-1)?.message).toBe('Поползень');
+
+        // Custom manual tags carry display_name without display_name_names and stay verbatim.
+        coordinator.handlePayload({
+            type: 'reclassification_completed',
+            data: {
+                event_id: 'evt-custom-tag',
+                results: [{ label: 'Eurasian nuthatch', score: 0.91, label_names: names }],
+                outcome: 'success',
+                display_name: 'Backyard Bob'
+            }
+        });
+        expect(upserts.at(-1)?.message).toBe('Backyard Bob');
+    });
+
+    it('localizes Unknown Bird, empty, null, Unknown, and Background labels in reclassification notifications (#1256)', () => {
+        const upserts: any[] = [];
+        const coordinator = new LiveUpdateCoordinator({
+            t: (key: string, values?: Record<string, unknown>) => {
+                if (key === 'common.unknown_bird') return 'Неизвестная птица';
+                if (key === 'notifications.event_reclassify_desc') return String(values?.species ?? '');
+                return key;
+            },
+            shouldNotify: () => true,
+            hasOwnerAccess: () => true,
+            applyNotificationPolicy: () => true,
+            notificationCenter: {
+                items: [],
+                add: () => undefined,
+                upsert: (item: any) => {
+                    upserts.push(item);
+                },
+                remove: () => undefined
+            },
+            jobProgress: {
+                activeJobs: [],
+                upsertRunning: () => undefined,
+                markCompleted: () => undefined,
+                markFailed: () => undefined,
+                markStale: () => undefined,
+                remove: () => undefined
+            },
+            detectionsStore: {
+                setConnected: () => undefined,
+                addDetection: () => undefined,
+                updateDetection: () => undefined,
+                removeDetection: () => undefined,
+                startReclassification: () => undefined,
+                updateReclassificationProgress: () => undefined,
+                completeReclassification: () => undefined,
+                failReclassification: () => undefined,
+                markReclassificationStrategyChanged: () => undefined
+            },
+            announcer: { announce: () => undefined },
+            accessibility: { liveAnnouncements: false },
+            logger: { sseEvent: () => undefined, warn: () => undefined, error: () => undefined },
+            nameLabel: (label, names) => names?.commonNames.ru ?? label
+        });
+
+        coordinator.handlePayload({
+            type: 'reclassification_completed',
+            data: {
+                event_id: 'evt-unknown-1',
+                results: [{ label: 'Unknown Bird', score: 0.45 }],
+                outcome: 'success',
+                display_name: 'Unknown Bird'
+            }
+        });
+        expect(upserts.at(-1)?.message).toBe('Неизвестная птица');
+
+        coordinator.handlePayload({
+            type: 'reclassification_completed',
+            data: {
+                event_id: 'evt-unknown-null',
+                results: [{ label: null, score: 0.45 }],
+                outcome: 'success'
+            }
+        });
+        expect(upserts.at(-1)?.message).toBe('Неизвестная птица');
+
+        coordinator.handlePayload({
+            type: 'reclassification_completed',
+            data: {
+                event_id: 'evt-unknown-short',
+                results: [{ label: 'Unknown', score: 0.45 }],
+                outcome: 'success',
+                display_name: 'Unknown'
+            }
+        });
+        expect(upserts.at(-1)?.message).toBe('Неизвестная птица');
+
+        coordinator.handlePayload({
+            type: 'reclassification_completed',
+            data: {
+                event_id: 'evt-unknown-background',
+                results: [{ label: 'Background', score: 0.45 }],
+                outcome: 'success'
+            }
+        });
+        expect(upserts.at(-1)?.message).toBe('Неизвестная птица');
+
+        coordinator.handlePayload({
+            type: 'reclassification_completed',
+            data: {
+                event_id: 'evt-localized-nuthatch',
+                results: [{ label: 'Eurasian nuthatch', score: 0.91 }],
+                outcome: 'success',
+                display_name: 'Обыкновенный поползень'
+            }
+        });
+        expect(upserts.at(-1)?.message).toBe('Обыкновенный поползень');
     });
 
     it('keeps a terminal technical failure visible with its reason', () => {
@@ -848,7 +987,7 @@ describe('private Garden live updates', () => {
         const { coordinator, calls } = buildCoordinator({ shouldNotify: false });
         coordinator.handlePayload({ type: 'service_connections_changed' });
         expect(calls.notificationUpserts).toEqual([]);
-        expect(calls.recordError).toEqual([]);
+        expect(calls.warnings).toEqual([]);
     });
 
     it.each([true, false])('hands a pushed status to the owner only (%s)', (owner) => {

@@ -4,9 +4,11 @@
     import { setupWizardStore, WIZARD_STEPS } from '../../stores/setup_wizard.svelte';
     import type { SetupSectionId, SetupSectionState, SetupSectionStatus } from '../../api/setup';
     import WizardStepLayout from './WizardStepLayout.svelte';
-    import { reviewStatusLabel, reviewStatusTone } from './review-status';
+    import { reviewSettingsTargets, reviewStatusLabel, reviewStatusTone, type ReviewSettingsTarget } from './review-status';
     import { fetchClassifierStatus, type ClassifierStatus } from '../../api/classifier';
     import { classifierReadiness, reportedModelId } from '../../settings/model-readiness';
+    import { settingsSectionName } from '../../settings/settings-place';
+    import { settingsSectionPath } from '../../settings/settings-route';
     import { modelActivityStore } from '../../stores/model_activity.svelte';
 
     const STATUS_BADGE: Record<SetupSectionStatus, string> = {
@@ -46,14 +48,19 @@
 
     function sectionLabel(section: SetupSectionId): string {
         const labels: Record<SetupSectionId, string> = {
-            account: $_('setup.account.title', { default: 'Owner account and access' }),
+            account: $_('setup.account.title', { default: 'Owner account' }),
             connection: $_('setup.connection.title', { default: 'Frigate & MQTT connection' }),
             cameras: $_('setup.cameras.title', { default: 'Cameras' }),
-            model: $_('setup.model.title', { default: 'Classifier model & hardware' }),
+            location: $_('setup.location.title', { default: 'Location and units' }),
+            model: $_('setup.model.title', { default: 'Model and hardware' }),
             quality: $_('setup.quality.title', { default: 'Best available snapshots' }),
             integrations: $_('setup.integrations.title', { default: 'Integrations' })
         };
         return labels[section];
+    }
+
+    function openSettingsTarget(target: ReviewSettingsTarget): void {
+        setupWizardStore.openSettings(settingsSectionPath(target));
     }
 
     function sectionDetail(section: SetupSectionState): string {
@@ -91,6 +98,16 @@
                 return $_('setup.review.detail.cameras_count', { values: { count: Number(values.count ?? 0) }, default: '{count, plural, one {# camera} other {# cameras}}' });
             case 'cameras_all':
                 return $_('setup.review.detail.cameras_all', { default: 'All cameras' });
+            case 'location_auto':
+                return $_('setup.review.detail.location_auto', { default: 'Auto-detect' });
+            case 'location_auto_resolved':
+                return $_('setup.review.detail.location_auto_resolved', { values: { place: text('place') }, default: 'Auto-detect ({place})' });
+            case 'location_manual_place':
+                return text('place');
+            case 'location_manual_coords':
+                return text('coords');
+            case 'location_missing':
+                return $_('setup.review.detail.location_missing', { default: 'Enter latitude and longitude' });
             case 'model_wrong_kind':
                 return $_('setup.review.detail.model_wrong_kind', { default: 'A bird finder is chosen where a model that names birds is needed' });
             case 'model_retired':
@@ -168,15 +185,31 @@
     {/if}
     <ul class="divide-y divide-line border-y border-line">
         {#each sections as section}
-            <li class="flex items-center justify-between gap-3 p-3">
-                <div class="min-w-0">
+            {@const settingsTargets = reviewSettingsTargets(section)}
+            <li class="flex flex-wrap items-center justify-between gap-3 p-3">
+                <div class="min-w-0 flex-1">
                     <p class="text-sm font-medium text-strong">{sectionLabel(section.id)}</p>
                     {#if sectionDetail(section)}
                         <p class="wrap-break-word text-xs leading-relaxed text-muted">{sectionDetail(section)}</p>
                     {/if}
                 </div>
-                <div class="flex shrink-0 items-center gap-2">
+                <div class="flex shrink-0 flex-wrap items-center gap-2">
                     <span class="rounded-full px-2 py-0.5 text-xs font-semibold {STATUS_BADGE[reviewStatusTone(section, modelReadiness)]}" data-setup-status={section.detail_code ?? section.status} data-setup-tone={reviewStatusTone(section, modelReadiness)} data-setup-readiness={section.id === 'model' ? modelReadiness ?? undefined : undefined}>{reviewStatusLabel(section, $_, modelReadiness)}</span>
+                    {#each settingsTargets as target (target)}
+                        <button
+                            type="button"
+                            class="btn btn-secondary px-3 py-1.5 text-xs"
+                            data-setup-open-settings={settingsSectionPath(target)}
+                            onclick={() => openSettingsTarget(target)}
+                        >
+                            {settingsTargets.length === 1
+                                ? $_('setup.review.open_in_settings', { default: 'Open in Settings' })
+                                : $_('setup.review.open_section_in_settings', {
+                                    values: { section: settingsSectionName(target, $_) },
+                                    default: 'Open {section}'
+                                })}
+                        </button>
+                    {/each}
                     <button type="button" class="btn btn-ghost px-3 py-1.5 text-xs" onclick={() => openSection(section.id)}>
                         {$_('setup.review.edit', { default: 'Review' })}
                     </button>

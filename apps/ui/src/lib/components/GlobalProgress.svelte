@@ -3,6 +3,7 @@
     import { slide } from 'svelte/transition';
     import { _ } from 'svelte-i18n';
     import { jobProgressStore } from '../stores/job_progress.svelte';
+    import { ANALYSIS_QUEUE_JOB_ID, foldAnalysisQueue } from '../jobs/analysis-queue';
     import { buildJobsPipelineModel } from '../jobs/pipeline';
     import { buildGlobalProgressSummary, presentWorkLane, type JobsTranslateFn } from '../jobs/presenter';
     import { analysisQueueStatusStore } from '../stores/analysis_queue_status.svelte';
@@ -38,11 +39,8 @@
         };
     });
 
-    let activeJobs = $derived(serverJobsStore.mergeActive(jobProgressStore.activeJobs, true));
-    let hasRunningBackfill = $derived(activeJobs.some((item) =>
-        item.status === 'running' && (item.kind === 'backfill' || item.kind === 'weather_backfill')
-    ));
-    let queueByKind = $derived.by(() => {
+    let mergedJobs = $derived(serverJobsStore.mergeActive(jobProgressStore.activeJobs, true));
+    let announcedQueues = $derived.by(() => {
         if (!serverJobsStore.snapshot) return analysisQueueStatusStore.queueByKind;
         const prominentKinds = new Set(
             serverJobsStore.activeJobs.filter((job) => job.visibility === 'prominent').map((job) => job.kind)
@@ -50,35 +48,15 @@
         return Object.fromEntries(Object.entries(serverJobsStore.queueByKind)
             .filter(([kind, lane]) => prominentKinds.has(kind) || (lane.durableBacklog ?? 0) > 0));
     });
-    let analysisStatus = $derived(analysisQueueStatusStore.analysisStatus);
-    let pipeline = $derived(buildJobsPipelineModel(activeJobs, [], queueByKind));
-    let rowsByKind = $derived.by(() => new Map(pipeline.kinds.map((row) => [row.kind, row])));
-    const t: JobsTranslateFn = (key, values, fallback) => $_(key, { values, default: fallback });
-    let detailLanes = $derived(pipeline.kinds.slice(0, detailLimit).map((row) => ({
-        row,
-        presentation: presentWorkLane(row, analysisStatus, nowTs, t, kindLabel)
-    })));
-
-    function kindLabel(kind: string): string {
-        if (kind === 'reclassify') return $_('jobs.kind_reclassify', { default: 'Reclassification' });
-        if (kind === 'reclassify_batch') return $_('settings.data.batch_analysis_title', { default: 'Batch Analysis' });
-        if (kind === 'backfill') return $_('jobs.kind_backfill', { default: 'Import of missed visits' });
-        if (kind === 'weather_backfill') return $_('jobs.kind_weather_backfill', { default: 'Filling in missing weather' });
-        if (kind === 'taxonomy_sync') return $_('jobs.kind_taxonomy_sync', { default: 'Taxonomy sync' });
-        if (kind === 'auto_video') return $_('jobs.kind_auto_video', { default: 'Automatic video analysis' });
-        if (kind === 'video_analysis') return $_('jobs.kind_video_analysis', { default: 'Video analysis' });
-        return kind.replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
-    }
-
     // The server's counts are its own lane totals, the same numbers the lane detail shows; the
     // banner adds only the work this browser follows that the server does not report.
-    let serverCounts = $derived.by(() => {
+    let announcedCounts = $derived.by(() => {
         const summary = systemStatusStore.snapshot?.jobs_summary;
         if (!summary) return undefined;
         const browserOnly = serverJobsStore.browserOnlyActive(jobProgressStore.activeJobs)
             .filter((job) => job.status !== 'completed' && job.status !== 'failed');
         // Include the automatic lane's queue when its waiting work is visible in the banner.
-        const automatic = queueByKind.auto_video;
+        const automatic = announcedQueues.auto_video;
         return {
             running: summary.running + (automatic?.running ?? 0),
             queued: summary.queued + (automatic?.queued ?? 0),
@@ -86,6 +64,48 @@
             browserOnly
         };
     });
+    // One queue, one row: its clips are counted there, in the numbers Notifications shows.
+    let work = $derived(foldAnalysisQueue({
+        activeJobs: mergedJobs,
+        queueByKind: announcedQueues,
+        server: announcedCounts,
+        serverLanes: serverJobsStore.queueByKind,
+        serverEventIds: new Set((serverJobsStore.snapshot?.items ?? []).flatMap((job) => job.event_id ? [job.event_id] : [])),
+        telemetry: analysisQueueStatusStore.queueByKind.reclassify
+    }));
+    let activeJobs = $derived(work.activeJobs);
+    let queueByKind = $derived(work.queueByKind);
+    let serverCounts = $derived(work.server);
+    let hasRunningBackfill = $derived(activeJobs.some((item) =>
+        item.status === 'running' && (item.kind === 'backfill' || item.kind === 'weather_backfill')
+    ));
+    let analysisStatus = $derived(analysisQueueStatusStore.analysisStatus);
+    let pipeline = $derived(buildJobsPipelineModel(activeJobs, [], queueByKind));
+    let rowsByKind = $derived.by(() => new Map(pipeline.kinds.map((row) => [row.kind, row])));
+    const t: JobsTranslateFn = (key, values, fallback) => $_(key, { values, default: fallback });
+    let detailLanes = $derived(pipeline.kinds.slice(0, detailLimit).map((row) => ({
+        row,
+        presentation: presentWorkLane(
+            row, analysisStatus, nowTs, t, kindLabel,
+            activeJobs.find((job) => job.id === ANALYSIS_QUEUE_JOB_ID && job.kind === row.kind)
+        )
+    })));
+
+    function kindLabel(kind: string): string {
+        if (kind === 'reclassify') return $_('jobs.kind_reclassify', { default: 'Reclassification' });
+        if (kind === 'reclassify_batch') return $_('settings.data.batch_analysis_title', { default: 'Batch Analysis' });
+        if (kind === 'backfill') return $_('jobs.kind_backfill', { default: 'Import of missed visits' });
+        if (kind === 'weather_backfill') return $_('jobs.kind_weather_backfill', { default: 'Filling in missing weather' });
+        if (kind === 'model_download') return $_('jobs.kind_model_download', { default: 'Model download' });
+        if (kind === 'taxonomy_sync') return $_('jobs.kind_taxonomy_sync', { default: 'Taxonomy sync' });
+        if (kind === 'auto_video') return $_('jobs.kind_auto_video', { default: 'Automatic video analysis' });
+        if (kind === 'video_analysis') return $_('jobs.kind_video_analysis', { default: 'Video analysis' });
+        if (kind === 'high_quality_snapshot') return $_('jobs.kind_high_quality_snapshot', { default: 'Best-quality snapshots' });
+        if (kind === 'full_visit') return $_('jobs.kind_full_visit', { default: 'Full clips' });
+        if (kind === 'favorite_archive') return $_('jobs.kind_favorite_archive', { default: 'Favourite archive' });
+        return kind.replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
+    }
+
     let aggregate = $derived(buildGlobalProgressSummary(activeJobs, rowsByKind, analysisStatus, nowTs, t, kindLabel, serverCounts));
 
     $effect(() => {
@@ -154,7 +174,7 @@
                      fixed fill would read as a share done. -->
                 {#if aggregate.determinate && aggregate.percent !== null}
                     <div
-                        class="h-2 w-full bg-accent-soft rounded-full overflow-hidden relative"
+                        class="h-2 w-full bg-track rounded-full overflow-hidden relative"
                         role="progressbar"
                         aria-label={aggregate.progressLabel ?? aggregate.headline}
                         aria-valuemin={0}
@@ -189,6 +209,9 @@
                                         · {presentation.capacityLabel}
                                     {/if}
                                 </p>
+                                {#if presentation.progressLabel}
+                                    <p class="mt-1 text-3xs font-semibold text-muted">{presentation.progressLabel}</p>
+                                {/if}
                                 {#if presentation.batchLabel || presentation.blockerLabel || presentation.candidateLabel}
                                     <p class="mt-1 text-3xs font-semibold {presentation.blockerLabel ? 'text-status-attention' : 'text-muted'}">
                                         {presentation.blockerLabel ?? presentation.batchLabel}

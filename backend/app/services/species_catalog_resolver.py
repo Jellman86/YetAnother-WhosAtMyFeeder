@@ -74,6 +74,7 @@ class SpeciesCatalogResolver:
         self._path = path
         self._lock = threading.Lock()
         self._cache_key: Optional[tuple[int, int]] = None
+        self._loaded_path: Optional[Path] = None
         # model_sha256 -> {output_index -> _OutputEntry}; artifact ids for
         # models with no mapped outputs are still recorded so gaps resolve to
         # the artifact rather than to nothing.
@@ -105,14 +106,15 @@ class SpeciesCatalogResolver:
         return Path(self._path or default_catalog_path())
 
     def _ensure_loaded(self) -> bool:
+        path = self._resolved_path().resolve()
         try:
-            stat = self._resolved_path().stat()
+            stat = path.stat()
             cache_key = (stat.st_mtime_ns, stat.st_size)
         except OSError:
             return False
 
         with self._lock:
-            if cache_key == self._cache_key:
+            if cache_key == self._cache_key and self._loaded_path == path:
                 return True
             try:
                 self._load()
@@ -120,6 +122,7 @@ class SpeciesCatalogResolver:
                 log.warning("Species catalogue unreadable for resolution", error=str(error))
                 return False
             self._cache_key = cache_key
+            self._loaded_path = path
             return True
 
     def _load(self) -> None:
@@ -165,14 +168,20 @@ class SpeciesCatalogResolver:
                 )
 
             accepted: dict[int, set[str]] = {}
+            authoritative_species: set[int] = set()
+            concept_columns = {row[1] for row in connection.execute("PRAGMA table_info(species_concepts)")}
+            provider_column = "c.provider" if "provider" in concept_columns else "NULL"
             # Species only. The genera, families and orders above them are catalogue taxa too, but a
             # name resolving to one of those would be a new kind of identity for history rows; that
             # change is made deliberately, not as a side effect of adding a classification.
-            for species_id, scientific in connection.execute(
-                "SELECT c.species_id, c.scientific_name FROM species_concepts c"
+            for species_id, scientific, provider in connection.execute(
+                f"SELECT c.species_id, c.scientific_name, {provider_column} FROM species_concepts c"
                 " JOIN species s ON s.species_id = c.species_id WHERE s.rank = 'species'"
             ):
-                accepted.setdefault(int(species_id), set()).add(str(scientific).casefold())
+                sid = int(species_id)
+                accepted.setdefault(sid, set()).add(str(scientific).casefold())
+                if provider is None or str(provider) != "google-speciesnet":
+                    authoritative_species.add(sid)
             for species_id, alias in connection.execute(
                 "SELECT species_id, alias FROM species_aliases WHERE resolution = 'resolved' AND species_id IS NOT NULL"
             ):
@@ -180,13 +189,20 @@ class SpeciesCatalogResolver:
         finally:
             connection.close()
 
-        name_to_species: dict[str, Optional[int]] = {}
+        candidates_by_name: dict[str, set[int]] = {}
         for species_id, names in accepted.items():
             for name in names:
-                if name not in name_to_species:
-                    name_to_species[name] = species_id
-                elif name_to_species[name] != species_id:
-                    name_to_species[name] = None
+                candidates_by_name.setdefault(name, set()).add(species_id)
+
+        name_to_species: dict[str, Optional[int]] = {}
+        for name, candidates in candidates_by_name.items():
+            if len(candidates) == 1:
+                name_to_species[name] = next(iter(candidates))
+            else:
+                # Model-only concepts (google-speciesnet) never shadow a single authoritative
+                # taxonomy concept (IOC / Catalogue of Life) holding that name or synonym.
+                authoritative = candidates & authoritative_species
+                name_to_species[name] = next(iter(authoritative)) if len(authoritative) == 1 else None
 
         self._artifact_ids = artifact_ids
         self._artifact_sha_by_id = artifact_sha_by_id
@@ -243,19 +259,26 @@ class SpeciesCatalogResolver:
             self._group_snapshot = MappingProxyType({})
             self._group_vectors = MappingProxyType({})
             self._cache_key = None
+            self._loaded_path = None
 
     def warm_output_groups(self) -> bool:
         """Publish a complete fresh snapshot; callers run this off the event loop."""
         self.invalidate_output_groups()
+        path = self._resolved_path().resolve()
         with self._lock:
             try:
-                stat = self._resolved_path().stat()
+                stat = path.stat()
                 self._load()
                 self._cache_key = (stat.st_mtime_ns, stat.st_size)
+                self._loaded_path = path
                 return True
             except (OSError, ValueError, sqlite3.Error) as error:
                 log.warning("Catalogue output groups unavailable", error_type=type(error).__name__)
                 return False
+
+    def is_loaded(self) -> bool:
+        """Whether the name/species snapshot for the current catalogue path is in memory."""
+        return self._cache_key is not None and self._loaded_path == self._resolved_path().resolve()
 
     def refresh_output_groups_for(self, path: Path) -> bool:
         """Refresh only the singleton's own catalogue after a committed write."""
@@ -337,8 +360,17 @@ class SpeciesCatalogResolver:
 
     def cached_species_id_for_name(self, scientific_name: Optional[str]) -> Optional[int]:
         """Exact scientific-name identity from the loaded snapshot with no I/O; ambiguous names resolve nothing."""
+        if not self.is_loaded():
+            return None
         name = str(scientific_name or "").strip()
         return self._name_to_species.get(name.casefold()) if name else None
+
+    def cached_accepted_scientific_names(self, scientific_name: Optional[str]) -> frozenset[str]:
+        """Every name the loaded snapshot accepts for this species, casefolded, with no I/O."""
+        species_id = self.cached_species_id_for_name(scientific_name)
+        if species_id is None:
+            return frozenset()
+        return frozenset(self._accepted_names.get(species_id, set()))
 
     def cached_species_id_for_recorded_output(self, output_index: int | None, label: str) -> int | None:
         """Find a recorded reading's species when every matching artifact agrees on the label and output."""

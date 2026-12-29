@@ -9,7 +9,7 @@ import structlog
 from pathlib import Path
 
 from app.utils.diagnostic_redaction import safe_error_message
-from app.models.classifier_status import ClassifierStatusResponse
+from app.models.classifier_status import ClassifierStatusResponse, visitor_classifier_status
 from app.services.classifier_service import get_classifier
 from app.services.provider_revalidation import ProviderValidationStatus, provider_revalidation
 from app.services.personalization_service import personalization_service
@@ -154,7 +154,7 @@ async def classifier_status(
     except Exception as exc:
         log.warning("Failed to load personalization status summary", error=safe_error_message(exc))
 
-    return ClassifierStatusResponse.model_validate(status)
+    return ClassifierStatusResponse.model_validate(status if auth.is_owner else visitor_classifier_status(status))
 
 
 @router.get("/provider-validation", response_model=ProviderValidationStatus)

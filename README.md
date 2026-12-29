@@ -3,13 +3,13 @@
   <img src="apps/ui/public/pwa-192x192.png" alt="YA-WAMF app icon" width="96">
 </p>
 <h1 align="center">Yet Another WhosAtMyFeeder (YA-WAMF)</h1>
-<p align="center"><strong>AI-powered bird feeder classification for Frigate NVR</strong></p>
+<p align="center"><strong>Self-hosted AI bird and garden wildlife identification for Frigate NVR</strong></p>
 
 > [!IMPORTANT]
-> **The v2.26 releases (v2.26.0 and its v2.26.1, v2.26.2 and v2.26.3 fixes) are the last of the split `wamf-backend` and `wamf-frontend` images.**
-> From v2.27.0, releases use the single-container deployment only.
+> **v2.26.5 is the last release of the split `wamf-backend` and `wamf-frontend` images.**
+> From v2.27.0 YA-WAMF is published as a single container only, and the split images no longer update.
 > If you still run the two-container layout, follow the
-> [split-to-monolith migration](docs/setup/migrate-split-to-monolith.md) before updating past v2.26.
+> [split-to-monolith migration](docs/setup/migrate-split-to-monolith.md).
 > Reuse your existing mounts to carry over your settings and history.
 
 <p align="center">
@@ -18,13 +18,15 @@
   <a href="https://yetanotherwhosatmyfeeder.pownet.uk">Live Demo</a>
 </p>
 
-YA-WAMF identifies birds in [Frigate NVR](https://frigate.video/) events using local models.
-It keeps photographs and visit history, can match BirdNET-Go calls, and offers a read-only
-view you can share.
+YA-WAMF identifies birds and garden wildlife in [Frigate NVR](https://frigate.video/) events using
+local ONNX, OpenVINO (Intel CPU/GPU/NPU), CUDA, and TensorFlow Lite models. It keeps photographs
+and visit history, matches [BirdNET-Go](docs/integrations/birdnet-go.md) calls, integrates with
+[Home Assistant](docs/integrations/home-assistant.md), and offers a read-only guest view you can
+share.
 
-This branch documents the current development build. For published behavior and upgrade notes,
-see the [latest stable release](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/releases/latest).
-New development features require a matching `dev` image.
+For published behavior and upgrade notes, see the
+[latest stable release](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/releases/latest).
+Unreleased features on `dev` require a matching `dev` image.
 
 <p align="center">
   <img src="docs/images/dashboard.png" alt="Full dashboard with sidebar navigation, visit and heard-call counts, a field log, review queue, camera activity and recent visitors" width="100%">
@@ -121,8 +123,8 @@ The [documentation hub](docs/index.md) routes you to the task you need:
 To update a Compose-managed installation, back up `/config` and `/data`, read the release's
 upgrade notes, then pull and recreate the service with the same volumes. Do not delete history
 or reset settings to try a different model. Existing split installations should follow the
-[migration guide](docs/setup/migrate-split-to-monolith.md) before updating past v2.26, the last
-release series of the split images.
+[migration guide](docs/setup/migrate-split-to-monolith.md) before updating past v2.26.5, the last
+release of the split images.
 
 ## Live instance and project
 

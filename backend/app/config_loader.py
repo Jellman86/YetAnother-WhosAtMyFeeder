@@ -1,6 +1,7 @@
 import json
 import os
 import secrets as secrets_lib
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -80,7 +81,7 @@ def _legacy_switch_on(value: Any) -> bool:
     return value is not False and str(value).strip().lower() != "false"
 
 
-def migrate_imported_media_controls(config: dict[str, Any]) -> None:
+def migrate_imported_media_controls(config: dict[str, Any], *, origin: str = "the restored backup") -> None:
     """Apply the same one-time media migration to a restored backup (#622).
 
     A backup taken before the upgrade carries the removed switches and no marker; restored as it
@@ -89,12 +90,15 @@ def migrate_imported_media_controls(config: dict[str, Any]) -> None:
     media = config.get("media_cache")
     if not isinstance(media, dict):
         return
-    frigate = config.get("frigate")
-    if not isinstance(frigate, dict):
-        frigate = {}
+    if "frigate" not in config:
+        frigate: dict[str, Any] = {}
         config["frigate"] = frigate
+    else:
+        frigate = config["frigate"]
+        if not isinstance(frigate, dict):
+            return
     legacy = {key: _legacy_switch_on(media.pop(key)) for key in list(LEGACY_MEDIA_SWITCH_ENV) if key in media}
-    _migrate_media_storage_controls(media, frigate, legacy, origin="the restored backup")
+    _migrate_media_storage_controls(media, frigate, legacy, origin=origin)
 
 
 RETIRED_MEDIA_SWITCH_HINT = (
@@ -168,6 +172,8 @@ CLASSIFICATION_ENV_OVERRIDES: dict[str, tuple[str, ...]] = {
     "video_classification_frames": ("CLASSIFICATION__VIDEO_CLASSIFICATION_FRAMES",),
     "strict_non_finite_output": ("CLASSIFICATION__STRICT_NON_FINITE_OUTPUT", "CLASSIFIER_STRICT_NON_FINITE_OUTPUT"),
     "inference_provider": ("CLASSIFICATION__INFERENCE_PROVIDER", "CLASSIFICATION__USE_CUDA"),
+    "secondary_model_id": ("CLASSIFICATION__SECONDARY_MODEL_ID",),
+    "secondary_model_idle_unload_seconds": ("CLASSIFICATION__SECONDARY_MODEL_IDLE_UNLOAD_SECONDS",),
     "image_execution_mode": ("CLASSIFICATION__IMAGE_EXECUTION_MODE",),
     "live_worker_count": ("CLASSIFICATION__LIVE_WORKER_COUNT",),
     "background_worker_count": ("CLASSIFICATION__BACKGROUND_WORKER_COUNT",),
@@ -199,6 +205,152 @@ def _visit_settings(data: dict[str, Any]) -> VisitSettings:
     except ValidationError as error:
         log.warning("visit_gap_invalid_using_default", error=str(error), default=VisitSettings().gap_seconds)
         return VisitSettings()
+
+
+def _parse_secondary_model_idle_unload_seconds(raw: Any, *, source: str) -> int:
+    """Parse secondary_model_idle_unload_seconds defensively so a mistyped value never blocks boot."""
+    default = 90
+    if isinstance(raw, bool):
+        log.warning(
+            "secondary_model_idle_unload_invalid_using_default",
+            source=source,
+            value=raw,
+            default=default,
+        )
+        return default
+    if isinstance(raw, float):
+        if not raw.is_integer():
+            log.warning(
+                "secondary_model_idle_unload_invalid_using_default",
+                source=source,
+                value=raw,
+                default=default,
+            )
+            return default
+        parsed = int(raw)
+    elif isinstance(raw, int):
+        parsed = raw
+    elif isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            log.warning(
+                "secondary_model_idle_unload_invalid_using_default",
+                source=source,
+                value=raw,
+                default=default,
+            )
+            return default
+        try:
+            parsed = int(text)
+        except ValueError:
+            log.warning(
+                "secondary_model_idle_unload_invalid_using_default",
+                source=source,
+                value=raw,
+                default=default,
+            )
+            return default
+    else:
+        log.warning(
+            "secondary_model_idle_unload_invalid_using_default",
+            source=source,
+            value=raw,
+            default=default,
+        )
+        return default
+
+    if parsed < -1 or parsed > 86400:
+        log.warning(
+            "secondary_model_idle_unload_out_of_range_using_default",
+            source=source,
+            value=parsed,
+            default=default,
+        )
+        return default
+    return parsed
+
+
+def _parse_camera_offline_bool(raw: Any, *, field: str, default: bool, source: str) -> bool:
+    """Parse a camera offline boolean setting defensively so a mistyped value never blocks boot."""
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, str):
+        normalized = raw.strip().lower()
+        if normalized in {"true", "1"}:
+            return True
+        if normalized in {"false", "0"}:
+            return False
+    log.warning(
+        "camera_offline_bool_invalid_using_default",
+        field=field,
+        source=source,
+        value=raw,
+        default=default,
+    )
+    return default
+
+
+def _parse_camera_offline_grace_seconds(raw: Any, *, source: str) -> int:
+    """Parse camera_offline_grace_seconds defensively so a mistyped value never blocks boot."""
+    default = 120
+    if isinstance(raw, bool):
+        log.warning(
+            "camera_offline_grace_seconds_invalid_using_default",
+            source=source,
+            value=raw,
+            default=default,
+        )
+        return default
+    if isinstance(raw, float):
+        if not raw.is_integer():
+            log.warning(
+                "camera_offline_grace_seconds_invalid_using_default",
+                source=source,
+                value=raw,
+                default=default,
+            )
+            return default
+        parsed = int(raw)
+    elif isinstance(raw, int):
+        parsed = raw
+    elif isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            log.warning(
+                "camera_offline_grace_seconds_invalid_using_default",
+                source=source,
+                value=raw,
+                default=default,
+            )
+            return default
+        try:
+            parsed = int(text)
+        except ValueError:
+            log.warning(
+                "camera_offline_grace_seconds_invalid_using_default",
+                source=source,
+                value=raw,
+                default=default,
+            )
+            return default
+    else:
+        log.warning(
+            "camera_offline_grace_seconds_invalid_using_default",
+            source=source,
+            value=raw,
+            default=default,
+        )
+        return default
+
+    if parsed < 30 or parsed > 3600:
+        log.warning(
+            "camera_offline_grace_seconds_out_of_range_using_default",
+            source=source,
+            value=parsed,
+            default=default,
+        )
+        return default
+    return parsed
 
 
 def _classification_overridden_by_env(key: str) -> bool:
@@ -235,6 +387,221 @@ def _legacy_config_implies_completed_setup(file_data: Any) -> bool:
     # Fresh containers may contain only auto-persisted auth secrets. Older real
     # configs have at least one app settings section beyond those secrets.
     return any(key != "auth" for key in file_data)
+
+
+def _migrate_classification_use_cuda(classification_data: dict[str, Any]) -> None:
+    """Back-compat mapping for older configs predating the inference_provider selector."""
+    if "inference_provider" not in classification_data and "use_cuda" in classification_data:
+        classification_data["inference_provider"] = "cuda" if bool(classification_data.get("use_cuda")) else "cpu"
+
+
+def _migrate_llm_legacy_prompts(llm_data: dict[str, Any]) -> None:
+    """Upgrade untouched legacy LLM default prompt templates to the paragraph defaults."""
+    if llm_data.get("analysis_prompt_template") == LEGACY_DEFAULT_AI_ANALYSIS_PROMPT:
+        llm_data["analysis_prompt_template"] = DEFAULT_AI_ANALYSIS_PROMPT
+    if llm_data.get("conversation_prompt_template") == LEGACY_DEFAULT_AI_CONVERSATION_PROMPT:
+        llm_data["conversation_prompt_template"] = DEFAULT_AI_CONVERSATION_PROMPT
+
+
+def _migrate_color_theme_default(appearance_data: dict[str, Any]) -> None:
+    """Migrate the legacy teal 'default' colour theme to 'bluetit' once."""
+    if not appearance_data.get("color_theme_default_migrated"):
+        if appearance_data.get("color_theme") == "default":
+            appearance_data["color_theme"] = "bluetit"
+        appearance_data["color_theme_default_migrated"] = True
+
+
+def _legacy_enrichment_summary_source(species_info_source: Any) -> str:
+    if species_info_source == "wikipedia":
+        return "wikipedia"
+    return "inaturalist"
+
+
+def migrate_legacy_config_dict(config: dict[str, Any], *, origin: str = "the restored backup") -> None:
+    """Apply the same legacy config migrations as startup before validating an imported backup."""
+    migrate_imported_media_controls(config, origin=origin)
+
+    classification = config.get("classification")
+    if isinstance(classification, dict):
+        _migrate_classification_use_cuda(classification)
+
+    llm = config.get("llm")
+    if isinstance(llm, dict):
+        _migrate_llm_legacy_prompts(llm)
+
+    telemetry = config.get("telemetry")
+    if isinstance(telemetry, dict):
+        for key, value in list(telemetry.items()):
+            if key.endswith("url") and isinstance(value, str):
+                telemetry[key] = telemetry_service_url(value)
+
+    notifications = config.get("notifications")
+    if isinstance(notifications, dict):
+        filters = notifications.get("filters")
+        if isinstance(filters, dict):
+            filters["species_mode"] = _infer_notification_species_mode(filters)
+
+    auth = config.get("auth")
+    if isinstance(auth, dict):
+        if "initial_setup_complete" not in auth:
+            auth["initial_setup_complete"] = _legacy_config_implies_completed_setup(config)
+    elif "auth" not in config:
+        config["auth"] = {"initial_setup_complete": _legacy_config_implies_completed_setup(config)}
+
+    if "species_info_source" in config and "enrichment" not in config:
+        config["enrichment"] = {"summary_source": _legacy_enrichment_summary_source(config.get("species_info_source"))}
+
+    appearance = config.get("appearance")
+    if isinstance(appearance, dict):
+        _migrate_color_theme_default(appearance)
+    elif "appearance" not in config:
+        config["appearance"] = {"color_theme_default_migrated": True}
+
+
+_FLAT_ENV_SECTIONS: tuple[str, ...] = (
+    "frigate",
+    "maintenance",
+    "media_cache",
+    "birdweather",
+    "ha_weather",
+    "ebird",
+    "inaturalist",
+    "enrichment",
+    "llm",
+    "telemetry",
+    "accessibility",
+    "auth",
+    "public_access",
+    "system",
+    "appearance",
+    "visits",
+)
+
+_NOTIFICATION_TOP_ENV_KEYS: frozenset[str] = frozenset(
+    {
+        "notification_language",
+        "instance_url",
+        "link_target",
+        "mode",
+        "notify_on_insert",
+        "notify_on_update",
+        "delay_until_video",
+        "video_fallback_timeout",
+        "notification_cooldown_minutes",
+        "camera_offline_enabled",
+        "camera_offline_grace_seconds",
+        "camera_offline_notify_recovery",
+    }
+)
+
+_TOP_LEVEL_ENV_MAP: dict[str, str] = {
+    "species_info_source": "SPECIES_INFO__SOURCE",
+    "date_format": "DISPLAY__DATE_FORMAT",
+    "time_format": "DISPLAY__TIME_FORMAT",
+}
+
+
+def _environment_variables_by_field(config: dict[str, Any], env: Mapping[str, str]) -> dict[str, str]:
+    """The variable that is set for each dotted config field, for the fields one is set for."""
+    pinned: dict[str, str] = {}
+
+    for field, env_key in _TOP_LEVEL_ENV_MAP.items():
+        if field in config and env_key in env:
+            pinned[field] = env_key
+
+    for section in _FLAT_ENV_SECTIONS:
+        section_data = config.get(section)
+        if not isinstance(section_data, dict):
+            continue
+        prefix = section.upper()
+        for key in section_data:
+            if section == "frigate" and key == "camera_audio_mapping":
+                continue
+            if section == "auth" and key == "session_version":
+                continue
+            env_key = f"{prefix}__{key.upper()}"
+            if env_key in env:
+                pinned[f"{section}.{key}"] = env_key
+
+    classification = config.get("classification")
+    if isinstance(classification, dict):
+        for key in classification:
+            names = [name for name in CLASSIFICATION_ENV_OVERRIDES.get(key, ()) if name in env]
+            if key == "inference_provider" and names and not env[names[0]]:
+                # An empty provider falls through to the older variable, as it does when loading.
+                names.reverse()
+            if names:
+                env_key = names[0]
+                pinned[f"classification.{key}"] = env_key
+
+    notifications = config.get("notifications")
+    if isinstance(notifications, dict):
+        for sub in ("discord", "pushover", "telegram", "email"):
+            sub_data = notifications.get(sub)
+            if not isinstance(sub_data, dict):
+                continue
+            for key in sub_data:
+                env_key = f"NOTIFICATIONS__{sub.upper()}__{key.upper()}"
+                if env_key in env:
+                    pinned[f"notifications.{sub}.{key}"] = env_key
+        for key in _NOTIFICATION_TOP_ENV_KEYS:
+            env_key = f"NOTIFICATIONS__{key.upper()}"
+            if key in notifications and env_key in env:
+                pinned[f"notifications.{key}"] = env_key
+
+    return pinned
+
+
+def find_env_overridden_fields(config: dict[str, Any], environ: Mapping[str, str] | None = None) -> list[str]:
+    """Return dotted config field paths currently pinned by environment variables.
+
+    Environment variables take precedence over config.json on startup, so an
+    import reports any overlapping fields to the owner.
+    """
+    return sorted(_environment_variables_by_field(config, os.environ if environ is None else environ))
+
+
+def _field_value(config: dict[str, Any], dotted_field: str) -> Any:
+    value: Any = config
+    for part in dotted_field.split("."):
+        value = value.get(part) if isinstance(value, dict) else None
+    return value
+
+
+def _as_saved(field: str, value: Any) -> Any:
+    """A value as a save would write it, so tidying alone is not a change.
+
+    Only addresses and names that a save trims are trimmed here. A password, a broker name or a
+    Frigate topic is used exactly as it is set, so a space or slash there is a real difference.
+    """
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        return value
+    if field.endswith("_url"):
+        return value.strip().rstrip("/")
+    if field == "frigate.refill_topic" or (field.startswith("ha_weather.") and field.endswith("_entity")):
+        return value.strip()
+    return value
+
+
+def find_settings_undone_at_restart(
+    current: dict[str, Any], at_start: dict[str, Any], environ: Mapping[str, str] | None = None
+) -> list[str]:
+    """Name the environment variables whose value will replace a choice made since the app started.
+
+    ``at_start`` is the configuration as it was loaded, so for a field with a variable set it holds
+    that variable's value. The stock Compose file sets the Frigate and broker addresses, which is
+    how an address corrected in the setup wizard was lost at the next container update.
+    """
+    env = os.environ if environ is None else environ
+    return sorted(
+        {
+            env_key
+            for field, env_key in _environment_variables_by_field(current, env).items()
+            if _as_saved(field, _field_value(current, field)) != _as_saved(field, _field_value(at_start, field))
+        }
+    )
 
 
 def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
@@ -404,6 +771,15 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
         "ai_pricing_json": os.environ.get("CLASSIFICATION__AI_PRICING_JSON", "[]"),
         "max_classification_results": int(os.environ.get("CLASSIFICATION__MAX_CLASSIFICATION_RESULTS", "5")),
         "bird_crop_source_priority": os.environ.get("CLASSIFICATION__BIRD_CROP_SOURCE_PRIORITY", "frigate_hints_first"),
+        "secondary_model_id": (os.environ.get("CLASSIFICATION__SECONDARY_MODEL_ID") or "").strip() or None,
+        "secondary_model_idle_unload_seconds": (
+            _parse_secondary_model_idle_unload_seconds(
+                os.environ["CLASSIFICATION__SECONDARY_MODEL_IDLE_UNLOAD_SECONDS"],
+                source="env",
+            )
+            if "CLASSIFICATION__SECONDARY_MODEL_IDLE_UNLOAD_SECONDS" in os.environ
+            else 90
+        ),
     }
 
     # Media cache settings
@@ -569,6 +945,34 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
         "delay_until_video": os.environ.get("NOTIFICATIONS__DELAY_UNTIL_VIDEO", "false").lower() == "true",
         "video_fallback_timeout": int(os.environ.get("NOTIFICATIONS__VIDEO_FALLBACK_TIMEOUT", "45")),
         "notification_cooldown_minutes": int(os.environ.get("NOTIFICATIONS__NOTIFICATION_COOLDOWN_MINUTES", "0")),
+        "camera_offline_enabled": (
+            _parse_camera_offline_bool(
+                os.environ["NOTIFICATIONS__CAMERA_OFFLINE_ENABLED"],
+                field="camera_offline_enabled",
+                default=False,
+                source="env",
+            )
+            if "NOTIFICATIONS__CAMERA_OFFLINE_ENABLED" in os.environ
+            else False
+        ),
+        "camera_offline_grace_seconds": (
+            _parse_camera_offline_grace_seconds(
+                os.environ["NOTIFICATIONS__CAMERA_OFFLINE_GRACE_SECONDS"],
+                source="env",
+            )
+            if "NOTIFICATIONS__CAMERA_OFFLINE_GRACE_SECONDS" in os.environ
+            else 120
+        ),
+        "camera_offline_notify_recovery": (
+            _parse_camera_offline_bool(
+                os.environ["NOTIFICATIONS__CAMERA_OFFLINE_NOTIFY_RECOVERY"],
+                field="camera_offline_notify_recovery",
+                default=True,
+                source="env",
+            )
+            if "NOTIFICATIONS__CAMERA_OFFLINE_NOTIFY_RECOVERY" in os.environ
+            else True
+        ),
     }
 
     # Accessibility settings
@@ -660,17 +1064,16 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
                         maintenance_data[key] = value
 
             if "classification" in file_data:
-                cls_file = file_data["classification"]
-                if "inference_provider" not in cls_file and "use_cuda" in cls_file:
-                    # Back-compat mapping for older configs (pre-provider selector).
-                    cls_file = dict(cls_file)
-                    cls_file["inference_provider"] = "cuda" if bool(cls_file.get("use_cuda")) else "cpu"
+                cls_file = dict(file_data["classification"])
+                _migrate_classification_use_cuda(cls_file)
                 for key, value in cls_file.items():
                     if value is None:  # Guard against null values in config
                         continue
                     # Keep env vars authoritative for explicitly supported classification overrides.
                     if _classification_overridden_by_env(key):
                         continue
+                    if key == "secondary_model_idle_unload_seconds":
+                        value = _parse_secondary_model_idle_unload_seconds(value, source="config.json")
                     classification_data[key] = value
 
             if "media_cache" in file_data:
@@ -736,10 +1139,7 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
 
             # If the user never customized prompts and is still on our legacy defaults,
             # upgrade them to the newer paragraph-based defaults.
-            if llm_data.get("analysis_prompt_template") == LEGACY_DEFAULT_AI_ANALYSIS_PROMPT:
-                llm_data["analysis_prompt_template"] = DEFAULT_AI_ANALYSIS_PROMPT
-            if llm_data.get("conversation_prompt_template") == LEGACY_DEFAULT_AI_CONVERSATION_PROMPT:
-                llm_data["conversation_prompt_template"] = DEFAULT_AI_CONVERSATION_PROMPT
+            _migrate_llm_legacy_prompts(llm_data)
 
             if "telemetry" in file_data:
                 for key, value in file_data["telemetry"].items():
@@ -826,6 +1226,31 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
                     env_key = "NOTIFICATIONS__NOTIFICATION_COOLDOWN_MINUTES"
                     if env_key not in os.environ:
                         notifications_data["notification_cooldown_minutes"] = n_file["notification_cooldown_minutes"]
+                if "camera_offline_enabled" in n_file:
+                    env_key = "NOTIFICATIONS__CAMERA_OFFLINE_ENABLED"
+                    if env_key not in os.environ:
+                        notifications_data["camera_offline_enabled"] = _parse_camera_offline_bool(
+                            n_file["camera_offline_enabled"],
+                            field="camera_offline_enabled",
+                            default=False,
+                            source="config.json",
+                        )
+                if "camera_offline_grace_seconds" in n_file:
+                    env_key = "NOTIFICATIONS__CAMERA_OFFLINE_GRACE_SECONDS"
+                    if env_key not in os.environ:
+                        notifications_data["camera_offline_grace_seconds"] = _parse_camera_offline_grace_seconds(
+                            n_file["camera_offline_grace_seconds"],
+                            source="config.json",
+                        )
+                if "camera_offline_notify_recovery" in n_file:
+                    env_key = "NOTIFICATIONS__CAMERA_OFFLINE_NOTIFY_RECOVERY"
+                    if env_key not in os.environ:
+                        notifications_data["camera_offline_notify_recovery"] = _parse_camera_offline_bool(
+                            n_file["camera_offline_notify_recovery"],
+                            field="camera_offline_notify_recovery",
+                            default=True,
+                            source="config.json",
+                        )
 
             if "accessibility" in file_data:
                 for k, v in file_data["accessibility"].items():
@@ -873,12 +1298,7 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
                 species_info_source = file_data["species_info_source"]
                 # Back-compat: if enrichment isn't explicitly configured, map species_info_source to summary source.
                 if "enrichment" not in file_data and "ENRICHMENT__SUMMARY_SOURCE" not in os.environ:
-                    if species_info_source == "inat":
-                        enrichment_data["summary_source"] = "inaturalist"
-                    elif species_info_source == "wikipedia":
-                        enrichment_data["summary_source"] = "wikipedia"
-                    else:
-                        enrichment_data["summary_source"] = "inaturalist"
+                    enrichment_data["summary_source"] = _legacy_enrichment_summary_source(species_info_source)
 
             if "date_format" in file_data and "DISPLAY__DATE_FORMAT" not in os.environ:
                 date_format = file_data["date_format"]
@@ -896,10 +1316,8 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
     # deliberate later choice of the teal "default" theme is preserved (the marker is
     # persisted via Settings.save). An explicit APPEARANCE__COLOR_THEME env var is
     # always authoritative and never migrated.
-    if "APPEARANCE__COLOR_THEME" not in os.environ and not appearance_data.get("color_theme_default_migrated"):
-        if appearance_data.get("color_theme") == "default":
-            appearance_data["color_theme"] = "bluetit"
-        appearance_data["color_theme_default_migrated"] = True
+    if "APPEARANCE__COLOR_THEME" not in os.environ:
+        _migrate_color_theme_default(appearance_data)
 
     _migrate_media_storage_controls(media_cache_data, frigate_data, legacy_media_switches)
 

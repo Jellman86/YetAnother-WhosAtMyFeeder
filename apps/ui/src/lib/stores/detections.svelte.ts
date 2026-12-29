@@ -8,8 +8,10 @@ import {
 import { logger } from '../utils/logger';
 import { getErrorMessage, isTransientRequestError } from '../utils/error-handling';
 import { toLocalYMD } from '../utils/date-only';
+import { isSameSpecies, namesAnotherSpecies } from '../utils/species-identity';
 import { StaleTracker } from '../utils/stale_tracker';
 import { refreshCoordinator } from './refresh_coordinator.svelte';
+import type { LiveLabelNames } from '../live-label-names';
 import type { AnalysisAnnouncements } from '../app/analysis-announcements';
 import { requestLanguage } from '../i18n/api-language.svelte';
 
@@ -25,37 +27,16 @@ function withoutLanguageBearingNames(patch: Partial<Detection>): Partial<Detecti
     return kept;
 }
 
-function normalizedSpeciesToken(value: string | null | undefined): string {
-    return typeof value === 'string' ? value.trim().toLowerCase() : '';
-}
-
-function isSameSpecies(existing: Partial<Detection> | undefined, incoming: Partial<Detection>): boolean {
-    if (!existing) return false;
-    if (existing.taxa_id != null && incoming.taxa_id != null) {
-        return existing.taxa_id === incoming.taxa_id;
-    }
-    const existingSci = normalizedSpeciesToken(existing.scientific_name);
-    const incomingSci = normalizedSpeciesToken(incoming.scientific_name);
-    if (existingSci && incomingSci) {
-        return existingSci === incomingSci;
-    }
-    const existingCat = normalizedSpeciesToken(existing.category_name);
-    const incomingCat = normalizedSpeciesToken(incoming.category_name);
-    if (existingCat && incomingCat) {
-        return existingCat === incomingCat;
-    }
-    return false;
-}
-
 function liveDetectionEntries(detection: Partial<Detection>): [string, unknown][] {
     return Object.entries(detection).filter(([key, value]) => !detailEvidenceFields.has(key) && value !== undefined);
 }
 
 interface FrameResult {
     score: number;
+    /** The classifier's own label; `names` holds what a reader is shown. */
     label: string;
+    names?: LiveLabelNames | null;
     thumb?: string | null;
-    frameIndex?: number | null;
 }
 
 /** The dashboard store's cancellation keys, distinct from every page's own. */
@@ -69,8 +50,6 @@ export interface ReclassificationProgress {
     strategy?: string | null;
     currentFrame: number;
     totalFrames: number;
-    frameIndex?: number | null;
-    clipTotal?: number | null;
     modelName?: string | null;
     ramUsage?: string | null;
     frameResults: FrameResult[];
@@ -123,6 +102,11 @@ export class DetectionsStore {
      */
     publicNarrowingEpoch = $state(0);
     patchMap = $state<Map<string, Partial<Detection>>>(new Map());
+    /**
+     * The last record the server moved to Garden after an identification named a bird the owner
+     * keeps. It has left the lists, so a page still showing it learns of the move here.
+     */
+    movedToGarden = $state.raw<Detection | null>(null);
 
     private MAX_ITEMS = 50;
     private MAX_RECLASSIFICATION_FRAMES = 240;
@@ -219,11 +203,11 @@ export class DetectionsStore {
     }
 
     /**
-     * The language on screen changed. The edits and live updates held stay, without the names they
-     * were written in, and the history is read again in the new language once, while a view shows
+     * The language on screen changed, or an owner renamed a species. The edits and live updates held
+     * stay, without the names they were written in, and the history is read again once, while a view shows
      * it; a read already in flight reads again when it lands. With no view open, the next one reads.
      */
-    languageChanged(): void {
+    namesChanged(): void {
         if (this.patchMap.size > 0) {
             this.patchMap = new Map([...this.patchMap].map(([eventId, patch]) => [eventId, withoutLanguageBearingNames(patch)]));
         }
@@ -241,6 +225,7 @@ export class DetectionsStore {
         this.detections = [];
         this.totalToday = 0;
         this.patchMap = new Map();
+        this.movedToGarden = null;
         if (hadHistory) this.markMutated();
     }
 
@@ -395,7 +380,7 @@ export class DetectionsStore {
         void this.refreshAfterOwnerEdit();
     }
 
-    updateDetection(updated: Detection, options?: { fromSse?: boolean }) {
+    updateDetection(updated: Detection, options?: { fromSse?: boolean; movedToGarden?: boolean }) {
         let effectiveUpdate = updated;
         const activeLanguage = requestLanguage();
         if (options?.fromSse && activeLanguage && activeLanguage !== 'en') {
@@ -403,24 +388,22 @@ export class DetectionsStore {
             const patchRow = this.patchMap.get(updated.frigate_event);
             const existing = patchRow ? { ...listRow, ...patchRow } : listRow;
             // SSE broadcasts raw stored DB names rather than per-viewer localized names.
-            // Keep our localized name when SSE describes the same species so a late broadcast
-            // after a manual tag or favorite does not flip the UI back to English.
-            if (isSameSpecies(existing, updated)) {
-                const preserved: Partial<Detection> = {};
-                if (existing?.common_name) preserved.common_name = existing.common_name;
-                if (existing?.audio_confirmed && updated.audio_confirmed && existing.audio_species) {
-                    preserved.audio_species = existing.audio_species;
-                }
-                if (Object.keys(preserved).length > 0) {
-                    effectiveUpdate = { ...updated, ...preserved };
-                }
+            // Unless the bird is known to have changed, leave the name out: what holds the
+            // reader's own name keeps it (here, or a page's own row through withLiveFields).
+            const kept: Partial<Detection> = {};
+            if (!namesAnotherSpecies(existing, updated)) kept.common_name = existing?.common_name || undefined;
+            if (isSameSpecies(existing, updated) && existing?.audio_confirmed && updated.audio_confirmed && existing.audio_species) {
+                kept.audio_species = existing.audio_species;
             }
+            effectiveUpdate = { ...updated, ...kept };
         }
         this.rememberPatch(effectiveUpdate);
         if (effectiveUpdate.is_hidden) {
+            if (options?.movedToGarden) this.movedToGarden = effectiveUpdate;
             this.removeDetection(effectiveUpdate.frigate_event, effectiveUpdate.detection_time);
             return;
         }
+        if (this.movedToGarden?.frigate_event === effectiveUpdate.frigate_event) this.movedToGarden = null;
 
         const index = this.detections.findIndex(d => d.frigate_event === effectiveUpdate.frigate_event);
         const definedEntries = liveDetectionEntries(effectiveUpdate);
@@ -524,10 +507,9 @@ export class DetectionsStore {
         frameScore: number,
         topLabel: string,
         frameThumb?: string | null,
-        frameIndex?: number | null,
-        clipTotal?: number | null,
         modelName?: string | null,
-        ramUsage?: string | null
+        ramUsage?: string | null,
+        topLabelNames?: LiveLabelNames | null
     ) {
         if (!eventId || typeof eventId !== 'string') return;
         const now = Date.now();
@@ -535,6 +517,8 @@ export class DetectionsStore {
         const existing = newMap.get(eventId);
         
         if (existing) {
+            // Never revive a completed overlay on a late/out-of-order progress frame.
+            if (existing.status === 'completed') return;
             const safeCurrentFrame = this.toSafeInt(currentFrame, existing.currentFrame, 0);
             const safeTotalFrames = this.toSafeInt(totalFrames, existing.totalFrames, 1);
             const boundedCurrentFrame = Math.min(this.MAX_RECLASSIFICATION_FRAMES, safeCurrentFrame);
@@ -553,26 +537,24 @@ export class DetectionsStore {
                 nextTotalFrames - 1,
                 Math.max(0, (boundedCurrentFrame > 0 ? boundedCurrentFrame : nextCurrentFrame) - 1)
             );
-            const nextFrameIndex = frameIndex ?? existing.frameIndex ?? null;
-            const nextClipTotal = clipTotal ?? existing.clipTotal ?? null;
             const nextModelName = modelName ?? existing.modelName ?? null;
             const nextRamUsage = ramUsage ?? existing.ramUsage ?? null;
             const previousFrame = existing.frameResults[slot];
             const safeFrameScore = Number.isFinite(frameScore) ? frameScore : 0;
             const safeTopLabel = typeof topLabel === 'string' ? topLabel : String(topLabel ?? '');
+            const nextTopLabelNames = topLabelNames ?? null;
+            const sameNames = JSON.stringify(previousFrame?.names ?? null) === JSON.stringify(nextTopLabelNames);
             const sameFrameResult = Boolean(
                 previousFrame &&
                 previousFrame.score === safeFrameScore &&
                 previousFrame.label === safeTopLabel &&
                 previousFrame.thumb === frameThumb &&
-                previousFrame.frameIndex === frameIndex
+                sameNames
             );
             if (
                 sameFrameResult &&
                 nextCurrentFrame === existing.currentFrame &&
                 nextTotalFrames === existing.totalFrames &&
-                nextFrameIndex === (existing.frameIndex ?? null) &&
-                nextClipTotal === (existing.clipTotal ?? null) &&
                 nextModelName === (existing.modelName ?? null) &&
                 nextRamUsage === (existing.ramUsage ?? null)
             ) {
@@ -587,15 +569,13 @@ export class DetectionsStore {
             frameResults[slot] = {
                 score: safeFrameScore,
                 label: safeTopLabel,
-                thumb: frameThumb,
-                frameIndex
+                names: topLabelNames ?? null,
+                thumb: frameThumb
             };
             newMap.set(eventId, {
                 ...existing,
                 currentFrame: nextCurrentFrame,
                 totalFrames: nextTotalFrames,
-                frameIndex: nextFrameIndex,
-                clipTotal: nextClipTotal,
                 modelName: nextModelName,
                 ramUsage: nextRamUsage,
                 frameResults,

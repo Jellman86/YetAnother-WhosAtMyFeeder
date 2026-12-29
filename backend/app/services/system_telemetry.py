@@ -226,6 +226,12 @@ class ProcessLoadSampler:
             queue.extend(sorted(children.get(current, [])))
         return ordered
 
+    _KNOWN_CHILD_WORKERS: tuple[tuple[str, str], ...] = (
+        ("app.services.crop_process_worker", "crop worker"),
+        ("app.services.garden_motion_worker", "garden motion worker"),
+        ("app.services.garden_worker", "garden worker"),
+    )
+
     def _identify(self, pid: int, comm: str) -> tuple[ProcessRole, str, str | None]:
         if pid == self._pid:
             return "main", "YA-WAMF", None
@@ -244,6 +250,9 @@ class ProcessLoadSampler:
                 else "other_child"
             )
             return role, worker_name or comm, None
+        for module_name, label in self._KNOWN_CHILD_WORKERS:
+            if module_name in cmdline:
+                return "other_child", label, None
         if comm == "ffmpeg":
             return "ffmpeg", "ffmpeg", None
         return "other_child", comm, None

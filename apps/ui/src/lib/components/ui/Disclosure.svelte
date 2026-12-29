@@ -12,15 +12,17 @@
         /** A short note after the label, such as what is chosen inside. */
         note?: string;
         open?: boolean;
+        /** Told the new state each time the reader opens or closes it, for content read only once open. */
+        ontoggle?: (open: boolean) => void;
         children: Snippet;
         class?: string;
         [data: `data-${string}`]: string | boolean | undefined;
     };
 
-    let { label, note, open = false, children, class: className = '', ...data }: Props = $props();
+    let { label, note, open = false, ontoggle, children, class: className = '', ...data }: Props = $props();
 </script>
 
-<details class="group {className}" {open} {...data}>
+<details class="group {className}" {open} ontoggle={(event) => ontoggle?.(event.currentTarget.open)} {...data}>
     <summary class="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-lg px-1 text-xs font-semibold text-muted hover:bg-surface-raised hover:text-strong focus-ring [&::-webkit-details-marker]:hidden">
         <span class="min-w-0 wrap-break-word">
             <!-- The space before the note is its own text node, so the compiler cannot trim it from the

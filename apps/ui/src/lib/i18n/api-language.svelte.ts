@@ -27,6 +27,9 @@ let changingTo = $state<SupportedLocale | null>(null);
 /** Answers to reads asked in `asking`, waiting for its words to reach the screen. */
 let held: { shown: Promise<void>; show: () => void } | null = null;
 
+/** How many times an owner gave a species another name, or took one back, on this page. */
+let renames = $state(0);
+
 export const apiLanguage = {
     /** The language the server is asked to name birds in now. */
     get current(): SupportedLocale | null {
@@ -42,8 +45,17 @@ export const apiLanguage = {
     /** The language being changed to, while its words and names load; null otherwise. */
     get changingTo(): SupportedLocale | null {
         return changingTo;
+    },
+    /** Moves on when a species is renamed: what is read under a language is read again under this. */
+    get renames(): number {
+        return renames;
     }
 };
+
+/** A species was renamed or given its original name back: every view showing names reads them again. */
+export function speciesRenamed(): void {
+    renames += 1;
+}
 
 /**
  * The language for a request going out now. Reading it never ties the caller to the language, so an
@@ -89,15 +101,19 @@ export function answerWait(): Promise<void> | null {
 }
 
 /**
- * Reads a view's server answers again when the language reads are asked in changes, once per
- * change. Call it while a component initialises; the first language is the one the view was read in.
+ * Reads a view's server answers again when the names in them change, once per change: the language
+ * reads are asked in, or a species an owner renamed. Call it while a component initialises; the
+ * first language is the one the view was read in.
  */
-export function rereadOnLanguageChange(reread: () => void): void {
+export function rereadWhenNamesChange(reread: () => void): void {
     let readIn = untrack(() => askedIn);
+    let readAfter = untrack(() => renames);
     $effect(() => {
         const language = askedIn;
-        if (language === readIn) return;
+        const renamed = renames;
+        if (language === readIn && renamed === readAfter) return;
         readIn = language;
+        readAfter = renamed;
         untrack(reread);
     });
 }

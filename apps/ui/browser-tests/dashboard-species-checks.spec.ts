@@ -49,6 +49,7 @@ async function serve(page: Page, served: Served): Promise<void> {
             return route.fulfill({ json: { bird: 'chicken', declared: true, moved: 8, skipped: 0, remaining: 0 } });
         }
         if (url.pathname === '/api/events/review-queue') return route.fulfill({ json: { items: [], total: 0 } });
+        if (url.pathname === '/api/garden/visits') return route.fulfill({ json: { visits: [], total: 0, capture_total: 0, awaiting_check: 0, limit: 4, offset: 0 } });
         if (url.pathname === '/api/events') return route.fulfill({ json: [] });
         // Supporting dashboard readings are unavailable; the panel depends only on the readings above.
         return route.fulfill({ status: 503, json: { detail: 'Supporting fixture reading unavailable.' } });
@@ -69,6 +70,26 @@ test('a flagged species is named in Needs your call with a link to the Leaderboa
 
     await card.getByRole('button', { name: 'Open the checks on the Leaderboard' }).click();
     await expect(page.locator('[data-navigated]')).toHaveText('/species?span=day#checks');
+});
+
+test('the hour turning between what was seen and what was heard is read again, never mixed', async ({ page }) => {
+    let reads = 0;
+    const served: Served = {
+        requests: [],
+        leaderboard: (route) => {
+            reads += 1;
+            // Asked just before the hour the first time, and after it like BirdNET's answer from then on.
+            return route.fulfill({ json: reads === 1 ? flagged : { ...cleared, window_start: '2026-11-01T13:00:00Z' } });
+        }
+    };
+    await serve(page, served);
+    await page.route((url) => url.pathname === '/api/audio/species', (route) =>
+        route.fulfill({ json: { span: 'day', window_start: '2026-11-01T13:00:00Z', window_end: '2026-11-02T12:00:01Z', species: [] } }));
+    await page.goto('/browser-tests/dashboard-species-checks.html?birdnet=on');
+    const card = page.locator('[data-dashboard-review-queue]');
+    await expect(card).toContainText(NOTHING_WAITING);
+    await expect(card).not.toContainText('Red Junglefowl');
+    expect(reads).toBe(2);
 });
 
 for (const [units, expected] of [['imperial', '31 mi'], ['british', '31 mi']] as const) {
@@ -180,4 +201,166 @@ test('a kept bird whose reload fails is not offered again, and the list is marke
     await expect(card.locator('[data-review-queue-checks-stale]')).toHaveText(STALE);
     await expect(card.locator('[data-spotlight-kept-bird]')).toHaveCount(0);
     expect(served.requests.filter((request) => request.startsWith('POST'))).toEqual(['POST /api/garden/domestic-birds/chicken/keep']);
+});
+
+test('waiting Garden captures appear in Needs your call and Unresolved even when bird visits are clear', async ({ page }) => {
+    const served: Served = { requests: [], leaderboard: (route) => route.fulfill({ json: cleared }) };
+    await serve(page, served);
+    const waitingVisit = {
+        id: 'garden-small-1',
+        kind: 'visit',
+        start_time: '2026-11-02T11:16:00Z',
+        end_time: '2026-11-02T11:16:00Z',
+        capture_count: 1,
+        representative: {
+            id: 'garden-small-1',
+            camera: 'greenhousecam',
+            frigate_label: 'animal',
+            observed_at: '2026-11-02T11:16:00Z',
+            status: 'pending',
+            reviewed_at: null,
+            snapshot_url: '/api/garden/garden-small-1/snapshot',
+            crop_url: null,
+            crop: null,
+            identification: null,
+            owner_identification: null,
+            domestic_route: null,
+            scientific_name: null,
+            source_kind: 'motion',
+            motion_source: null,
+            automatic_check: {
+                outcome: 'animal',
+                checked_at: '2026-11-02T11:16:05Z',
+                policy_version: 1,
+                decision_reason: 'crop_too_small',
+                domestic_candidate: null,
+                naming_score: null,
+                naming_threshold: null,
+                execution: null,
+                image_sha256: 'a'.repeat(64),
+                variant: '4.0.3a',
+                model_sha256: 'b'.repeat(64),
+                package_sha256: 'c'.repeat(64),
+                mass: { animal: 0.9, bird: 0, human: 0, non_animal: 0.05, other: 0.05 },
+                box_xywh: null,
+                devices: ['CPU']
+            },
+            automatic_check_overridden: false,
+            review_token: 'tok-1',
+            clip_event: null,
+            photo_kept: false,
+            clip_kept: false
+        }
+    };
+    await page.route((url) => url.pathname === '/api/garden/visits', (route) => {
+        const url = new URL(route.request().url());
+        if (url.searchParams.get('status') === 'needs_review') {
+            return route.fulfill({ json: { visits: [waitingVisit], total: 1, capture_total: 1, awaiting_check: 0, limit: 4, offset: 0 } });
+        }
+        return route.fulfill({ json: { visits: [waitingVisit], total: 1, capture_total: 1, awaiting_check: 0, limit: 24, offset: 0 } });
+    });
+    await page.route((url) => url.pathname === '/api/stats/daily-summary', (route) =>
+        route.fulfill({
+            json: {
+                window: 'rolling',
+                window_start: '2026-11-01T12:00:00Z',
+                window_end: '2026-11-02T12:00:00Z',
+                hourly_distribution: Array(24).fill(0),
+                hourly_visits: Array(24).fill(0),
+                camera_visits: [],
+                top_species: [],
+                latest_detection: null,
+                total_count: 0,
+                audio_confirmations: 0,
+                counted_birds: 0,
+                counted_captures: 0,
+                visit_count: 0,
+                unknown_visit_count: 0,
+                species_count: 0,
+                capture_count: 0,
+                unresolved_count: 0
+            }
+        })
+    );
+    await page.route((url) => url.pathname === '/api/visits', (route) =>
+        route.fulfill({ json: { visits: [], total: 0, capture_total: 0, gap_seconds: 60 } })
+    );
+    await page.route((url) => url.pathname === '/api/garden/garden-small-1/snapshot', (route) =>
+        route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"/>' })
+    );
+
+    await page.route((url) => url.pathname === '/api/garden/identification', (route) =>
+        route.fulfill({
+            json: {
+                country: 'GBR',
+                catalogue_ready: true,
+                busy: false,
+                error: null,
+                models: [
+                    { variant: '4.0.3a', installed: true, size_bytes: 223998782 },
+                    { variant: '4.0.3b', installed: true, size_bytes: 223999179 }
+                ],
+                preferred_provider: 'cpu',
+                last_execution: null,
+                saved_crops: null,
+                automatic_message: '',
+                llm_ready: true,
+                llm_label: 'openrouter · google/gemini-2.5-flash'
+            }
+        })
+    );
+    await page.route((url) => url.pathname === '/api/garden/garden-small-1/second-opinion', (route) =>
+        route.fulfill({
+            json: {
+                capture_id: 'garden-small-1',
+                source: 'ai',
+                model_label: 'openrouter · google/gemini-2.5-flash',
+                devices: [],
+                latency_ms: 420,
+                summary: 'Pale coat and upright ears indicate a domestic goat.',
+                candidates: [
+                    { name: 'Domestic Goat', scientific_name: 'Capra hircus', species_id: 4242, score: null, rank: 'species' }
+                ]
+            }
+        })
+    );
+    let namedPayload: unknown = null;
+    await page.route((url) => url.pathname === '/api/garden/garden-small-1/species', async (route) => {
+        namedPayload = route.request().postDataJSON();
+        return route.fulfill({
+            json: {
+                ...waitingVisit.representative,
+                status: 'confirmed',
+                owner_identification: {
+                    species_id: 4242,
+                    name: 'Domestic Goat',
+                    scientific_name: 'Capra hircus',
+                    changed_at: '2026-11-02T11:20:00Z'
+                }
+            }
+        });
+    });
+
+    await page.goto('/browser-tests/dashboard-species-checks.html');
+    const card = page.locator('[data-dashboard-review-queue]');
+    await expect(card.locator('[data-review-queue-count]')).toHaveText('1');
+    await expect(card.locator('[data-review-queue-garden="waiting"]')).toBeVisible();
+    await expect(card.locator('[data-review-queue-garden-reason]')).toContainText('Needs your call. The animal is too small in this photo to name reliably.');
+    await expect(card).not.toContainText(NOTHING_WAITING);
+    await expect(card.locator('[data-review-queue-visits-clear]')).toHaveCount(0);
+
+    const unresolved = page.locator('[data-day-bar-figure="unresolved"]');
+    await expect(unresolved).toContainText('1');
+    await expect(unresolved).not.toContainText('nothing needs your call');
+
+    // Work through the queue opens the guided Garden walkthrough modal right on the Dashboard (never navigating to Explorer).
+    await card.locator('[data-review-queue-garden-work-through]').click();
+    const modal = page.locator('[data-garden-review-queue-modal]');
+    await expect(modal).toBeVisible();
+    await expect(modal.locator('[data-garden-species-picker]')).toBeVisible();
+    await modal.locator('[data-garden-second-opinion-ai]').click();
+    await expect(modal.locator('[data-garden-second-opinion-summary]')).toContainText('domestic goat');
+    await modal.locator('[data-garden-second-opinion-apply="4242"]').click();
+    await expect(modal.locator('[data-garden-review-queue-done]')).toBeVisible();
+    expect(namedPayload).toEqual({ species_id: 4242, review_token: 'tok-1' });
 });

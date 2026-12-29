@@ -301,3 +301,56 @@ def test_a_models_unresolved_outputs_keep_their_own_labels(resolver):
     """An output the catalogue cannot identify may still be a bird; its label is all there is to go on."""
     assert resolver.unresolved_output_labels(MODEL_SHA) == ("Mystery bird",)
     assert resolver.unresolved_output_labels("f" * 64) is None
+
+
+def test_speciesnet_duplicate_concept_does_not_shadow_authoritative_synonym(catalog):
+    """A google-speciesnet concept carrying an older synonym must not make an IOC/CoL species ambiguous."""
+    with sqlite3.connect(catalog) as db:
+        db.execute("INSERT INTO species(species_id, rank, status) VALUES (7056, 'species', 'accepted')")
+        db.execute(
+            "INSERT INTO species_concepts(species_id, provider, provider_taxon_id, source_release, scientific_name) "
+            "VALUES (7056, 'ioc-world-bird-list', 'Coloeus monedula', '14.2-test', 'Coloeus monedula')"
+        )
+        db.execute(
+            "INSERT INTO species_aliases(alias, alias_kind, species_id, resolution, source) "
+            "VALUES ('Corvus monedula', 'synonym', 7056, 'resolved', 'catalogue-of-life')"
+        )
+        # Shipped catalogue also carries a google-speciesnet concept under the older synonym.
+        db.execute("INSERT INTO species(species_id, rank, status) VALUES (21899, 'species', 'accepted')")
+        db.execute(
+            "INSERT INTO species_concepts(species_id, provider, provider_taxon_id, source_release, scientific_name) "
+            "VALUES (21899, 'google-speciesnet', 'sn-corvus-monedula', '2026', 'Corvus monedula')"
+        )
+        # Non-colliding google-speciesnet concept still resolves normally.
+        db.execute("INSERT INTO species(species_id, rank, status) VALUES (21900, 'species', 'accepted')")
+        db.execute(
+            "INSERT INTO species_concepts(species_id, provider, provider_taxon_id, source_release, scientific_name) "
+            "VALUES (21900, 'google-speciesnet', 'sn-only', '2026', 'Speciesnet unicus')"
+        )
+        # Two authoritative concepts sharing an alias remain genuinely ambiguous.
+        db.execute("INSERT INTO species(species_id, rank, status) VALUES (7057, 'species', 'accepted')")
+        db.execute(
+            "INSERT INTO species_concepts(species_id, provider, provider_taxon_id, source_release, scientific_name) "
+            "VALUES (7057, 'ioc-world-bird-list', 'Auth alpha', '14.2-test', 'Auth alpha')"
+        )
+        db.execute("INSERT INTO species(species_id, rank, status) VALUES (7058, 'species', 'accepted')")
+        db.execute(
+            "INSERT INTO species_concepts(species_id, provider, provider_taxon_id, source_release, scientific_name) "
+            "VALUES (7058, 'catalogue-of-life', 'Auth beta', 'COL26.7-test', 'Auth beta')"
+        )
+        db.execute(
+            "INSERT INTO species_aliases(alias, alias_kind, species_id, resolution, source) "
+            "VALUES ('Shared homonym', 'synonym', 7057, 'resolved', 'catalogue-of-life')"
+        )
+        db.execute(
+            "INSERT INTO species_aliases(alias, alias_kind, species_id, resolution, source) "
+            "VALUES ('Shared homonym', 'synonym', 7058, 'resolved', 'catalogue-of-life')"
+        )
+
+    resolver = SpeciesCatalogResolver(catalog)
+    assert resolver.resolve_scientific_name("Corvus monedula") == (7056, "resolved")
+    assert resolver.resolve_scientific_name("Coloeus monedula") == (7056, "resolved")
+    assert {"coloeus monedula", "corvus monedula"} <= resolver.accepted_scientific_names("Corvus monedula")
+    assert resolver.resolve_scientific_name("Speciesnet unicus") == (21900, "resolved")
+    assert resolver.resolve_scientific_name("Shared homonym") == (None, "ambiguous")
+    assert resolver.accepted_scientific_names("Shared homonym") == frozenset()

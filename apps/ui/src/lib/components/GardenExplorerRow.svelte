@@ -108,5 +108,5 @@
 </div>
 
 {#if visit && scope && oncapture}
-    <GardenVisitCaptures {visit} {scope} onselect={oncapture} />
+    <GardenVisitCaptures {visit} {scope} onselect={oncapture} {onplay} />
 {/if}

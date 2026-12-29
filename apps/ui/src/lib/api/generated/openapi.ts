@@ -178,6 +178,7 @@ export interface components {
     confidence: number;
     id: number;
     matched_visual_event_id?: string | null;
+    scientific_name?: string | null;
     sensor_id?: string | null;
     source_name?: string | null;
     species: string;
@@ -229,7 +230,7 @@ export interface components {
     history_start?: string | null;
     previous_window_complete?: boolean;
     previous_window_mismatch?: "clock_change" | "shared_window" | "cleanup" | null;
-    span: "today" | "day" | "week" | "month" | "all";
+    span: "today" | "day" | "week" | "month" | "all" | "custom";
     species: Array<components['schemas']['AudioSpeciesLeaderboardItemResponse']>;
     window_end: string;
     window_shortened?: boolean;
@@ -253,6 +254,7 @@ export interface components {
     top_species: Array<components['schemas']['AudioSpeciesSummaryResponse']>;
     total: number;
     window_end: string;
+    window_shortened?: boolean;
     window_start: string;
 };
     AudioVisibilityRequest: {
@@ -675,6 +677,42 @@ export interface components {
     count: number;
     percentage: number;
 };
+    CaptureDiagnosticLogResponse: {
+    app_version: string;
+    capture_id: string;
+    capture_kind: "bird" | "garden";
+    evidence: Record<string, unknown>;
+    generated_at: string;
+    schema_version?: string;
+    steps: Array<components['schemas']['CaptureDiagnosticStep']>;
+    summary: components['schemas']['CaptureDiagnosticSummary'];
+    trace_source: "recorded" | "reconstructed" | "hybrid";
+    trace_truncated?: boolean;
+};
+    CaptureDiagnosticStep: {
+    data?: Record<string, unknown>;
+    duration_ms?: number | null;
+    id: string;
+    stage: "trigger" | "frigate" | "media" | "crop" | "classification" | "audio" | "video" | "policy" | "storage" | "notification" | "owner_action" | "second_opinion";
+    status: "ok" | "info" | "skipped" | "fallback" | "veto" | "error";
+    summary?: string | null;
+    timestamp: string;
+    title: string;
+};
+    CaptureDiagnosticSummary: {
+    camera: string;
+    decision_reason?: string | null;
+    display_name?: string | null;
+    has_clip: boolean;
+    has_snapshot: boolean;
+    model_id?: string | null;
+    observed_at: string;
+    outcome: string;
+    provider?: string | null;
+    scientific_name?: string | null;
+    score?: number | null;
+    source_kind?: string | null;
+};
     ClassificationEvidence: {
     box?: [number, number, number, number] | null;
     frame_sha256?: string | null;
@@ -865,9 +903,9 @@ export interface components {
 };
     ClassifierWorkerFallback: {
     active: boolean;
-    active_seconds: number | null;
-    classifications: number;
-    reason: string | null;
+    active_seconds?: number | null;
+    classifications?: number;
+    reason?: string | null;
     [key: string]: components['schemas']['JsonValue'];
 };
     ClassifierWorkerPool: {
@@ -919,6 +957,7 @@ export interface components {
     CommonNameOverrideResponse: {
     effective_common_name?: string | null;
     manual_common_name?: string | null;
+    original_common_name?: string | null;
     provider_common_name?: string | null;
     scientific_name: string;
 };
@@ -1032,6 +1071,11 @@ export interface components {
     temp_avg?: number | null;
     wind_avg?: number | null;
     wind_max?: number | null;
+};
+    DatabaseProbeResult: {
+    error?: string | null;
+    latency_ms?: number | null;
+    ok: boolean;
 };
     DatabaseStatsResponse: {
     detections: number | string;
@@ -1337,6 +1381,12 @@ export interface components {
     startup_warning_count: number;
     video_sample_format?: string;
 };
+    DiagnosticsHealthDetailResponse: {
+    connections: components['schemas']['ServiceConnectionsResponse'];
+    generated_at: string;
+    health: Record<string, unknown>;
+    measured_problems: Array<components['schemas']['MeasuredHealthProblem']>;
+};
     DiagnosticsWorkspaceResponse: {
     backend_diagnostics: components['schemas']['BackendDiagnosticsSnapshotResponse'];
     classifier: Record<string, unknown>;
@@ -1556,7 +1606,7 @@ export interface components {
     GardenAutomaticCheck: {
     box_xywh?: [number, number, number, number] | null;
     checked_at: string;
-    decision_reason?: "below_threshold" | "naming_disabled" | "location_required" | "identity_unavailable" | "bird_camera" | "wild_bird" | null;
+    decision_reason?: "below_threshold" | "crop_too_small" | "naming_disabled" | "location_required" | "identity_unavailable" | "bird_camera" | "wild_bird" | null;
     devices?: Array<string>;
     domestic_candidate?: "chicken" | "domestic_duck" | "domestic_goose" | "turkey" | "guinea_fowl" | "peafowl" | "domestic_pigeon" | "quail" | null;
     execution?: components['schemas']['InferenceExecution'] | null;
@@ -1678,6 +1728,8 @@ export interface components {
     country: string | null;
     error?: string | null;
     last_execution?: components['schemas']['InferenceExecution'] | null;
+    llm_label?: string | null;
+    llm_ready?: boolean;
     models: Array<components['schemas']['GardenModelStatus']>;
     preferred_provider?: "cpu" | "intel_cpu" | "intel_gpu" | "intel_npu" | "cuda";
     saved_crops?: components['schemas']['GardenCropStorage'] | null;
@@ -1773,6 +1825,26 @@ export interface components {
     GardenRenameRequest: {
     review_token: string;
     species_id: number;
+};
+    GardenSecondOpinionCandidate: {
+    name: string;
+    rank?: string | null;
+    scientific_name?: string | null;
+    score?: number | null;
+    species_id?: number | null;
+};
+    GardenSecondOpinionRequest: {
+    provider?: "cpu" | "intel_cpu" | "intel_gpu" | "intel_npu" | "cuda";
+    source: "speciesnet_4.0.3a" | "speciesnet_4.0.3b" | "ai";
+};
+    GardenSecondOpinionResponse: {
+    candidates?: Array<components['schemas']['GardenSecondOpinionCandidate']>;
+    capture_id: string;
+    devices?: Array<string>;
+    latency_ms: number;
+    model_label: string;
+    source: "speciesnet_4.0.3a" | "speciesnet_4.0.3b" | "ai";
+    summary?: string | null;
 };
     GardenSpecies: {
     name: string;
@@ -2011,7 +2083,7 @@ export interface components {
 };
     LeaderboardPortraitsResponse: {
     portraits: Array<components['schemas']['LeaderboardPortraitResponse']>;
-    span: "today" | "day" | "week" | "month" | "all";
+    span: "today" | "day" | "week" | "month" | "all" | "custom";
     window_start?: string | null;
 };
     LeaderboardSpeciesItemResponse: {
@@ -2040,7 +2112,7 @@ export interface components {
     nearby_radius_km?: number | null;
     previous_window_complete?: boolean;
     previous_window_mismatch?: "clock_change" | "shared_window" | "cleanup" | null;
-    span: "today" | "day" | "week" | "month" | "all";
+    span: "today" | "day" | "week" | "month" | "all" | "custom";
     species: Array<components['schemas']['LeaderboardSpeciesItemResponse']>;
     window_end: string;
     window_shortened?: boolean;
@@ -2173,6 +2245,10 @@ export interface components {
     common_name?: string | null;
     event_id: string;
     manual_tagged: boolean;
+    model_artifact_id?: number | null;
+    model_id?: string | null;
+    model_name?: string | null;
+    model_output_index?: number | null;
     new_species: string;
     old_species?: string | null;
     photo_changed?: boolean;
@@ -2181,6 +2257,14 @@ export interface components {
     status: "updated" | "unchanged";
     taxa_id?: number | null;
     undo_token?: string | null;
+};
+    MeasuredHealthProblem: {
+    action_hint?: string | null;
+    component: string;
+    id: string;
+    severity: "warning" | "error";
+    summary: string;
+    title: string;
 };
     MediaSampleResponse: {
     available?: boolean;
@@ -2581,6 +2665,25 @@ export interface components {
     startup_started_at: string | null;
     startup_warnings: Array<Record<string, unknown>>;
 };
+    RecentCaptureDiagnosticItem: {
+    camera: string;
+    capture_id: string;
+    capture_kind: "bird" | "garden";
+    decision_reason?: string | null;
+    display_name?: string | null;
+    has_issues?: boolean;
+    has_recorded_steps: boolean;
+    last_recorded_at?: string | null;
+    observed_at: string;
+    outcome: string;
+    recorded_steps_count?: number;
+    scientific_name?: string | null;
+    score?: number | null;
+};
+    RecentCaptureDiagnosticsResponse: {
+    generated_at: string;
+    items: Array<components['schemas']['RecentCaptureDiagnosticItem']>;
+};
     ReclassifyResponse: {
     actual_strategy: "snapshot" | "video";
     event_id: string;
@@ -2626,7 +2729,7 @@ export interface components {
     reason?: string | null;
 };
     RevalidationStatus: {
-    approval_scope?: "process";
+    approval_scope?: "process" | "until_next_crash";
     attempt_id?: string | null;
     finished_at?: string | null;
     message?: string;
@@ -2669,6 +2772,29 @@ export interface components {
     taxon_id: number;
     total_observations: number;
 };
+    SecondOpinionCandidate: {
+    common_name?: string | null;
+    display_name: string;
+    label: string;
+    scientific_name?: string | null;
+    score: number;
+    taxa_id?: number | null;
+};
+    SecondOpinionRequest: {
+    model_id?: string | null;
+};
+    SecondOpinionResponse: {
+    agrees: boolean;
+    candidates: Array<components['schemas']['SecondOpinionCandidate']>;
+    cold_start?: boolean;
+    current_species: string;
+    event_id: string;
+    latency_ms: number;
+    model_id: string;
+    model_name: string;
+    provider?: string | null;
+    runtime?: string | null;
+};
     ServiceConnectionsResponse: {
     frigate: components['schemas']['FrigateApiStatus'];
     generated_at: string;
@@ -2676,13 +2802,18 @@ export interface components {
 };
     SettingsImportResponse: {
     changed_fields: Array<string>;
+    env_overridden_fields?: Array<string>;
+    reauth_required?: boolean;
+    restart_required_fields?: Array<string>;
     status: "imported";
+    warnings?: Array<string>;
 };
     SettingsResponse: {
     accessibility_dyslexia_font?: boolean | null;
     accessibility_high_contrast?: boolean | null;
     accessibility_live_announcements?: boolean | null;
     accessibility_reduced_motion?: boolean | null;
+    active_model_id?: string | null;
     ai_pricing_json?: string | null;
     appearance_color_theme?: string | null;
     appearance_explorer_view?: "cards" | "list" | null;
@@ -2696,6 +2827,7 @@ export interface components {
     auth_session_expiry_hours?: number | null;
     auth_username?: string | null;
     auto_analyze_unknowns?: boolean;
+    auto_analyze_unknowns_time?: string;
     auto_delete_missing_clips?: boolean;
     auto_purge_missing_clips?: boolean;
     auto_purge_missing_snapshots?: boolean;
@@ -2776,6 +2908,7 @@ export interface components {
     inaturalist_default_place_guess?: string | null;
     inaturalist_enabled?: boolean | null;
     inference_provider?: string | null;
+    instance_timezone?: string;
     live_worker_count?: number | null;
     llm_analysis_prompt_template?: string | null;
     llm_api_key?: string | null;
@@ -2814,6 +2947,9 @@ export interface components {
     mqtt_username?: string | null;
     nest_dedupe_minutes?: number;
     notification_language?: string | null;
+    notifications_camera_offline_enabled?: boolean | null;
+    notifications_camera_offline_grace_seconds?: number | null;
+    notifications_camera_offline_notify_recovery?: boolean | null;
     notifications_delay_until_video?: boolean | null;
     notifications_discord_enabled?: boolean | null;
     notifications_discord_include_snapshot?: boolean | null;
@@ -2884,6 +3020,8 @@ export interface components {
     refill_topic?: string;
     retention_days?: number;
     scientific_name_primary?: boolean;
+    secondary_model_id?: string | null;
+    secondary_model_idle_unload_seconds?: number | null;
     species_info_source?: string | null;
     strict_non_finite_output?: boolean | null;
     telemetry_enabled?: boolean | null;
@@ -2894,6 +3032,7 @@ export interface components {
     time_format?: string | null;
     trust_frigate_sublabel?: boolean;
     trusted_proxy_hosts?: Array<string> | null;
+    undone_at_restart?: Array<string>;
     update_check_enabled?: boolean;
     video_classification_circuit_failures?: number;
     video_classification_circuit_open?: boolean;
@@ -2925,6 +3064,7 @@ export interface components {
     auth_session_expiry_hours?: number | null;
     auth_username?: string | null;
     auto_analyze_unknowns?: boolean;
+    auto_analyze_unknowns_time?: string;
     auto_delete_missing_clips?: boolean;
     auto_purge_missing_clips?: boolean;
     auto_purge_missing_snapshots?: boolean;
@@ -3042,6 +3182,9 @@ export interface components {
     mqtt_username?: string | null;
     nest_dedupe_minutes?: number;
     notification_language?: string | null;
+    notifications_camera_offline_enabled?: boolean | null;
+    notifications_camera_offline_grace_seconds?: number | null;
+    notifications_camera_offline_notify_recovery?: boolean | null;
     notifications_delay_until_video?: boolean | null;
     notifications_discord_enabled?: boolean | null;
     notifications_discord_include_snapshot?: boolean | null;
@@ -3111,6 +3254,8 @@ export interface components {
     refill_topic?: string;
     retention_days?: number;
     scientific_name_primary?: boolean;
+    secondary_model_id?: string | null;
+    secondary_model_idle_unload_seconds?: number | null;
     species_info_source?: string | null;
     strict_non_finite_output?: boolean | null;
     telemetry_enabled?: boolean | null;
@@ -3350,6 +3495,16 @@ export interface components {
     key: "mqtt" | "frigate" | "classifier" | "finder" | "audio" | "storage" | "notifications";
     state: "ok" | "degraded" | "error" | "off" | "unknown";
 };
+    SupportSnapshotResponse: {
+    app_version: string;
+    connections: components['schemas']['ServiceConnectionsResponse'];
+    generated_at: string;
+    health: Record<string, unknown>;
+    measured_problems: Array<components['schemas']['MeasuredHealthProblem']>;
+    recent_captures: Array<components['schemas']['RecentCaptureDiagnosticItem']>;
+    schema_version?: string;
+    system_telemetry?: components['schemas']['SystemTelemetryHistoryResponse'] | null;
+};
     SystemAcceleratorIdentity: {
     kind: "npu" | "gpu";
     label: string;
@@ -3367,6 +3522,7 @@ export interface components {
     utilization_percent?: number | null;
 };
     SystemDebugResponse: {
+    db: components['schemas']['DatabaseProbeResult'];
     disk_usage: [number, number, number];
     platform: string;
     python: string;
@@ -3564,6 +3720,7 @@ export interface components {
     UpdateDetectionRequest: {
     display_name: string;
     expected_category_name?: string | null;
+    model_id?: string | null;
 };
     UpdateStatusResponse: {
     channel: string;
@@ -3755,14 +3912,14 @@ export interface paths {
       path: never;
       query: {
     days?: number;
-    end_date?: string | null;
+    end_date?: string | "today" | null;
     min_confidence?: number | null;
     only_hidden?: boolean;
     scientific_name?: string | null;
     search?: string | null;
     source?: string | null;
     species?: string | null;
-    start_date?: string | null;
+    start_date?: string | "today" | null;
 };
       requestBody: unknown;
       response: components['schemas']['AudioActivityHeatmapResponse'];
@@ -3822,7 +3979,7 @@ export interface paths {
       path: never;
       query: {
     days?: number;
-    end_date?: string | null;
+    end_date?: string | "today" | null;
     limit?: number;
     min_confidence?: number | null;
     offset?: number;
@@ -3830,7 +3987,7 @@ export interface paths {
     search?: string | null;
     source?: string | null;
     species?: string | null;
-    start_date?: string | null;
+    start_date?: string | "today" | null;
 };
       requestBody: unknown;
       response: components['schemas']['AudioHistoryResponse'];
@@ -3892,7 +4049,9 @@ export interface paths {
       operationId: "get_audio_species_leaderboard_api_audio_species_get";
       path: never;
       query: {
-    span?: "today" | "day" | "week" | "month" | "all";
+    end_date?: string | "today" | null;
+    span?: "today" | "day" | "week" | "month" | "all" | "custom";
+    start_date?: string | "today" | null;
 };
       requestBody: unknown;
       response: components['schemas']['AudioSpeciesLeaderboardResponse'];
@@ -3917,13 +4076,13 @@ export interface paths {
       path: never;
       query: {
     days?: number;
-    end_date?: string | null;
+    end_date?: string | "today" | null;
     min_confidence?: number | null;
     only_hidden?: boolean;
     search?: string | null;
     source?: string | null;
     species?: string | null;
-    start_date?: string | null;
+    start_date?: string | "today" | null;
 };
       requestBody: unknown;
       response: components['schemas']['AudioSummaryResponse'];
@@ -4331,6 +4490,40 @@ export interface paths {
       response: components['schemas']['DiagnosticsBundleResponse'];
     };
   };
+  "/api/diagnostics/captures/bird/{event_id}": {
+    get: {
+      operationId: "get_bird_capture_diagnostics_api_diagnostics_captures_bird__event_id__get";
+      path: {
+    event_id: string;
+};
+      query: never;
+      requestBody: unknown;
+      response: components['schemas']['CaptureDiagnosticLogResponse'];
+    };
+  };
+  "/api/diagnostics/captures/garden/{capture_id}": {
+    get: {
+      operationId: "get_garden_capture_diagnostics_api_diagnostics_captures_garden__capture_id__get";
+      path: {
+    capture_id: string;
+};
+      query: never;
+      requestBody: unknown;
+      response: components['schemas']['CaptureDiagnosticLogResponse'];
+    };
+  };
+  "/api/diagnostics/captures/recent": {
+    get: {
+      operationId: "list_recent_capture_diagnostics_api_diagnostics_captures_recent_get";
+      path: never;
+      query: {
+    kind?: "bird" | "garden" | null;
+    limit?: number;
+};
+      requestBody: unknown;
+      response: components['schemas']['RecentCaptureDiagnosticsResponse'];
+    };
+  };
   "/api/diagnostics/clear": {
     post: {
       operationId: "clear_owner_workspace_diagnostics_api_diagnostics_clear_post";
@@ -4379,6 +4572,15 @@ export interface paths {
 };
       requestBody: unknown;
       response: components['schemas']['BackendDiagnosticsSnapshotResponse'];
+    };
+  };
+  "/api/diagnostics/health": {
+    get: {
+      operationId: "get_diagnostics_health_detail_api_diagnostics_health_get";
+      path: never;
+      query: never;
+      requestBody: unknown;
+      response: components['schemas']['DiagnosticsHealthDetailResponse'];
     };
   };
   "/api/diagnostics/model-eval/runs": {
@@ -4438,6 +4640,15 @@ export interface paths {
       query: never;
       requestBody: unknown;
       response: unknown;
+    };
+  };
+  "/api/diagnostics/snapshot": {
+    get: {
+      operationId: "get_support_diagnostics_snapshot_api_diagnostics_snapshot_get";
+      path: never;
+      query: never;
+      requestBody: unknown;
+      response: components['schemas']['SupportSnapshotResponse'];
     };
   };
   "/api/diagnostics/workspace": {
@@ -4862,6 +5073,19 @@ export interface paths {
 };
       requestBody: unknown;
       response: components['schemas']['ReclassifyResponse'];
+    };
+  };
+  "/api/events/{event_id}/second-opinion": {
+    post: {
+      operationId: "second_opinion_event_api_events__event_id__second_opinion_post";
+      path: {
+    event_id: string;
+};
+      query: {
+    model_id?: string | null;
+};
+      requestBody: components['schemas']['SecondOpinionRequest'] | null;
+      response: components['schemas']['SecondOpinionResponse'];
     };
   };
   "/api/events/{event_id}/undo-decision": {
@@ -5305,7 +5529,7 @@ export interface paths {
     offset?: number;
     order?: "newest" | "oldest";
     start?: string | null;
-    status?: "reviewable" | "pending" | "confirmed" | "dismissed";
+    status?: "reviewable" | "pending" | "needs_review" | "confirmed" | "dismissed";
     taxon?: number | null;
 };
       requestBody: unknown;
@@ -5325,7 +5549,7 @@ export interface paths {
     page_end?: string | null;
     page_start?: string | null;
     start?: string | null;
-    status?: "reviewable" | "pending" | "confirmed" | "dismissed";
+    status?: "reviewable" | "pending" | "needs_review" | "confirmed" | "dismissed";
     taxon?: number | null;
 };
       requestBody: unknown;
@@ -5344,7 +5568,7 @@ export interface paths {
     limit?: number;
     offset?: number;
     start?: string | null;
-    status?: "reviewable" | "pending" | "confirmed" | "dismissed";
+    status?: "reviewable" | "pending" | "needs_review" | "confirmed" | "dismissed";
     taxon?: number | null;
 };
       requestBody: unknown;
@@ -5427,6 +5651,17 @@ export interface paths {
       query: never;
       requestBody: unknown;
       response: components['schemas']['GardenCaptureResponse'];
+    };
+  };
+  "/api/garden/{capture_id}/second-opinion": {
+    post: {
+      operationId: "second_opinion_capture_api_garden__capture_id__second_opinion_post";
+      path: {
+    capture_id: string;
+};
+      query: never;
+      requestBody: components['schemas']['GardenSecondOpinionRequest'];
+      response: components['schemas']['GardenSecondOpinionResponse'];
     };
   };
   "/api/garden/{capture_id}/snapshot": {
@@ -5570,8 +5805,10 @@ export interface paths {
       operationId: "get_leaderboard_portraits_api_leaderboard_portraits_get";
       path: never;
       query: {
+    end_date?: string | "today" | null;
     limit?: number;
-    span?: "today" | "day" | "week" | "month" | "all";
+    span?: "today" | "day" | "week" | "month" | "all" | "custom";
+    start_date?: string | "today" | null;
 };
       requestBody: unknown;
       response: components['schemas']['LeaderboardPortraitsResponse'];
@@ -5582,7 +5819,9 @@ export interface paths {
       operationId: "get_leaderboard_species_api_leaderboard_species_get";
       path: never;
       query: {
-    span?: "today" | "day" | "week" | "month" | "all";
+    end_date?: string | "today" | null;
+    span?: "today" | "day" | "week" | "month" | "all" | "custom";
+    start_date?: string | "today" | null;
 };
       requestBody: unknown;
       response: components['schemas']['LeaderboardSpeciesResponse'];
@@ -6062,7 +6301,9 @@ export interface paths {
     get: {
       operationId: "export_settings_api_settings_export_get";
       path: never;
-      query: never;
+      query: {
+    include_secrets?: boolean;
+};
       requestBody: unknown;
       response: unknown;
     };
@@ -6281,8 +6522,10 @@ export interface paths {
       operationId: "get_detection_activity_heatmap_api_stats_detections_activity_heatmap_get";
       path: never;
       query: {
-    span?: "all" | "today" | "day" | "week" | "month";
+    end_date?: string | "today" | null;
+    span?: "today" | "day" | "week" | "month" | "all" | "custom";
     species?: string | null;
+    start_date?: string | "today" | null;
 };
       requestBody: unknown;
       response: components['schemas']['DetectionsActivityHeatmapResponse'];
@@ -6305,8 +6548,10 @@ export interface paths {
       path: never;
       query: {
     compare_species?: Array<string> | null;
+    end_date?: string | "today" | null;
     include_weather?: boolean;
-    span?: "all" | "today" | "day" | "week" | "month";
+    span?: "today" | "day" | "week" | "month" | "all" | "custom";
+    start_date?: string | "today" | null;
 };
       requestBody: unknown;
       response: components['schemas']['DetectionsTimelineSpanResponse'];

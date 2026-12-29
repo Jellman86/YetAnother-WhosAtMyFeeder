@@ -28,15 +28,15 @@ from app.models.garden_crop import CROP_BYTES_LIMIT, CROP_COUNT_LIMIT, GardenCro
 from app.models.garden_motion import MotionSource, MOTION_PADDING_SECONDS
 from app.models.garden_media import KeptMediaEntry, KeptMediaRecord
 from app.services.garden_automatic_policy import automatic_check_dismisses, saved_check_dismisses
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 MOTION_PHOTO_LIMIT = 128
 MOTION_PHOTO_BYTES = 512 * 1024
 
 
 GardenStatus = Literal["pending", "confirmed", "dismissed"]
-# What the Explorer can ask for: its default view of animals, or one review state.
-GardenTimelineStatus = Literal["reviewable", "pending", "confirmed", "dismissed"]
+# What the Explorer and Dashboard can ask for: default animals, one review state, or everything waiting on a person.
+GardenTimelineStatus = Literal["reviewable", "pending", "needs_review", "confirmed", "dismissed"]
 
 
 class GardenPhotoUnavailable(ValueError):
@@ -76,6 +76,15 @@ class GardenCapture:
             self.owner_identification.model_dump(mode="json") if self.owner_identification else None,
         ]
         return hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
+
+
+def _as_stored(value: BaseModel | None) -> str | None:
+    """A value read from the database, as the JSON it was read from.
+
+    Reading fills in fields added since the row was written. Comparing those too would make every
+    older row look changed, and each save guarded by the comparison would be refused for good.
+    """
+    return value.model_dump_json(exclude_unset=True) if value else None
 
 
 class GardenRepository:
@@ -185,6 +194,7 @@ class GardenRepository:
             "garden_identifications",
         ):
             await self.db.execute(f"DELETE FROM {table} WHERE capture_id IN ({target})", (self._key(event_id),))
+        await self._delete_diagnostic_traces_subquery(target, (self._key(event_id),))
         if create:
             await self.db.execute(
                 """INSERT INTO garden_captures (id, event_key, camera, label, observed_at, status, has_snapshot)
@@ -259,9 +269,38 @@ class GardenRepository:
         # A pending capture without a photo cannot be reviewed, as on the review list.
         awaiting, held = self._awaiting_check()
         reviewable_pending = f"(status = 'pending' AND ({self._PHOTO_AVAILABLE}) AND NOT {awaiting})"
+        # Mirrors the UI's gardenEntryView(capture).review predicate: pending captures whose
+        # automatic check asked for a human call, plus confirmed captures carrying an unreviewed
+        # species suggestion with no owner/domestic naming yet.
+        needs_review_presence = (
+            f"({reviewable_pending} AND ("
+            "automation_overridden = 1 "
+            "OR EXISTS ("
+            "SELECT 1 FROM garden_automatic_checks ac "
+            "WHERE ac.capture_id = garden_captures.id AND ("
+            "json_extract(ac.result_json, '$.decision_reason') IN ("
+            "'naming_disabled', 'location_required', 'identity_unavailable', 'crop_too_small'"
+            ") OR ("
+            "json_extract(ac.result_json, '$.decision_reason') = 'below_threshold' "
+            "AND json_extract(ac.result_json, '$.outcome') = 'animal'"
+            ")))))"
+        )
+        needs_review_species = (
+            "(status = 'confirmed' "
+            "AND NOT EXISTS (SELECT 1 FROM garden_owner_identifications o WHERE o.capture_id = garden_captures.id) "
+            "AND NOT EXISTS (SELECT 1 FROM garden_domestic_routes d WHERE d.capture_id = garden_captures.id) "
+            "AND EXISTS ("
+            "SELECT 1 FROM garden_identifications i "
+            "WHERE i.capture_id = garden_captures.id "
+            "AND json_extract(i.result_json, '$.outcome') = 'suggestion' "
+            "AND COALESCE(json_extract(i.result_json, '$.review'), 'unreviewed') NOT IN ('accepted', 'dismissed') "
+            "AND NULLIF(TRIM(COALESCE(json_extract(i.result_json, '$.name'), '')), '') IS NOT NULL"
+            "))"
+        )
         status_clause = {
             "reviewable": f"(status = 'confirmed' OR {reviewable_pending})",
             "pending": reviewable_pending,
+            "needs_review": f"({needs_review_presence} OR {needs_review_species})",
             "confirmed": "status = 'confirmed'",
             "dismissed": "status = 'dismissed'",
         }[status]
@@ -270,7 +309,7 @@ class GardenRepository:
         if species_clause:
             scope.append(species_clause)
         return " AND ".join([status_clause, *scope]), [
-            *(held if status in {"reviewable", "pending"} else []),
+            *(held if status in {"reviewable", "pending", "needs_review"} else []),
             *values,
             *species_values,
         ]
@@ -493,6 +532,10 @@ class GardenRepository:
             "DELETE FROM garden_identifications WHERE capture_id IN (SELECT id FROM garden_captures WHERE observed_at < ?)",
             (cutoff.replace(tzinfo=None).isoformat(),),
         )
+        await self._delete_diagnostic_traces_subquery(
+            "SELECT id FROM garden_captures WHERE observed_at < ?",
+            (cutoff.replace(tzinfo=None).isoformat(),),
+        )
         await self.db.execute(
             "DELETE FROM garden_captures WHERE observed_at < ?", (cutoff.replace(tzinfo=None).isoformat(),)
         )
@@ -597,6 +640,10 @@ class GardenRepository:
                 f"DELETE FROM {table} WHERE capture_id IN ({placeholders}) AND capture_id IN (SELECT id FROM garden_captures WHERE status='blocked')",
                 ids,
             )
+        await self._delete_diagnostic_traces_subquery(
+            f"SELECT id FROM garden_captures WHERE id IN ({placeholders}) AND status='blocked'",
+            ids,
+        )
         await self.db.execute(f"UPDATE garden_motion_sources SET image=NULL WHERE capture_id IN ({placeholders})", ids)
         await self.db.commit()
 
@@ -641,6 +688,16 @@ class GardenRepository:
         if commit:
             await self.db.commit()
 
+    async def _delete_diagnostic_traces_subquery(self, id_subquery: str, params: tuple | list) -> None:
+        try:
+            await self.db.execute(
+                f"DELETE FROM capture_diagnostic_traces WHERE capture_kind='garden' AND capture_id IN ({id_subquery})",
+                params,
+            )
+        except sqlite3.OperationalError as exc:
+            if "no such table" not in str(exc).lower():
+                raise
+
     async def block_capture(self, capture_id: str) -> bool:
         await self.db.execute("DELETE FROM garden_owner_identifications WHERE capture_id=?", (capture_id,))
         await self.db.execute("DELETE FROM garden_domestic_routes WHERE capture_id=?", (capture_id,))
@@ -649,6 +706,9 @@ class GardenRepository:
         await self.db.execute("DELETE FROM garden_automatic_checks WHERE capture_id=?", (capture_id,))
         await self.db.execute("DELETE FROM garden_identifications WHERE capture_id=?", (capture_id,))
         await self.db.execute("DELETE FROM garden_motion_sources WHERE capture_id=?", (capture_id,))
+        from app.repositories.capture_diagnostics_repository import CaptureDiagnosticsRepository
+
+        await CaptureDiagnosticsRepository(self.db).delete_for_capture("garden", capture_id, commit=False)
         updated = await self.db.execute(
             """UPDATE garden_captures SET frigate_event=NULL,camera='',label='',status='blocked',
                has_snapshot=0,reviewed_at=NULL WHERE id=? AND status!='blocked'""",
@@ -674,6 +734,7 @@ class GardenRepository:
         policy_version: int | None = None,
         country: str | None = None,
         per_camera: int = MOTION_PHOTO_LIMIT,
+        exclude: Collection[str] = (),
     ) -> list[GardenCapture]:
         """Captures whose automatic check is due, up to ``per_camera`` on each camera.
 
@@ -693,6 +754,7 @@ class GardenRepository:
                   ) AS due_rank
                   FROM garden_captures
                   WHERE status='pending' AND automation_overridden=0 AND ({self._PHOTO_AVAILABLE})
+                  AND id NOT IN (SELECT value FROM json_each(?))
                   AND camera IN ({placeholders}) AND (
                     NOT EXISTS (SELECT 1 FROM garden_automatic_checks WHERE capture_id=garden_captures.id)
                     OR EXISTS (SELECT 1 FROM garden_automatic_checks WHERE capture_id=garden_captures.id
@@ -705,7 +767,15 @@ class GardenRepository:
                       AND json_extract(result_json,'$.decision_reason')='location_required' AND ? IS NOT NULL))
                 )
                 SELECT * FROM due WHERE due_rank <= ? ORDER BY due_rank""",
-            (*cameras, retry_before, policy_version, policy_version, country, per_camera),
+            (
+                json.dumps(sorted(exclude)),
+                *cameras,
+                retry_before,
+                policy_version,
+                policy_version,
+                country,
+                per_camera,
+            ),
         ) as cursor:
             return [self._capture(row[:-1]) for row in await cursor.fetchall()]
 
@@ -741,7 +811,7 @@ class GardenRepository:
             (
                 result.model_dump_json(),
                 original.id,
-                original.automatic_check.model_dump_json(exclude_unset=True) if original.automatic_check else None,
+                _as_stored(original.automatic_check),
             ),
         )
         return cursor.rowcount > 0
@@ -756,7 +826,12 @@ class GardenRepository:
         route: GardenDomesticRoute | None = None,
     ) -> bool:
         """Record the check, confirm presence and name the animal together, or change nothing."""
-        if result.outcome != "animal" or not named.automatic or named.review != "accepted":
+        if (
+            result.outcome != "animal"
+            or result.decision_reason is not None
+            or not named.automatic
+            or named.review != "accepted"
+        ):
             raise ValueError("Automatic naming needs an accepted automatic suggestion for an animal")
         if not await self._write_automatic_check(original, result):
             await self.db.rollback()
@@ -770,18 +845,20 @@ class GardenRepository:
         if not confirmed.rowcount:
             await self.db.rollback()
             return False
+        # The crop below is saved against this name as it reads back, with every field present.
+        saved_name = GardenIdentification.model_validate_json(named.model_dump_json())
         await self.db.execute(
             """INSERT INTO garden_identifications(capture_id,result_json) VALUES(?,?)
                ON CONFLICT(capture_id) DO UPDATE SET result_json=excluded.result_json
                WHERE json_extract(garden_identifications.result_json,'$.review') != 'accepted'""",
-            (original.id, named.model_dump_json()),
+            (original.id, saved_name.model_dump_json()),
         )
         if route is not None:
             await self._insert_domestic_route(original.id, route)
         if crop is not None:
             evidence, image = crop
             await self.save_crop(
-                replace(original, status="confirmed", identification=named), evidence, image, commit=False
+                replace(original, status="confirmed", identification=saved_name), evidence, image, commit=False
             )
         await self.db.commit()
         return True
@@ -943,7 +1020,7 @@ class GardenRepository:
                 original.id,
                 original.status,
                 original.reviewed_at,
-                original.identification.model_dump_json() if original.identification else None,
+                _as_stored(original.identification),
             ),
         )
         await self.db.commit()
@@ -969,8 +1046,8 @@ class GardenRepository:
                 capture_id,
                 expected_image_sha256,
                 expected_image_sha256,
-                expected.model_dump_json() if expected else None,
-                expected.model_dump_json() if expected else None,
+                _as_stored(expected),
+                _as_stored(expected),
                 action,
             ),
         )
@@ -1013,8 +1090,8 @@ class GardenRepository:
                 original.reviewed_at,
                 original.camera,
                 original.frigate_event,
-                original.identification.model_dump_json() if original.identification else None,
-                original.motion_source.model_dump_json() if original.motion_source else None,
+                _as_stored(original.identification),
+                _as_stored(original.motion_source),
             ),
         )
         if not cursor.rowcount:
@@ -1104,18 +1181,21 @@ class GardenRepository:
         if row is None:
             return None
         current = self._capture(row)
-        if current.status != "confirmed" or current.review_token != token:
+        allowed_statuses = ("pending", "confirmed") if species is not None else ("confirmed",)
+        if current.status not in allowed_statuses or current.review_token != token:
             raise ValueError("This capture changed. Refresh it before changing its species.")
+        if current.status == "pending" and not current.has_snapshot:
+            raise GardenPhotoUnavailable("This photo has expired. It cannot be confirmed.")
         now = utc_naive_now().isoformat()
         # This is the first write: compare the raw owner and model evidence under
         # SQLite's writer lock, so a second owner or privacy revocation always wins.
         changed = await self.db.execute(
-            """UPDATE garden_captures SET reviewed_at=?,automation_overridden=1
-               WHERE id=? AND status='confirmed' AND reviewed_at IS ? AND automation_overridden=?
+            """UPDATE garden_captures SET status='confirmed', reviewed_at=?, automation_overridden=1
+               WHERE id=? AND status=? AND reviewed_at IS ? AND automation_overridden=?
                AND (SELECT result_json FROM garden_identifications WHERE capture_id=id) IS ?
                AND (SELECT json_object('species_id',species_id,'name',name,'scientific_name',scientific_name,'changed_at',changed_at)
                     FROM garden_owner_identifications WHERE capture_id=id) IS ?""",
-            (now, capture_id, row[7], row[11], row[8], row[13]),
+            (now, capture_id, current.status, row[7], row[11], row[8], row[13]),
         )
         if not changed.rowcount:
             await self.db.rollback()
@@ -1170,7 +1250,7 @@ class GardenRepository:
                 original.id,
                 original.camera,
                 original.frigate_event,
-                original.motion_source.model_dump_json() if original.motion_source else None,
+                _as_stored(original.motion_source),
             ),
         )
         if not cursor.rowcount:
@@ -1197,8 +1277,9 @@ class GardenRepository:
                   OR EXISTS (SELECT 1 FROM garden_kept_media k WHERE k.capture_id=id
                     AND (k.retry_after IS NULL OR k.retry_after <= ?)
                     AND (k.photo_state='retry' OR k.clip_state='retry'
-                      OR (? AND k.clip_state IS NULL AND garden_captures.frigate_event IS NOT NULL
-                          AND NOT EXISTS (SELECT 1 FROM garden_motion_sources WHERE capture_id=id))
+                      OR (? AND k.clip_state IS NULL
+                          AND (garden_captures.frigate_event IS NOT NULL
+                               OR EXISTS (SELECT 1 FROM garden_motion_sources WHERE capture_id=id)))
                       OR (k.photo_state='missing' AND k.photo_source='frigate_snapshot'
                           AND EXISTS (SELECT 1 FROM garden_domestic_routes r WHERE r.capture_id=id
                             AND r.origin='moved_from_birds' AND r.detection_id IS NOT NULL)))))
@@ -1219,6 +1300,18 @@ class GardenRepository:
         if row is None:
             return False, None, None
         return (True, row[0], int(row[2])) if row[1] else (True, None, None)
+
+    async def garden_capture_clip(self, capture_id: str) -> tuple[bool, int | None]:
+        """Whether a confirmed Garden capture has a kept clip on disk, and its recorded byte size."""
+        async with self.db.execute(
+            """SELECT g.status='confirmed' AND k.clip_state='kept', k.clip_bytes FROM garden_captures g
+               LEFT JOIN garden_kept_media k ON k.capture_id=g.id WHERE g.id=?""",
+            (capture_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None or not row[0]:
+            return False, None
+        return True, int(row[1]) if row[1] is not None else None
 
     async def kept_media_files(self) -> set[tuple[str, str]]:
         """Every (capture, kind) whose file may stay on disk; anything else is swept."""

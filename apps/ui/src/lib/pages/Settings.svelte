@@ -1,5 +1,6 @@
 <script lang="ts">
     import { onMount, onDestroy, tick, untrack } from 'svelte';
+    import { hasImportNotes, keptImportNotes } from '../settings/kept-import-notes';
     import type { NotificationLinkTarget } from '../settings/notification-link';
     import { canonicalSettingsPath, settingsPartFromAnchor, settingsPartPath, settingsSectionFromRoute, settingsSectionOfPart, settingsSectionPath, SETTINGS_SECTION_PARTS, type SettingsPart, type SettingsSection } from '../settings/settings-route';
     import {
@@ -28,7 +29,6 @@
         resetDatabase,
         fetchResetPreview,
         clearClassificationFeedback,
-        analyzeUnknowns,
         fetchAudioSources,
         searchSpecies,
         fetchRecordingClipCapability,
@@ -57,13 +57,15 @@
         type PurgeMissingMediaResult,
         type RecordingClipCapability
     } from '../api';
-    import { SettingsSaveRejected, type BlockedSpeciesEntry, type ClassificationImageSource, type NotificationSpeciesFilterMode, type Settings as SettingsPayload, type SettingsUpdate } from '../api/settings';
+    import { SettingsSaveRejected, type BlockedSpeciesEntry, type ClassificationImageSource, type ConfigBackupImportResult, type NotificationSpeciesFilterMode, type Settings as SettingsPayload, type SettingsUpdate } from '../api/settings';
     import { ApiRequestError, onRequestsIdle } from '../api/core';
     import { themeStore, type Theme } from '../stores/theme.svelte';
     import { settingsStore } from '../stores/settings.svelte';
     import { analysisQueueStatusStore } from '../stores/analysis_queue_status.svelte';
+    import { unknownAnalysisStore } from '../stores/unknown_analysis.svelte';
     import { pageRefreshAction } from '../stores/page_refresh_action.svelte';
     import { toAppPath } from '../app/url-base';
+    import { applyRouteNavigation } from '../utils/modal-history';
     import { authStore } from '../stores/auth.svelte';
     import { systemStatusStore } from '../stores/system_status.svelte';
     import { mapGuarded, type Guarded } from '../api/core';
@@ -74,7 +76,7 @@
     import { measuredCount } from '../settings/measured-count';
     import { resetWithConfirmedCount } from '../settings/reset-history';
     import { jobProgressStore } from '../stores/job_progress.svelte';
-    import { jobDiagnosticsStore } from '../stores/job_diagnostics.svelte';
+    import { logger } from '../utils/logger';
     import { notificationCenter } from '../stores/notification_center.svelte';
     import type { GardenNotificationChannel } from '../api/garden';
     import { notificationPolicy } from '../notifications/policy';
@@ -86,6 +88,7 @@
     import { formatTerminalBackfillMessage, isBackfillTerminalTransition } from '../backfill/terminal-message';
     import { _, json, locale } from 'svelte-i18n';
     import { setAppLocale } from '../i18n';
+    import UndoneAtRestart from '../components/settings/UndoneAtRestart.svelte';
     import SettingsTabs from '../components/settings/SettingsTabs.svelte';
     import type { SettingsSearchLanding } from '../components/settings/SettingsSearch.svelte';
     import { settingsSearchEntry, settingsSearchSection, type SettingsSearchEntry } from '../settings/settings-search-index';
@@ -118,6 +121,7 @@
         reconcileSavedInferenceProvider,
         type InferenceProvider
     } from '../settings/inference-providers';
+    import { reconcileSavedSecondaryModel } from '../utils/second-opinion';
     import { getErrorMessage } from '../utils/error-handling';
     import { createSupersedingRead } from '../utils/latest-request';
     import { holdInPlace, listenForReaderIntent, watchElementSizes, whenSectionReady } from '../utils/part-landing';
@@ -135,7 +139,7 @@
     import { unsavedChanges } from '../stores/unsaved-changes';
     import { SettingsDisclosures, provideSettingsDisclosures } from '../settings/disclosures.svelte';
     import { RUNTIME_PROBLEM_OPENS, runtimeProblemKey } from '../settings/runtime-problem';
-    import { currentAccessIdentity, draftFromForm, mergeDraft, unsavedDraft, type DraftConflict } from '../settings/unsaved-draft';
+    import { currentAccessIdentity, draftFromForm, mergeDraft, SECRET_FIELDS, unsavedDraft, type DraftConflict } from '../settings/unsaved-draft';
     import { conflictValueText } from '../settings/conflict-values';
     import {
         buildBirdModelRegionOverrideSettings,
@@ -146,7 +150,8 @@
         mergeBlockedSpeciesEntries,
         migrateLegacyBlockedLabels,
     } from '../settings/blocked-species';
-    import { blockedListsEdited, blockedListsMayHaveChanged, blockedListsRead, withBlockedListsSave, type BlockedListsRead } from '../settings/blocked-lists-sync';
+    import { blockedListsEdited, blockedListsMayHaveChanged, blockedListsRead, withBlockedListsSave, type BlockedLists, type BlockedListsRead } from '../settings/blocked-lists-sync';
+    import { changedSince, editedFields, filledAfterAdopting, replayListEdits, withCompanions } from '../settings/form-edits';
     import { getRecommendedLlmModel } from '../settings/llm-models';
     import { savedNotifyMode, savedTrustedProxyHosts, type NotifyMode } from '../settings/notification-mode';
 
@@ -236,6 +241,8 @@
     let videoClassificationMaxRetries = $state(3);
     let videoClassificationFrames = $state(15);
     let birdModelRegionOverride = $state<'auto' | 'eu' | 'na'>('auto');
+    let secondaryModelId = $state<string | null>(null);
+    let secondaryModelIdleUnloadSeconds = $state(90);
     let birdFinder = $state<BirdFinder>('yolox_tiny');
     let birdFinderProvider = $state<BirdFinderProvider>('auto');
     let imageExecutionMode = $state<'in_process' | 'subprocess' | string>('subprocess');
@@ -249,7 +256,10 @@
     let frigateMissingBehavior = $state<'mark_missing' | 'keep' | 'delete'>('mark_missing');
     let autoPurgeMissingClips = $state(false);
     let autoPurgeMissingSnapshots = $state(false);
+    // The server's default (config_models.py), for a server too old to send the setting.
+    const DEFAULT_ANALYSIS_TIME = '02:00';
     let autoAnalyzeUnknowns = $state(false);
+    let autoAnalyzeUnknownsTime = $state(DEFAULT_ANALYSIS_TIME);
     let blockedLabels = $state<string[]>([]);
     let blockedSpecies = $state<BlockedSpeciesEntry[]>([]);
     let blockedLabelsBaseline = $state<string[]>([]);
@@ -420,6 +430,9 @@
     let notifyDelayUntilVideo = $state(false);
     let notifyVideoFallbackTimeout = $state(45);
     let notifyCooldownMinutes = $state(0);
+    let cameraOfflineEnabled = $state(false);
+    let cameraOfflineGraceSeconds = $state(120);
+    let cameraOfflineNotifyRecovery = $state(true);
 
 
     function normalizeNotificationSpeciesMode(value: unknown): NotificationSpeciesFilterMode | null {
@@ -811,6 +824,7 @@
                 saved: (s.auto_purge_missing_clips ?? false) || (s.auto_purge_missing_snapshots ?? false)
             },
             { field: 'auto_analyze_unknowns', draft: autoAnalyzeUnknowns, saved: s.auto_analyze_unknowns ?? false },
+            { field: 'auto_analyze_unknowns_time', draft: autoAnalyzeUnknownsTime, saved: s.auto_analyze_unknowns_time ?? DEFAULT_ANALYSIS_TIME },
             { field: 'blocked_labels', draft: JSON.stringify(blockedLabels), saved: JSON.stringify(blockedLabelsBaseline) },
             { field: 'blocked_species', draft: JSON.stringify(blockedSpecies), saved: JSON.stringify(blockedSpeciesBaseline) },
             { field: 'media_cache_clips', draft: cacheClips, saved: s.media_cache_clips ?? false },
@@ -936,8 +950,13 @@
             { field: 'notifications_delay_until_video', draft: notifyDelayUntilVideo, saved: s.notifications_delay_until_video ?? false },
             { field: 'notifications_video_fallback_timeout', draft: notifyVideoFallbackTimeout, saved: s.notifications_video_fallback_timeout ?? 45 },
             { field: 'notifications_notification_cooldown_minutes', draft: notifyCooldownMinutes, saved: s.notifications_notification_cooldown_minutes ?? 0 },
+            { field: 'notifications_camera_offline_enabled', draft: cameraOfflineEnabled, saved: s.notifications_camera_offline_enabled ?? false },
+            { field: 'notifications_camera_offline_grace_seconds', draft: cameraOfflineGraceSeconds, saved: s.notifications_camera_offline_grace_seconds ?? 120 },
+            { field: 'notifications_camera_offline_notify_recovery', draft: cameraOfflineNotifyRecovery, saved: s.notifications_camera_offline_notify_recovery ?? true },
 
             { field: 'bird_model_region_override', draft: birdModelRegionOverride, saved: resolveBirdModelRegionOverrideFromSettings(s.bird_model_region_override) },
+            { field: 'secondary_model_id', draft: secondaryModelId ?? null, saved: s.secondary_model_id ?? null },
+            { field: 'secondary_model_idle_unload_seconds', draft: secondaryModelIdleUnloadSeconds, saved: s.secondary_model_idle_unload_seconds ?? 90 },
             { field: 'bird_crop_inference_provider', draft: birdFinderProvider, saved: s.bird_crop_inference_provider ?? 'auto' },
             { field: 'bird_crop_accurate_detector', draft: birdFinder, saved: parseBirdFinder(s.bird_crop_accurate_detector) }
         ];
@@ -1063,21 +1082,95 @@
         if (!saved) return;
         const edited = draftFromForm(buildSettingsPayload() as Record<string, unknown>, saved as unknown as Record<string, unknown>, [], 'form')?.values ?? {};
         const merged = { ...edited, ...values };
-        const typed = {
+        const typed = typedSecrets();
+        applySavedSettings({ ...saved, ...merged } as SettingsPayload);
+        if (Array.isArray(merged.blocked_labels)) blockedLabels = [...(merged.blocked_labels as string[])];
+        if (Array.isArray(merged.blocked_species)) blockedSpecies = [...(merged.blocked_species as BlockedSpeciesEntry[])];
+        typeSecrets(typed);
+    }
+
+    // The secrets typed into the form. Filling the form from the saved copy clears them, because
+    // the server never sends a saved secret back.
+    function typedSecrets() {
+        return {
             mqttPassword, birdweatherStationToken, haWeatherAccessToken, ebirdApiKey, inaturalistClientId,
             inaturalistClientSecret, discordWebhook, pushoverUser, pushoverToken, telegramToken, telegramChatId,
             emailGmailClientSecret, emailOutlookClientSecret, emailSmtpPassword, authPassword, authPasswordConfirm,
             llmApiKey: aiDraft.llmApiKey
         };
-        applySavedSettings({ ...saved, ...merged } as SettingsPayload);
-        if (Array.isArray(merged.blocked_labels)) blockedLabels = [...(merged.blocked_labels as string[])];
-        if (Array.isArray(merged.blocked_species)) blockedSpecies = [...(merged.blocked_species as BlockedSpeciesEntry[])];
+    }
+
+    type TypedSecrets = ReturnType<typeof typedSecrets>;
+    const NO_SECRETS: TypedSecrets = {
+        mqttPassword: '', birdweatherStationToken: '', haWeatherAccessToken: '', ebirdApiKey: '', inaturalistClientId: '',
+        inaturalistClientSecret: '', discordWebhook: '', pushoverUser: '', pushoverToken: '', telegramToken: '', telegramChatId: '',
+        emailGmailClientSecret: '', emailOutlookClientSecret: '', emailSmtpPassword: '', authPassword: '', authPasswordConfirm: '',
+        llmApiKey: ''
+    };
+
+    function typeSecrets(typed: TypedSecrets): void {
         ({
             mqttPassword, birdweatherStationToken, haWeatherAccessToken, ebirdApiKey, inaturalistClientId,
             inaturalistClientSecret, discordWebhook, pushoverUser, pushoverToken, telegramToken, telegramChatId,
             emailGmailClientSecret, emailOutlookClientSecret, emailSmtpPassword, authPassword, authPasswordConfirm
         } = typed);
         if (typed.llmApiKey) aiDraft = editAiDraft(aiDraft, { llmApiKey: typed.llmApiKey });
+    }
+
+    /** The form at one moment, to tell which edits came after it. */
+    interface FormMoment {
+        fields: SettingsUpdate;
+        lists: BlockedLists;
+        secrets: TypedSecrets;
+    }
+
+    const formNow = (): FormMoment => ({
+        fields: buildSettingsPayload(),
+        lists: { labels: [...blockedLabels], species: [...blockedSpecies] },
+        secrets: typedSecrets()
+    });
+
+    // The form as the saved settings last filled it. A save sends what differs from this.
+    let formAsFilled: SettingsUpdate = {};
+
+    const editsToSave = (): SettingsUpdate => editedFields(
+        buildSettingsPayload() as Record<string, unknown>,
+        formAsFilled as Record<string, unknown>,
+        (settingsStore.settings ?? {}) as unknown as Record<string, unknown>
+    ) as SettingsUpdate;
+
+    /** Takes in what something else saved, so the form is measured against it from now on. */
+    function adoptSaved(saved: Partial<SettingsPayload>, write: () => void): void {
+        const fields = (): Record<string, unknown> => buildSettingsPayload() as Record<string, unknown>;
+        const before = fields();
+        write();
+        formAsFilled = filledAfterAdopting(formAsFilled as Record<string, unknown>, before, fields(), saved) as SettingsUpdate;
+        settingsStore.patch(saved);
+    }
+
+    // Fills the form from a fresh read and puts back every edit made since `since`.
+    function refillKeepingEdits(settings: SettingsPayload, read: BlockedListsRead | null, since: FormMoment): void {
+        const now = formNow();
+        const fields = now.fields as Record<string, unknown>;
+        const edits = withCompanions(changedSince(fields, since.fields as Record<string, unknown>), fields);
+        // Put back below, so the form still shows which secrets are saved.
+        for (const field of SECRET_FIELDS) delete edits[field];
+        const secrets = Object.fromEntries(
+            Object.entries(now.secrets).map(([name, value]) => [name, value === since.secrets[name as keyof TypedSecrets] ? '' : value])
+        ) as TypedSecrets;
+        // Half a typed pair would read as a mismatch.
+        if (secrets.authPassword || secrets.authPasswordConfirm) {
+            secrets.authPassword = now.secrets.authPassword;
+            secrets.authPasswordConfirm = now.secrets.authPasswordConfirm;
+        }
+        applySavedSettings(settings);
+        formAsFilled = buildSettingsPayload();
+        applySavedSettings({ ...settings, ...edits } as SettingsPayload);
+        typeSecrets(secrets);
+        if (read) showBlockedLists(read);
+        const lists = read ? replayListEdits(since.lists, now.lists, read.form) : now.lists;
+        blockedLabels = lists.labels;
+        blockedSpecies = lists.species;
     }
 
     function fieldLabelWithSection(field: string): string {
@@ -1173,7 +1266,7 @@
     let clearingFeedback = $state(false);
     let exportingConfigBackup = $state(false);
     let importingConfigBackup = $state(false);
-    let analyzingUnknowns = $state(false);
+    let configImportFeedback = $state.raw<ConfigBackupImportResult | null>(keptImportNotes.read());
     let analysisTotal = $state(0);
     let analysisStatus = $state<AnalysisStatus | null>(null);
 
@@ -1411,7 +1504,7 @@
     function openSection(section: SettingsSection): void {
         const path = settingsSectionPath(section);
         if (onNavigate) onNavigate(path);
-        else window.history.pushState(null, '', toAppPath(path));
+        else applyRouteNavigation(toAppPath(path));
     }
 
     // A section's code arrives after the section is chosen, so a link that lands on one of its fields
@@ -1439,7 +1532,7 @@
     function openPart(part: SettingsPart): void {
         const path = settingsPartPath(part);
         if (onNavigate) onNavigate(path);
-        else window.history.pushState(null, '', toAppPath(path));
+        else applyRouteNavigation(toAppPath(path));
         void revealPart(part);
     }
 
@@ -1651,7 +1744,7 @@
         if (canonical && canonical !== currentRoute) {
             untrack(() => {
                 if (onNavigate) onNavigate(canonical, { replace: true });
-                else window.history.replaceState(null, '', toAppPath(canonical));
+                else applyRouteNavigation(toAppPath(canonical), { replace: true });
             });
         }
     });
@@ -2249,20 +2342,22 @@
         }
     }
 
-    async function handleExportConfigBackup() {
-        const confirmed = await confirmAction({
-            title: $_('settings.data.config_backup_export', { default: 'Export Config' }),
-            message: $_('settings.data.config_backup_export_confirm', {
-                default: 'This backup includes secrets such as tokens, webhooks, passwords, and auth secrets. Store it somewhere private?'
-            }),
-            confirmLabel: $_('settings.data.config_backup_export_confirm_button', { default: 'Export backup' }),
-            tone: 'default'
-        });
-        if (!confirmed) return;
+    async function handleExportConfigBackup(includeSecrets = true) {
+        if (includeSecrets) {
+            const confirmed = await confirmAction({
+                title: $_('settings.data.config_backup_export', { default: 'Export settings' }),
+                message: $_('settings.data.config_backup_export_confirm', {
+                    default: 'This backup includes passwords, API keys, webhooks, and tokens in plain text. Store it somewhere private?'
+                }),
+                confirmLabel: $_('settings.data.config_backup_export_confirm_button', { default: 'Export settings' }),
+                tone: 'default'
+            });
+            if (!confirmed) return;
+        }
 
         exportingConfigBackup = true;
         try {
-            const { blob, filename } = await exportConfigBackup();
+            const { blob, filename } = await exportConfigBackup({ includeSecrets });
             const url = URL.createObjectURL(blob);
             const link = document.createElement('a');
             link.href = url;
@@ -2271,39 +2366,103 @@
             link.click();
             link.remove();
             URL.revokeObjectURL(url);
-            notify('success', $_('settings.data.config_backup_exported', { default: 'Configuration backup exported.' }));
+            notify(
+                'success',
+                includeSecrets
+                    ? $_('settings.data.config_backup_exported', { default: 'Settings backup exported.' })
+                    : $_('settings.data.config_backup_exported_redacted', { default: 'Settings backup exported without secrets.' })
+            );
         } catch (e) {
-            notify('error', getErrorMessage(e) || $_('settings.data.config_backup_export_error', { default: 'Failed to export configuration backup' }));
+            notify('error', getErrorMessage(e) || $_('settings.data.config_backup_export_error', { default: 'Could not export the settings backup. Try again or check Health for errors.' }));
         } finally {
             exportingConfigBackup = false;
         }
     }
 
+    const MAX_CONFIG_BACKUP_BYTES = 2 * 1024 * 1024;
+
+    function signInAgainMessage(result: ConfigBackupImportResult): string {
+        return hasImportNotes(result)
+            ? $_('settings.data.config_backup_imported_reauth_notes', {
+                values: { section: sectionLabel('storage') },
+                default: 'Settings imported. Sign in with the imported account, then read the import notes in Settings, under {section}.'
+            })
+            : $_('settings.data.config_backup_imported_reauth', {
+                default: 'Settings imported. Please sign in with the imported credentials.'
+            });
+    }
+
     async function handleImportConfigBackup(file: File) {
+        if (file.size > MAX_CONFIG_BACKUP_BYTES) {
+            configImportFeedback = null;
+            keptImportNotes.keep(null);
+            notify('error', $_('settings.data.config_backup_import_error', {
+                default: 'Could not import the settings backup. Check the file and try again.'
+            }));
+            return;
+        }
         const confirmed = await confirmAction({
-            title: $_('settings.data.config_backup_import', { default: 'Import Config' }),
+            title: $_('settings.data.config_backup_import', { default: 'Import settings' }),
             message: $_('settings.data.config_backup_import_confirm', {
-                default: 'Importing this backup replaces the current YA-WAMF configuration, including secrets. This installation keeps its own sign-in sessions and the key for its stored OAuth tokens. Continue?'
+                default: "Importing this file replaces the current YA-WAMF settings. A full backup also replaces this install's connections, cameras, location and sign-in; if the sign-in changes, everyone is signed out and you will need to sign in again. A file exported without secrets leaves those as they are. Continue?"
             }),
-            confirmLabel: $_('settings.data.config_backup_import_confirm_button', { default: 'Replace configuration' })
+            confirmLabel: $_('settings.data.config_backup_import_confirm_button', { default: 'Replace settings' })
         });
         if (!confirmed) return;
 
         importingConfigBackup = true;
+        configImportFeedback = null;
+        keptImportNotes.keep(null);
         try {
             const payload = JSON.parse(await file.text());
             const result = await importConfigBackup(payload);
-            await settingsStore.load();
-            await loadSettings(true);
-            rereadAfterSave();
-            notify('success', $_('settings.data.config_backup_imported', {
+            configImportFeedback = result;
+            keptImportNotes.keep(result);
+            fieldErrors = [];
+            saveProblem = null;
+            forgetKeptDraft();
+
+            if (result.reauth_required) {
+                settingsStore.clear();
+                notify('success', signInAgainMessage(result));
+                await authStore.handleAuthError();
+                if (authStore.authRequired && !authStore.isAuthenticated) {
+                    authStore.requestLogin();
+                }
+                return;
+            }
+
+            try {
+                await authStore.loadStatus();
+                if (authStore.authRequired && !authStore.isAuthenticated) {
+                    settingsStore.clear();
+                    notify('success', signInAgainMessage(result));
+                    authStore.requestLogin();
+                    return;
+                }
+                await loadSettings(true, false, true);
+                rereadAfterSave();
+                await Promise.all([loadMaintenanceStats(), loadCacheStats(), loadClassifierStatus()]);
+                notify('success', $_('settings.data.config_backup_imported', {
                     values: { count: result.changed_fields.length },
-                    default: 'Configuration backup imported ({count, plural, one {# section changed} other {# sections changed}}). Run a backfill when you are ready.'
+                    default: 'Settings imported ({count, plural, one {# section changed} other {# sections changed}}).'
                 }));
+            } catch (refreshError) {
+                if (refreshError instanceof ApiRequestError && refreshError.status === 401) {
+                    settingsStore.clear();
+                    notify('success', signInAgainMessage(result));
+                    await authStore.handleAuthError();
+                    if (authStore.authRequired && !authStore.isAuthenticated) {
+                        authStore.requestLogin();
+                    }
+                    return;
+                }
+                throw refreshError;
+            }
         } catch (e) {
             const text = e instanceof SyntaxError
-                ? $_('settings.data.config_backup_invalid_json', { default: 'The selected file is not valid JSON.' })
-                : getErrorMessage(e) || $_('settings.data.config_backup_import_error', { default: 'Failed to import configuration backup' });
+                ? $_('settings.data.config_backup_invalid_json', { default: 'The selected file is not valid JSON. Choose an unmodified YA-WAMF backup file.' })
+                : getErrorMessage(e) || $_('settings.data.config_backup_import_error', { default: 'Could not import the settings backup. Check the file and try again.' });
             notify('error', text);
         } finally {
             importingConfigBackup = false;
@@ -2402,38 +2561,9 @@
                 backfillPollInterval = null;
             }
         } catch (e) {
-            console.error('Failed to load backfill status', e);
-            jobDiagnosticsStore.recordError({
-                source: 'job',
-                component: 'backfill_status',
-                stage: 'poll',
-                reasonCode: 'status_fetch_failed',
-                message: toErrorMessage(e, 'Failed to load backfill status'),
-                severity: 'warning',
-                context: { route: '/api/backfill/status' }
-            });
+            logger.warn('backfill_status_unread', { message: toErrorMessage(e, 'Failed to load backfill status') });
         } finally {
             backfillStatusLoading = false;
-        }
-    }
-
-    async function handleAnalyzeUnknowns() {
-        analyzingUnknowns = true;
-        try {
-            const result = await analyzeUnknowns();
-            notify('success', result.message);
-            if (result.count > 0 || (result.skipped_duplicate ?? 0) > 0 || (result.dropped_full ?? 0) > 0) {
-                await analysisQueueStatusStore.refresh({ fresh: true });
-                const refreshedStatus = analysisQueueStatusStore.analysisStatus;
-                const remaining = (refreshedStatus?.pending ?? 0) + (refreshedStatus?.active ?? 0);
-                if (analysisTotal === 0 || analysisTotal < remaining) {
-                    analysisTotal = remaining;
-                }
-            }
-        } catch (e) {
-            notify('error', getErrorMessage(e) || 'Analysis failed');
-        } finally {
-            analyzingUnknowns = false;
         }
     }
 
@@ -2456,6 +2586,7 @@
     // store can be refreshed independently, so it cannot tell whether the form
     // still shows the loaded provider or one the owner has picked since.
     let loadedInferenceProvider: unknown = undefined;
+    let loadedSecondaryModelId: string | null = null;
     let loadedSetupSettings: SettingsPayload | null = null;
     let settingsFormLoads = 0;
 
@@ -2463,6 +2594,12 @@
     function loadClassifierStatus(signal?: AbortSignal): Guarded<boolean> {
         const request = ++classifierStatusRequest;
         const formLoad = settingsFormLoads;
+        if (formLoad > 0 && !saving && settingsStore.settings) {
+            adoptSavedSecondaryModel(
+                settingsStore.settings.secondary_model_id,
+                settingsStore.settings.active_model_id ?? classifierStatus?.effective_model_id ?? classifierStatus?.active_model_id ?? null
+            );
+        }
         classifierStatusReads += 1;
         return mapGuarded(
             fetchClassifierStatus(signal),
@@ -2473,7 +2610,15 @@
                     reportRuntimeProblem();
                     // A status read that started before the form was last loaded, or
                     // that lands mid-save, may report a preference older than the form's.
-                    if (formLoad === settingsFormLoads && !saving) adoptSavedInferenceProvider(status.selected_provider);
+                    if (formLoad === settingsFormLoads && !saving) {
+                        adoptSavedInferenceProvider(status.selected_provider);
+                        if (formLoad > 0 && settingsStore.settings) {
+                            adoptSavedSecondaryModel(
+                                settingsStore.settings.secondary_model_id,
+                                status.effective_model_id ?? status.active_model_id ?? settingsStore.settings.active_model_id ?? null
+                            );
+                        }
+                    }
                 }
                 return true;
             },
@@ -2492,8 +2637,25 @@
         const update = reconcileSavedInferenceProvider(reportedProvider, loadedInferenceProvider, inferenceProvider);
         if (!update) return;
         loadedInferenceProvider = update.saved;
-        inferenceProvider = update.form;
-        settingsStore.patch({ inference_provider: update.saved });
+        adoptSaved({ inference_provider: update.saved }, () => (inferenceProvider = update.form));
+    }
+
+    // Activating the configured second-opinion model clears secondary_model_id on the
+    // server. Adopt that cleared value unless the owner staged a different valid model
+    // here, so the form stays clean and an unrelated save cannot trip a 422.
+    function adoptSavedSecondaryModel(
+        reportedSecondary: string | null | undefined,
+        activeModelId: string | null | undefined
+    ): void {
+        const update = reconcileSavedSecondaryModel(
+            reportedSecondary,
+            loadedSecondaryModelId,
+            secondaryModelId,
+            activeModelId
+        );
+        if (!update) return;
+        loadedSecondaryModelId = update.saved;
+        adoptSaved({ secondary_model_id: update.saved }, () => (secondaryModelId = update.form));
     }
 
     // A re-run overlays this form. Adopt confirmed wizard writes only for fields
@@ -2509,36 +2671,58 @@
             if (JSON.stringify(current) === JSON.stringify(previous)) write(value);
             confirmed[key] = value;
         }
-        adopt('frigate_url', frigateUrl, baseline.frigate_url, value => frigateUrl = value);
-        adopt('mqtt_server', mqttServer, baseline.mqtt_server, value => mqttServer = value);
-        adopt('mqtt_port', mqttPort, baseline.mqtt_port, value => mqttPort = value);
-        adopt('mqtt_auth', mqttAuth, baseline.mqtt_auth, value => mqttAuth = value);
-        adopt('mqtt_username', mqttUsername, baseline.mqtt_username || '', value => mqttUsername = value || '');
-        adopt('cameras', selectedCameras, baseline.cameras || [], value => selectedCameras = value);
-        adopt('media_cache_high_quality_event_snapshots', cacheHighQualityEventSnapshots, baseline.media_cache_high_quality_event_snapshots ?? false, value => cacheHighQualityEventSnapshots = value);
-        adopt('birdnet_enabled', birdnetEnabled, baseline.birdnet_enabled ?? true, value => birdnetEnabled = value);
-        adopt('birdnet_url', birdnetUrl, baseline.birdnet_url || '', value => birdnetUrl = value);
-        adopt('ebird_enabled', ebirdEnabled, baseline.ebird_enabled ?? false, value => ebirdEnabled = value ?? false);
-        adopt('inaturalist_enabled', inaturalistEnabled, baseline.inaturalist_enabled ?? false, value => inaturalistEnabled = value ?? false);
-        adopt('birdweather_enabled', birdweatherEnabled, baseline.birdweather_enabled ?? false, value => birdweatherEnabled = value);
-        adopt('llm_enabled', aiDraft.llmEnabled, baseline.llm_enabled ?? false, value => aiDraft = { ...aiDraft, llmEnabled: value });
-        adopt('telemetry_enabled', telemetryEnabled, baseline.telemetry_enabled ?? true, value => telemetryEnabled = value);
-        // Coordinates form one input: never combine half an unsaved pair with setup.
-        if (patch.location_latitude !== undefined && patch.location_longitude !== undefined) {
-            if (locationLat === (baseline.location_latitude ?? null) && locationLon === (baseline.location_longitude ?? null)) {
-                locationLat = patch.location_latitude;
-                locationLon = patch.location_longitude;
+        adoptSaved(confirmed, () => {
+            adopt('frigate_url', frigateUrl, baseline.frigate_url, value => frigateUrl = value);
+            adopt('frigate_external_url', frigateExternalUrl, baseline.frigate_external_url || '', value => frigateExternalUrl = value || '');
+            adopt('mqtt_server', mqttServer, baseline.mqtt_server, value => mqttServer = value);
+            adopt('mqtt_port', mqttPort, baseline.mqtt_port, value => mqttPort = value);
+            adopt('mqtt_auth', mqttAuth, baseline.mqtt_auth, value => mqttAuth = value);
+            adopt('mqtt_username', mqttUsername, baseline.mqtt_username || '', value => mqttUsername = value || '');
+            adopt('cameras', selectedCameras, baseline.cameras || [], value => selectedCameras = value);
+            adopt('camera_roles', cameraRoles, baseline.camera_roles || {}, value => cameraRoles = { ...value });
+            adopt('media_cache_high_quality_event_snapshots', cacheHighQualityEventSnapshots, baseline.media_cache_high_quality_event_snapshots ?? false, value => cacheHighQualityEventSnapshots = value);
+            adopt('media_cache_max_size_mb', cacheMaxSizeMb, baseline.media_cache_max_size_mb ?? 0, value => cacheMaxSizeMb = value);
+            adopt('birdnet_enabled', birdnetEnabled, baseline.birdnet_enabled ?? true, value => birdnetEnabled = value);
+            adopt('birdnet_url', birdnetUrl, baseline.birdnet_url || '', value => birdnetUrl = value);
+            adopt('ha_weather_enabled', haWeatherEnabled, baseline.ha_weather_enabled ?? false, value => haWeatherEnabled = value ?? false);
+            adopt('ebird_enabled', ebirdEnabled, baseline.ebird_enabled ?? false, value => ebirdEnabled = value ?? false);
+            adopt('ebird_locale', ebirdLocale, baseline.ebird_locale ?? 'en', value => ebirdLocale = value ?? 'en');
+            adopt('inaturalist_enabled', inaturalistEnabled, baseline.inaturalist_enabled ?? false, value => inaturalistEnabled = value ?? false);
+            adopt('birdweather_enabled', birdweatherEnabled, baseline.birdweather_enabled ?? false, value => birdweatherEnabled = value);
+            adopt('llm_enabled', aiDraft.llmEnabled, baseline.llm_enabled ?? false, value => aiDraft = { ...aiDraft, llmEnabled: value });
+            adopt('telemetry_enabled', telemetryEnabled, baseline.telemetry_enabled ?? true, value => telemetryEnabled = value);
+            adopt('telemetry_health_enabled', telemetryHealthEnabled, baseline.telemetry_health_enabled ?? false, value => telemetryHealthEnabled = value ?? false);
+            adopt('notification_language', notificationLanguage, baseline.notification_language ?? 'en', value => notificationLanguage = value);
+            adopt('location_automatic', locationAuto, baseline.location_automatic ?? true, value => locationAuto = value ?? true);
+            if (patch.location_state !== undefined) {
+                if (locationState === (baseline.location_state || '')) {
+                    locationState = patch.location_state || '';
+                }
+                confirmed.location_state = patch.location_state;
             }
-            confirmed.location_latitude = patch.location_latitude;
-            confirmed.location_longitude = patch.location_longitude;
-        }
-        if (patch.inference_provider !== undefined) adoptSavedInferenceProvider(patch.inference_provider);
-        if (patch.mqtt_password && patch.mqtt_password !== '***REDACTED***') {
-            mqttPasswordSaved = !mqttPassword;
-            confirmed.mqtt_password = '***REDACTED***';
-        }
+            if (patch.location_country !== undefined) {
+                if (locationCountry === (baseline.location_country || '')) {
+                    locationCountry = patch.location_country || '';
+                }
+                confirmed.location_country = patch.location_country;
+            }
+            adopt('location_weather_unit_system', locationWeatherUnitSystem, baseline.location_weather_unit_system ?? 'metric', value => locationWeatherUnitSystem = (value === 'imperial' || value === 'british' ? value : 'metric'));
+            // Coordinates form one input: never combine half an unsaved pair with setup.
+            if (patch.location_latitude !== undefined && patch.location_longitude !== undefined) {
+                if (locationLat === (baseline.location_latitude ?? null) && locationLon === (baseline.location_longitude ?? null)) {
+                    locationLat = patch.location_latitude;
+                    locationLon = patch.location_longitude;
+                }
+                confirmed.location_latitude = patch.location_latitude;
+                confirmed.location_longitude = patch.location_longitude;
+            }
+            if (patch.inference_provider !== undefined) adoptSavedInferenceProvider(patch.inference_provider);
+            if (patch.mqtt_password && patch.mqtt_password !== '***REDACTED***') {
+                mqttPasswordSaved = !mqttPassword;
+                confirmed.mqtt_password = '***REDACTED***';
+            }
+        });
         loadedSetupSettings = { ...baseline, ...confirmed };
-        settingsStore.patch(confirmed);
     }
 
     /** BirdNET-Go sources heard recently, offered on Integrations when mapping a camera's audio. */
@@ -2651,6 +2835,8 @@
         videoClassificationMaxRetries = settings.video_classification_max_retries ?? 3;
         videoClassificationFrames = settings.video_classification_frames ?? 15;
         birdModelRegionOverride = resolveBirdModelRegionOverrideFromSettings(settings.bird_model_region_override);
+        secondaryModelId = settings.secondary_model_id ?? null;
+        secondaryModelIdleUnloadSeconds = settings.secondary_model_idle_unload_seconds ?? 90;
         birdFinder = parseBirdFinder(settings.bird_crop_accurate_detector);
         birdFinderProvider = settings.bird_crop_inference_provider ?? 'auto';
         imageExecutionMode = settings.image_execution_mode ?? 'subprocess';
@@ -2670,6 +2856,7 @@
             autoPurgeMissingSnapshots = autoMediaIntegrityScan;
         }
         autoAnalyzeUnknowns = settings.auto_analyze_unknowns ?? false;
+        autoAnalyzeUnknownsTime = settings.auto_analyze_unknowns_time ?? DEFAULT_ANALYSIS_TIME;
         // Media cache settings
         cacheClips = settings.media_cache_clips ?? false;
         cacheHighQualityEventSnapshots = settings.media_cache_high_quality_event_snapshots ?? false;
@@ -2882,6 +3069,9 @@
         notifyDelayUntilVideo = settings.notifications_delay_until_video ?? false;
         notifyVideoFallbackTimeout = settings.notifications_video_fallback_timeout ?? 45;
         notifyCooldownMinutes = settings.notifications_notification_cooldown_minutes ?? 0;
+        cameraOfflineEnabled = settings.notifications_camera_offline_enabled ?? false;
+        cameraOfflineGraceSeconds = settings.notifications_camera_offline_grace_seconds ?? 120;
+        cameraOfflineNotifyRecovery = settings.notifications_camera_offline_notify_recovery ?? true;
 
         accessibilityDraft = accessibilitySection.decode(settings);
         blockedLabels = [...blockedLabelsBaseline];
@@ -2959,8 +3149,34 @@
         showBlockedLists(next);
     }
 
+    let secondaryModelReads = 0;
+
+    async function reconcileExternalSecondaryModelChange(): Promise<void> {
+        if (saving || settingsFormLoads === 0 || formReadsInFlight > 0) return;
+        const read = ++secondaryModelReads;
+        const formLoad = settingsFormLoads;
+        let saved: SettingsPayload;
+        try {
+            saved = await fetchSettings();
+        } catch {
+            return;
+        }
+        if (read !== secondaryModelReads || formLoad !== settingsFormLoads || saving || formReadsInFlight > 0) return;
+        adoptSavedSecondaryModel(
+            saved.secondary_model_id,
+            saved.active_model_id ?? classifierStatus?.effective_model_id ?? classifierStatus?.active_model_id ?? null
+        );
+    }
+
     onMount(() => subscribeSettingsChanged((changedFields) => {
         if (blockedListsMayHaveChanged(changedFields)) noticeBlockedListsChanged();
+        if (
+            changedFields === null
+            || changedFields.includes('secondary_model_id')
+            || changedFields.includes('classification')
+        ) {
+            void reconcileExternalSecondaryModelChange();
+        }
     }));
 
     // A notice kept while the lists held edits is followed once they no longer do: after Discard
@@ -2970,7 +3186,8 @@
         untrack(followWaitingBlockedListsNotice);
     });
 
-    async function loadSettings(silent = false, shareShellRead = false) {
+    // `keepEditsSince` keeps what was typed after that moment; without it the saved copy replaces the form.
+    async function loadSettings(silent = false, shareShellRead = false, rethrowAuthError = false, keepEditsSince: FormMoment | null = null) {
         if (!silent) loading = true;
         const blockedListsTurn = ++blockedListsReads;
         formReadsInFlight += 1;
@@ -2978,16 +3195,29 @@
             const settings = shareShellRead ? await settingsStore.read(SHARED_SETTINGS_READ_MS) : await fetchSettings();
             loadedSetupSettings = settings;
             // A shared read is the store's own copy; handing it back would restart its age.
+            // The older labels are looked up first, so nothing typed meanwhile falls between the two.
+            const readFirst = keepEditsSince ? await readBlockedLists(settings) : null;
             if (!shareShellRead) settingsStore.update(settings);
-            applySavedSettings(settings);
+            if (keepEditsSince) {
+                refillKeepingEdits(settings, blockedListsTurn === blockedListsReads ? readFirst : null, keepEditsSince);
+            } else {
+                applySavedSettings(settings);
+                formAsFilled = buildSettingsPayload();
+            }
             reportRuntimeProblem();
             loadedInferenceProvider = settings.inference_provider;
+            loadedSecondaryModelId = settings.secondary_model_id ?? null;
             settingsFormLoads += 1;
             accessibilityFormFilled = true;
-            const read = await readBlockedLists(settings);
-            if (blockedListsTurn === blockedListsReads) showBlockedLists(read);
+            if (!keepEditsSince) {
+                const read = await readBlockedLists(settings);
+                if (blockedListsTurn === blockedListsReads) showBlockedLists(read);
+            }
             settingsLoadFailed = false;
         } catch (e) {
+            if (rethrowAuthError && e instanceof ApiRequestError && e.status === 401) {
+                throw e;
+            }
             // A page-opening read that failed leaves nothing trustworthy to edit; the page says so
             // and offers the read again. A refresh behind a form already shown only reports itself.
             if (silent) notify('error', $_('notifications.settings_load_failed'));
@@ -3024,7 +3254,7 @@
         }
     }
 
-    // What a save sends: every field the form edits, in the server's names.
+    // Every field the form edits, in the server's names. A save sends only the edited ones.
     function buildSettingsPayload(): SettingsUpdate {
         return {
             frigate_url: frigateUrl,
@@ -3077,6 +3307,8 @@
             video_classification_max_retries: videoClassificationMaxRetries,
             video_classification_frames: videoClassificationFrames,
             ...buildBirdModelRegionOverrideSettings(birdModelRegionOverride),
+            secondary_model_id: secondaryModelId ?? null,
+            secondary_model_idle_unload_seconds: secondaryModelIdleUnloadSeconds,
             bird_crop_accurate_detector: birdFinder,
             bird_crop_inference_provider: birdFinderProvider,
             image_execution_mode: imageExecutionMode,
@@ -3090,12 +3322,12 @@
             auto_purge_missing_clips: autoPurgeMissingClips,
             auto_purge_missing_snapshots: autoPurgeMissingSnapshots,
             auto_analyze_unknowns: autoAnalyzeUnknowns,
+            auto_analyze_unknowns_time: autoAnalyzeUnknownsTime,
             blocked_labels: blockedLabels,
             blocked_species: blockedSpecies,
             media_cache_clips: cacheClips,
             media_cache_high_quality_event_snapshots: cacheHighQualityEventSnapshots,
             // Compatibility field: best-available snapshots always attempt an automatic crop.
-            media_cache_high_quality_event_snapshot_bird_crop: cacheHighQualityEventSnapshots,
             media_cache_high_quality_event_snapshot_jpeg_quality: cacheHighQualityEventSnapshotJpegQuality,
             media_cache_retention_days: cacheRetentionDays,
             media_cache_per_species_maximum: cachePerSpeciesMaximum,
@@ -3209,6 +3441,9 @@
             notifications_delay_until_video: notifyDelayUntilVideo,
             notifications_video_fallback_timeout: notifyVideoFallbackTimeout,
             notifications_notification_cooldown_minutes: notifyCooldownMinutes,
+            notifications_camera_offline_enabled: cameraOfflineEnabled,
+            notifications_camera_offline_grace_seconds: cameraOfflineGraceSeconds,
+            notifications_camera_offline_notify_recovery: cameraOfflineNotifyRecovery,
 
             ...accessibilitySection.encodePatch(accessibilityDraft),
             ...appearanceSection.encodePatch(appearanceDraft)
@@ -3257,10 +3492,11 @@
         if (draftConflicts.length > 0) return;
         saving = true;
         saveProblem = null;
-        const payload = buildSettingsPayload();
+        const sent = formNow();
+        const payload = editsToSave();
         const refusedHere = locallyRefusedFields();
         if (refusedHere.length > 0) {
-            refuse(refusedHere, payload);
+            refuse(refusedHere, sent.fields);
             saving = false;
             followWaitingBlockedListsNotice();
             return;
@@ -3271,20 +3507,21 @@
             return;
         }
         try {
-            await updateSettings(withBlockedListsSave(payload, blockedListsLastRead, { labels: blockedLabels, species: blockedSpecies }));
+            await updateSettings(withBlockedListsSave(payload, blockedListsLastRead, sent.lists));
             fieldErrors = [];
             forgetKeptDraft();
             // Public access flags are also used outside Settings (guest gating, etc.)
             await authStore.loadStatus();
-            // Sync local state to handle server-side normalization (e.g. stripped slashes)
-            await loadSettings(true);
+            // Show what the server stored (it strips a trailing slash, say), and keep anything
+            // typed while the save was on its way; that still waits to be saved.
+            await loadSettings(true, false, false, sent);
             rereadAfterSave();
             notify('success', $_('notifications.settings_saved'));
             // A saved provider or worker change re-plans the runtime.
             await Promise.all([loadMaintenanceStats(), loadCacheStats(), loadClassifierStatus()]);
         } catch (e) {
             if (e instanceof SettingsSaveRejected && e.fieldErrors.length > 0) {
-                refuse(e.fieldErrors, payload);
+                refuse(e.fieldErrors, sent.fields);
             } else {
                 fieldErrors = [];
                 saveProblem = saveFailure(e);
@@ -3314,6 +3551,7 @@
         const saved = settingsStore.settings;
         if (!saved) return;
         applySavedSettings(saved);
+        formAsFilled = buildSettingsPayload();
         fieldErrors = [];
         saveProblem = null;
         forgetKeptDraft();
@@ -3367,7 +3605,10 @@
         // region that is merely named by the same words.
         const labelled = [...document.querySelectorAll<HTMLElement>(`[aria-labelledby~="${CSS.escape(anchor.id)}"]`)].filter((element) => element.checkVisibility());
         const named = labelled.find((element) => element.matches(FOCUSABLE)) ?? labelled[0];
-        if (named) return named.matches(FOCUSABLE) ? named : (firstControlIn(named) ?? named);
+        if (named) {
+            const target = named.matches(FOCUSABLE) ? named : firstControlIn(named);
+            if (target) return target;
+        }
         const row = anchor.closest<HTMLElement>('[data-settings-row]');
         return (row ? firstControlIn(row) : firstControlIn(anchor)) ?? anchor;
     }
@@ -3583,6 +3824,7 @@
     aside={sectionAside}
 >
     {#snippet children()}
+        <UndoneAtRestart variables={settingsStore.settings?.undone_at_restart ?? []} />
         {#if activeSection === 'cameras'}
             <!-- Cameras & connection: Frigate, MQTT and the cameras -->
             <CamerasSection
@@ -3651,6 +3893,8 @@
                 bind:liveWorkerCount
                 bind:backgroundWorkerCount
                 bind:birdModelRegionOverride
+                bind:secondaryModelId
+                bind:secondaryModelIdleUnloadSeconds
                 bind:birdFinder
                 bind:birdFinderProvider
                 bind:imageExecutionMode
@@ -3687,6 +3931,9 @@
                 bind:notifyDelayUntilVideo
                 bind:notifyVideoFallbackTimeout
                 bind:notifyCooldownMinutes
+                bind:cameraOfflineEnabled
+                bind:cameraOfflineGraceSeconds
+                bind:cameraOfflineNotifyRecovery
                 bind:discordEnabled
                 bind:discordWebhook
                 bind:discordWebhookSaved
@@ -3784,8 +4031,12 @@
                 initiateInaturalistOAuth={initiateInaturalistOAuth}
                 disconnectInaturalistOAuth={disconnectInaturalistOAuth}
                 refreshInaturalistStatus={async () => {
-                                    await settingsStore.load();
-                                    await loadSettings(true);
+                                    // Only the connection changed; other edits still wait to be saved.
+                                    await loadSettings(true, false, false, {
+                                        fields: formAsFilled,
+                                        lists: { labels: blockedLabelsBaseline, species: blockedSpeciesBaseline },
+                                        secrets: NO_SECRETS
+                                    });
                                 }}
                 exportEbirdCsv={exportEbirdCsv}
                 onActionFeedback={handleActionFeedback}
@@ -3872,6 +4123,7 @@
                 {cleaningCache}
                 {exportingConfigBackup}
                 {importingConfigBackup}
+                {configImportFeedback}
                 {handleCleanup}
                 {handlePurgeMissingMedia}
                 {handleCacheCleanup}
@@ -3879,6 +4131,7 @@
                 {handleImportConfigBackup}
                 bind:maintenanceMaxConcurrent
                 bind:autoAnalyzeUnknowns
+                bind:autoAnalyzeUnknownsTime
                 bind:backfillDateRange
                 bind:backfillStartDate
                 bind:backfillEndDate
@@ -3898,7 +4151,7 @@
                 {applyingTimezoneRepair}
                 {resettingDatabase}
                 {clearingFeedback}
-                {analyzingUnknowns}
+                analyzingUnknowns={unknownAnalysisStore.starting}
                 {analysisStatus}
                 {analysisTotal}
                 {handleClearFavorites}
@@ -3907,7 +4160,7 @@
                 {handleApplyTimezoneRepair}
                 {handleBackfill}
                 {handleWeatherBackfill}
-                {handleAnalyzeUnknowns}
+                handleAnalyzeUnknowns={() => unknownAnalysisStore.start()}
                 {handleResetDatabase}
                 {handleClearFeedback}
             />

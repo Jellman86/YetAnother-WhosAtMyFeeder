@@ -27,6 +27,7 @@ from PIL import Image
 from typing import Optional, Any, Awaitable, Callable, Iterable, Iterator, Literal, NoReturn, NamedTuple
 
 from app.services.inference_health import InferenceHealth, Outcome, RuntimeKey
+from app.services.live_classification_deadlines import capture_live_recovery_allowance
 from app.services.openvino_cache import resolve_openvino_cache_dir
 from app.services.photo_presence import has_localized_bird
 from app.services.video_scene_cache import VideoSceneCache
@@ -151,8 +152,7 @@ def resolve_image_worker_counts(
     Each worker holds its own copy of the model, so the count is the memory
     price: one live and one background copy by default, and scaling upward is
     a deliberate act, never a default (#312). Admission capacity equals the
-    resolved count, so every admitted job has a worker process to run in and
-    a lease can only expire on work that is actually running (#314).
+    resolved count to bound the number of frames held for workers (#314).
     """
     live = max(1, int(configured_live)) if configured_live else 1
     background = max(1, int(configured_background)) if configured_background else 1
@@ -241,6 +241,19 @@ class VideoClassificationWorkerError(RuntimeError):
     def __init__(self, reason_code: str):
         self.reason_code = str(reason_code or "video_worker_unavailable")
         super().__init__(self.reason_code)
+
+
+#: The frame a running analysis shows its reader: sharp at the record's size, small enough to stream.
+PROGRESS_THUMB_SIZE = (320, 240)
+
+
+def _progress_thumb(frame: Image.Image) -> str:
+    """Return the frame as a small base64 JPEG, leaving the image the model reads untouched."""
+    thumb = frame.copy()
+    thumb.thumbnail(PROGRESS_THUMB_SIZE)
+    encoded = io.BytesIO()
+    thumb.save(encoded, format="JPEG", quality=60)
+    return base64.b64encode(encoded.getvalue()).decode("ascii")
 
 
 def _select_video_frame_indices(
@@ -1002,11 +1015,13 @@ class ClassifierService:
         *,
         supervisor: Any | None = None,
         worker_process_mode: bool = False,
+        model_id_override: str | None = None,
         crash_quarantine_factory: Callable[[Callable[[], dict[str, Any]]], NativeCrashQuarantine] | None = None,
     ):
         self._models: dict[str, ClassifierService.ModelType] = {}
         self._models_lock = threading.Lock()
         self._worker_process_mode = bool(worker_process_mode)
+        self._model_id_override = str(model_id_override or "").strip() or None
         configured_mode = (
             str(getattr(settings.classification, "image_execution_mode", "subprocess") or "subprocess").strip().lower()
         )
@@ -1034,8 +1049,7 @@ class ClassifierService:
             int(_configured_background) if _configured_background else 1,
         )
         image_workers = CLASSIFIER_IMAGE_MAX_CONCURRENT
-        # One resolution serves admission and the pool: every admitted job has
-        # a worker, so a lease can only expire on work that is actually running.
+        # One resolution bounds both the worker pool and admitted frames.
         resolved_live_workers, resolved_background_workers = resolve_image_worker_counts(
             configured_live=getattr(settings.classification, "live_worker_count", None),
             configured_background=getattr(settings.classification, "background_worker_count", None),
@@ -1200,7 +1214,13 @@ class ClassifierService:
         from app.services.catalogue_labels import published_model_sha256
         from app.services.model_manager import model_manager
 
-        spec = dict(model_manager.get_active_model_spec() or {})
+        if self._model_id_override:
+            override_spec = model_manager.get_model_spec(self._model_id_override)
+            if not override_spec:
+                raise RuntimeError(f"Model '{self._model_id_override}' is not installed")
+            spec = dict(override_spec)
+        else:
+            spec = dict(model_manager.get_active_model_spec() or {})
         model_id = str(spec.get("model_id") or self._resolve_active_model_id())
         spec = _apply_host_validated_provider_policy(spec, model_id=model_id)
         model_path = str(spec.get("model_path") or "")
@@ -2693,6 +2713,13 @@ class ClassifierService:
         self._inference_backend = "tflite"
         self._active_inference_provider = "tflite"
 
+    async def retire_native_cpu_recovery(self, profile: dict[str, Any]) -> bool:
+        """Retire CPU recovery state after owner revalidation releases the native profile."""
+        recovery = getattr(self, "_native_cpu_recovery", None)
+        if recovery is None:
+            return False
+        return await recovery.retire_released(profile)
+
     async def reload_bird_model(self):
         """Reload the bird model (e.g., after switching models)."""
         recovery = getattr(self, "_native_cpu_recovery", None)
@@ -2718,6 +2745,9 @@ class ClassifierService:
                 if self._worker_process_mode or self._image_execution_mode != "subprocess":
                     self._init_bird_model()
                 else:
+                    self._selected_inference_provider = normalize_inference_provider(
+                        getattr(settings.classification, "inference_provider", "auto")
+                    )
                     self._record_worker_model_identity()
 
         # Model init loads weights and re-detects hardware, which spawns child
@@ -3617,6 +3647,8 @@ class ClassifierService:
         }
 
     def _resolve_active_model_id(self) -> str:
+        if self._model_id_override:
+            return self._model_id_override
         try:
             from app.services.model_manager import model_manager
 
@@ -4160,10 +4192,12 @@ class ClassifierService:
                 if not self._recover_from_invalid_bird_output(bird, exc):
                     raise
 
-    def _encode_image_for_worker(self, image: Image.Image) -> str:
-        buffer = io.BytesIO()
-        image.save(buffer, format="PNG")
-        return base64.b64encode(buffer.getvalue()).decode("ascii")
+    def _frame_image_for_worker(self, image: Image.Image) -> tuple[bytes, int, int]:
+        # Packed RGB crosses the local pipe as itself. PNG compression spent more
+        # time shrinking the picture than the worker spent looking at it.
+        from app.services.classifier_worker_protocol import frame_rgb_image
+
+        return frame_rgb_image(image)
 
     async def _run_supervised_inference(
         self,
@@ -4176,6 +4210,7 @@ class ClassifierService:
         work_id: str | None = None,
         lease_token: int | None = None,
         on_native_start: Callable[[], None] | None = None,
+        on_assigned: Callable[[], None] | None = None,
         model_kind: Literal["bird", "wildlife"] = "bird",
     ) -> list[dict]:
         if self._classifier_supervisor is None:
@@ -4184,18 +4219,21 @@ class ClassifierService:
         # A lossless full frame (recording-frame identification and backfill send the
         # native picture) takes 0.3 to 1.4 s to encode; on the loop that stalled SSE,
         # MQTT and the API once per event.
-        image_b64 = await asyncio.to_thread(self._encode_image_for_worker, image)
+        image_rgb, width, height = await asyncio.to_thread(self._frame_image_for_worker, image)
         try:
             results = await self._classifier_supervisor.classify(
                 priority=priority,
                 work_id=str(work_id or f"{priority}-{time.monotonic_ns()}"),
                 lease_token=int(lease_token or 1),
-                image_b64=image_b64,
+                image_rgb=image_rgb,
+                width=width,
+                height=height,
                 camera_name=camera_name,
                 model_id=model_id,
                 input_context=dict(normalized_input_context.model_dump())
                 if normalized_input_context is not None
                 else None,
+                **({"on_assigned": on_assigned} if on_assigned is not None else {}),
                 **({"model_kind": model_kind} if model_kind != "bird" else {}),
             )
             if self._worker_fallback_state["active"]:
@@ -4205,10 +4243,15 @@ class ClassifierService:
         except NativeCrashQuarantinedError:
             if model_kind != "bird":
                 self._raise_native_quarantine_error(priority)
+            if on_assigned is not None:
+                on_assigned()
+            image_rgb, width, height = self._frame_image_for_worker(image)
             return await self._run_native_cpu_recovery(
                 priority,
                 {
-                    "image_b64": self._encode_image_for_worker(image),
+                    "image_rgb": image_rgb,
+                    "width": width,
+                    "height": height,
                     "camera_name": camera_name,
                     "model_id": model_id,
                     "input_context": dict(normalized_input_context.model_dump()) if normalized_input_context else None,
@@ -4372,10 +4415,13 @@ class ClassifierService:
                 if model_kind != "bird":
                     self._raise_native_quarantine_error(priority)
                 normalized = normalize_classification_input_context(input_context)
+                image_rgb, width, height = self._frame_image_for_worker(image)
                 return await self._run_native_cpu_recovery(
                     priority,
                     {
-                        "image_b64": self._encode_image_for_worker(image),
+                        "image_rgb": image_rgb,
+                        "width": width,
+                        "height": height,
                         "camera_name": camera_name,
                         "model_id": model_id,
                         "input_context": dict(normalized.model_dump()) if normalized else None,
@@ -4442,6 +4488,8 @@ class ClassifierService:
         *,
         queue_timeout_seconds: float | None = None,
         runner_accepts_work_metadata: bool = False,
+        live_supervisor: ClassifierSupervisor | None = None,
+        inference_started_at: Callable[[], float | None] | None = None,
         on_lease_expired: Callable[[str, int], Awaitable[None] | None] | None = None,
         context: dict[str, Any] | None = None,
     ) -> list[dict]:
@@ -4472,9 +4520,25 @@ class ClassifierService:
         started_wall_time = time.time()
         runtime_key = self._inference_runtime_key_from_context(context)
         runner_latency_seconds: float | None = None
+        allow_recovery = capture_live_recovery_allowance()
+
+        def record_failure(outcome: Outcome) -> None:
+            inference_start = started_at if inference_started_at is None else inference_started_at()
+            if inference_start is not None:
+                self._inference_health.record(
+                    runtime_key, outcome=outcome, latency_seconds=time.monotonic() - inference_start
+                )
+
+        def recovery_queue_grace() -> float:
+            assert live_supervisor is not None
+            grace = live_supervisor.live_recovery_queue_grace(lease_timeout_seconds)
+            allow_recovery(grace)
+            return grace
 
         async def _timed_runner(*runner_args: Any) -> list[dict]:
             nonlocal runner_latency_seconds
+            if live_supervisor is not None:
+                allow_recovery(live_supervisor.live_worker_recovery_budget())
             runner_started_at = time.monotonic()
             try:
                 return await runner(*runner_args)
@@ -4488,6 +4552,8 @@ class ClassifierService:
                 runner=_timed_runner,
                 queue_timeout_seconds=queue_timeout_seconds,
                 lease_timeout_seconds=lease_timeout_seconds,
+                preparation_timeout_seconds=live_supervisor.live_worker_wait_budget() if live_supervisor else None,
+                recovery_queue_grace=recovery_queue_grace if live_supervisor is not None else None,
                 runner_accepts_work_metadata=runner_accepts_work_metadata,
                 on_lease_expired=on_lease_expired,
                 context=context,
@@ -4499,6 +4565,34 @@ class ClassifierService:
                 runtime_key = RuntimeKey.from_values(
                     runtime.get("inference_backend"), runtime.get("active_provider"), runtime.get("model_id")
                 )
+            elif (
+                self._image_execution_mode == "subprocess"
+                and not self._worker_process_mode
+                and not self._worker_fallback_state.get("active")
+                and kind != "wildlife_image_inference"
+            ):
+                supervisor_metrics = self._get_supervisor_metrics()
+                pool = supervisor_metrics.get(priority) if isinstance(supervisor_metrics, dict) else None
+                pool_runtime = pool.get("runtime") if isinstance(pool, dict) else None
+                if isinstance(pool_runtime, dict) and (
+                    pool_runtime.get("inference_backend") or pool_runtime.get("active_provider")
+                ):
+                    reported_model = pool_runtime.get("model_id")
+                    if (
+                        not reported_model
+                        or not runtime_key.model_id
+                        or str(reported_model) == str(runtime_key.model_id)
+                    ):
+                        runtime_key = RuntimeKey.from_values(
+                            pool_runtime.get("inference_backend") or runtime_key.backend,
+                            pool_runtime.get("active_provider") or runtime_key.provider,
+                            reported_model or runtime_key.model_id,
+                        )
+            if inference_started_at is not None:
+                inference_start = inference_started_at()
+                if inference_start is None:
+                    return result
+                runner_latency_seconds = time.monotonic() - inference_start
             self._inference_health.record(
                 runtime_key,
                 outcome="ok",
@@ -4508,17 +4602,18 @@ class ClassifierService:
                 latency_health_eligible=latency_health_eligible,
             )
             return result
-        except ClassificationAdmissionTimeoutError:
-            self._inference_health.record(
-                runtime_key,
-                outcome="timeout",
-                latency_seconds=time.monotonic() - started_at,
-            )
+        except ClassificationAdmissionTimeoutError as exc:
+            if live_supervisor is None:
+                self._inference_health.record(
+                    runtime_key,
+                    outcome="timeout",
+                    latency_seconds=time.monotonic() - started_at,
+                )
             if priority == "live":
                 self._live_image_admission_timeouts += 1
                 log.warning(
                     "Live image classification admission timed out; dropping request",
-                    timeout_seconds=queue_timeout_seconds,
+                    timeout_seconds=exc.timeout_seconds,
                     max_concurrent=capacity,
                     admission_timeouts=self._live_image_admission_timeouts,
                 )
@@ -4531,17 +4626,13 @@ class ClassifierService:
             _timeout_log = log.warning if self._image_admission_timeouts == 1 else log.debug
             _timeout_log(
                 "Image classification admission timed out; dropping request",
-                timeout_seconds=queue_timeout_seconds,
+                timeout_seconds=exc.timeout_seconds,
                 max_concurrent=capacity,
                 admission_timeouts=self._image_admission_timeouts,
             )
             raise BackgroundImageClassificationUnavailableError("background_image_overloaded") from None
         except ClassificationLeaseExpiredError as exc:
-            self._inference_health.record(
-                runtime_key,
-                outcome="lease_expired",
-                latency_seconds=time.monotonic() - started_at,
-            )
+            record_failure("lease_expired")
             if priority == "live":
                 if self._worker_process_mode:
                     self._record_live_lease_expiry_and_maybe_fallback(exc, runtime_key=runtime_key)
@@ -4558,11 +4649,7 @@ class ClassifierService:
             )
             raise BackgroundImageClassificationUnavailableError("background_image_lease_expired") from None
         except Exception:
-            self._inference_health.record(
-                runtime_key,
-                outcome="exception",
-                latency_seconds=time.monotonic() - started_at,
-            )
+            record_failure("exception")
             raise
 
     async def _run_coordinated_executor_inference(
@@ -4633,12 +4720,22 @@ class ClassifierService:
         model_kind: Literal["bird", "wildlife"] = "bird",
     ) -> list[dict]:
         native_started = False
-
-        def _on_native_start() -> None:
-            nonlocal native_started
-            native_started = True
+        supervisor = self._classifier_supervisor
+        live_supervisor = supervisor if priority == "live" and isinstance(supervisor, ClassifierSupervisor) else None
+        inference_started_at: float | None = None
 
         async def _runner(work_id: str, lease_token: int) -> list[dict]:
+            def _on_assigned() -> None:
+                nonlocal inference_started_at
+                if inference_started_at is None:
+                    inference_started_at = time.monotonic()
+                    self._classification_admission.start_lease(work_id, lease_token)
+
+            def _on_native_start() -> None:
+                nonlocal native_started
+                native_started = True
+                _on_assigned()
+
             return await self._run_supervised_inference(
                 priority,
                 image,
@@ -4648,6 +4745,7 @@ class ClassifierService:
                 work_id=work_id,
                 lease_token=lease_token,
                 on_native_start=_on_native_start,
+                **({"on_assigned": _on_assigned} if live_supervisor is not None else {}),
                 **({"model_kind": model_kind} if model_kind != "bird" else {}),
             )
 
@@ -4666,6 +4764,8 @@ class ClassifierService:
             _runner,
             queue_timeout_seconds=queue_timeout_seconds,
             runner_accepts_work_metadata=True,
+            live_supervisor=live_supervisor,
+            inference_started_at=(lambda: inference_started_at) if live_supervisor is not None else None,
             on_lease_expired=_on_lease_expired,
             context=context,
         )
@@ -5244,14 +5344,7 @@ class ClassifierService:
                         skipped_unknown_frame_count += 1
 
                     try:
-                        from io import BytesIO
-                        import base64
-
-                        thumb = strongest_image.copy()
-                        thumb.thumbnail((96, 72))
-                        buf = BytesIO()
-                        thumb.save(buf, format="JPEG", quality=60)
-                        last_frame_thumb = base64.b64encode(buf.getvalue()).decode("ascii")
+                        last_frame_thumb = _progress_thumb(strongest_image)
                     except Exception as e:
                         log.debug("Failed to encode frame thumbnail", error=str(e))
 

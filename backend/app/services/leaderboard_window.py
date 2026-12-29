@@ -6,23 +6,48 @@ from datetime import date, datetime, time, timedelta, timezone, tzinfo
 from typing import Literal
 
 from app.services.daily_history import local_midnight_utc
-from app.utils.calendar_day import clamp_window, today_so_far
+from app.utils.calendar_day import CalendarDay, clamp_window, resolve_calendar_day, today_so_far
+from app.utils.local_hour_buckets import local_hour_start
 
-BoundedSpan = Literal["today", "day", "week", "month"]
-LeaderboardSpan = Literal["today", "day", "week", "month", "all"]
+BoundedSpan = Literal["today", "day", "week", "month", "custom"]
+LeaderboardSpan = Literal["today", "day", "week", "month", "all", "custom"]
 # Why a window cannot be fairly compared with the one before it, whatever the history holds.
 WindowMismatch = Literal["clock_change", "shared_window", "cleanup"]
 
 LEADERBOARD_SPAN_DESCRIPTION = (
     "`today`: local midnight to now, in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. "
-    "`day`: the last 24 hours. `week`: the last 7 days. `month`: the last 30 days."
+    "`day`: the last 24 hours, this local hour so far and the 23 before it. `week` and `month`: the last 7 and "
+    "30 days, today so far and the 6 or 29 whole local days before it. "
+    "`custom`: inclusive calendar days from `start_date` through `end_date` in the viewer's zone."
 )
 
-_ROLLING: dict[str, timedelta] = {
-    "day": timedelta(hours=24),
-    "week": timedelta(days=7),
-    "month": timedelta(days=30),
-}
+_LAST_INSTANT = timedelta(microseconds=1)
+# Matches Explorer's MAX_FILTER_DATE_RANGE_DAYS so Leaderboard Capture Wall and check-sheet queries
+# never reject a valid custom range, and bounds timeline/heatmap work cleanly.
+MAX_CUSTOM_RANGE_DAYS = 365
+
+
+class CustomWindowError(ValueError):
+    """Raised when a custom date range is missing bounds, inverted, out of range, or too long."""
+
+
+# How many local hours or local days each span holds, the one still running included, so its chart
+# draws that many bars and every bar before the last covers the whole of what it is labelled with.
+_LOCAL_HOURS_IN_DAY = 24
+_LOCAL_DAYS: dict[str, int] = {"week": 7, "month": 30}
+
+
+def whole_days_start(days: int, *, until: datetime, zone: tzinfo) -> datetime:
+    """Naive-UTC local midnight that opens ``days`` local calendar days, the day holding ``until`` included."""
+    return local_midnight_utc(until.astimezone(zone).date() - timedelta(days=days - 1), zone)
+
+
+def last_24_hours_start(*, until: datetime, zone: tzinfo) -> datetime:
+    """Naive-UTC start of the 24 local hours that end with the one holding ``until``."""
+    start = local_hour_start(until.astimezone(timezone.utc).replace(tzinfo=None), zone)
+    for _ in range(_LOCAL_HOURS_IN_DAY - 1):
+        start = local_hour_start(start - _LAST_INSTANT, zone)
+    return start
 
 
 @dataclass(frozen=True)
@@ -33,15 +58,45 @@ class LeaderboardWindows:
     end: datetime
     prev_start: datetime
     prev_end: datetime
-    # Why the two windows do not cover the same stretch of the clock: a clock change between
-    # yesterday and today, or a guest's allowance cutting either short. None when they do.
+    # Why the two windows do not cover the same stretch of the clock: for today, a clock change between
+    # yesterday and today; for any span, a guest's allowance cutting either short. None when they do.
     mismatch: WindowMismatch | None
     # Whether a guest's allowance moved this window's start later than the span asks for.
     shortened: bool
+    # Inclusive end for API reporting and timeline point generation when `end` is an exclusive
+    # next-day midnight (completed custom ranges); None means `end` itself is already on the last day.
+    display_end: datetime | None = None
+    # True for "today" (including a custom range of today..today) where sealed daily totals are skipped.
+    single_day_today: bool = False
 
     @property
     def comparable(self) -> bool:
         return self.mismatch is None
+
+    @property
+    def reported_end(self) -> datetime:
+        return self.display_end if self.display_end is not None else self.end
+
+
+def custom_timeline_bucket(
+    start_date: CalendarDay,
+    end_date: CalendarDay,
+    *,
+    now: datetime,
+    zone: tzinfo,
+) -> Literal["hour", "day", "month"]:
+    """Timeline bucket granularity for a custom date range.
+
+    A single day charts hourly, 2 to 90 days chart daily, and longer ranges chart monthly.
+    """
+    start_d = resolve_calendar_day(start_date, now=now, zone=zone)
+    end_d = resolve_calendar_day(end_date, now=now, zone=zone)
+    days = (end_d - start_d).days + 1
+    if days <= 1:
+        return "hour"
+    if days <= 90:
+        return "day"
+    return "month"
 
 
 def leaderboard_windows(
@@ -49,18 +104,65 @@ def leaderboard_windows(
     *,
     now: datetime,
     zone: tzinfo,
+    start_date: CalendarDay | None = None,
+    end_date: CalendarDay | None = None,
     floor: datetime | None = None,
     ceiling: datetime | None = None,
 ) -> LeaderboardWindows:
     """The windows for ``span`` at ``now``, intersected with a guest's ``floor`` and ``ceiling``.
 
     ``today`` runs from local midnight in ``zone`` to now and is compared with yesterday up to the
-    same local time; the rolling spans end now and are compared with the same length before them.
+    same local time; ``week`` and ``month`` are today so far and the 6 or 29 whole local days before
+    it, and ``day`` is this local hour so far and the 23 before it, each compared with the same
+    elapsed length 7, 30 or 1 days earlier; ``custom`` runs over the inclusive local calendar days
+    ``[start_date, end_date]`` and compares with the preceding equal number of local calendar days.
     """
     if now.tzinfo is None or now.utcoffset() is None:
         raise ValueError("Leaderboard windows are resolved from an aware instant")
     clocks_agree = True
-    if span == "today":
+    exclusive_calendar_end: datetime | None = None
+    single_day_today = False
+    if span == "custom":
+        if start_date is None or end_date is None:
+            raise CustomWindowError("start_date and end_date are both required when span is custom")
+        start_d = resolve_calendar_day(start_date, now=now, zone=zone)
+        end_d = resolve_calendar_day(end_date, now=now, zone=zone)
+        if start_d > end_d:
+            raise CustomWindowError("start_date must be on or before end_date")
+        if (end_d - start_d).days > MAX_CUSTOM_RANGE_DAYS:
+            raise CustomWindowError(f"The end date must be at most {MAX_CUSTOM_RANGE_DAYS} days after the start date")
+        local_today = now.astimezone(zone).date()
+        if start_d == local_today and end_d == local_today:
+            return leaderboard_windows("today", now=now, zone=zone, floor=floor, ceiling=ceiling)
+        effective_end_d = min(end_d, local_today) if start_d <= local_today < end_d else end_d
+        n_days = (effective_end_d - start_d).days + 1
+        # Keep a 2-day buffer from Python date.min/date.max so cross-zone TZ vs X-Timezone
+        # conversions (e.g. first_whole_day in UTC+14 / UTC-12) can never raise OverflowError.
+        min_safe_day = date.min + timedelta(days=2)
+        max_safe_day = date.max - timedelta(days=2)
+        if start_d < min_safe_day or end_d > max_safe_day:
+            raise CustomWindowError("Date is out of supported range")
+        try:
+            prev_start_d = start_d - timedelta(days=n_days)
+            if prev_start_d < min_safe_day:
+                raise CustomWindowError("Date is out of supported range")
+            start = local_midnight_utc(start_d, zone)
+            day_after_end = local_midnight_utc(end_d + timedelta(days=1), zone)
+            prev_start = local_midnight_utc(prev_start_d, zone)
+        except (OverflowError, ValueError) as exc:
+            raise CustomWindowError("Date is out of supported range") from exc
+        now_utc = now.astimezone(timezone.utc).replace(tzinfo=None)
+        if start_d <= local_today <= end_d:
+            end = min(day_after_end, now_utc)
+        else:
+            end = day_after_end
+        if end == day_after_end:
+            exclusive_calendar_end = day_after_end
+        prev_end = start
+        if n_days == 1 and end == day_after_end:
+            clocks_agree = (end - start) == (prev_end - prev_start)
+    elif span == "today":
+        single_day_today = True
         start, end = today_so_far(now=now, zone=zone)
         local_now = now.astimezone(zone)
         yesterday = local_now.date() - timedelta(days=1)
@@ -74,22 +176,40 @@ def leaderboard_windows(
         clocks_agree = all(
             _happens_once(wall, zone) for wall in (today_midnight, yesterday_midnight, same_time_yesterday)
         )
-    else:
+        clocks_agree = clocks_agree and (end - start) == (prev_end - prev_start)
+    elif span == "day":
         end = now.astimezone(timezone.utc).replace(tzinfo=None)
-        start = end - _ROLLING[span]
-        prev_start, prev_end = start - _ROLLING[span], start
+        start = last_24_hours_start(until=now, zone=zone)
+        prev_start, prev_end = start - timedelta(days=1), end - timedelta(days=1)
+    else:
+        days = _LOCAL_DAYS[span]
+        end = now.astimezone(timezone.utc).replace(tzinfo=None)
+        start = whole_days_start(days, until=now, zone=zone)
+        # The window before opens at a local midnight too, so a sealed first day counts whole.
+        prev_start = whole_days_start(2 * days, until=now, zone=zone)
+        prev_end = prev_start + (end - start)
+        if prev_end > start:
+            # A clock change made this window longer than the days before it hold. It is compared with
+            # the same length ending where it opens, never with part of itself.
+            prev_start, prev_end = start - (end - start), start
 
-    clocks_agree = clocks_agree and (end - start) == (prev_end - prev_start)
     clamped_start, clamped_end = clamp_window(start, end, floor=floor, ceiling=ceiling)
     clamped_prev_start, clamped_prev_end = clamp_window(prev_start, prev_end, floor=floor, ceiling=ceiling)
     assert clamped_start is not None and clamped_end is not None
     assert clamped_prev_start is not None and clamped_prev_end is not None
+    if clamped_end < clamped_start:
+        clamped_end = clamped_start
+    if clamped_prev_end < clamped_prev_start:
+        clamped_prev_end = clamped_prev_start
     cut = (clamped_start, clamped_end, clamped_prev_start, clamped_prev_end) != (start, end, prev_start, prev_end)
     mismatch: WindowMismatch | None = None
     if not clocks_agree:
         mismatch = "clock_change"
     elif cut:
         mismatch = "shared_window"
+    display_end: datetime | None = None
+    if exclusive_calendar_end is not None and clamped_end == exclusive_calendar_end and clamped_end > clamped_start:
+        display_end = clamped_end - _LAST_INSTANT
     return LeaderboardWindows(
         start=clamped_start,
         end=clamped_end,
@@ -97,6 +217,8 @@ def leaderboard_windows(
         prev_end=clamped_prev_end,
         mismatch=mismatch,
         shortened=clamped_start > start,
+        display_end=display_end,
+        single_day_today=single_day_today,
     )
 
 
@@ -105,6 +227,8 @@ def span_windows(
     *,
     now: datetime,
     zone: tzinfo,
+    start_date: CalendarDay | None = None,
+    end_date: CalendarDay | None = None,
     floor: datetime | None = None,
     ceiling: datetime | None = None,
 ) -> LeaderboardWindows:
@@ -114,11 +238,21 @@ def span_windows(
     nothing: there is no earlier period to compare all of history with.
     """
     if span != "all":
-        return leaderboard_windows(span, now=now, zone=zone, floor=floor, ceiling=ceiling)
+        return leaderboard_windows(
+            span,
+            now=now,
+            zone=zone,
+            start_date=start_date,
+            end_date=end_date,
+            floor=floor,
+            ceiling=ceiling,
+        )
     epoch = datetime(1970, 1, 1)
     end = now.astimezone(timezone.utc).replace(tzinfo=None)
     start = max(epoch, floor) if floor is not None else epoch
     end = min(end, ceiling) if ceiling is not None else end
+    if end < start:
+        end = start
     return LeaderboardWindows(start, end, start, start, mismatch=None, shortened=False)
 
 

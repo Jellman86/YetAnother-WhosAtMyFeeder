@@ -52,7 +52,6 @@ const COUNT_BEFORE_INVARIANT_WORD = new Set([
     'events.heard.more_species',
     'events.total_count',
     'jobs.analyze_unknowns_candidates_remain',
-    'jobs.errors_export_count',
     'jobs.errors_metric_of',
     'jobs.global_not_responding',
     'jobs.lane_queued_count',
@@ -173,23 +172,6 @@ describe('counted strings', () => {
             expect(format(ru as LocaleRoot, key, { count: 21 }), `${key} at 21`).toContain('21');
         }
         await locale.set('en');
-    });
-
-    it('counts the groups, events and snapshots of a diagnostics bundle each with its own word', () => {
-        const one = { groups: 1, events: 1, snapshots: 1 };
-        const several = { groups: 2, events: 14, snapshots: 3 };
-        expect(format(en as LocaleRoot, 'jobs.error_bundles_stats', one)).toBe('1 group · 1 event · 1 snapshot');
-        expect(format(en as LocaleRoot, 'jobs.error_bundles_stats', several)).toBe('2 groups · 14 events · 3 snapshots');
-        for (const [localeName, messages] of LOCALES) {
-            for (const key of ['jobs.error_bundles_stats']) {
-                const message = new Map(leaves(messages)).get(key) ?? '';
-                expect(plurals(message).map((use) => use.name), `${localeName} ${key}`).toEqual(['groups', 'events', 'snapshots']);
-                expect(message, `${localeName} ${key}`).not.toContain('•');
-            }
-        }
-        const errorsPage = Object.entries(sources).find(([path]) => path.endsWith('/pages/Errors.svelte'))?.[1] ?? '';
-        expect(errorsPage).toContain("$_('jobs.error_bundles_stats'");
-        expect(errorsPage).not.toMatch(/\} groups/);
     });
 
     it('let the count choose the English word that follows it', () => {

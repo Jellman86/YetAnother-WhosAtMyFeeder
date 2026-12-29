@@ -1,7 +1,7 @@
 import { untrack } from 'svelte';
 
 import { fetchSpeciesEntryNames, type BlockedSpeciesEntry } from '../api/settings';
-import { rereadOnLanguageChange } from '../i18n/api-language.svelte';
+import { rereadWhenNamesChange } from '../i18n/api-language.svelte';
 import { blockedSpeciesKey } from './blocked-species';
 
 type ReadNames = (entries: BlockedSpeciesEntry[]) => Promise<(string | null)[]>;
@@ -79,7 +79,7 @@ export class SpeciesEntryNames {
 
 /**
  * Names the entries in the language on screen, reading the new ones as the list changes and all of
- * them again when the language does. Call it while a component initialises.
+ * them again when the language does or an owner renames a species. Call it while a component initialises.
  */
 export function followSpeciesEntryNames(entries: () => BlockedSpeciesEntry[]): SpeciesEntryNames {
     const names = new SpeciesEntryNames();
@@ -88,6 +88,6 @@ export function followSpeciesEntryNames(entries: () => BlockedSpeciesEntry[]): S
         const current = [...entries()];
         untrack(() => { void names.readMissing(current); });
     });
-    rereadOnLanguageChange(() => { void names.readAgain(entries()); });
+    rereadWhenNamesChange(() => { void names.readAgain(entries()); });
     return names;
 }

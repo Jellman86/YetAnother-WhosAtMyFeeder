@@ -60,12 +60,14 @@ def local_hour_start(instant: datetime, zone: tzinfo) -> datetime:
     """Naive-UTC start of the local hour that holds the naive-UTC ``instant``.
 
     A clock change part way through an hour starts a shorter one: on Lord Howe Island, where the
-    clocks go from 02:00 to 02:30, the hour that reads 02:30 to 03:00 begins at the change.
+    clocks go from 02:00 to 02:30, the hour that reads 02:30 to 03:00 begins at the change. A change of
+    a whole hour leaves the hours beginning where they did, so it starts none, even on the Chatham
+    Islands, where it falls a quarter of an hour before one ends.
     """
     local = instant.replace(tzinfo=timezone.utc).astimezone(zone)
     elapsed = timedelta(minutes=local.minute, seconds=local.second, microseconds=local.microsecond)
     on_the_hour = instant - elapsed
-    if _offset(on_the_hour, zone) == _offset(instant, zone):
+    if hour_alignment(on_the_hour, zone) == hour_alignment(instant, zone):
         return on_the_hour
     return _offset_change(on_the_hour, instant, zone)
 

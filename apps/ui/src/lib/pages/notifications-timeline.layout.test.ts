@@ -135,4 +135,15 @@ describe('a job that stopped reporting', () => {
         expect(source).toContain('<span class="h-4 w-4 shrink-0" aria-hidden="true" data-notification-chevron-space></span>');
         expect(source).toContain('<svg class="mt-1 h-4 w-4 shrink-0 text-muted"');
     });
+
+    it('clears completed job history alongside notifications with undo, and separates job counts in the header (#1292)', () => {
+        expect(source).toContain('summarizeTimelineCounts(items)');
+        expect(source).toContain('notifications.count_jobs');
+        expect(source).toContain('jobProgressStore.clearHistory()');
+        expect(source).toContain('serverJobsStore.clearHistory()');
+        expect(source).toContain('jobProgressStore.restoreHistory(clearedLocalJobs)');
+        expect(source).toContain('serverJobsStore.restoreHistory(clearedServerJobs)');
+        expect(en.notifications.count_jobs).toContain('job');
+        expect(en.notifications.cleared_jobs).toContain('finished job');
+    });
 });

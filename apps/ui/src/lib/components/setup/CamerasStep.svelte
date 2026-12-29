@@ -1,9 +1,11 @@
 <script lang="ts">
     import { onMount } from 'svelte';
     import { _ } from 'svelte-i18n';
-    import { fetchSettings, updateSettings } from '../../api/settings';
+    import { fetchSettings, updateSettings, type SettingsUpdate } from '../../api/settings';
     import { fetchFrigateConfig } from '../../api/system';
     import { setupWizardStore } from '../../stores/setup_wizard.svelte';
+    import { settingsSectionPlace } from '../../settings/settings-place';
+    import type { CameraRole } from '../../utils/camera-watch';
     import WizardStepLayout from './WizardStepLayout.svelte';
     import { loadBlockedReason } from './continue-blocked';
     import WizardLoadState, { type WizardLoadStatus } from './WizardLoadState.svelte';
@@ -17,6 +19,8 @@
 
     let selected = $state<string[]>([]);
     let savedCameras = $state<string[]>([]);
+    let cameraRoles = $state<Record<string, CameraRole>>({});
+    let savedCameraRoles: Record<string, CameraRole> = {};
     /** Frigate's list is read apart from the settings, so a Frigate that is down never holds the step. */
     let cameraRead = $state<CameraListRead>({ state: 'reading' });
     let camerasText = $state('');
@@ -31,6 +35,24 @@
 
     function toggle(camera: string, on: boolean): void {
         selected = on ? [...selected, camera] : selected.filter((name) => name !== camera);
+    }
+
+    function setRole(camera: string, role: CameraRole): void {
+        const next = { ...cameraRoles };
+        // The server stores only Nest; Feeder is the default for any camera without an entry.
+        if (role === 'nest') next[camera] = 'nest';
+        else delete next[camera];
+        cameraRoles = next;
+    }
+
+    function normalizedRoles(roles: Record<string, CameraRole>, allowed?: Set<string>): Record<string, CameraRole> {
+        const clean: Record<string, CameraRole> = {};
+        for (const camera of Object.keys(roles).sort()) {
+            if (roles[camera] !== 'nest') continue;
+            if (allowed && !allowed.has(camera)) continue;
+            clean[camera] = 'nest';
+        }
+        return clean;
     }
 
     async function readFrigateCameras(): Promise<void> {
@@ -52,12 +74,15 @@
         loadState = 'loading';
         void readFrigateCameras();
         try {
-            savedCameras = (await fetchSettings()).cameras ?? [];
+            const settings = await fetchSettings();
+            savedCameras = settings.cameras ?? [];
+            savedCameraRoles = normalizedRoles(settings.camera_roles ?? {});
         } catch {
             loadState = 'error';
             return;
         }
         selected = savedCameras;
+        cameraRoles = { ...savedCameraRoles };
         camerasText = savedCameras.join(', ');
         loadState = 'ready';
     }
@@ -70,7 +95,13 @@
         if (loadState !== 'ready') return;
         busy = true;
         try {
-            await updateSettings({ cameras: chosen });
+            const payload: SettingsUpdate = { cameras: chosen };
+            const allowed = frigateCameras && chosen.length > 0 ? new Set(chosen) : undefined;
+            const nextRoles = normalizedRoles(cameraRoles, allowed);
+            if (JSON.stringify(nextRoles) !== JSON.stringify(savedCameraRoles)) {
+                payload.camera_roles = nextRoles;
+            }
+            await updateSettings(payload);
             await setupWizardStore.refresh();
             setupWizardStore.completeStep();
         } finally {
@@ -82,7 +113,8 @@
 <WizardStepLayout
     title={$_('setup.cameras.title', { default: 'Cameras' })}
     description={$_('setup.cameras.description', {
-        default: 'Choose which Frigate cameras YA-WAMF watches. Finer control over what is kept is in Settings → Identifying birds.'
+        values: { place: settingsSectionPlace('identification', $_) },
+        default: 'Choose which Frigate cameras YA-WAMF watches. Finer control over what is kept is in {place}.'
     })}
     canContinue={loadState === 'ready'}
     blockedReason={loadBlockedReason(loadState, $_)}
@@ -95,16 +127,37 @@
                 <legend class="text-sm font-medium text-ink">{$_('setup.cameras.pick', { default: 'Cameras to watch' })}</legend>
                 <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     {#each choices as choice (choice.camera)}
-                        <label class="block cursor-pointer space-y-2 rounded-xl border p-2 {selected.includes(choice.camera) ? 'border-accent-line ring-1 ring-accent-line' : 'border-line'}">
-                            <div aria-hidden="true"><CameraThumbnail camera={choice.camera} showName={false} /></div>
-                            <span class="flex min-h-11 items-center gap-2 text-sm font-medium text-strong">
-                                <input type="checkbox" checked={selected.includes(choice.camera)} onchange={(event) => toggle(choice.camera, event.currentTarget.checked)} class="h-5 w-5 shrink-0 rounded-sm border-line-strong text-accent focus:ring-focus" />
-                                <span class="min-w-0 wrap-break-word">{choice.camera}</span>
-                            </span>
-                            {#if choice.missing}
-                                <span class="block text-xs font-semibold text-status-attention" data-setup-camera-missing>{$_('setup.cameras.not_in_frigate', { default: 'Frigate has no camera with this name, so it will never see a bird.' })}</span>
+                        {@const isSelected = selected.includes(choice.camera)}
+                        {@const role = cameraRoles[choice.camera] === 'nest' ? 'nest' : 'feeder'}
+                        <div class="space-y-2 rounded-xl border p-2 {isSelected ? 'border-accent-line ring-1 ring-accent-line' : 'border-line'}" data-setup-camera-card={choice.camera}>
+                            <label class="block cursor-pointer space-y-2">
+                                <div aria-hidden="true"><CameraThumbnail camera={choice.camera} showName={false} /></div>
+                                <span class="flex min-h-11 items-center gap-2 text-sm font-medium text-strong">
+                                    <input type="checkbox" checked={isSelected} onchange={(event) => toggle(choice.camera, event.currentTarget.checked)} class="h-5 w-5 shrink-0 rounded-sm border-line-strong text-accent focus:ring-focus" />
+                                    <span class="min-w-0 wrap-break-word">{choice.camera}</span>
+                                </span>
+                                {#if choice.missing}
+                                    <span class="block text-xs font-semibold text-status-attention" data-setup-camera-missing>{$_('setup.cameras.not_in_frigate', { default: 'Frigate has no camera with this name, so it will never see a bird.' })}</span>
+                                {/if}
+                            </label>
+                            {#if isSelected}
+                                <div class="flex items-center justify-between gap-2 border-t border-line-soft pt-2" data-setup-camera-role={choice.camera}>
+                                    <span class="text-xs font-medium text-muted" aria-hidden="true">
+                                        {$_('settings.cameras.role_label', { default: 'Role' })}
+                                    </span>
+                                    <select
+                                        class="select-base min-h-10 w-auto min-w-28 py-1.5 text-xs"
+                                        aria-label={$_('settings.cameras.role_group', { default: '{camera}: bird role', values: { camera: choice.camera } })}
+                                        value={role}
+                                        disabled={busy}
+                                        onchange={(event) => setRole(choice.camera, event.currentTarget.value as CameraRole)}
+                                    >
+                                        <option value="feeder">{$_('settings.cameras.role_feeder', { default: 'Feeder' })}</option>
+                                        <option value="nest">{$_('settings.cameras.role_nest', { default: 'Nest' })}</option>
+                                    </select>
+                                </div>
                             {/if}
-                        </label>
+                        </div>
                     {/each}
                 </div>
                 <p role="status" class="text-xs leading-relaxed text-muted" data-setup-camera-summary>

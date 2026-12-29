@@ -306,12 +306,15 @@ class SpeciesNameLookup:
                 resolved[species_id] = SpeciesIdentityNames(display=chosen, scientific=scientific.get(species_id))
         return resolved
 
-    def language_names(self, species_ids: Iterable[int], *, language: Optional[str]) -> dict[int, SpeciesLanguageNames]:
+    def language_names(
+        self, species_ids: Iterable[int], *, language: Optional[str], owner_names: bool = True
+    ) -> dict[int, SpeciesLanguageNames]:
         """Each species' name in one language, its stand-in, and every name it is recorded under.
 
         One read of the catalogue for the whole set, so naming a page of rows
         costs the same as naming one. Species the catalogue does not hold are
-        left out, and an unreadable catalogue yields nothing.
+        left out, and an unreadable catalogue yields nothing. `owner_names=False`
+        leaves renames out, for what a species is called without one.
         """
         wanted = sorted({int(value) for value in species_ids if value is not None})
         if not wanted:
@@ -336,6 +339,8 @@ class SpeciesNameLookup:
                 f" WHERE species_id IN ({placeholders})",
                 wanted,
             ):
+                if not owner_names:
+                    break
                 overrides.setdefault(int(species_id), {})[str(language_tag or "")] = name
 
             for species_id, language_tag, name in connection.execute(

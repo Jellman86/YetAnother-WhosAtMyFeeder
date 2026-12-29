@@ -84,6 +84,12 @@ export interface Settings {
     auto_purge_missing_clips: boolean;
     auto_purge_missing_snapshots: boolean;
     auto_analyze_unknowns: boolean;
+    /** HH:MM in `instance_timezone`. */
+    auto_analyze_unknowns_time?: string;
+    /** Read-only: environment variables that will replace a saved setting at the next restart. */
+    undone_at_restart?: string[];
+    /** Read-only: the server's time zone (TZ). */
+    instance_timezone?: string;
     blocked_labels: string[];
     blocked_species: BlockedSpeciesEntry[];
     trust_frigate_sublabel: boolean;
@@ -102,6 +108,9 @@ export interface Settings {
     bird_crop_inference_provider?: NonNullable<components['schemas']['SettingsResponse']['bird_crop_inference_provider']>;
     bird_crop_source_priority?: 'frigate_hints_first' | 'crop_model_first' | 'crop_model_only' | 'frigate_hints_only' | string;
     bird_model_region_override?: BirdModelRegionOverride;
+    secondary_model_id?: string | null;
+    secondary_model_idle_unload_seconds?: number;
+    active_model_id?: string | null;
     crop_model_overrides?: Record<string, CropModelOverride>;
     crop_source_overrides?: Record<string, CropSourceOverride>;
     image_execution_mode?: 'in_process' | 'subprocess' | string;
@@ -226,6 +235,9 @@ export interface Settings {
     notifications_delay_until_video: boolean;
     notifications_video_fallback_timeout: number;
     notifications_notification_cooldown_minutes: number;
+    notifications_camera_offline_enabled?: boolean;
+    notifications_camera_offline_grace_seconds?: number;
+    notifications_camera_offline_notify_recovery?: boolean;
     notifications?: {
         discord?: { enabled: boolean };
         pushover?: { enabled: boolean };
@@ -335,19 +347,21 @@ export async function updateSettings(settings: SettingsUpdate): Promise<{ status
     return result;
 }
 
-export interface ConfigBackupImportResult {
-    status: 'imported' | string;
-    changed_fields: string[];
-}
+export type ConfigBackupImportResult = components['schemas']['SettingsImportResponse'];
 
-export async function exportConfigBackup(): Promise<{ blob: Blob; filename: string }> {
-    const response = await apiFetch(`${API_BASE}/settings/export`);
+export async function exportConfigBackup(options?: { includeSecrets?: boolean }): Promise<{ blob: Blob; filename: string }> {
+    const includeSecrets = options?.includeSecrets ?? true;
+    const url = includeSecrets
+        ? `${API_BASE}/settings/export`
+        : `${API_BASE}/settings/export?include_secrets=false`;
+    const response = await apiFetch(url);
     if (!response.ok) {
         await handleResponse<never>(response);
     }
     const disposition = response.headers.get('Content-Disposition') || '';
     const filenameMatch = /filename="?([^";]+)"?/i.exec(disposition);
-    const filename = filenameMatch?.[1] || 'yawamf-config-backup.json';
+    const fallbackFilename = includeSecrets ? 'yawamf-config-backup.json' : 'yawamf-config-backup-redacted.json';
+    const filename = filenameMatch?.[1] || fallbackFilename;
     return {
         blob: await response.blob(),
         filename,

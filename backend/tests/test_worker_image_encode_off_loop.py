@@ -1,16 +1,12 @@
-"""Encoding an image for a classifier worker must not hold the event loop.
+"""Framing an image for a classifier worker must not hold the event loop.
 
-In subprocess mode every image goes to the worker as a lossless PNG. Recording-frame
-identification and backfill send the whole native frame; on the test install a
-2560x1440 frame took about 0.6 s to encode and a 4K frame about 1.4 s, all of it on
-the event loop, so SSE, MQTT and the API stalled once per bird event and once per
-backfilled event.
+In subprocess mode every image goes to the worker as packed RGB bytes. Recording-frame
+identification and backfill send the whole native frame; encoding that picture on the
+event loop stalled SSE, MQTT and the API once per bird event.
 """
 
 from __future__ import annotations
 
-import base64
-import io
 import threading
 
 import pytest
@@ -21,33 +17,49 @@ from app.services.classifier_service import ClassifierService
 
 class _RecordingSupervisor:
     def __init__(self) -> None:
-        self.image_b64: str | None = None
+        self.image_rgb: bytes | None = None
+        self.width = 0
+        self.height = 0
 
     async def classify(self, **kwargs):
-        self.image_b64 = kwargs["image_b64"]
+        self.image_rgb = kwargs["image_rgb"]
+        self.width = kwargs["width"]
+        self.height = kwargs["height"]
         return [{"label": "Dunnock", "score": 0.9, "index": 0}]
 
 
 @pytest.mark.asyncio
-async def test_the_worker_image_is_encoded_off_the_event_loop():
+async def test_the_worker_image_is_framed_off_the_event_loop():
     service = ClassifierService()
     supervisor = _RecordingSupervisor()
     service._classifier_supervisor = supervisor
     loop_thread = threading.current_thread()
-    encoding_threads: list[threading.Thread] = []
-    encode = service._encode_image_for_worker
+    framing_threads: list[threading.Thread] = []
+    frame_image = service._frame_image_for_worker
 
-    def recording_encode(image: Image.Image) -> str:
-        encoding_threads.append(threading.current_thread())
-        return encode(image)
+    def recording_frame(image: Image.Image) -> tuple[bytes, int, int]:
+        framing_threads.append(threading.current_thread())
+        return frame_image(image)
 
-    service._encode_image_for_worker = recording_encode
+    service._frame_image_for_worker = recording_frame
     frame = Image.new("RGB", (64, 36), (40, 120, 200))
 
     results = await service._run_supervised_inference("live", frame, "birdcam", None)
 
     assert results == [{"label": "Dunnock", "score": 0.9, "index": 0}]
-    assert encoding_threads and all(thread is not loop_thread for thread in encoding_threads)
-    with Image.open(io.BytesIO(base64.b64decode(supervisor.image_b64 or ""))) as sent:
-        assert sent.size == frame.size
-        assert sent.convert("RGB").tobytes() == frame.tobytes(), "the worker must get the frame losslessly"
+    assert framing_threads and all(thread is not loop_thread for thread in framing_threads)
+    assert (supervisor.width, supervisor.height) == frame.size
+    assert supervisor.image_rgb == frame.tobytes()
+
+
+@pytest.mark.parametrize(
+    ("mode", "color"),
+    [("RGB", (12, 80, 200)), ("RGBA", (12, 80, 200, 128)), ("L", 90)],
+)
+def test_worker_frames_are_packed_rgb(mode: str, color: tuple[int, ...] | int):
+    frame = Image.new(mode, (5, 4), color)
+    raw, width, height = ClassifierService()._frame_image_for_worker(frame)
+
+    assert (width, height) == frame.size
+    assert raw == frame.convert("RGB").tobytes()
+    assert len(raw) == width * height * 3

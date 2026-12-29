@@ -7,13 +7,19 @@ import { formatTerminalBackfillMessage } from '../backfill/terminal-message';
 import { notificationPolicy } from '../notifications/policy';
 import { statusNotificationCause, verdictFor } from '../stores/system_status.svelte';
 import { MAINTENANCE_JOBS_ROUTE } from '../settings/settings-route';
-import { createRetryingReader, type RetryingReader } from './retrying-reader';
-import { guardedValue, mapGuarded, type Guarded } from '../api/core';
 import { newBirdAnnouncement } from './live-announcement';
+import { finalResult, parseLiveLabelNames, type LiveLabelNames } from '../live-label-names';
+import { isUnknownBirdLabel } from '../naming';
+import {
+    ANALYSIS_QUEUE_JOB_ID,
+    ANALYSIS_QUEUE_KIND,
+    isAnalysisQueueEmpty,
+    readAnalysisQueueDepth,
+    type AnalysisQueueDepth
+} from '../jobs/analysis-queue';
 
 const STALE_PROCESS_MAX_AGE_MS = 45 * 60 * 1000;
 const ORPHAN_PROCESS_GRACE_MS = 2 * 60 * 1000;
-const RECLASSIFY_PROGRESS_ID = 'reclassify:progress';
 const RECLASSIFY_STATE_MAX_IDLE_MS = 5 * 60 * 1000;
 // Long-running batch kinds can legitimately go several minutes between SSE
 // updates (frigate clip downloads, large backfill batch boundaries). A short
@@ -39,16 +45,17 @@ interface SseData extends Omit<Partial<Detection>, 'id'> {
     batch_analysis_pending?: number;
     batch_analysis_title?: string;
     camera?: string;
-    clip_total?: number;
     current_frame?: number;
     diagnostics?: Detection['video_classification_diagnostics'];
+    display_name_names?: unknown;
     error?: string;
     errors?: number;
     event_id?: string;
-    frame_index?: number;
     frame_score?: number;
     frame_thumb?: string;
     id?: string | number;
+    /** An identification named a bird the owner keeps, so the server hid this record and Garden has it now. */
+    moved_to_garden?: boolean;
     job_id?: string;
     kind?: string;
     message?: string;
@@ -65,6 +72,7 @@ interface SseData extends Omit<Partial<Detection>, 'id'> {
     to?: string;
     from?: string;
     top_label?: string;
+    top_label_names?: unknown;
     total?: number;
     total_frames?: number;
     updated?: number;
@@ -91,7 +99,7 @@ interface NotificationCenterLike {
 interface DetectionsStoreLike {
     setConnected(value: boolean): void;
     addDetection(detection: Detection): void;
-    updateDetection(detection: Detection, options?: { fromSse?: boolean }): void;
+    updateDetection(detection: Detection, options?: { fromSse?: boolean; movedToGarden?: boolean }): void;
     removeDetection(eventId: string, timestamp?: string): void;
     startReclassification(eventId: string, totalFrames: number, strategy: string | null): void;
     updateReclassificationProgress(
@@ -101,10 +109,9 @@ interface DetectionsStoreLike {
         frameScore: number,
         topLabel: string,
         frameThumb: string,
-        frameIndex: number,
-        clipTotal: number,
         modelName: string,
-        ramUsage?: string | null
+        ramUsage: string | null | undefined,
+        topLabelNames: LiveLabelNames | null
     ): void;
     completeReclassification(
         eventId: string,
@@ -135,6 +142,7 @@ interface JobProgressLike {
         current?: number;
         total?: number;
     }>;
+    historyJobs?: Array<{ id?: string }>;
     upsertRunning(input: {
         id: string;
         kind: string;
@@ -145,6 +153,7 @@ interface JobProgressLike {
         total?: number;
         source?: 'sse' | 'poll' | 'ui' | 'system';
         serverJobId?: string;
+        queue?: AnalysisQueueDepth;
     }): void;
     markCompleted(input: {
         id: string;
@@ -179,20 +188,6 @@ interface LoggerLike {
     sseEvent(event: string, payload?: unknown): void;
 }
 
-interface JobDiagnosticsLike {
-    recordError(input: {
-        source: 'health' | 'sse' | 'runtime' | 'job' | 'system';
-        component: string;
-        stage?: string;
-        reasonCode: string;
-        message: string;
-        severity?: 'warning' | 'error' | 'critical';
-        eventId?: string;
-        context?: Record<string, unknown>;
-        healthSnapshot?: unknown;
-    }): void;
-}
-
 interface LiveUpdateDeps {
     t: TranslateFn;
     shouldNotify: () => boolean;
@@ -205,9 +200,8 @@ interface LiveUpdateDeps {
     accessibility: AccessibilityLike;
     announcer: { announce(message: string): void };
     logger: LoggerLike;
-    diagnostics?: JobDiagnosticsLike;
-    /** The incident workspace read; guarded, so a stalled body cannot hold the retrying reader. */
-    syncDiagnosticsWorkspace?: (signal: AbortSignal) => Guarded<unknown>;
+    /** Names a classifier label in the reader's language, as the analysis overlays do. */
+    nameLabel: (label: string, names: LiveLabelNames | null) => string;
     /** The server pushed a status snapshot; it is untrusted until the receiver has checked it. */
     onStatus?: (snapshot: unknown) => void;
     onConnected?: () => void;
@@ -296,32 +290,18 @@ export class LiveUpdateCoordinator {
     private reclassifyCompletedCount = 0;
     private analysisQueueBaselineTotal = 0;
     private lastStartupInstanceId: string | null = null;
-    private readonly workspaceReader: RetryingReader;
 
     constructor(deps: LiveUpdateDeps) {
         this.deps = deps;
-        // Retried with the shared capped backoff while the owner is still signed in; an access change
-        // cancels it, and a read that settles for the old access is ignored.
-        this.workspaceReader = createRetryingReader({
-            read: (signal) => {
-                const sync = this.deps.syncDiagnosticsWorkspace;
-                if (!sync || !this.ownerAccess()) return guardedValue(true);
-                return mapGuarded(sync(signal), () => true, (error) => {
-                    this.deps.logger.warn('diagnostics_workspace_sync_failed', { error });
-                    return false;
-                });
-            },
-            active: () => this.ownerAccess()
-        });
     }
 
     private ownerAccess(): boolean {
         return !this.deps.hasOwnerAccess || this.deps.hasOwnerAccess();
     }
 
-    /** Access changed (a sign-in, a sign-out): nothing read for the old access continues. */
+    /** Access changed (a sign-in, a sign-out): the queue's baseline belonged to the old access. */
     resetForAccessChange(): void {
-        this.workspaceReader.cancel();
+        this.analysisQueueBaselineTotal = 0;
     }
 
     pruneStaleProcessNotifications() {
@@ -329,17 +309,27 @@ export class LiveUpdateCoordinator {
         for (const item of stale) {
             this.deps.notificationCenter.upsert(item);
         }
+        if (stale.some((item) => item.id === ANALYSIS_QUEUE_JOB_ID)) {
+            this.analysisQueueBaselineTotal = 0;
+        }
         this.settleOrphanProcessNotifications();
         this.deps.jobProgress.markStale(RECLASSIFY_STATE_MAX_IDLE_MS, JOB_STALE_OVERRIDES);
         this.deps.jobProgress.expireStale?.(STALE_PROCESS_MAX_AGE_MS);
+        if (!this.deps.jobProgress.activeJobs?.some((job) => job.id === ANALYSIS_QUEUE_JOB_ID)) {
+            const activeNotice = this.deps.notificationCenter.items.find(
+                (item) => item.id === ANALYSIS_QUEUE_JOB_ID && item.type === 'process' && item.meta?.status !== 'stopped'
+            );
+            if (!activeNotice) {
+                this.analysisQueueBaselineTotal = 0;
+            }
+        }
         this.deps.notificationCenter.expireStoppedJobs?.();
         this.pruneStaleReclassifyState();
     }
 
     /**
-     * Follows the pushed status: the health and storage notifications, a backend restart, the
-     * analysis queue, and the incident workspace when the server recorded a new fault. Replaces
-     * the reads the shell used to take every two minutes.
+     * Follows the pushed status: the health and storage notifications, a backend restart and the
+     * analysis queue. Replaces the reads the shell used to take every two minutes.
      */
     applySystemStatus(snapshot: SystemStatus, previous: SystemStatus | null): void {
         if (this.deps.hasOwnerAccess && !this.deps.hasOwnerAccess()) return;
@@ -350,18 +340,11 @@ export class LiveUpdateCoordinator {
         if (changed) {
             this.deps.refreshOwnerHistory?.().catch(() => this.deps.logger.warn('owner_history_refresh_failed'));
         }
-        // The server names everything an incident can open or close on (a verdict, a fault, a video
-        // breaker, a recovery) by one revision; when it moves, or the backend restarted, read again.
-        const workspaceChanged = previous === null
-            || previous.incident_revision !== snapshot.incident_revision
-            || previous.diagnostics_revision !== snapshot.diagnostics_revision
-            || previous.startup_instance_id !== snapshot.startup_instance_id;
-        if (workspaceChanged) this.workspaceReader.request();
         if (!this.deps.shouldNotify()) return;
 
         const startupInstanceId = snapshot.startup_instance_id || 'unknown';
         this.reconcileBackendInstance(startupInstanceId);
-        this.reconcileAnalysisQueueStatus(snapshot.analysis);
+        this.reconcileAnalysisQueueStatus(snapshot.analysis, snapshot.jobs);
 
         if (snapshot.overall.state === 'degraded') {
             // The message is the cause, not the backend's word for the state; a new cause replaces it.
@@ -404,26 +387,10 @@ export class LiveUpdateCoordinator {
     handlePayload(payload: unknown) {
         if (!isSsePayload(payload)) {
             this.deps.logger.error('SSE Invalid payload structure', undefined, { payload });
-            this.deps.diagnostics?.recordError({
-                source: 'sse',
-                component: 'sse',
-                reasonCode: 'invalid_payload',
-                message: 'SSE payload was not an object',
-                severity: 'warning',
-                context: { payload }
-            });
             return;
         }
         if (!payload.type) {
             this.deps.logger.error('SSE Missing payload type', undefined, { payload });
-            this.deps.diagnostics?.recordError({
-                source: 'sse',
-                component: 'sse',
-                reasonCode: 'missing_type',
-                message: 'SSE payload missing type field',
-                severity: 'warning',
-                context: { payload }
-            });
             return;
         }
 
@@ -491,7 +458,10 @@ export class LiveUpdateCoordinator {
                     this.deps.logger.error('SSE Invalid detection_updated data', undefined, { payload });
                     return;
                 }
-                this.deps.detectionsStore.updateDetection(toDetection(payload.data), { fromSse: true });
+                this.deps.detectionsStore.updateDetection(toDetection(payload.data), {
+                    fromSse: true,
+                    movedToGarden: payload.data.moved_to_garden === true
+                });
                 this.reconcileReclassifyFromDetectionUpdate(payload.data);
                 return;
             }
@@ -552,10 +522,9 @@ export class LiveUpdateCoordinator {
                     payload.data.frame_score ?? 0,
                     payload.data.top_label ?? '',
                     payload.data.frame_thumb ?? '',
-                    payload.data.frame_index ?? 0,
-                    payload.data.clip_total ?? 0,
                     payload.data.model_name ?? '',
-                    payload.data.ram_usage
+                    payload.data.ram_usage,
+                    parseLiveLabelNames(payload.data.top_label_names)
                 );
                 this.updateReclassifyProgress(
                     payload.data.event_id,
@@ -659,13 +628,18 @@ export class LiveUpdateCoordinator {
                     payload.data.reason ?? null,
                     payload.data.diagnostics ?? null
                 );
-                const topLabel = results.length > 0
-                    ? results[0]?.label ?? null
+                const displayName = typeof payload.data.display_name === 'string' && payload.data.display_name.trim().length > 0
+                    ? payload.data.display_name.trim()
                     : null;
+                const displayNameNames = parseLiveLabelNames(payload.data.display_name_names);
+                const top = finalResult(results);
+                const notificationSpecies = displayNameNames
+                    ? this.deps.nameLabel(displayName ?? displayNameNames.label, displayNameNames)
+                    : (displayName ?? (top ? this.deps.nameLabel(top.label, top.names) : null));
                 if (outcome !== 'failed') {
                     this.addReclassifyNotification(
                         payload.data.event_id,
-                        topLabel,
+                        notificationSpecies,
                         outcome === 'no_result'
                     );
                 }
@@ -697,15 +671,6 @@ export class LiveUpdateCoordinator {
             console.warn('SSE Unknown message type:', payload.type);
         } catch (handlerError) {
             console.error(`SSE Handler error for type '${payload.type}':`, handlerError, 'Payload:', payload);
-            this.deps.diagnostics?.recordError({
-                source: 'sse',
-                component: 'sse',
-                stage: String(payload?.type ?? 'unknown'),
-                reasonCode: 'handler_exception',
-                message: this.toErrorMessage(handlerError, 'Unhandled SSE handler exception'),
-                severity: 'error',
-                context: { payload }
-            });
         }
     }
 
@@ -725,16 +690,10 @@ export class LiveUpdateCoordinator {
             read: false,
             meta: { source: 'sse', route: '/notifications' }
         });
-        this.deps.diagnostics?.recordError({
-            source: 'sse',
-            component: 'sse',
-            reasonCode: 'disconnected',
+        this.deps.logger.warn('sse_disconnected', {
             message: this.toErrorMessage(err, 'Live updates disconnected'),
-            severity: 'warning',
-            context: {
-                hidden: isDocumentHidden,
-                signature
-            }
+            hidden: isDocumentHidden,
+            signature
         });
     }
 
@@ -755,6 +714,14 @@ export class LiveUpdateCoordinator {
         for (const id of ids) {
             this.deps.notificationCenter.remove(id);
         }
+    }
+
+    /** The entries that follow single clips. The queue's own entry ends with the queue. */
+    private removeClipProgressNotifications(): void {
+        const ids = this.deps.notificationCenter.items
+            .map((item) => item.id)
+            .filter((id) => id.startsWith(`${ANALYSIS_QUEUE_JOB_ID}:`));
+        for (const id of ids) this.deps.notificationCenter.remove(id);
     }
 
     private settleOrphanProcessNotifications(): void {
@@ -801,8 +768,8 @@ export class LiveUpdateCoordinator {
         const metaKind = typeof item?.meta?.kind === 'string' ? item.meta.kind.trim().toLowerCase() : '';
         if (!id) return true;
 
-        if (id === RECLASSIFY_PROGRESS_ID || id.startsWith(`${RECLASSIFY_PROGRESS_ID}:`)) {
-            return activeJobIds.has(RECLASSIFY_PROGRESS_ID)
+        if (id === ANALYSIS_QUEUE_JOB_ID || id.startsWith(`${ANALYSIS_QUEUE_JOB_ID}:`)) {
+            return activeJobIds.has(ANALYSIS_QUEUE_JOB_ID)
                 || activeJobKinds.has('reclassify')
                 || activeJobKinds.has('reclassify_batch');
         }
@@ -831,7 +798,7 @@ export class LiveUpdateCoordinator {
         }
         if (!removedAny) return;
         if (this.activeReclassifyEvents.size <= 0) {
-            this.removeNotificationsByPrefix(RECLASSIFY_PROGRESS_ID);
+            this.removeClipProgressNotifications();
             this.reclassifyStartedCount = 0;
             this.reclassifyCompletedCount = 0;
             this.reclassifyProgressByEvent.clear();
@@ -865,98 +832,122 @@ export class LiveUpdateCoordinator {
         });
     }
 
-    private reconcileAnalysisQueueStatus(status: AnalysisStatus) {
-        const pending = Number.isFinite(Number(status.pending)) ? Math.max(0, Math.floor(Number(status.pending))) : 0;
-        const active = Number.isFinite(Number(status.active)) ? Math.max(0, Math.floor(Number(status.active))) : 0;
-        const remaining = pending + active;
-        const existingProgressNotification = this.deps.notificationCenter.items.find((item) => item.id === RECLASSIFY_PROGRESS_ID) ?? null;
-        const existingNotificationTotal = Number(existingProgressNotification?.meta?.total ?? 0);
-        const existingNotificationCurrent = Number(existingProgressNotification?.meta?.current ?? 0);
-        const existingBatchJob = this.deps.jobProgress.activeJobs?.find((job) => job.id === RECLASSIFY_PROGRESS_ID) ?? null;
-        const existingJobTotal = Number(existingBatchJob?.total ?? 0);
-        const existingJobCurrent = Number(existingBatchJob?.current ?? 0);
-        const hasPerEventJobs = (this.deps.jobProgress.activeJobs ?? []).some(
-            (job) => job.kind === 'reclassify' && (job.status === 'running' || job.status === 'stale')
-        );
-
-        if (remaining > 0) {
-            const priorCompleted = Math.max(
-                0,
-                existingNotificationCurrent,
-                existingJobCurrent,
-                this.analysisQueueBaselineTotal > 0 ? Math.max(0, this.analysisQueueBaselineTotal - remaining) : 0
-            );
-            const baseline = Math.max(
-                this.analysisQueueBaselineTotal,
-                existingNotificationTotal,
-                existingJobTotal,
-                remaining + priorCompleted
-            );
-            this.analysisQueueBaselineTotal = baseline;
-            const current = Math.max(0, baseline - remaining);
-            const circuitOpen = Boolean(status.circuit_open);
-            const pendingLabel = this.deps.t('settings.data.batch_analysis_pending', { default: 'Pending' });
-            const activeLabel = this.deps.t('settings.data.batch_analysis_active', { default: 'Active' });
-            const message = circuitOpen
-                ? `${this.deps.t('settings.data.batch_analysis_circuit_open', { default: 'Circuit breaker open' })} • ${pendingLabel}: ${pending.toLocaleString()} • ${activeLabel}: ${active.toLocaleString()}`
-                : `${pendingLabel}: ${pending.toLocaleString()} • ${activeLabel}: ${active.toLocaleString()}`;
-
-            const notificationSignature = [
-                'running',
-                pending,
-                active,
-                current,
-                baseline,
-                circuitOpen ? 1 : 0,
-                status.open_until ?? '',
-                status.failure_count ?? 0
-            ].join('|');
-            if (this.deps.applyNotificationPolicy('reclassify:progress:sync', notificationSignature, 1000)) {
-                this.deps.notificationCenter.upsert({
-                    id: RECLASSIFY_PROGRESS_ID,
-                    type: 'process',
-                    title: this.deps.t('settings.data.batch_analysis_title'),
-                    message,
-                    timestamp: Date.now(),
-                    read: false,
-                    meta: {
-                        source: 'poll',
-                        route: MAINTENANCE_JOBS_ROUTE,
-                        kind: 'reclassify_batch',
-                        current,
-                        total: baseline,
-                        open_label: this.deps.t('notifications.open_action')
-                    }
-                });
-            }
-
-            if (hasPerEventJobs) {
-                this.deps.jobProgress.remove?.(RECLASSIFY_PROGRESS_ID);
-            } else {
-                this.deps.jobProgress.upsertRunning({
-                    id: RECLASSIFY_PROGRESS_ID,
-                    // The batch row stands for the analysis queue, which the server counts in its lanes.
-                    serverJobId: 'lane:video_analysis',
-                    kind: 'reclassify_batch',
-                    title: this.deps.t('settings.data.batch_analysis_title'),
-                    message,
-                    route: MAINTENANCE_JOBS_ROUTE,
-                    current,
-                    total: baseline,
-                    source: 'poll'
-                });
-            }
+    /**
+     * Writes the queue's depth and progress from one status to its one row, which the banner and
+     * Notifications both show. Progress counts from when this page first saw the batch.
+     */
+    private reconcileAnalysisQueueStatus(status: AnalysisStatus, jobs?: SystemStatus['jobs']) {
+        const queue = readAnalysisQueueDepth(status);
+        if (isAnalysisQueueEmpty(queue)) {
+            this.settleSyntheticBatchAnalysisState();
             return;
         }
 
-        this.settleSyntheticBatchAnalysisState();
+        const remaining = queue.queued + queue.running;
+        const notification = this.deps.notificationCenter.items.find((item) => item.id === ANALYSIS_QUEUE_JOB_ID) ?? null;
+        // An entry that has ended belongs to an earlier batch, whose count is not this one's.
+        const earlier = notification?.type === 'process' && notification.meta?.status !== 'stopped' ? notification.meta : undefined;
+        const existingJob = this.deps.jobProgress.activeJobs?.find((job) => job.id === ANALYSIS_QUEUE_JOB_ID) ?? null;
+        if (!earlier && !existingJob) {
+            this.analysisQueueBaselineTotal = 0;
+            // One clip the owner asked to reclassify has its own row and frames, and is no batch.
+            if (remaining === 1 && queue.waiting === 0 && this.isSingleManualReclassify(jobs)) {
+                return;
+            }
+        }
+        const priorCompleted = Math.max(
+            0,
+            Number(earlier?.current ?? 0),
+            Number(existingJob?.current ?? 0),
+            this.analysisQueueBaselineTotal - remaining
+        );
+        const total = Math.max(
+            this.analysisQueueBaselineTotal,
+            Number(earlier?.total ?? 0),
+            Number(existingJob?.total ?? 0),
+            remaining + priorCompleted
+        );
+        this.analysisQueueBaselineTotal = total;
+        const current = total - remaining;
+        const title = this.deps.t('settings.data.batch_analysis_title');
+        const message = this.analysisQueueMessage(queue, Boolean(status.circuit_open));
+
+        const notificationSignature = [
+            'running',
+            queue.queued,
+            queue.running,
+            queue.waiting,
+            current,
+            total,
+            status.circuit_open ? 1 : 0,
+            status.open_until ?? '',
+            status.failure_count ?? 0
+        ].join('|');
+        if (this.deps.applyNotificationPolicy('reclassify:progress:sync', notificationSignature, 1000)) {
+            this.deps.notificationCenter.upsert({
+                id: ANALYSIS_QUEUE_JOB_ID,
+                type: 'process',
+                title,
+                message,
+                timestamp: Date.now(),
+                read: false,
+                meta: {
+                    source: 'poll',
+                    route: MAINTENANCE_JOBS_ROUTE,
+                    kind: ANALYSIS_QUEUE_KIND,
+                    current,
+                    total,
+                    waiting: queue.waiting,
+                    open_label: this.deps.t('notifications.open_action')
+                }
+            });
+        }
+
+        // A finished row never runs again, so the last batch's makes way for this one.
+        if (this.deps.jobProgress.historyJobs?.some((job) => job.id === ANALYSIS_QUEUE_JOB_ID)) {
+            this.deps.jobProgress.remove?.(ANALYSIS_QUEUE_JOB_ID);
+        }
+        this.deps.jobProgress.upsertRunning({
+            id: ANALYSIS_QUEUE_JOB_ID,
+            // The row stands for the analysis queue, which the server counts in its lanes.
+            serverJobId: 'lane:video_analysis',
+            kind: ANALYSIS_QUEUE_KIND,
+            title,
+            message,
+            route: MAINTENANCE_JOBS_ROUTE,
+            current,
+            total,
+            queue,
+            source: 'poll'
+        });
+    }
+
+    private isSingleManualReclassify(jobs: SystemStatus['jobs'] | undefined): boolean {
+        const items = jobs?.items ?? [];
+        const clipItems = items.filter(
+            (item) => (item.kind === 'auto_video' || item.kind === 'video_analysis' || item.kind === 'reclassify')
+                && item.status !== 'completed'
+                && item.status !== 'failed'
+        );
+        return clipItems.length === 1 && clipItems[0].kind === 'reclassify' && clipItems[0].visibility === 'prominent';
+    }
+
+    private analysisQueueMessage(queue: AnalysisQueueDepth, paused: boolean): string {
+        const pendingLabel = this.deps.t('settings.data.batch_analysis_pending', { default: 'Pending' });
+        const activeLabel = this.deps.t('settings.data.batch_analysis_active', { default: 'Active' });
+        return [
+            paused ? this.deps.t('settings.data.batch_analysis_circuit_open', { default: 'Circuit breaker open' }) : null,
+            `${pendingLabel}: ${queue.queued.toLocaleString()}`,
+            `${activeLabel}: ${queue.running.toLocaleString()}`,
+            queue.waiting > 0 ? this.deps.t('jobs.lane_waiting_count', { count: queue.waiting }) : null
+        ].filter((part): part is string => part !== null).join(' • ');
     }
 
     private settleSyntheticBatchAnalysisState() {
-        const existingProgressNotification = this.deps.notificationCenter.items.find((item) => item.id === RECLASSIFY_PROGRESS_ID) ?? null;
+        const existingProgressNotification = this.deps.notificationCenter.items.find((item) => item.id === ANALYSIS_QUEUE_JOB_ID) ?? null;
         const existingNotificationTotal = Number(existingProgressNotification?.meta?.total ?? 0);
         const existingNotificationCurrent = Number(existingProgressNotification?.meta?.current ?? 0);
-        const existingBatchJob = this.deps.jobProgress.activeJobs?.find((job) => job.id === RECLASSIFY_PROGRESS_ID) ?? null;
+        const existingBatchJob = this.deps.jobProgress.activeJobs?.find((job) => job.id === ANALYSIS_QUEUE_JOB_ID) ?? null;
         const existingJobTotal = Number(existingBatchJob?.total ?? 0);
         const existingJobCurrent = Number(existingBatchJob?.current ?? 0);
         const completedTotal = Math.max(
@@ -967,17 +958,22 @@ export class LiveUpdateCoordinator {
             existingNotificationCurrent,
             existingJobCurrent
         );
-        const alreadySettled = !existingBatchJob
-            && this.analysisQueueBaselineTotal === 0
-            && Boolean(existingProgressNotification)
-            && existingProgressNotification?.type === 'update'
-            && existingProgressNotification?.read === true;
+        const stoppedNotification = !existingBatchJob && existingProgressNotification?.meta?.status === 'stopped';
+        const alreadySettled = stoppedNotification
+            || (!existingBatchJob
+                && this.analysisQueueBaselineTotal === 0
+                && Boolean(existingProgressNotification)
+                && existingProgressNotification?.type === 'update'
+                && existingProgressNotification?.read === true);
         if (alreadySettled) {
+            this.analysisQueueBaselineTotal = 0;
             return;
         }
         const completionMessage = this.deps.t('settings.data.batch_analysis_complete', { default: 'Batch analysis complete' });
 
         if (existingProgressNotification) {
+            const { status: _stoppedStatus, stale: _stale, stopped_at: _stoppedAt, ...restMeta } =
+                existingProgressNotification.meta ?? {};
             this.deps.notificationCenter.upsert({
                 ...existingProgressNotification,
                 type: 'update',
@@ -986,7 +982,7 @@ export class LiveUpdateCoordinator {
                 timestamp: Date.now(),
                 read: true,
                 meta: {
-                    ...(existingProgressNotification.meta ?? {}),
+                    ...restMeta,
                     source: 'poll',
                     kind: 'reclassify_batch',
                     current: completedTotal,
@@ -999,7 +995,7 @@ export class LiveUpdateCoordinator {
 
         if (existingBatchJob || completedTotal > 0) {
             this.deps.jobProgress.markCompleted({
-                id: RECLASSIFY_PROGRESS_ID,
+                id: ANALYSIS_QUEUE_JOB_ID,
                 kind: 'reclassify_batch',
                 title: this.deps.t('settings.data.batch_analysis_title'),
                 message: completionMessage,
@@ -1009,7 +1005,7 @@ export class LiveUpdateCoordinator {
                 source: 'poll'
             });
         } else {
-            this.deps.jobProgress.remove?.(RECLASSIFY_PROGRESS_ID);
+            this.deps.jobProgress.remove?.(ANALYSIS_QUEUE_JOB_ID);
         }
 
         this.analysisQueueBaselineTotal = 0;
@@ -1026,8 +1022,8 @@ export class LiveUpdateCoordinator {
 
     private clearSyntheticBatchAnalysisState() {
         this.analysisQueueBaselineTotal = 0;
-        this.deps.jobProgress.remove?.(RECLASSIFY_PROGRESS_ID);
-        this.deps.notificationCenter.remove(RECLASSIFY_PROGRESS_ID);
+        this.deps.jobProgress.remove?.(ANALYSIS_QUEUE_JOB_ID);
+        this.deps.notificationCenter.remove(ANALYSIS_QUEUE_JOB_ID);
     }
 
     private reconcileReclassifyFromDetectionUpdate(data: SseData) {
@@ -1104,15 +1100,26 @@ export class LiveUpdateCoordinator {
         }
     }
 
+    private resolveReclassifySpeciesLabel(label: string | null): string {
+        const trimmed = typeof label === 'string' ? label.trim() : '';
+        // Configured custom unknown_bird_labels are normalized on the backend by
+        // resolve_notification_display_name(); client fallback covers default placeholders.
+        if (!trimmed || isUnknownBirdLabel(trimmed)) {
+            return this.deps.t('common.unknown_bird', { default: 'Unknown bird' });
+        }
+        return trimmed;
+    }
+
     private addReclassifyNotification(eventId: string, label: string | null, noResult: boolean = false) {
         if (!this.deps.shouldNotify()) return;
+        const speciesLabel = noResult ? null : this.resolveReclassifySpeciesLabel(label);
         const id = `reclassify:${eventId}`;
-        const signature = `${eventId}|${noResult ? 'no_result' : label ?? 'unknown'}`;
+        const signature = `${eventId}|${noResult ? 'no_result' : speciesLabel ?? 'unknown'}`;
         if (!this.deps.applyNotificationPolicy(id, signature, 1500)) return;
         const title = this.deps.t('notifications.event_reclassify');
         const message = noResult
             ? this.deps.t('notifications.reclassify_no_result')
-            : this.deps.t('notifications.event_reclassify_desc', { species: label ?? 'Unknown' });
+            : this.deps.t('notifications.event_reclassify_desc', { species: speciesLabel });
         this.deps.notificationCenter.upsert({
             id,
             type: 'update',
@@ -1228,7 +1235,7 @@ export class LiveUpdateCoordinator {
         }
 
         if (this.activeReclassifyEvents.size <= 0) {
-            this.removeNotificationsByPrefix(RECLASSIFY_PROGRESS_ID);
+            this.removeClipProgressNotifications();
             this.reclassifyStartedCount = 0;
             this.reclassifyCompletedCount = 0;
             this.reclassifyProgressByEvent.clear();

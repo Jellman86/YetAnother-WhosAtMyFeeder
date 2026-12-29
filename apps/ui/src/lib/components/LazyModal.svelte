@@ -2,6 +2,7 @@
     import { onMount, type Snippet } from 'svelte';
     import { _ } from 'svelte-i18n';
     import { trapFocus } from '../utils/focus-trap';
+    import { registerModalHistory } from '../utils/modal-history';
     import { portal } from '../utils/portal';
 
     /**
@@ -53,6 +54,11 @@
             }
         }
     }
+
+    $effect(() => {
+        if (!failed) return;
+        return registerModalHistory(() => onclose());
+    });
 
     $effect(() => {
         if (!errorPanel) return;

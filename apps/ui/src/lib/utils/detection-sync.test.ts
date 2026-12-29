@@ -83,4 +83,21 @@ describe('an open record follows the live store', () => {
         expect(localized).not.toBe(english);
         expect(localized.common_name).toBe('Большая синица');
     });
+
+    it('keeps its own name when an update gives none for the same bird, and drops it when the bird changed', () => {
+        const russian = {
+            ...record, display_name: 'Dunnock', category_name: 'Prunella modularis',
+            scientific_name: 'Prunella modularis', common_name: 'Лесная завирушка', taxa_id: 13988
+        } as Detection;
+        const same = withLiveFields(russian, { display_name: 'Dunnock', scientific_name: 'Prunella modularis', taxa_id: 13988, score: 0.99 });
+        expect(same.common_name).toBe('Лесная завирушка');
+        expect(same.score).toBe(0.99);
+
+        // An edit that says nothing about the species leaves the name alone too.
+        expect(withLiveFields(russian, { ai_analysis: 'Feeding' }).common_name).toBe('Лесная завирушка');
+
+        const robin = withLiveFields(russian, { display_name: 'Robin', scientific_name: 'Erithacus rubecula', taxa_id: 13094 });
+        expect(robin.common_name).toBeUndefined();
+        expect(robin.display_name).toBe('Robin');
+    });
 });

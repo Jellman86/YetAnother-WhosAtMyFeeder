@@ -69,8 +69,7 @@ test('before it is switched on, the preview shows what would be set aside and th
     await expect(card(page).locator('[data-range-filter-unsaved]')).toHaveText('Save changes to turn the filter on.');
     await page.getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect.poll(() => state.saves.length).toBe(1);
-    expect(state.saves[0].range_filter_enabled).toBe(true);
-    expect(state.saves[0].range_filter_region_level).toBe('county');
+    expect(state.saves[0]).toEqual({ range_filter_enabled: true });
 });
 
 test('with no location the switch is disabled with the reason and a way to set one', async ({ page }) => {

@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import detectionCardSource from './DetectionCard.svelte?raw';
 import detectionModalSource from './DetectionModal.svelte?raw';
+import secondOpinionPanelSource from './record/SecondOpinionPanel.svelte?raw';
+import reviewQueueModalSource from './ReviewQueueModal.svelte?raw';
 import technicalSource from './RecordTechnicalDetails.svelte?raw';
 import audioSource from './record/RecordAudioEvidence.svelte?raw';
 import noticeSource from './record/RecordVideoStatusNotice.svelte?raw';
 import referenceSource from './record/RecordSpeciesReference.svelte?raw';
+import commonNameEditorSource from './CommonNameEditor.svelte?raw';
 import disclosureSource from './ui/Disclosure.svelte?raw';
 import dialogHeaderSource from './ui/DialogHeader.svelte?raw';
 
@@ -16,7 +19,7 @@ describe('detection surface polish', () => {
         expect(disclosureSource).toMatch(/<summary class="[^"]*min-h-11/);
         // The note keeps its space from the label, and its dot never ends a line.
         expect(disclosureSource).toContain("{#if note}{' '}<span class=\"font-semibold text-accent-ink\"><Separator />&nbsp;{note}</span>");
-        expect(detectionModalSource).toMatch(/commonNameEditorOpen = !commonNameEditorOpen;\s+\}\}\s+aria-expanded=\{commonNameEditorOpen\}\s+class="[^"]*min-h-11/);
+        expect(commonNameEditorSource).toMatch(/aria-expanded=\{open\}[\s\S]{0,120}class="btn min-h-11 /);
     });
 
     it('keeps event cards quiet and media-led', () => {
@@ -212,7 +215,7 @@ describe('detection surface polish', () => {
         expect(detectionModalSource).toContain('data-detection-more-actions');
         expect(detectionModalSource).toMatch(/aria-expanded=\{moreActionsOpen\}\s+aria-controls="detection-more-actions"/);
         const panel = detectionModalSource.indexOf('data-detection-more-actions-panel');
-        for (const marker of ['data-detection-score-again', 'data-detection-hide', 'data-detection-delete', 'detection.common_name_override_edit']) {
+        for (const marker of ['data-detection-score-again', 'data-detection-block-species', 'data-detection-hide', 'data-detection-delete', 'data-detection-common-name']) {
             expect(detectionModalSource.indexOf(marker)).toBeGreaterThan(panel);
         }
     });
@@ -316,6 +319,15 @@ describe('detection surface polish', () => {
         // Stacked, the frames and the finder follow the identification; the button row lets taps through.
         expect(detectionModalSource.indexOf('data-detection-stacked-strip')).toBeGreaterThan(detectionModalSource.indexOf('data-detection-identity'));
         expect(detectionModalSource).toContain('pointer-events-none absolute inset-x-4');
+    });
+
+    it('preserves secondary-model provenance in the record footer when applying a second opinion (#1290)', () => {
+        expect(secondOpinionPanelSource).toContain('await onusecandidate(candidate, names.primary, result?.model_id ?? secondaryModelId ?? null);');
+        expect(detectionModalSource).toContain('onusecandidate={(candidate, _displayName, modelId) => handleManualTag(');
+        expect(detectionModalSource).toContain('options?.modelId');
+        expect(detectionModalSource).toContain('data-detection-model-provenance');
+        expect(detectionModalSource).toContain("{detection.model_name ?? detection.model_id}");
+        expect(reviewQueueModalSource).toContain('onusecandidate={(candidate, displayName, modelId) => identify(candidateRequestSpecies(candidate), displayName, modelId)}');
     });
 });
 

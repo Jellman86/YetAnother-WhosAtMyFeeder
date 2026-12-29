@@ -7,11 +7,6 @@
  */
 export const REFRESH_CADENCE_MS = {
     /**
-     * A visitor's sidebar CPU line. Visitors never receive the pushed status, so they sample it;
-     * a decorative trace needs no more than a point a minute.
-     */
-    sidebarTelemetry: 60_000,
-    /**
      * BirdNET-Go reports a call a few seconds after it happens; the Heard card follows closely. With the
      * live stream connected, an owner's card reads when a call is announced, no more often than this.
      */
@@ -23,6 +18,6 @@ export const REFRESH_CADENCE_MS = {
      * 24-hour window moving on, or an announcement lost on the way.
      */
     liveSafetyRead: 300_000,
-    /** The Health page's chart. The backend keeps the whole half hour, so a minute loses no samples. */
-    systemLoadHistory: 60_000
+    /** The Health page's chart. Follows the backend's 5 s sample interval while the tab is visible. */
+    systemLoadHistory: 5_000
 } as const;

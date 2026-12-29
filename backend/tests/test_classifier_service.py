@@ -315,7 +315,9 @@ async def test_native_crash_routes_same_image_to_isolated_cpu_without_loading_pa
     assert await service._run_supervised_inference(priority, Image.new("RGB", (4, 4)), None, None)
     arguments = service._native_cpu_recovery.run.call_args.kwargs
     assert arguments["priority"] == priority
-    assert arguments["payload"]["image_b64"]
+    assert arguments["payload"]["width"] == 4
+    assert arguments["payload"]["height"] == 4
+    assert len(arguments["payload"]["image_rgb"]) == 4 * 4 * 3
     assert arguments["timeout_seconds"] <= (30 if priority == "live" else 45)
     service._classify_in_process_as_last_resort.assert_not_awaited()
 
@@ -3811,6 +3813,46 @@ async def test_coordinated_inference_records_inference_health_without_changing_r
         assert runtime["samples"] == 1
         assert runtime["last_outcome"] == "ok"
         assert status["inference_health"]["last_recovery"] is None
+        await service.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error", "outcome"),
+    [
+        (ClassificationLeaseExpiredError("live", "live_image_inference", 2), "lease_expired"),
+        (ClassifierWorkerExitedError("worker exited after assignment"), "exception"),
+    ],
+)
+async def test_coordinated_inference_excludes_worker_wait_from_failure_latency(
+    mock_tflite, mock_os_path_exists, monkeypatch, error, outcome
+):
+    with patch.object(ClassifierService, "_init_bird_model", _stub_init_bird_model):
+        service = ClassifierService()
+    now = 100.0
+    assigned_at = None
+    monkeypatch.setattr(
+        classifier_service_module,
+        "time",
+        types.SimpleNamespace(monotonic=lambda: now, time=classifier_service_module.time.time),
+    )
+
+    async def run():
+        nonlocal now, assigned_at
+        now += 30
+        assigned_at = now
+        now += 2
+        raise error
+
+    try:
+        with pytest.raises(type(error)):
+            await service._run_coordinated_inference(
+                "live", "live_image_inference", run, inference_started_at=lambda: assigned_at
+            )
+        [runtime] = service._inference_health.snapshot()["runtimes"].values()
+        assert runtime["last_outcome"] == outcome
+        assert runtime["latency_health_seconds"]["p95"] == 2
+    finally:
         await service.shutdown()
 
 

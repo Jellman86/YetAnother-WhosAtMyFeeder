@@ -61,6 +61,16 @@ describe('frameScan', () => {
 
         expect(scan.bars.map((bar) => bar.tone)).toEqual(['pending', 'pending', 'strong', 'pending']);
         expect(scan.readCount).toBe(1);
+        expect(scan.reached).toBe(3);
+        expect(scan.ended).toBe(false);
+    });
+
+    it('keeps what arrived apart from how far the run came once it has ended', () => {
+        const scan = frameScan(progress({ currentFrame: 4, status: 'completed', frameResults: [{ label: 'Blue Tit', score: 0.8 }] }));
+
+        expect(scan.ended).toBe(true);
+        expect(scan.readCount).toBe(1);
+        expect(scan.total).toBe(4);
     });
 
     it('has no next frame once the run is complete', () => {

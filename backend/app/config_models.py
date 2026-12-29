@@ -1,11 +1,11 @@
 import ipaddress
 import secrets as secrets_lib
 import socket
-from typing import Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 from urllib.parse import urlsplit
 
 import structlog
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from app.services.bird_model_region_resolver import normalize_bird_model_region
 from app.services.garden_domestic_birds import DomesticBirdKey, normalize_domestic_birds
@@ -16,6 +16,8 @@ log = structlog.get_logger()
 FrigateMissingBehavior = Literal["mark_missing", "keep", "delete"]
 MediaIntegrityScanMedia = Literal["any", "clip", "snapshot"]
 ExplorerView = Literal["cards", "list"]
+# A 24-hour time of day, 00:00 to 23:59.
+DailyTime = Annotated[str, StringConstraints(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")]
 
 
 def normalize_crop_model_override(value: Any) -> str:
@@ -403,6 +405,17 @@ class ClassificationSettings(BaseModel):
         default=BUNDLED_CLASSIFIER_FILE,
         description="The chosen classifier's catalogue id, or the bundled model's file name when none was chosen",
     )
+    secondary_model_id: Optional[str] = Field(
+        default=None,
+        description="Optional second-opinion bird model id loaded on demand when requested on a capture",
+    )
+    secondary_model_idle_unload_seconds: int = Field(
+        default=90,
+        ge=-1,
+        le=86400,
+        strict=True,
+        description="Seconds to keep the second-opinion worker loaded after a check (0 unloads immediately; -1 keeps it loaded)",
+    )
     threshold: float = 0.7
     min_confidence: float = Field(
         default=0.4, ge=0.0, le=1.0, description="Minimum confidence floor (reject below this)"
@@ -571,6 +584,14 @@ class ClassificationSettings(BaseModel):
     wildlife_model: str = Field(default="wildlife_model.tflite", description="Wildlife classification model file")
     wildlife_labels: str = Field(default="wildlife_labels.txt", description="Wildlife labels file")
 
+    @field_validator("secondary_model_id", mode="before")
+    @classmethod
+    def validate_secondary_model_id(cls, value: Any) -> Optional[str]:
+        if value is None:
+            return None
+        normalized = str(value).strip()
+        return normalized or None
+
     @field_validator("inference_provider")
     @classmethod
     def validate_inference_provider(cls, v: str) -> str:
@@ -666,7 +687,11 @@ class MaintenanceSettings(BaseModel):
         description="Maximum detections re-checked against Frigate in one scan",
     )
     auto_analyze_unknowns: bool = Field(
-        default=False, description="Analyze unknown detections during scheduled cleanup"
+        default=False, description="Analyze unknown detections once a day, at auto_analyze_unknowns_time"
+    )
+    auto_analyze_unknowns_time: DailyTime = Field(
+        default="02:00",
+        description="When the daily unknown analysis starts, as HH:MM in the server's time zone (TZ)",
     )
 
     @model_validator(mode="before")
@@ -1122,6 +1147,21 @@ class NotificationSettings(BaseModel):
     )
     notification_cooldown_minutes: int = Field(
         default=0, description="Global cooldown between notifications in minutes (0 = disabled)"
+    )
+    camera_offline_enabled: bool = Field(
+        default=False,
+        description="Notify through enabled channels when Frigate stops receiving frames from a camera",
+    )
+    camera_offline_grace_seconds: int = Field(
+        default=120,
+        ge=30,
+        le=3600,
+        strict=True,
+        description="Seconds a camera must stay offline continuously before sending an alert",
+    )
+    camera_offline_notify_recovery: bool = Field(
+        default=True,
+        description="Also send a notification when a previously offline camera comes back online",
     )
 
 

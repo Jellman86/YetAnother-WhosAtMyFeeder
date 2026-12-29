@@ -192,3 +192,43 @@ def test_a_damaged_file_disables_the_mapping_rather_than_raising(tmp_path):
 
     assert damaged.lookup("labelsha-8", 0) is None
     assert damaged.build("labelsha-8", ["Cyanistes caeruleus"], label_format="scientific_binomial") == 0
+
+
+def test_label_parsing_stays_linear_on_adversarial_whitespace():
+    """Uncontrolled whitespace must not trigger quadratic regex backtracking."""
+    import time
+
+    from app.services.model_taxon_map import normalize_common_name, paired_common_name
+
+    long_spaces = " " * 25_000
+    adversarial_inputs = [
+        "'" + long_spaces,
+        "a" + long_spaces,
+        "a" + long_spaces + "(unclosed",
+        long_spaces + "x",
+    ]
+    start = time.perf_counter()
+    for text in adversarial_inputs:
+        assert scientific_name_from_label(text) is None
+        assert scientific_name_from_label(text, label_format="scientific_paired_common") is None
+        assert paired_common_name(text) is None
+        assert isinstance(normalize_common_name(text), str)
+    elapsed = time.perf_counter() - start
+    assert elapsed < 0.25, f"label parsing took {elapsed:.2f}s on adversarial input"
+
+
+def test_paired_and_parenthetical_edge_cases():
+    from app.services.model_taxon_map import normalize_common_name, paired_common_name
+
+    assert paired_common_name("Haemorhous cassinii (Cassin's Finch)") == "Cassin's Finch"
+    assert paired_common_name("Circus cyaneus hudsonius (Northern Harrier (American))") == "Northern Harrier (American)"
+    assert paired_common_name("(Orphan)") is None
+    assert paired_common_name("a ()") is None
+    assert paired_common_name("a (   )") is None
+    assert paired_common_name("a ) b (c)") is None
+    assert paired_common_name("a (b\nc)") is None
+    assert paired_common_name("a (b) trailing") is None
+    assert scientific_name_from_label("a (   )", label_format="scientific_paired_common") == "a"
+    assert normalize_common_name("Lesser Goldfinch (Female/juvenile)  ") == "lesser goldfinch"
+    assert normalize_common_name("Bird (a) (b)") == "bird (a)"
+    assert normalize_common_name("Bird (a (b))") == "bird (a (b))"

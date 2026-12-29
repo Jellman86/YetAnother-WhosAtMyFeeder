@@ -1,8 +1,8 @@
-from fastapi import APIRouter, Request, Response, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import Field
 import os
 import asyncio
-from datetime import datetime, timedelta, timezone, tzinfo
+from datetime import date, datetime, timedelta, timezone, tzinfo
 from typing import Awaitable, Callable, List, Optional, Literal
 from collections import Counter
 from app.database import get_db
@@ -20,7 +20,13 @@ from app.config import settings
 from app.services.accelerator_telemetry import DrmProbeSnapshot
 from app.services.host_facts import collect_host_facts
 from app.services.system_telemetry import process_load_sampler, system_telemetry_history, system_telemetry_sampler
-from app.services.detection_presenter import present_names, summary_detection_fields
+from app.services.owner_species_names import load_manual_common_name_overrides
+from app.services.detection_presenter import (
+    present_names,
+    resolve_local_localized_names,
+    summary_detection_fields,
+)
+from app.services.daily_summary_cache import daily_summary_cache, daily_summary_cache_enabled
 from app.services.taxonomy.taxonomy_service import taxonomy_service
 from app.services.weather_service import weather_service
 from app.auth import AuthContext, require_owner
@@ -36,9 +42,24 @@ from app.utils.public_access import (
 )
 from app.utils.api_datetime import serialize_api_datetime, utc_naive_now
 from app.utils.timezone import calendar_timezone
-from app.utils.calendar_day import clamp_window, instance_timezone, local_date, today_so_far
+from app.utils.calendar_day import (
+    CALENDAR_DAY_HELP,
+    CalendarDay,
+    clamp_window,
+    instance_timezone,
+    local_date,
+    today_so_far,
+)
 from app.utils.local_hour_buckets import hour_alignment_segments, local_hour_start, local_hour_starts
-from app.services.leaderboard_window import LEADERBOARD_SPAN_DESCRIPTION, BoundedSpan, leaderboard_windows
+from app.services.leaderboard_window import (
+    LEADERBOARD_SPAN_DESCRIPTION,
+    BoundedSpan,
+    CustomWindowError,
+    LeaderboardSpan,
+    LeaderboardWindows,
+    custom_timeline_bucket,
+    leaderboard_windows,
+)
 from app.services.daily_history import (
     coverage,
     first_whole_day,
@@ -48,6 +69,7 @@ from app.services.daily_history import (
     subtract_counts,
 )
 from app.services.daily_totals_lookup import species_history_keys
+from app.services.sealed_species_counts import CountWindow, whole_days
 
 router = APIRouter()
 
@@ -65,15 +87,16 @@ class SystemTelemetryResponse(APIModel):
 
 
 @router.get("/system-telemetry", response_model=SystemTelemetryResponse)
-@guest_rate_limit()
-async def get_system_telemetry(request: Request, response: Response) -> SystemTelemetryResponse:
-    """Return one live host-utilization sample for the sidebar's rolling graph."""
+async def get_system_telemetry(
+    response: Response, _auth: AuthContext = Depends(require_owner)
+) -> SystemTelemetryResponse:
+    """Return one live host-utilization sample. Visitors must not learn how busy the computer is."""
 
     def _sample():
-        # GPU engine time is published per DRM client, so the sidebar needs
-        # the app's own pids to measure it at all. They only attribute
-        # counters and never reach the response. The sidebar sampler keeps
-        # its own baselines, separate from the history sampler's.
+        # GPU engine time is published per DRM client, so measuring it at all
+        # needs the app's own pids. They only attribute counters and never
+        # reach the response. This sampler keeps its own baselines, separate
+        # from the history sampler's.
         return system_telemetry_sampler.sample(process_load_sampler.own_pids())
 
     sample = await asyncio.to_thread(_sample)
@@ -283,7 +306,10 @@ class UpdateStatusResponse(APIModel):
 
 
 @router.get("/update-status", response_model=UpdateStatusResponse)
-async def get_update_status(response: Response) -> UpdateStatusResponse:
+async def get_update_status(
+    response: Response,
+    _auth: AuthContext = Depends(require_owner),
+) -> UpdateStatusResponse:
     """Report whether a newer YA-WAMF release is available (in-app update prompt).
 
     A notification only — YA-WAMF never updates itself; pulling a new image is left to the
@@ -540,21 +566,54 @@ def _build_local_timeline_points(
     detailed_hour_label: bool = False,
 ) -> list[DetectionsTimelinePoint]:
     points_by_key: dict[str, DetectionsTimelinePoint] = {}
-    # One instant in every local hour of the window, the half hour a clock change leaves included;
-    # flooring to the UTC hour first would add the local hour before the window in Kolkata.
-    for instant in local_hour_starts(window_start, window_end, user_tz):
+    if bucket == "hour":
+        # One instant in every local hour of the window, the half hour a clock change leaves included;
+        # flooring to the UTC hour first would add the local hour before the window in Kolkata.
+        for instant in local_hour_starts(window_start, window_end, user_tz):
+            key, label = _localized_bucket_key_and_label(
+                instant,
+                bucket,
+                user_tz,
+                detailed_hour_label=detailed_hour_label,
+            )
+            if key not in points_by_key:
+                points_by_key[key] = DetectionsTimelinePoint(
+                    bucket_start=key,
+                    label=label,
+                    count=0,
+                )
+        return list(points_by_key.values())
+
+    start_d = local_date(window_start, zone=user_tz)
+    end_d = local_date(window_end, zone=user_tz)
+    if start_d is None or end_d is None or start_d > end_d:
+        return []
+
+    if bucket == "day":
+        current_d = start_d
+        while current_d <= end_d:
+            key, label = _localized_bucket_key_and_label(local_midnight_utc(current_d, user_tz), "day", user_tz)
+            if key not in points_by_key:
+                points_by_key[key] = DetectionsTimelinePoint(bucket_start=key, label=label, count=0)
+            if current_d == date.max:
+                break
+            current_d += timedelta(days=1)
+        return list(points_by_key.values())
+
+    year, month = start_d.year, start_d.month
+    while (year, month) <= (end_d.year, end_d.month):
         key, label = _localized_bucket_key_and_label(
-            instant,
-            bucket,
-            user_tz,
-            detailed_hour_label=detailed_hour_label,
+            local_midnight_utc(date(year, month, 1), user_tz), "month", user_tz
         )
         if key not in points_by_key:
-            points_by_key[key] = DetectionsTimelinePoint(
-                bucket_start=key,
-                label=label,
-                count=0,
-            )
+            points_by_key[key] = DetectionsTimelinePoint(bucket_start=key, label=label, count=0)
+        if month == 12:
+            if year == date.max.year:
+                break
+            year += 1
+            month = 1
+        else:
+            month += 1
     return list(points_by_key.values())
 
 
@@ -620,127 +679,221 @@ async def get_daily_summary(
         not auth.is_owner and settings.public_access.enabled and not settings.public_access.show_camera_names
     )
     user_tz = calendar_timezone(request)
-    end_dt = utc_naive_now()
+    zone_key = getattr(user_tz, "key", None) or str(user_tz)
+    day_bucket = ""
     if window == "today":
-        start_dt, _ = today_so_far(now=end_dt.replace(tzinfo=timezone.utc), zone=user_tz)
-    else:
-        start_dt = end_dt - timedelta(hours=24)
-    if not auth.is_owner:
-        floor, ceiling = public_events_window(end_dt.replace(tzinfo=timezone.utc))
-        start_dt, end_dt = clamp_window(
-            start_dt,
-            end_dt,
-            floor=floor.replace(tzinfo=None),
-            ceiling=ceiling.replace(tzinfo=None) if ceiling is not None else None,
+        day_bucket = today_so_far(now=utc_naive_now().replace(tzinfo=timezone.utc), zone=user_tz)[0].date().isoformat()
+    public = settings.public_access
+    cache_key = (
+        window,
+        lang,
+        auth.is_owner,
+        hide_camera_names,
+        bool(public.show_audio) if not auth.is_owner else True,
+        zone_key,
+        os.environ.get("TZ", ""),
+        day_bucket,
+        round(float(settings.classification.threshold), 6),
+        tuple(settings.classification.unknown_bird_labels or ()),
+        int(settings.visits.gap_seconds),
+        bool(public.enabled),
+        public.historical_days_mode,
+        int(public.show_historical_days),
+    )
+
+    async def _compute() -> DailySummaryResponse:
+        lang = getattr(request.state, "language", "en")
+        hide_camera_names = (
+            not auth.is_owner and settings.public_access.enabled and not settings.public_access.show_camera_names
         )
-    # Every count reads the half-open window [start_dt, end_dt), as Needs your call does: a capture at
-    # window_end belongs to the next read. Queries that take an inclusive end get its last instant.
-    last_instant = end_dt - timedelta(microseconds=1)
+        user_tz = calendar_timezone(request)
+        end_dt = utc_naive_now()
+        if window == "today":
+            start_dt, _ = today_so_far(now=end_dt.replace(tzinfo=timezone.utc), zone=user_tz)
+        else:
+            start_dt = end_dt - timedelta(hours=24)
+        if not auth.is_owner:
+            floor, ceiling = public_events_window(end_dt.replace(tzinfo=timezone.utc))
+            start_dt, end_dt = clamp_window(
+                start_dt,
+                end_dt,
+                floor=floor.replace(tzinfo=None),
+                ceiling=ceiling.replace(tzinfo=None) if ceiling is not None else None,
+            )
+        # Every count reads the half-open window [start_dt, end_dt), as Needs your call does: a capture at
+        # window_end belongs to the next read. Queries that take an inclusive end get its last instant.
+        last_instant = end_dt - timedelta(microseconds=1)
 
-    async with get_db() as db:
-        repo = DetectionRepository(db)
+        async with get_db() as db:
+            repo = DetectionRepository(db)
 
-        # 1. Hourly distribution, each capture in the local hour it was made in, also off the whole hour
-        hourly = [0] * 24
-        for bucket_key, count in (
-            await _by_local_hour(repo.get_timebucket_counts_hourly, start_dt, end_dt, user_tz)
-        ).items():
-            hourly[_parse_utc_bucket_key(bucket_key).replace(tzinfo=timezone.utc).astimezone(user_tz).hour] += int(
-                count
+            # 1. Hourly distribution, each capture in the local hour it was made in, also off the whole hour
+            hourly = [0] * 24
+            for bucket_key, count in (
+                await _by_local_hour(repo.get_timebucket_counts_hourly, start_dt, end_dt, user_tz)
+            ).items():
+                hourly[_parse_utc_bucket_key(bucket_key).replace(tzinfo=timezone.utc).astimezone(user_tz).hour] += int(
+                    count
+                )
+
+            # 2. Visits and species. One reading of the window's captures gives Visits, the Unknown birds
+            # among them and every species row, so they always agree and each visit counts once (#1096).
+            window_visits = await repo.get_window_visits(
+                start_dt, last_instant, extra_unknown_labels=settings.classification.unknown_bird_labels
+            )
+            openings = window_visits.visits
+
+            # 3. Latest detection (read before override batch so overrides cover both species and latest)
+            latest_raw = await repo.get_all(limit=1, start_date=start_dt, end_date=last_instant, sort="newest_utc")
+            latest_row = latest_raw[0] if latest_raw else None
+
+            manual_by_taxa, manual_by_sci = await load_manual_common_name_overrides(
+                db,
+                taxa_ids=[
+                    *(s.get("taxa_id") for s in window_visits.species),
+                    *([latest_row.taxa_id] if latest_row else []),
+                ],
+                scientific_names=[
+                    *(s.get("scientific_name") for s in window_visits.species),
+                    *([latest_row.scientific_name] if latest_row else []),
+                ],
             )
 
-        # 2. Visits and species. One reading of the window's captures gives Visits, the Unknown birds
-        # among them and every species row, so they always agree and each visit counts once (#1096).
-        window_visits = await repo.get_window_visits(
-            start_dt, last_instant, extra_unknown_labels=settings.classification.unknown_bird_labels
-        )
-        openings = window_visits.visits
-
-        summary_species = []
-        for s in window_visits.species:
-            common_name = s.get("common_name")
-            taxa_id = s.get("taxa_id")
-            if taxa_id:
-                if lang != "en":
-                    localized = await taxonomy_service.get_localized_common_name(taxa_id, lang, db=db)
+            summary_species = []
+            species_fallback_indices: list[tuple[int, int | None, str | None]] = []
+            for s in window_visits.species:
+                common_name = s.get("common_name")
+                taxa_id = s.get("taxa_id")
+                sci_key = str(s.get("scientific_name") or "").strip().casefold() or None
+                manual_override = (manual_by_taxa.get(taxa_id) if taxa_id else None) or (
+                    manual_by_sci.get(sci_key) if sci_key else None
+                )
+                if manual_override:
+                    common_name = manual_override
+                elif taxa_id:
+                    if lang != "en":
+                        localized = await taxonomy_service.get_localized_common_name(taxa_id, lang, db=db)
+                    else:
+                        localized = await taxonomy_service.get_canonical_english_name(taxa_id, db=db)
                     if localized:
                         common_name = localized
-                else:
-                    canonical = await taxonomy_service.get_canonical_english_name(taxa_id, db=db)
-                    if canonical:
-                        common_name = canonical
+                elif lang != "en" and (s.get("species_id") is not None or sci_key):
+                    species_fallback_indices.append(
+                        (len(summary_species), s.get("species_id"), s.get("scientific_name"))
+                    )
 
-            summary_species.append(
-                DailySpeciesSummary(
-                    species=s["species"],
-                    count=s["count"],
-                    visit_count=int(s.get("visit_count") or 0),
-                    latest_event=s["latest_event"],
-                    last_seen=s.get("latest_detection_time"),
-                    scientific_name=s.get("scientific_name"),
-                    common_name=common_name,
-                    taxa_id=taxa_id,
+                summary_species.append(
+                    DailySpeciesSummary(
+                        species=s["species"],
+                        count=s["count"],
+                        visit_count=int(s.get("visit_count") or 0),
+                        latest_event=s["latest_event"],
+                        last_seen=s.get("latest_detection_time"),
+                        scientific_name=s.get("scientific_name"),
+                        common_name=common_name,
+                        taxa_id=taxa_id,
+                    )
                 )
+
+            if window_visits.unknown:
+                unknown = window_visits.unknown
+                summary_species.append(
+                    DailySpeciesSummary(
+                        species=unknown["species"],
+                        count=unknown["count"],
+                        visit_count=unknown["visit_count"],
+                        latest_event=unknown["latest_event"],
+                        last_seen=unknown["latest_detection_time"],
+                    )
+                )
+
+            latest_detection = None
+            if latest_row is not None:
+                if not auth.is_owner:
+                    await refresh_public_audio_fields(latest_row, AudioHistoryRepository(db))
+                names = await present_names(
+                    latest_row,
+                    lang,
+                    db,
+                    manual_overrides=(manual_by_taxa, manual_by_sci),
+                    local_localized_names=({}, {}),
+                )
+                latest_detection = DetectionResponse(
+                    **summary_detection_fields(latest_row, names, hides_camera_names=hide_camera_names),
+                    manual_tagged=latest_row.manual_tagged,
+                )
+
+            if latest_detection is not None and not auth.is_owner and not settings.public_access.show_audio:
+                hide_public_audio_fields(latest_detection)
+            total_today = sum(hourly)
+            audio_confirmations = await repo.get_audio_confirmations_count(
+                start_dt, last_instant, public_evidence=not auth.is_owner
+            )
+            if not auth.is_owner and not settings.public_access.show_audio:
+                audio_confirmations = 0
+            bird_counts = await BirdObservationRepository(db).count_visible_between(start_dt, end_dt)
+
+            hourly_visits = [0] * 24
+            visits_by_camera: dict[str, int] = {}
+            for opening in openings:
+                local_hour = opening.opened_at.replace(tzinfo=timezone.utc).astimezone(user_tz).hour
+                hourly_visits[local_hour] += 1
+                camera = str(opening.camera or "")
+                visits_by_camera[camera] = visits_by_camera.get(camera, 0) + 1
+            camera_visits = None
+            if not hide_camera_names:
+                last_seen = await repo.get_camera_last_seen(start_dt, last_instant)
+                camera_visits = [
+                    DailyCameraVisits(camera=camera, visits=visits, last_seen=last_seen.get(camera))
+                    for camera, visits in sorted(visits_by_camera.items(), key=lambda item: (-item[1], item[0]))
+                    if camera
+                ]
+
+            unresolved_count = await repo.count_unresolved_in_window(
+                window_start=start_dt,
+                window_end=end_dt,
+                threshold=settings.classification.threshold,
             )
 
-        if window_visits.unknown:
-            unknown = window_visits.unknown
-            summary_species.append(
-                DailySpeciesSummary(
-                    species=unknown["species"],
-                    count=unknown["count"],
-                    visit_count=unknown["visit_count"],
-                    latest_event=unknown["latest_event"],
-                    last_seen=unknown["latest_detection_time"],
-                )
-            )
+        # Release the pooled DB connection before any off-loop local reference lookup for rows without taxa_id.
+        if lang != "en":
+            fallback_items: list[tuple[int | None, str | None]] = [
+                (sid, sci_name) for _, sid, sci_name in species_fallback_indices
+            ]
+            latest_needs_local = False
+            latest_sid: int | None = None
+            latest_sci_key: str | None = None
+            if latest_row is not None and latest_detection is not None and latest_row.taxa_id is None:
+                latest_sci_key = str(latest_detection.scientific_name or "").strip().casefold() or None
+                if latest_detection.scientific_name is not None and not (
+                    latest_sci_key and latest_sci_key in manual_by_sci
+                ):
+                    latest_sid = getattr(latest_row, "species_id", None)
+                    if latest_sid is not None or latest_sci_key:
+                        latest_needs_local = True
+                        fallback_items.append((latest_sid, latest_detection.scientific_name))
+
+            if fallback_items:
+                local_by_species, local_by_sci = await resolve_local_localized_names(fallback_items, lang)
+                for idx, sid, sci_name in species_fallback_indices:
+                    sci_key = str(sci_name or "").strip().casefold() or None
+                    localized = (local_by_species.get(sid) if sid is not None else None) or (
+                        local_by_sci.get(sci_key) if sci_key else None
+                    )
+                    if localized:
+                        summary_species[idx] = summary_species[idx].model_copy(update={"common_name": localized})
+                if latest_needs_local and latest_detection is not None:
+                    local_latest = (local_by_species.get(latest_sid) if latest_sid is not None else None) or (
+                        local_by_sci.get(latest_sci_key) if latest_sci_key else None
+                    )
+                    if local_latest:
+                        updates: dict[str, object] = {"common_name": local_latest}
+                        if latest_detection.audio_confirmed and latest_detection.audio_species:
+                            updates["audio_species"] = local_latest
+                        latest_detection = latest_detection.model_copy(update=updates)
+
         # Visits first, as the dashboard counts them; frames break ties.
         summary_species.sort(key=lambda x: (x.visit_count, x.count), reverse=True)
-
-        # 3. Latest detection
-        latest_raw = await repo.get_all(limit=1, start_date=start_dt, end_date=last_instant, sort="newest_utc")
-        latest_detection = None
-        if latest_raw:
-            d = latest_raw[0]
-            if not auth.is_owner:
-                await refresh_public_audio_fields(d, AudioHistoryRepository(db))
-            names = await present_names(d, lang, db)
-            latest_detection = DetectionResponse(
-                **summary_detection_fields(d, names, hides_camera_names=hide_camera_names),
-                manual_tagged=d.manual_tagged,
-            )
-
-        if latest_detection is not None and not auth.is_owner and not settings.public_access.show_audio:
-            hide_public_audio_fields(latest_detection)
-        total_today = sum(hourly)
-        audio_confirmations = await repo.get_audio_confirmations_count(
-            start_dt, last_instant, public_evidence=not auth.is_owner
-        )
-        if not auth.is_owner and not settings.public_access.show_audio:
-            audio_confirmations = 0
-        bird_counts = await BirdObservationRepository(db).count_visible_between(start_dt, end_dt)
-
-        hourly_visits = [0] * 24
-        visits_by_camera: dict[str, int] = {}
-        for opening in openings:
-            local_hour = opening.opened_at.replace(tzinfo=timezone.utc).astimezone(user_tz).hour
-            hourly_visits[local_hour] += 1
-            camera = str(opening.camera or "")
-            visits_by_camera[camera] = visits_by_camera.get(camera, 0) + 1
-        camera_visits = None
-        if not hide_camera_names:
-            last_seen = await repo.get_camera_last_seen(start_dt, last_instant)
-            camera_visits = [
-                DailyCameraVisits(camera=camera, visits=visits, last_seen=last_seen.get(camera))
-                for camera, visits in sorted(visits_by_camera.items(), key=lambda item: (-item[1], item[0]))
-                if camera
-            ]
-
-        unresolved_count = await repo.count_unresolved_in_window(
-            window_start=start_dt,
-            window_end=end_dt,
-            threshold=settings.classification.threshold,
-        )
 
         return DailySummaryResponse(
             window=window,
@@ -761,6 +914,10 @@ async def get_daily_summary(
             camera_visits=camera_visits,
             unresolved_count=unresolved_count,
         )
+
+    if not daily_summary_cache_enabled():
+        return await _compute()
+    return await daily_summary_cache.get_or_compute(cache_key, _compute)
 
 
 @router.get("/stats/detections/daily", response_model=DetectionsTimelineResponse)
@@ -904,18 +1061,28 @@ async def get_detection_timeline(
 
 
 def _bounded_span_window(
-    span: BoundedSpan, now: datetime, zone: tzinfo, bounds: dict[str, datetime | None]
-) -> tuple[datetime, datetime]:
+    span: BoundedSpan,
+    now: datetime,
+    zone: tzinfo,
+    bounds: dict[str, datetime | None],
+    *,
+    start_date: CalendarDay | None = None,
+    end_date: CalendarDay | None = None,
+) -> LeaderboardWindows:
     """The leaderboard's window for ``span``, so its charts count what its rankings count."""
-    start_date, end_date = bounds.get("start_date"), bounds.get("end_date")
-    windows = leaderboard_windows(
-        span,
-        now=now.replace(tzinfo=timezone.utc),
-        zone=zone,
-        floor=start_date.replace(tzinfo=None) if start_date is not None else None,
-        ceiling=end_date.replace(tzinfo=None) if end_date is not None else None,
-    )
-    return windows.start, windows.end
+    bound_start, bound_end = bounds.get("start_date"), bounds.get("end_date")
+    try:
+        return leaderboard_windows(
+            span,
+            now=now.replace(tzinfo=timezone.utc),
+            zone=zone,
+            start_date=start_date,
+            end_date=end_date,
+            floor=bound_start.replace(tzinfo=None) if bound_start is not None else None,
+            ceiling=bound_end.replace(tzinfo=None) if bound_end is not None else None,
+        )
+    except CustomWindowError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/stats/detections/timeline", response_model=DetectionsTimelineSpanResponse)
@@ -924,21 +1091,30 @@ async def get_detection_timeline_span(
     request: Request,
     response: Response,
     auth: AuthContext = Depends(get_auth_context_with_legacy),
-    span: Literal["all", "today", "day", "week", "month"] = Query(
+    span: LeaderboardSpan = Query(
         "week", description=f"Time span for the timeline. {LEADERBOARD_SPAN_DESCRIPTION} `all`: every stored capture."
+    ),
+    start_date: CalendarDay | None = Query(
+        None,
+        description=f"First day (inclusive, required when `span` is `custom`): {CALENDAR_DAY_HELP}",
+    ),
+    end_date: CalendarDay | None = Query(
+        None,
+        description=f"Last day (inclusive, required when `span` is `custom`): {CALENDAR_DAY_HELP}",
     ),
     include_weather: bool = Query(False, description="Include weather overlays (best-effort)"),
     compare_species: Optional[List[str]] = Query(
         None, description="Optional species names to include as compare lines"
     ),
 ):
-    """Get detections over time for a rolling span aligned to the current time.
+    """Get detections over time for a span that ends now or a custom date range.
 
     Span definitions (UI semantics):
     - today: local midnight to now, bucketed hourly
-    - day: last 24 hours, bucketed hourly
-    - week: last 7 days, bucketed daily
-    - month: last 30 days, bucketed daily
+    - day: last 24 hours, this local hour so far and the 23 before it, bucketed hourly
+    - week: last 7 days, today so far and the 6 whole local days before it, bucketed daily
+    - month: last 30 days, today so far and the 29 whole local days before it, bucketed daily
+    - custom: inclusive local calendar days [start_date, end_date], bucketed hourly (1 day), daily (2-90 days) or monthly (>90 days)
     - all: bucketed dynamically based on available history
     """
     now = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -946,37 +1122,63 @@ async def get_detection_timeline_span(
     user_tz = calendar_timezone(request)
     response.headers["Cache-Control"] = "no-store"
 
+    bounds = {} if auth.is_owner else public_event_query_bounds(now.replace(tzinfo=timezone.utc))
+    zone = instance_timezone()
+    # A guest sees no sealed day that began before their window, not even its boundary day.
+    history_floor = None if auth.is_owner else first_whole_day(bounds["start_date"].replace(tzinfo=None), zone)
+
+    reported_end: datetime
+    if span != "all":
+        windows = _bounded_span_window(span, now, user_tz, bounds, start_date=start_date, end_date=end_date)
+        window_start, window_end, reported_end = windows.start, windows.end, windows.reported_end
+
     # Everything below is annotation from an external weather API and pure
     # shaping of rows already read. The connection is released first so a
     # slow or unreachable weather host cannot hold pool capacity.
     async with get_db() as db:
         repo = DetectionRepository(db)
         totals_repo = DailyTotalsRepository(db)
-        bounds = {} if auth.is_owner else public_event_query_bounds(now.replace(tzinfo=timezone.utc))
-        zone = instance_timezone()
-        # A guest sees no sealed day that began before their window, not even its boundary day.
-        history_floor = None if auth.is_owner else first_whole_day(bounds["start_date"].replace(tzinfo=None), zone)
-
-        if span != "all":
-            window_start, window_end = _bounded_span_window(span, now, user_tz, bounds)
 
         if span in ("today", "day"):
             bucket = "hour"
-            points = _build_local_timeline_points(
-                window_start,
-                window_end,
-                bucket,
-                user_tz,
-                detailed_hour_label=False,
+            points = (
+                _build_local_timeline_points(
+                    window_start,
+                    reported_end,
+                    bucket,
+                    user_tz,
+                    detailed_hour_label=False,
+                )
+                if window_end > window_start
+                else []
             )
 
         elif span in ("week", "month"):
             bucket = "day"
-            points = _build_local_timeline_points(
-                window_start,
-                window_end,
-                bucket,
-                user_tz,
+            points = (
+                _build_local_timeline_points(
+                    window_start,
+                    reported_end,
+                    bucket,
+                    user_tz,
+                )
+                if window_end > window_start
+                else []
+            )
+
+        elif span == "custom":
+            assert start_date is not None and end_date is not None
+            bucket = custom_timeline_bucket(start_date, end_date, now=now.replace(tzinfo=timezone.utc), zone=user_tz)
+            points = (
+                _build_local_timeline_points(
+                    window_start,
+                    reported_end,
+                    bucket,
+                    user_tz,
+                    detailed_hour_label=False,
+                )
+                if window_end > window_start
+                else []
             )
 
         else:
@@ -1009,6 +1211,7 @@ async def get_detection_timeline_span(
 
             window_start = oldest.replace(tzinfo=None)
             window_end = now
+            reported_end = now
             total_days = max(0.0, (window_end - window_start).total_seconds() / 86400.0)
 
             if total_days <= 2:
@@ -1040,14 +1243,11 @@ async def get_detection_timeline_span(
         points_by_key = {point.bucket_start: point for point in points}
         # A sealed day is counted from its daily totals alone; an hour bucket cannot hold a day's total.
         sealed: dict = {}
-        if bucket != "hour":
-            # Only days wholly inside the window: a rolling window that opens mid-day keeps that
-            # day's stored captures rather than gaining its whole total.
-            first_day = first_whole_day(window_start, zone)
-            if history_floor is not None:
-                first_day = max(first_day, history_floor)
-            last_day = local_date(window_end, zone=zone)
-            sealed = await totals_repo.sealed_days(first_day, last_day) if last_day else {}
+        if bucket != "hour" and window_end > window_start:
+            # Only days wholly inside [window_start, window_end): matches leaderboard species so
+            # viewer timezones differing from TZ never drop or over-count partial sealed end-days.
+            whole = whole_days(CountWindow(window_start, window_end), zone, history_floor)
+            sealed = await totals_repo.sealed_days(whole[0], whole[1]) if whole is not None else {}
         # Stored captures inside a sealed day's exact UTC range are already in its total.
         ranges = [
             (max(range_start, window_start), min(range_end, window_end))
@@ -1232,7 +1432,7 @@ async def get_detection_timeline_span(
     sunrise_range = None
     sunset_range = None
 
-    if include_weather:
+    if include_weather and points:
         # Don't hammer the weather archive for very large windows.
         window_days = max(0.0, (window_end - window_start).total_seconds() / 86400.0)
         if window_days <= 31 and bucket in ("hour", "halfday", "day"):
@@ -1240,8 +1440,9 @@ async def get_detection_timeline_span(
                 hourly_weather = await weather_service.get_hourly_weather(window_start, window_end)
                 sun = await weather_service.get_daily_sun_times(window_start, window_end)
 
-                def _hour_key(dt: datetime) -> str:
-                    return dt.replace(tzinfo=timezone.utc).strftime("%Y-%m-%dT%H:00:00Z")
+                def _point_key(dt: datetime) -> str:
+                    # The minutes are kept, as in the chart's own points: a day in Kolkata begins at 18:30 UTC.
+                    return dt.strftime("%Y-%m-%dT%H:%M:00Z")
 
                 def _weather_at_hour(dt: datetime) -> dict:
                     raw = hourly_weather.get(dt.strftime("%Y-%m-%dT%H:00")) or hourly_weather.get(
@@ -1313,7 +1514,7 @@ async def get_detection_timeline_span(
                         mode_code = Counter(codes).most_common(1)[0][0]
 
                     return {
-                        "bucket_start": _hour_key(start_dt),
+                        "bucket_start": _point_key(start_dt),
                         "temp_avg": (sum(temps) / len(temps)) if temps else None,
                         "wind_avg": (sum(winds) / len(winds)) if winds else None,
                         "precip_total": precip if precip_seen else None,
@@ -1354,7 +1555,7 @@ async def get_detection_timeline_span(
         span=span,
         bucket=bucket,
         window_start=window_start.replace(tzinfo=timezone.utc).isoformat(),
-        window_end=window_end.replace(tzinfo=timezone.utc).isoformat(),
+        window_end=reported_end.replace(tzinfo=timezone.utc).isoformat(),
         total_count=total_count,
         daily_totals=DailyTotalsCoverage(
             totals_through=covered.totals_through, complete_from=covered.complete_from, partial=covered.partial
@@ -1438,8 +1639,16 @@ async def get_uptime(
 async def get_detection_activity_heatmap(
     request: Request,
     auth: AuthContext = Depends(get_auth_context_with_legacy),
-    span: Literal["all", "today", "day", "week", "month"] = Query(
+    span: LeaderboardSpan = Query(
         "week", description=f"Time span for the heatmap. {LEADERBOARD_SPAN_DESCRIPTION} `all`: every stored capture."
+    ),
+    start_date: CalendarDay | None = Query(
+        None,
+        description=f"First day (inclusive, required when `span` is `custom`): {CALENDAR_DAY_HELP}",
+    ),
+    end_date: CalendarDay | None = Query(
+        None,
+        description=f"Last day (inclusive, required when `span` is `custom`): {CALENDAR_DAY_HELP}",
     ),
     species: Optional[str] = Query(None, max_length=200, description="Limit the grid to one species"),
 ):
@@ -1448,34 +1657,41 @@ async def get_detection_activity_heatmap(
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     user_tz = calendar_timezone(request)
 
+    bounds = {} if auth.is_owner else public_event_query_bounds(now.replace(tzinfo=timezone.utc))
+    if span != "all":
+        windows = _bounded_span_window(span, now, user_tz, bounds, start_date=start_date, end_date=end_date)
+        window_start, window_end, reported_end = windows.start, windows.end, windows.reported_end
+
     async with get_db() as db:
         repo = DetectionRepository(db)
-        bounds = {} if auth.is_owner else public_event_query_bounds(now.replace(tzinfo=timezone.utc))
 
-        if span != "all":
-            window_start, window_end = _bounded_span_window(span, now, user_tz, bounds)
-        else:
+        if span == "all":
             oldest, _newest = await repo.get_detection_time_bounds(**bounds)
             if oldest:
                 window_start = oldest.replace(tzinfo=None)
             else:
                 window_start = now
             window_end = now
+            reported_end = now
 
-        utc_hourly_counts = [
-            # A piece's first bucket can begin before the piece: it counts in the hour the piece opens in.
-            (local_hour_start(max(bucket_start, piece_start), user_tz), count)
-            for piece_start, piece_end, alignment in hour_alignment_segments(window_start, window_end, user_tz)
-            for bucket_start, count in await repo.get_activity_heatmap_utc_hourly_counts(
-                piece_start, piece_end, species_name=species_name, align_minutes=alignment
-            )
-        ]
+        utc_hourly_counts = (
+            [
+                # A piece's first bucket can begin before the piece: it counts in the hour the piece opens in.
+                (local_hour_start(max(bucket_start, piece_start), user_tz), count)
+                for piece_start, piece_end, alignment in hour_alignment_segments(window_start, window_end, user_tz)
+                for bucket_start, count in await repo.get_activity_heatmap_utc_hourly_counts(
+                    piece_start, piece_end, species_name=species_name, align_minutes=alignment
+                )
+            ]
+            if window_end > window_start
+            else []
+        )
         grid = weekday_hour_grid(utc_hourly_counts, user_tz)
 
         return DetectionsActivityHeatmapResponse(
             span=span,
             window_start=window_start.replace(tzinfo=timezone.utc).isoformat(),
-            window_end=window_end.replace(tzinfo=timezone.utc).isoformat(),
+            window_end=reported_end.replace(tzinfo=timezone.utc).isoformat(),
             total_count=grid.total_count,
             max_cell_count=grid.max_cell_count,
             species=species_name,

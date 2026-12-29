@@ -18,7 +18,7 @@
     import { gardenOmittedWithoutSettings, isBirdOnlyEmptyState, shouldReconcileRecoveredSettings, type SettingsGardenFallback } from '../utils/explorer-garden-fallback';
     import { reviewGardenBatch } from '../api/garden';
     import type { DetectionVisit } from '../api/visits';
-    import { lostSpecies, ownerConfirmationScope } from '../utils/visit-grouping';
+    import { mayHaveLostConfirmation, ownerConfirmationScope } from '../utils/visit-grouping';
     import { onDestroy, onMount, untrack } from 'svelte';
     import { MediaQuery } from 'svelte/reactivity';
     import {
@@ -64,6 +64,7 @@
     import DetectionRow from '../components/DetectionRow.svelte';
     import LazyModal from '../components/LazyModal.svelte';
     import { loadGardenCaptureModal, loadSpeciesDetailModal } from '../components/lazy-dialogs';
+    import { handleModalPopState, noteHistoryUrlReplaced, registerModalHistory } from '../utils/modal-history';
     import RecordDialogs from '../components/RecordDialogs.svelte';
     import { recordVisit, type RecordVisit } from '../components/record-visit';
     import type { RecordVideo } from '../components/record-video';
@@ -76,7 +77,8 @@
     import { feederSpeciesEmptyNote, speciesPickerHeading, speciesPickerNames } from '../utils/species-picker';
     import { explanation } from '../utils/explanation';
     import { explorerCountMessage, explorerPane, measuredFigure } from '../utils/explorer-results';
-    import { explorerReadWindow, parseExplorerQuery, rereadsAfterRecordChange, writeExplorerQuery, type ExplorerQuery, type ExplorerWindow } from '../utils/explorer-query';
+    import { explorerReadWindow, rereadsAfterRecordChange, writeExplorerQuery, type ExplorerQuery, type ExplorerWindow } from '../utils/explorer-query';
+    import { isOwnExplorerAddress, markOwnExplorerAddress, openingExplorerQuery, saveExplorerDates, saveExplorerGrouping } from '../utils/explorer-preference';
     import { ShownExplorerWindow } from '../utils/explorer-shown-window.svelte';
     import { explorerCameraOptions, seenGardenCameras } from '../utils/explorer-cameras';
     import {
@@ -91,7 +93,7 @@
     import ExplorerPlaceholders from '../components/ExplorerPlaceholders.svelte';
 
     import { birdNames } from '../naming';
-    import { rereadOnLanguageChange } from '../i18n/api-language.svelte';
+    import { rereadWhenNamesChange } from '../i18n/api-language.svelte';
     import { videoHeadingFor } from '../components/video-heading';
     import { createEventMetadataRefresh } from './event-metadata-refresh';
     import { EVENTS_PAGE_REQUEST_KEYS } from './events-request-keys';
@@ -147,6 +149,7 @@
 
     let selectedEvent = $state<Detection | null>(null);
     let selectedSpecies = $state<string | null>(null);
+    let selectedScientificName = $state<string | null>(null);
     let pendingEventId = $state<string | null>(null);
     /** A Garden capture a notification links to, opened once Garden is known to be readable here. */
     let pendingGardenCaptureId = $state<string | null>(null);
@@ -154,8 +157,8 @@
     let selectionMode = $state(false);
     let groupVisits = $state(true);
     let pageVisits = $state<DetectionVisit[]>([]);
-    /** Cards this page saw lose their species since the visits were read; their visit's confirmation waits for the next read. */
-    let unnamedSinceVisitRead = $state.raw<ReadonlySet<string>>(new Set());
+    /** Cards this page saw lose their species or confirmation since the visits were read; their visit's confirmation waits for the next read. */
+    let unconfirmedSinceVisitRead = $state.raw<ReadonlySet<string>>(new Set());
     /** The visit just before this page, which bounds the calls this page owns. */
     let previousVisit = $state<DetectionVisit | null>(null);
     let heardGroups = $state.raw<HeardGroup[] | null>(null);
@@ -419,6 +422,14 @@
                 if (load.isCurrent() && !language) startFacetCounts?.();
             }
             if (!load.isCurrent()) return;
+            // Days without a bird can still hold Garden visits, so that read is asked before they are judged.
+            const gardenOfEmptyDays = nextTotal === 0 && rememberedDaysAlone()
+                ? readGarden({ visits: nextVisits, previous: nextPrevious, total: nextTotal, window: range })
+                : null;
+            const gardenInTime = gardenOfEmptyDays && await withinFirstPaint(gardenOfEmptyDays);
+            const found = gardenOfEmptyDays ? gardenVisitsFound(gardenInTime) : nextTotal;
+            if (!load.isCurrent()) return;
+            if (droppedRememberedDates(found)) return await loadEvents({ language });
             // The first page is drawn once, with its Garden captures already in their places. Drawn
             // in two steps, the captures land between visits a moment later and every card after
             // them jumps. A page that replaces one on screen keeps its visits unblocked, except when
@@ -428,11 +439,10 @@
             const waitForGarden = events.length === 0 || recoveringGarden;
             if (waitForGarden) {
                 lateGarden = null;
-                const gardenRead = readGarden({ visits: nextVisits, previous: nextPrevious, total: nextTotal, window: range });
-                const inTime = await Promise.race([
-                    gardenRead,
-                    new Promise<null>((resolve) => setTimeout(() => resolve(null), GARDEN_FIRST_PAINT_WAIT_MS))
-                ]);
+                const gardenRead = gardenOfEmptyDays
+                    ?? readGarden({ visits: nextVisits, previous: nextPrevious, total: nextTotal, window: range });
+                // A read already waited for is not given a second wait.
+                const inTime = gardenOfEmptyDays ? gardenInTime : await withinFirstPaint(gardenRead);
                 if (!load.isCurrent()) return;
                 if (inTime) {
                     applyGarden(inTime);
@@ -446,7 +456,7 @@
             shownWindow.publish(range);
             events = newEvents;
             pageVisits = nextVisits;
-            unnamedSinceVisitRead = new Set();
+            unconfirmedSinceVisitRead = new Set();
             previousVisit = nextPrevious;
             totalCount = nextTotal;
             otherCount = nextOther;
@@ -703,6 +713,52 @@
         };
     }
 
+    /** A guest may no longer be shown the custom days this browser kept; false once the page has read them. */
+    let rememberedDatesUnread = false;
+
+    /** Opens what the address says, or the view this browser last chose when it says nothing. */
+    function openAddress(): void {
+        const opening = openingExplorerQuery(window.location.search, window.history.state, { owner: authStore.hasOwnerAccess });
+        rememberedDatesUnread = opening.customDatesRemembered;
+        applyQuery(opening.query);
+        // A link's entry is marked at once: opening its record empties the address before the next read.
+        if (window.location.search) markAddress();
+    }
+
+    function markAddress(): void {
+        const state: unknown = window.history.state;
+        if (!isOwnExplorerAddress(state)) window.history.replaceState(markOwnExplorerAddress(state), '');
+    }
+
+    /** Keeps the range on screen for next time; only a range the person chose here comes through this. */
+    function rememberDates(): void {
+        rememberedDatesUnread = false;
+        saveExplorerDates(datePreset, customStartDate, customEndDate);
+    }
+
+    /** Whether a guest is being shown the remembered days for the first time, with nothing narrowing them. */
+    function rememberedDaysAlone(): boolean {
+        return rememberedDatesUnread && datePreset === 'custom' && authStore.isGuest
+            && (!gardenAvailable || gardenInTimeline) && !speciesFilter && !cameraFilter && !taxonFilter
+            && !favoritesOnly && !audioConfirmedOnly && !multipleSpeciesOnly && !ownerConfirmedOnly;
+    }
+
+    /**
+     * Whether a guest's first read of the remembered days found nothing, as days from before the
+     * shared history starts do. The page then shows all time instead of opening empty. A figure that
+     * could not be read (null) is no proof of that, so the days stay; nor is a filter that matches
+     * nothing, so the days are still unread after one.
+     */
+    function droppedRememberedDates(found: number | null): boolean {
+        const judged = rememberedDaysAlone();
+        if (judged || (found ?? 0) > 0) rememberedDatesUnread = false;
+        if (!judged || found !== 0) return false;
+        datePreset = 'all';
+        customStartDate = '';
+        customEndDate = '';
+        return true;
+    }
+
     function applyQuery(query: ExplorerQuery): void {
         if (query.subjects) explorerSubjectsStore.set(query.subjects);
         gardenRequested = query.subjects === 'garden';
@@ -740,23 +796,35 @@
         const next = `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`;
         if (next !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
             window.history.replaceState(window.history.state, '', next);
+            noteHistoryUrlReplaced(next);
         }
+        markAddress();
     }
 
     // Another history entry for this same page (the app links here with filters) is read again.
     $effect(() => {
-        const reread = () => {
+        const reread = (event: PopStateEvent) => {
+            if (handleModalPopState(event)) return;
             if (explorerPath === null || window.location.pathname !== explorerPath) return;
-            applyQuery(parseExplorerQuery(window.location.search, { owner: authStore.hasOwnerAccess }));
+            openAddress();
             void loadEvents();
         };
         window.addEventListener('popstate', reread);
         return () => window.removeEventListener('popstate', reread);
     });
 
+    $effect(() => {
+        if (!authStore.hasOwnerAccess || !showBulkTagModal) return;
+        return registerModalHistory(() => {
+            if (bulkTagging) return false;
+            showBulkTagModal = false;
+            return true;
+        });
+    });
+
     onMount(async () => {
         const params = new URLSearchParams(window.location.search);
-        applyQuery(parseExplorerQuery(params, { owner: authStore.hasOwnerAccess }));
+        openAddress();
         explorerPath = window.location.pathname;
         const deepLinkedEvent = params.get('event');
         const linkedGardenCapture = params.get(GARDEN_CAPTURE_PARAM);
@@ -861,17 +929,17 @@
     function applyStoreUpdatesToEventList() {
         if (!events.length) return;
         let changed = false;
-        const unnamed = new Set(unnamedSinceVisitRead);
+        const unconfirmed = new Set(unconfirmedSinceVisitRead);
         const nextEvents = events.map((event) => {
             const merged = withLiveFields(event, detectionsStore.getDetectionPatch(event.frigate_event));
             if (merged === event) return event;
             changed = true;
-            if (lostSpecies(event, merged)) unnamed.add(event.frigate_event);
+            if (mayHaveLostConfirmation(event, merged)) unconfirmed.add(event.frigate_event);
             return merged;
         });
         if (changed) {
             events = nextEvents;
-            if (unnamed.size !== unnamedSinceVisitRead.size) unnamedSinceVisitRead = unnamed;
+            if (unconfirmed.size !== unconfirmedSinceVisitRead.size) unconfirmedSinceVisitRead = unconfirmed;
         }
     }
 
@@ -1027,7 +1095,7 @@
 
     // Results and filter options carry the server's names. The same filters, page and open record
     // are read again in the new language; its counts stay in view, dimmed, until they land.
-    rereadOnLanguageChange(() => { void loadEvents({ language: true }); });
+    rereadWhenNamesChange(() => { void loadEvents({ language: true }); });
 
     // Records left the visitor's history: drop what is held at once. Reading again waits for the
     // scheduled history refresh, which advances the version above, so a narrowing asks for nothing
@@ -1244,7 +1312,9 @@
         const url = new URL(window.location.href);
         if (!url.searchParams.has(GARDEN_CAPTURE_PARAM)) return;
         url.searchParams.delete(GARDEN_CAPTURE_PARAM);
-        window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+        const next = `${url.pathname}${url.search}${url.hash}`;
+        window.history.replaceState(window.history.state, '', next);
+        noteHistoryUrlReplaced(next);
     }
 
     async function openLinkedGardenCapture(id: string, signal: AbortSignal): Promise<void> {
@@ -1289,7 +1359,9 @@
             changed = true;
         }
         if (changed) {
-            window.history.replaceState(null, '', `${url.pathname}${url.search}`);
+            const next = `${url.pathname}${url.search}${url.hash}`;
+            window.history.replaceState(window.history.state, '', next);
+            noteHistoryUrlReplaced(next);
         }
     }
 
@@ -1787,6 +1859,17 @@
         }
     }
 
+    /** A Garden read, or null once it has taken longer than the first page may wait for it. */
+    function withinFirstPaint(read: Promise<GardenRead>): Promise<GardenRead | null> {
+        return Promise.race([read, new Promise<null>((resolve) => setTimeout(() => resolve(null), GARDEN_FIRST_PAINT_WAIT_MS))]);
+    }
+
+    /** The Garden visits a read found among days without a bird; null when it did not say. */
+    function gardenVisitsFound(read: GardenRead | null): number | null {
+        if (read?.kind === 'page') return read.page.total;
+        return read?.kind === 'off' || read?.kind === 'none' ? 0 : null;
+    }
+
     function applyGarden(read: GardenRead): void {
         if (read.kind === 'superseded') return;
         if (read.kind === 'off') {
@@ -1926,6 +2009,8 @@
         }
         if (choice.cameraFilter !== undefined) cameraFilter = choice.cameraFilter;
         if (choice.datePreset !== undefined) {
+            // A day looked up in the search is a search, not a range to open on next time.
+            rememberedDatesUnread = false;
             datePreset = choice.datePreset;
             customStartDate = choice.customStartDate ?? '';
             customEndDate = choice.customEndDate ?? '';
@@ -2468,6 +2553,10 @@
                 if (next.showHidden !== undefined) showHidden = next.showHidden;
                 if (next.customStartDate !== undefined) customStartDate = next.customStartDate;
                 if (next.customEndDate !== undefined) customEndDate = next.customEndDate;
+                if (next.datePreset !== undefined || next.customStartDate !== undefined || next.customEndDate !== undefined) {
+                    rememberDates();
+                }
+                if (next.groupVisits !== undefined) saveExplorerGrouping(next.groupVisits);
                 currentPage = 1;
                 loadEvents();
             }}
@@ -2486,6 +2575,7 @@
                 showHidden = false;
                 customStartDate = '';
                 customEndDate = '';
+                rememberDates();
                 currentPage = 1;
                 loadEvents();
             }}
@@ -2718,6 +2808,7 @@
                             showHidden = false;
                             customStartDate = '';
                             customEndDate = '';
+                            rememberDates();
                             selectedTimelineBucket = 'all';
                             currentPage = 1;
                             loadEvents();
@@ -2755,7 +2846,7 @@
                             onPlay={() => playClip(event)}
                             selectionMode={selectionMode}
                             selected={selectedEventIds.includes(event.frigate_event)}
-                            ownerConfirmation={ownerConfirmationScope(event, visit, unnamedSinceVisitRead.has(event.frigate_event))}
+                            ownerConfirmation={ownerConfirmationScope(event, visit, unconfirmedSinceVisitRead.has(event.frigate_event))}
                             companions={visitCompanionSpecies(visit)}
                             matchedCalls={entry.matchedCalls}
                             onopenCapture={(capture) => openCaptureOfVisit(capture, visit)}
@@ -2802,7 +2893,7 @@
                         selectionMode={selectionMode}
                         selected={selectedEventIds.includes(event.frigate_event)}
                         footer={visit && hasCaptureFooter(visit) ? captures : undefined}
-                        ownerConfirmation={ownerConfirmationScope(event, visit, unnamedSinceVisitRead.has(event.frigate_event))}
+                        ownerConfirmation={ownerConfirmationScope(event, visit, unconfirmedSinceVisitRead.has(event.frigate_event))}
                         companions={visitCompanionSpecies(visit)}
                         onopenCapture={(capture) => openCaptureOfVisit(capture, visit)}
                         matchedCalls={entry.matchedCalls}
@@ -2835,7 +2926,10 @@
     bind:record={selectedEvent}
     bind:video
     bind:visit={openedVisit}
-    onViewSpecies={(species: string) => (selectedSpecies = species)}
+    onViewSpecies={(species: string, scientificName?: string | null) => {
+        selectedSpecies = species;
+        selectedScientificName = scientificName ?? null;
+    }}
     onDeleteSuccess={async (deletedEventId: string, detectionTime?: string) => {
         events = events.filter((event) => event.frigate_event !== deletedEventId);
         detectionsStore.removeDetection(deletedEventId, detectionTime);
@@ -2888,9 +2982,15 @@
     </LazyModal>
 {/if}
 {#if selectedSpecies}
-    <LazyModal loader={loadSpeciesDetailModal} onclose={() => (selectedSpecies = null)}>
+    <LazyModal loader={loadSpeciesDetailModal} onclose={() => { selectedSpecies = null; selectedScientificName = null; }}>
         {#snippet children(SpeciesDetailModal)}
-            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies} onclose={() => selectedSpecies = null} />{/if}
+            {#if selectedSpecies}
+                <SpeciesDetailModal
+                    speciesName={selectedSpecies}
+                    scientificName={selectedScientificName}
+                    onclose={() => { selectedSpecies = null; selectedScientificName = null; }}
+                />
+            {/if}
         {/snippet}
     </LazyModal>
 {/if}

@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from contextlib import asynccontextmanager, contextmanager, closing
 from contextvars import ContextVar
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from types import CodeType
 from typing import Any, Optional, ParamSpec, TypeVar
 from app.utils.system_stats import get_process_uid_gid
@@ -22,6 +22,19 @@ _P = ParamSpec("_P")
 _R = TypeVar("_R")
 
 DEFAULT_DB_POOL_SIZE = int(os.environ.get("DB_POOL_SIZE", "5"))
+MIN_DB_CACHE_SIZE_KB = 2000
+MAX_DB_CACHE_SIZE_KB = 262144
+
+
+def _parse_db_cache_size_kb(raw: Optional[str]) -> int:
+    try:
+        parsed = int(raw) if raw is not None and raw.strip() else 64000
+    except ValueError:
+        parsed = 64000
+    return max(MIN_DB_CACHE_SIZE_KB, min(MAX_DB_CACHE_SIZE_KB, parsed))
+
+
+DEFAULT_DB_CACHE_SIZE_KB = _parse_db_cache_size_kb(os.environ.get("DB_CACHE_SIZE_KB"))
 DEFAULT_DB_BUSY_TIMEOUT_MS = int(os.environ.get("DB_BUSY_TIMEOUT_MS", "30000"))
 DB_POOL_SLOW_ACQUIRE_WARN_MS = float(os.environ.get("DB_POOL_SLOW_ACQUIRE_WARN_MS", "250"))
 # Window (seconds) over which `acquire_wait_max_ms` reflects recent waits.
@@ -250,19 +263,43 @@ def _backup_db(
         return None
 
 
-def _load_alembic_script(backend_dir: str) -> Any:
+def _resolve_catalog_db_path(db_path: str | None = None) -> Path:
+    """Resolve the paired species catalogue SQLite path alongside the main database."""
+    configured = os.environ.get("SPECIES_CATALOG_PATH")
+    if configured:
+        return Path(configured)
+    if db_path:
+        return Path(db_path).expanduser().parent / "species_catalog.db"
+    return Path("/data/species_catalog.db")
+
+
+def _backup_catalog_db(
+    db_path: str | None = None,
+    *,
+    retention: int = DEFAULT_PRE_MIGRATION_BACKUP_RETENTION,
+) -> Optional[str]:
+    """Snapshot the paired species_catalog.db before migrations so owner species renames are protected."""
+    catalog_path = _resolve_catalog_db_path(db_path)
+    if not catalog_path.is_file():
+        return None
+    if db_path and catalog_path.resolve() == Path(db_path).expanduser().resolve():
+        return None
+    return _backup_db(str(catalog_path), retention=retention)
+
+
+def _load_alembic_script(backend_dir: str, ini_filename: str = "alembic.ini") -> Any:
     """Load Alembic's ScriptDirectory resolving relative script_location against ``backend_dir``."""
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
-    cfg = Config(os.path.join(backend_dir, "alembic.ini"))
+    cfg = Config(os.path.join(backend_dir, ini_filename))
     script_location = cfg.get_main_option("script_location")
     if script_location and not os.path.isabs(script_location):
         cfg.set_main_option("script_location", os.path.join(backend_dir, script_location))
     return ScriptDirectory.from_config(cfg)
 
 
-def _has_pending_migrations(backend_dir: str, db_path: str) -> bool:
+def _has_pending_migrations_for_ini(backend_dir: str, db_path: str, ini_filename: str = "alembic.ini") -> bool:
     """Return True when Alembic has pending migrations to apply to ``db_path``.
 
     Avoids creating a full SQLite pre-migration snapshot on every container
@@ -276,7 +313,7 @@ def _has_pending_migrations(backend_dir: str, db_path: str) -> bool:
     if not src.exists():
         return True
     try:
-        script = _load_alembic_script(backend_dir)
+        script = _load_alembic_script(backend_dir, ini_filename=ini_filename)
         expected_heads = set(script.get_heads())
         if len(expected_heads) != 1:
             return True
@@ -305,6 +342,17 @@ def _has_pending_migrations(backend_dir: str, db_path: str) -> bool:
         # any migration here, and creating a backup would prune real restore points.
         return False
     return True
+
+
+def _has_pending_migrations(backend_dir: str, db_path: str) -> bool:
+    """Return True when the main speciesid.db Alembic stream has pending migrations."""
+    return _has_pending_migrations_for_ini(backend_dir, db_path, ini_filename="alembic.ini")
+
+
+def _has_pending_catalog_migrations(catalog_path: str, backend_dir: str | None = None) -> bool:
+    """Return True when the species_catalog.db Alembic stream has pending migrations."""
+    resolved_backend_dir = backend_dir or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return _has_pending_migrations_for_ini(resolved_backend_dir, catalog_path, ini_filename="alembic_catalog.ini")
 
 
 def _db_is_ahead_of_codebase(db_versions: set, backend_dir: str) -> bool:
@@ -437,12 +485,20 @@ class DatabasePool:
     WAL mode enabled for better concurrent read performance.
     """
 
-    def __init__(self, database_path: str, pool_size: int = DEFAULT_DB_POOL_SIZE):
+    def __init__(
+        self,
+        database_path: str,
+        pool_size: int = DEFAULT_DB_POOL_SIZE,
+        cache_size_kb: int = DEFAULT_DB_CACHE_SIZE_KB,
+    ):
         self.database_path = database_path
         self.pool_size = pool_size
+        self.cache_size_kb = max(MIN_DB_CACHE_SIZE_KB, min(MAX_DB_CACHE_SIZE_KB, int(cache_size_kb)))
         self._pool: asyncio.Queue = asyncio.Queue(maxsize=pool_size)
         self._all_connections: set[aiosqlite.Connection] = set()
         self._initialized = False
+        # Counts closings, so work that began before one can tell.
+        self._closings = 0
         self._lock = asyncio.Lock()
         self._acquire_count = 0
         self._slow_acquire_count = 0
@@ -478,8 +534,8 @@ class DatabasePool:
         await conn.execute("PRAGMA synchronous=NORMAL;")
         await conn.execute("PRAGMA foreign_keys=ON;")
         await conn.execute(f"PRAGMA busy_timeout={DEFAULT_DB_BUSY_TIMEOUT_MS};")
-        # Optimize for read-heavy workloads
-        await conn.execute("PRAGMA cache_size=-64000;")  # 64MB cache
+        # Optimize for read-heavy workloads (default 64 MB per connection; tunable via DB_CACHE_SIZE_KB)
+        await conn.execute(f"PRAGMA cache_size=-{self.cache_size_kb};")
         await conn.execute("PRAGMA temp_store=MEMORY;")
         await conn.commit()
         self._all_connections.add(conn)
@@ -581,34 +637,40 @@ class DatabasePool:
         """
         self._record_hold_sample(conn, hold_ms=hold_ms)
 
-        # A request in flight when the pool closed is releasing a connection
-        # `close_all` has already closed. Handing it back would fail its
-        # rollback, and the corrupt-connection path below would answer that by
-        # opening a replacement — leaving a closed pool holding a live
-        # connection nothing will ever close.
-        if not self._initialized:
+        # A closing pool takes back every connection first, checked out or not. One it no longer
+        # owns is only closed: handing it back would leave a closed connection in the pool, and
+        # replacing it would open one that nothing will ever close, or wait for ever on a pool
+        # that has been opened again and is full.
+        if conn in self._all_connections:
             try:
-                await conn.close()
-            except Exception:
-                pass
-            self._all_connections.discard(conn)
-            return
+                # Rollback any uncommitted transactions
+                await conn.rollback()
+            except Exception as e:
+                if conn in self._all_connections:
+                    # Connection is corrupt, create a new one
+                    log.warning("Discarding corrupt connection", error=str(e))
+                    closings = self._closings
+                    self._all_connections.discard(conn)
+                    await self._close_quietly(conn)
+                    replacement = await self._create_connection()
+                    if closings == self._closings:
+                        self._pool.put_nowait(replacement)
+                    else:
+                        self._all_connections.discard(replacement)
+                        await self._close_quietly(replacement)
+                    return
+            # Nothing may wait between this check and the connection going back.
+            if conn in self._all_connections:
+                self._pool.put_nowait(conn)
+                return
+        await self._close_quietly(conn)
 
+    @staticmethod
+    async def _close_quietly(conn: aiosqlite.Connection) -> None:
         try:
-            # Rollback any uncommitted transactions
-            await conn.rollback()
-            await self._pool.put(conn)
-        except Exception as e:
-            # Connection is corrupt, create a new one
-            log.warning("Discarding corrupt connection", error=str(e))
-            try:
-                await conn.close()
-            except Exception:
-                pass
-            self._all_connections.discard(conn)
-            # Create replacement connection
-            new_conn = await self._create_connection()
-            await self._pool.put(new_conn)
+            await conn.close()
+        except Exception:
+            pass
 
     async def close_all(self):
         """Close all connections in the pool."""
@@ -617,21 +679,16 @@ class DatabasePool:
                 return
 
             log.info("Closing database connection pool")
+            self._closings += 1
+            closing = list(self._all_connections)
+            self._all_connections.clear()
             while not self._pool.empty():
+                self._pool.get_nowait()
+            for conn in closing:
                 try:
-                    conn = self._pool.get_nowait()
                     await conn.close()
-                    self._all_connections.discard(conn)
                 except Exception as e:
                     log.warning("Error closing connection", error=str(e))
-
-            for conn in list(self._all_connections):
-                try:
-                    await conn.close()
-                except Exception as e:
-                    log.warning("Error closing checked-out connection", error=str(e))
-                finally:
-                    self._all_connections.discard(conn)
 
             self._checked_out.clear()
             self._initialized = False
@@ -841,6 +898,7 @@ async def init_db():
             log.info("Database schema has no pending migrations; skipping pre-migration backup")
         else:
             backup_path = await asyncio.to_thread(_backup_db, db_path)
+            await asyncio.to_thread(_backup_catalog_db, db_path)
 
         log.info("Running database migrations...")
         try:
@@ -940,6 +998,9 @@ async def init_db():
     # Initialize connection pool
     _db_pool = DatabasePool(db_path, pool_size=DEFAULT_DB_POOL_SIZE)
     await _db_pool.initialize()
+    from app.services.review_queue_cache import invalidate_review_queue_cache
+
+    invalidate_review_queue_cache()
 
 
 async def close_db():
@@ -948,6 +1009,9 @@ async def close_db():
     if _db_pool:
         await _db_pool.close_all()
         _db_pool = None
+    from app.services.review_queue_cache import invalidate_review_queue_cache
+
+    invalidate_review_queue_cache()
 
 
 # Wrappers that take a connection on their caller's behalf. A label naming one of them
@@ -978,6 +1042,17 @@ def _caller_label() -> str:
     except Exception:
         pass
     return "unlabelled"
+
+
+_returns_in_flight: set[asyncio.Task[None]] = set()
+
+
+def _returning(release: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+    """Run a connection's return as its own task, kept alive after its caller has gone."""
+    task = asyncio.create_task(release)
+    _returns_in_flight.add(task)
+    task.add_done_callback(_returns_in_flight.discard)
+    return task
 
 
 def pooled_connection_held() -> bool:
@@ -1027,4 +1102,6 @@ async def get_db():
     finally:
         _acquire_label.reset(label_token)
         _acquire_depth.reset(depth_token)
-        await _db_pool.release(conn)
+        # Cancelling the caller (a browser that closed a download) must not cancel the return: the
+        # pool holds five connections, and each one lost here is gone until a restart.
+        await asyncio.shield(_returning(_db_pool.release(conn)))

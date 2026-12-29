@@ -10,4 +10,9 @@ Disallow: /email
 Disallow: /frigate
 Disallow: /backfill
 Disallow: /health
+Disallow: /system-health
+Disallow: /diagnostics
+Disallow: /notifications
+Disallow: /jobs
+Disallow: /observations/new
 Disallow: /admin

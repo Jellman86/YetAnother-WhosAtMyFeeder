@@ -1,6 +1,6 @@
 <script lang="ts">
     import Notifications from '../src/lib/pages/Notifications.svelte';
-    import Errors from '../src/lib/pages/Errors.svelte';
+    import Health from '../src/lib/pages/Health.svelte';
     import { authStore } from '../src/lib/stores/auth.svelte';
     let route = $state('/notifications');
 </script>
@@ -10,6 +10,6 @@
     {#if route === '/notifications'}
         <Notifications onNavigate={(path) => (route = path)} />
     {:else}
-        <Errors />
+        <Health />
     {/if}
 </main>

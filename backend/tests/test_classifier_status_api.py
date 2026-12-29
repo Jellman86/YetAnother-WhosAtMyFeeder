@@ -365,7 +365,6 @@ async def test_classifier_status_exposes_crop_detector_readiness(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("owner", [False, True])
 @pytest.mark.parametrize(
     "runtime",
     [
@@ -411,7 +410,7 @@ async def test_classifier_status_exposes_crop_detector_readiness(
         },
     ],
 )
-async def test_operational_status_contract_preserves_runtime_fields_and_omissions(client, monkeypatch, owner, runtime):
+async def test_operational_status_contract_preserves_runtime_fields_and_omissions(client, monkeypatch, runtime):
     from app.auth import get_auth_context_with_legacy
 
     monkeypatch.setattr(
@@ -419,7 +418,7 @@ async def test_operational_status_contract_preserves_runtime_fields_and_omission
     )
     monkeypatch.setattr(classifier_router.personalization_service, "get_status_summary", AsyncMock(return_value={}))
     app.dependency_overrides[get_auth_context_with_legacy] = lambda: AuthContext(
-        auth_level=AuthLevel.OWNER if owner else AuthLevel.GUEST, username="test"
+        auth_level=AuthLevel.OWNER, username="test"
     )
     try:
         response = await client.get("/api/classifier/status")

@@ -107,6 +107,25 @@ async def test_confirmed_crop_survives_full_photo_expiry_but_not_person_revocati
 
 
 @pytest.mark.asyncio
+async def test_a_crop_is_kept_for_a_capture_saved_before_a_field_existed(captured):
+    original, image = captured
+    async with get_db() as db:
+        await db.execute(
+            "UPDATE garden_motion_sources SET source_json=json_remove(source_json,'$.animal_confidence') WHERE capture_id=?",
+            (original.id,),
+        )
+        await db.commit()
+        repo = GardenRepository(db)
+        older = await repo.get(original.id)
+        evidence, cropped = crop(image, older)
+        evidence = evidence.model_copy(
+            update={"source_start": older.motion_source.clip_start, "source_end": older.motion_source.clip_end}
+        )
+        assert await repo.save_crop(older, evidence, cropped)
+        assert await repo.crop_photo(original.id) == cropped
+
+
+@pytest.mark.asyncio
 async def test_explicit_dismissal_removes_the_saved_crop_but_keeps_the_capture(captured):
     original, image = captured
     evidence, cropped = crop(image, original)

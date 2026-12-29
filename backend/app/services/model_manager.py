@@ -874,6 +874,24 @@ class ModelManager:
     async def restore_active_model(self, model_id: str) -> None:
         await asyncio.to_thread(self._restore_active_model_sync, model_id)
 
+    def _safe_registry_model_dir(self, model_meta: dict[str, Any]) -> Optional[str]:
+        """Resolve an on-disk directory for a trusted registry model, bounded under MODELS_DIR."""
+        registry_id = str(model_meta.get("id") or "").strip()
+        if not registry_id or "/" in registry_id or "\\" in registry_id or registry_id in {".", ".."}:
+            return None
+        models_root = os.path.realpath(MODELS_DIR)
+        target_dir = os.path.realpath(os.path.join(models_root, registry_id))
+        try:
+            if target_dir == models_root or os.path.commonpath([models_root, target_dir]) != models_root:
+                return None
+        except ValueError:
+            return None
+        return target_dir
+
+    def is_classifier_installed(self, model_id: str) -> bool:
+        """Return whether a current classifier has a complete runnable artifact on disk."""
+        return self._is_classifier_installed(model_id)
+
     def _is_classifier_installed(self, model_id: str) -> bool:
         """Return whether a current classifier has a complete runnable artifact."""
         if is_retired_model(model_id):
@@ -881,8 +899,10 @@ class ModelManager:
         model_meta = self._get_registry_model_meta(model_id)
         if not model_meta or str(model_meta.get("artifact_kind") or "classifier") != "classifier":
             return False
-
-        target_dir = os.path.join(MODELS_DIR, model_id)
+        canonical_id = str(model_meta.get("id") or "").strip()
+        target_dir = self._safe_registry_model_dir(model_meta)
+        if target_dir is None:
+            return False
         if os.path.isdir(target_dir):
             if self._is_family_model(model_meta):
                 resolved = self._resolve_installed_family_variant(target_dir, model_meta)
@@ -904,7 +924,7 @@ class ModelManager:
                     os.path.join(target_dir, f"{model_filename}.data")
                 )
 
-        if model_id != "mobilenet_v2_birds":
+        if canonical_id != "mobilenet_v2_birds":
             return False
         return any(
             os.path.exists(os.path.join(base_dir, "model.tflite"))
@@ -1525,6 +1545,111 @@ class ModelManager:
                     "crop_generator": self._normalize_crop_generator_block(merged.get("crop_generator")),
                 }
                 return self._apply_crop_overrides(self._apply_installed_model_config(spec, model_dir=variant_dir))
+        return None
+
+    def get_model_spec(
+        self,
+        model_id: str,
+        *,
+        country: Optional[str] = None,
+        override: Optional[str] = None,
+    ) -> dict[str, Any] | None:
+        """Resolve an installed model's runnable spec without mutating active_model_id.
+
+        Returns None when the requested model is retired, not a classifier, or not
+        completely installed on disk.
+        """
+        normalized_id = str(model_id or "").strip()
+        if not normalized_id:
+            return None
+        if normalized_id.lower() == "model.tflite":
+            normalized_id = "mobilenet_v2_birds"
+        if is_retired_model(normalized_id):
+            return None
+
+        model_meta = self._get_registry_model_meta(normalized_id)
+        if not model_meta:
+            return None
+        if str(model_meta.get("artifact_kind") or "classifier") != "classifier":
+            return None
+
+        canonical_id = str(model_meta.get("id") or "").strip()
+        target_dir = self._safe_registry_model_dir(model_meta)
+        if target_dir is None:
+            return None
+
+        if self._is_family_model(model_meta):
+            resolved = self._resolve_installed_family_variant(
+                target_dir,
+                model_meta,
+                country=country,
+                override=override,
+            )
+            if resolved:
+                resolved["model_id"] = canonical_id
+                return resolved
+            return None
+
+        runtime = str(model_meta.get("runtime", "tflite") or "tflite")
+        model_path = os.path.join(target_dir, self._model_filename_for_runtime(runtime))
+        labels_path = os.path.join(target_dir, "labels.txt")
+        complete, _reason = self._model_install_status(model_meta, target_dir)
+        if complete:
+            spec = {
+                "model_id": canonical_id,
+                "model_path": model_path,
+                "labels_path": labels_path,
+                "input_size": int(model_meta.get("input_size", 224) or 224),
+                "preprocessing": dict(model_meta.get("preprocessing") or {}),
+                "runtime": runtime,
+                "label_grouping": dict(model_meta.get("label_grouping") or {}),
+                "supported_inference_providers": list(model_meta.get("supported_inference_providers") or []),
+                "candidate_inference_providers": list(
+                    model_meta.get("candidate_inference_providers")
+                    or model_meta.get("supported_inference_providers")
+                    or []
+                ),
+                "recommended_threshold": float(model_meta.get("recommended_threshold", 0.65) or 0.65),
+                "weights_url": model_meta.get("weights_url"),
+                "model_config_url": model_meta.get("model_config_url"),
+                "artifact_sha256": model_meta.get("sha256"),
+                "crop_generator": self._normalize_crop_generator_block(model_meta.get("crop_generator")),
+            }
+            return self._apply_crop_overrides(self._apply_installed_model_config(spec, model_dir=target_dir))
+
+        if canonical_id == "mobilenet_v2_birds":
+            for base_dir in (MODELS_DIR, BUNDLED_MODELS_DIR):
+                bundled_model_path = os.path.join(base_dir, "model.tflite")
+                bundled_labels_path = os.path.join(base_dir, "labels.txt")
+                if os.path.exists(bundled_model_path) and (
+                    _catalogue_labels_available(model_meta) or os.path.exists(bundled_labels_path)
+                ):
+                    bundled_spec = {
+                        "model_id": "mobilenet_v2_birds",
+                        "model_path": bundled_model_path,
+                        "labels_path": bundled_labels_path,
+                        "input_size": int(model_meta.get("input_size", 224) or 224),
+                        "preprocessing": dict(model_meta.get("preprocessing") or {}),
+                        "runtime": "tflite",
+                        "label_grouping": dict(model_meta.get("label_grouping") or {}),
+                        "supported_inference_providers": list(
+                            model_meta.get("supported_inference_providers") or ["cpu"]
+                        ),
+                        "candidate_inference_providers": list(
+                            model_meta.get("candidate_inference_providers")
+                            or model_meta.get("supported_inference_providers")
+                            or ["cpu"]
+                        ),
+                        "recommended_threshold": float(model_meta.get("recommended_threshold", 0.70) or 0.70),
+                        "weights_url": None,
+                        "model_config_url": model_meta.get("model_config_url"),
+                        "artifact_sha256": model_meta.get("sha256"),
+                        "crop_generator": self._normalize_crop_generator_block(model_meta.get("crop_generator")),
+                    }
+                    return self._apply_crop_overrides(
+                        self._apply_installed_model_config(bundled_spec, model_dir=base_dir)
+                    )
+
         return None
 
     def get_active_model_spec(

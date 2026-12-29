@@ -2,7 +2,7 @@
     import { MediaQuery } from 'svelte/reactivity';
     import { onMount, untrack } from 'svelte';
     import { _ } from 'svelte-i18n';
-    import { apiLanguage, rereadOnLanguageChange } from '../i18n/api-language.svelte';
+    import { apiLanguage, rereadWhenNamesChange } from '../i18n/api-language.svelte';
     import {
         fetchAudioHistory,
         fetchAudioHiddenCount,
@@ -34,11 +34,14 @@
         AUDIO_HISTORY_WINDOWS,
         audioHistoryRequest,
         isAudioHistoryWindow,
+        movesOnAtMidnight,
         msUntilNextLocalMidnight,
-        narrowedWindowStart,
         type AudioHistoryRequest,
         type AudioHistoryWindow
     } from './audio-history-window';
+    import { openingAudioWindow, saveAudioWindow } from './audio-history-preference';
+    import { defaultCustomDateRange, validateCustomDateRange } from '../utils/custom-date-range';
+    import { toLocalYMD } from '../utils/date-only';
     import { withAuthParams } from '../api/core';
     import { appApiPath, toAppPath } from '../app/url-base';
     import { formatCalendarDay, formatDate, formatDateTime, formatHour, formatShortDay, formatTime } from '../utils/datetime';
@@ -81,13 +84,40 @@
     let appliedSearch = $state('');
     let searchTimer: ReturnType<typeof setTimeout> | null = null;
 
+    const opening = openingAudioWindow(window.location.search);
+    // A guest may no longer be shown the custom days this browser kept; false once the page has read them.
+    let rememberedDatesUnread = opening.customDatesRemembered;
+    let selectedWindow = $state<AudioHistoryWindow>(opening.window);
+    let customStartDate = $state(opening.customRange?.start ?? '');
+    let customEndDate = $state(opening.customRange?.end ?? '');
+    const customRangeState = $derived(validateCustomDateRange(customStartDate, customEndDate));
+    let viewerToday = $state(new Date());
+    $effect(() => {
+        void viewerToday;
+        const timer = setTimeout(() => { viewerToday = new Date(); }, msUntilNextLocalMidnight(new Date()) + 1000);
+        return () => clearTimeout(timer);
+    });
+    const todayYmd = $derived(toLocalYMD(viewerToday));
+
     let speciesFilter = $state(DEFAULT_AUDIO_HISTORY_FILTERS.species);
     let sourceFilter = $state(DEFAULT_AUDIO_HISTORY_FILTERS.source);
     let minConfidence = $state(DEFAULT_AUDIO_HISTORY_FILTERS.minConfidence);
     // The list, charts and paging follow what was applied, never the half-edited form.
-    let applied = $state<AudioHistoryFilters>({ ...DEFAULT_AUDIO_HISTORY_FILTERS });
+    let applied = $state<AudioHistoryFilters>({
+        ...DEFAULT_AUDIO_HISTORY_FILTERS,
+        window: opening.window,
+        customStartDate: opening.customRange?.start ?? '',
+        customEndDate: opening.customRange?.end ?? ''
+    });
     const filtersChanged = $derived(
-        audioHistoryFiltersDiffer({ window: applied.window, species: speciesFilter, source: sourceFilter, minConfidence }, applied)
+        audioHistoryFiltersDiffer({
+            window: applied.window,
+            customStartDate: applied.customStartDate,
+            customEndDate: applied.customEndDate,
+            species: speciesFilter,
+            source: sourceFilter,
+            minConfidence
+        }, applied)
     );
     let filterSheetOpen = $state(false);
     const windowOptions = $derived(AUDIO_HISTORY_WINDOWS.map((value) => ({ value, label: windowLabel(value) })));
@@ -123,7 +153,7 @@
     let offset = $state(0);
     let birdnetExternalUrl = $state('');
     let reduceMotion = $state(false);
-    let selectedSpecies = $state<string | null>(null);
+    let selectedSpecies = $state.raw<{ name: string; scientificName: string | null } | null>(null);
     let speciesChartEl = $state<HTMLCanvasElement | null>(null);
     let hiddenChartState = $state({ theme: '', indices: [] as number[] });
     let hiddenChartSpecies = $derived(hiddenChartState.theme === `${themeStore.isDark}-${reduceMotion}` ? hiddenChartState.indices : []);
@@ -270,15 +300,19 @@
         weekdayHourTable(shownHeatmap?.cells ?? [], { day: $_('audio.chart.col_day', { default: 'Day' }), weekday: weekdayLabel, hour: formatHour })
     );
 
+    // Set only while a page of the reading on screen is asked for, so that it ends where that reading
+    // did: a call heard since would push rows already seen onto the next page.
+    let turningPageOf: AudioHistoryRequest | null = null;
+
     const audioHistoryLoader = createAudioHistoryLoader({
         resolveRequest: () => audioHistoryRequest(
             { applied, search: appliedSearch, onlyHidden: authStore.canModify && showHidden, offset, pageSize: PAGE_SIZE },
-            new Date()
+            turningPageOf?.asOf ?? new Date()
         ),
         requestKey: (request) => request.key,
-        fetchHistory: (request) => fetchAudioHistory(request.list),
-        fetchSummary: (request) => fetchAudioSummary(request.aggregate),
-        fetchHeatmap: (request) => fetchAudioActivityHeatmap(request.aggregate),
+        fetchHistory: (request, signal) => fetchAudioHistory(request.list, signal),
+        fetchSummary: (request, signal) => fetchAudioSummary(request.aggregate, signal),
+        fetchHeatmap: (request, signal) => fetchAudioActivityHeatmap(request.aggregate, signal),
         begin: ({ refreshing: sameRequest }) => {
             loading = !sameRequest;
             refreshing = sameRequest;
@@ -313,6 +347,15 @@
             hiddenChartState = { theme: '', indices: [] };
         },
         movedPastEnd: (nextHistory) => {
+            // A search or filter that matches nothing says nothing about the days, so they are still unread after it.
+            const firstReadOfRememberedDates = nothingNarrows && rememberedDatesUnread && applied.window === 'custom';
+            if (nothingNarrows) rememberedDatesUnread = false;
+            if (firstReadOfRememberedDates && authStore.isGuest && nextHistory.total === 0) {
+                // Days from before the shared history starts would open as an empty page.
+                selectedWindow = DEFAULT_AUDIO_HISTORY_FILTERS.window;
+                applied = { ...applied, window: DEFAULT_AUDIO_HISTORY_FILTERS.window };
+                return true;
+            }
             if (nextHistory.items.length > 0 || nextHistory.total === 0 || offset === 0) return false;
             offset = Math.floor((nextHistory.total - 1) / PAGE_SIZE) * PAGE_SIZE;
             selectedIds = [];
@@ -391,7 +434,7 @@
     });
 
     // The same filters and page, named in the new language; the rows on screen stay until it answers.
-    rereadOnLanguageChange(() => { void audioHistoryLoader.load(); });
+    rereadWhenNamesChange(() => { void audioHistoryLoader.load(); });
 
     function removeCallsThatLeftTheReading(ids: readonly number[], hidden: boolean): void {
         if (!shownRequest || Boolean(shownRequest.list.only_hidden) === hidden) return;
@@ -536,6 +579,7 @@
         if (window === '7d') return $_('audio.filter.7d', { default: 'Last 7 days' });
         if (window === '30d') return $_('audio.filter.30d', { default: 'Last 30 days' });
         if (window === '90d') return $_('audio.filter.90d', { default: 'Last 90 days' });
+        if (window === 'custom') return $_('events.filters.custom', { default: 'Custom' });
         return $_('audio.filter.1y', { default: 'Last 365 days' });
     }
 
@@ -556,14 +600,12 @@
      */
     function windowRange(): string {
         if (!measured || !summary?.window_start || !summary.window_end) return '';
-        const format = shownRequest?.aggregate.start_date ? formatTime : formatShortDay;
+        const format = shownRequest?.window === 'today' ? formatTime : formatShortDay;
         return `${format(summary.window_start)}-${format(summary.window_end)}`;
     }
 
-    // For a guest the shared history can start after the viewer's own midnight, so Today holds less of the day.
-    const sharedFrom = $derived(
-        measured && authStore.isGuest ? narrowedWindowStart(shownRequest?.aggregate.start_date, summary?.window_start) : null
-    );
+    // For a guest the shared history can start later than the window chosen, so it holds less than its name says.
+    const sharedFrom = $derived(measured && summary?.window_shortened ? summary.window_start : null);
     const nothingNarrows = $derived(!applied.species && !applied.source && applied.minConfidence <= 0 && !appliedSearch);
 
     const listedSources = $derived((summary?.sources ?? []).slice(0, 8));
@@ -575,18 +617,66 @@
 
     /** The window applies as it is chosen, as the Leaderboard's span does; the other filters wait for Apply. */
     function chooseWindow(next: string): void {
-        if (!isAudioHistoryWindow(next) || next === applied.window) return;
+        if (!isAudioHistoryWindow(next) || next === selectedWindow) return;
+        rememberedDatesUnread = false;
+        selectedWindow = next;
+        if (next === 'custom') {
+            if (!customStartDate && !customEndDate) {
+                const defaults = defaultCustomDateRange(viewerToday);
+                customStartDate = defaults.start;
+                customEndDate = defaults.end;
+            }
+            const check = validateCustomDateRange(customStartDate, customEndDate);
+            if (check.status !== 'valid') {
+                audioHistoryLoader.cancel();
+                return;
+            }
+            saveAudioWindow('custom', check.range);
+            applied = { ...applied, window: 'custom', customStartDate: check.range.start, customEndDate: check.range.end };
+            offset = 0;
+            selectedIds = [];
+            void loadAudioHistory();
+            return;
+        }
+        saveAudioWindow(next);
         applied = { ...applied, window: next };
         offset = 0;
         selectedIds = [];
         void loadAudioHistory();
     }
 
-    // Today ends at the viewer's midnight; past it the page reads the new day instead of standing on
-    // the old one. The clock is outside Svelte, so this is an effect. A timer can fire a little early,
-    // so it waits a second past midnight to be sure the new day has begun.
+    function updateCustomDates(next: { start?: string; end?: string }): void {
+        if (next.start !== undefined) customStartDate = next.start;
+        if (next.end !== undefined) customEndDate = next.end;
+        rememberedDatesUnread = false;
+        const check = validateCustomDateRange(customStartDate, customEndDate);
+        if (check.status !== 'valid') {
+            audioHistoryLoader.cancel();
+            return;
+        }
+        saveAudioWindow('custom', check.range);
+        if (
+            applied.window === 'custom' &&
+            applied.customStartDate === check.range.start &&
+            applied.customEndDate === check.range.end &&
+            shownRequest?.window === 'custom' &&
+            shownRequest.aggregate.start_date === check.range.start &&
+            shownRequest.aggregate.end_date === check.range.end
+        ) {
+            return;
+        }
+        applied = { ...applied, window: 'custom', customStartDate: check.range.start, customEndDate: check.range.end };
+        offset = 0;
+        selectedIds = [];
+        void loadAudioHistory();
+    }
+
+    // At the viewer's midnight Today becomes another day and the last 7 to 365 days open a day later, so
+    // the page reads the new window instead of standing on the old one. The clock is outside Svelte, so
+    // this is an effect. A timer can fire a little early, so it waits a second past midnight to be sure
+    // the new day has begun.
     $effect(() => {
-        if (applied.window !== 'today') return;
+        if (!movesOnAtMidnight(applied.window)) return;
         let timer: ReturnType<typeof setTimeout>;
         const waitForMidnight = () => {
             timer = setTimeout(() => {
@@ -602,7 +692,14 @@
 
     function applyFilters(event?: SubmitEvent) {
         event?.preventDefault();
-        applied = settledAudioHistoryFilters({ window: applied.window, species: speciesFilter, source: sourceFilter, minConfidence });
+        applied = settledAudioHistoryFilters({
+            window: applied.window,
+            customStartDate: applied.customStartDate,
+            customEndDate: applied.customEndDate,
+            species: speciesFilter,
+            source: sourceFilter,
+            minConfidence
+        });
         offset = 0;
         void loadAudioHistory();
     }
@@ -626,24 +723,32 @@
             clearTimeout(searchTimer);
             searchTimer = null;
         }
-        applied = { ...DEFAULT_AUDIO_HISTORY_FILTERS, window: applied.window };
+        applied = {
+            ...DEFAULT_AUDIO_HISTORY_FILTERS,
+            window: applied.window,
+            customStartDate: applied.customStartDate,
+            customEndDate: applied.customEndDate
+        };
         selectedIds = [];
         offset = 0;
         void loadAudioHistory();
     }
 
-    function previousPage() {
-        if (!canPrevious) return;
-        offset = Math.max(0, offset - PAGE_SIZE);
+    function turnPage(nextOffset: number): void {
+        offset = nextOffset;
         selectedIds = [];
+        // The load settles its request before its first wait, so only this one is asked as of then.
+        turningPageOf = shownRequest;
         void loadAudioHistory();
+        turningPageOf = null;
+    }
+
+    function previousPage() {
+        if (canPrevious) turnPage(Math.max(0, offset - PAGE_SIZE));
     }
 
     function nextPage() {
-        if (!canNext) return;
-        offset += PAGE_SIZE;
-        selectedIds = [];
-        void loadAudioHistory();
+        if (canNext) turnPage(offset + PAGE_SIZE);
     }
 
     function confidencePercent(value: number | null | undefined): string {
@@ -842,13 +947,13 @@
         <div class="flex flex-wrap items-center gap-x-4 gap-y-3">
             <label class="md:hidden">
                 <span class="sr-only">{$_('audio.filter.window', { default: 'Window' })}</span>
-                <select class="select-base min-h-11 w-auto py-2 text-sm" value={applied.window} onchange={(event) => chooseWindow(event.currentTarget.value)} data-audio-window-select>
+                <select class="select-base min-h-11 w-auto py-2 text-sm" value={selectedWindow} onchange={(event) => chooseWindow(event.currentTarget.value)} data-audio-window-select>
                     {#each windowOptions as option (option.value)}<option value={option.value}>{option.label}</option>{/each}
                 </select>
             </label>
             <div class="hidden md:block">
                 <Segmented
-                    value={applied.window}
+                    value={selectedWindow}
                     options={windowOptions}
                     onchange={(next) => chooseWindow(next)}
                     label={$_('audio.filter.window', { default: 'Window' })}
@@ -864,13 +969,61 @@
                 </button>
             </div>
         </div>
+        {#if selectedWindow === 'custom'}
+            <div class="mt-3 flex flex-wrap items-end gap-3 border-t border-line-soft pt-3" data-audio-custom-range>
+                <label class="block min-w-0 flex-1 sm:flex-none">
+                    <span class="mb-1 block text-xs font-semibold leading-4 text-muted">{$_('events.filters.start_date', { default: 'From' })}</span>
+                    <input
+                        class="input-base min-h-11 text-sm focus-visible:ring-2 focus-visible:ring-focus"
+                        type="date"
+                        value={customStartDate}
+                        max={customEndDate && customEndDate <= todayYmd ? customEndDate : todayYmd}
+                        aria-describedby={customRangeState.status !== 'valid' ? 'audio-custom-range-hint' : undefined}
+                        onchange={(event) => updateCustomDates({ start: event.currentTarget.value })}
+                        data-audio-custom-start
+                    />
+                </label>
+                <label class="block min-w-0 flex-1 sm:flex-none">
+                    <span class="mb-1 block text-xs font-semibold leading-4 text-muted">{$_('events.filters.end_date', { default: 'To' })}</span>
+                    <input
+                        class="input-base min-h-11 text-sm focus-visible:ring-2 focus-visible:ring-focus"
+                        type="date"
+                        value={customEndDate}
+                        min={customStartDate && customStartDate <= todayYmd ? customStartDate : undefined}
+                        max={todayYmd}
+                        aria-describedby={customRangeState.status !== 'valid' ? 'audio-custom-range-hint' : undefined}
+                        onchange={(event) => updateCustomDates({ end: event.currentTarget.value })}
+                        data-audio-custom-end
+                    />
+                </label>
+                {#if customRangeState.status === 'inverted'}
+                    <p id="audio-custom-range-hint" class="w-full text-xs font-semibold text-status-fail sm:w-auto sm:pb-3" role="status" data-audio-custom-hint>
+                        {$_('events.filters.custom_range_inverted', { default: 'Choose a start date on or before the end date.' })}
+                    </p>
+                {:else if customRangeState.status === 'too_long'}
+                    <p id="audio-custom-range-hint" class="w-full text-xs font-semibold text-status-fail sm:w-auto sm:pb-3" role="status" data-audio-custom-hint>
+                        {$_('events.filters.custom_range_too_long', { values: { days: customRangeState.maxDays }, default: 'Choose a range of at most {days} days.' })}
+                    </p>
+                {:else if customRangeState.status === 'incomplete'}
+                    <p id="audio-custom-range-hint" class="w-full text-xs text-muted sm:w-auto sm:pb-3" role="status" data-audio-custom-hint>
+                        {$_('events.filters.custom_range_incomplete', { default: 'Choose both dates to load this range.' })}
+                    </p>
+                {/if}
+            </div>
+        {/if}
         <form class="mt-4 hidden md:grid md:grid-cols-3 md:gap-4 xl:grid-cols-4" onsubmit={applyFilters}>
             {@render filterFields()}
             <div class="md:col-span-3 xl:col-span-1 xl:self-end">{@render filterActions()}</div>
         </form>
         <p class="{filtersChanged ? 'mt-3' : ''} text-sm font-semibold text-status-attention" role="status" data-audio-filters-changed>{filtersChanged ? $_('audio.filter.changed', { default: 'Filters changed. Apply to update the list.' }) : ''}</p>
         {#if sharedFrom}
-            <p class="mt-3 text-sm text-muted" data-audio-window-narrowed>{$_('audio.filter.shared_from', { values: { time: formatTime(sharedFrom) }, default: 'Shared history starts at {time}, so calls heard earlier today are not shown.' })}</p>
+            <p class="mt-3 text-sm text-muted" data-audio-window-narrowed>
+                {#if shownRequest?.window === 'today'}
+                    {$_('audio.filter.shared_from', { values: { time: formatTime(sharedFrom) }, default: 'Shared history starts at {time}, so calls heard earlier today are not shown.' })}
+                {:else}
+                    {$_('leaderboard.window_shortened_note', { values: { time: formatDateTime(sharedFrom) }, default: 'Counted from {time}, when the history shared with guests begins.' })}
+                {/if}
+            </p>
         {/if}
     </section>
     {#if filterSheetShown}
@@ -1196,7 +1349,12 @@
                             </td>
                             <td class="{authStore.canModify && selectionMode ? 'col-start-3' : 'col-start-2'} row-start-1 min-w-0 self-end font-bold text-strong @2xl:table-cell @2xl:py-3 @2xl:pr-4">
                                 <span class="flex min-w-0 items-center gap-1">
-                                    <span class="min-w-0 wrap-anywhere">{detection.species}</span>
+                                    <button
+                                        type="button"
+                                        data-audio-call-species
+                                        onclick={() => (selectedSpecies = { name: detection.species, scientificName: detection.scientific_name ?? null })}
+                                        class="min-h-11 min-w-0 rounded-sm text-left wrap-anywhere transition-colors hover:text-accent-ink hover:underline focus-ring"
+                                    >{detection.species}</button>
                                     {#if detection.matched_visual_event_id}
                                         <a
                                             data-audio-visual-match-link
@@ -1280,7 +1438,7 @@
                                 <button
                                     type="button"
                                     data-audio-top-species-button
-                                    onclick={() => selectedSpecies = item.species}
+                                    onclick={() => (selectedSpecies = { name: item.species, scientificName: item.scientific_name ?? null })}
                                     class="group flex min-h-11 w-full flex-wrap items-center gap-x-3 gap-y-1 py-3 text-left transition-colors hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
                                 >
                                     <span class="w-6 flex-none text-center text-xs font-bold tabular-nums text-muted">{index + 1}</span>
@@ -1370,8 +1528,8 @@
             {#if !measured}
                 {@render chartPending()}
             {:else if hasDaily}
-                {#key `${applied.window}-${isDark}-${reduceMotion}`}
-                    <div class="relative mt-6 chart-h w-full"><canvas use:chartjs={dailyChartConfig()} aria-label={$_('audio.chart.daily_title', { default: 'Calls heard over time' })}></canvas></div>
+                {#key `${applied.window}-${applied.customStartDate}-${applied.customEndDate}-${isDark}-${reduceMotion}`}
+                    <div class="relative mt-6 chart-h w-full overflow-hidden"><canvas use:chartjs={dailyChartConfig()} aria-label={$_('audio.chart.daily_title', { default: 'Calls heard over time' })}></canvas></div>
                 {/key}
             {:else}
                 <div class="flex h-60 items-center justify-center text-sm text-muted">{$_('audio.chart.empty', { default: 'No calls heard in this window.' })}</div>
@@ -1442,8 +1600,8 @@
                 {#if !measured}
                     {@render chartPending()}
                 {:else if hasSpecies}
-                    {#key `${applied.window}-${isDark}-${reduceMotion}`}
-                        <div class="relative mt-3 chart-h w-full"><canvas use:chartjs={speciesDonutConfig()} bind:this={speciesChartEl} aria-label={$_('audio.chart.species_title', { default: 'Species composition' })}></canvas></div>
+                    {#key `${applied.window}-${applied.customStartDate}-${applied.customEndDate}-${isDark}-${reduceMotion}`}
+                        <div class="relative mt-3 chart-h w-full overflow-hidden"><canvas use:chartjs={speciesDonutConfig()} bind:this={speciesChartEl} aria-label={$_('audio.chart.species_title', { default: 'Species composition' })}></canvas></div>
                         <div class="mt-2 flex flex-wrap justify-center gap-x-1" role="group" aria-label={$_('audio.chart.species_title', { default: 'Species composition' })}>
                             {#each speciesMix as item, index}
                                 <button type="button" class="btn btn-ghost min-h-11 gap-1.5 px-2 text-xs focus-visible:ring-2 focus-visible:ring-focus {hiddenChartSpecies.includes(index) ? 'opacity-45 line-through' : ''}"
@@ -1466,7 +1624,7 @@
 {#if selectedSpecies}
     <LazyModal loader={loadSpeciesDetailModal} onclose={() => (selectedSpecies = null)}>
         {#snippet children(SpeciesDetailModal)}
-            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies} onclose={() => (selectedSpecies = null)} />{/if}
+            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies.name} scientificName={selectedSpecies.scientificName} onclose={() => (selectedSpecies = null)} />{/if}
         {/snippet}
     </LazyModal>
 {/if}

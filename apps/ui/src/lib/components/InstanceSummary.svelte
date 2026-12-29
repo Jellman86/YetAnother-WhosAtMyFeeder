@@ -47,11 +47,6 @@
                 // A failed request is different from a successful window with no history.
                 uptimeLoadState = 'error';
             }
-            try {
-                updateStatus = await readUpdateStatus();
-            } catch {
-                // Update checking is optional and may be disabled.
-            }
         })();
 
         void (async () => {
@@ -65,6 +60,25 @@
                 }
             }
         })();
+    });
+
+    $effect(() => {
+        if (!isOwner) {
+            updateStatus = null;
+            return;
+        }
+        let cancelled = false;
+        void (async () => {
+            try {
+                const status = await readUpdateStatus();
+                if (!cancelled) updateStatus = status;
+            } catch {
+                // Update checking is optional and may be disabled.
+            }
+        })();
+        return () => {
+            cancelled = true;
+        };
     });
 
     // Two separate measurements share this card and are never merged: how long this process

@@ -81,11 +81,11 @@ They now run before merge, not just during deployment.
 
 ## Browser regressions
 
-Pull requests run the complete Chromium fixture suite in CI, split into two halves
+Pull requests run the complete Chromium fixture suite in CI, split into three parts
 that run side by side with Playwright's `--shard`. Failed runs retain screenshots
-and traces for seven days, one artifact per half. The same command works locally,
-whole or in halves: `npm run test:browser -- --project=chromium` from `apps/ui`, or
-add `--shard=1/2` and `--shard=2/2`.
+and traces for seven days, one artifact per part. The same command works locally,
+whole or in parts: `npm run test:browser -- --project=chromium` from `apps/ui`, or
+add `--shard=1/3`, `--shard=2/3` and `--shard=3/3`.
 
 ### Production bundle
 
@@ -325,6 +325,11 @@ hardware qualification. Run them with the normal backend test dependencies:
 ```bash
 PYTHONPATH=backend pytest backend/tests/test_crop_process_session.py -q
 ```
+
+`backend/tests/pure/test_crop_process_protocol.py` covers the messages themselves: pictures
+cross as raw bytes with almost no overhead, values and types are unchanged, and oversized
+or malformed messages are refused before any memory is allocated. A truncated one is an error,
+never a partial result.
 
 ### Native OpenVINO crash reproducer
 

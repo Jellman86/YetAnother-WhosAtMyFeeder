@@ -541,3 +541,29 @@ async def test_diagnostics_preserves_gpu_measurement_gaps_and_worker_attribution
     assert "cmdline" not in telemetry["processes"][0]
     if endpoint == "bundle":
         assert response.json()["workspace"]["system_telemetry"] == telemetry
+
+
+def test_legacy_workspace_diagnostics_endpoints_marked_deprecated_in_openapi():
+    paths = app.openapi()["paths"]
+
+    deprecated_ops = [
+        ("/api/diagnostics/workspace", "get"),
+        ("/api/diagnostics/clear", "post"),
+        ("/api/diagnostics/dismissals", "post"),
+        ("/api/diagnostics/dismissals/restore", "post"),
+    ]
+    for path, method in deprecated_ops:
+        assert paths[path][method].get("deprecated") is True, f"Expected {method.upper()} {path} to be deprecated"
+
+    active_ops = [
+        ("/api/diagnostics/errors", "get"),
+        ("/api/diagnostics/connections", "get"),
+        ("/api/diagnostics/bundle", "get"),
+        ("/api/diagnostics/health", "get"),
+        ("/api/diagnostics/snapshot", "get"),
+        ("/api/diagnostics/captures/recent", "get"),
+        ("/api/diagnostics/captures/bird/{event_id}", "get"),
+        ("/api/diagnostics/captures/garden/{capture_id}", "get"),
+    ]
+    for path, method in active_ops:
+        assert not paths[path][method].get("deprecated"), f"Expected {method.upper()} {path} not to be deprecated"

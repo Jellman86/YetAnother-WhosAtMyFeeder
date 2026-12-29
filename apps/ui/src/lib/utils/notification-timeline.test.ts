@@ -5,11 +5,13 @@ import {
     buildTimelineItems,
     countByFilter,
     filterNotifications,
+    isJobTimelineItem,
     isStoppedJob,
     groupNotifications,
     isOwnerOnlyFilter,
     progressOf,
     showsProgress,
+    summarizeTimelineCounts,
     toneOf
 } from './notification-timeline';
 
@@ -239,5 +241,34 @@ describe('a job that stopped reporting', () => {
         expect(filterNotifications([stopped], 'updates')).toHaveLength(0);
         expect(isStoppedJob(stopped)).toBe(true);
         expect(isStoppedJob(item({ id: 'r', type: 'process', meta: { current: 1, total: 2 } }))).toBe(false);
+    });
+});
+
+describe('separating notifications from background jobs (#1292)', () => {
+    it('counts notifications separately from completed reclassification jobs in the header summary', () => {
+        const bird = item({ id: 'detection:evt-1', type: 'detection', read: false });
+        const settingsUpdate = item({ id: 'update:settings', type: 'update', read: true });
+        const healthNotice = item({ id: 'system:health', type: 'system', read: false });
+        const completedJobs = Array.from({ length: 202 }, (_, index) =>
+            job({
+                id: `reclassify:evt-${index}`,
+                status: 'completed',
+                current: 15,
+                total: 15,
+                finishedAt: NOW + index
+            })
+        );
+
+        const timeline = buildTimelineItems([bird, settingsUpdate, healthNotice], completedJobs);
+        expect(timeline).toHaveLength(205);
+        expect(isJobTimelineItem(bird)).toBe(false);
+        expect(isJobTimelineItem(healthNotice)).toBe(false);
+        expect(isJobTimelineItem(timeline.find((row) => row.id === 'reclassify:evt-0')!)).toBe(true);
+
+        expect(summarizeTimelineCounts(timeline)).toEqual({
+            notifications: 3,
+            jobs: 202,
+            unread: 2
+        });
     });
 });

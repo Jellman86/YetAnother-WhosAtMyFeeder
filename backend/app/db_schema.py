@@ -120,6 +120,28 @@ Index("idx_detections_frigate_event", detections.c.frigate_event)
 Index("idx_detections_video_status", detections.c.video_classification_status)
 Index("idx_detections_notified_at", detections.c.notified_at)
 Index("idx_detections_frigate_status", detections.c.frigate_status)
+# Visit and event lists filter on visibility and order by time, then read the
+# columns the list shows. Holding those columns in one index lets SQLite answer
+# the list without visiting the table row.
+Index(
+    "idx_detections_visits_cover",
+    detections.c.is_hidden,
+    detections.c.detection_time,
+    detections.c.id,
+    detections.c.camera_name,
+    detections.c.frigate_event,
+    detections.c.display_name,
+    detections.c.category_name,
+    detections.c.scientific_name,
+    detections.c.common_name,
+    detections.c.species_id,
+    detections.c.taxa_id,
+    detections.c.score,
+    detections.c.manual_tagged,
+    detections.c.audio_confirmed,
+    detections.c.audio_species,
+    detections.c.audio_score,
+)
 
 detection_event_bounds = Table(
     "detection_event_bounds",
@@ -208,6 +230,7 @@ audio_detections = Table(
     Column("id", Integer, primary_key=True, autoincrement=True),
     Column("timestamp", TIMESTAMP, nullable=False),
     Column("species", String, nullable=False),
+    Column("scientific_name", String),
     Column("confidence", Float, nullable=False),
     Column("sensor_id", String),
     Column("source_event_id", String),
@@ -226,6 +249,8 @@ audio_detections = Table(
 
 Index("idx_audio_detections_time", audio_detections.c.timestamp)
 Index("idx_audio_detections_sensor", audio_detections.c.sensor_id)
+# A species-name lookup returns scientific_name without visiting the row.
+Index("idx_audio_detections_species", audio_detections.c.species, audio_detections.c.scientific_name)
 Index(
     "idx_audio_detections_source_identity",
     audio_detections.c.source_node,

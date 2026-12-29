@@ -1,5 +1,5 @@
 import { API_BASE, apiFetch, apiFetchJson, handleResponse, requestScope, type Guarded } from './core';
-import type { paths } from './generated/openapi';
+import type { components, paths } from './generated/openapi';
 import { createSharedRead, STATUS_SHARE_MS } from './shared-read';
 
 export type VersionInfo = paths['/api/version']['get']['response'] & {
@@ -145,11 +145,22 @@ export function fetchSystemTelemetryHistory(signal?: AbortSignal): Guarded<Syste
     });
 }
 
-export function fetchSystemTelemetry(): Guarded<SystemTelemetry> {
-    return apiFetchJson<SystemTelemetry>(`${API_BASE}/system-telemetry`, {
+/**
+ * The owner-only `/api/debug/system` response: host platform, data-partition disk figures,
+ * and a bounded SQLite database health probe, typed from the generated contract.
+ */
+export type SystemDebugResponse = components['schemas']['SystemDebugResponse'];
+
+export function fetchSystemDebug(signal?: AbortSignal): Guarded<SystemDebugResponse> {
+    return apiFetchJson<SystemDebugResponse>(`${API_BASE}/debug/system`, {
         cache: 'no-store',
-        timeoutMs: 2_500
+        timeoutMs: 2_500,
+        signal
     });
+}
+
+export function fetchSystemDisk(): Guarded<SystemDebugResponse> {
+    return fetchSystemDebug();
 }
 
 export interface UpdateStatus {

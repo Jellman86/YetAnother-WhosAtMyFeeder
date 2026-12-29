@@ -173,6 +173,7 @@
     "play_clip": "Play clip of {name}",
     "play_clip_short": "Play clip",
     "state_below_threshold": "Animal detected; species below the naming threshold",
+    "state_crop_too_small": "Needs your call. The animal is too small in this photo to name reliably.",
     "state_domestic": "Named automatically as a domestic bird you keep",
     "state_domestic_moved": "Moved from birds as a domestic bird you keep",
     "awaiting_check": "{count, plural, one {# camera capture waiting for the automatic check} other {# camera captures waiting for the automatic check}}",
@@ -188,6 +189,7 @@
   "automatic_score": "Species score {score}%; naming threshold {threshold}%.",
   "automatic_location_required": "Animal detected. Set a country in {place} so the model can name it automatically.",
   "automatic_identity_unavailable": "Animal detected, but its name could not be bound to the local catalogue. No automatic name was saved.",
+  "automatic_crop_too_small": "An animal was detected, but there is too little detail to identify it reliably. Check the photo and confirm or dismiss the capture.",
   "automatic_animal_manual": "Animal detected. Automatic naming is off or this older result awaits an updated automatic check.",
   "automatic_uncertain_pending": "This older uncertain result is waiting for the updated automatic check.",
   "manual_override": "Manual override",
@@ -206,7 +208,7 @@
   "visit_return_help": "Returning photos to Needs your call does not reconfirm presence or the species name. Dismissed photos may make room for new captures.",
   "rename": {
     "search": "Search animal species",
-    "help": "Type at least two letters of a common or scientific name, then choose a species.",
+    "help": "Type at least two letters, then choose a species.",
     "search_failed": "Could not search species. Edit the search to try again.",
     "no_matches": "No matching animal species in the Garden catalogue.",
     "matches": "Matching animal species",
@@ -215,7 +217,8 @@
     "revert": "Remove my species correction",
     "chosen_by_you": "Species chosen by you",
     "pick": "Pick a species",
-    "chosen_by_owner": "Species chosen by the owner"
+    "chosen_by_owner": "Species chosen by the owner",
+    "confirm_and_save": "Confirm & save species"
   },
   "entry_dismiss_mixed": "Captures here are in different review states. Dismiss them one capture at a time.",
   "capture_link_unavailable": "This Garden capture is no longer available, or is not shared here.",
@@ -252,5 +255,20 @@
   "confidence_high": "Fewer suggestions",
   "naming_low": "Names more",
   "naming_high": "Names fewer",
-  "capture_label": "Garden capture"
+  "capture_label": "Garden capture",
+  "confirmed_and_named": "Confirmed and named as {name}.",
+  "second_opinion": {
+    "title": "Ask another model",
+    "help": "Nothing is saved until you choose a species.",
+    "ask_ai": "Ask AI",
+    "asking_ai": "Asking AI…",
+    "ask_whole": "Whole photo",
+    "ask_crop": "Animal crop",
+    "checking": "Checking photo…",
+    "running": "Checking the photo with the selected model…",
+    "failed": "Could not get a second opinion. Try again.",
+    "use_species": "Use {name}",
+    "search_catalogue": "Search catalogue",
+    "no_candidates": "No animal species could be suggested from this photo."
+  }
 }

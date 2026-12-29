@@ -39,12 +39,7 @@ test('the defaults for everyone load on first open, keep an edit across sections
 
     await page.getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect.poll(() => harness.writes.length).toBe(1);
-    expect(harness.writes[0]).toMatchObject({
-        accessibility_high_contrast: true,
-        accessibility_dyslexia_font: false,
-        accessibility_live_announcements: false,
-        accessibility_reduced_motion: true
-    });
+    expect(harness.writes[0]).toEqual({ accessibility_reduced_motion: true });
     await expect(unsavedChanges(page)).toHaveCount(0);
     expect(errors).toEqual([]);
 });

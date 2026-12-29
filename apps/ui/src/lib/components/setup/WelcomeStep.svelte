@@ -3,6 +3,7 @@
     import WizardStepLayout from './WizardStepLayout.svelte';
     import { setAppLocale } from '../../i18n';
     import { LANGUAGE_CHOICES } from '../../i18n/language-choices';
+    import { setupWizardStore } from '../../stores/setup_wizard.svelte';
 
     const supportedLocales = LANGUAGE_CHOICES.map(({ code, name }) => ({ value: code, label: name }));
 
@@ -12,8 +13,19 @@
     async function setLanguage(lang: string): Promise<void> {
         if (languageChanging) return;
         languageChanging = true;
-        languageError = !(await setAppLocale(lang));
+        const ok = await setAppLocale(lang);
+        languageError = !ok;
+        if (ok) {
+            setupWizardStore.recordFirstRunLocale(lang);
+        }
         languageChanging = false;
+    }
+
+    function handleContinue(): void {
+        if ($locale) {
+            setupWizardStore.recordFirstRunLocale($locale);
+        }
+        setupWizardStore.completeStep();
     }
 
     let covers = $derived([
@@ -31,6 +43,7 @@
     })}
     showBack={false}
     continueLabel={$_('setup.welcome.start', { default: 'Get started' })}
+    onContinue={handleContinue}
 >
     <!-- What setup will ask for, as a plain list: tiles here looked like buttons and did nothing. -->
     <div>

@@ -2,7 +2,9 @@
     import { compassPointKey, weatherConditionMessage } from '../utils/weather-condition';
     import { formatSnapshotFallbackReason } from '../utils/snapshot-fallback-reason';
     import DialogHeader from './ui/DialogHeader.svelte';
+    import CaptureDiagnosticTrigger from './capture-diagnostics/CaptureDiagnosticTrigger.svelte';
     import ClassificationSource from './ClassificationSource.svelte';
+    import CommonNameEditor from './CommonNameEditor.svelte';
     import RecordTechnicalDetails from './RecordTechnicalDetails.svelte';
     import RangeFallbackNote from './RangeFallbackNote.svelte';
     import TaxonomyLineage from './TaxonomyLineage.svelte';
@@ -28,9 +30,6 @@
         searchSpecies,
         fetchFeederSpecies,
         fetchEventAudioContext,
-        fetchCommonNameOverride,
-        setCommonNameOverride,
-        clearCommonNameOverride,
         type SearchResult,
         type SpeciesInfo,
         type AudioContextDetection,
@@ -52,10 +51,14 @@
     import { recordClassificationKey } from './record/record-classification';
     import RecordAudioEvidence from './record/RecordAudioEvidence.svelte';
     import RecordInaturalist from './record/RecordInaturalist.svelte';
+    import RecordBlockDecision from './record/RecordBlockDecision.svelte';
+    import type { RecordBlock } from './record/record-block';
     import RecordSpeciesReference from './record/RecordSpeciesReference.svelte';
     import RecordVideoStatusNotice from './record/RecordVideoStatusNotice.svelte';
     import RecordReadings from './record/RecordReadings.svelte';
-    import { readingDisagreement, readingNamingInput } from './record/reading-agreement';
+    import SecondOpinionPanel from './record/SecondOpinionPanel.svelte';
+    import { candidateRequestSpecies } from '../utils/second-opinion';
+    import { readingDisagreement, readingNamingInput, videoReadingDisplayName } from './record/reading-agreement';
     import { currentMoment, groupCandidatesIntoMoments, outlineLabelClass, outlineLabelPlace, preferredCandidate, type FrameMoment } from '../utils/frame-moments';
     import { WholeScenePeek } from '../utils/whole-scene-peek.svelte';
     import { photoFitFor, type PhotoFit } from '../utils/photo-fit';
@@ -67,10 +70,11 @@
     import { classifierLabelsStore } from '../stores/classifier_labels.svelte';
     import { toastStore } from '../stores/toast.svelte';
     import { confirmAction } from '../stores/confirm_dialog.svelte';
-    import { birdNames } from '../naming';
+    import { birdNames, isUnknownBirdLabel } from '../naming';
     import { _ } from 'svelte-i18n';
-    import { onDestroy, onMount, untrack } from 'svelte';
+    import { onDestroy, onMount, tick, untrack } from 'svelte';
     import { lockDocumentScroll } from '../utils/document-scroll-lock';
+    import { registerModalHistory } from '../utils/modal-history';
     import { trapFocus } from '../utils/focus-trap';
     import { FRIGATE_LOGO_URL } from '../assets';
     import { getErrorMessage } from '../utils/error-handling';
@@ -105,6 +109,7 @@
     import GardenDomesticSuggestion from './GardenDomesticSuggestion.svelte';
     import { domesticBirdForRecord, domesticBirdName, type DomesticBirdOption } from '../utils/domestic-birds';
     import { canWatchRecordVideo } from '../utils/record-access';
+    import { speciesCanBeBlocked } from '../utils/species-block';
 
     const FRIGATE_MISSING_DOCS_URL = 'https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/blob/dev/docs/troubleshooting/frigate-event-not-found.md';
 
@@ -123,6 +128,15 @@
         onHideSuccess?: (frigateEvent: string, detectionTime: string | undefined, isHidden: boolean) => void | Promise<void>;
         onViewSpecies: (speciesName: string) => void;
         onbirdschanged?: () => void;
+        /** The block made from this record, while it can be undone or its Undo has something to say. */
+        block?: RecordBlock | null;
+        /** A block or its Undo sent from this record has not been answered yet. */
+        blockDeciding?: boolean;
+        /** Blocks the species shown, named as the record names it. Settles once the record shows the outcome. */
+        onBlockSpecies?: (species: string) => Promise<void>;
+        onUndoBlock?: () => Promise<void>;
+        /** Another name was saved here, so an earlier block is no longer the last decision. */
+        onSpeciesSaved?: (eventId: string) => void;
         fullVisitAvailable?: boolean;
         fullVisitFetched?: boolean;
         fullVisitFetchState?: 'idle' | 'fetching' | 'ready' | 'partial' | 'failed';
@@ -141,6 +155,11 @@
         onHideSuccess,
         onViewSpecies,
         onbirdschanged,
+        block = null,
+        blockDeciding = false,
+        onBlockSpecies,
+        onUndoBlock,
+        onSpeciesSaved,
         fullVisitAvailable = false,
         fullVisitFetched = false,
         fullVisitFetchState = 'idle'
@@ -214,9 +233,13 @@
     // place of the video result card and of the held-back notice, which would say the same twice.
     const readings = $derived(authStore.hasOwnerAccess ? readingDisagreement(detection) : null);
     const videoReadingName = $derived(
-        detection.video_classification_label === detection.scientific_name
-            ? $birdNames(detection, settingsStore.displayCommonNames, settingsStore.scientificNamePrimary).primary
-            : (detection.video_classification_label ?? '')
+        videoReadingDisplayName(
+            detection,
+            settingsStore.displayCommonNames,
+            settingsStore.scientificNamePrimary,
+            $birdNames,
+            $_('common.unknown_bird', { default: 'Unknown bird' })
+        )
     );
     const isManualObservation = $derived(detection.observation_source === 'manual_upload');
     // An uploaded video is kept with the observation and serves photo choices and
@@ -234,13 +257,8 @@
     let audioContextError = $state<string | null>(null);
     // Enrichment state
     let failedSpeciesReferenceUrl = $state<string | null>(null);
-    let commonNameEditorOpen = $state(false);
     let moreActionsOpen = $state(false);
     let speciesInfo = $state.raw<SpeciesInfo | null>(null);
-    let commonNameOverride = $state<string | null>(null);
-    let commonNameOverrideInput = $state('');
-    let commonNameOverrideSaving = $state(false);
-    let commonNameOverrideLoadedFor = $state<string | null>(null);
 
     $effect(() => {
         if (modalElement) {
@@ -356,7 +374,17 @@
         };
     });
 
+    onMount(() => registerModalHistory(() => onClose()));
     onMount(() => lockDocumentScroll());
+
+    $effect(() => {
+        if (!hasOwnerDetectionActions || !showTagDropdown) return;
+        return registerModalHistory(() => {
+            if (updatingTag) return false;
+            showTagDropdown = false;
+            return true;
+        });
+    });
 
     onMount(() => {
         if (typeof window === 'undefined') return;
@@ -700,7 +728,7 @@
     const preferSci = $derived(settingsStore.settings?.scientific_name_primary ?? authStore.scientificNamePrimary ?? false);
     const namingDetection = $derived({
         ...detection,
-        common_name: commonNameOverride ?? detection.common_name
+        common_name: detection.common_name
     });
     const naming = $derived($birdNames(namingDetection, showCommon, preferSci));
     const primaryName = $derived(naming.primary);
@@ -1143,72 +1171,15 @@
         && !awaitingReclassifyOverlay
     );
 
-    async function loadCommonNameOverride(scientificName: string) {
-        commonNameOverrideLoadedFor = scientificName;
-        commonNameEditorOpen = false;
-        try {
-            const result = await fetchCommonNameOverride(scientificName);
-            if (commonNameOverrideLoadedFor !== scientificName) return;
-            commonNameOverride = result.manual_common_name ?? null;
-            commonNameOverrideInput = result.manual_common_name ?? result.effective_common_name ?? '';
-        } catch {
-            if (commonNameOverrideLoadedFor !== scientificName) return;
-            commonNameOverride = null;
-            commonNameOverrideInput = detection.common_name ?? '';
+    /** The whole species was renamed; the capture on screen says so before its list is read again. */
+    function applyCommonName(commonName: string | null): void {
+        const previous = detection.common_name;
+        detection.common_name = commonName ?? undefined;
+        if (commonName === null && detection.scientific_name && previous && detection.display_name === previous) {
+            detection.display_name = detection.scientific_name;
         }
+        detectionsStore.updateDetection({ ...detection });
     }
-
-    async function saveCommonNameOverride() {
-        const scientificName = detection.scientific_name?.trim();
-        const commonName = commonNameOverrideInput.trim();
-        if (!scientificName || !commonName || commonNameOverrideSaving) return;
-        commonNameOverrideSaving = true;
-        try {
-            const result = await setCommonNameOverride(scientificName, commonName);
-            commonNameOverride = result.manual_common_name ?? null;
-            commonNameOverrideInput = result.effective_common_name ?? commonName;
-            detection.common_name = result.effective_common_name ?? undefined;
-            detectionsStore.updateDetection({ ...detection });
-            commonNameEditorOpen = false;
-            toastStore.success($_('detection.common_name_override_saved', { default: 'Common name updated' }));
-        } catch (error) {
-            toastStore.error(getErrorMessage(error) || $_('common.error', { default: 'Action failed' }));
-        } finally {
-            commonNameOverrideSaving = false;
-        }
-    }
-
-    async function resetCommonNameOverride() {
-        const scientificName = detection.scientific_name?.trim();
-        if (!scientificName || commonNameOverrideSaving) return;
-        commonNameOverrideSaving = true;
-        try {
-            const result = await clearCommonNameOverride(scientificName);
-            commonNameOverride = null;
-            commonNameOverrideInput = result.effective_common_name ?? '';
-            detection.common_name = result.effective_common_name ?? undefined;
-            detectionsStore.updateDetection({ ...detection });
-            commonNameEditorOpen = false;
-            toastStore.success($_('detection.common_name_override_cleared', { default: 'Provider common name restored' }));
-        } catch (error) {
-            toastStore.error(getErrorMessage(error) || $_('common.error', { default: 'Action failed' }));
-        } finally {
-            commonNameOverrideSaving = false;
-        }
-    }
-
-    $effect(() => {
-        const scientificName = detection.scientific_name?.trim();
-        if (!hasOwnerDetectionActions || !scientificName) {
-            commonNameOverrideLoadedFor = null;
-            commonNameOverride = null;
-            commonNameEditorOpen = false;
-            return;
-        }
-        if (commonNameOverrideLoadedFor !== scientificName) {
-            void loadCommonNameOverride(scientificName);
-        }
-    });
 
     // Searching starts when the owner opens the species picker, not when a record opens.
     // Only the newest read fills the list: a typed search that answers after the field was
@@ -1334,20 +1305,26 @@
         // line never splits "Cloud cover" from its percentage or starts with "·".
         return parts.join('\u00a0· ');
     });
-    async function handleManualTag(selection: SearchResult) {
+    async function handleManualTag(selection: Pick<SearchResult, 'id'>, options?: { modelId?: string | null }) {
         if (!authStore.hasOwnerAccess) return;
         if (!detection) return;
-        if (updatingTag) return;
+        if (updatingTag || decidingBlock) return;
 
         const requestedSpecies = selection.id;
         updatingTag = true;
         pendingManualTagId = requestedSpecies;
         try {
-            const result = await updateDetectionSpecies(detection.frigate_event, requestedSpecies);
+            const result = await updateDetectionSpecies(
+                detection.frigate_event,
+                requestedSpecies,
+                undefined,
+                options?.modelId
+            );
             const nextDetection = applyManualTagResult(detection, result);
             Object.assign(detection, nextDetection);
             detectionsStore.recordOwnerSpeciesChoice(nextDetection);
             if (result.photo_changed) detectionsStore.notePhotoChanged(detection.frigate_event);
+            onSpeciesSaved?.(detection.frigate_event);
             showTagDropdown = false;
             tagSearchQuery = '';
             const successLabel = $birdNames(nextDetection, showCommon, preferSci).primary;
@@ -1369,6 +1346,27 @@
             pendingManualTagId = null;
             updatingTag = false;
         }
+    }
+
+    // Blocking is for a name the model got wrong, so it is offered only where the server accepts it.
+    const canBlockSpecies = $derived(hasOwnerDetectionActions && Boolean(onBlockSpecies) && speciesCanBeBlocked(detection));
+    let decidingHere = $state(false);
+    // Reopened after its video, the record is new, but the decision it sent before may still be on its way.
+    const decidingBlock = $derived(decidingHere || blockDeciding);
+    let nameElement = $state<HTMLHeadingElement | null>(null);
+
+    /** Runs a block or its undo. Focus stays on the control, or goes to the name once the control has gone. */
+    async function decideBlock(control: HTMLElement, decide: () => Promise<void>): Promise<void> {
+        if (decidingBlock || updatingTag) return;
+        decidingHere = true;
+        try {
+            await decide();
+        } finally {
+            decidingHere = false;
+        }
+        if (!speciesCanBeBlocked(detection)) moreActionsOpen = false;
+        await tick();
+        (control.isConnected ? control : nameElement)?.focus();
     }
 
     async function handleHide() {
@@ -1749,7 +1747,7 @@
             <!-- Identification: what it is, and how sure, in one place -->
             <div data-detection-identity>
                 <div class="flex items-start gap-3">
-                    {#if speciesInfo?.thumbnail_url}
+                    {#if !isUnknownSpecies && speciesInfo?.thumbnail_url}
                         <!-- A reference photograph of the species, so the camera frame has something
                              to be compared against without leaving the view. -->
                         {#if failedSpeciesReferenceUrl === speciesInfo.thumbnail_url}
@@ -1783,7 +1781,7 @@
                             {$_('detection.identified_as', { default: 'Identified as' })}
                         {/if}
                         </p>
-                        <h3 id="detection-modal-title" class="font-display text-2xl font-bold text-strong">{primaryName}</h3>
+                        <h3 id="detection-modal-title" class="rounded-sm font-display text-2xl font-bold text-strong focus-ring" tabindex="-1" bind:this={nameElement}>{primaryName}</h3>
                         {#if hasOwnerDetectionActions}
                             <ClassificationSource evidence={detection.classification_input} />
                             {#if detection.initial_classification_input && JSON.stringify(detection.initial_classification_input) !== JSON.stringify(detection.classification_input)}
@@ -1833,6 +1831,10 @@
                 {/if}
             </div>
 
+            {#if hasOwnerDetectionActions}
+                <RecordBlockDecision {block} busy={decidingBlock || updatingTag} onundo={(button) => { if (onUndoBlock) void decideBlock(button, onUndoBlock); }} />
+            {/if}
+
             <!-- One decision and its alternative sit directly under the identification. Everything
                  else an owner can do waits behind More actions, so two buttons never compete with six. -->
             {#if hasOwnerDetectionActions}
@@ -1847,7 +1849,7 @@
                                 scientific_name: detection.scientific_name ?? null,
                                 common_name: detection.common_name ?? null
                             } as SearchResult)}
-                            disabled={updatingTag}
+                            disabled={updatingTag || decidingBlock}
                             class="btn btn-primary min-h-11 w-full min-w-0 max-w-full px-4 text-sm sm:w-auto sm:flex-none"
                             data-detection-confirm
                         >
@@ -1865,7 +1867,7 @@
                     <button
                         type="button"
                         onclick={() => showTagDropdown = !showTagDropdown}
-                        disabled={updatingTag}
+                        disabled={updatingTag || decidingBlock}
                         class="btn btn-secondary min-h-11 w-full min-w-0 max-w-full px-4 text-sm sm:w-auto sm:flex-none"
                         data-detection-pick
                     >
@@ -1909,49 +1911,35 @@
                                 <p class="text-xs text-muted">{scanStandingText}</p>
                             </li>
                         {/if}
-                        {#if detection.scientific_name}
+                        {#if hasOwnerDetectionActions && !isUnknownBirdLabel(detection.display_name)}
+                            <li data-detection-common-name>
+                                <CommonNameEditor
+                                    layout="row"
+                                    scientificName={detection.scientific_name}
+                                    commonName={detection.common_name}
+                                    onrenamed={applyCommonName}
+                                />
+                            </li>
+                        {/if}
+                        {#if canBlockSpecies}
                             <li>
+                                <!-- It reaches past this capture, so what it does is said under it before it is chosen. -->
                                 <button
                                     type="button"
-                                    onclick={() => {
-                                        commonNameOverrideInput = commonNameOverride ?? detection.common_name ?? '';
-                                        commonNameEditorOpen = !commonNameEditorOpen;
-                                    }}
-                                    aria-expanded={commonNameEditorOpen}
+                                    onclick={(event) => { if (onBlockSpecies) void decideBlock(event.currentTarget, () => onBlockSpecies(primaryName)); }}
+                                    disabled={decidingBlock || updatingTag}
+                                    aria-describedby="detection-block-effect"
                                     class="btn btn-ghost min-h-11 w-full justify-start rounded-none px-3 text-sm"
+                                    data-detection-block-species
                                 >
-                                    <span class="min-w-0 text-left wrap-anywhere">{$_('detection.common_name_override_edit', { default: 'Change the common name' })}</span>
+                                    <span class="min-w-0 text-left wrap-anywhere">{$_('dashboard.review_session.block_species', { default: 'Block this species' })}</span>
                                 </button>
-                                {#if commonNameEditorOpen}
-                                    <div class="flex flex-col gap-2 px-3 pb-3 sm:flex-row">
-                                        <input
-                                            type="text"
-                                            maxlength="120"
-                                            bind:value={commonNameOverrideInput}
-                                            disabled={commonNameOverrideSaving}
-                                            aria-label={$_('detection.common_name_override', { default: 'Common name' })}
-                                            class="input-base min-w-0 flex-1"
-                                        />
-                                        <button
-                                            type="button"
-                                            onclick={saveCommonNameOverride}
-                                            disabled={!commonNameOverrideInput.trim() || commonNameOverrideSaving}
-                                            class="btn btn-primary min-h-11 px-3 text-xs"
-                                        >
-                                            {commonNameOverrideSaving ? $_('common.saving') : $_('common.save')}
-                                        </button>
-                                        {#if commonNameOverride}
-                                            <button
-                                                type="button"
-                                                onclick={resetCommonNameOverride}
-                                                disabled={commonNameOverrideSaving}
-                                                class="btn btn-secondary min-h-11 px-3 text-xs"
-                                            >
-                                                {$_('detection.common_name_override_reset', { default: 'Use provider name' })}
-                                            </button>
-                                        {/if}
-                                    </div>
-                                {/if}
+                                <p id="detection-block-effect" class="px-3 pb-3 text-xs text-muted">
+                                    {$_('detection.block_species_effect', {
+                                        values: { species: primaryName },
+                                        default: 'This capture becomes Unknown bird and {species} goes on your blocked list, so new captures will not get that name. Captures already saved keep theirs.'
+                                    })}
+                                </p>
                             </li>
                         {/if}
                         <li>
@@ -1992,6 +1980,14 @@
                     stepAside
                 />
                 <p class={scanStandingText ? 'text-xs text-muted' : 'sr-only'} role="status" aria-live="polite" data-detection-scan-standing>{#if scanStandingText}<span class="font-semibold text-ink">{$_('detection.bird_scan.action', { default: 'Find more birds' })}:</span> {scanStandingText}{/if}</p>
+                <SecondOpinionPanel
+                    {detection}
+                    busy={updatingTag || snapshotApplyPending || Boolean(reclassifyProgress)}
+                    onusecandidate={(candidate, _displayName, modelId) => handleManualTag(
+                        { id: candidateRequestSpecies(candidate) },
+                        { modelId }
+                    )}
+                />
             {/if}
                 <!-- On a phone or tablet held upright the visit's frames come after the identification, so
                      the decision is read first; on their own dark ground, as under the photograph. -->
@@ -2316,8 +2312,15 @@
             label={$_('detection.record_label', { default: 'Record' })}
             onClose={onClose}
             closeData={{ 'data-detection-modal-close': true }}
+            startOnClose
             data-detection-modal-header
-        />
+        >
+            {#snippet actions()}
+                {#if authStore.hasOwnerAccess}
+                    <CaptureDiagnosticTrigger kind="bird" captureId={detection.frigate_event} />
+                {/if}
+            {/snippet}
+        </DialogHeader>
 
         <!-- From 1024px a record with a reference to read stands in two columns that each scroll: the
              photograph with the decision under it, and the reference beside them. A record with no

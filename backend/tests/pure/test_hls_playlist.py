@@ -9,10 +9,14 @@ from app.utils.hls import is_hls_asset, rewrite_hls_playlist
         "master.m3u8",
         "index-v1.m3u8",
         "index-v1-a1.m3u8",
+        "index-v1-a1-x3.m3u8",
+        "index-f1-v1-a1.m3u8",
         "init-v2.mp4",
         "init-v2-a3.mp4",
+        "init-v1-a1-x3.mp4",
         "seg-42-v2.m4s",
         "seg-42-v2-a3.m4s",
+        "seg-1-v1-a1-x3.m4s",
     ],
 )
 def test_expected_frigate_hls_assets_are_allowed(asset: str):

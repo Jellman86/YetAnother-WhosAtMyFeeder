@@ -1,10 +1,9 @@
 from fastapi import APIRouter, Depends, Request, Query, HTTPException, Path as ApiPath
 from fastapi.responses import Response
 import httpx
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone, tzinfo
 import structlog
 from pydantic import BaseModel, Field
-from typing import Literal
 from app.utils.diagnostic_redaction import safe_connection_error
 from app.services.audio.audio_service import audio_service
 from app.services.audio.heard_groups import (
@@ -17,10 +16,15 @@ from app.services.audio.heard_groups import (
 from app.repositories.visit_repository import VisitRepository
 from app.services.broadcaster import broadcaster
 from app.services.leaderboard_window import (
+    CustomWindowError,
     LEADERBOARD_SPAN_DESCRIPTION,
+    MAX_CUSTOM_RANGE_DAYS,
+    LeaderboardSpan,
     WindowMismatch,
+    last_24_hours_start,
     previous_window_is_complete,
     span_windows,
+    whole_days_start,
 )
 from app.services.weekday_hour_grid import weekday_hour_grid
 from app.config import settings
@@ -31,8 +35,17 @@ from app.database import get_db
 from app.repositories.audio_history_repository import AudioHistoryRepository, filter_names_a_source
 from app.utils.audio_source_identity import AudioSourceDirectory
 from app.repositories.detection_repository import DetectionRepository, match_audio_history_visual_events
+from app.utils.calendar_day import (
+    CALENDAR_DAY_HELP,
+    TODAY,
+    CalendarDay,
+    CalendarDayOrDatetime,
+    calendar_window,
+    resolve_calendar_day,
+)
 from app.utils.language import get_user_language
 from app.utils.timezone import calendar_timezone
+from app.services.owner_species_names import load_manual_common_name_overrides
 from app.utils.audio_localization import localize_audio_detections, scientific_names_known_as
 from app.utils.canonical_species import should_hide_species_label
 from app.utils.api_datetime import parse_storage_datetime, serialize_api_datetime
@@ -62,6 +75,14 @@ AUDIO_CONTEXT_RESPONSE_METADATA = {
         }
     }
 }
+
+
+HISTORY_DAYS_DESCRIPTION = (
+    "How far back to count when `start_date` is absent, ending at `end_date`, else now. `1`: the last 24 hours, "
+    "that local hour so far and the 23 before it. `2` or more: that many local calendar days, the last one "
+    "included, opening at local midnight in the zone `X-Timezone` names, else the instance's `TZ`, else UTC. "
+    "With an `end_date` that is a calendar day, `1` is that whole day."
+)
 
 
 class AudioVisibilityRequest(BaseModel):
@@ -162,6 +183,9 @@ class AudioDetectionResponse(BaseModel):
 
 class AudioHistoryDetectionResponse(AudioDetectionResponse):
     id: int
+    scientific_name: str | None = Field(
+        default=None, description="The species heard, for opening its details; null when BirdNET-Go sent none."
+    )
     matched_visual_event_id: str | None = None
 
 
@@ -209,6 +233,8 @@ class AudioSummaryResponse(BaseModel):
     # The window counted, which for a guest is the requested one narrowed to the shared history.
     window_start: str
     window_end: str
+    # Whether a guest's allowance moved window_start later than the request asks for.
+    window_shortened: bool = False
     total: int
     species_count: int
     source_count: int
@@ -230,7 +256,7 @@ class AudioSpeciesLeaderboardItemResponse(BaseModel):
 
 
 class AudioSpeciesLeaderboardResponse(BaseModel):
-    span: Literal["today", "day", "week", "month", "all"]
+    span: LeaderboardSpan
     window_start: str
     window_end: str
     # Whether a guest's allowance moved window_start later than the span asks for.
@@ -259,37 +285,108 @@ class AudioHistoryQuery(BaseModel):
     end_date: datetime
     public_start: datetime | None = None
     public_end: datetime | None = None
+    # Whether what is shared with a guest begins later than the window asked for.
+    shortened: bool = False
 
     @property
     def counted_end(self) -> datetime:
         """The last instant counted: the requested end, or the exclusive end of a guest's shared day."""
         return min(self.end_date, self.public_end) if self.public_end else self.end_date
 
+    @property
+    def reported_end(self) -> datetime:
+        """The end reported in summary/heatmap responses, never earlier than ``start_date``."""
+        return max(self.start_date, self.counted_end)
+
+
+def _resolve_audio_bound(
+    value: CalendarDay | datetime | None,
+    *,
+    is_end: bool,
+    now: datetime,
+    zone: tzinfo,
+) -> datetime | None:
+    if value is None:
+        return None
+    try:
+        if _is_calendar_day(value):
+            if is_end:
+                _, end_utc = calendar_window(None, value, now=now, zone=zone)
+                assert end_utc is not None
+                return end_utc.replace(tzinfo=timezone.utc)
+            start_utc, _ = calendar_window(value, None, now=now, zone=zone)
+            assert start_utc is not None
+            return start_utc.replace(tzinfo=timezone.utc)
+        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+    except (OverflowError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+def _is_calendar_day(value: CalendarDay | datetime | None) -> bool:
+    # Exact type, not isinstance: a datetime is a date too, and is an instant here.
+    return value == TODAY or type(value) is date
+
+
+def _days_start(days: int, end_date: CalendarDay | datetime | None, *, until: datetime, zone: tzinfo) -> datetime:
+    """Where ``days`` opens the window ending at ``until``: the Leaderboard's hour or midnight for that length."""
+    try:
+        if days == 1 and not _is_calendar_day(end_date):
+            start = last_24_hours_start(until=until, zone=zone)
+        else:
+            start = whole_days_start(days, until=until, zone=zone)
+    except (OverflowError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="Date is out of supported range") from exc
+    return start.replace(tzinfo=timezone.utc)
+
 
 def _history_window(
-    days: int, start_date: datetime | None, end_date: datetime | None, auth: AuthContext
+    days: int,
+    start_date: CalendarDay | datetime | None,
+    end_date: CalendarDay | datetime | None,
+    auth: AuthContext,
+    zone: tzinfo = timezone.utc,
 ) -> AudioHistoryQuery:
     now = datetime.now(timezone.utc)
-    resolved_end = end_date
+    resolved_end = _resolve_audio_bound(end_date, is_end=True, now=now, zone=zone)
     if resolved_end is None:
         resolved_end = now
-    elif resolved_end.tzinfo is None:
-        resolved_end = resolved_end.replace(tzinfo=timezone.utc)
 
-    resolved_start = start_date
+    resolved_start = _resolve_audio_bound(start_date, is_end=False, now=now, zone=zone)
     if resolved_start is None:
-        resolved_start = resolved_end - timedelta(days=days)
-    elif resolved_start.tzinfo is None:
-        resolved_start = resolved_start.replace(tzinfo=timezone.utc)
+        resolved_start = _days_start(days, end_date, until=resolved_end, zone=zone)
+
+    if start_date is not None and end_date is not None:
+        if resolved_start > resolved_end:
+            raise HTTPException(status_code=422, detail="start_date must be on or before end_date")
+        if _is_calendar_day(start_date) and _is_calendar_day(end_date):
+            start_d = resolve_calendar_day(start_date, now=now, zone=zone)
+            end_d = resolve_calendar_day(end_date, now=now, zone=zone)
+            if (end_d - start_d).days > MAX_CUSTOM_RANGE_DAYS:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"The end date must be at most {MAX_CUSTOM_RANGE_DAYS} days after the start date",
+                )
+        elif (resolved_end - resolved_start) > timedelta(days=MAX_CUSTOM_RANGE_DAYS + 1):
+            raise HTTPException(
+                status_code=422,
+                detail=f"The end date must be at most {MAX_CUSTOM_RANGE_DAYS} days after the start date",
+            )
+    elif start_date is not None and (resolved_end - resolved_start) > timedelta(days=3650):
+        raise HTTPException(status_code=422, detail="The date range must be at most 3650 days")
 
     public_start, public_end = (None, None) if auth.is_owner else public_events_window(now)
+    shortened = public_start is not None and public_start > resolved_start
     if not auth.is_owner:
         resolved_start = max(resolved_start, public_start)
         if public_end:
             resolved_end = min(resolved_end, public_end)
 
     return AudioHistoryQuery(
-        start_date=resolved_start, end_date=resolved_end, public_start=public_start, public_end=public_end
+        start_date=resolved_start,
+        end_date=resolved_end,
+        public_start=public_start,
+        public_end=public_end,
+        shortened=shortened,
     )
 
 
@@ -328,9 +425,10 @@ async def _names_known_as(
     if not (species and species.strip()) and not (search and search.strip()):
         return frozenset(), frozenset()
     heard = await repo.heard_scientific_names()
+    _, owner_names = await load_manual_common_name_overrides(repo.db, scientific_names=heard)
     return (
-        await scientific_names_known_as(species, lang, heard),
-        await scientific_names_known_as(search, lang, heard),
+        await scientific_names_known_as(species, lang, heard, owner_names=owner_names),
+        await scientific_names_known_as(search, lang, heard, owner_names=owner_names),
     )
 
 
@@ -373,9 +471,15 @@ async def get_recent_audio(
 @guest_rate_limit()
 async def get_audio_history(
     request: Request,
-    days: int = Query(default=30, ge=1, le=3650),
-    start_date: datetime | None = Query(default=None),
-    end_date: datetime | None = Query(default=None),
+    days: int = Query(default=30, ge=1, le=3650, description=HISTORY_DAYS_DESCRIPTION),
+    start_date: CalendarDayOrDatetime | None = Query(
+        default=None,
+        description=f"Inclusive start instant or first calendar day: {CALENDAR_DAY_HELP}",
+    ),
+    end_date: CalendarDayOrDatetime | None = Query(
+        default=None,
+        description=f"Inclusive end instant or last calendar day: {CALENDAR_DAY_HELP}",
+    ),
     species: str | None = Query(default=None, max_length=120),
     source: str | None = Query(default=None, max_length=120),
     search: str | None = Query(default=None, max_length=120),
@@ -388,7 +492,7 @@ async def get_audio_history(
     """Browse persisted BirdNET-Go detections separately from visual detections."""
     if only_hidden and not auth.is_owner:
         raise HTTPException(status_code=403, detail="Owner privileges required to view hidden audio detections")
-    window = _history_window(days, start_date, end_date, auth)
+    window = _history_window(days, start_date, end_date, auth, zone=calendar_timezone(request))
     lang = get_user_language(request) or "en"
     hide_sensor = not auth.is_owner and settings.public_access.enabled and not settings.public_access.show_camera_names
 
@@ -454,7 +558,6 @@ async def get_audio_history(
     await localize_audio_detections(result["items"], lang)
 
     for detection in result["items"]:
-        detection.pop("scientific_name", None)
         detection.pop("_mapping_keys", None)
         if hide_sensor:
             detection["sensor_id"] = None
@@ -467,9 +570,15 @@ async def get_audio_history(
 @guest_rate_limit()
 async def get_audio_summary(
     request: Request,
-    days: int = Query(default=30, ge=1, le=3650),
-    start_date: datetime | None = Query(default=None),
-    end_date: datetime | None = Query(default=None),
+    days: int = Query(default=30, ge=1, le=3650, description=HISTORY_DAYS_DESCRIPTION),
+    start_date: CalendarDayOrDatetime | None = Query(
+        default=None,
+        description=f"Inclusive start instant or first calendar day: {CALENDAR_DAY_HELP}",
+    ),
+    end_date: CalendarDayOrDatetime | None = Query(
+        default=None,
+        description=f"Inclusive end instant or last calendar day: {CALENDAR_DAY_HELP}",
+    ),
     species: str | None = Query(default=None, max_length=120),
     source: str | None = Query(default=None, max_length=120),
     search: str | None = Query(default=None, max_length=120),
@@ -480,7 +589,7 @@ async def get_audio_summary(
     """Summarise persisted BirdNET-Go detection history."""
     if only_hidden and not auth.is_owner:
         raise HTTPException(status_code=403, detail="Owner privileges required to view hidden audio detections")
-    window = _history_window(days, start_date, end_date, auth)
+    window = _history_window(days, start_date, end_date, auth, zone=calendar_timezone(request))
     lang = get_user_language(request) or "en"
     hide_sensor = not auth.is_owner and settings.public_access.enabled and not settings.public_access.show_camera_names
 
@@ -514,7 +623,8 @@ async def get_audio_summary(
         result["sources"] = []
         result["source_count"] = 0
     result["window_start"] = serialize_api_datetime(window.start_date)
-    result["window_end"] = serialize_api_datetime(window.counted_end)
+    result["window_end"] = serialize_api_datetime(window.reported_end)
+    result["window_shortened"] = window.shortened
 
     return result
 
@@ -539,9 +649,15 @@ class AudioActivityHeatmapResponse(BaseModel):
 @guest_rate_limit()
 async def get_audio_activity_heatmap(
     request: Request,
-    days: int = Query(default=30, ge=1, le=3650),
-    start_date: datetime | None = Query(default=None),
-    end_date: datetime | None = Query(default=None),
+    days: int = Query(default=30, ge=1, le=3650, description=HISTORY_DAYS_DESCRIPTION),
+    start_date: CalendarDayOrDatetime | None = Query(
+        default=None,
+        description=f"Inclusive start instant or first calendar day: {CALENDAR_DAY_HELP}",
+    ),
+    end_date: CalendarDayOrDatetime | None = Query(
+        default=None,
+        description=f"Inclusive end instant or last calendar day: {CALENDAR_DAY_HELP}",
+    ),
     species: str | None = Query(default=None, max_length=120),
     source: str | None = Query(default=None, max_length=120),
     search: str | None = Query(default=None, max_length=120),
@@ -557,7 +673,7 @@ async def get_audio_activity_heatmap(
     """Calls heard by weekday and hour in the viewer's time zone, over the summary's window and filters."""
     if only_hidden and not auth.is_owner:
         raise HTTPException(status_code=403, detail="Owner privileges required to view hidden audio detections")
-    window = _history_window(days, start_date, end_date, auth)
+    window = _history_window(days, start_date, end_date, auth, zone=calendar_timezone(request))
     lang = get_user_language(request) or "en"
     hide_sensor = not auth.is_owner and settings.public_access.enabled and not settings.public_access.show_camera_names
     if hide_sensor:
@@ -590,7 +706,7 @@ async def get_audio_activity_heatmap(
     grid = weekday_hour_grid(utc_quarter_hour_counts, calendar_timezone(request))
     return AudioActivityHeatmapResponse(
         window_start=serialize_api_datetime(window.start_date),
-        window_end=serialize_api_datetime(window.counted_end),
+        window_end=serialize_api_datetime(window.reported_end),
         total_count=grid.total_count,
         max_cell_count=grid.max_cell_count,
         cells=[
@@ -753,8 +869,16 @@ async def get_heard_groups(
 @guest_rate_limit()
 async def get_audio_species_leaderboard(
     request: Request,
-    span: Literal["today", "day", "week", "month", "all"] = Query(
+    span: LeaderboardSpan = Query(
         default="week", description=f"{LEADERBOARD_SPAN_DESCRIPTION} `all`: every stored call."
+    ),
+    start_date: CalendarDay | None = Query(
+        default=None,
+        description=f"First day (inclusive, required when `span` is `custom`): {CALENDAR_DAY_HELP}",
+    ),
+    end_date: CalendarDay | None = Query(
+        default=None,
+        description=f"Last day (inclusive, required when `span` is `custom`): {CALENDAR_DAY_HELP}",
     ),
     auth: AuthContext = Depends(require_public_audio),
 ):
@@ -768,13 +892,18 @@ async def get_audio_species_leaderboard(
     now = datetime.now(timezone.utc)
     public_cutoff, public_end = (None, None) if auth.is_owner else public_events_window(now)
     # The visual leaderboard's windows, so Seen, Heard and Both count the same stretch.
-    windows = span_windows(
-        span,
-        now=now,
-        zone=calendar_timezone(request),
-        floor=public_cutoff.replace(tzinfo=None) if public_cutoff is not None else None,
-        ceiling=public_end.replace(tzinfo=None) if public_end is not None else None,
-    )
+    try:
+        windows = span_windows(
+            span,
+            now=now,
+            zone=calendar_timezone(request),
+            start_date=start_date,
+            end_date=end_date,
+            floor=public_cutoff.replace(tzinfo=None) if public_cutoff is not None else None,
+            ceiling=public_end.replace(tzinfo=None) if public_end is not None else None,
+        )
+    except CustomWindowError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     window_start, window_end = windows.start, windows.end
     prev_start, prev_end = windows.prev_start, windows.prev_end
     lang = get_user_language(request) or "en"
@@ -819,7 +948,7 @@ async def get_audio_species_leaderboard(
     return {
         "span": span,
         "window_start": window_start.replace(tzinfo=timezone.utc).isoformat(),
-        "window_end": window_end.replace(tzinfo=timezone.utc).isoformat(),
+        "window_end": windows.reported_end.replace(tzinfo=timezone.utc).isoformat(),
         "window_shortened": windows.shortened,
         "previous_window_mismatch": windows.mismatch,
         "history_start": serialize_api_datetime(history_start) if history_start else None,

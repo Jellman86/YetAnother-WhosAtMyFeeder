@@ -83,3 +83,26 @@ test('daily analysis explains its dependency on Auto video analysis at the switc
     await expect(daily).toHaveAccessibleDescription('Daily runs pause while Auto video analysis is off. You can still start an analysis here.');
     await expect(daily).toBeEnabled();
 });
+
+test('the daily analysis start time is set in the server time zone and saved', async ({ page }) => {
+    const saves: Record<string, unknown>[] = [];
+    page.on('request', (request) => {
+        if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/settings') saves.push(request.postDataJSON());
+    });
+    await openSettings(page, { auto_analyze_unknowns: true, auto_analyze_unknowns_time: '02:00', instance_timezone: 'Europe/Moscow' });
+    await page.getByRole('link', { name: 'Storage & upkeep', exact: true }).click();
+    await openMoreOptions(page);
+
+    const time = page.getByLabel('Start time', { exact: true });
+    await expect(time).toHaveValue('02:00');
+    await expect(time).toHaveAccessibleDescription(/server's time zone, Europe\/Moscow\./);
+    await time.fill('04:30');
+    await time.blur();
+    await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await expect.poll(() => saves.length).toBe(1);
+    expect(saves[0].auto_analyze_unknowns_time).toBe('04:30');
+
+    // The time belongs to the switch: with the daily run off there is nothing to set.
+    await page.getByRole('switch', { name: 'Run automatically (daily)', exact: true }).click();
+    await expect(time).toHaveCount(0);
+});

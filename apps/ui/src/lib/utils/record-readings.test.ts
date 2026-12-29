@@ -33,6 +33,13 @@ describe('readingsReadKey', () => {
         expect(readingsReadKey(listRow, 7, true)).not.toBe(opened);
     });
 
+    it('reads again when the species is blocked, and once more when the block is undone (#1309)', () => {
+        const opened = readingsReadKey(listRow, undefined, true);
+        const blocked = { ...listRow, classification_input: { source: 'owner_species_rejection' } } as Detection;
+        expect(readingsReadKey(blocked, undefined, true)).not.toBe(opened);
+        expect(readingsReadKey({ ...blocked, classification_input: null }, undefined, true)).toBe(opened);
+    });
+
     it('does not read again for a change that cannot move the comparison', () => {
         const opened = readingsReadKey(listRow, undefined, true);
         expect(readingsReadKey({ ...listRow, is_favorite: true, ai_analysis: 'A note' }, undefined, true)).toBe(opened);
@@ -68,6 +75,20 @@ describe('withReadings', () => {
         expect(next.reading_agreement).toBe('agree');
         expect(next.snapshot_reading).toBeNull();
         expect(next.video_reading).toBeNull();
+    });
+
+    it('keeps video_reading for agreeing and non-disagreeing records while clearing snapshot_reading', () => {
+        const shown = { ...listRow, reading_agreement: 'disagree', snapshot_reading: snapshot, video_reading: video } as Detection;
+        const bullfinchVideo = { label: 'Eurasian bullfinch', scientific_name: 'Pyrrhula pyrrhula', common_name: 'Снегирь', score: 0.93 };
+        const next = withReadings(shown, {
+            ...listRow,
+            reading_agreement: 'agree',
+            snapshot_reading: null,
+            video_reading: bullfinchVideo
+        } as Detection);
+        expect(next.reading_agreement).toBe('agree');
+        expect(next.snapshot_reading).toBeNull();
+        expect(next.video_reading).toEqual(bullfinchVideo);
     });
 
     it('takes the finished video reading from the same answer as its comparison, and keeps owner edits', () => {

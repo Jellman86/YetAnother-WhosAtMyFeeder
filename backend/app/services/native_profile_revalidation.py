@@ -36,10 +36,10 @@ class RevalidationStatus(BaseModel):
     profile_fingerprint: str | None = None
     model_id: str | None = None
     provider: str | None = None
-    message: str = "No owner revalidation has run in this process."
+    message: str = "No owner revalidation has run since YA-WAMF started."
     started_at: str | None = None
     finished_at: str | None = None
-    approval_scope: Literal["process"] = "process"
+    approval_scope: Literal["process", "until_next_crash"] = "until_next_crash"
 
 
 class RevalidationProfile(BaseModel):
@@ -64,6 +64,7 @@ class RevalidationContext:
     cleanup: Callable[[], Awaitable[None]]
     execution_mode: str
     pressure: Callable[[], str | None] = lambda: None
+    retire_recovery: Callable[[dict[str, Any]], Awaitable[Any]] | None = None
 
 
 def current_context() -> RevalidationContext:
@@ -106,6 +107,7 @@ def current_context() -> RevalidationContext:
         cleanup,
         settings.classification.image_execution_mode,
         pressure,
+        classifier.retire_native_cpu_recovery,
     )
 
 
@@ -192,7 +194,7 @@ class NativeProfileRevalidation:
             evidence_reason is None
             and await asyncio.to_thread(context.policy.worker_approval, context.profile) is not None
         ):
-            reason = "This exact profile is approved in this process. Restart requires another explicit check."
+            reason = "This exact profile passed an owner check. It stays approved until it crashes again."
         if self._status.state == "succeeded" and (
             blocked or self._status.profile_fingerprint != context.policy._key(context.profile)
         ):
@@ -372,25 +374,56 @@ class NativeProfileRevalidation:
             if not self._same_context(context, current):
                 self._terminal("superseded", "The model or provider changed. No profile was released.")
             else:
-                self._status.state = "restoring"
-                self._status.message = (
-                    "The probe passed. Restoring isolated worker state while the profile stays blocked."
-                )
-                await asyncio.wait_for(context.restore(), timeout=30)
                 # Audit the completed diagnostic before granting process-local authority.
                 # If persistence/cancellation fails here, normal work is still blocked.
                 await self._audit("probe_passed")
                 current = await asyncio.to_thread(self._context_getter)
-                if not self._same_context(context, current) or not context.policy.release_after_revalidation(
-                    current.profile, token
-                ):
+                released_profile = deepcopy(current.profile)
+                released = self._same_context(context, current) and context.policy.release_after_revalidation(
+                    released_profile, token
+                )
+                if not released:
+                    self._status.state = "restoring"
+                    self._status.message = "The profile or saved incidents changed. Restoring isolated worker state while the profile stays blocked."
+                    await asyncio.wait_for(context.restore(), timeout=30)
                     self._terminal("superseded", "The profile or saved incidents changed. No profile was released.")
                 else:
-                    self._terminal(
-                        "succeeded",
-                        "This exact profile passed and is available in this process. Saved crash evidence remains; restart requires another explicit check.",
+                    self._status.state = "restoring"
+                    self._status.message = (
+                        "The probe passed. Retiring CPU recovery and restoring isolated worker state."
                     )
-                    return
+                    try:
+                        if context.retire_recovery is not None:
+                            await asyncio.wait_for(context.retire_recovery(released_profile), timeout=30)
+                        await asyncio.wait_for(context.restore(), timeout=30)
+                        after_restore = await asyncio.to_thread(self._context_getter)
+                        still_approved = (
+                            self._same_context(context, after_restore)
+                            and await asyncio.to_thread(context.policy.worker_approval, after_restore.profile)
+                            is not None
+                        )
+                    except BaseException:
+                        context.policy.revoke_revalidation(released_profile)
+                        raise
+                    if not still_approved:
+                        context.policy.revoke_revalidation(released_profile)
+                        self._terminal("superseded", "The profile or saved incidents changed. No profile was released.")
+                    else:
+                        saved = await asyncio.to_thread(context.policy.save_approval, released_profile)
+                        if saved == "withdrawn":
+                            context.policy.revoke_revalidation(released_profile)
+                            self._terminal(
+                                "superseded", "The profile crashed again while its check was saved. It stays blocked."
+                            )
+                        else:
+                            self._status.approval_scope = "until_next_crash" if saved == "saved" else "process"
+                            self._terminal(
+                                "succeeded",
+                                "This exact profile passed and is approved until it crashes again. Saved crash evidence remains."
+                                if saved == "saved"
+                                else "This exact profile passed and is approved until YA-WAMF restarts. The approval could not be saved; check that /config is writable.",
+                            )
+                            return
         except asyncio.CancelledError:
             self._terminal("cancelled", "Check cancelled after diagnostic cleanup. The profile remains blocked.")
         except Exception as error:

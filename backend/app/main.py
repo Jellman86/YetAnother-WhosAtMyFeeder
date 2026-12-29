@@ -28,6 +28,7 @@ from app.database import (
     get_db_pool_status,
     DatabasePoolTimeout,
 )
+from app.services.native_crash_quarantine import set_aside_shutdown_aborts
 from app.services.media_integrity_scan import (
     get_media_integrity_scan_status,
     run_media_integrity_scan,
@@ -35,7 +36,7 @@ from app.services.media_integrity_scan import (
 from app.version import compose_app_version, normalize_app_branch
 from app.models.classifier_reports import ClassifierHealthReport
 from app.services.mqtt_service import mqtt_service
-from app.services.service_connections import frigate_reachability
+from app.services.service_connections import current_frigate_reachability
 from app.services.classifier_service import (
     CLASSIFIER_ACCEL_PROBE_TTL_SECONDS,
     get_classifier,
@@ -58,6 +59,7 @@ from app.services.auto_video_classifier_service import auto_video_classifier
 from app.services.high_quality_snapshot_service import high_quality_snapshot_service
 from app.services.bird_scan_service import bird_scan_service
 from app.services.notification_dispatcher import notification_dispatcher
+from app.services.camera_health_monitor import camera_health_monitor
 from app.services.frigate_client import frigate_client
 from app.repositories.garden_repository import GardenRepository
 from app.routers import garden
@@ -99,6 +101,8 @@ from app.routers import (
 from app.config import settings, _expand_trusted_hosts
 from app.middleware.language import LanguageMiddleware
 from app.middleware.public_calendar import PublicCalendarMiddleware
+from app.utils.calendar_day import instance_timezone
+from app.utils.daily_schedule import DailySchedule
 from app.utils.tasks import create_background_task
 from app.services.history_retention import RetentionPaused, delete_aged_captures
 from app.utils.diagnostic_redaction import configured_secrets, redact_connection_error, safe_connection_error
@@ -108,7 +112,7 @@ from app.services.localized_names import start_background_refresh
 from app.services.startup_status import startup_status
 from app.ratelimit import limiter
 from app.auth import StreamAuth, get_stream_auth_context
-from app.auth import get_auth_context_with_legacy
+from app.auth import caller_is_owner, get_auth_context_with_legacy
 from app.auth import get_oauth_router_auth_context
 
 
@@ -219,17 +223,19 @@ event_processor: EventProcessor | None = None
 # Cleanup task control
 cleanup_task = None
 media_integrity_task = None
+unknown_analysis_task = None
 cleanup_running = True
 heartbeat_task = None
 accel_caps_task = None
 heartbeat_running = True
 CLEANUP_INTERVAL_HOURS = 24  # Run cleanup every 24 hours
+UNKNOWN_ANALYSIS_POLL_SECONDS = 30
 UNKNOWN_ANALYSIS_RETRY_SECONDS = 120
 UNKNOWN_ANALYSIS_MAX_RETRIES = 5
 
 
 async def _run_scheduled_unknown_analysis() -> bool:
-    """Run scheduled analysis; return whether Frigate readiness needs a retry."""
+    """Run scheduled analysis; return whether it could not start yet and needs a retry."""
     if not (settings.maintenance.auto_analyze_unknowns and settings.classification.auto_video_classification):
         return False
     try:
@@ -237,6 +243,12 @@ async def _run_scheduled_unknown_analysis() -> bool:
         if result.get("reason") == "frigate_unavailable":
             log.info(
                 "Scheduled unknown analysis waiting for Frigate", retry_after_seconds=UNKNOWN_ANALYSIS_RETRY_SECONDS
+            )
+            return True
+        if result.get("status") in {"deferred", "in_progress"}:
+            log.info(
+                "Scheduled unknown analysis waiting for other maintenance work",
+                retry_after_seconds=UNKNOWN_ANALYSIS_RETRY_SECONDS,
             )
             return True
         if result.get("accepted", 0) > 0:
@@ -247,17 +259,17 @@ async def _run_scheduled_unknown_analysis() -> bool:
 
 
 async def _retry_scheduled_unknown_analysis() -> None:
-    """Retry a startup Frigate outage without repeating unrelated cleanup work."""
+    """Retry the daily run while Frigate or other maintenance work is in the way, a bounded number of times."""
     for _ in range(UNKNOWN_ANALYSIS_MAX_RETRIES):
         if not cleanup_running or not settings.maintenance.auto_analyze_unknowns:
             return
         await asyncio.sleep(UNKNOWN_ANALYSIS_RETRY_SECONDS)
         if not cleanup_running or not await _run_scheduled_unknown_analysis():
             return
-    log.warning("Scheduled unknown analysis retries exhausted; next cleanup will try again")
+    log.warning("Scheduled unknown analysis retries exhausted; the next daily run will try again")
 
 
-async def run_cleanup():
+async def run_cleanup() -> None:
     """Execute cleanup of old detections and media cache."""
     try:
         now = datetime.now(timezone.utc)
@@ -332,12 +344,15 @@ async def run_cleanup():
         if deleted_share_links > 0:
             log.info("Video share-link cleanup completed", deleted_count=deleted_share_links)
 
-        # Scheduled analysis has its own bounded retry for Frigate startup races.
-        return await _run_scheduled_unknown_analysis()
+        # Per-capture diagnostic traces retention (14-day rolling window)
+        from app.services.capture_diagnostics_service import capture_diagnostics_service
+
+        pruned_traces = await capture_diagnostics_service.prune_older_than(days=14)
+        if pruned_traces > 0:
+            log.info("Capture diagnostic traces cleanup completed", deleted_count=pruned_traces)
 
     except Exception as e:
         log.error("Error during cleanup execution", error=str(e))
-        return False
 
 
 async def cleanup_scheduler():
@@ -346,8 +361,7 @@ async def cleanup_scheduler():
 
     # Run cleanup once on startup (handles missed cleanups from downtime)
     log.info("Running startup cleanup...")
-    if await run_cleanup():
-        await _retry_scheduled_unknown_analysis()
+    await run_cleanup()
 
     # Then run on fixed interval
     while cleanup_running:
@@ -359,8 +373,7 @@ async def cleanup_scheduler():
                 await asyncio.sleep(3600)  # check every hour
 
             if cleanup_running:
-                if await run_cleanup():
-                    await _retry_scheduled_unknown_analysis()
+                await run_cleanup()
 
         except asyncio.CancelledError:
             break
@@ -372,6 +385,32 @@ async def cleanup_scheduler():
             # Catch-all for anything else (unlikely but safe)
             log.critical("Cleanup task critical failure", error=str(e))
             await asyncio.sleep(3600)
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+async def unknown_analysis_scheduler(clock: Callable[[], datetime] = _utc_now) -> None:
+    """Analyse unknowns once a day at the owner's chosen time (#1357).
+
+    Separate from cleanup, which also runs at startup: this batch is heavy, so a restart must
+    neither start it nor move its time.
+    """
+    schedule = DailySchedule(settings.maintenance.auto_analyze_unknowns_time, now=clock(), zone=instance_timezone())
+    while cleanup_running:
+        try:
+            await asyncio.sleep(UNKNOWN_ANALYSIS_POLL_SECONDS)
+            if not cleanup_running:
+                break
+            if not schedule.take_due(settings.maintenance.auto_analyze_unknowns_time, now=clock()):
+                continue
+            if await _run_scheduled_unknown_analysis():
+                await _retry_scheduled_unknown_analysis()
+        except asyncio.CancelledError:
+            break
+        except Exception as e:
+            log.error("Unknown analysis schedule error", error=str(e))
 
 
 async def media_integrity_scheduler():
@@ -540,14 +579,16 @@ async def _start_heartbeat_scheduler_task(instance_id: str) -> None:
 
 
 async def _start_cleanup_scheduler_task() -> None:
-    global cleanup_task, media_integrity_task
+    global cleanup_task, media_integrity_task, unknown_analysis_task
     cleanup_task = create_background_task(cleanup_scheduler(), name="cleanup_scheduler")
     media_integrity_task = create_background_task(media_integrity_scheduler(), name="media_integrity_scheduler")
+    unknown_analysis_task = create_background_task(unknown_analysis_scheduler(), name="unknown_analysis_scheduler")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global cleanup_task, media_integrity_task, cleanup_running, heartbeat_task, heartbeat_running, accel_caps_task
+    global cleanup_task, media_integrity_task, unknown_analysis_task
+    global cleanup_running, heartbeat_task, heartbeat_running, accel_caps_task
     test_mode = _is_testing()
     from app.services.crop_process_session import open_crop_processes
 
@@ -559,6 +600,7 @@ async def lifespan(app: FastAPI):
     cleanup_running = True
     cleanup_task = None
     media_integrity_task = None
+    unknown_analysis_task = None
     heartbeat_running = not test_mode
     heartbeat_task = None
     accel_caps_task = None
@@ -571,6 +613,8 @@ async def lifespan(app: FastAPI):
         # Keep tests fast and deterministic: skip migrations + external/background services.
         log.info("Test mode enabled: skipping DB init and background services startup")
     else:
+        # Before anything can start a worker, which reads these records first.
+        await asyncio.to_thread(set_aside_shutdown_aborts)
         await _run_lifecycle_phase(
             app,
             "db_init",
@@ -615,12 +659,21 @@ async def lifespan(app: FastAPI):
             startup_phase="database",
             startup_progress=70,
         )
+        from app.services.species_catalog_overrides import warm_owner_names_cache
         from app.services.species_catalog_resolver import species_catalog_resolver
 
         await _run_lifecycle_phase(
             app,
             "bird_output_groups_init",
             lambda: asyncio.to_thread(species_catalog_resolver.warm_output_groups),
+            fatal=False,
+            startup_phase="database",
+            startup_progress=70,
+        )
+        await _run_lifecycle_phase(
+            app,
+            "owner_species_names_init",
+            lambda: asyncio.to_thread(warm_owner_names_cache),
             fatal=False,
             startup_phase="database",
             startup_progress=70,
@@ -637,6 +690,14 @@ async def lifespan(app: FastAPI):
             app,
             "notification_dispatcher_start",
             notification_dispatcher.start,
+            fatal=False,
+            startup_phase="starting_services",
+            startup_progress=76,
+        )
+        await _run_lifecycle_phase(
+            app,
+            "camera_health_monitor_start",
+            camera_health_monitor.start,
             fatal=False,
             startup_phase="starting_services",
             startup_progress=76,
@@ -794,9 +855,11 @@ async def lifespan(app: FastAPI):
 
     # Shutdown
     from app.services.audio.source_backfill import stop_audio_source_backfill
+    from app.services.frigate_event_availability import frigate_event_availability
 
     # Before anything closes the database it writes to.
     await stop_audio_source_backfill(audio_source_backfill_task)
+    await frigate_event_availability.clear()
     if revalidation_task is not None:
         revalidation_task.cancel()
         try:
@@ -831,6 +894,12 @@ async def lifespan(app: FastAPI):
             await media_integrity_task
         except asyncio.CancelledError:
             pass
+    if unknown_analysis_task and not test_mode:
+        unknown_analysis_task.cancel()
+        try:
+            await unknown_analysis_task
+        except asyncio.CancelledError:
+            pass
     if not test_mode:
         from app.services.garden_motion import garden_motion_service
         from app.services.garden_automatic_review import garden_automatic_review_service
@@ -846,6 +915,7 @@ async def lifespan(app: FastAPI):
         # accepted into a service that has already shut down.
         await _run_lifecycle_phase(app, "mqtt_service_stop", mqtt_service.stop, fatal=False)
         await _run_lifecycle_phase(app, "notification_dispatcher_stop", notification_dispatcher.stop, fatal=False)
+        await _run_lifecycle_phase(app, "camera_health_monitor_stop", camera_health_monitor.stop, fatal=False)
         await _run_lifecycle_phase(app, "media_storage_stop", media_storage_service.stop, fatal=False)
         await _run_lifecycle_phase(app, "high_quality_snapshot_stop", high_quality_snapshot_service.stop, fatal=False)
         await _run_lifecycle_phase(app, "bird_scan_stop", bird_scan_service.stop, fatal=False)
@@ -864,6 +934,9 @@ async def lifespan(app: FastAPI):
         from app.services.native_profile_revalidation import native_profile_revalidation
 
         await _run_lifecycle_phase(app, "native_revalidation_stop", native_profile_revalidation.shutdown, fatal=False)
+        from app.services.second_opinion_service import second_opinion_service
+
+        await _run_lifecycle_phase(app, "second_opinion_shutdown", second_opinion_service.shutdown, fatal=False)
         await _run_lifecycle_phase(app, "classifier_shutdown", shutdown_classifier, fatal=False)
         from app.services.crop_process_session import close_crop_processes
 
@@ -1324,6 +1397,7 @@ def build_health_payload(files: HealthFileReadings) -> dict[str, object]:
     startup_started_at = getattr(app.state, "startup_started_at", None)
     classifier_health = files["ml"]
     mqtt_health = mqtt_service.get_status()
+    frigate_api = current_frigate_reachability()
     video_health = auto_video_classifier.get_status()
     high_quality_snapshot_health = high_quality_snapshot_service.get_status()
     notification_dispatch_health = notification_dispatcher.get_status()
@@ -1372,7 +1446,7 @@ def build_health_payload(files: HealthFileReadings) -> dict[str, object]:
             "kept_copies": media_cache.kept_copies_count,
         },
         "mqtt": mqtt_health,
-        "frigate_api": {"state": frigate_reachability.state, "last_failure": frigate_reachability.last_failure},
+        "frigate_api": {"state": frigate_api.state, "last_failure": frigate_api.last_failure},
         "video_classifier": video_health,
         "high_quality_snapshots": high_quality_snapshot_health,
         "notification_dispatcher": notification_dispatch_health,
@@ -1409,17 +1483,30 @@ def build_health_payload(files: HealthFileReadings) -> dict[str, object]:
         or not media_cache.available
         # No new detection can arrive without the broker, and none can be saved without Frigate.
         or mqtt_health.get("connection_state") in {"disconnected", "not_configured"}
-        or frigate_reachability.state == "unreachable"
+        or frigate_api.state == "unreachable"
     ):
         health["status"] = "degraded"
 
     return health
 
 
+# What `/health` tells a caller who isn't the owner: whether the app works, never how busy the
+# computer is or what the cameras saw. New report fields stay with the owner unless listed here.
+_VISITOR_HEALTH_FIELDS = (
+    "status",
+    "service",
+    "version",
+    "startup_warnings",
+    "startup_instance_id",
+    "startup_started_at",
+)
+
+
 @app.get("/health")
-async def health_check(response: Response) -> dict[str, object]:
+async def health_check(response: Response, is_owner: bool = Depends(caller_is_owner)) -> dict[str, object]:
     response.headers["Cache-Control"] = "no-store, max-age=0"
-    return await collect_health_payload()
+    health = await collect_health_payload()
+    return health if is_owner else {field: health[field] for field in _VISITOR_HEALTH_FIELDS}
 
 
 @app.get("/ready", response_model=ReadinessResponse)

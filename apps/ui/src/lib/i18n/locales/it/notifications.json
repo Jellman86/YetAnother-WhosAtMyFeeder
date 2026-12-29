@@ -42,6 +42,7 @@
   "group_yesterday": "Ieri",
   "group_older": "Meno recenti",
   "count_events": "{count, plural, one {notifica} other {notifiche}}",
+  "count_jobs": "{count, plural, one {processo} other {processi}}",
   "count_unread": "non letti",
   "empty_title": "Non è ancora successo nulla",
   "empty_body": "Le visite compaiono qui appena il classificatore le nomina, e le attività in background mentre sono in corso. Prima le più recenti.",
@@ -54,6 +55,8 @@
   "filter_group": "Filtra notifiche",
   "count_unread_unit": "{count, plural, one {non letta} other {non lette}}",
   "cleared": "{count, plural, one {# notifica cancellata.} other {# notifiche cancellate.}}",
+  "cleared_jobs": "{count, plural, one {# processo completato cancellato.} other {# processi completati cancellati.}}",
+  "cleared_notifications_and_jobs": "Cancellati {notifications, plural, one {# notifica} other {# notifiche}} e {jobs, plural, one {# processo completato} other {# processi completati}}.",
   "owner_only_note": "Le attività in background e gli eventi di stato e di sistema sono mostrati solo a te, non ai visitatori.",
   "system_health_cause": {
     "mqtt_down": "Il broker MQTT non è connesso, quindi non possono arrivare nuovi rilevamenti.",

@@ -181,3 +181,42 @@ def test_invalid_or_unbounded_recording_metadata_skips_nothing(bad):
     from app.services.garden_motion_policy import skipped_backlog_windows
 
     assert skipped_backlog_windows(bad, cursor=100.0, now=3000.0) == 0
+
+
+def test_ambient_motion_floor_stays_off_for_quiet_sparse_or_constant_cameras():
+    from app.services.garden_motion_policy import ambient_motion_floor
+
+    now = 5000.0
+    # Quiet camera: only 15 segments with motion.
+    quiet = [recording(4400 + i * 20, motion=20 + i) for i in range(15)]
+    assert ambient_motion_floor(quiet, now=now) == 0.0
+    # Single long merged record has only 1 distinct segment.
+    assert ambient_motion_floor([recording(4400, end=4970, motion=50)], now=now) == 0.0
+    # Continuous but constant synthetic motion values (no variance above median).
+    constant = [recording(4400 + i * 10, motion=5) for i in range(58)]
+    assert ambient_motion_floor(constant, now=now) == 0.0
+    # Short segments covering < 360 s despite >= 36 segments.
+    short_coverage = [recording(4400 + i * 10, end=4400 + i * 10 + 5, motion=10 + i) for i in range(40)]
+    assert ambient_motion_floor(short_coverage, now=now) == 0.0
+
+
+def test_ambient_motion_floor_filters_continuous_noise_while_keeping_animal_peaks():
+    from app.services.garden_motion_policy import (
+        ambient_motion_floor,
+        latest_completed_motion_end,
+        recording_queue,
+    )
+
+    now = 5000.0
+    # 58 continuous 10 s segments: ambient noise 20..65 plus two clear animal spikes (220, 340).
+    records = [recording(4400 + i * 10, motion=20 + (i % 45)) for i in range(58)]
+    records[20]["motion"] = 220
+    records[45]["motion"] = 340
+
+    floor = ambient_motion_floor(records, now=now)
+    assert 50.0 <= floor <= 65.0
+    queued = recording_queue(records, after=4400.0, now=now, min_motion=floor)
+    assert (4600.0, 4610.0) in queued
+    assert (4850.0, 4860.0) in queued
+    assert len(queued) <= 15
+    assert latest_completed_motion_end(records, after=4400.0, now=now) == 4980.0

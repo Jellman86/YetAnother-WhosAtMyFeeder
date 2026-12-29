@@ -292,6 +292,29 @@ async def test_a_visit_renamed_to_a_kept_bird_after_it_arrived_moves_to_garden()
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("asked_by_owner", [False, True])
+async def test_open_pages_are_told_when_a_new_name_moves_the_visit_to_garden(asked_by_owner):
+    """Every rename announces the visit as visible first; a page left there offers a move that fails."""
+    from app.services.detection_service import DetectionService
+
+    event_id = await renamed_record("domestic-route-told", "Phasianus colchicus")
+    chicken = {"scientific_name": "Gallus gallus", "common_name": "Red Junglefowl", "taxa_id": 3632}
+    service = DetectionService(MagicMock())
+    told = AsyncMock()
+    with (
+        patch("app.services.detection_service.taxonomy_service.get_names", new=AsyncMock(return_value=chicken)),
+        patch.object(service, "broadcaster", MagicMock(broadcast=told)),
+        patch.object(DetectionService, "is_known_nonbird", new=AsyncMock(return_value=False)),
+    ):
+        assert await service.apply_video_result(event_id, "Gallus gallus", 0.99, 7, manual_tagged=asked_by_owner)
+
+    assert await hidden(event_id) == 1
+    updates = [call.args[0]["data"] for call in told.await_args_list if call.args[0]["type"] == "detection_updated"]
+    assert [(bool(data["is_hidden"]), data["moved_to_garden"]) for data in updates] == [(False, False), (True, True)]
+    assert updates[-1]["scientific_name"] == "Gallus gallus"
+
+
+@pytest.mark.asyncio
 async def test_a_name_the_owner_confirmed_is_never_moved_automatically():
     from app.services.garden_domestic_service import garden_domestic_service
 

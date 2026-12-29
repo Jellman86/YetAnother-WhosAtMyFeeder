@@ -35,6 +35,8 @@ class AuthStore {
     statusLoaded = $state(false);
     statusHealthy = $state(false);
     statusLoading = $state(false);
+    private _statusPromise: Promise<void> | null = null;
+    private _statusRequestId = 0;
     token = $state(getAuthToken());
     httpsWarning = $state(false);
     forceLogin = $state(false);
@@ -129,74 +131,88 @@ class AuthStore {
     }
 
     async loadStatus(): Promise<void> {
-        if (this.statusLoading) return;
+        if (this._statusPromise) return this._statusPromise;
+        return this._runLoadStatus();
+    }
+
+    private _runLoadStatus(): Promise<void> {
+        const requestId = ++this._statusRequestId;
         this.statusLoading = true;
-        try {
-            const status = await fetchAuthStatus();
-            this.authRequired = status.auth_required;
-            this.publicAccessEnabled = status.public_access_enabled;
-            this.publicAccessRateLimitPerMinute = normalizeGuestRateLimit(status.public_access_rate_limit_per_minute);
-            this.publicAccessShowAiConversation = status.public_access_show_ai_conversation ?? false;
-            this.publicAccessShowAudio = status.public_access_show_audio ?? true;
-            this.publicAccessShowSnapshots = status.public_access_show_snapshots ?? true;
-            this.publicAccessShowClips = status.public_access_show_clips ?? true;
-            this.gardenAnimalsEnabled = status.garden_animals_enabled ?? false;
-            this.publicAccessAllowClipDownloads = status.public_access_allow_clip_downloads ?? false;
-            this.needsInitialSetup = status.needs_initial_setup ?? false;
-            this.isAuthenticated = status.is_authenticated;
-            if (this.token && status.is_authenticated) {
-                // Media loads with the session cookie, not a token in the URL. A browser
-                // that signed in before the cookie existed still needs one attached.
-                void createSessionCookie().catch(() => undefined);
+        const run = (async () => {
+            try {
+                const status = await fetchAuthStatus();
+                if (requestId !== this._statusRequestId) return;
+                this.authRequired = status.auth_required;
+                this.publicAccessEnabled = status.public_access_enabled;
+                this.publicAccessRateLimitPerMinute = normalizeGuestRateLimit(status.public_access_rate_limit_per_minute);
+                this.publicAccessShowAiConversation = status.public_access_show_ai_conversation ?? false;
+                this.publicAccessShowAudio = status.public_access_show_audio ?? true;
+                this.publicAccessShowSnapshots = status.public_access_show_snapshots ?? true;
+                this.publicAccessShowClips = status.public_access_show_clips ?? true;
+                this.gardenAnimalsEnabled = status.garden_animals_enabled ?? false;
+                this.publicAccessAllowClipDownloads = status.public_access_allow_clip_downloads ?? false;
+                this.needsInitialSetup = status.needs_initial_setup ?? false;
+                this.isAuthenticated = status.is_authenticated;
+                if (this.token && status.is_authenticated) {
+                    // Media loads with the session cookie, not a token in the URL. A browser
+                    // that signed in before the cookie existed still needs one attached.
+                    void createSessionCookie().catch(() => undefined);
+                }
+                this.username = status.username ?? null;
+                this.avatarVersion = status.avatar_version ?? null;
+                this.httpsWarning = status.https_warning ?? false;
+                this.birdnetEnabled = status.birdnet_enabled ?? false;
+                this.llmEnabled = status.llm_enabled ?? false;
+                this.llmReady = status.llm_ready ?? false;
+                this.ebirdEnabled = status.ebird_enabled ?? false;
+                this.ebirdDefaultRadiusKm = status.ebird_default_radius_km ?? 25;
+                this.inaturalistEnabled = status.inaturalist_enabled ?? false;
+                this.enrichmentMode = status.enrichment_mode ?? "per_enrichment";
+                this.enrichmentSingleProvider = status.enrichment_single_provider ?? "wikipedia";
+                this.enrichmentSummarySource = status.enrichment_summary_source ?? "wikipedia";
+                this.enrichmentSightingsSource = status.enrichment_sightings_source ?? "disabled";
+                this.enrichmentSeasonalitySource = status.enrichment_seasonality_source ?? "disabled";
+                this.enrichmentRaritySource = status.enrichment_rarity_source ?? "disabled";
+                this.enrichmentLinksSources = status.enrichment_links_sources ?? ["wikipedia", "inaturalist"];
+                this.displayCommonNames = status.display_common_names ?? true;
+                this.scientificNamePrimary = status.scientific_name_primary ?? false;
+                this.liveAnnouncements = status.accessibility_live_announcements ?? true;
+                this.highContrast = status.accessibility_high_contrast ?? false;
+                this.dyslexiaFont = status.accessibility_dyslexia_font ?? false;
+                this.reducedMotion = status.accessibility_reduced_motion ?? false;
+                this.locationWeatherUnitSystem = resolveWeatherUnitSystem(
+                    status.location_weather_unit_system,
+                    status.location_temperature_unit
+                );
+                this.locationTemperatureUnit = getTemperatureUnitForSystem(this.locationWeatherUnitSystem);
+                this.dateFormat = status.date_format ?? "locale";
+                this.timeFormat = status.time_format ?? "locale";
+                this.explorerView = status.appearance_explorer_view === 'list' ? 'list' : 'cards';
+                this.statusHealthy = true;
+                this.staleTracker.touch();
+            } catch (err) {
+                if (requestId !== this._statusRequestId) return;
+                console.error('Failed to load auth status', err);
+                // Fail closed on auth-status errors so owner-only UI never leaks.
+                this.authRequired = true;
+                this.publicAccessEnabled = false;
+                this.publicAccessShowAiConversation = false;
+                this.publicAccessAllowClipDownloads = false;
+                this.isAuthenticated = false;
+                this.username = null;
+                this.statusHealthy = false;
+            } finally {
+                if (requestId === this._statusRequestId) {
+                    this.token = getAuthToken();
+                    this.statusLoaded = true;
+                    this.statusLoading = false;
+                    this._statusPromise = null;
+                    this.noteSession();
+                }
             }
-            this.username = status.username ?? null;
-            this.avatarVersion = status.avatar_version ?? null;
-            this.httpsWarning = status.https_warning ?? false;
-            this.birdnetEnabled = status.birdnet_enabled ?? false;
-            this.llmEnabled = status.llm_enabled ?? false;
-            this.llmReady = status.llm_ready ?? false;
-            this.ebirdEnabled = status.ebird_enabled ?? false;
-            this.ebirdDefaultRadiusKm = status.ebird_default_radius_km ?? 25;
-            this.inaturalistEnabled = status.inaturalist_enabled ?? false;
-            this.enrichmentMode = status.enrichment_mode ?? "per_enrichment";
-            this.enrichmentSingleProvider = status.enrichment_single_provider ?? "wikipedia";
-            this.enrichmentSummarySource = status.enrichment_summary_source ?? "wikipedia";
-            this.enrichmentSightingsSource = status.enrichment_sightings_source ?? "disabled";
-            this.enrichmentSeasonalitySource = status.enrichment_seasonality_source ?? "disabled";
-            this.enrichmentRaritySource = status.enrichment_rarity_source ?? "disabled";
-            this.enrichmentLinksSources = status.enrichment_links_sources ?? ["wikipedia", "inaturalist"];
-            this.displayCommonNames = status.display_common_names ?? true;
-            this.scientificNamePrimary = status.scientific_name_primary ?? false;
-            this.liveAnnouncements = status.accessibility_live_announcements ?? true;
-            this.highContrast = status.accessibility_high_contrast ?? false;
-            this.dyslexiaFont = status.accessibility_dyslexia_font ?? false;
-            this.reducedMotion = status.accessibility_reduced_motion ?? false;
-            this.locationWeatherUnitSystem = resolveWeatherUnitSystem(
-                status.location_weather_unit_system,
-                status.location_temperature_unit
-            );
-            this.locationTemperatureUnit = getTemperatureUnitForSystem(this.locationWeatherUnitSystem);
-            this.dateFormat = status.date_format ?? "locale";
-            this.timeFormat = status.time_format ?? "locale";
-            this.explorerView = status.appearance_explorer_view === 'list' ? 'list' : 'cards';
-            this.statusHealthy = true;
-            this.staleTracker.touch();
-        } catch (err) {
-            console.error('Failed to load auth status', err);
-            // Fail closed on auth-status errors so owner-only UI never leaks.
-            this.authRequired = true;
-            this.publicAccessEnabled = false;
-            this.publicAccessShowAiConversation = false;
-            this.publicAccessAllowClipDownloads = false;
-            this.isAuthenticated = false;
-            this.username = null;
-            this.statusHealthy = false;
-        } finally {
-            this.token = getAuthToken();
-            this.statusLoaded = true;
-            this.statusLoading = false;
-            this.noteSession();
-        }
+        })();
+        this._statusPromise = run;
+        return run;
     }
 
     async refreshIfStale(): Promise<void> {
@@ -231,13 +247,14 @@ class AuthStore {
         await this.loadStatus();
     }
 
-    handleAuthError() {
+    handleAuthError(): Promise<void> {
         setAuthToken(null);
         this.token = null;
         this.isAuthenticated = false;
         this.noteSession(true);
-        // Refresh status to see if auth requirements changed (e.g. auth enabled)
-        this.loadStatus();
+        // Always start a fresh status check so callers awaiting this or loadStatus()
+        // see the updated auth requirements (for example when auth was just enabled).
+        return this._runLoadStatus();
     }
 }
 

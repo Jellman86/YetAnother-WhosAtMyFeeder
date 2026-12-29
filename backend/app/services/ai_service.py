@@ -426,6 +426,29 @@ class AIService:
 
         return AIAnalysisError("Unsupported AI provider.", http_status_hint=400)
 
+    async def analyze_images(
+        self,
+        prompt: str,
+        images: list[tuple[bytes, str]],
+        feature: str = "analysis",
+    ) -> Optional[str] | AIAnalysisError:
+        """Send a custom prompt and one or more (bytes, mime_type) images to the configured vision LLM."""
+        if not settings.llm.enabled or not settings.llm.api_key:
+            return AIAnalysisError("AI Analysis is disabled or API key is missing.", http_status_hint=400)
+        valid_images = [(img, mime) for img, mime in images if img]
+        if not valid_images:
+            return AIAnalysisError("No image data available for AI analysis.", http_status_hint=400)
+
+        if settings.llm.provider == "gemini":
+            return await self._analyze_gemini_prompt(prompt, valid_images, feature=feature)
+        if settings.llm.provider == "openai":
+            return await self._analyze_openai_prompt(prompt, valid_images, feature=feature)
+        if settings.llm.provider == "claude":
+            return await self._analyze_claude_prompt(prompt, valid_images, feature=feature)
+        if settings.llm.provider == "openrouter":
+            return await self._analyze_openrouter_prompt(prompt, valid_images, feature=feature)
+        return AIAnalysisError("Unsupported AI provider.", http_status_hint=400)
+
     async def chat_detection(self, prompt: str) -> Optional[str]:
         """Send a text-only prompt for follow-up conversation."""
         if not settings.llm.enabled or not settings.llm.api_key:

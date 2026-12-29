@@ -13,6 +13,7 @@
     import { outlineGuides, treeKeyAction } from '../taxonomy/tree-navigation';
     import type { TaxonFactsStore } from '../utils/taxon-facts.svelte';
     import { portal } from '../utils/portal';
+    import { registerModalHistory } from '../utils/modal-history';
     import { isHoverPointer, isKeyboardFocus, TaxonPeek } from '../utils/taxon-peek.svelte';
     import TaxonCard from './TaxonCard.svelte';
     import TaxonMarker from './TaxonMarker.svelte';
@@ -43,6 +44,8 @@
     }
 
     let { lineage, facts, subject = 'bird', onclose }: Props = $props();
+
+    onMount(() => registerModalHistory(() => onclose()));
 
     type Mode = 'tree' | 'fan' | 'outline';
     const MODE_KEY = 'yawamf_family_tree_mode';

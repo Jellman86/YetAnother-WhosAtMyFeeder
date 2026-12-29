@@ -3,12 +3,14 @@
     import Separator from './Separator.svelte';
     import DialogCloseButton from './DialogCloseButton.svelte';
     import ClassificationSource from './ClassificationSource.svelte';
-    import { onDestroy, tick, untrack } from 'svelte';
+    import { onDestroy, onMount, tick, untrack } from 'svelte';
     import { fetchFeederSpecies, fetchSnapshotCandidates, getSnapshotUrl, getThumbnailUrl, searchSpecies, updateCountedBird } from '../api';
     import type { BirdObservation, Detection, SearchResult, SnapshotCandidate } from '../api';
     import FrameStrip from './FrameStrip.svelte';
     import CountedBirds from './CountedBirds.svelte';
     import MediaImage from './MediaImage.svelte';
+    import SecondOpinionPanel from './record/SecondOpinionPanel.svelte';
+    import { candidateRequestSpecies } from '../utils/second-opinion';
     import { birdNames } from '../naming';
     import { settingsStore } from '../stores/settings.svelte';
     import { authStore } from '../stores/auth.svelte';
@@ -41,6 +43,7 @@
     import { formatDate, formatTime } from '../utils/datetime';
     import { trapFocus } from '../utils/focus-trap';
     import { lockDocumentScroll } from '../utils/document-scroll-lock';
+    import { registerModalHistory } from '../utils/modal-history';
     import { portal } from '../utils/portal';
     import { SCORE_TEXT_ON_MEDIA, scoreBand } from '../utils/score-tone';
     import { findMatchingFullFrameCandidate, sameFrameCropCandidates } from '../utils/detection-evidence';
@@ -64,7 +67,8 @@
         onidentify: (
             detection: Detection,
             species: string,
-            followUp?: (undoToken: string | null) => Promise<void>
+            followUp?: (undoToken: string | null) => Promise<void>,
+            modelId?: string | null
         ) => Promise<string | null | void> | void;
         onhide: (detection: Detection) => Promise<string | null | void> | void;
         /** Block the suggested species and return the capture with its name cleared. */
@@ -264,7 +268,7 @@
     const canPeek = $derived(!showingInspection && Boolean(photograph?.crop_box) && wholeSceneSources.length > 0);
     const wholeScene = new WholeScenePeek(() => canPeek);
     let search = $state('');
-    let busy = $state(false);
+    let deciding = $state(false);
     let dialogEl = $state<HTMLElement | null>(null);
 
     // The queue is captured once on open: items resolving underneath would move the
@@ -587,8 +591,10 @@
     });
     onDestroy(wholeScene.destroy);
 
+    // Register modal history before locking scroll so pushState snapshots the page's real scrollY.
+    onMount(() => registerModalHistory(() => onclose()));
     // The page behind holds still, and its scrollbars go, while the queue covers it.
-    $effect(() => lockDocumentScroll());
+    onMount(() => lockDocumentScroll());
 
     $effect(() => {
         if (!dialogEl) return;
@@ -679,38 +685,93 @@
             default: '{count, plural, one {It comes after the others next time.} other {They come after the others next time.}}'
         });
     });
+    // A record opened from here and closed again may still be waiting for the answer to its block or
+    // Undo, so the capture takes no second decision, and its Undo is not sent twice, until it lands.
+    const unansweredEvents = $derived(new Set(writes.filter((write) => write.settledAt === null).map((write) => write.eventId)));
+    const busy = $derived(deciding || (session.current !== null && unansweredEvents.has(session.current.frigate_event)));
+    const undoBusy = $derived(busy || (lastDecision !== null && unansweredEvents.has(lastDecision.eventId)));
     const canUndo = $derived(
         Boolean(lastDecision?.undoToken && onundo) && (undoStatus === 'ready' || undoStatus === 'working' || undoStatus === 'failed')
     );
 
     async function undoLastDecision(): Promise<void> {
         const decision = lastDecision;
-        if (!decision?.undoToken || !onundo || busy) return;
+        if (!decision?.undoToken || !onundo || undoBusy) return;
         // From the walkthrough as it was before the decision: the capture is there whatever happened since.
         const decidedCapture = decision.before.items.find((item) => item.frigate_event === decision.eventId);
         if (!decidedCapture) return;
-        busy = true;
+        deciding = true;
         undoStatus = 'working';
         try {
-            const restored = await onundo(decidedCapture, decision.undoToken);
-            walkState = returnTo(decision.before, decision.eventId, { ...decidedCapture, ...restored });
-            // Undone, the block no longer keeps the capture open: the reading decides again whether it waits.
-            if (decision.kind === 'blocked') blockedHere = withoutEvent(blockedHere, decision.eventId);
-            lastDecision = { ...decision, undoToken: null };
-            undoStatus = 'undone';
+            showUndone(decision, decidedCapture, await onundo(decidedCapture, decision.undoToken));
             await tick();
             // The Undo button has gone; the capture's own decision area takes the focus.
             reasonElement?.focus({ preventScroll: true });
         } catch (error) {
             if (error instanceof UndoRefusedError) {
-                lastDecision = { ...decision, undoToken: null };
-                undoStatus = error.reason === 'decision_changed' ? 'changed' : 'unavailable';
+                undoRefused(decision, error);
             } else {
                 undoStatus = 'failed';
             }
         } finally {
-            busy = false;
+            deciding = false;
         }
+    }
+
+    function showUndone(decision: LastDecision, decidedCapture: Detection, restored: Detection): void {
+        walkState = returnTo(decision.before, decision.eventId, { ...decidedCapture, ...restored });
+        // Undone, the block no longer keeps the capture open: the reading decides again whether it waits.
+        if (decision.kind === 'blocked') blockedHere = withoutEvent(blockedHere, decision.eventId);
+        lastDecision = { ...decision, undoToken: null };
+        undoStatus = 'undone';
+    }
+
+    /** The capture in hand, blocked: it stays open as Unknown bird for a name, with the block's Undo. */
+    function showBlocked(current: Detection, before: ReviewSession, { capture, undoToken }: BlockedCapture): void {
+        const species = $birdNames(current, settingsStore.displayCommonNames, settingsStore.scientificNamePrimary).primary
+            || current.display_name;
+        blockedHere = new Set([...blockedHere, current.frigate_event]);
+        refreshedHere = withoutRefreshed(refreshedHere, current.frigate_event);
+        refreshShown(current.frigate_event, capture);
+        decided({ eventId: current.frigate_event, kind: 'blocked', species, undoToken, before });
+    }
+
+    /** The record opened from here blocked the species of the capture in hand (#1309). */
+    export function blockedInRecord(blocked: BlockedCapture): void {
+        const current = session.current;
+        if (current?.frigate_event === blocked.capture.frigate_event) showBlocked(current, session, blocked);
+    }
+
+    /** The record opened from here undid that block. */
+    export function undoneInRecord(restored: Detection): void {
+        const decision = lastDecision;
+        if (decision?.kind !== 'blocked' || decision.eventId !== restored.frigate_event) return;
+        const decidedCapture = decision.before.items.find((item) => item.frigate_event === decision.eventId);
+        if (decidedCapture) showUndone(decision, decidedCapture, restored);
+    }
+
+    /** The server refused that block's Undo in the record, so it cannot be sent from here either. */
+    export function undoRefusedInRecord(eventId: string, refused: UndoRefusedError): void {
+        if (lastDecision?.eventId === eventId && lastDecision.kind === 'blocked') undoRefused(lastDecision, refused);
+    }
+
+    /**
+     * The record settled a block made from here another way: another name was saved there, or the server
+     * refused its Undo. The block no longer keeps the capture open, and its Undo is spent; a capture that
+     * still waits is shown as it reads now.
+     */
+    export function blockSettledInRecord(eventId: string, refused: UndoRefusedError | null, reads: Detection | null): void {
+        if (!blockedHere.has(eventId)) return;
+        if (reads) refreshShown(eventId, reads);
+        blockedHere = withoutEvent(blockedHere, eventId);
+        if (lastDecision?.eventId !== eventId || lastDecision.kind !== 'blocked') return;
+        if (refused) undoRefused(lastDecision, refused);
+        else lastDecision = null;
+    }
+
+    function undoRefused(decision: LastDecision, error: UndoRefusedError): void {
+        lastDecision = { ...decision, undoToken: null };
+        undoStatus = error.reason === 'decision_changed' ? 'changed' : 'unavailable';
     }
 
     /** Shows what a capture reads now, while it is still the one on screen. */
@@ -724,12 +785,12 @@
         refreshedHere = new Map([...refreshedHere, [eventId, message]]);
     }
 
-    async function identify(species: string, savedAs: string): Promise<void> {
+    async function identify(species: string, savedAs: string, modelId?: string | null): Promise<void> {
         const current = session.current;
         if (!current || busy) return;
         const syncTarget = singleUncertainBirdToSync(countedBirds, confidenceThreshold);
         const before = session;
-        busy = true;
+        deciding = true;
         try {
             // The counted bird the pick renames is part of the same decision: it settles inside it, so no
             // reading of the queue can take the capture away before the decision is recorded here.
@@ -749,7 +810,7 @@
                       }
                   }
                 : undefined;
-            const undoToken = (await onidentify(current, species, followUp)) ?? null;
+            const undoToken = (await onidentify(current, species, followUp, modelId)) ?? null;
             if (followUp && !followedUp) await followUp(undoToken);
             decided({ eventId: current.frigate_event, kind: 'saved', species: savedAs, undoToken, before });
             walkState = advancePast(session, current.frigate_event, 'resolved');
@@ -758,7 +819,7 @@
             if (error instanceof IdentificationChangedError) refreshFromConflict(current.frigate_event, error.current, error.message);
             else throw error;
         } finally {
-            busy = false;
+            deciding = false;
         }
     }
 
@@ -766,35 +827,29 @@
         const current = session.current;
         if (!current || busy) return;
         const before = session;
-        busy = true;
+        deciding = true;
         try {
             const undoToken = (await onhide(current)) ?? null;
             decided({ eventId: current.frigate_event, kind: 'hidden', species: '', undoToken, before });
             walkState = advancePast(session, current.frigate_event, 'resolved');
         } finally {
-            busy = false;
+            deciding = false;
         }
     }
 
     async function block(): Promise<void> {
         const current = session.current;
         if (!current || busy || !onblock) return;
-        const blockedName = $birdNames(current, settingsStore.displayCommonNames, settingsStore.scientificNamePrimary).primary
-            || current.display_name;
         const before = session;
-        busy = true;
+        deciding = true;
         try {
-            const { capture, undoToken } = await onblock(current);
-            blockedHere = new Set([...blockedHere, current.frigate_event]);
-            refreshedHere = withoutRefreshed(refreshedHere, current.frigate_event);
-            refreshShown(current.frigate_event, capture);
-            decided({ eventId: current.frigate_event, kind: 'blocked', species: blockedName, undoToken, before });
+            showBlocked(current, before, await onblock(current));
             await tick();
             reasonElement?.focus({ preventScroll: true });
         } catch (error) {
             if (error instanceof IdentificationChangedError) refreshFromConflict(current.frigate_event, error.current, error.message);
         } finally {
-            busy = false;
+            deciding = false;
         }
     }
 
@@ -808,14 +863,14 @@
             message: $_('actions.confirm_delete', { values: { species: $birdNames(current, settingsStore.displayCommonNames, settingsStore.scientificNamePrimary).primary } }),
             confirmLabel: $_('dashboard.review_session.delete', { default: 'Delete permanently' })
         }))) return;
-        busy = true;
+        deciding = true;
         try {
             await ondelete(current);
             // Deleting cannot be undone, and the dialog said so before it happened.
             lastDecision = null;
             walkState = advancePast(session, current.frigate_event, 'resolved');
         } finally {
-            busy = false;
+            deciding = false;
         }
     }
 
@@ -910,7 +965,7 @@
                     {#if canUndo}
                         <button
                             class="btn btn-ghost min-h-11 shrink-0 px-2 text-xs"
-                            disabled={busy}
+                            disabled={undoBusy}
                             aria-describedby="review-decision-status"
                             onclick={undoLastDecision}
                             data-review-undo
@@ -1322,6 +1377,13 @@
                             {/if}
                         </div>
                     {/if}
+
+                    <SecondOpinionPanel
+                        detection={current}
+                        {busy}
+                        compact={true}
+                        onusecandidate={(candidate, displayName, modelId) => identify(candidateRequestSpecies(candidate), displayName, modelId)}
+                    />
 
                     <label class="block">
                         <span class="sr-only">{$_('detection.search_species', { default: 'Search species' })}</span>

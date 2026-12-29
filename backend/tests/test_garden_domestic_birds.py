@@ -7,6 +7,7 @@ import pytest
 
 from app.models.garden import GardenAutomaticCheck
 from app.services.garden_automatic_policy import (
+    AutomaticDecision,
     AutomaticPlan,
     automatic_check_dismisses,
     finish_automatic_check,
@@ -137,21 +138,28 @@ def test_automatic_plan_treats_a_declared_domestic_bird_as_an_animal(presence, r
 def test_automatic_finish_dismisses_a_species_score_below_the_naming_threshold():
     animal = AutomaticPlan("animal", None, True)
     uncertain = AutomaticPlan("uncertain", "below_threshold", True)
-    assert finish_automatic_check(animal, "named", "bird_camera") == ("animal", None)
-    assert finish_automatic_check(animal, "person", "bird_camera") == ("human_rejected", None)
-    assert finish_automatic_check(animal, "low_confidence", "bird_camera") == ("animal", "below_threshold")
+    assert finish_automatic_check(animal, "named", "bird_camera") == AutomaticDecision("animal", None, True)
+    assert finish_automatic_check(animal, "named", "bird_camera", crop_large_enough=False) == AutomaticDecision(
+        "animal", "crop_too_small", False
+    )
+    assert finish_automatic_check(animal, "person", "bird_camera") == AutomaticDecision("human_rejected", None, False)
+    assert finish_automatic_check(animal, "low_confidence", "bird_camera") == AutomaticDecision(
+        "animal", "below_threshold", False
+    )
     # A name the catalogue cannot bind waits for a person only when its score would have named it.
     assert finish_automatic_check(animal, "unresolved", "bird_camera", score_below_threshold=False) == (
-        "animal",
-        "identity_unavailable",
+        AutomaticDecision("animal", "identity_unavailable", False)
     )
     assert finish_automatic_check(animal, "unresolved", "bird_camera", score_below_threshold=True) == (
-        "animal",
-        "below_threshold",
+        AutomaticDecision("animal", "below_threshold", False)
     )
-    assert finish_automatic_check(uncertain, "bird", "bird_camera") == ("uncertain", "bird_camera")
-    assert finish_automatic_check(uncertain, "bird", "wild_bird") == ("uncertain", "wild_bird")
-    assert finish_automatic_check(uncertain, "unresolved", "wild_bird") == ("uncertain", "below_threshold")
+    assert finish_automatic_check(uncertain, "bird", "bird_camera") == AutomaticDecision(
+        "uncertain", "bird_camera", False
+    )
+    assert finish_automatic_check(uncertain, "bird", "wild_bird") == AutomaticDecision("uncertain", "wild_bird", False)
+    assert finish_automatic_check(uncertain, "unresolved", "wild_bird") == AutomaticDecision(
+        "uncertain", "below_threshold", False
+    )
     # The naming threshold is the owner's floor: an animal scored below it is dismissed, and restorable.
     assert automatic_check_dismisses("animal", "below_threshold")
     assert automatic_check_dismisses("uncertain", "below_threshold")

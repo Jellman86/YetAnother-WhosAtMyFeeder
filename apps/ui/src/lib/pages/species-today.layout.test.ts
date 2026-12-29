@@ -4,9 +4,9 @@ import modalSource from '../components/SpeciesDetailModal.svelte?raw';
 import en from '../i18n/locales/en/leaderboard.json';
 
 describe('the Leaderboard Today period', () => {
-    it('offers Today first and keeps the month as the default window', () => {
+    it('offers Today first and honours a linked period before the browser preference', () => {
         expect(speciesSource).toContain("{ value: 'today', label: $_('leaderboard.sort_by_today', { default: 'Today' }) }");
-        expect(speciesSource).toContain("let span = $state<LeaderboardSpan>(pageLink.span ?? 'month');");
+        expect(speciesSource).toContain("let span = $state<NonNullable<LeaderboardSpan>>(pageLink.span ?? readLeaderboardSpan());");
     });
 
     it('words every period as the rest of the app does', () => {
@@ -28,18 +28,18 @@ describe('the Leaderboard Today period', () => {
     });
 
     it('asks every source and chart for the selected period', () => {
-        expect(speciesSource).toContain('fetchLeaderboardSpecies(requestedSpan, controller.signal)');
-        expect(speciesSource).toContain('fetchAudioSpeciesLeaderboard(requestedSpan, controller.signal)');
+        expect(speciesSource).toContain('fetchLeaderboardSpecies(requestedSpan, controller.signal, requestedRange)');
+        expect(speciesSource).toContain('fetchAudioSpeciesLeaderboard(requestedSpan, controller.signal, requestedRange)');
         expect(speciesSource).toContain('fetchDetectionsTimelineSpan(requestedSpan, {');
-        expect(speciesSource).toContain('fetchDetectionsActivityHeatmapSpan(requestedSpan, controller.signal)');
-        expect(speciesSource).toContain('fetchDetectionsActivityHeatmapSpan(requestedSpan, controller.signal, requested)');
-        expect(speciesSource).toContain('fetchLeaderboardPortraits(requestedSpan, controller.signal, RANKING_PORTRAITS)');
+        expect(speciesSource).toContain('fetchDetectionsActivityHeatmapSpan(requestedSpan, controller.signal, undefined, requestedRange)');
+        expect(speciesSource).toContain('fetchDetectionsActivityHeatmapSpan(requestedSpan, controller.signal, requested, requestedRange ?? undefined)');
+        expect(speciesSource).toContain('fetchLeaderboardPortraits(requestedSpan, controller.signal, RANKING_PORTRAITS, requestedRange ?? undefined)');
     });
 
     it('drops an answer for a period the reader has already left', () => {
         // Each loader aborts its request when the span changes and ignores what arrives after.
         expect(speciesSource.match(/return \(\) => controller\.abort\(\);/g)?.length ?? 0).toBeGreaterThanOrEqual(3);
-        expect(speciesSource).toContain('if (wallFetched.span !== loadedSpan) return [];');
+        expect(speciesSource).toContain('if (wallFetched.span !== loadedSpan || wallFetched.periodKey !== loadedPeriodKey) return [];');
         expect(speciesSource).toContain('const superseded = () => loadGeneration !== leaderboardLoadGeneration || controller.signal.aborted;');
     });
 
@@ -60,12 +60,12 @@ describe('the Leaderboard Today period', () => {
         expect(speciesSource).not.toMatch(/data-leaderboard-rankings-window>\{spanLabel\(\)\} · \{span ===/);
     });
 
-    it('asks a Today load again when its answers counted from different midnights', () => {
-        expect(speciesSource).toContain('const MAX_TODAY_RELOADS = 2;');
-        expect(speciesSource).toContain("if (requestedSpan === 'today' && !windowsAgree([rankingStart, audioStart])) {");
-        expect(speciesSource).toContain("if (requestedSpan === 'today' && !windowsAgree(chartStarts)) {");
-        // Out of tries, a straddled Today is refused rather than shown.
-        expect(speciesSource).toMatch(/if \(attempt < MAX_TODAY_RELOADS\) return loadLeaderboardAttempt\(attempt \+ 1\);\s*refuseStraddledToday\(loadGeneration\);/);
+    it('asks a load again when its answers counted from different midnights', () => {
+        expect(speciesSource).toContain('const MAX_DAY_RELOADS = 2;');
+        expect(speciesSource).toContain("if (opensOnTheClock(requestedSpan) && !windowsAgree([rankingStart, audioStart])) {");
+        expect(speciesSource).toContain("if (opensOnTheClock(requestedSpan) && !windowsAgree(chartStarts)) {");
+        // Out of tries, a load that straddles midnight is refused rather than shown.
+        expect(speciesSource).toMatch(/if \(attempt < MAX_DAY_RELOADS\) return loadLeaderboardAttempt\(attempt \+ 1\);\s*refuseStraddledDay\(loadGeneration\);/);
     });
 
     it('commits Seen and Heard together, and keeps the overlays on the accepted window', () => {
@@ -73,8 +73,8 @@ describe('the Leaderboard Today period', () => {
         expect(speciesSource).not.toMatch(/loading = true;\s*error = null;\s*leaderboardWindow = null;/);
         expect(speciesSource).toContain("let acceptedTodayStart = $derived(loadedSpan === 'today' ? (leaderboardWindow?.start ?? null) : null);");
         expect(speciesSource).toContain('portraits = todayStart && !windowsAgree([todayStart, response.window_start]) ? [] : response.portraits;');
-        expect(speciesSource).toContain('if (todayStart && !windowsAgree([todayStart, response.window_start])) {');
-        expect(speciesSource).toContain('if (wallFetched.span !== loadedSpan) return [];');
+        expect(speciesSource).toContain('if (boardStart && !windowsAgree([boardStart, response.window_start])) {');
+        expect(speciesSource).toContain('if (wallFetched.span !== loadedSpan || wallFetched.periodKey !== loadedPeriodKey) return [];');
     });
 
     it('states the start a guest window was cut to', () => {
@@ -94,7 +94,7 @@ describe('the Leaderboard Today period', () => {
     });
     it('never shows a species grid or charts of another period or day under this one', () => {
         expect(speciesSource).toContain('let currentSpeciesHeatmap = $derived(speciesHeatmapPeriod === heatmapPeriod ? speciesHeatmap : null);');
-        expect(speciesSource).toMatch(/speciesHeatmap = null;\s*speciesHeatmapFailed = true;\s*return;/);
+        expect(speciesSource).toMatch(/speciesHeatmap = null;\s*speciesHeatmapFailed = true;\s*void loadLeaderboard\(\);\s*return;/);
         // Out of tries, the charts are taken down with a retry, and the board is not marked fresh.
         expect(speciesSource).toMatch(/timeline = null;\s*activityHeatmap = null;\s*chartsDayChanged = true;/);
         expect(speciesSource).toContain('if (!error && !chartsDayChanged) leaderboardStale.touch();');

@@ -18,7 +18,7 @@ describe('the leaderboard opens on a wall of this feeder\'s own visits', () => {
         expect(speciesSource).toContain("const showsWall = $derived(sourceMode !== 'heard' && sourceLeader !== null && sourceLeader.count > 0);");
         expect(speciesSource).toContain('{#if showsWall}');
         expect(wallSource).toContain('{#if loading || usable.length >= WALL_MINIMUM}');
-        expect(speciesSource).toContain('onopen={(key) => (selectedSpecies = key)}');
+        expect(speciesSource).toContain('onopen={openSpecies}');
         // A tile is the stored photograph (the crop) at card size, never the whole-scene
         // thumbnail and never the multi-megabyte original.
         expect(wallSource).toContain("src={getReelImageUrl(tile.frigateEvent, large(tile) ? 'card' : 'tile')}");
@@ -96,8 +96,10 @@ describe('the About page opens on a portrait of this feeder', () => {
         expect(aboutSource).not.toContain('readOnly');
         expect(portraitSource).toContain('onclick={() => onopenvisit(latest.frigate_event)}');
         expect(portraitSource).toContain('film={Boolean(latest.film_url)}');
-        // The newest arrival opens the species by the label the history stores.
-        expect(portraitSource).toContain('onopenspecies(arrival.species)');
+        // The newest arrival opens the species by its label and scientific name, and About rereads on rename (#1326).
+        expect(portraitSource).toContain('onopenspecies(arrival.species, arrival.scientific_name)');
+        expect(aboutSource).toContain('rereadWhenNamesChange');
+        expect(aboutSource).toContain('scientificName={selectedScientificName}');
     });
 
     it('tells a guest the facts cover the shared window, so a short window never reads as a young feeder', () => {

@@ -16,6 +16,9 @@ export interface NeedsYourCallInput {
     canReview: boolean;
     queueStatus: ReadingStatus;
     queueTotal: number;
+    /** Garden visits awaiting a person when Garden beta is on for the owner; `off` otherwise. */
+    gardenStatus?: ChecksStatus;
+    gardenTotal?: number;
     checksStatus: ChecksStatus;
     checkCount: number;
 }
@@ -23,8 +26,9 @@ export interface NeedsYourCallInput {
 export interface NeedsYourCall {
     visible: boolean;
     visits: PartState;
+    garden: PartState;
     checks: PartState;
-    /** Everything waiting on the owner: unidentified visits plus flagged species. */
+    /** Everything waiting on the owner: unidentified bird visits, waiting Garden visits, plus flagged species. */
     total: number;
     nothingWaiting: boolean;
 }
@@ -37,15 +41,20 @@ function partState(status: ChecksStatus, count: number): PartState {
 }
 
 export function needsYourCall(input: NeedsYourCallInput): NeedsYourCall {
-    if (!input.canReview) return { visible: false, visits: 'clear', checks: 'clear', total: 0, nothingWaiting: false };
+    if (!input.canReview) {
+        return { visible: false, visits: 'clear', garden: 'off', checks: 'clear', total: 0, nothingWaiting: false };
+    }
     const visits = partState(input.queueStatus, input.queueTotal);
+    const gardenTotal = input.gardenTotal ?? 0;
+    const garden = partState(input.gardenStatus ?? 'off', gardenTotal);
     const checks = partState(input.checksStatus, input.checkCount);
     return {
         visible: true,
         visits,
+        garden,
         checks,
-        total: input.queueTotal + input.checkCount,
-        nothingWaiting: visits === 'clear' && checks === 'clear'
+        total: input.queueTotal + gardenTotal + input.checkCount,
+        nothingWaiting: visits === 'clear' && (garden === 'clear' || garden === 'off') && checks === 'clear'
     };
 }
 

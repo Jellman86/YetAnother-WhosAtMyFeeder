@@ -1,3 +1,5 @@
+import time
+
 import aiosqlite
 import structlog
 
@@ -11,6 +13,18 @@ class DebugRepository:
 
     def __init__(self, db: aiosqlite.Connection) -> None:
         self.db = db
+
+    async def probe(self) -> tuple[bool, float | None, str | None]:
+        """Run a cheap read against the detections table to verify database accessibility."""
+        started = time.perf_counter()
+        try:
+            async with self.db.execute("SELECT 1 FROM detections LIMIT 1") as cursor:
+                await cursor.fetchone()
+            elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+            return True, elapsed_ms, None
+        except aiosqlite.Error as exc:
+            log.warning("Debug database probe failed", error=str(exc))
+            return False, None, "unreadable"
 
     async def table_counts(self) -> dict[str, int | str]:
         counts: dict[str, int | str] = {}

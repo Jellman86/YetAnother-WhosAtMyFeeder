@@ -19,6 +19,7 @@ detection-database copy that the pre-3.0 compatibility readers still use.
 from __future__ import annotations
 
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Any, Optional
 
@@ -32,6 +33,42 @@ log = structlog.get_logger()
 #: Empty rather than NULL because SQLite treats NULLs as distinct, which would
 #: make the table's uniqueness constraint unenforceable.
 ALL_LANGUAGES = ""
+
+_owner_names_cache_lock = threading.Lock()
+_owner_names_cache: dict[Path, tuple[tuple[int, int] | None, dict[int, str]]] = {}
+
+
+def _resolved_catalog_path(catalog_path: Optional[Path]) -> Path:
+    return Path(catalog_path or default_catalog_path()).resolve()
+
+
+def _catalog_stat_key(path: Path) -> Optional[tuple[int, int]]:
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return (stat.st_mtime_ns, stat.st_size)
+
+
+def invalidate_owner_names_cache(catalog_path: Optional[Path] = None) -> None:
+    """Drop cached catalogue overrides so the next off-loop read reloads them."""
+    with _owner_names_cache_lock:
+        if catalog_path is None:
+            _owner_names_cache.clear()
+        else:
+            _owner_names_cache.pop(_resolved_catalog_path(catalog_path), None)
+
+
+def cached_owner_names_by_species(catalog_path: Optional[Path] = None) -> Optional[dict[int, str]]:
+    """In-memory copy of all-language catalogue overrides, or None if not yet warmed.
+
+    Performs zero filesystem or SQLite I/O so busy read paths holding a pooled
+    detection-database connection can consult it safely.
+    """
+    path = _resolved_catalog_path(catalog_path)
+    with _owner_names_cache_lock:
+        entry = _owner_names_cache.get(path)
+        return dict(entry[1]) if entry is not None else None
 
 
 def _open(catalog_path: Optional[Path], *, writable: bool) -> Optional[sqlite3.Connection]:
@@ -104,6 +141,14 @@ def write_catalogue_override(
         return False
     finally:
         connection.close()
+    if written:
+        invalidate_owner_names_cache(catalog_path)
+        owner_names_by_species(catalog_path)
+        if catalog_path is None:
+            from app.services.species_catalog_resolver import species_catalog_resolver
+
+            if not species_catalog_resolver.is_loaded():
+                species_catalog_resolver.warm_output_groups()
     return written
 
 
@@ -132,7 +177,49 @@ def clear_catalogue_override(
         return False
     finally:
         connection.close()
+    if removed > 0:
+        invalidate_owner_names_cache(catalog_path)
+        owner_names_by_species(catalog_path)
     return removed > 0
+
+
+def owner_names_by_species(catalog_path: Optional[Path] = None) -> dict[int, str]:
+    """Every name an owner gave a species for all languages. Empty when the catalogue cannot be read."""
+    path = _resolved_catalog_path(catalog_path)
+    stat_key = _catalog_stat_key(path)
+    with _owner_names_cache_lock:
+        cached = _owner_names_cache.get(path)
+        if cached is not None and cached[0] == stat_key:
+            return dict(cached[1])
+
+    if stat_key is None:
+        with _owner_names_cache_lock:
+            _owner_names_cache[path] = (None, {})
+        return {}
+
+    connection = _open(catalog_path, writable=False)
+    if connection is None:
+        with _owner_names_cache_lock:
+            _owner_names_cache[path] = (stat_key, {})
+        return {}
+    try:
+        rows = connection.execute(
+            "SELECT species_id, name FROM species_name_overrides WHERE language_tag = ?", (ALL_LANGUAGES,)
+        )
+        names = {int(species_id): str(name) for species_id, name in rows if str(name or "").strip()}
+    except sqlite3.Error as error:
+        log.debug("Owner renames not read from the catalogue", error=str(error))
+        return {}
+    finally:
+        connection.close()
+    with _owner_names_cache_lock:
+        _owner_names_cache[path] = (stat_key, names)
+    return dict(names)
+
+
+def warm_owner_names_cache(catalog_path: Optional[Path] = None) -> dict[int, str]:
+    """Load the catalogue override map off-loop so read paths never open the catalogue."""
+    return owner_names_by_species(catalog_path)
 
 
 def catalogue_override_count(catalog_path: Optional[Path] = None) -> Optional[int]:

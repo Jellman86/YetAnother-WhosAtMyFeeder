@@ -146,3 +146,22 @@ def test_an_unresolvable_zone_is_reported_once_per_source(monkeypatch) -> None:
         ("timezone_unresolved", "TZ"),
         ("timezone_unresolved", "X-Timezone"),
     ]
+
+
+def test_calendar_day_or_datetime_preserves_calendar_dates_and_instants() -> None:
+    from pydantic import TypeAdapter, ValidationError
+
+    from app.utils.calendar_day import CalendarDayOrDatetime
+
+    adapter = TypeAdapter(CalendarDayOrDatetime)
+    assert adapter.validate_python("today") == "today"
+    parsed_day = adapter.validate_python("2026-11-25")
+    assert type(parsed_day) is date and parsed_day == date(2026, 11, 25)
+    parsed_utc = adapter.validate_python("2026-11-25T10:30:00Z")
+    assert isinstance(parsed_utc, datetime) and parsed_utc == datetime(2026, 11, 25, 10, 30, tzinfo=timezone.utc)
+    parsed_naive = adapter.validate_python("2026-11-25T10:30:00")
+    assert isinstance(parsed_naive, datetime) and parsed_naive == datetime(2026, 11, 25, 10, 30)
+    with pytest.raises(ValidationError):
+        adapter.validate_python("2026-02-30")
+    with pytest.raises(ValidationError):
+        adapter.validate_python("not-a-date")

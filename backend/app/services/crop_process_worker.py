@@ -2,14 +2,13 @@
 
 import os
 import queue
+import signal
 import sys
 import threading
 from typing import Any
 
 from app.services.crop_process_protocol import (
     DEVICE_FAILURE_CODES,
-    decode_array,
-    encode_array,
     read_message,
     write_message,
 )
@@ -63,7 +62,15 @@ def _disable_vendor_telemetry() -> None:
     OptInChecker.check = decline
 
 
+def _install_clean_sigterm_handler() -> None:
+    """Restore default SIGTERM termination without triggering native GPU teardown."""
+    if not hasattr(signal, "SIGTERM"):
+        return
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
+
 def main() -> None:
+    _install_clean_sigterm_handler()
     writer = os.fdopen(os.dup(sys.stdout.fileno()), "wb", closefd=True)
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
     requests: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=1)
@@ -90,6 +97,9 @@ def main() -> None:
         session = service._create_native_session(
             request["model_path"], provider=request["provider"], model_id="crop-worker"
         )
+        # Re-install after native session init in case a vendor GPU runtime
+        # registered its own SIGTERM handler during model compilation.
+        _install_clean_sigterm_handler()
 
         def ports(values: list[Any]) -> list[dict[str, Any]]:
             return [
@@ -113,13 +123,12 @@ def main() -> None:
         )
         while True:
             request = requests.get()
-            feeds = {name: decode_array(value) for name, value in request["feeds"].items()}
-            outputs = session.run(None, feeds)
+            outputs = session.run(None, request["feeds"])
             if "CUDAExecutionProvider" in session.get_providers():
                 from app.utils.cuda_runtime import verify_cuda_session_provider
 
                 verify_cuda_session_provider(session)
-            write_message(writer, {"outputs": [encode_array(value) for value in outputs]})
+            write_message(writer, {"results": list(outputs)})
     except BaseException as error:
         # Keep the original exception/traceback/native references alive until
         # os._exit: clearing them killed the API during GPU-to-CPU fallback.

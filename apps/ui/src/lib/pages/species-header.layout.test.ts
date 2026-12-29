@@ -22,7 +22,7 @@ describe('leaderboard span bar', () => {
     it('is a named group of tabs, so the name is read', () => {
         // The shared control is a named group; on a phone the same choice is a labelled select.
         expect(spanBar).toContain("label={$_('leaderboard.span_group'");
-        expect(speciesPageSource).toMatch(/<span class="sr-only">\{\$_\('leaderboard\.span_group'[^<]*<\/span>\s*<select[^>]*bind:value=\{span\}/);
+        expect(speciesPageSource).toMatch(/<span class="sr-only">\{\$_\('leaderboard\.span_group'[^<]*<\/span>\s*<select[^>]*value=\{span\}/);
         expect(speciesPageSource).not.toContain("aria-label={$_('leaderboard.title')}");
     });
 });

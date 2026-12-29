@@ -30,6 +30,13 @@ your call** while it is inside the Dashboard window. For an older capture, the d
 its record in **Explorer**. You can remove the block in **Settings → Identifying birds**.
 Removing it leaves the capture's saved identification as it is.
 
+You can block a wrong name from any capture's record too, wherever the record opens: choose **More
+actions → Block this species**. The record shows **Unknown bird** straight away and offers **Undo**
+until you save another name or close the record. The action is there for the owner while the name
+came from a model. It is not offered on an **Unknown bird**, on a hidden capture, or on a capture a
+person has named; use **Pick a different species** for those. If the capture was renamed or hidden
+elsewhere before you chose it, nothing is blocked and the record shows what the capture reads now.
+
 After each decision in **Needs your call**, the dialog's header says what was saved, for example
 *Saved as Eurasian Tree Sparrow.*, with an **Undo** button. Undo puts that capture back exactly as
 it was and takes you back to it in the queue. It works for a species pick, a confirmation,
@@ -57,7 +64,11 @@ changes nothing.
 ## Show what was seen and heard
 
 1. Open **Explorer** and choose a time range. Use **Cameras** and the other filters to narrow the
-   camera visits when needed.
+   camera visits when needed. Explorer starts on **All time** and **Visits**, then reopens on the
+   time range and the **Visits** or **Captures** choice you last made in that browser. A custom
+   range keeps the exact days you chose. The other filters are not remembered, so one left over
+   from last time never hides captures. A link that carries any filter, or opens one record, shows
+   exactly what it says and leaves your saved choice as it was.
 2. Turn on **Heard calls** to include stored BirdNET-Go calls between the visits. On a desktop it
    is in the row of controls above the list; on a phone it opens with **Filters**, under **View**.
    It starts off and this device remembers the choice.

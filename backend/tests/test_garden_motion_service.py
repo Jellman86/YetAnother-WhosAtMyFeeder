@@ -1096,3 +1096,61 @@ async def test_a_camera_that_always_decodes_in_software_is_said_once_and_shown_i
     assert len(lines) == 1 and lines[0].kwargs["camera"] == "patio"
     health = collector.decode_health()
     assert health["state"] == "vaapi" and health["software_cameras"] == ["patio"]
+
+
+@pytest.mark.asyncio
+async def test_continuous_ambient_motion_skips_subfloor_noise_and_advances_cursor(collector, monkeypatch):
+    from app.services import garden_motion
+
+    clock, wall = [100.0], [5000.0]
+    monkeypatch.setattr("app.services.garden_motion.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("app.services.garden_motion.time.time", lambda: wall[0])
+
+    # 58 continuous 10 s segments: ambient noise 20..55 with one animal peak at [4940, 4950] (motion=300)
+    # and sub-floor noise after it up to 4980.
+    records = [
+        {"start_time": float(4400 + i * 10), "end_time": float(4410 + i * 10), "motion": 20 + (i % 30)}
+        for i in range(58)
+    ]
+    records[54]["motion"] = 300  # [4940, 4950]
+    records[55]["motion"] = 22
+    records[56]["motion"] = 25
+    records[57]["motion"] = 21
+
+    async def get(path, **kwargs):
+        if path == "api/stats":
+            payload = {"cameras": {"patio": {"camera_fps": 10, "process_fps": 10, "skipped_fps": 0}}}
+        else:
+            after = kwargs["params"]["after"]
+            payload = [rec for rec in records if rec["end_time"] > after]
+        return httpx.Response(200, json=payload, request=httpx.Request("GET", "http://frigate/"))
+
+    monkeypatch.setattr("app.services.garden_motion.frigate_client.get", get)
+    scanned_starts: list[float] = []
+
+    async def fake_native(payload, blocked):
+        scanned_starts.append(payload["duration"])
+        return {"outcome": "no_candidate"}
+
+    monkeypatch.setattr(collector, "_native", fake_native)
+    info = Mock()
+    monkeypatch.setattr(garden_motion.log, "info", info)
+
+    # First pass scans only peaks above the p75 floor (never the 40+ low-noise segments).
+    for _ in range(20):
+        collector.next_scan = 0
+        await collector.scan_once()
+        if collector.last_outcome == "no_recording":
+            break
+
+    assert len(scanned_starts) <= 15
+    assert collector.last_outcome == "no_recording"
+    async with get_db() as db:
+        # Cursor cleanly advanced past the trailing sub-floor noise [4950..4980] without backlog skips.
+        assert await GardenRepository(db).motion_cursor("patio") == 4980.0
+    backlog_logs = [call for call in info.call_args_list if call.args[0] == "garden_motion_backlog_skipped"]
+    assert backlog_logs == []
+    filtered_logs = [call for call in info.call_args_list if call.args[0] == "garden_motion_ambient_noise_filtered"]
+    assert len(filtered_logs) == 1
+    assert filtered_logs[0].kwargs["camera"] == "patio"
+    assert filtered_logs[0].kwargs["filtered_windows"] > 0

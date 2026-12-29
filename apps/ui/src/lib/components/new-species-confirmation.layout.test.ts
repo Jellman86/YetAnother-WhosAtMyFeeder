@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import dashboardSource from '../pages/Dashboard.svelte?raw';
+import speciesBlockSource from '../utils/species-block.ts?raw';
 import cardSource from './ReviewQueueCard.svelte?raw';
 import modalSource from './ReviewQueueModal.svelte?raw';
 
@@ -38,8 +39,10 @@ describe('a new species asks for one human call in the review queue (#310)', () 
     });
 
     it('blocking saves the decision on the current capture and refreshes the queue', () => {
-        expect(dashboardSource).toContain('await blockSuggestedSpecies(detection.frigate_event');
-        expect(modalSource).toContain('await onblock(current);');
+        // One implementation, shared with the record (#1309).
+        expect(dashboardSource).toContain('await blockShownSpecies(detection);');
+        expect(speciesBlockSource).toContain('await blockSuggestedSpecies(detection.frigate_event');
+        expect(modalSource).toContain('await onblock(current)');
         expect(modalSource).toContain('refreshShown(current.frigate_event, capture);');
         const refreshes = dashboardSource.split('loadReviewQueue();').length - 1;
         expect(refreshes).toBeGreaterThanOrEqual(3);

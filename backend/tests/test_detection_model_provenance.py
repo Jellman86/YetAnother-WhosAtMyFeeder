@@ -284,6 +284,113 @@ class TestDetectionModelProvenanceLifecycle:
                     assert restored.model_artifact_id == 5
                     assert restored.model_output_index == 18
 
+    @pytest.mark.asyncio
+    async def test_manual_tag_with_secondary_model_id_records_provenance_and_undo_restores(self):
+        event_id = "evt-prov-second-opinion"
+        now = serialize_storage_datetime(utc_naive_now() - timedelta(minutes=8))
+
+        async with get_db() as db:
+            await db.execute("DELETE FROM classification_feedback WHERE frigate_event = ?", (event_id,))
+            await db.execute("DELETE FROM detections WHERE frigate_event = ?", (event_id,))
+            await db.execute(
+                """
+                INSERT INTO detections (
+                    detection_time, detection_index, score, display_name, category_name,
+                    scientific_name, common_name, taxa_id, frigate_event, camera_name,
+                    model_artifact_id, model_output_index, classification_model_id, manual_tagged
+                ) VALUES (
+                    ?, 18, 0.72, 'European Robin', 'Erithacus rubecula',
+                    'Erithacus rubecula', 'European Robin', 12716, ?, 'feeder',
+                    5, 18, 'mobilenet_v2_birds', 0
+                )
+                """,
+                (now, event_id),
+            )
+            await db.commit()
+
+        owner_headers = {"Authorization": f"Bearer {create_access_token('owner')}"}
+        transport = httpx.ASGITransport(app=app)
+        broadcast_mock = AsyncMock()
+        with (
+            patch("app.routers.events.broadcaster.broadcast", new=broadcast_mock),
+            patch(
+                "app.routers.events.taxonomy_service.get_names",
+                new=AsyncMock(
+                    return_value={
+                        "scientific_name": "Passer montanus",
+                        "common_name": "Eurasian Tree Sparrow",
+                        "taxa_id": 13858,
+                    }
+                ),
+            ),
+            patch(
+                "app.routers.events.audio_service.correlate_species",
+                new=AsyncMock(return_value=(False, None, None)),
+            ),
+        ):
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                patch_resp = await client.patch(
+                    f"/api/events/{event_id}",
+                    json={
+                        "display_name": "Passer montanus",
+                        "model_id": "convnext_large_inat21",
+                    },
+                    headers=owner_headers,
+                )
+                assert patch_resp.status_code == 200
+                body = patch_resp.json()
+                assert body["status"] == "updated"
+                assert body["manual_tagged"] is True
+                assert body["model_id"] == "convnext_large_inat21"
+                assert body["model_name"] is not None
+                assert body["model_artifact_id"] is None
+                assert body["model_output_index"] is None
+                undo_token = body["undo_token"]
+                assert undo_token
+
+                # SSE broadcast carries the secondary model provenance too.
+                assert broadcast_mock.await_count >= 1
+                broadcast_data = broadcast_mock.await_args_list[-1].args[0]["data"]
+                assert broadcast_data["model_id"] == "convnext_large_inat21"
+                assert broadcast_data["model_name"] == body["model_name"]
+
+                # Persisted detection row and GET /api/events expose the secondary model.
+                async with get_db() as db:
+                    updated = await DetectionRepository(db).get_by_frigate_event(event_id)
+                    assert updated is not None
+                    assert updated.classification_model_id == "convnext_large_inat21"
+                    assert updated.model_artifact_id is None
+                    assert updated.model_output_index is None
+
+                events_resp = await client.get(f"/api/events?event_id={event_id}", headers=owner_headers)
+                assert events_resp.status_code == 200
+                assert events_resp.json()[0]["model_id"] == "convnext_large_inat21"
+                assert events_resp.json()[0]["model_name"] == body["model_name"]
+
+                # Undo restores the original model provenance cleanly.
+                undo_resp = await client.post(
+                    f"/api/events/{event_id}/undo-decision",
+                    json={"undo_token": undo_token},
+                    headers=owner_headers,
+                )
+                assert undo_resp.status_code == 200
+                async with get_db() as db:
+                    restored = await DetectionRepository(db).get_by_frigate_event(event_id)
+                    assert restored is not None
+                    assert restored.classification_model_id == "mobilenet_v2_birds"
+                    assert restored.model_artifact_id == 5
+                    assert restored.model_output_index == 18
+
+                # Setting Unknown Bird never attributes a passed model_id.
+                unknown_resp = await client.patch(
+                    f"/api/events/{event_id}",
+                    json={"display_name": "Unknown Bird", "model_id": "convnext_large_inat21"},
+                    headers=owner_headers,
+                )
+                assert unknown_resp.status_code == 200
+                assert unknown_resp.json()["model_id"] is None
+                assert unknown_resp.json()["model_name"] is None
+
 
 @pytest.mark.asyncio
 async def test_detection_service_persists_model_id_and_skips_fallbacks(monkeypatch):

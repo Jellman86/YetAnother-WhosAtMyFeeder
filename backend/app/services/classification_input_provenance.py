@@ -246,6 +246,7 @@ async def load_snapshot_classification_input(
     event_data: dict[str, Any] | None = None,
     media_cache_service: Any | None = None,
     frigate_client_service: Any | None = None,
+    allow_frigate_fallback: bool = True,
 ) -> tuple[bytes | None, ClassificationInputProvenance]:
     """Prefer the retained best snapshot and return its trustworthy provenance."""
     from app.services.frigate_client import frigate_client
@@ -277,6 +278,8 @@ async def load_snapshot_classification_input(
         return cached, provenance
 
     provenance = frigate_snapshot_input_provenance(event_data)
+    if not allow_frigate_fallback:
+        return None, provenance
     from app.config import settings
     from app.services.recording_snapshot_input import prefer_recording_snapshot
 

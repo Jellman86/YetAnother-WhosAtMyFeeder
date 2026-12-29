@@ -40,7 +40,7 @@
     import { loadBlockedReason } from './continue-blocked';
     import WizardLoadState, { type WizardLoadStatus } from './WizardLoadState.svelte';
     import { usesSavedFeederLocation } from '../../pages/models/model_location_input';
-    import { feederCoordinates, regionMessage, validationRecommendation } from './model-choices';
+    import { regionMessage, validationRecommendation } from './model-choices';
     import { BIRD_MODEL_REGION_OVERRIDE_VALUES, normalizeBirdModelRegionOverride, type BirdModelRegionOverride } from '../../settings/bird-model-region-override';
     import { identificationModelLabel, identificationModelName, modelFactsLine } from '../../settings/identification-models';
     import IdentificationStatusLine from '../IdentificationStatusLine.svelte';
@@ -63,10 +63,9 @@
     let errorMsg = $state('');
     let validationMsg = $state('');
     let providerMessage = $state('');
-    let latitudeText = $state('');
-    let longitudeText = $state('');
-    let savedLatitude: number | null = null;
-    let savedLongitude: number | null = null;
+    let savedLatitude = $state<number | null>(null);
+    let savedLongitude = $state<number | null>(null);
+    let savedState = $state<string | null>(null);
     let regionOverride = $state<BirdModelRegionOverride>('auto');
     let savedCountry = $state<string | null>(null);
     let resolvedFamilies = $state<ResolvedModelFamilies | null>(null);
@@ -95,8 +94,19 @@
     let selectedValidation = $derived(results?.find((result) => result.model_id === selectedModelId) ?? null);
     let recommendation = $derived(validationRecommendation(selectedModelId, selectedValidation ?? undefined, matrix));
     let usesLocation = $derived(selectedModel !== null && usesSavedFeederLocation(selectedModel));
-    let coordinates = $derived(feederCoordinates(latitudeText, longitudeText));
-    let locationValid = $derived(!usesLocation || coordinates.error === null);
+    let hasSavedCoordinates = $derived(
+        typeof savedLatitude === 'number' && typeof savedLongitude === 'number'
+        && Number.isFinite(savedLatitude) && Number.isFinite(savedLongitude)
+        && Math.abs(savedLatitude) <= 90 && Math.abs(savedLongitude) <= 180
+    );
+    let savedLocationSummary = $derived.by(() => {
+        const place = [savedState, savedCountry].map((part) => (part ?? '').trim()).filter(Boolean).join(', ');
+        if (place) return place;
+        if (hasSavedCoordinates && savedLatitude !== null && savedLongitude !== null) {
+            return `${savedLatitude.toFixed(2)}, ${savedLongitude.toFixed(2)}`;
+        }
+        return '';
+    });
     let isRegional = $derived(Object.keys(selectedModel?.region_variants ?? {}).length > 0);
     let regionNotice = $derived(regionMessage(regionOverride, savedCountry, resolvedFamilies?.[selectedModelId]?.effective_region));
     let selectedValidatedProviders = $derived(
@@ -153,7 +163,7 @@
         selectedProvider !== 'auto'
         && providerChoices.some((choice) => choice.value === selectedProvider && choice.unavailable)
     );
-    let canSave = $derived(loadState === 'ready' && selectedModelReady && locationValid && !configuredProviderUnavailable && !validating && !downloading && !savingRegion);
+    let canSave = $derived(loadState === 'ready' && selectedModelReady && !configuredProviderUnavailable && !validating && !downloading && !savingRegion);
     // The first thing standing between this step and Continue, in the order a person would meet it.
     let blockedReason = $derived.by(() => {
         const loading = loadBlockedReason(loadState, $_);
@@ -165,7 +175,6 @@
         if (!selectedModelId) return $_('setup.model.blocked_no_model', { default: 'Choose a model to continue, or skip this step to keep the model in use now.' });
         if (needsDownload) return $_('setup.model.blocked_download', { default: 'Download this model to continue, or skip this step to keep the model in use now.' });
         if (!selectedModelReady) return $_('setup.model.blocked_check', { default: 'Check that this model runs on this machine to continue, or skip this step to keep the model in use now.' });
-        if (!locationValid) return $_('setup.model.blocked_location', { default: 'Enter the feeder’s latitude and longitude to continue, or leave both empty.' });
         if (configuredProviderUnavailable) return $_('setup.model.blocked_provider', { default: 'This host does not have the chosen device. Choose another, or Auto, to continue.' });
         return '';
     });
@@ -194,11 +203,10 @@
             selectedProvider = parseInferenceProvider(settings.inference_provider) ?? 'auto';
             regionOverride = normalizeBirdModelRegionOverride(settings.bird_model_region_override);
             savedCountry = settings.location_country ?? null;
+            savedState = settings.location_state ?? null;
             resolvedFamilies = families;
             savedLatitude = settings.location_latitude ?? null;
             savedLongitude = settings.location_longitude ?? null;
-            latitudeText = savedLatitude === null ? '' : String(savedLatitude);
-            longitudeText = savedLongitude === null ? '' : String(savedLongitude);
         } catch {
             status = null;
             loadState = 'error';
@@ -303,7 +311,7 @@
     }
 
     async function runValidation() {
-        if (destroyed || validating || downloading || saving || needsDownload || !selectedModelId || !locationValid) return;
+        if (destroyed || validating || downloading || saving || needsDownload || !selectedModelId) return;
         errorMsg = '';
         results = null;
         matrix = null;
@@ -313,8 +321,6 @@
         validating = true;
         progress = { done: 0, total: 0, label: $_('setup.model.starting', { default: 'Starting…' }), phase: 'starting' };
         try {
-            await saveLocation();
-            if (destroyed) return;
             runModelId = selectedModelId;
             const { run_id } = await startModelEvalRun({
                 sweep_devices: true,
@@ -465,24 +471,12 @@
             : $_('settings.detection.region_override_na', { default: 'North America' });
     }
 
-    async function saveLocation(): Promise<void> {
-        if (!usesLocation) return;
-        const location = feederCoordinates(latitudeText, longitudeText);
-        if (location.error !== null) throw new Error($_('setup.model.location_incomplete', { default: 'Enter both latitude and longitude, or leave both empty.' }));
-        if (location.latitude === savedLatitude && location.longitude === savedLongitude) return;
-        await updateSettings({ location_latitude: location.latitude, location_longitude: location.longitude });
-        savedLatitude = location.latitude;
-        savedLongitude = location.longitude;
-    }
-
     // Continue commits the choices and advances, matching the other wizard steps.
     async function save() {
         if (!canSave || saving || destroyed) return;
         errorMsg = '';
         saving = true;
         try {
-            await saveLocation();
-            if (destroyed) return;
             const changingModel = selectedModelId !== status?.active_model_id;
             if (changingModel) {
                 await activateModel(selectedModelId);
@@ -599,31 +593,37 @@
         </div>
 
         {#if usesLocation}
-            <fieldset disabled={validating || downloading || saving} class="space-y-2 border-l-2 border-line-soft pl-4">
-                <legend class="text-sm font-medium text-ink">{$_('setup.model.location_title', { default: 'Feeder location' })}</legend>
-                <p class="text-xs leading-relaxed text-muted">{$_('setup.model.location_hint', { values: { place: settingsPartPlace('location', $_) }, default: 'Checking or continuing saves these coordinates first. They are the same feeder location as {place}. This model does not use the date or an accuracy radius.' })}</p>
-                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <label for="setup-model-latitude" class="text-sm text-ink">
-                        {$_('manual_observation.location.latitude', { default: 'Latitude' })}
-                        <input id="setup-model-latitude" type="number" min="-90" max="90" step="any" value={latitudeText} oninput={(event) => (latitudeText = event.currentTarget.value)} class="input-base mt-1" aria-invalid={coordinates.error !== null} aria-describedby="setup-model-location-status" />
-                    </label>
-                    <label for="setup-model-longitude" class="text-sm text-ink">
-                        {$_('manual_observation.location.longitude', { default: 'Longitude' })}
-                        <input id="setup-model-longitude" type="number" min="-180" max="180" step="any" value={longitudeText} oninput={(event) => (longitudeText = event.currentTarget.value)} class="input-base mt-1" aria-invalid={coordinates.error !== null} aria-describedby="setup-model-location-status" />
-                    </label>
-                </div>
-                <p id="setup-model-location-status" role={coordinates.error ? 'alert' : 'status'} class="text-xs leading-relaxed text-muted">
-                    {#if coordinates.error === 'incomplete'}
-                        {$_('setup.model.location_incomplete', { default: 'Enter both latitude and longitude, or leave both empty.' })}
-                    {:else if coordinates.error === 'range'}
-                        {$_('manual_observation.location.invalid', { default: 'Latitude must be −90 to 90 and longitude −180 to 180.' })}
-                    {:else if coordinates.latitude === null}
-                        {$_('setup.model.location_empty', { default: 'No location will be used: this model identifies birds without it.' })}
-                    {:else}
-                        {$_('settings.detection.model_manager_location_title', { default: 'Uses your feeder location' })}
-                    {/if}
+            <div class="space-y-2 border-l-2 border-line-soft pl-4" data-setup-model-location-note>
+                <p class="text-sm font-medium text-ink">{$_('setup.model.location_title', { default: 'Feeder location' })}</p>
+                <p class="text-xs leading-relaxed text-muted">
+                    {$_('setup.model.location_hint', { values: { place: settingsPartPlace('location', $_) }, default: 'This model uses your saved feeder coordinates (the same location as {place}). It does not use the date or an accuracy radius.' })}
                 </p>
-            </fieldset>
+                {#if hasSavedCoordinates}
+                    <p class="text-xs font-medium text-ink" data-setup-model-location-status>
+                        {$_('setup.model.location_saved', { values: { location: savedLocationSummary }, default: 'Using saved feeder location: {location}.' })}
+                    </p>
+                    <button
+                        type="button"
+                        class="btn btn-ghost min-h-11 px-3 py-1.5 text-xs"
+                        disabled={validating || downloading || saving}
+                        onclick={() => setupWizardStore.openHelperStep('location')}
+                    >
+                        {$_('setup.model.change_location', { default: 'Change location' })}
+                    </button>
+                {:else}
+                    <p class="text-xs font-semibold text-status-attention" role="status" data-setup-model-location-status>
+                        {$_('setup.model.location_empty', { default: 'No coordinates are saved yet, so this model will identify birds without location until you add them.' })}
+                    </p>
+                    <button
+                        type="button"
+                        class="btn btn-secondary min-h-11 px-4 py-2 text-xs"
+                        disabled={validating || downloading || saving}
+                        onclick={() => setupWizardStore.openHelperStep('location')}
+                    >
+                        {$_('setup.model.set_location', { default: 'Set feeder location' })}
+                    </button>
+                {/if}
+            </div>
         {/if}
 
         {#if accelerators.length || verified.length}
@@ -684,7 +684,7 @@
                 </div>
             </div>
         {:else}
-            <button type="button" class="btn btn-secondary px-5 py-2.5" onclick={runValidation} disabled={!selectedModelId || !locationValid || saving || savingRegion}>
+            <button type="button" class="btn btn-secondary px-5 py-2.5" onclick={runValidation} disabled={!selectedModelId || saving || savingRegion}>
                 {results ? $_('setup.model.revalidate', { default: 'Check again' }) : $_('setup.model.validate', { default: 'Check it runs on this machine' })}
             </button>
         {/if}

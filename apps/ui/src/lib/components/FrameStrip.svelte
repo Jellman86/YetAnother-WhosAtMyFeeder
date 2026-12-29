@@ -6,6 +6,7 @@
     import { settingsStore } from '../stores/settings.svelte';
     import { authStore } from '../stores/auth.svelte';
     import { portal } from '../utils/portal';
+    import { registerModalHistory } from '../utils/modal-history';
     import MediaImage from './MediaImage.svelte';
     import type { SnapshotDismissalTarget } from '../api';
     import {
@@ -169,6 +170,14 @@
     const VIEWPORT_MARGIN = 8;
 
     let anchor = $state<{ x: number; y: number; above: boolean; sheet: boolean; maxHeight?: number } | null>(null);
+
+    $effect(() => {
+        if (openIndex === null || !anchor?.sheet) return;
+        return registerModalHistory(() => {
+            hide(true);
+            return true;
+        });
+    });
 
     // On a phone there is no room beside a thumbnail and no hover to lose: the panel becomes
     // a sheet at the foot of the screen, with a backdrop and its own Close.

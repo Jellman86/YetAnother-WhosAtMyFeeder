@@ -7,6 +7,7 @@ vi.mock('../api/setup', () => ({
             { id: 'account', status: 'attention', detail: 'Not configured' },
             { id: 'connection', status: 'ok', detail: 'http://frigate:5000' },
             { id: 'cameras', status: 'ok', detail: 'All cameras' },
+            { id: 'location', status: 'ok', detail: 'Auto-detect' },
             { id: 'model', status: 'ok', detail: 'rope_vit_b14_inat21' },
             { id: 'quality', status: 'ok', detail: null },
             { id: 'integrations', status: 'optional', detail: 'None enabled' }
@@ -14,7 +15,7 @@ vi.mock('../api/setup', () => ({
     }))
 }));
 
-import { setupWizardStore, WIZARD_STEPS } from './setup_wizard.svelte';
+import { firstRunLanguagePatch, setupWizardStore, WIZARD_STEPS } from './setup_wizard.svelte';
 
 describe('setupWizardStore', () => {
     beforeEach(() => {
@@ -151,5 +152,58 @@ describe('setupWizardStore', () => {
         setupWizardStore.resumeInterrupted();
 
         expect(setupWizardStore.active).toBe(false);
+    });
+
+    it('returns to the calling step after finishing or backing out of a helper step', () => {
+        setupWizardStore.open('rerun');
+        setupWizardStore.openFromReview('model');
+        setupWizardStore.openHelperStep('location');
+        expect(setupWizardStore.current.id).toBe('location');
+
+        setupWizardStore.completeStep();
+        expect(setupWizardStore.current.id).toBe('model');
+
+        setupWizardStore.openHelperStep('location');
+        setupWizardStore.leaveStep();
+        expect(setupWizardStore.current.id).toBe('model');
+
+        // Finishing the original step still returns to Review.
+        setupWizardStore.completeStep();
+        expect(setupWizardStore.current.id).toBe('review');
+    });
+
+    it('openSettings closes the wizard and delegates to the registered navigator', () => {
+        const navigated: string[] = [];
+        const unregister = setupWizardStore.registerNavigator((path) => navigated.push(path));
+        setupWizardStore.open('rerun');
+        setupWizardStore.openSettings('/settings/integrations');
+
+        expect(setupWizardStore.active).toBe(false);
+        expect(navigated).toEqual(['/settings/integrations']);
+        unregister();
+    });
+
+    it('derives first-run language defaults only for non-English published locales still at default', () => {
+        expect(firstRunLanguagePatch('en', { notification_language: 'en', ebird_locale: 'en' })).toBeNull();
+        expect(firstRunLanguagePatch(null, { notification_language: 'en', ebird_locale: 'en' })).toBeNull();
+        expect(firstRunLanguagePatch('pl', { notification_language: 'en', ebird_locale: 'en' })).toBeNull();
+
+        expect(firstRunLanguagePatch('de', { notification_language: 'en', ebird_locale: 'en' })).toEqual({
+            notification_language: 'de',
+            ebird_locale: 'de'
+        });
+        expect(firstRunLanguagePatch('pt-BR', { notification_language: 'en', ebird_locale: 'en' })).toEqual({
+            notification_language: 'pt',
+            ebird_locale: 'pt_BR'
+        });
+        expect(firstRunLanguagePatch('zh', { notification_language: 'en', ebird_locale: 'en' })).toEqual({
+            notification_language: 'zh',
+            ebird_locale: 'zh_SIM'
+        });
+        // Existing non-English user settings are never overwritten.
+        expect(firstRunLanguagePatch('fr', { notification_language: 'de', ebird_locale: 'en' })).toEqual({
+            ebird_locale: 'fr'
+        });
+        expect(firstRunLanguagePatch('fr', { notification_language: 'de', ebird_locale: 'de' })).toBeNull();
     });
 });

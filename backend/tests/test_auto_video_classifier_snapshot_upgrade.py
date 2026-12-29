@@ -769,7 +769,7 @@ async def test_process_event_uses_initial_identity_unless_manually_corrected(ide
                 event_id, "Dryobates pubescens", 0.98, 2, manual_tagged=True
             )
         async with get_db() as db:
-            assert (await DetectionRepository(db).get_by_frigate_event(event_id)).manual_tagged
+            assert not (await DetectionRepository(db).get_by_frigate_event(event_id)).manual_tagged
     with (
         patch.object(
             auto_video_classifier_module.frigate_client,

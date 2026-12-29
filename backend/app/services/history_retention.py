@@ -35,9 +35,14 @@ async def delete_aged_captures(
 ) -> int:
     """Seal, then delete captures older than ``cutoff``, keeping favourites and the species floor."""
     try:
-        return await DailyTotalsRepository(db).seal_and_delete_older_than(
+        deleted = await DailyTotalsRepository(db).seal_and_delete_older_than(
             cutoff, zone=instance_timezone(), now=now, preserve_favorites=True, species_floor=species_floor
         )
+        if deleted > 0:
+            from app.services.review_queue_cache import invalidate_review_queue_cache
+
+            invalidate_review_queue_cache()
+        return deleted
     except Exception as exc:
         error_diagnostics_history.record(
             source=source,

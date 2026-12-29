@@ -222,16 +222,36 @@ export function shareRows(history: Pick<SystemTelemetryHistory, 'points' | 'proc
     return rows;
 }
 
-export function formatBytes(bytes: number | null | undefined): string | null {
-    if (bytes === null || bytes === undefined) return null;
-    if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
-    if (bytes >= 1024 ** 2) return `${Math.round(bytes / 1024 ** 2)} MB`;
-    return `${Math.round(bytes / 1024)} KB`;
+const NO_BREAK_SPACE = '\u00a0';
+
+/**
+ * A size in the owner's language: MB below 1 GB and GB above, the number formatted for the reader
+ * (German decimals read "26,96"), joined to its unit with a no-break space so the two never split.
+ */
+export function formatBytes(bytes: number | null | undefined, locale?: string): string | null {
+    if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) return null;
+    if (bytes >= 1024 ** 3) {
+        const gigabytes = (bytes / 1024 ** 3).toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        return `${gigabytes}${NO_BREAK_SPACE}GB`;
+    }
+    if (bytes >= 1024 ** 2) return `${Math.round(bytes / 1024 ** 2).toLocaleString(locale)}${NO_BREAK_SPACE}MB`;
+    return `${Math.round(bytes / 1024).toLocaleString(locale)}${NO_BREAK_SPACE}KB`;
 }
 
 export function formatPercent(value: number | null | undefined): string | null {
     if (value === null || value === undefined) return null;
     return `${value.toFixed(1)}%`;
+}
+
+/** Collapse repeated process names in a grouped row ("crop worker ×3") while keeping first-seen order. */
+export function formatMemberNames(members: readonly string[]): string {
+    const counts = new Map<string, number>();
+    for (const name of members) {
+        counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+        .map(([name, count]) => (count > 1 ? `${name} \u00d7${count}` : name))
+        .join(', ');
 }
 
 /** What a series' number actually covers, which is not the same for every device. */

@@ -20,6 +20,13 @@ from app.models.garden_motion import (
 # changed at most 1.4x their surroundings, real animals at least 1.5x.
 STILL_PROPOSAL_MOTION_RATIO = 1.4
 _CHANGED_PIXEL_FLOOR = 1.0
+# Cameras exposed to continuous ambient motion (wind, rain, fog, or night IR grain)
+# report motion > 0 on nearly every 10 s segment. Once at least this many distinct
+# segments cover at least this much of the backlog window with varying motion values,
+# require segments to exceed the rolling upper quartile (p75) so peak animal movement
+# is scanned promptly instead of being dropped by the 10-minute backlog cap.
+AMBIENT_MOTION_MIN_SEGMENTS = 36
+AMBIENT_MOTION_MIN_COVERED_SECONDS = 360.0
 
 
 def box_motion_ratio(frames: list[np.ndarray], box_xywh: object) -> float | None:
@@ -97,13 +104,94 @@ def choose_segment(records: object, *, after: float, now: float) -> tuple[float,
     return windows[0] if windows else None
 
 
-def _merged_motion(records: object, *, floor: float, ceiling: float, now: float) -> list[tuple[float, float]]:
+def ambient_motion_floor(records: object, *, now: float) -> float:
+    """Adaptive motion floor for cameras experiencing continuous ambient noise.
+
+    Returns 0.0 (disabled) for quiet or sporadic cameras, sparse histories, or
+    constant synthetic motion values. When a camera has continuous positive motion
+    covering at least ``AMBIENT_MOTION_MIN_COVERED_SECONDS`` across at least
+    ``AMBIENT_MOTION_MIN_SEGMENTS`` distinct completed segments inside the backlog
+    window, returns the 75th-percentile motion value so sub-noise segments are
+    skipped and stronger movement is scanned without falling behind.
+    """
+    if not isinstance(records, list) or len(records) > 2048 or not _number(now):
+        return 0.0
+    floor = max(now - MOTION_CATCHUP_SECONDS, 0.0)
+    ceiling = now - 20.0
+    if ceiling <= floor:
+        return 0.0
+    segments: dict[tuple[float, float], float] = {}
+    intervals: list[tuple[float, float]] = []
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        start, end, motion = (record.get(k) for k in ("start_time", "end_time", "motion"))
+        if not all(_number(v) for v in (start, end, motion)):
+            continue
+        if 0 < start < end <= ceiling and end > floor and motion > 0:
+            clipped_start = float(max(start, floor))
+            clipped_end = float(min(end, ceiling))
+            if clipped_end - clipped_start < 0.1:
+                continue
+            key = (round(float(start), 3), round(float(end), 3))
+            previous = segments.get(key)
+            motion_val = float(motion)
+            if previous is None or motion_val > previous:
+                segments[key] = motion_val
+            intervals.append((clipped_start, clipped_end))
+    if len(segments) < AMBIENT_MOTION_MIN_SEGMENTS:
+        return 0.0
+    merged: list[tuple[float, float]] = []
+    for start, end in sorted(intervals):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    covered = sum(end - start for start, end in merged)
+    if covered < AMBIENT_MOTION_MIN_COVERED_SECONDS:
+        return 0.0
+    values = sorted(segments.values())
+    median = values[len(values) // 2]
+    p75 = values[(3 * len(values)) // 4]
+    if values[-1] <= median or values[-1] <= p75:
+        return 0.0
+    return p75
+
+
+def latest_completed_motion_end(records: object, *, after: float, now: float) -> float | None:
+    """End timestamp of the newest completed positive-motion record after ``after``."""
+    if not isinstance(records, list) or len(records) > 2048 or not _number(after) or not _number(now):
+        return None
+    ceiling = now - 20.0
+    latest: float | None = None
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        start, end, motion = (record.get(k) for k in ("start_time", "end_time", "motion"))
+        if not all(_number(v) for v in (start, end, motion)):
+            continue
+        if 0 < start < end <= ceiling and end > after and motion > 0:
+            end_val = float(end)
+            if latest is None or end_val > latest:
+                latest = end_val
+    return latest
+
+
+def _merged_motion(
+    records: object, *, floor: float, ceiling: float, now: float, min_motion: float = 0.0
+) -> list[tuple[float, float]]:
     """Completed motion between ``floor`` and ``ceiling``, with overlapping records merged.
 
     Frigate returns overlapping records, including one that straddles the saved
     cursor. Merging before splitting means duplicate metadata cannot replay a window.
     """
-    if not isinstance(records, list) or len(records) > 2048 or not _number(floor) or not _number(now):
+    if (
+        not isinstance(records, list)
+        or len(records) > 2048
+        or not _number(floor)
+        or not _number(now)
+        or not _number(min_motion)
+    ):
         return []
     candidates = []
     for record in records:
@@ -112,7 +200,7 @@ def _merged_motion(records: object, *, floor: float, ceiling: float, now: float)
         start, end, motion = (record.get(k) for k in ("start_time", "end_time", "motion"))
         if not all(_number(v) for v in (start, end, motion)):
             continue
-        if 0 < start < end <= now - 20 and end > floor and start < ceiling and motion > 0:
+        if 0 < start < end <= now - 20 and end > floor and start < ceiling and motion > min_motion:
             candidates.append((float(max(start, floor)), float(min(end, ceiling))))
     merged: list[tuple[float, float]] = []
     for start, end in sorted(candidates):
@@ -135,7 +223,7 @@ def _windows(merged: list[tuple[float, float]], limit: int | None) -> list[tuple
     return windows
 
 
-def recording_queue(records: object, *, after: float, now: float) -> list[tuple[float, float]]:
+def recording_queue(records: object, *, after: float, now: float, min_motion: float = 0.0) -> list[tuple[float, float]]:
     """Reconstruct a bounded oldest-first queue from retained recording metadata.
 
     Only the completed cursor needs to survive a restart.
@@ -143,7 +231,16 @@ def recording_queue(records: object, *, after: float, now: float) -> list[tuple[
     if not _number(after) or not _number(now):
         return []
     floor = max(after, now - MOTION_CATCHUP_SECONDS, 0)
-    return _windows(_merged_motion(records, floor=floor, ceiling=now, now=now), MOTION_QUEUE_LIMIT)
+    return _windows(
+        _merged_motion(records, floor=floor, ceiling=now, now=now, min_motion=min_motion), MOTION_QUEUE_LIMIT
+    )
+
+
+def count_motion_windows(records: object, *, floor: float, ceiling: float, now: float, min_motion: float = 0.0) -> int:
+    """Count completed 10 s motion windows between ``floor`` and ``ceiling``."""
+    if not _number(floor) or not _number(ceiling) or not _number(now) or ceiling <= floor:
+        return 0
+    return len(_windows(_merged_motion(records, floor=floor, ceiling=ceiling, now=now, min_motion=min_motion), None))
 
 
 def skipped_backlog_windows(records: object, *, cursor: float | None, now: float) -> int:
@@ -153,7 +250,7 @@ def skipped_backlog_windows(records: object, *, cursor: float | None, now: float
     floor = now - MOTION_CATCHUP_SECONDS
     if cursor >= floor:
         return 0
-    return len(_windows(_merged_motion(records, floor=cursor, ceiling=floor, now=now), None))
+    return count_motion_windows(records, floor=cursor, ceiling=floor, now=now)
 
 
 def camera_pressure(stats: object, camera: str) -> bool:

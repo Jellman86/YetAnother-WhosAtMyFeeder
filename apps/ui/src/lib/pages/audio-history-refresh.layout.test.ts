@@ -48,7 +48,7 @@ describe('BirdNET history listening-log layout', () => {
     it('opens the existing species detail modal from each top-species row', () => {
         expect(audioHistorySource).toContain("import { loadSpeciesDetailModal } from '../components/lazy-dialogs'");
         expect(audioHistorySource).toContain('data-audio-top-species-button');
-        expect(audioHistorySource).toContain('onclick={() => selectedSpecies = item.species}');
+        expect(audioHistorySource).toContain('onclick={() => (selectedSpecies = { name: item.species, scientificName: item.scientific_name ?? null })}');
         // The row is named by what it shows (rank, species, last heard, count), not by a label that hides it.
         expect(audioHistorySource).not.toContain("$_('leaderboard.view_species'");
         expect(audioHistorySource).toContain('<SpeciesDetailModal');

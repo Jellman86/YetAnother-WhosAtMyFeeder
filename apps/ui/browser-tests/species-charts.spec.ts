@@ -1,4 +1,4 @@
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page, type Route } from '@playwright/test';
 
 const start = '2026-09-01T00:00:00Z';
 const end = '2026-09-08T00:00:00Z';
@@ -75,6 +75,8 @@ test.beforeEach(async ({ page }) => {
             else await route.fulfill({ contentType: 'image/svg+xml', body: pixel });
         } else if (path.includes('/species/') && path.endsWith('/info')) {
             await route.fulfill({ json: {} });
+        } else if (path === '/api/taxonomy/lineage') {
+            await route.fulfill({ status: 404, json: {} });
         } else {
             throw new Error(`Unexpected species fixture API request: ${route.request().url()}`);
         }
@@ -1435,27 +1437,28 @@ test('while Today loads, the rows and charts on screen keep the name of the peri
     await expect(page.locator('[data-leaderboard-analytics-window]')).toContainText('Today');
 });
 
-test('a Today load answered either side of midnight is asked again, and shows one day throughout', async ({ page }) => {
+// The 7 days open at midnight too, so they straddle it as Today does.
+for (const [span, name] of [['today', 'Today'], ['week', 'Last 7 days']] as const) test(`a ${name} load answered either side of midnight is asked again, and shows one window throughout`, async ({ page }) => {
     const yesterday = '2026-09-07T23:00:00Z';
     const today = '2026-09-08T23:00:00Z';
     const todayEnd = '2026-09-09T00:10:00Z';
     let rankings = 0;
-    await page.route('**/api/leaderboard/species?span=today', route => {
+    await page.route(`**/api/leaderboard/species?span=${span}`, route => {
         rankings += 1;
         // The first ranking was read a moment before midnight; the charts after it.
-        return route.fulfill({ json: todayRanking(species, { window_start: rankings === 1 ? yesterday : today, window_end: todayEnd }) });
+        return route.fulfill({ json: todayRanking(species, { span, window_start: rankings === 1 ? yesterday : today, window_end: todayEnd }) });
     });
-    await page.route(url => url.pathname === '/api/stats/detections/timeline' && url.searchParams.get('span') === 'today', route => route.fulfill({ json: {
-        span: 'today', bucket: 'hour', points: [], total_count: 0, window_start: today, window_end: todayEnd,
+    await page.route(url => url.pathname === '/api/stats/detections/timeline' && url.searchParams.get('span') === span, route => route.fulfill({ json: {
+        span, bucket: span === 'today' ? 'hour' : 'day', points: [], total_count: 0, window_start: today, window_end: todayEnd,
     } }));
-    await page.route(url => url.pathname === '/api/stats/detections/activity-heatmap' && url.searchParams.get('span') === 'today', route => route.fulfill({ json: {
-        span: 'today', window_start: today, window_end: todayEnd, total_count: 0, max_cell_count: 0, cells: [],
+    await page.route(url => url.pathname === '/api/stats/detections/activity-heatmap' && url.searchParams.get('span') === span, route => route.fulfill({ json: {
+        span, window_start: today, window_end: todayEnd, total_count: 0, max_cell_count: 0, cells: [],
     } }));
-    await page.getByRole('button', { name: 'Today', exact: true }).click();
+    await page.getByRole('button', { name, exact: true }).click();
     const rankingsWindow = page.locator('[data-leaderboard-rankings-window]');
-    await expect(rankingsWindow).toContainText('Today');
+    await expect(rankingsWindow).toContainText(name);
     await expect.poll(() => rankings).toBe(2);
-    // The rankings, the wall and the charts all name the one day that was accepted.
+    // The rankings, the wall and the charts all name the one window that was accepted.
     const accepted = (await rankingsWindow.textContent())?.trim() ?? '';
     await expect(page.locator('[data-leaderboard-analytics-window]')).toHaveText(accepted);
     await expect(page.locator('[data-capture-wall] header p').first()).toContainText(accepted);
@@ -1552,4 +1555,330 @@ test('Today charts that answer for another day on every try are taken down with 
     // Neither the last period's charts nor the other day's are left on screen.
     await expect(page.locator('canvas[aria-label^="Captures over time"]')).toHaveCount(0);
     await expect(page.getByRole('grid', { name: /Activity by weekday and hour/ })).toHaveCount(0);
+});
+
+/** Charts that count from the same start as a test's own week and month rankings, as one load's answers do. */
+async function chartsCountFrom(page: Page, windows: Record<'week' | 'month', { start: string; end: string }>): Promise<void> {
+    const answered = (route: Route) => {
+        const span = url_span(route) === 'week' ? 'week' : 'month';
+        return { span, window_start: windows[span].start, window_end: windows[span].end, total_count: 0 };
+    };
+    await page.route('**/api/stats/detections/timeline?*', route => route.fulfill({ json: { ...answered(route), bucket: 'day', points: [] } }));
+    await page.route('**/api/stats/detections/activity-heatmap?*', route => route.fulfill({ json: { ...answered(route), max_cell_count: 0, cells: [] } }));
+}
+
+test('switching span aborts in-flight wall and portrait requests for the previous period and loads the new span (#1299)', async ({ page }) => {
+    const monthStart = '2026-08-10T00:00:00Z';
+    const monthEnd = '2026-09-08T00:00:00Z';
+    const weekStart = '2026-09-02T00:00:00Z';
+    const weekEnd = '2026-09-08T00:00:00Z';
+    const spanCaptures = (prefix: string, anchorIso: string, count: number) => Array.from({ length: count }, (_, index) => ({
+        frigate_event: `${prefix}-${index}`,
+        display_name: species[index % 3].species,
+        scientific_name: species[index % 3].species,
+        score: 0.85,
+        detection_time: new Date(Date.parse(anchorIso) - index * 3_600_000).toISOString(),
+        camera_name: 'feeder',
+        has_snapshot: true,
+        has_clip: false,
+    }));
+
+    await page.addInitScript(() => {
+        const tracked: Array<{ url: string; aborted: boolean }> = [];
+        (window as unknown as { __trackedFetches?: typeof tracked }).__trackedFetches = tracked;
+        const originalFetch = window.fetch.bind(window);
+        window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+            const entry = { url, aborted: Boolean(init?.signal?.aborted) };
+            tracked.push(entry);
+            init?.signal?.addEventListener('abort', () => {
+                entry.aborted = true;
+            }, { once: true });
+            return originalFetch(input, init);
+        };
+    });
+
+    let releaseMonthWall = () => {};
+    let releaseMonthPortraits = () => {};
+    let releaseWeekRankings = () => {};
+    const monthWallHeld = new Promise<void>(resolve => { releaseMonthWall = resolve; });
+    const monthPortraitsHeld = new Promise<void>(resolve => { releaseMonthPortraits = resolve; });
+    const weekRankingsHeld = new Promise<void>(resolve => { releaseWeekRankings = resolve; });
+
+    let monthWallRequested = false;
+    let monthPortraitsRequested = false;
+    let weekRankingsRequested = false;
+
+    await chartsCountFrom(page, { week: { start: weekStart, end: weekEnd }, month: { start: monthStart, end: monthEnd } });
+    await page.route('**/api/leaderboard/species?*', async route => {
+        const spanParam = url_span(route);
+        if (spanParam === 'week') {
+            weekRankingsRequested = true;
+            await weekRankingsHeld;
+            await route.fulfill({ json: { span: 'week', species, window_start: weekStart, window_end: weekEnd } });
+            return;
+        }
+        await route.fulfill({ json: { span: spanParam ?? 'month', species, window_start: monthStart, window_end: monthEnd } });
+    });
+
+    await page.route('**/api/leaderboard/portraits?*', async route => {
+        const spanParam = url_span(route);
+        if (spanParam === 'month') {
+            monthPortraitsRequested = true;
+            await monthPortraitsHeld;
+            await route.fulfill({ json: {
+                span: 'month',
+                window_start: monthStart,
+                portraits: [{
+                    species: 'Robin',
+                    scientific_name: 'Robin',
+                    frigate_event: 'portrait-month-robin',
+                    image_url: '/api/about/showcase/portrait-month-robin.jpg',
+                    film_url: null,
+                }],
+            } });
+            return;
+        }
+        await route.fulfill({ json: {
+            span: spanParam ?? 'week',
+            window_start: weekStart,
+            portraits: [{
+                species: 'Robin',
+                scientific_name: 'Robin',
+                frigate_event: 'portrait-week-robin',
+                image_url: '/api/about/showcase/portrait-week-robin.jpg',
+                film_url: null,
+            }],
+        } });
+    });
+
+    await page.route(url => url.pathname === '/api/events', async route => {
+        const url = new URL(route.request().url());
+        if (url.searchParams.get('start_date') === '2026-08-10') {
+            monthWallRequested = true;
+            await monthWallHeld;
+            await route.fulfill({ json: spanCaptures('wall-month', '2026-09-07T20:00:00Z', 16) });
+            return;
+        }
+        await route.fulfill({ json: spanCaptures('wall-week', '2026-09-07T20:00:00Z', 16) });
+    });
+
+    try {
+        await page.goto('/browser-tests/species-charts.html');
+        await expect.poll(() => monthWallRequested && monthPortraitsRequested).toBe(true);
+
+        // Period A's wall and portraits are in flight while rankings for A have committed.
+        // Switching to period B must immediately abort both in-flight period-A requests.
+        await page.getByRole('button', { name: 'Last 7 days', exact: true }).click();
+        await expect(page.getByRole('button', { name: 'Last 7 days', exact: true })).toHaveAttribute('aria-pressed', 'true');
+        await expect.poll(() => weekRankingsRequested).toBe(true);
+
+        await expect.poll(() => page.evaluate(() => {
+            const tracked = (window as unknown as { __trackedFetches?: Array<{ url: string; aborted: boolean }> }).__trackedFetches ?? [];
+            const monthPortraits = tracked.find(item => item.url.includes('/api/leaderboard/portraits') && item.url.includes('span=month'));
+            const monthWall = tracked.find(item => item.url.includes('/api/events') && item.url.includes('start_date=2026-08-10'));
+            return {
+                portraitsAborted: monthPortraits?.aborted ?? false,
+                wallAborted: monthWall?.aborted ?? false,
+            };
+        })).toEqual({ portraitsAborted: true, wallAborted: true });
+
+        // Releasing the aborted period-A routes while period B rankings are still pending must not
+        // paint period-A wall tiles or portraits.
+        releaseMonthWall();
+        releaseMonthPortraits();
+        await page.waitForTimeout(150);
+        await expect(page.locator('[data-capture-wall-event^="wall-month-"]')).toHaveCount(0);
+        await expect(page.locator('[data-leaderboard-species-portrait="photo"] img[src*="portrait-month-robin"]')).toHaveCount(0);
+        await expect(page.locator('[data-capture-wall-grid]').getByRole('status')).toHaveText('Loading photographs');
+
+        // Once period B's rankings commit, period B's wall and portraits load cleanly.
+        releaseWeekRankings();
+        await expect(page.locator('[data-leaderboard-rankings-window]')).toContainText('Last 7 days');
+        await expect.poll(() => page.locator('[data-capture-wall-event^="wall-week-"]').count()).toBeGreaterThanOrEqual(8);
+        await expect(page.locator('[data-capture-wall-event^="wall-month-"]')).toHaveCount(0);
+        await expect(page.locator('[data-leaderboard-species-portrait="photo"] img[src*="portrait-week-robin"]').first()).toBeVisible();
+        await expect(page.locator('[data-leaderboard-species-portrait="photo"] img[src*="portrait-month-robin"]')).toHaveCount(0);
+    } finally {
+        releaseMonthWall();
+        releaseMonthPortraits();
+        releaseWeekRankings();
+    }
+});
+
+test('a delayed response for the previous span cannot overwrite wall or portraits after switching span (#1299)', async ({ page }) => {
+    const monthStart = '2026-08-10T00:00:00Z';
+    const monthEnd = '2026-09-08T00:00:00Z';
+    const weekStart = '2026-09-02T00:00:00Z';
+    const weekEnd = '2026-09-08T00:00:00Z';
+    const spanCaptures = (prefix: string, anchorIso: string, count: number) => Array.from({ length: count }, (_, index) => ({
+        frigate_event: `${prefix}-${index}`,
+        display_name: species[index % 3].species,
+        scientific_name: species[index % 3].species,
+        score: 0.85,
+        detection_time: new Date(Date.parse(anchorIso) - index * 3_600_000).toISOString(),
+        camera_name: 'feeder',
+        has_snapshot: true,
+        has_clip: false,
+    }));
+
+    const monthWallPayload = spanCaptures('wall-month', '2026-09-07T20:00:00Z', 16);
+    const monthPortraitsPayload = {
+        span: 'month',
+        window_start: monthStart,
+        portraits: [{
+            species: 'Robin',
+            scientific_name: 'Robin',
+            frigate_event: 'portrait-month-robin',
+            image_url: '/api/about/showcase/portrait-month-robin.jpg',
+            film_url: null,
+        }],
+    };
+
+    // Simulate a late-arriving period-A response that resolves even after abort signal fires.
+    await page.addInitScript(({ wallBody, portraitsBody }) => {
+        const originalFetch = window.fetch.bind(window);
+        let resolveStaleWall: (() => void) | null = null;
+        let resolveStalePortraits: (() => void) | null = null;
+        (window as unknown as {
+            __staleState?: {
+                wallStarted: boolean;
+                portraitsStarted: boolean;
+                resolveAll: () => void;
+            };
+        }).__staleState = {
+            wallStarted: false,
+            portraitsStarted: false,
+            resolveAll: () => {
+                resolveStaleWall?.();
+                resolveStalePortraits?.();
+            },
+        };
+        const state = (window as unknown as {
+            __staleState: { wallStarted: boolean; portraitsStarted: boolean; resolveAll: () => void };
+        }).__staleState;
+
+        window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+            if (url.includes('/api/events') && url.includes('start_date=2026-08-10')) {
+                state.wallStarted = true;
+                return new Promise<Response>(resolve => {
+                    resolveStaleWall = () => resolve(new Response(JSON.stringify(wallBody), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    }));
+                });
+            }
+            if (url.includes('/api/leaderboard/portraits') && url.includes('span=month')) {
+                state.portraitsStarted = true;
+                return new Promise<Response>(resolve => {
+                    resolveStalePortraits = () => resolve(new Response(JSON.stringify(portraitsBody), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    }));
+                });
+            }
+            return originalFetch(input, init);
+        };
+    }, { wallBody: monthWallPayload, portraitsBody: monthPortraitsPayload });
+
+    let releaseWeekRankings = () => {};
+    const weekRankingsHeld = new Promise<void>(resolve => { releaseWeekRankings = resolve; });
+    let weekRankingsRequested = false;
+
+    await chartsCountFrom(page, { week: { start: weekStart, end: weekEnd }, month: { start: monthStart, end: monthEnd } });
+    await page.route('**/api/leaderboard/species?*', async route => {
+        const spanParam = url_span(route);
+        if (spanParam === 'week') {
+            weekRankingsRequested = true;
+            await weekRankingsHeld;
+            await route.fulfill({ json: { span: 'week', species, window_start: weekStart, window_end: weekEnd } });
+            return;
+        }
+        await route.fulfill({ json: { span: spanParam ?? 'month', species, window_start: monthStart, window_end: monthEnd } });
+    });
+
+    await page.route('**/api/leaderboard/portraits?*', async route => {
+        await route.fulfill({ json: {
+            span: 'week',
+            window_start: weekStart,
+            portraits: [{
+                species: 'Robin',
+                scientific_name: 'Robin',
+                frigate_event: 'portrait-week-robin',
+                image_url: '/api/about/showcase/portrait-week-robin.jpg',
+                film_url: null,
+            }],
+        } });
+    });
+
+    await page.route(url => url.pathname === '/api/events', async route => {
+        await route.fulfill({ json: spanCaptures('wall-week', '2026-09-07T20:00:00Z', 16) });
+    });
+
+    try {
+        await page.goto('/browser-tests/species-charts.html');
+        await expect.poll(() => page.evaluate(() => {
+            const state = (window as unknown as { __staleState?: { wallStarted: boolean; portraitsStarted: boolean } }).__staleState;
+            return Boolean(state?.wallStarted && state?.portraitsStarted);
+        })).toBe(true);
+
+        await page.getByRole('button', { name: 'Last 7 days', exact: true }).click();
+        await expect.poll(() => weekRankingsRequested).toBe(true);
+
+        // Force both delayed period-A promises to resolve while period B rankings are still pending.
+        await page.evaluate(() => {
+            (window as unknown as { __staleState?: { resolveAll: () => void } }).__staleState?.resolveAll();
+        });
+        await page.waitForTimeout(150);
+
+        await expect(page.locator('[data-capture-wall-event^="wall-month-"]')).toHaveCount(0);
+        await expect(page.locator('[data-leaderboard-species-portrait="photo"] img[src*="portrait-month-robin"]')).toHaveCount(0);
+        await expect(page.locator('[data-capture-wall-grid]').getByRole('status')).toHaveText('Loading photographs');
+
+        releaseWeekRankings();
+        await expect(page.locator('[data-leaderboard-rankings-window]')).toContainText('Last 7 days');
+        await expect.poll(() => page.locator('[data-capture-wall-event^="wall-week-"]').count()).toBeGreaterThanOrEqual(8);
+        await expect(page.locator('[data-capture-wall-event^="wall-month-"]')).toHaveCount(0);
+        await expect(page.locator('[data-leaderboard-species-portrait="photo"] img[src*="portrait-week-robin"]').first()).toBeVisible();
+    } finally {
+        releaseWeekRankings();
+    }
+});
+
+test('the last 24 hours are read again whole when the hour turns during a load or before a species is chosen', async ({ page }) => {
+    const hours = ['2026-09-06T13:00:00+00:00', '2026-09-06T14:00:00+00:00', '2026-09-06T15:00:00+00:00'];
+    let hour = 0;
+    const rankings: string[] = [];
+    const answeredFrom = (json: Record<string, unknown>) => ({ ...json, span: 'day', window_start: hours[hour], window_end: end });
+    // The page the shared beforeEach opened may still be asking for its own period, so only this one counts.
+    await page.route((url) => url.pathname === '/api/leaderboard/species' && url.searchParams.get('span') === 'day', async (route) => {
+        rankings.push(hours[hour]);
+        await route.fulfill({ json: answeredFrom({ species }) });
+        // The first rankings are answered just before the hour, and everything after them just past it.
+        if (hour === 0) hour = 1;
+    });
+    await page.route((url) => url.pathname === '/api/stats/detections/timeline', (route) => route.fulfill({ json: answeredFrom({
+        bucket: 'hour', total_count: 54, compare_series: [],
+        points: points.map((point, index) => ({ ...point, bucket_start: new Date(Date.parse(hours[hour]) + index * 3_600_000).toISOString() }))
+    }) }));
+    await page.route((url) => url.pathname === '/api/stats/detections/activity-heatmap', (route) => {
+        const asked = new URL(route.request().url()).searchParams.get('species');
+        return route.fulfill({ json: answeredFrom({
+            species: asked, total_count: 5, max_cell_count: 5, cells: [{ day_of_week: 1, hour: 8, count: 5 }]
+        }) });
+    });
+    await page.goto('/browser-tests/species-charts.html?span=day');
+    const picker = page.getByRole('group', { name: 'Show the activity of' });
+    await expect(picker).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => rankings).toEqual([hours[0], hours[1]]);
+    await expect(page.locator('[data-leaderboard-analytics-window]')).toBeVisible();
+
+    // Left open past the next hour, a species' grid would count from a later start than the rankings.
+    hour = 2;
+    await picker.getByRole('button', { name: 'Dunnock', exact: true }).click();
+    await expect.poll(() => rankings.at(-1)).toBe(hours[2]);
+    await expect(picker.getByRole('button', { name: 'Dunnock', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('grid', { name: /Dunnock/ })).toBeVisible();
+    expect(rankings).toEqual(hours);
 });

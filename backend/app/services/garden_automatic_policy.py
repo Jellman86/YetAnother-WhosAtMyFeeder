@@ -6,6 +6,7 @@ the network.
 """
 
 from dataclasses import dataclass
+import math
 from typing import Literal
 
 from collections.abc import Sequence
@@ -14,9 +15,19 @@ from app.models.garden import GardenAutomaticCheck
 from app.models.garden_motion import MotionSource
 from app.services.garden_domestic_birds import GardenBirdRoute
 
+AUTOMATIC_NAMING_POLICY_VERSION = 2
+AUTO_NAMING_MIN_LONG_EDGE = 64
+AUTO_NAMING_REFERENCE_LONG_EDGE = 1280
+
 Outcome = Literal["animal", "bird", "non_animal", "uncertain", "human_rejected"]
 DecisionReason = Literal[
-    "below_threshold", "naming_disabled", "location_required", "identity_unavailable", "bird_camera", "wild_bird"
+    "below_threshold",
+    "crop_too_small",
+    "naming_disabled",
+    "location_required",
+    "identity_unavailable",
+    "bird_camera",
+    "wild_bird",
 ]
 NamingResult = Literal["person", "named", "low_confidence", "bird", "unresolved"]
 
@@ -26,6 +37,51 @@ class AutomaticPlan:
     outcome: Outcome
     decision_reason: DecisionReason | None
     run_naming: bool
+
+
+@dataclass(frozen=True)
+class AutomaticDecision:
+    outcome: Outcome
+    decision_reason: DecisionReason | None
+    allow_naming: bool
+
+
+def effective_crop_long_edge(
+    box: tuple[float, float, float, float],
+    frame_size: tuple[int, int],
+) -> float:
+    """Longest crop edge in pixels, scaled down to a 1280 px reference frame without upscaling."""
+    if len(frame_size) != 2:
+        raise ValueError("Frame size must be a (width, height) pair")
+    width, height = frame_size
+    if (
+        isinstance(width, bool)
+        or isinstance(height, bool)
+        or not isinstance(width, int)
+        or not isinstance(height, int)
+        or width <= 0
+        or height <= 0
+    ):
+        raise ValueError("Frame dimensions must be positive integers")
+    if len(box) != 4:
+        raise ValueError("Crop box must be a (x, y, width, height) tuple")
+    x, y, box_w, box_h = box
+    if any(
+        isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in (x, y, box_w, box_h)
+    ):
+        raise ValueError("Crop box coordinates must be finite numbers")
+    if min(x, y) < 0 or min(box_w, box_h) <= 0 or x + box_w > 1 or y + box_h > 1:
+        raise ValueError("Crop box must lie within normalized [0, 1] bounds")
+    scale = min(1.0, AUTO_NAMING_REFERENCE_LONG_EDGE / max(width, height))
+    return max(box_w * width, box_h * height) * scale
+
+
+def crop_sufficient_for_auto_naming(
+    box: tuple[float, float, float, float],
+    frame_size: tuple[int, int],
+) -> bool:
+    """Whether the tracked crop shows enough detail to assign an automatic species name."""
+    return effective_crop_long_edge(box, frame_size) >= AUTO_NAMING_MIN_LONG_EDGE
 
 
 def _naming_plan(outcome: Outcome, *, automatic_naming: bool, country_known: bool) -> AutomaticPlan:
@@ -56,23 +112,37 @@ def plan_automatic_check(
 
 
 def finish_automatic_check(
-    plan: AutomaticPlan, naming: NamingResult, bird_route: GardenBirdRoute, *, score_below_threshold: bool = False
-) -> tuple[Outcome, DecisionReason | None]:
+    plan: AutomaticPlan,
+    naming: NamingResult,
+    bird_route: GardenBirdRoute,
+    *,
+    score_below_threshold: bool = False,
+    crop_large_enough: bool = True,
+) -> AutomaticDecision:
     """Combine the plan with the naming result from the same crop.
 
     ``score_below_threshold`` says whether the top species score missed the naming
     threshold; a name the catalogue cannot bind waits for a person only when it did not.
+    ``crop_large_enough`` gates automatic naming when an otherwise qualifying animal
+    crop has too little visual detail to name reliably.
     """
     if naming == "person":
-        return "human_rejected", None
+        return AutomaticDecision("human_rejected", None, False)
     if naming == "named":
-        return "animal", None
+        if not crop_large_enough:
+            return AutomaticDecision("animal", "crop_too_small", False)
+        return AutomaticDecision("animal", None, True)
     if naming == "low_confidence":
-        return plan.outcome, "below_threshold"
+        return AutomaticDecision(plan.outcome, "below_threshold", False)
     if plan.outcome == "uncertain":
         # The top species is a bird the owner does not keep, so the photo goes with birds.
-        return "uncertain", bird_route if naming == "bird" and bird_route != "domestic_bird" else plan.decision_reason
-    return plan.outcome, "below_threshold" if score_below_threshold else "identity_unavailable"
+        reason = bird_route if naming == "bird" and bird_route != "domestic_bird" else plan.decision_reason
+        return AutomaticDecision("uncertain", reason, False)
+    return AutomaticDecision(
+        plan.outcome,
+        "below_threshold" if score_below_threshold else "identity_unavailable",
+        False,
+    )
 
 
 def automatic_check_dismisses(outcome: str, decision_reason: str | None) -> bool:

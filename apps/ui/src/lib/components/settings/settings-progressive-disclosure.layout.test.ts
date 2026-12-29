@@ -21,7 +21,7 @@ import notificationChannelsSource from './NotificationChannelsSettings.svelte?ra
 const notificationSource = `${notificationRulesSource}\n${notificationChannelsSource}`;
 import advancedSectionSource from './_primitives/AdvancedSection.svelte?raw';
 import settingsCardSource from './_primitives/SettingsCard.svelte?raw';
-import healthSource from '../../pages/Errors.svelte?raw';
+import healthSource from '../../pages/Health.svelte?raw';
 import settingsPageSource from '../../pages/Settings.svelte?raw';
 import accessSource from './sections/AccessSection.svelte?raw';
 

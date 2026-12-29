@@ -521,6 +521,9 @@ async def reset_database(
                 status_code=409,
                 detail=BackfillResetCountChanged(detection_count=current_count).model_dump(),
             )
+        from app.services.review_queue_cache import invalidate_review_queue_cache
+
+        invalidate_review_queue_cache()
 
         # Clear media cache, and the favourite archive: a reset is the one action meant to leave nothing.
         cache_stats = await media_cache.clear_all()

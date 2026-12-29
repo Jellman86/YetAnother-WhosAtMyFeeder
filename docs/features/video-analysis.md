@@ -59,15 +59,18 @@ model prediction. Old visits without preserved initial evidence still use availa
 consensus; YA-WAMF does not invent their original classification.
 
 **Score again** requests a model decision. It does not turn the output into a human species choice
-or erase an explicit choice. A below-threshold or abstaining run tries the retained snapshot; if
+or erase the record of one you made. If you had named the bird and the model now names another, the
+visit carries the model's name and is no longer **Owner confirmed**; if the model agrees with you,
+your confirmation stands. A below-threshold or abstaining run tries the retained snapshot; if
 neither route qualifies, it keeps the identification and reports **No confident result**.
 
 When the retained photo is a whole frame from the photo search, an automatic snapshot fallback
 reads it only if the visit's bird crops do not contradict it. If the crops name species and none of
 them is the whole frame's species, YA-WAMF keeps the existing identification, its score and its
 recorded input, and reports **No confident result**. Every crop counts, including crops too faint
-to be offered as the photo. The **Health** page's **Backend warnings and errors** list records it
-as `snapshot_whole_frame_disputed_by_crops`, with the crop species. An owner-requested **Score again**
+to be offered as the photo. The owner diagnostics history (`backend_diagnostics.events` in
+`GET /api/diagnostics/bundle`) records it as `snapshot_whole_frame_disputed_by_crops`, with the crop
+species. An owner-requested **Score again**
 is still applied, and so is the manual species picker.
 
 ### Correcting a name read from a whole frame
@@ -132,7 +135,7 @@ ends.
 
 A replaced worker returns unfinished work to the queue for at most two retries. Queued work waits
 for the replacement; exhausted retries fail visibly. Check **Notifications → Jobs** and a fresh
-[diagnostics bundle](../troubleshooting/diagnostics.md#capture-current-evidence-for-a-report) when a
+[system snapshot](../troubleshooting/diagnostics.md#capture-current-evidence-for-a-report) when a
 worker repeatedly restarts.
 
 This source selection is independent of stale Frigate metadata. If the detection says its event
@@ -176,14 +179,17 @@ result. Captures analysed before this check existed gain a comparison if a later
 
 **Notifications → Jobs** includes automatic and maintenance video work, delayed media retries and
 worker recovery. **Queued** means no worker has started yet. Use its **Open Health** link, then
-**Diagnostics export**, to
-[capture a fresh support bundle](../troubleshooting/diagnostics.md#capture-current-evidence-for-a-report).
+**System snapshot**, to
+[generate a fresh system snapshot](../troubleshooting/diagnostics.md#capture-current-evidence-for-a-report).
 Missing recordings and temporary Frigate outages have bounded retries; they do not start endless
 recovery loops.
 
 ### Waiting work and the backlog
 
-The Jobs banner shows queued work and work waiting to enter the queue as separate counts.
+The Jobs banner and the **Batch analysis** entry in Notifications show the same count of clips running
+and queued, and the same progress. Progress counts from when your browser first saw the batch.
+Work waiting to enter the queue is a separate count, and no progress bar is drawn while there is any,
+because the total is not known yet.
 The waiting count updates about once a minute. Under **Settings → Storage & upkeep → More
 options**, the daily analysis pauses while **Auto video analysis** is off. You can still start
 **Analyse all unknowns** yourself.
@@ -204,7 +210,8 @@ progress, let it finish before updating or start it again for the remaining capt
 - **Turning automatic analysis off stops automatic starts.** Work already running can finish.
   Waiting automatic jobs return to not analysed and can be started by hand or with
   **Analyse all unknowns**. Individual requests and batches you started on this version still run.
-  Scheduled **Analyse all unknowns** runs require automatic video analysis to be on.
+  Scheduled **Analyse all unknowns** runs require automatic video analysis to be on. They begin at
+  the **Start time** in **Settings → Storage & upkeep → More options**, never because YA-WAMF restarted.
 - **Automatic work expires after 24 hours.** A waiting automatic job whose capture is more than
   a day old goes back to not analysed. Older captures already waiting at upgrade follow the same
   rule. You can still start analysis by hand while Frigate has the clip.
@@ -213,8 +220,8 @@ progress, let it finish before updating or start it again for the remaining capt
   limit (15 minutes by default). Nothing a worker, the memory queue or a retry holds is touched.
 
 A capture settled this way keeps the reason in its video error field: `auto_video_off` or
-`auto_video_backlog_expired`. Health's **Backend warnings and errors** list records each cleanup
-pass as `video_backlog_settled`, with the count for each reason.
+`auto_video_backlog_expired`. The owner diagnostics history (`GET /api/diagnostics/bundle`) records
+each cleanup pass as `video_backlog_settled`, with the count for each reason.
 
 ## Settings
 

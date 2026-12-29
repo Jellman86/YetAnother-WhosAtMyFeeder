@@ -18,6 +18,27 @@ describe('the figure a Leaderboard row showed', () => {
         expect(rowFigureFor(rows, null, { countsAreVisits: true, span: 'week' })).toBeNull();
         expect(rowFigureFor(rows, 'Eurasian Blue Tit', { countsAreVisits: true, span: undefined })).toBeNull();
     });
+
+    it('follows the row to its new name when the species is renamed', () => {
+        const renamed = [{ species: 'Our blue tit', scientific_name: 'Cyanistes caeruleus', count: 123, audio_only: false }];
+        const view = { countsAreVisits: true, span: 'month' } as const;
+        expect(rowFigureFor(renamed, 'Eurasian Blue Tit', view, 'Cyanistes caeruleus')).toEqual({ unit: 'visits', count: 123, span: 'month' });
+        expect(rowFigureFor(renamed, 'Eurasian Blue Tit', view)).toBeNull();
+        expect(rowFigureFor(renamed, 'Great Tit', view, 'Parus major')).toBeNull();
+    });
+
+    it('matches by scientific name first when two species share one custom name (#1326)', () => {
+        const shared = [
+            { species: 'Garden Bird', scientific_name: 'Erithacus rubecula', count: 42, audio_only: false },
+            { species: 'Garden Bird', scientific_name: 'Prunella modularis', count: 7, audio_only: false }
+        ];
+        const view = { countsAreVisits: true, span: 'month' } as const;
+        expect(rowFigureFor(shared, 'Garden Bird', view, 'Prunella modularis')).toEqual({
+            unit: 'visits',
+            count: 7,
+            span: 'month'
+        });
+    });
 });
 
 describe('what the species dialog leads with', () => {

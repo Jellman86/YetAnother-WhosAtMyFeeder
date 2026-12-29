@@ -30,6 +30,7 @@ from app.services.explorer_search import garden_taxon_members
 from app.services.garden_capture_service import garden_capture_service
 from app.services.garden_domestic_birds import DOMESTIC_BIRDS, DomesticBirdKey
 from app.services.garden_media_cache import garden_media_cache
+from app.services.garden_media_policy import garden_motion_clip_event
 from app.services import garden_motion_privacy
 from app.services import garden_public
 from app.ratelimit import guest_rate_limit
@@ -42,6 +43,8 @@ from app.models.garden import (
     GardenNotificationStatus,
     GardenIdentificationStatus,
     GardenIdentifyRequest,
+    GardenSecondOpinionRequest,
+    GardenSecondOpinionResponse,
     GardenVariant,
     GardenPhotoCheck,
     GardenPhotoCheckRequest,
@@ -195,12 +198,13 @@ async def _response(
         automatic_check_overridden=capture.automation_overridden,
         review_token=capture.review_token,
         # The clip proxy's own identifier rule, so a capture never offers a clip it would refuse.
-        clip_event=capture.frigate_event
-        if settings.frigate.clips_enabled
-        and not capture.motion_source
-        and capture.frigate_event
-        and validate_event_id(capture.frigate_event)
-        else None,
+        clip_event=(
+            garden_motion_clip_event(capture.id)
+            if settings.frigate.clips_enabled and capture.motion_source
+            else capture.frigate_event
+            if settings.frigate.clips_enabled and capture.frigate_event and validate_event_id(capture.frigate_event)
+            else None
+        ),
         photo_kept=bool(capture.kept_photo_sha256),
         clip_kept=capture.clip_kept,
     )
@@ -209,10 +213,12 @@ async def _response(
 def _guest_view(capture: GardenCaptureResponse) -> GardenCaptureResponse:
     """A visitor's copy: no review controls or check internals, and media only as the owner shares it."""
     photo = garden_public.guest_photo_visible(capture.observed_at)
-    clip = garden_public.guest_clip_visible(capture.observed_at)
+    # Motion recordings were never reviewed frame-by-frame, so their clips stay owner-only.
+    clip = capture.source_kind != "motion" and garden_public.guest_clip_visible(capture.observed_at)
     return capture.model_copy(
         update={
             "camera": garden_public.guest_camera(capture.camera),
+            "motion_source": None,
             "review_token": None,
             "automatic_check": None,
             "automatic_check_overridden": False,
@@ -572,6 +578,39 @@ async def check_photo(capture_id: str, request: GardenPhotoCheckRequest) -> Gard
     return await garden_identification_service.check_photo(capture_id, request)
 
 
+@router.post("/{capture_id}/second-opinion", response_model=GardenSecondOpinionResponse)
+async def second_opinion_capture(
+    capture_id: str,
+    request: GardenSecondOpinionRequest,
+    language: str = Depends(get_user_language),
+) -> GardenSecondOpinionResponse:
+    """Ask another model (SpeciesNet crop/whole-image or configured vision LLM) without mutating the capture."""
+    result = await garden_identification_service.second_opinion(capture_id, request, language=language)
+    from app.services.capture_diagnostics_service import capture_diagnostics_service
+
+    top = result.candidates[0] if result.candidates else None
+    await capture_diagnostics_service.record_step(
+        "garden",
+        capture_id,
+        stage="second_opinion",
+        status="ok",
+        title=f"Second opinion ({result.model_label})",
+        summary=(
+            f"Top candidate: {top.name}" + (f" ({round(top.score * 100)}%)" if top.score is not None else "")
+            if top
+            else "No catalogue species candidate returned"
+        ),
+        data={
+            "source": result.source,
+            "model_label": result.model_label,
+            "latency_ms": result.latency_ms,
+            "candidate_count": len(result.candidates),
+            "top_candidate": top.name if top else None,
+        },
+    )
+    return result
+
+
 @router.post("/{capture_id}/identify", response_model=GardenCaptureResponse)
 async def identify_capture(
     capture_id: str, request: GardenIdentifyRequest, language: str = Depends(get_user_language)
@@ -587,6 +626,17 @@ async def review_identification(
     async with garden_motion_privacy.lock:
         garden_identification_service.invalidate_photo_checks()
         await garden_identification_service.review(capture_id, action)
+    from app.services.capture_diagnostics_service import capture_diagnostics_service
+
+    await capture_diagnostics_service.record_step(
+        "garden",
+        capture_id,
+        stage="owner_action",
+        status="ok",
+        title=f"Owner {action}ed Garden identification",
+        summary=f"Action: {action}",
+        data={"action": f"identification_{action}"},
+    )
     decided_at = utc_naive_now()
     capture = await garden_capture_service.get(capture_id)
     if action == "accept":
@@ -604,6 +654,17 @@ async def _review(capture_id: str, status: GardenStatus, language: str) -> Garde
                 raise HTTPException(409, str(error)) from error
     if capture is None:
         raise HTTPException(404, "Garden capture not found")
+    from app.services.capture_diagnostics_service import capture_diagnostics_service
+
+    await capture_diagnostics_service.record_step(
+        "garden",
+        capture_id,
+        stage="owner_action",
+        status="ok",
+        title=f"Owner marked Garden capture {status}",
+        summary=f"Status set to {status}",
+        data={"action": "review", "status": status},
+    )
     if status != "confirmed":
         await garden_media_cache.sweep()
     return await _response(capture, language)
@@ -719,16 +780,59 @@ async def garden_species(
         raise HTTPException(503, "Garden species data is unavailable. Check startup diagnostics.") from error
 
 
-async def _rename(capture_id: str, token: str, species: GardenSpecies | None, language: str) -> GardenCaptureResponse:
+async def _rename(
+    capture_id: str,
+    token: str,
+    species: GardenSpecies | None,
+    language: str,
+    background_tasks: BackgroundTasks | None = None,
+) -> GardenCaptureResponse:
+    was_pending = False
     async with garden_motion_privacy.lock:
         garden_identification_service.invalidate_photo_checks()
         async with get_db() as db:
+            repo = GardenRepository(db)
+            existing = await repo.get(capture_id)
+            was_pending = existing is not None and existing.status == "pending"
             try:
-                capture = await GardenRepository(db).rename_species(capture_id, token, species)
+                capture = await repo.rename_species(capture_id, token, species)
+            except GardenPhotoUnavailable as error:
+                raise HTTPException(409, str(error)) from error
             except ValueError as error:
                 raise HTTPException(409, str(error)) from error
     if capture is None:
         raise HTTPException(404, "Garden capture not found")
+    if was_pending and capture.status == "confirmed" and background_tasks is not None:
+        background_tasks.add_task(garden_crop_service.collect, capture_id)
+        background_tasks.add_task(garden_media_cache.collect, capture_id)
+    from app.services.capture_diagnostics_service import capture_diagnostics_service
+
+    await capture_diagnostics_service.record_step(
+        "garden",
+        capture_id,
+        stage="owner_action",
+        status="ok",
+        title=(
+            "Owner confirmed and named Garden capture"
+            if was_pending and species is not None
+            else "Owner renamed Garden species"
+            if species is not None
+            else "Owner cleared Garden species name"
+        ),
+        summary=f"Species set to {species.name}" if species is not None else "Owner species name cleared",
+        data={
+            "action": (
+                "confirm_and_rename"
+                if was_pending and species is not None
+                else "rename"
+                if species is not None
+                else "clear_species"
+            ),
+            "species_id": species.species_id if species is not None else None,
+            "name": species.name if species is not None else None,
+            "scientific_name": species.scientific_name if species is not None else None,
+        },
+    )
     from app.services.broadcaster import broadcaster
 
     await broadcaster.broadcast({"type": "garden_history_changed"})
@@ -737,7 +841,10 @@ async def _rename(capture_id: str, token: str, species: GardenSpecies | None, la
 
 @router.put("/{capture_id}/species", response_model=GardenCaptureResponse)
 async def rename_species(
-    capture_id: str, request: GardenRenameRequest, language: str = Depends(get_user_language)
+    capture_id: str,
+    request: GardenRenameRequest,
+    background_tasks: BackgroundTasks,
+    language: str = Depends(get_user_language),
 ) -> GardenCaptureResponse:
     try:
         choices = await asyncio.to_thread(garden_identification_service.catalog.owner_species, request.species_id)
@@ -745,7 +852,7 @@ async def rename_species(
         raise HTTPException(503, "Garden species data is unavailable. Check startup diagnostics.") from error
     if not choices:
         raise HTTPException(422, "Choose a complete animal species from the Garden catalogue.")
-    return await _rename(capture_id, request.review_token, choices[0], language)
+    return await _rename(capture_id, request.review_token, choices[0], language, background_tasks=background_tasks)
 
 
 @router.delete("/{capture_id}/species", response_model=GardenCaptureResponse)

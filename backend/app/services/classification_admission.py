@@ -58,6 +58,7 @@ class _WorkItem:
     enqueued_at: float
     admitted_future: asyncio.Future[None]
     result_future: asyncio.Future[Any]
+    preparation_timeout_seconds: float | None = None
     runner_accepts_work_metadata: bool = False
     on_lease_expired: Callable[[str, int], Awaitable[None] | None] | None = None
     context: dict[str, Any] | None = None
@@ -110,6 +111,7 @@ class ClassificationAdmissionCoordinator:
         self._recent_outcomes: deque[dict[str, Any]] = deque(maxlen=self.RECENT_OUTCOME_LIMIT)
         self._closed = False
         self._reaper_task: asyncio.Task[None] | None = None
+        self._expiry_tasks: set[asyncio.Task[None]] = set()
 
     def reconfigure_capacities(self, *, live: int, background: int) -> None:
         """Change future admission limits on the event loop without cancelling active work."""
@@ -124,6 +126,8 @@ class ClassificationAdmissionCoordinator:
         runner: Callable[..., Awaitable[Any]],
         queue_timeout_seconds: float | None = None,
         lease_timeout_seconds: float | None = None,
+        preparation_timeout_seconds: float | None = None,
+        recovery_queue_grace: Callable[[], float] | None = None,
         runner_accepts_work_metadata: bool = False,
         on_lease_expired: Callable[[str, int], Awaitable[None] | None] | None = None,
         context: dict[str, Any] | None = None,
@@ -156,6 +160,7 @@ class ClassificationAdmissionCoordinator:
             enqueued_at=time.monotonic(),
             admitted_future=loop.create_future(),
             result_future=loop.create_future(),
+            preparation_timeout_seconds=preparation_timeout_seconds,
             runner_accepts_work_metadata=bool(runner_accepts_work_metadata),
             on_lease_expired=on_lease_expired,
             context=dict(context or {}),
@@ -168,7 +173,13 @@ class ClassificationAdmissionCoordinator:
             self._condition.notify_all()
 
         try:
-            await asyncio.wait_for(asyncio.shield(item.admitted_future), timeout=queue_timeout)
+            try:
+                await asyncio.wait_for(asyncio.shield(item.admitted_future), timeout=queue_timeout)
+            except TimeoutError:
+                grace = recovery_queue_grace() if recovery_queue_grace is not None else 0
+                if grace <= 0:
+                    raise
+                await asyncio.wait_for(asyncio.shield(item.admitted_future), timeout=grace + queue_timeout)
         except asyncio.TimeoutError as exc:
             async with self._condition:
                 if item.state == "queued":
@@ -205,6 +216,17 @@ class ClassificationAdmissionCoordinator:
                 item.result_future.cancel()
                 self._schedule_locked()
                 self._condition.notify_all()
+            elif item.state == "running" and item.preparation_timeout_seconds is not None:
+                self._active.pop(item.work_id)
+                self._running[item.priority] -= 1
+                item.state = "rejected"
+                self._rejected[item.priority] += 1
+                self._record_recent_outcome_locked(item, "rejected", reason="caller_cancelled")
+                item.result_future.cancel()
+                if item.task is not None:
+                    item.task.cancel()
+                self._schedule_locked()
+                self._condition.notify_all()
             else:
                 # Native work may already own the slot, including when admission
                 # wins the cancellation race. Its completion or lease still owns
@@ -236,10 +258,17 @@ class ClassificationAdmissionCoordinator:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._reaper_task
 
+        pending = list(self._expiry_tasks)
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+
     def close_sync(self) -> None:
         self._closed = True
         if self._reaper_task is not None and not self._reaper_task.done():
             self._reaper_task.cancel()
+        for task in self._expiry_tasks:
+            task.cancel()
 
     def get_metrics(self) -> dict[str, Any]:
         return {
@@ -283,9 +312,12 @@ class ClassificationAdmissionCoordinator:
                 await asyncio.sleep(self.REAPER_INTERVAL_SECONDS)
                 async with self._condition:
                     expired_callbacks = self._reclaim_expired_locked()
+                    for callback in expired_callbacks:
+                        task = asyncio.create_task(self._dispatch_lease_expired_callbacks([callback]))
+                        self._expiry_tasks.add(task)
+                        task.add_done_callback(self._expiry_tasks.discard)
                     self._schedule_locked()
                     self._condition.notify_all()
-                await self._dispatch_lease_expired_callbacks(expired_callbacks)
         except asyncio.CancelledError:
             raise
 
@@ -308,7 +340,7 @@ class ClassificationAdmissionCoordinator:
     def _admit_locked(self, item: _WorkItem) -> None:
         item.state = "running"
         item.admitted_at = time.monotonic()
-        item.deadline_at = item.admitted_at + item.lease_timeout_seconds
+        item.deadline_at = item.admitted_at + (item.preparation_timeout_seconds or item.lease_timeout_seconds)
         item.lease_token += 1
         token = item.lease_token
         self._active[item.work_id] = item
@@ -320,6 +352,12 @@ class ClassificationAdmissionCoordinator:
 
         loop = asyncio.get_running_loop()
         item.task = loop.create_task(self._run_item(item, token))
+
+    def start_lease(self, work_id: str, token: int) -> None:
+        item = self._active.get(work_id)
+        if item is not None and item.lease_token == token and item.preparation_timeout_seconds is not None:
+            item.preparation_timeout_seconds = None
+            item.deadline_at = time.monotonic() + item.lease_timeout_seconds
 
     async def _run_item(self, item: _WorkItem, token: int) -> None:
         try:
@@ -380,8 +418,19 @@ class ClassificationAdmissionCoordinator:
                 continue
             self._active.pop(item.work_id, None)
             self._running[item.priority] -= 1
-            item.state = "abandoned"
             item.deadline_at = None
+            if item.preparation_timeout_seconds is not None:
+                item.state = "rejected"
+                self._rejected[item.priority] += 1
+                self._record_recent_outcome_locked(item, "rejected", reason="worker_wait_timeout")
+                if not item.result_future.done():
+                    item.result_future.set_exception(
+                        ClassificationAdmissionTimeoutError(item.priority, item.kind, item.preparation_timeout_seconds)
+                    )
+                if item.task is not None:
+                    item.task.cancel()
+                continue
+            item.state = "abandoned"
             self._abandoned[item.priority] += 1
             self._record_recent_outcome_locked(
                 item,

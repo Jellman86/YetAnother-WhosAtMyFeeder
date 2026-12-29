@@ -3,20 +3,14 @@ import overlaySource from './ReclassificationOverlay.svelte?raw';
 import scannerSource from './SnapshotAnalysisScanner.svelte?raw';
 
 describe('ReclassificationOverlay snapshot analysis presentation', () => {
-    it('uses a snapshot scanner instead of the video frame ribbon for snapshot fallback work', () => {
-        expect(overlaySource).toContain("import SnapshotAnalysisScanner from './SnapshotAnalysisScanner.svelte'");
+    it('sweeps the picture while a snapshot is read, and draws frame bars only for a video', () => {
+        expect(overlaySource).toContain('scanning={isSnapshot && !isComplete}');
+        expect(overlaySource).toMatch(/\{#if !isSnapshot\}\s*<FrameScanRibbon/);
         expect(overlaySource).toContain('{#if hasFallenBackToSnapshot}');
-        expect(overlaySource).toContain('<SnapshotAnalysisScanner');
-        expect(overlaySource).toContain('{:else}');
-        expect(overlaySource).toContain('<FrameScanRibbon');
-        expect(overlaySource).toContain('progress.frameResults.findLast(hasFrameResult)');
     });
 
-    it('renders a scanning sweep over the current snapshot image', () => {
-        expect(scannerSource).toContain('snapshot-analysis-scanner');
+    it('stops the sweep for a reader who asked for less motion', () => {
         expect(scannerSource).toContain('snapshot-analysis-sweep');
-        expect(scannerSource).toContain("detection.reclassification.snapshot_scanning");
         expect(scannerSource).toContain('motion-reduce:animate-none');
-        expect(scannerSource).toContain('progress.frameResults.findLast(hasFrameResult)');
     });
 });

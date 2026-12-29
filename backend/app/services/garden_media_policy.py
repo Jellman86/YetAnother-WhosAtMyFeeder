@@ -1,29 +1,32 @@
 """What YA-WAMF keeps of a Garden capture, decided without storage, network or settings.
 
 Only a confirmed capture's media is kept. Its photograph is the full frame the
-decision was made on; the clip is Frigate's event clip, kept only while clips
-caching is on. A domestic bird's photograph may instead be YA-WAMF's own copy of
-the whole frame its bird model classified, because Frigate discards a stationary
-bird's event, snapshot and all, within minutes. Motion captures keep their
-photograph only: their recording was never shown to the owner and was
-person-checked at three sampled frames, so keeping it would publish footage
-nobody reviewed.
+decision was made on; its clip is Frigate's event clip (or, for a motion
+capture, the Frigate recording segment checked against Frigate person events
+and served to the owner only), kept only while clips caching is on. A domestic
+bird's photograph may instead be YA-WAMF's own copy of the whole frame its bird
+model classified, because Frigate discards a stationary bird's event, snapshot
+and all, within minutes.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+import math
 import re
 from typing import Any, Literal, Mapping, Sequence
 
 from app.models.garden_media import KeptMediaRecord, PhotoSource
 
 CAPTURE_ID = re.compile(r"[a-f0-9]{32}")
+MOTION_CLIP_PREFIX = "garden_"
 JPEG_MAGIC = b"\xff\xd8\xff"
 PHOTO_BYTES_LIMIT = 16 * 1024 * 1024
 MIN_CLIP_BYTES = 512
 RETRY_AFTER = timedelta(hours=1)
+CLIP_SETTLE_GRACE = timedelta(minutes=5)
+SHORT_RETRY_AFTER = timedelta(minutes=1)
 
 # A whole frame the bird model read straight from Frigate. A crop, a frame chosen later from video
 # and a copy whose cropping was never recorded are not the evidence the record's decision read.
@@ -52,6 +55,36 @@ class KeepPlan:
 
 def valid_capture_id(value: object) -> bool:
     return isinstance(value, str) and CAPTURE_ID.fullmatch(value) is not None
+
+
+def garden_motion_clip_event(capture_id: str) -> str | None:
+    """Synthetic clip identifier for an owner-only Garden motion recording clip."""
+    return f"{MOTION_CLIP_PREFIX}{capture_id}" if valid_capture_id(capture_id) else None
+
+
+def capture_id_from_motion_clip_event(event_id: object) -> str | None:
+    if not isinstance(event_id, str) or not event_id.startswith(MOTION_CLIP_PREFIX):
+        return None
+    capture_id = event_id.removeprefix(MOTION_CLIP_PREFIX)
+    return capture_id if valid_capture_id(capture_id) else None
+
+
+def motion_clip_window(
+    clip_start: float,
+    clip_end: float,
+    *,
+    recording_clip_enabled: bool,
+    before_seconds: int,
+    after_seconds: int,
+) -> tuple[int, int]:
+    """Recording clip bounds for a motion capture, matching bird full-visit padding when enabled."""
+    core_start = max(0, math.floor(clip_start))
+    core_end = max(core_start + 1, math.ceil(clip_end))
+    if not recording_clip_enabled:
+        return core_start, core_end
+    padded_start = max(0, math.floor(clip_start - max(0, int(before_seconds))))
+    padded_end = max(padded_start + 1, math.ceil(clip_end + max(0, int(after_seconds))))
+    return padded_start, padded_end
 
 
 def kept_media_retention_days(media_retention_days: int, history_retention_days: int) -> int:
@@ -144,7 +177,7 @@ def keep_plan(
         or (state.photo_state == "retry" and retry_due)
         or own_copy_due(state, from_bird_record=from_bird_record)
     )
-    clip_possible = clips_wanted and not motion
+    clip_possible = clips_wanted
     clip = clip_possible and (state is None or state.clip_state is None or (state.clip_state == "retry" and retry_due))
     return KeepPlan(photo=photo, clip=clip)
 
@@ -172,7 +205,9 @@ def frigate_photo_error_state(error: str | None) -> Literal["missing", "retry"]:
     return "missing" if error == "snapshot_not_found" else "retry"
 
 
-def frigate_clip_error_state(error: str | None) -> Literal["missing", "retry"]:
+def frigate_clip_error_state(error: str | None, *, settling: bool = False) -> Literal["missing", "retry"]:
+    if error == "clip_not_found" and settling:
+        return "retry"
     return "missing" if error in {"clip_not_found", "clip_not_retained"} else "retry"
 
 

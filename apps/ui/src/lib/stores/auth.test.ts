@@ -11,9 +11,10 @@ describe('authStore owner access contract', () => {
     });
 
     it('coalesces overlapping auth-status checks and exposes retry progress', () => {
-        expect(authStoreSource).toContain('if (this.statusLoading) return;');
+        expect(authStoreSource).toContain('if (this._statusPromise) return this._statusPromise;');
         expect(authStoreSource).toContain('this.statusLoading = true;');
         expect(authStoreSource).toContain('this.statusLoading = false;');
+        expect(authStoreSource).toContain('handleAuthError(): Promise<void>');
     });
 
     it('fails closed when auth status cannot be loaded', () => {

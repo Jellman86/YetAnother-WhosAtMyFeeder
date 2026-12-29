@@ -92,12 +92,12 @@ example counts or runtime values into product guarantees.
 | `explorer-captures.png` | Native capture popover for a three-capture Dunnock visit |
 | `leaderboard.png` | Monthly visit photographs, species shares, rankings and activity |
 | `audio-history.png` | Listening history, source/confidence filters and audio analytics |
-| `detection-detail.png` | Dunnock photograph, identification and record controls |
+| `detection-detail.png` | Dunnock photograph, identification, record controls and owner diagnostic log button |
 | `detection-photo-review.png` | Review sheet with photograph choices and feeder species |
 | `add-observation.png` | Upload, Analyse, Review and Save flow before anything is added |
-| `settings-garden-cameras.png` | Garden animal settings under Beta features in setup order: steps, the Garden camera summary, labels, proposal threshold, Garden models, automatic naming, notifications and capture outcomes. Refreshed 31 October 2026 |
-| `garden-review.png` | Owner review prototype, separate views and first-capture guidance |
-| `garden-record.png` | A Garden record: Red fox, the animal crop, two capture thumbnails from its visit and the species and model controls. Not made by the capture script; it comes from the Garden browser test (`apps/ui/browser-tests/garden-explorer.spec.ts`) |
+| `settings-garden-cameras.png` | Garden animal settings under Beta features in setup order: steps, the Garden camera summary, labels, proposal threshold, Garden models, domestic birds, and capture outcomes. Refreshed 21 December 2026 |
+| `garden-review.png` | Explorer with Garden animals and Needs your call chosen in the filter rail, showing grouped motion candidates waiting for automatic identification. Refreshed 21 December 2026 |
+| `garden-record.png` | A Garden record: Red fox, the animal crop, Play clip, two capture thumbnails from its visit, species-review controls and owner diagnostic log button. Refreshed 21 December 2026 |
 | `settings-map.png` | The seven Settings sections and the setup-wizard entry point. Refreshed 22 November 2026 |
 | `settings-connection.png` | Cameras & connection: Frigate, the MQTT broker with its test, and the Cameras to watch list. Refreshed 22 November 2026 |
 | `settings-detection.png` | Identifying birds: the naming threshold card, the status line and the model in use. Refreshed 22 November 2026 |
@@ -107,8 +107,9 @@ example counts or runtime values into product guarantees.
 | `settings-security.png` | Access & privacy: sign-in and public access. Refreshed 22 November 2026 |
 | `settings-data.png` | Storage & upkeep: history retention and the Photos and video card with an example measurement. Refreshed 22 November 2026 |
 | `settings-media-retention.png` | The Photos and video card in Storage & upkeep, with the per-species limits opened. Refreshed 22 November 2026 |
-| `settings-health.png` | System status and recorded visits in the What happened timeline |
-| `support-bundle.png` | Fresh diagnostics capture, issue notes and download controls |
+| `settings-health.png` | Live System status, MQTT and Frigate connections, 30-minute CPU and Intel NPU telemetry chart, Resource use right now, Recent capture logs and folded What happened and System snapshot sections. Refreshed 21 December 2026 |
+| `system-snapshot.png` | On-demand System snapshot panel on Health after generating a snapshot, showing Copy JSON, Download JSON, timestamp and formatted JSON viewer. Added 21 December 2026 |
+| `capture-diagnostic-log.png` | Simplified Capture diagnostic log modal with Copy JSON, Download JSON and Refresh icon buttons, Timeline and Formatted JSON tabs, summary strip and chronological pipeline steps including a neutral Held back step. Added 21 December 2026 |
 | `model-evaluation-compatibility.png` | A provider check only: fastest passing provider, typical time, provider checks in words and the files it wrote |
 | `setup-wizard.png` | First-run welcome and setup stages |
 | `setup-wizard-account.png` | Admin account, password rules and authentication choice |

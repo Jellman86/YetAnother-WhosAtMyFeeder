@@ -40,8 +40,10 @@ count. Dawn and dusk bursts at one bush or shadow therefore wait behind candidat
 so a real animal is not queued behind them. The deferral lasts at most 30 minutes per
 candidate; after that it is checked next, even while new candidates keep arriving elsewhere.
 They are never skipped or dismissed without their own check.
-Model, download or runtime failures also stay there and retry no sooner than five
-minutes later. **Collection status** under **Settings → Identifying birds → More options → Garden animals → Automatic checks and naming** describes
+Model, download or runtime failures also stay there. The first retry comes no sooner than five
+minutes later, and each further failure doubles the wait, up to six hours. A capture whose Frigate
+event has expired is not tried again until YA-WAMF restarts. A new check that cannot run never
+replaces an earlier finished result. **Collection status** under **Settings → Identifying birds → More options → Garden animals → Automatic checks and naming** describes
 automatic work; refresh it to read updated results. No **Check photo** click is needed.
 
 The [labelled pipeline comparison](../reviews/2026-10-23-garden-labelled-pipeline-validation.md)
@@ -102,10 +104,11 @@ Garden animals page opens the Explorer's Garden review instead.
 
 With Garden on, the Dashboard's **Field log** shows the last 24 hours of animal visits on the same
 thread as bird visits, placed by their most recent capture. It lists the same Garden entries as the
-Explorer's **Animals and Needs your call**: confirmed animals and captures still waiting, with
-dismissed captures left out. Each row says **Garden** in words, and one that needs you is flagged in
+Explorer's **Animals and Needs your call**: confirmed animals and reviewed captures, with dismissed captures left out. Each row says **Garden** in words, and one that needs you is flagged in
 amber with its reason and a **Review** button. **Open** or **Review** shows the Garden record on the
-Dashboard; a review there updates the log. The log shows the 12 most recent visits of either kind,
+Dashboard; a review there updates the log. Expanding a Garden row or opening a capture's row offers
+**Play clip** (owner-only for motion captures) when clips are enabled, matching Explorer and bird
+visits. The log shows the 12 most recent visits of either kind,
 and the count beneath it includes the animal visits it left out. If Garden visits cannot be read,
 the log says so under the birds instead of showing an empty garden. The Dashboard's visit, species
 and review counts still count birds only. Garden rows are shown only to the owner.
@@ -146,17 +149,21 @@ are not shared. Choosing a camera narrows the Garden captures as well as the bir
   once a species is named.
 - Garden cards and rows read like bird ones: the animal crop fills the thumbnail, a
   named animal that needs nothing from you shows its scientific name, and the state is
-  said in words only while it waits on you or has no name. A capture that came from a
-  Frigate event has the bird rows' play control, which opens Frigate's clip in the same
-  player while clips are enabled. Its record has **Play clip** beside the photograph too; the
-  record closes and the clip plays, as a bird record does. Once the capture is confirmed, the
-  clip YA-WAMF kept plays after Frigate has deleted its own (see
-  [Kept photographs and clips](#kept-photographs-and-clips)). Motion captures have no clip, and a
-  visitor sees the control only while you share video.
+  said in words only while it waits on you or has no name. Both Frigate-event captures and
+  motion-scanner captures offer the play control while **Keep copies of Frigate's event clips**
+  is enabled, opening the clip in the same player. Its record has **Play clip** beside the
+  photograph too; the record closes and the clip plays, as a bird record does. Once a Frigate-event
+  capture is confirmed, the clip YA-WAMF kept plays after Frigate has deleted its own (see
+  [Kept photographs and clips](#kept-photographs-and-clips)); a visitor sees Frigate-event clips
+  only while you share video. Motion-scanner clips are fetched from Frigate's recording window
+  (using your **Full clips** padding when enabled, checked against Frigate person events) and are
+  **strictly owner-only** (`Cache-Control: private, no-store`): guests never receive motion clip
+  links or playback.
 - Garden pages count complete entries, with the capture total shown separately.
   Grouping happens on the server before pagination. An animal's stay is one entry, as a bird's visit is: captures on the same camera, of the same
-  animal (the same name, or both unnamed in the same review state), no further apart than the bird
-  visit gap (**Settings → Identifying birds → Counting visits**, 60 seconds by default), open
+  animal (the same name, or both unnamed in the same review state), separated by no more than the
+  bird visit gap (**Settings → Identifying birds → Counting visits**, 60 seconds by default)
+  measured from the previous capture's end time, open
   together as **N captures in this visit**. Unconfirmed motion proposals instead stack by position
   and never merge by time, so a real animal is not hidden inside a stack of repeated feeder
   proposals. Every capture is still stored and reviewed on its own; grouping only changes how they
@@ -205,7 +212,10 @@ are not shared. Choosing a camera narrows the Garden captures as well as the bir
   SpeciesNet model using the device selected in **Settings → Identifying birds → More options →
   Hardware**. Model
   installation stays under **Settings → Identifying birds → More options → Garden animals → Models**. The
-  record has no model or accelerator selectors. Bird actions
+  record has no model or accelerator selectors. The record header also carries an owner-only
+  **Open the diagnostic log** icon button beside the close button; it opens **Capture diagnostic
+  log** with **Timeline** and **Formatted JSON** tabs for that capture's SpeciesNet, media, and
+  owner-action trace. Bird actions
   such as scoring again, video scans and audio matching do not apply.
   Reference photographs and summaries are looked up by the catalogue's scientific
   identity, not a bird-only search for the common name. Previously cached common-name
@@ -255,9 +265,9 @@ are not shared. Choosing a camera narrows the Garden captures as well as the bir
   control. Frigate can miss a person in an animal photograph, so check a photo before you confirm
   it if you share photographs.
 
-![The Explorer with Garden visitors and Needs your call chosen in the filter rail: a card for six motion photos at the same position and a single Frigate capture, each marked Garden and flagged Needs your call](../images/garden-review.png)
+![The Explorer with Garden animals and Needs your call chosen in the filter rail: a card for two motion photos at the same position marked Garden and flagged Waiting for your call](../images/garden-review.png)
 
-![A Garden record showing Red fox, the animal crop, two selectable crop thumbnails from its visit and separate species-review and model controls](../images/garden-record.png)
+![A Garden record showing Red fox, the animal crop, Play clip, two selectable crop thumbnails from its visit and separate species-review and diagnostic log controls](../images/garden-record.png)
 
 These screenshots use plain placeholder photographs.
 
@@ -313,7 +323,7 @@ Garden. This does not change which devices qualify for Garden's own models.
 
 Recognised person evidence removes a capture and its photo instead.
 
-![Garden animal settings under Beta features: setup steps, a summary of the cameras watching for Garden animals with a link to Connection, Frigate animal labels, the animal proposal threshold as a percentage, Garden models with download buttons and status, automatic naming, notifications and where captures go](../images/settings-garden-cameras.png)
+![Garden animal settings under Beta features: setup steps, a summary of the cameras watching for Garden animals with a link to Connection, Frigate animal labels, the animal proposal threshold as a percentage, Garden models with download buttons and status, domestic birds you keep, and where captures go](../images/settings-garden-cameras.png)
 
 
 
@@ -529,13 +539,19 @@ animal presence. Dismissing animal presence also revokes its identification conf
 it reads SpeciesNet's top result from the same detector-crop pass; no second model run is
 needed. If that result is a non-bird animal, or a [domestic bird you keep](#domestic-birds),
 scoring at or above the threshold, after the
-same country filtering and person rules as a suggestion, the capture moves to **Confirmed
-animals** with the name **Named automatically**. A result filtered by country is named by
-its plausible group, for example *cat family*.
+same country filtering and person rules as a suggestion, and the tracked crop shows enough
+detail to name reliably (at least 64 pixels on its longest edge at the 1280-pixel reference
+frame scale), the capture moves to **Confirmed animals** with the name **Named automatically**.
+A result filtered by country is named by its plausible group, for example *cat family*.
+
+When a distant animal reaches the naming threshold in a crop smaller than that detail floor,
+Garden records the completed check with reason `crop_too_small` and keeps the capture in
+**Needs your call** without saving an automatic name or domestic-bird route. You can inspect
+the photo and confirm, rename or dismiss it yourself.
 
 The naming threshold is also the floor for what Garden shows. A photo whose species score
 is below it moves to **Dismissed** with its score and the threshold shown, even when the
-check is confident an animal is there: a capture nobody can name is noise in Needs your call.
+check is confident an animal is there or the crop is small: a capture nobody can name is noise in Needs your call.
 It keeps its photo and its **Return to Needs your call** action, and a capture you return is never
 dismissed automatically again. A name the catalogue cannot bind waits in **Needs your call**
 only when its score reached the threshold. The configured
@@ -543,7 +559,7 @@ species threshold is authoritative;
 a separate coarse presence floor does not prevent an otherwise qualifying animal name.
 Without a recognised country in **Settings → Cameras & connection → Your feeder’s location**, or a catalogue identity, the
 capture stays pending with the missing requirement explained. Failed checks stay pending
-and retry after five minutes; failures are never treated as low confidence. Person evidence anywhere in the top results
+and retry after five minutes, then after longer waits; failures are never treated as low confidence. Person evidence anywhere in the top results
 removes the capture. Turn automatic naming off to review and name every animal yourself.
 
 An automatic name is not an owner review. **Discard identification** removes the name
@@ -648,8 +664,10 @@ keeps what the model originally said as evidence.
   hen can be small and read as something else, for example a **Magpie**. A few minutes later,
   close crops of the photograph or the video may agree on **Red Junglefowl** and rename the
   visit. When that automatic rename lands on a declared bird, the visit moves to Garden exactly
-  as **Move to Garden** does: the bird record is hidden, not deleted. A name you chose yourself
-  is never moved automatically.
+  as **Move to Garden** does: the bird record is hidden, not deleted. The same happens when you
+  choose **Score again** and the model names a declared bird. If the record is open at the time,
+  it stays open and says it moved; **Unhide** is under **More actions**. A name you chose
+  yourself is never moved automatically.
 - **Garden checks.** When SpeciesNet names a declared bird at the naming threshold, the
   capture is confirmed and named on any Garden camera, and the bird's wild range does not
   rename it. A bird you have not declared is dismissed with the reason above. If SpeciesNet
@@ -844,11 +862,12 @@ YA-WAMF copies:
   [domestic bird you keep](#domestic-birds) may keep YA-WAMF's own copy of the whole frame
   its bird model classified instead (see below);
 - for a Frigate event, its clip, while **Settings → Storage & upkeep → Photos and video → Keep
-  copies of Frigate's event clips** is on.
-
-Motion captures keep no clip. The scanner checked only three sampled frames of the
-recording for people, and nobody reviewed the footage, so keeping it would publish
-video that was never checked. Their review photograph is kept instead.
+  copies of Frigate's event clips** is on;
+- for a motion capture, the Frigate recording segment around the capture (expanding by your
+  **Full clips** before/after seconds when **Full clips** is enabled) after checking against
+  Frigate person events over that window, while **Keep copies of Frigate's event clips** is on.
+  Kept motion clips are **strictly owner-only** (`Cache-Control: private, no-store`) and are never
+  shared with guests.
 
 **A domestic bird's photo when Frigate keeps nothing.** Frigate discards an event whose object
 never moved, snapshot and all, often within minutes, and a chicken sitting still is exactly that.

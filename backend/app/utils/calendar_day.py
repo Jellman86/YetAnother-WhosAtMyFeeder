@@ -12,17 +12,59 @@ import os
 import re
 from collections.abc import Mapping
 from datetime import date, datetime, time, timedelta, timezone, tzinfo
-from typing import Final, Literal
+from typing import Annotated, Final, Literal
 from zoneinfo import ZoneInfo
 
+from pydantic import BeforeValidator
 import structlog
 
 log = structlog.get_logger()
 
 TODAY: Final = "today"
 CalendarDay = date | Literal["today"]
+CALENDAR_DAY_HELP: Final = (
+    "an ISO date or `today`, read as a calendar day in the zone `X-Timezone` names, else the instance's `TZ`, else UTC"
+)
 
 _LAST_INSTANT = timedelta(microseconds=1)
+_ISO_DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def parse_calendar_day_or_datetime(value: object) -> CalendarDay | datetime:
+    """Parse ``'today'``, an ISO calendar date (``YYYY-MM-DD``), or an ISO 8601 datetime.
+
+    Calendar dates stay ``date`` instances (never coerced to midnight ``datetime``) so endpoints
+    can expand them to local day bounds in the viewer's zone while preserving exact instants.
+    """
+    if isinstance(value, datetime):
+        if value.tzinfo is not None:
+            try:
+                value.astimezone(timezone.utc)
+            except OverflowError as exc:
+                raise ValueError("Datetime is out of supported UTC range") from exc
+        return value
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if text == TODAY:
+            return TODAY
+        if _ISO_DATE_ONLY.fullmatch(text):
+            return date.fromisoformat(text)
+        try:
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError("Expected YYYY-MM-DD, 'today', or an ISO 8601 datetime") from exc
+        if parsed.tzinfo is not None:
+            try:
+                parsed.astimezone(timezone.utc)
+            except OverflowError as exc:
+                raise ValueError("Datetime is out of supported UTC range") from exc
+        return parsed
+    raise ValueError("Expected YYYY-MM-DD, 'today', or an ISO 8601 datetime")
+
+
+CalendarDayOrDatetime = Annotated[CalendarDay | datetime, BeforeValidator(parse_calendar_day_or_datetime)]
 
 
 # An IANA name: letters first, then letters, digits, `_`, `+`, `-`, in `/`-separated parts.
@@ -91,7 +133,10 @@ def resolve_calendar_day(day: CalendarDay, *, now: datetime, zone: tzinfo) -> da
 
 def _local_midnight_utc(day: date, zone: tzinfo) -> datetime:
     # fold=0 takes the first midnight on a repeated hour, and the first real instant after a skipped one.
-    return datetime.combine(day, time.min, tzinfo=zone).astimezone(timezone.utc).replace(tzinfo=None)
+    try:
+        return datetime.combine(day, time.min, tzinfo=zone).astimezone(timezone.utc).replace(tzinfo=None)
+    except OverflowError as exc:
+        raise ValueError("Date is out of supported range") from exc
 
 
 def calendar_window(
@@ -107,11 +152,14 @@ def calendar_window(
         if start_day is not None
         else None
     )
-    end = (
-        _local_midnight_utc(resolve_calendar_day(end_day, now=now, zone=zone) + timedelta(days=1), zone) - _LAST_INSTANT
-        if end_day is not None
-        else None
-    )
+    end: datetime | None = None
+    if end_day is not None:
+        resolved_end = resolve_calendar_day(end_day, now=now, zone=zone)
+        try:
+            next_day = resolved_end + timedelta(days=1)
+        except OverflowError as exc:
+            raise ValueError("Date is out of supported range") from exc
+        end = _local_midnight_utc(next_day, zone) - _LAST_INSTANT
     return start, end
 
 

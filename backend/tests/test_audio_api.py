@@ -317,7 +317,8 @@ async def test_audio_history_filters_persisted_birdnet_detections(client: httpx.
     assert payload["items"][0]["species"] == "Dunnock"
     assert payload["items"][0]["source_name"] == "BirdCam"
     assert payload["items"][0]["birdnet_id"] == 101
-    assert "scientific_name" not in payload["items"][0]
+    # Audio history opens a call's species from it, also for a bird no camera has recorded (#1326).
+    assert payload["items"][0]["scientific_name"] == "Prunella modularis"
 
 
 @pytest.mark.asyncio

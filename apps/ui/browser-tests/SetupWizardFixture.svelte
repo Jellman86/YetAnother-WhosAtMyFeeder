@@ -6,6 +6,13 @@
     import Settings from '../src/lib/pages/Settings.svelte';
     const showSettings = new URL(window.location.href).searchParams.has('settings');
     let route = $state('/settings/detection');
+    let lastNavigated = $state<string | null>(null);
+    $effect(() => {
+        return setupWizardStore.registerNavigator((path) => {
+            route = path;
+            lastNavigated = path;
+        });
+    });
     $effect(() => {
         if (authStore.statusLoaded && !authStore.needsInitialSetup && authStore.hasOwnerAccess) setupWizardStore.resumeInterrupted();
     });
@@ -20,6 +27,9 @@
     {:else}
     <main class="p-4">
         <h1>App opened</h1>
+        {#if lastNavigated}
+            <p data-fixture-navigated={lastNavigated}>Navigated to {lastNavigated}</p>
+        {/if}
         <button type="button" class="btn btn-secondary" onclick={() => setupWizardStore.open('rerun')}>Open setup wizard</button>
     </main>
     {/if}

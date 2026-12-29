@@ -68,10 +68,12 @@ class ClassifierWorkerClient:
         terminate_timeout_seconds: float = 5.0,
         kill_timeout_seconds: float = 5.0,
         inference_provider_override: str | None = None,
+        model_id_override: str | None = None,
     ) -> None:
         if inference_provider_override not in {None, "cpu", "intel_cpu"}:
             raise ValueError("Only an explicit CPU recovery override is supported")
         self._inference_provider_override = inference_provider_override
+        self._model_id_override = str(model_id_override or "").strip() or None
         self.worker_name = str(worker_name)
         self.worker_generation = int(worker_generation)
         self.heartbeat_timeout_seconds = max(0.1, float(heartbeat_timeout_seconds))
@@ -93,6 +95,7 @@ class ClassifierWorkerClient:
         self._busy = False
         self._current_request_id: str | None = None
         self._exit_code: int | None = None
+        self._signalled_by_owner = False
         # A decoded retirement record the supervisor has not consumed yet.
         # The watchdog leaves such a worker to the consumer: replacing it
         # first would drop the assignment the record is validated against.
@@ -182,15 +185,18 @@ class ClassifierWorkerClient:
         if cancelled:
             raise asyncio.CancelledError
 
-    def _signal_process(self, *, kill: bool) -> None:
+    def _signal_process(self, *, kill: bool) -> bool:
         try:
             if kill:
-                kill_child(self._process)
+                signalled = kill_child(self._process)
             else:
-                terminate_child(self._process)
+                signalled = terminate_child(self._process)
         except ProcessLookupError:
             # The process may exit between checking returncode and signalling.
-            pass
+            return False
+        if signalled:
+            self._signalled_by_owner = True
+        return signalled
 
     async def _stop_process(self, *, kill: bool) -> None:
         self._signal_process(kill=kill)
@@ -215,6 +221,7 @@ class ClassifierWorkerClient:
             "last_stderr_monotonic": self._last_stderr_monotonic,
             "heartbeat_timeout_seconds": self.heartbeat_timeout_seconds,
             "exit_code": self._exit_code,
+            "signalled_by_owner": self._signalled_by_owner,
             "pending_retirement": self._pending_retirement,
             "recent_stderr_excerpt": self._stderr_excerpt(),
             "stderr_truncated_bytes": self._stderr_truncated_bytes,
@@ -341,6 +348,11 @@ class ClassifierWorkerClient:
             environment.pop("YA_WAMF_NATIVE_APPROVAL", None)
             if approval is not None:
                 environment["YA_WAMF_NATIVE_APPROVAL"] = json.dumps(approval)
+        if self._model_id_override is not None or "YA_WAMF_WORKER_MODEL_ID" in os.environ:
+            environment = dict(os.environ if environment is None else environment)
+            environment.pop("YA_WAMF_WORKER_MODEL_ID", None)
+            if self._model_id_override is not None:
+                environment["YA_WAMF_WORKER_MODEL_ID"] = self._model_id_override
         executable, environment = python_subprocess_launch(environment)
         # The stream limit is the protocol's own: both ends read newline-framed
         # JSON, and a single high-quality frame is megabytes of base64.

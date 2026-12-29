@@ -385,6 +385,9 @@ class DailyTotalsRepository(DetectionRepository):
             if not deleted:
                 await self.db.rollback()
                 return False
+            from app.repositories.capture_diagnostics_repository import CaptureDiagnosticsRepository
+
+            await CaptureDiagnosticsRepository(self.db).delete_for_capture("bird", frigate_event, commit=False)
             await self.db.commit()
             return True
         except BaseException:

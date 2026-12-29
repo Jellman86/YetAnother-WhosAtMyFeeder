@@ -165,7 +165,9 @@ async def test_worker_emits_retirement_before_exiting_without_error_event():
         request_id="req",
         work_id="work",
         lease_token=1,
-        image_b64="payload",
+        image_rgb=b"\x00\x00\x00",
+        width=1,
+        height=1,
         camera_name=None,
         model_id=None,
     )
@@ -274,7 +276,14 @@ async def test_supervisor_quarantines_retired_worker_and_fails_request_with_orig
     try:
         task = asyncio.create_task(
             supervisor.classify(
-                priority="live", work_id="w1", lease_token=2, image_b64="payload", camera_name=None, model_id=None
+                priority="live",
+                work_id="w1",
+                lease_token=2,
+                image_rgb=b"\x00\x00\x00",
+                width=1,
+                height=1,
+                camera_name=None,
+                model_id=None,
             )
         )
         await asyncio.sleep(0.05)
@@ -324,7 +333,14 @@ async def test_supervisor_ignores_stale_retirement_with_wrong_lease(tmp_path):
     try:
         task = asyncio.create_task(
             supervisor.classify(
-                priority="live", work_id="w1", lease_token=2, image_b64="payload", camera_name=None, model_id=None
+                priority="live",
+                work_id="w1",
+                lease_token=2,
+                image_rgb=b"\x00\x00\x00",
+                width=1,
+                height=1,
+                camera_name=None,
+                model_id=None,
             )
         )
         await asyncio.sleep(0.05)
@@ -383,7 +399,14 @@ async def test_retirement_request_completes_only_after_the_worker_is_reaped(tmp_
     try:
         task = asyncio.create_task(
             supervisor.classify(
-                priority="live", work_id="w1", lease_token=2, image_b64="payload", camera_name=None, model_id=None
+                priority="live",
+                work_id="w1",
+                lease_token=2,
+                image_rgb=b"\x00\x00\x00",
+                width=1,
+                height=1,
+                camera_name=None,
+                model_id=None,
             )
         )
         await asyncio.sleep(0.05)
@@ -428,7 +451,14 @@ async def test_watchdog_leaves_a_pending_retirement_for_the_consumer(tmp_path):
     try:
         task = asyncio.create_task(
             supervisor.classify(
-                priority="live", work_id="w1", lease_token=2, image_b64="payload", camera_name=None, model_id=None
+                priority="live",
+                work_id="w1",
+                lease_token=2,
+                image_rgb=b"\x00\x00\x00",
+                width=1,
+                height=1,
+                camera_name=None,
+                model_id=None,
             )
         )
         await asyncio.sleep(0.05)
@@ -508,7 +538,14 @@ async def test_cleanup_barrier_closes_before_quarantine_persistence_finishes(tmp
     try:
         task = asyncio.create_task(
             supervisor.classify(
-                priority="live", work_id="w1", lease_token=2, image_b64="payload", camera_name=None, model_id=None
+                priority="live",
+                work_id="w1",
+                lease_token=2,
+                image_rgb=b"\x00\x00\x00",
+                width=1,
+                height=1,
+                camera_name=None,
+                model_id=None,
             )
         )
         await asyncio.sleep(0.05)
@@ -570,7 +607,14 @@ async def test_cancelled_retirement_persistence_keeps_cleanup_ownership(tmp_path
     try:
         task = asyncio.create_task(
             supervisor.classify(
-                priority="live", work_id="w1", lease_token=2, image_b64="payload", camera_name=None, model_id=None
+                priority="live",
+                work_id="w1",
+                lease_token=2,
+                image_rgb=b"\x00\x00\x00",
+                width=1,
+                height=1,
+                camera_name=None,
+                model_id=None,
             )
         )
         await asyncio.sleep(0.05)
@@ -659,7 +703,9 @@ async def test_cpu_recovery_waits_for_supervisor_cleanup_before_starting():
     service._classifier_supervisor = supervisor
     service._video_supervisor = supervisor
     try:
-        task = asyncio.create_task(service._run_native_cpu_recovery("live", {"image_b64": "x"}))
+        task = asyncio.create_task(
+            service._run_native_cpu_recovery("live", {"image_rgb": b"\x00\x00\x00", "width": 1, "height": 1})
+        )
         await asyncio.sleep(0.1)
         recovery.run.assert_not_called()
         gate.set()

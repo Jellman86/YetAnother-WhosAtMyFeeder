@@ -1,8 +1,9 @@
 <script lang="ts">
-    import type { Snippet } from 'svelte';
+    import { onMount, type Snippet } from 'svelte';
     import { portal } from '../../utils/portal';
     import { trapFocus } from '../../utils/focus-trap';
     import { lockDocumentScroll } from '../../utils/document-scroll-lock';
+    import { registerModalHistory } from '../../utils/modal-history';
     import DialogHeader from './DialogHeader.svelte';
 
     /**
@@ -34,6 +35,8 @@
             onclose();
         }
     }
+
+    onMount(() => registerModalHistory(() => onclose()));
 
     // The page's scroll and focus are outside Svelte: hold both while the sheet is open.
     $effect(() => {

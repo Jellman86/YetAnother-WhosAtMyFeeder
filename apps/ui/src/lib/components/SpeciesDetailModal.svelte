@@ -1,5 +1,6 @@
 <script lang="ts">
     import DialogHeader from './ui/DialogHeader.svelte';
+    import CommonNameEditor from './CommonNameEditor.svelte';
     import ChartFigure from './ui/ChartFigure.svelte';
     import StatusChip from './ui/StatusChip.svelte';
     import { ebirdSightingStatus, ebirdStatusLabel } from '../utils/ebird-sighting-status';
@@ -48,6 +49,7 @@
     import { summaryInAnotherLanguage } from '../utils/summary-language';
     import { speciesStatLead, type RowFigure } from '../leaderboard/row-figure';
     import { trapFocus } from '../utils/focus-trap';
+    import { registerModalHistory } from '../utils/modal-history';
     import { toAppPath } from '../app/url-base';
     import { formatDate as formatDateValue, formatDateTime, formatHour, formatTime } from '../utils/datetime';
     import { getErrorMessage } from '../utils/error-handling';
@@ -55,6 +57,8 @@
 
     interface Props {
         speciesName: string;
+        /** The scientific name where this was opened from, which a bird never photographed has nowhere else. */
+        scientificName?: string | null;
         /** The figure the Leaderboard row this was opened from showed, so the dialog leads with the same unit. */
         openedFrom?: RowFigure | null;
         /** The eBird code of the report this was opened from, which eBird is asked with before the names. */
@@ -66,6 +70,7 @@
 
     let {
         speciesName,
+        scientificName = null,
         openedFrom = null,
         ebirdSpeciesCode = null,
         ebirdNotableObservations = null,
@@ -77,6 +82,7 @@
         if (openedFrom?.span === 'today') return $_('species_detail.visits_today', { default: 'Visits, today' });
         if (openedFrom?.span === 'day') return $_('species_detail.visits_day', { default: 'Visits, last 24 hours' });
         if (openedFrom?.span === 'week') return $_('species_detail.visits_week', { default: 'Visits, last 7 days' });
+        if (openedFrom?.span === 'custom') return $_('species_detail.visits_custom', { default: 'Visits, custom range' });
         return $_('species_detail.visits_month', { default: 'Visits, last 30 days' });
     });
 
@@ -106,6 +112,8 @@
     let stats = $state<SpeciesStats | null>(null);
     const debugUiEnabled = $derived(settingsStore.settings?.debug_ui_enabled ?? false);
 
+    onMount(() => registerModalHistory(() => onclose()));
+
     $effect(() => {
         if (modalElement) {
             return trapFocus(modalElement);
@@ -113,9 +121,20 @@
     });
 
     let info = $state<SpeciesInfo | null>(null);
-    // The name this feeder's records carry first, as the catalogue resolves those; the reference
-    // source's spelling only when no record holds one.
-    const lineageName = $derived(stats?.scientific_name || info?.scientific_name || null);
+    // The bird the place this was opened from means. A name alone can belong to two birds once an owner
+    // gives names, so where there is a scientific name the record is asked for by it.
+    const openedSpecies = $derived(scientificName || ebirdNotableObservations?.[0]?.scientific_name || null);
+    // The name this feeder's records carry first, as the catalogue resolves those; the opened
+    // scientific name next (for heard-only or nearby birds); the reference source's spelling last.
+    const lineageName = $derived(stats?.scientific_name || openedSpecies || info?.scientific_name || null);
+    // Who the owner is naming. Never the reference source's answer to a name, which can be another bird.
+    const namedSpecies = $derived(openedSpecies || stats?.scientific_name || null);
+    // Set when the owner renames the bird here: the rest of the dialog is about the same bird, so it stays.
+    let renamedTo = $state<{ species: string; name: string | null } | null>(null);
+    const renamed = $derived(renamedTo?.species === speciesName ? renamedTo : null);
+    const commonName = $derived(renamed ? renamed.name : stats?.common_name ?? null);
+    // What it is called when no record of it carries a common name.
+    const calledName = $derived(renamed ? renamed.name ?? namedSpecies ?? speciesName : speciesName);
     let loading = $state(true);
     let error = $state<string | null>(null);
     let isUnknownBird = $state(false);
@@ -291,19 +310,16 @@
             const item = {
                 species: stats.species_name,
                 scientific_name: stats.scientific_name,
-                common_name: stats.common_name
+                common_name: commonName
             };
             return $birdNames(item, showCommon, preferSci);
         }
-        if (info) {
-            const item = {
-                species: speciesName,
-                scientific_name: info.scientific_name,
-                common_name: null // info doesn't always have common name separate
-            };
-            return $birdNames(item, showCommon, preferSci);
+        // No record of it: the place this was opened from names it, or else the reference does.
+        const scientific = namedSpecies ?? info?.scientific_name;
+        if (scientific) {
+            return $birdNames({ species: calledName, scientific_name: scientific, common_name: commonName }, showCommon, preferSci);
         }
-        return { primary: speciesName, secondary: null };
+        return { primary: calledName, secondary: null };
     });
 
     let primaryName = $derived(naming.primary);
@@ -415,7 +431,7 @@
     const statsLoader = createObservationProjectionLoader<SpeciesStats | null>({
         fetch: async () => {
             try {
-                return await fetchSpeciesStats(isUnknownLabel(speciesName) ? UNKNOWN_SPECIES_NAME : speciesName);
+                return await fetchSpeciesStats(isUnknownLabel(speciesName) ? UNKNOWN_SPECIES_NAME : openedSpecies ?? speciesName);
             } catch (e) {
                 // Catalogue-only species can legitimately have no local record.
                 if (e instanceof ApiRequestError && e.status === 404) return null;
@@ -497,13 +513,17 @@
             if (!isUnknownBird) {
                 const statsTaxaId = currentStats?.recent_sightings?.[0]?.taxa_id ?? null;
                 if (summaryEnabled || (seasonalityEnabled && !statsTaxaId)) {
-                    const fetchedInfo = await fetchSpeciesInfo(targetSpecies);
+                    const fetchedInfo = await fetchSpeciesInfo(
+                        targetSpecies,
+                        undefined,
+                        openedSpecies ?? currentStats?.scientific_name ?? undefined
+                    );
                     if (destroyed || version !== detailsRequestVersion) return;
                     info = fetchedInfo;
                 }
             }
 
-            const sciName = info?.scientific_name || currentStats?.scientific_name || undefined;
+            const sciName = openedSpecies || info?.scientific_name || currentStats?.scientific_name || undefined;
 
             if (!isUnknownBird && ebirdEnabled && showEbirdNearby) {
                 void loadEbirdNearby(targetSpecies, sciName, targetCode);
@@ -530,7 +550,7 @@
 
     // Reload cleanly if the modal's species props change in-place, while avoiding a double load on mount.
     $effect(() => {
-        const key = `${speciesName}|${ebirdSpeciesCode ?? ''}`;
+        const key = `${speciesName}|${openedSpecies ?? ''}|${ebirdSpeciesCode ?? ''}`;
         if (loadedIdentityKey === null) {
             loadedIdentityKey = key;
             return;
@@ -546,7 +566,7 @@
     onMount(() => {
         const previousOverflow = document.body.style.overflow;
         document.body.style.overflow = 'hidden';
-        loadedIdentityKey = `${speciesName}|${ebirdSpeciesCode ?? ''}`;
+        loadedIdentityKey = `${speciesName}|${openedSpecies ?? ''}|${ebirdSpeciesCode ?? ''}`;
         void loadSpeciesDetails();
 
         return () => {
@@ -651,6 +671,13 @@
 
         <!-- Content -->
         <div class="min-h-0 flex-1 space-y-8 overflow-y-auto p-4 sm:p-6 lg:p-8">
+            {#if !isUnknownBird && (namedSpecies || !loading)}
+                <CommonNameEditor
+                    scientificName={namedSpecies}
+                    commonName={commonName ?? calledName}
+                    onrenamed={(name) => (renamedTo = { species: speciesName, name })}
+                />
+            {/if}
             {#if loading}
                 <!-- Loading Skeleton -->
                 <div class="space-y-6 animate-pulse">
@@ -879,7 +906,7 @@
                 {/if}
 
                 {#if !isUnknownBird && lineageName}
-                    <TaxonomyLineage scientificName={lineageName} commonName={stats?.common_name ?? null} class="border-t border-line pt-8" />
+                    <TaxonomyLineage scientificName={lineageName} commonName={commonName} class="border-t border-line pt-8" />
                 {/if}
 
                 <!-- Species Description -->

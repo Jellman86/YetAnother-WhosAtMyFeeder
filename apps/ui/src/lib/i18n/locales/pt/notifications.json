@@ -42,6 +42,7 @@
   "group_yesterday": "Ontem",
   "group_older": "Mais antigo",
   "count_events": "{count, plural, one {notificação} other {notificações}}",
+  "count_jobs": "{count, plural, one {tarefa} other {tarefas}}",
   "count_unread": "por ler",
   "empty_title": "Ainda não aconteceu nada",
   "empty_body": "As visitas aparecem aqui assim que o classificador as nomeia, e as tarefas em segundo plano enquanto decorrem. A mais recente primeiro.",
@@ -54,6 +55,8 @@
   "filter_group": "Filtrar notificações",
   "count_unread_unit": "{count, plural, one {por ler} other {por ler}}",
   "cleared": "{count, plural, one {# notificação limpa.} other {# notificações limpas.}}",
+  "cleared_jobs": "{count, plural, one {# tarefa concluída limpa.} other {# tarefas concluídas limpas.}}",
+  "cleared_notifications_and_jobs": "Limpos {notifications, plural, one {# notificação} other {# notificações}} e {jobs, plural, one {# tarefa concluída} other {# tarefas concluídas}}.",
   "owner_only_note": "As tarefas em segundo plano e os eventos de estado e do sistema são mostrados apenas a si, não aos visitantes.",
   "system_health_cause": {
     "mqtt_down": "O broker MQTT não está ligado, por isso não podem chegar novas deteções.",

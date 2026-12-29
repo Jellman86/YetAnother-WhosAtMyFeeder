@@ -6,6 +6,8 @@
     import StateBlock from './ui/StateBlock.svelte';
     import { groupNotableObservations } from '../utils/notable-grouping';
     import { getErrorMessage } from '../utils/error-handling';
+    import { logger } from '../utils/logger';
+    import { rereadWhenNamesChange } from '../i18n/api-language.svelte';
     import { authStore } from '../stores/auth.svelte';
     import { settingsStore } from '../stores/settings.svelte';
     import { publicSettingsStore } from '../stores/public_settings.svelte';
@@ -82,6 +84,23 @@
             }
         }
     }
+
+    /**
+     * The same reports with the names they go by now. What is on screen stays until they answer, and
+     * stays if they cannot be read: only the names could have changed.
+     */
+    async function readNamesAgain(): Promise<void> {
+        if (!sourceEnabled || !result) return;
+        const version = requestVersion;
+        try {
+            const response = await fetchEbirdNotable({ distKm: radius, daysBack });
+            if (version === requestVersion && response.status !== 'error') result = response;
+        } catch (cause) {
+            logger.warn('notable_nearby_names_failed', { error: cause });
+        }
+    }
+
+    rereadWhenNamesChange(() => { void readNamesAgain(); });
 
     $effect(() => {
         // A dashboard refresh changes this key even when the search settings stay the same.

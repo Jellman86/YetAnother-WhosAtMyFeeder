@@ -1,7 +1,10 @@
 # Configuration
 
 Configure YA-WAMF under **Settings**. Saved choices persist in `/config/config.json`;
-supported [environment overrides](environment-variables.md) take precedence on restart.
+supported [environment overrides](environment-variables.md) take precedence on restart. The supplied
+Compose file sets the Frigate address and the MQTT broker, port and sign-in this way. If you change
+one of those in the setup wizard or in Settings, YA-WAMF uses it at once and names the variable to
+change in your Compose file or `.env` too, because otherwise the next restart brings the old value back.
 
 ## How Settings is laid out
 
@@ -673,7 +676,8 @@ history, are in [Maintenance](#maintenance). Telemetry, what leaves this install
 
 Under **More options**: jobs that repair or fill in the history. The actions that delete it are
 in **Delete data**, the last card of the section. Every button here acts
-straight away; only **Run automatically (daily)** and **Jobs at once** wait for **Save changes**.
+straight away; only **Run automatically (daily)**, its **Start time** and **Jobs at once** wait for
+**Save changes**.
 Each job says when to run it and what it changes, and has a line for its last run ("Last run
 15/11/2026 09:30: 7 of 120 names repaired.", or "No run recorded yet."), read from the server's
 maintenance history so it survives a restart. **Apply timezone repair** stays disabled until a
@@ -689,6 +693,10 @@ scan finds something, and says so beside the button.
 - **Batch analysis** — re-run classification over detections currently saved as Unknown Bird,
   either on demand or automatically each day. A capture that gets named can join a nearby visit
   of the same species on the same camera. That lowers the visit count, not the number of captures.
+  **Analyse all unknowns** is also on the Dashboard, beside **Work through the queue**. The daily
+  run begins at its **Start time** (02:00 unless you change it), in the server's time zone, which
+  the `TZ` environment variable sets. Restarting YA-WAMF does not start a run. If YA-WAMF is not
+  running at the start time, that day's run is skipped and the next one is a day later.
 - **Taxonomy repair** — normalise species names across your whole history against iNaturalist.
   It fills in missing names only and commits each detection as it goes, so live detections keep
   saving while it waits on lookups.
@@ -782,13 +790,14 @@ See [first-run setup](getting-started.md#4-verify) for provider and location beh
 ## Health
 
 **Health** is its own page, under **Manage** in the sidebar (older links to Settings → Health open
-it). Inspect system load, service health, frame decisions, inference and naming sources,
-or download a support bundle. **System** shows the last thirty minutes of load and
+it). Inspect live system status, open issues, host and process load, **Recent capture logs**,
+folded **What happened** frame decisions, or generate an on-demand **System snapshot**
+(`GET /api/diagnostics/snapshot`). **System** shows the last thirty minutes of load and
 YA-WAMF process usage; unrelated processes are grouped as **Other on this host**.
 Accelerator labels state whether usage covers this app or the whole device.
 An unreadable counter is reported explicitly.
 
-![Health: a System Status card reporting all monitored services healthy, and a "What happened" timeline showing visits recorded and frames filtered out with the reason for each](../images/settings-health.png)
+![Health: live System status, MQTT and Frigate connections, CPU and Intel NPU telemetry chart, Resource use right now, Recent capture logs, and folded What happened and System snapshot sections](../images/settings-health.png)
 
 This is the first place to look when detections stop arriving or the interface feels slow. See
 [Diagnostics & Logs](../troubleshooting/diagnostics.md).

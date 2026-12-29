@@ -8,7 +8,12 @@
     "garden_body": "Gesehen: {camera} · {timestamp}\n{source}",
     "garden_automatic": "Automatisch benannt",
     "garden_owner": "Art vom Besitzer bestätigt",
-    "garden_view": "Aufnahme ansehen"
+    "garden_view": "Aufnahme ansehen",
+    "camera_offline_title": "Kamera offline: {camera}",
+    "camera_offline_body": "Frigate hat seit {duration} keine Bilder von {camera} erhalten. Prüfen Sie die Stromversorgung oder Netzwerkverbindung der Kamera.",
+    "camera_online_title": "Kamera wieder online: {camera}",
+    "camera_online_body": "{camera} empfängt wieder Bilder, nachdem die Kamera {duration} offline war.",
+    "camera_health_link": "Zustand öffnen"
   },
   "errors": {
     "detection_not_found": "Erkennung nicht gefunden",

@@ -4,6 +4,7 @@
     import { _ } from 'svelte-i18n';
     import { APP_ICON_192_URL } from '../assets';
     import { signInFailure, type SignInFailure } from '../utils/sign-in-failure';
+    import { registerModalHistory } from '../utils/modal-history';
 
     let username = $state('');
     let password = $state('');
@@ -15,6 +16,15 @@
     let validationSummary = $state('');
     let usernameInput = $state<HTMLInputElement | null>(null);
     let passwordInput = $state<HTMLInputElement | null>(null);
+
+    $effect(() => {
+        if (!authStore.publicAccessEnabled || !authStore.forceLogin) return;
+        return registerModalHistory(() => {
+            if (isLoading) return false;
+            authStore.cancelLogin();
+            return true;
+        });
+    });
 
     const usernameMissing = $derived(submitted && !username.trim());
     const passwordMissing = $derived(submitted && !password);

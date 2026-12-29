@@ -103,7 +103,9 @@ async def test_crashed_idle_worker_is_not_replaced_or_reused_by_another_pool(tmp
                 priority="background",
                 work_id="test",
                 lease_token=1,
-                image_b64="unused",
+                image_rgb=b"\x00\x00\x00",
+                width=1,
+                height=1,
                 camera_name=None,
                 model_id=None,
             )
@@ -513,7 +515,9 @@ async def test_classifier_supervisor_classify_starts_requested_pool_only():
             priority="background",
             work_id="background-1",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="garden",
             model_id="default",
         )
@@ -568,7 +572,9 @@ async def test_classifier_supervisor_raises_startup_timeout_with_metrics():
             priority="background",
             work_id="background-timeout",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="garden",
             model_id="default",
         )
@@ -604,7 +610,9 @@ async def test_classifier_supervisor_assigns_work_to_idle_worker():
             priority="live",
             work_id="live-1",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -652,7 +660,9 @@ async def test_classifier_supervisor_replaces_worker_after_heartbeat_timeout():
             priority="live",
             work_id="live-2",
             lease_token=2,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -693,7 +703,9 @@ async def test_classifier_supervisor_keeps_busy_worker_when_progress_is_recent()
             priority="live",
             work_id="live-progress",
             lease_token=2,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -744,7 +756,9 @@ async def test_classifier_supervisor_replaces_worker_after_hard_deadline():
             priority="live",
             work_id="live-3",
             lease_token=3,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -783,7 +797,9 @@ async def test_classifier_supervisor_abort_request_replaces_matching_worker():
             priority="live",
             work_id="live-abort",
             lease_token=7,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -829,7 +845,9 @@ async def test_classifier_supervisor_abort_request_ignores_stale_token():
             priority="live",
             work_id="live-stale",
             lease_token=8,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -886,7 +904,9 @@ async def test_classifier_supervisor_allows_background_deadline_override():
             priority="background",
             work_id="background-deadline-override",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="garden",
             model_id="default",
         )
@@ -937,7 +957,9 @@ async def test_classifier_supervisor_replaces_worker_after_send_transport_failur
             priority="background",
             work_id="background-send-failure",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="garden",
             model_id="default",
         )
@@ -1084,7 +1106,9 @@ async def test_classifier_supervisor_ignores_stale_results_from_replaced_worker(
             priority="live",
             work_id="live-4",
             lease_token=4,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1112,7 +1136,9 @@ async def test_classifier_supervisor_ignores_stale_results_from_replaced_worker(
             priority="live",
             work_id="live-5",
             lease_token=5,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1176,7 +1202,9 @@ async def test_classifier_supervisor_opens_circuit_after_restart_budget_exhauste
             priority="live",
             work_id="live-circuit",
             lease_token=9,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1214,7 +1242,9 @@ async def test_classifier_supervisor_allows_recovery_after_cooldown_expires():
             priority="live",
             work_id="live-open",
             lease_token=10,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1226,7 +1256,9 @@ async def test_classifier_supervisor_allows_recovery_after_cooldown_expires():
             priority="live",
             work_id="live-recovered",
             lease_token=11,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1312,7 +1344,9 @@ async def test_classifier_supervisor_records_worker_runtime_recovery():
             priority="live",
             work_id="live-recovery-1",
             lease_token=14,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1463,7 +1497,9 @@ async def test_classifier_supervisor_survives_replacement_start_failure():
             priority="live",
             work_id="live-replacement-failure",
             lease_token=12,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1488,7 +1524,9 @@ async def test_classifier_supervisor_survives_replacement_start_failure():
             priority="live",
             work_id="live-replacement-failure-open",
             lease_token=13,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1523,7 +1561,9 @@ async def test_classifier_supervisor_aborts_unassigned_request():
             priority="live",
             work_id="live-1",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1538,7 +1578,9 @@ async def test_classifier_supervisor_aborts_unassigned_request():
             priority="live",
             work_id="live-2-aborted",
             lease_token=2,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1604,7 +1646,9 @@ async def test_classifier_supervisor_fails_fast_on_zero_workers():
             priority="live",
             work_id="live-fail-fast",
             lease_token=3,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1639,7 +1683,9 @@ async def test_first_load_gets_the_warmup_window_for_the_ready_handshake():
             priority="live",
             work_id="slow-load",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="garden",
             model_id="default",
         )
@@ -1688,7 +1734,9 @@ async def test_without_a_warmup_window_the_ready_timeout_is_unchanged():
             priority="live",
             work_id="slow-load",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="garden",
             model_id="default",
         )
@@ -1762,7 +1810,9 @@ async def test_a_request_queued_during_a_replacement_waits_for_the_new_worker():
             priority="live",
             work_id="live-1",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1778,7 +1828,9 @@ async def test_a_request_queued_during_a_replacement_waits_for_the_new_worker():
             priority="live",
             work_id="live-2",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1843,7 +1895,9 @@ async def test_a_waiter_is_released_when_the_replacement_fails_to_start():
             priority="live",
             work_id="live-1",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1858,7 +1912,9 @@ async def test_a_waiter_is_released_when_the_replacement_fails_to_start():
             priority="live",
             work_id="live-2",
             lease_token=1,
-            image_b64="payload",
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
             camera_name="front",
             model_id="default",
         )
@@ -1926,7 +1982,14 @@ async def test_video_pool_keeps_a_busy_worker_within_its_own_heartbeat_budget():
 def _classify(supervisor: ClassifierSupervisor, work_id: str) -> "asyncio.Task[list[dict]]":
     return asyncio.create_task(
         supervisor.classify(
-            priority="background", work_id=work_id, lease_token=1, image_b64="x", camera_name=None, model_id=None
+            priority="background",
+            work_id=work_id,
+            lease_token=1,
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
+            camera_name=None,
+            model_id=None,
         )
     )
 
@@ -2034,7 +2097,14 @@ async def test_supervisor_records_completed_finder_execution_from_the_current_le
     try:
         task = asyncio.create_task(
             supervisor.classify(
-                priority="live", work_id="fixture", lease_token=1, image_b64="", camera_name=None, model_id=None
+                priority="live",
+                work_id="fixture",
+                lease_token=1,
+                image_rgb=b"\x00\x00\x00",
+                width=1,
+                height=1,
+                camera_name=None,
+                model_id=None,
             )
         )
         await _wait_for_sent(created)
@@ -2066,7 +2136,14 @@ async def test_supervisor_records_completed_finder_execution_from_the_current_le
         assert supervisor.get_metrics()["live"]["runtime"]["crop_execution"] == evidence
         task = asyncio.create_task(
             supervisor.classify(
-                priority="live", work_id="no-crop", lease_token=2, image_b64="", camera_name=None, model_id=None
+                priority="live",
+                work_id="no-crop",
+                lease_token=2,
+                image_rgb=b"\x00\x00\x00",
+                width=1,
+                height=1,
+                camera_name=None,
+                model_id=None,
             )
         )
 
@@ -2091,3 +2168,523 @@ async def test_supervisor_records_completed_finder_execution_from_the_current_le
         assert supervisor.get_metrics()["live"]["crop_execution"]["devices"] == ["NPU"]
     finally:
         await supervisor.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_live_burst_waits_for_replacement_without_spending_inference_lease(monkeypatch):
+    from PIL import Image
+
+    from app.services import classification_admission, classifier_service
+    from app.services.classification_admission import ClassificationLeaseExpiredError
+
+    gate = asyncio.Event()
+    spawned = asyncio.Event()
+    created = []
+    clock = [time.monotonic()]
+    monkeypatch.setattr(
+        classification_admission, "time", type("Clock", (), {"monotonic": lambda: clock[0], "time": time.time})
+    )
+    monkeypatch.setattr(classifier_service.settings.classification, "image_execution_mode", "subprocess")
+    monkeypatch.setattr(classifier_service, "CLASSIFIER_LIVE_IMAGE_LEASE_TIMEOUT_SECONDS", 1.0)
+
+    class Replacement(_GateReadyWorker):
+        async def send(self, message):
+            await super().send(message)
+            await self.events.put(
+                {
+                    "type": "result",
+                    "worker_generation": self.worker_generation,
+                    **{key: message[key] for key in ("request_id", "work_id", "lease_token")},
+                    "results": [{"label": "Robin", "score": 0.9}],
+                }
+            )
+
+    async def factory(*, worker_name, worker_generation, **kwargs):
+        if worker_generation == 1:
+            worker = _ExitOnKillWorker(worker_name, worker_generation)
+        else:
+            worker = Replacement(worker_name, worker_generation, gate=gate)
+            spawned.set()
+        created.append(worker)
+        return worker
+
+    supervisor = ClassifierSupervisor(
+        live_worker_count=1,
+        background_worker_count=1,
+        heartbeat_timeout_seconds=60,
+        hard_deadline_seconds=60,
+        worker_factory=factory,
+    )
+    service = classifier_service.ClassifierService(supervisor=supervisor)
+    image = Image.new("RGB", (32, 32))
+    tasks = []
+
+    async def classify():
+        return await service.classify_async_live(image, queue_timeout_seconds=0.02)
+
+    try:
+        tasks.append(asyncio.create_task(classify()))
+        await _wait_for_sent(created)
+        clock[0] += 2
+        with pytest.raises(ClassificationLeaseExpiredError):
+            await asyncio.wait_for(tasks[0], 1)
+        await asyncio.wait_for(spawned.wait(), 1)
+        tasks.extend(asyncio.create_task(classify()) for _ in range(4))
+        # Wait on the admission timers, independently of the clock driving leases.
+        done, _ = await asyncio.wait(tasks[1:], timeout=0.08)
+        assert not done
+        clock[0] += 2
+        gate.set()
+        assert await asyncio.wait_for(asyncio.gather(*tasks[1:]), 1) == [[{"label": "Robin", "score": 0.9}]] * 4
+        assert created[0].killed
+        assert supervisor.get_metrics()["live"]["restarts"] == 1
+        assert service.get_admission_status()["live"]["abandoned"] == 1
+    finally:
+        gate.set()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await service.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("replacement_ready", [True, False])
+async def test_mqtt_bounds_classification_recovery_and_keeps_a_result_when_ready(monkeypatch, replacement_ready):
+    from PIL import Image
+
+    from app.services import classifier_service, mqtt_service
+    from app.services.event_processor import EventProcessor
+
+    ready = asyncio.Event()
+    spawned = asyncio.Event()
+    assigned = asyncio.Event()
+    release_result = asyncio.Event()
+    results = []
+
+    class Replacement(_GateReadyWorker):
+        async def send(self, message):
+            await super().send(message)
+            assigned.set()
+            await release_result.wait()
+            await self.events.put(
+                {
+                    "type": "result",
+                    "worker_generation": self.worker_generation,
+                    **{key: message[key] for key in ("request_id", "work_id", "lease_token")},
+                    "results": [{"label": "Robin", "score": 0.9}],
+                }
+            )
+
+    async def factory(*, worker_name, worker_generation, **kwargs):
+        if worker_generation == 1:
+            return _FakeWorker(worker_name, worker_generation)
+        spawned.set()
+        return Replacement(worker_name, worker_generation, gate=ready)
+
+    supervisor = ClassifierSupervisor(
+        live_worker_count=1,
+        background_worker_count=1,
+        heartbeat_timeout_seconds=60,
+        hard_deadline_seconds=60,
+        worker_factory=factory,
+    )
+    monkeypatch.setattr(classifier_service.settings.classification, "image_execution_mode", "subprocess")
+    monkeypatch.setattr(mqtt_service, "MQTT_FRIGATE_HANDLER_TIMEOUT_SECONDS", 0.25)
+    monkeypatch.setattr(supervisor, "live_worker_wait_budget", lambda: 0.25)
+    service = classifier_service.ClassifierService(supervisor=supervisor)
+    processor = EventProcessor(service)
+    classify = processor._run_stage
+
+    async def process(_payload):
+        result = await classify(
+            event_id="recovered",
+            stage="classify_snapshot",
+            timeout_seconds=0.15,
+            coro=service.classify_async_live(Image.new("RGB", (32, 32))),
+        )
+        results.append(result)
+
+    monkeypatch.setattr(processor, "process_mqtt_message", process)
+    dispatch = replacement = None
+    try:
+        await supervisor.start("live")
+        replacement = asyncio.create_task(
+            supervisor._replace_worker(
+                "live", 0, reason="worker_exited", assignment_error=ClassifierWorkerExitedError("test exit"), kill=False
+            )
+        )
+        await asyncio.wait_for(spawned.wait(), 1)
+        dispatch = asyncio.create_task(mqtt_service.MQTTService()._dispatch_frigate_message(processor, b"{}"))
+        if replacement_ready:
+            await asyncio.sleep(0.03)
+            ready.set()
+            await asyncio.wait_for(assigned.wait(), 0.1)
+            await asyncio.sleep(0.27)
+            release_result.set()
+        await asyncio.wait_for(dispatch, 1)
+        if replacement_ready:
+            assert results == [(True, [{"label": "Robin", "score": 0.9}])]
+            assert not processor.get_status()["stage_timeouts"]
+        else:
+            assert len(results) == 1 and results[0][0] is False
+            assert not assigned.is_set()
+            assert service.get_admission_status()["live"]["running"] == 0
+    finally:
+        ready.set()
+        release_result.set()
+        await asyncio.gather(*(task for task in (dispatch, replacement) if task is not None), return_exceptions=True)
+        await service.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_shutdown_abort_of_live_workers_does_not_quarantine_profile(tmp_path):
+    profile = {"model_id": "bird", "provider": "intel_gpu"}
+    policy = NativeCrashQuarantine(lambda: dict(profile), root=tmp_path)
+    created: list[_FakeWorker] = []
+
+    class _AbortOnTerminateWorker(_FakeWorker):
+        async def terminate(self) -> None:
+            self.exit_code = -signal.SIGABRT
+            await super().terminate()
+
+    async def factory(**kwargs):
+        worker = _AbortOnTerminateWorker(kwargs["worker_name"], kwargs["worker_generation"])
+        created.append(worker)
+        return worker
+
+    supervisor = ClassifierSupervisor(
+        live_worker_count=1,
+        background_worker_count=1,
+        video_worker_count=1,
+        heartbeat_timeout_seconds=5,
+        hard_deadline_seconds=10,
+        worker_factory=factory,
+        crash_quarantine=policy,
+    )
+    await supervisor.start()
+    assert len(created) == 3
+
+    await supervisor.shutdown()
+
+    assert all(worker.terminated and worker.exit_code == -signal.SIGABRT for worker in created)
+    assert list(tmp_path.glob("*.json")) == []
+    assert policy.guard() == profile
+    assert NativeCrashQuarantine(lambda: dict(profile), root=tmp_path).guard() == profile
+
+
+@pytest.mark.asyncio
+async def test_restart_pool_abort_of_live_worker_does_not_quarantine_profile(tmp_path):
+    profile = {"model_id": "bird", "provider": "intel_gpu"}
+    policy = NativeCrashQuarantine(lambda: dict(profile), root=tmp_path)
+    created: list[_FakeWorker] = []
+
+    class _AbortOnStopWorker(_FakeWorker):
+        async def kill(self) -> None:
+            self.exit_code = -signal.SIGABRT
+            await super().kill()
+
+        async def terminate(self) -> None:
+            self.exit_code = -signal.SIGABRT
+            await super().terminate()
+
+    async def factory(**kwargs):
+        worker = _AbortOnStopWorker(kwargs["worker_name"], kwargs["worker_generation"])
+        created.append(worker)
+        return worker
+
+    supervisor = ClassifierSupervisor(
+        live_worker_count=1,
+        background_worker_count=0,
+        heartbeat_timeout_seconds=5,
+        hard_deadline_seconds=10,
+        worker_factory=factory,
+        crash_quarantine=policy,
+    )
+    try:
+        await supervisor.start("live")
+        await supervisor.restart_pool("live")
+        assert len(created) == 2
+        assert created[0].exit_code == -signal.SIGABRT
+        assert list(tmp_path.glob("*.json")) == []
+        assert policy.guard() == profile
+        assert supervisor._slots["live"][0].worker is created[1]
+    finally:
+        await supervisor.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_restart_pool_still_quarantines_worker_that_crashed_before_restart(tmp_path):
+    profile = {"model_id": "bird", "provider": "intel_gpu"}
+    policy = NativeCrashQuarantine(lambda: dict(profile), root=tmp_path)
+    created: list[_FakeWorker] = []
+
+    async def factory(**kwargs):
+        worker = _FakeWorker(kwargs["worker_name"], kwargs["worker_generation"])
+        created.append(worker)
+        return worker
+
+    supervisor = ClassifierSupervisor(
+        live_worker_count=1,
+        background_worker_count=0,
+        heartbeat_timeout_seconds=5,
+        hard_deadline_seconds=10,
+        worker_factory=factory,
+        crash_quarantine=policy,
+        watchdog_interval_seconds=60,
+    )
+    try:
+        await supervisor.start("live")
+        created[0].exit_code = -signal.SIGABRT
+        await supervisor.restart_pool("live")
+        assert list(tmp_path.glob("*.json"))
+        with pytest.raises(NativeCrashQuarantinedError):
+            policy.guard()
+        assert len(created) == 1
+    finally:
+        await supervisor.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_genuine_midflight_crash_still_quarantines_profile(tmp_path):
+    profile = {"model_id": "bird", "provider": "intel_gpu"}
+    policy = NativeCrashQuarantine(lambda: dict(profile), root=tmp_path)
+    created: list[_FakeWorker] = []
+
+    async def factory(**kwargs):
+        worker = _FakeWorker(kwargs["worker_name"], kwargs["worker_generation"])
+        created.append(worker)
+        return worker
+
+    supervisor = ClassifierSupervisor(
+        live_worker_count=1,
+        background_worker_count=0,
+        heartbeat_timeout_seconds=5,
+        hard_deadline_seconds=10,
+        worker_factory=factory,
+        crash_quarantine=policy,
+        watchdog_interval_seconds=0.01,
+    )
+    try:
+        await supervisor.start("live")
+        request = asyncio.create_task(
+            supervisor.classify(
+                priority="live",
+                work_id="midflight-1",
+                lease_token=1,
+                image_rgb=b"\x00\x00\x00",
+                width=1,
+                height=1,
+                camera_name=None,
+                model_id=None,
+            )
+        )
+        await _wait_for_sent(created)
+        created[0].exit_code = -signal.SIGABRT
+        with pytest.raises(NativeCrashQuarantinedError):
+            await asyncio.wait_for(request, 2)
+        assert list(tmp_path.glob("*.json"))
+        with pytest.raises(NativeCrashQuarantinedError):
+            NativeCrashQuarantine(lambda: dict(profile), root=tmp_path).guard()
+    finally:
+        await supervisor.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_shutdown_suppresses_concurrent_retirement_event_quarantine(tmp_path):
+    from app.services.classifier_worker_protocol import build_retirement_event
+
+    profile = {"model_id": "bird", "provider": "intel_gpu"}
+    policy = NativeCrashQuarantine(lambda: dict(profile), root=tmp_path)
+    created: list[_FakeWorker] = []
+
+    class _RetireOnTerminateWorker(_FakeWorker):
+        async def terminate(self) -> None:
+            if self.current_request_id is not None:
+                await self.events.put(
+                    build_retirement_event(
+                        worker_generation=self.worker_generation,
+                        request_id=self.current_request_id,
+                        work_id="shutdown-race",
+                        lease_token=1,
+                        error_code="CL_OUT_OF_RESOURCES",
+                        error="teardown race",
+                    )
+                )
+            self.exit_code = -signal.SIGABRT
+            await asyncio.sleep(0)
+            await super().terminate()
+
+    async def factory(**kwargs):
+        worker = _RetireOnTerminateWorker(kwargs["worker_name"], kwargs["worker_generation"])
+        created.append(worker)
+        return worker
+
+    supervisor = ClassifierSupervisor(
+        live_worker_count=1,
+        background_worker_count=0,
+        heartbeat_timeout_seconds=5,
+        hard_deadline_seconds=10,
+        worker_factory=factory,
+        crash_quarantine=policy,
+    )
+    await supervisor.start("live")
+    request = asyncio.create_task(
+        supervisor.classify(
+            priority="live",
+            work_id="shutdown-race",
+            lease_token=1,
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
+            camera_name=None,
+            model_id=None,
+        )
+    )
+    await _wait_for_sent(created)
+    await supervisor.shutdown()
+    request.cancel()
+    await asyncio.gather(request, return_exceptions=True)
+
+    assert list(tmp_path.glob("*.json")) == []
+    assert policy.guard() == profile
+
+
+@pytest.mark.asyncio
+async def test_concurrent_start_and_classify_during_shutdown_do_not_clear_shutdown_guard(tmp_path):
+    profile = {"model_id": "bird", "provider": "intel_gpu"}
+    policy = NativeCrashQuarantine(lambda: dict(profile), root=tmp_path)
+    created: list[_FakeWorker] = []
+    terminate_started = asyncio.Event()
+    release_terminate = asyncio.Event()
+
+    class _SlowAbortOnTerminateWorker(_FakeWorker):
+        async def terminate(self) -> None:
+            terminate_started.set()
+            await release_terminate.wait()
+            self.exit_code = -signal.SIGABRT
+            await super().terminate()
+
+    async def factory(**kwargs):
+        worker = _SlowAbortOnTerminateWorker(kwargs["worker_name"], kwargs["worker_generation"])
+        created.append(worker)
+        return worker
+
+    supervisor = ClassifierSupervisor(
+        live_worker_count=1,
+        background_worker_count=0,
+        heartbeat_timeout_seconds=5,
+        hard_deadline_seconds=10,
+        worker_factory=factory,
+        crash_quarantine=policy,
+    )
+    await supervisor.start("live")
+    shutdown_task = asyncio.create_task(supervisor.shutdown())
+    await asyncio.wait_for(terminate_started.wait(), 2)
+
+    with pytest.raises(ClassifierWorkerExitedError, match="shutting down"):
+        await supervisor.start("live")
+    with pytest.raises(ClassifierWorkerExitedError, match="shutting down"):
+        await supervisor.classify(
+            priority="live",
+            work_id="during-shutdown",
+            lease_token=1,
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
+            camera_name=None,
+            model_id=None,
+        )
+    assert supervisor._shutting_down is True
+
+    release_terminate.set()
+    await asyncio.wait_for(shutdown_task, 2)
+    assert len(created) == 1
+    assert list(tmp_path.glob("*.json")) == []
+    assert policy.guard() == profile
+
+
+@pytest.mark.asyncio
+async def test_shutdown_still_closes_workers_if_consumer_task_failed_with_exception():
+    created: list[_FakeWorker] = []
+
+    async def factory(**kwargs):
+        worker = _FakeWorker(kwargs["worker_name"], kwargs["worker_generation"])
+        created.append(worker)
+        return worker
+
+    supervisor = ClassifierSupervisor(
+        live_worker_count=1,
+        background_worker_count=0,
+        heartbeat_timeout_seconds=5,
+        hard_deadline_seconds=10,
+        worker_factory=factory,
+    )
+    await supervisor.start("live")
+
+    async def failing_consumer():
+        raise RuntimeError("boom in consumer")
+
+    bad_task = asyncio.create_task(failing_consumer())
+    supervisor._consumer_tasks.add(bad_task)
+    await asyncio.sleep(0)
+
+    await supervisor.shutdown()
+    assert created[0].closed is True
+    assert not supervisor._cleanup_pending
+
+
+@pytest.mark.asyncio
+async def test_handle_worker_retirement_returns_early_when_shutting_down(tmp_path):
+    from app.services.classifier_worker_protocol import build_retirement_event
+
+    profile = {"model_id": "bird", "provider": "intel_gpu"}
+    policy = NativeCrashQuarantine(lambda: dict(profile), root=tmp_path)
+    created: list[_FakeWorker] = []
+
+    async def factory(**kwargs):
+        worker = _FakeWorker(kwargs["worker_name"], kwargs["worker_generation"])
+        created.append(worker)
+        return worker
+
+    supervisor = ClassifierSupervisor(
+        live_worker_count=1,
+        background_worker_count=0,
+        heartbeat_timeout_seconds=5,
+        hard_deadline_seconds=10,
+        worker_factory=factory,
+        crash_quarantine=policy,
+    )
+    await supervisor.start("live")
+    request = asyncio.create_task(
+        supervisor.classify(
+            priority="live",
+            work_id="retire-during-shutdown",
+            lease_token=1,
+            image_rgb=b"\x00\x00\x00",
+            width=1,
+            height=1,
+            camera_name=None,
+            model_id=None,
+        )
+    )
+    await _wait_for_sent(created)
+    slot = supervisor._slots["live"][0]
+    assignment = supervisor._assignments[slot.worker_name]
+    supervisor._shutting_down = True
+    await supervisor._handle_worker_retirement(
+        slot,
+        slot.worker_generation,
+        slot.worker,
+        assignment,
+        build_retirement_event(
+            worker_generation=slot.worker_generation,
+            request_id=assignment.request_id,
+            work_id="retire-during-shutdown",
+            lease_token=1,
+            error_code="CL_OUT_OF_RESOURCES",
+            error="shutdown race",
+        ),
+    )
+    await supervisor.shutdown()
+    request.cancel()
+    await asyncio.gather(request, return_exceptions=True)
+    assert list(tmp_path.glob("*.json")) == []
+    assert policy.guard() == profile

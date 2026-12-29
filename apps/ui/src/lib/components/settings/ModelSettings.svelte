@@ -5,8 +5,9 @@
     import { settingsMoreId } from '../../settings/settings-more';
     import { _ } from 'svelte-i18n';
     import ModelManager from '../../pages/models/ModelManager.svelte';
-    import type { ClassifierStatus } from '../../api';
+    import type { ClassifierStatus, DownloadProgress, InstalledModel, ModelMetadata } from '../../api';
     import { BIRD_MODEL_REGION_OVERRIDE_VALUES, type BirdModelRegionOverride } from '../../settings/bird-model-region-override';
+    import { canonicalModelId } from '../../utils/second-opinion';
     import type { BirdFinder, BirdFinderProvider } from '../../settings/bird-finder';
     import type { DeviceCheck } from '../../settings/device-check.svelte';
     import SettingsCard from './_primitives/SettingsCard.svelte';
@@ -16,12 +17,15 @@
     import SettingsRow from './_primitives/SettingsRow.svelte';
     import SettingsSelect from './_primitives/SettingsSelect.svelte';
     import NativeProfileRevalidation from './NativeProfileRevalidation.svelte';
+    import SecondOpinionSettings from './SecondOpinionSettings.svelte';
 
     // What names birds now and the models that do it. Hardware, with the runtime report, is under
     // the section's More options; the device check both start is shared through `deviceCheck`.
     let {
         autoVideoClassification = false,
         birdModelRegionOverride = $bindable<BirdModelRegionOverride>('auto'),
+        secondaryModelId = $bindable<string | null>(null),
+        secondaryModelIdleUnloadSeconds = $bindable<number>(90),
         birdFinder = $bindable<BirdFinder>('yolox_tiny'),
         birdFinderProvider = $bindable<BirdFinderProvider>('auto'),
         imageExecutionMode = 'subprocess',
@@ -35,6 +39,8 @@
         /** Shown in the status line; switched in Detection, with the other video checks. */
         autoVideoClassification?: boolean;
         birdModelRegionOverride: BirdModelRegionOverride;
+        secondaryModelId?: string | null;
+        secondaryModelIdleUnloadSeconds?: number;
         birdFinder: BirdFinder;
         birdFinderProvider?: BirdFinderProvider;
         imageExecutionMode?: 'in_process' | 'subprocess' | string;
@@ -47,6 +53,46 @@
         onopenlocationsettings?: () => void;
         onopenmodelevaluation?: () => void;
     } = $props();
+
+    let modelManagerRef = $state<ModelManager | null>(null);
+    let secondOpinionSettingsRef = $state<SecondOpinionSettings | null>(null);
+    let availableModels = $state<ModelMetadata[]>([]);
+    let installedModels = $state<InstalledModel[]>([]);
+    let downloadStatuses = $state<Record<string, DownloadProgress>>({});
+    const activeModelId = $derived(
+        classifierStatus?.effective_model_id
+            ?? classifierStatus?.active_model_id
+            ?? installedModels.find((model) => model.is_active)?.id
+            ?? null
+    );
+
+    async function downloadSecondOpinionModel(model: ModelMetadata): Promise<void> {
+        await modelManagerRef?.downloadModelFiles(model);
+    }
+
+    async function deleteSecondOpinionModel(model: InstalledModel | ModelMetadata): Promise<boolean> {
+        return (await modelManagerRef?.deleteModelFiles(model)) ?? false;
+    }
+
+    function handleModelDownloadComplete(modelId: string): void {
+        secondOpinionSettingsRef?.notifyDownloadCompleted(modelId);
+    }
+
+    function handleModelDeleted(modelId: string): void {
+        secondOpinionSettingsRef?.clearAutoSelectedNotice(modelId);
+        if (!secondaryModelId) return;
+        const deletedCanonical = canonicalModelId(modelId);
+        const deletedBase = canonicalModelId(modelId.split('/')[0]);
+        const currentSecondary = canonicalModelId(secondaryModelId);
+        const matchesDeleted = currentSecondary === deletedCanonical || currentSecondary === deletedBase;
+        if (!matchesDeleted) return;
+        const stillInstalled = installedModels.some(
+            (model) => model.ready !== false && canonicalModelId(model.id) === currentSecondary
+        );
+        if (!stillInstalled) {
+            secondaryModelId = null;
+        }
+    }
 
     const RUNTIME_REPORT_ID = 'detection-runtime-report';
     const RUNTIME_REPORT_SECTION_ID = RUNTIME_DISCLOSURES[0];
@@ -145,6 +191,7 @@
         </div>
         <div class="scroll-mt-24">
             <ModelManager
+                bind:this={modelManagerRef}
                 executionMode={imageExecutionMode}
                 autoVideoEnabled={autoVideoClassification}
                 bind:birdFinder
@@ -153,10 +200,35 @@
                 deviceCheckRunning={deviceCheck.running}
                 onruntimechange={onrefreshclassifierstatus}
                 oncheckfinderdevices={checkFinderDevices}
+                ondownloadcomplete={handleModelDownloadComplete}
+                onmodeldeleted={handleModelDeleted}
                 bind:firstLoadSettled={modelsListed}
+                bind:availableModels
+                bind:installedModels
+                bind:downloadStatuses
                 {onopenlocationsettings}
             />
         </div>
+        {#if modelsListed}
+            <SettingsRow
+                labelId="setting-secondary-model"
+                label={$_('settings.models.second_opinion_title', { default: 'Second-opinion model' })}
+                description={$_('settings.models.second_opinion_desc', { default: 'Check any capture on demand with a second installed bird model. Loads only when you press Check.' })}
+                layout="stacked"
+            >
+                <SecondOpinionSettings
+                    bind:this={secondOpinionSettingsRef}
+                    bind:secondaryModelId
+                    bind:idleUnloadSeconds={secondaryModelIdleUnloadSeconds}
+                    {activeModelId}
+                    {availableModels}
+                    {installedModels}
+                    {downloadStatuses}
+                    onDownloadModel={downloadSecondOpinionModel}
+                    onDeleteModel={deleteSecondOpinionModel}
+                />
+            </SettingsRow>
+        {/if}
         {#if onopenmodelevaluation && modelsListed}
             <SettingsRow
                 labelId="setting-model-evaluation"

@@ -2,14 +2,14 @@ name: YetAnother-WhosAtMyFeeder-Dev
 #-----------------------------------------------
 # Yet Another WhosAtMyFeeder - Development Environment
 #
-# This docker-compose file uses the 'dev' tagged images from GHCR
-# Built automatically from the 'dev' branch via GitHub Actions
+# Builds the backend and the frontend from this checkout as two containers. To run the published
+# dev build instead, use docker-compose.monolith.yml with YAWAMF_MONALITHIC_TAG=dev.
 #
-# Usage: docker compose -f docker-compose.dev.yml up -d
+# Usage: docker compose -f docker-compose.dev.yml up -d --build
 #-----------------------------------------------
 services:
   yawamf-backend:
-    image: ghcr.io/jellman86/wamf-backend:dev
+    build: ./backend
     container_name: yawamf-backend-dev
     restart: unless-stopped
     user: "${PUID:-1000}:${PGID:-1000}"
@@ -55,7 +55,7 @@ services:
       retries: 3
 
   yawamf-frontend:
-    image: ghcr.io/jellman86/wamf-frontend:dev
+    build: ./apps/ui
     container_name: yawamf-frontend-dev
     restart: unless-stopped
     user: "${PUID:-1000}:${PGID:-1000}"

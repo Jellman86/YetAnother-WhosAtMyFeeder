@@ -1,3 +1,4 @@
+import json
 import platform
 import re
 import asyncio
@@ -21,8 +22,22 @@ from app.services.analysis_status import (
     AnalysisStatusResponse,
     build_analysis_status,
 )
-from app.config import CONFIG_PATH, Settings as AppSettings, settings
-from app.config_loader import migrate_imported_media_controls
+from app.config import CONFIG_PATH, Settings as AppSettings, settings, settings_at_start
+from app.config_loader import find_env_overridden_fields, find_settings_undone_at_restart, migrate_legacy_config_dict
+from app.services.settings_backup import (
+    CONFIG_BACKUP_FORMAT as CONFIG_BACKUP_FORMAT,
+    CONFIG_BACKUP_FORMAT_VERSION as CONFIG_BACKUP_FORMAT_VERSION,
+    MAX_CONFIG_BACKUP_BYTES,
+    build_config_backup_payload,
+    diff_restart_required_fields,
+    extract_import_config,
+    OWN_INSTALL_KEPT_NOTE,
+    import_consequences,
+    keep_installation_bound_keys,
+    preferences_only,
+    with_own_install_settings,
+    validate_and_normalize_imported_settings,
+)
 from app.auth import (
     AuthContext,
     require_owner,
@@ -58,12 +73,14 @@ from app.services.smtp_service import smtp_service
 from app.config_models import (
     BlockedSpeciesEntry,
     DEFAULT_LLM_MODEL,
+    DailyTime,
     ExplorerView,
     FrigateMissingBehavior,
     MediaIntegrityScanMedia,
 )
 from app.utils.enrichment import get_effective_enrichment_settings, is_ebird_active
 from app.utils.frigate_recording import get_camera_retention_days
+from app.utils.calendar_day import instance_timezone
 from app.utils.api_datetime import utc_naive_now  # noqa: F401 - compatibility for tests and maintenance helpers
 from app.utils.integration_url import validated_http_base_url
 
@@ -87,8 +104,6 @@ PURGE_CHECK_CONCURRENCY = 8
 BATCH_ANALYSIS_CHECK_CONCURRENCY = 8
 BATCH_ANALYSIS_RETRY_AFTER_SECONDS = 120
 AUTH_PASSWORD_REQUIRED_TO_ENABLE_MESSAGE = "Password is required when enabling authentication"
-CONFIG_BACKUP_FORMAT = "yawamf.config.backup"
-CONFIG_BACKUP_FORMAT_VERSION = 1
 
 
 def _maintenance_guardrail_status() -> dict:
@@ -164,6 +179,10 @@ class SettingsUpdateResponse(BaseModel):
 class SettingsImportResponse(BaseModel):
     status: Literal["imported"]
     changed_fields: list[str]
+    reauth_required: bool = False
+    restart_required_fields: list[str] = Field(default_factory=list)
+    env_overridden_fields: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
 
 
 class VideoCircuitResetResponse(BaseModel):
@@ -908,6 +927,23 @@ class SettingsUpdate(BaseModel):
         description="Domestic birds this install keeps, recorded as Garden animals instead of bird detections",
     )
 
+    @field_validator("secondary_model_id", mode="before")
+    @classmethod
+    def validate_secondary_model_id(cls, value: Any) -> Optional[str]:
+        if value is None:
+            return None
+        normalized = str(value).strip()
+        return normalized or None
+
+    @field_validator("secondary_model_idle_unload_seconds", mode="before")
+    @classmethod
+    def validate_secondary_model_idle_unload_seconds(cls, value: Any) -> Optional[int]:
+        if value is None:
+            return None
+        if isinstance(value, bool):
+            raise ValueError("secondary_model_idle_unload_seconds must be an integer")
+        return value
+
     @field_validator("garden_motion_cameras", mode="before")
     @classmethod
     def validate_motion_cameras(cls, value: object) -> list[str]:
@@ -1004,7 +1040,12 @@ class SettingsUpdate(BaseModel):
     media_integrity_scan_batch_size: int = Field(
         1000, ge=1, le=20000, description="Maximum detections re-checked against Frigate in one scan"
     )
-    auto_analyze_unknowns: bool = Field(False, description="Analyze unknown detections during scheduled cleanup")
+    auto_analyze_unknowns: bool = Field(
+        False, description="Analyze unknown detections once a day, at auto_analyze_unknowns_time"
+    )
+    auto_analyze_unknowns_time: DailyTime = Field(
+        "02:00", description="When the daily unknown analysis starts, as HH:MM in the server's time zone"
+    )
     blocked_labels: List[str] = Field(default_factory=list, description="Labels to filter out from detections")
     blocked_species: List[BlockedSpeciesEntry] = Field(
         default_factory=list, description="Structured blocked species entries"
@@ -1076,6 +1117,17 @@ class SettingsUpdate(BaseModel):
         description="Deprecated compatibility field; HQ snapshots choose the best available crop automatically",
     )
     bird_model_region_override: Optional[str] = Field("auto", description="Bird model region override: auto|eu|na")
+    secondary_model_id: Optional[str] = Field(
+        None,
+        max_length=128,
+        description="Optional second-opinion bird model id loaded on demand when requested on a capture",
+    )
+    secondary_model_idle_unload_seconds: Optional[int] = Field(
+        None,
+        ge=-1,
+        le=86400,
+        description="Seconds to keep the second-opinion worker loaded after a check (0 unloads immediately; -1 keeps it loaded)",
+    )
     crop_model_overrides: dict[str, str] = Field(
         default_factory=dict, description="Deprecated compatibility field; ignored by the runtime"
     )
@@ -1247,6 +1299,24 @@ class SettingsUpdate(BaseModel):
     notifications_delay_until_video: Optional[bool] = False
     notifications_video_fallback_timeout: Optional[int] = 45
     notifications_notification_cooldown_minutes: Optional[int] = 0
+    notifications_camera_offline_enabled: Optional[bool] = None
+    notifications_camera_offline_grace_seconds: Optional[int] = Field(
+        default=None,
+        ge=30,
+        le=3600,
+        strict=True,
+        description="Seconds a camera must stay offline continuously before sending an alert",
+    )
+    notifications_camera_offline_notify_recovery: Optional[bool] = None
+
+    @field_validator("notifications_camera_offline_grace_seconds", mode="before")
+    @classmethod
+    def validate_notifications_camera_offline_grace_seconds(cls, value: Any) -> Optional[int]:
+        if value is None:
+            return None
+        if isinstance(value, bool):
+            raise ValueError("notifications_camera_offline_grace_seconds must be an integer")
+        return value
 
     # Accessibility
     accessibility_high_contrast: Optional[bool] = False
@@ -1445,30 +1515,23 @@ _settings_response_fields.update(
         "debug_ui_enabled": (bool, False),
         "beta_garden_animals": (bool, False),
         "update_check_enabled": (bool, True),
+        "active_model_id": (Optional[str], None),
+        # Read-only: the zone (TZ) that times of day such as auto_analyze_unknowns_time are in.
+        "instance_timezone": (str, "UTC"),
+        # Read-only: environment variables whose value replaces a saved choice at the next start.
+        "undone_at_restart": (list[str], []),
     }
 )
 SettingsResponse = create_model("SettingsResponse", **_settings_response_fields)
 
 
-def _config_backup_payload() -> dict[str, Any]:
-    return {
-        "format": CONFIG_BACKUP_FORMAT,
-        "format_version": CONFIG_BACKUP_FORMAT_VERSION,
-        "app": "YA-WAMF",
-        "exported_at": datetime.now(timezone.utc).isoformat(),
-        "includes_secrets": True,
-        "config_path": str(CONFIG_PATH),
-        "config": settings.model_dump(mode="json"),
-    }
+def _config_backup_payload(*, include_secrets: bool = True) -> dict[str, Any]:
+    return build_config_backup_payload(settings, config_path=CONFIG_PATH, include_secrets=include_secrets)
 
 
 def _extract_import_config(payload: dict[str, Any]) -> dict[str, Any]:
-    config = payload.get("config")
-    if isinstance(config, dict):
-        return config
-    if "frigate" in payload and "classification" in payload:
-        return payload
-    raise HTTPException(status_code=422, detail="Invalid YA-WAMF config backup")
+    config, _includes_secrets = extract_import_config(payload)
+    return config
 
 
 async def _broadcast_settings_imported(changed_fields: list[str], username: str) -> None:
@@ -1490,26 +1553,57 @@ async def _broadcast_settings_imported(changed_fields: list[str], username: str)
 
 
 @router.get("/settings/export", response_class=JSONResponse)
-async def export_settings(auth: AuthContext = Depends(require_owner)):
-    """Export the full persisted configuration, including secrets. Owner only."""
-    payload = _config_backup_payload()
+async def export_settings(
+    include_secrets: bool = Query(
+        True,
+        description="Include secrets in the clear when true. When false, leave out secrets and everything that belongs "
+        "to this install alone: server addresses, account names, cameras, location and sign-in.",
+    ),
+    auth: AuthContext = Depends(require_owner),
+):
+    """Export the persisted configuration as JSON, optionally redacting secrets. Owner only."""
+    payload = _config_backup_payload(include_secrets=include_secrets)
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    suffix = "" if include_secrets else "-redacted"
     return JSONResponse(
         content=payload,
         headers={
-            "Content-Disposition": f'attachment; filename="yawamf-config-backup-{timestamp}.json"',
+            "Content-Disposition": f'attachment; filename="yawamf-config-backup-{timestamp}{suffix}.json"',
             "Cache-Control": "no-store",
         },
     )
 
 
-@router.post("/settings/import", response_model=SettingsImportResponse)
+def _enforce_import_body_limit(request: Request) -> None:
+    raw_content_length = request.headers.get("content-length")
+    if raw_content_length is not None:
+        try:
+            content_length = int(raw_content_length)
+        except ValueError:
+            content_length = 0
+        if content_length > MAX_CONFIG_BACKUP_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail="Settings backup file is too large (maximum 2 MiB)",
+            )
+
+
+@router.post(
+    "/settings/import",
+    response_model=SettingsImportResponse,
+    dependencies=[Depends(_enforce_import_body_limit)],
+)
 async def import_settings(
     background_tasks: BackgroundTasks,
     payload: dict[str, Any] = Body(...),
     auth: AuthContext = Depends(require_owner),
 ) -> SettingsImportResponse:
     """Import a full configuration backup. Owner only."""
+    if len(json.dumps(payload, separators=(",", ":")).encode("utf-8")) > MAX_CONFIG_BACKUP_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="Settings backup file is too large (maximum 2 MiB)",
+        )
 
     async def write() -> SettingsImportResponse:
         return await _import_settings(background_tasks, payload, auth)
@@ -1517,43 +1611,222 @@ async def import_settings(
     return await run_settings_writer(write)
 
 
+def _camera_health_monitor_snapshot() -> tuple[Any, ...]:
+    return (
+        settings.notifications.camera_offline_enabled,
+        settings.notifications.camera_offline_grace_seconds,
+        settings.notifications.camera_offline_notify_recovery,
+        tuple(settings.frigate.camera),
+        tuple(settings.frigate.garden_cameras),
+        settings.system.beta_garden_animals,
+        settings.frigate.frigate_url,
+    )
+
+
+def _classifier_reload_snapshot(cfg: AppSettings) -> tuple[Any, ...]:
+    return (
+        cfg.classification.model,
+        cfg.classification.inference_provider,
+        cfg.classification.image_execution_mode,
+        cfg.classification.bird_crop_accurate_detector,
+        cfg.classification.bird_crop_inference_provider,
+        cfg.location.latitude,
+        cfg.location.longitude,
+        cfg.classification.live_worker_count,
+        cfg.classification.background_worker_count,
+        cfg.classification.bird_model_region_override,
+        cfg.classification.strict_non_finite_output,
+    )
+
+
+def _mqtt_connection_snapshot(cfg: AppSettings) -> tuple[Any, ...]:
+    return (
+        cfg.frigate.mqtt_server,
+        cfg.frigate.mqtt_port,
+        cfg.frigate.mqtt_auth,
+        cfg.frigate.mqtt_username,
+        cfg.frigate.mqtt_password,
+        cfg.frigate.main_topic,
+        cfg.frigate.birdnet_enabled,
+        cfg.frigate.audio_topic,
+        cfg.frigate.refill_topic,
+    )
+
+
 async def _import_settings(
     background_tasks: BackgroundTasks, payload: dict[str, Any], auth: AuthContext
 ) -> SettingsImportResponse:
-    config = _extract_import_config(payload)
-    migrate_imported_media_controls(config)
+    from app.services.model_manager import is_retired_model, model_manager
+    from app.services.second_opinion_policy import canonical_model_id
+
+    config, includes_secrets = extract_import_config(payload)
+    migrate_legacy_config_dict(config)
+    if not includes_secrets:
+        config = preferences_only(config)
+    env_overridden_fields = find_env_overridden_fields(config)
+    if not includes_secrets:
+        config = with_own_install_settings(config, settings)
     try:
         imported = AppSettings.model_validate(config)
     except ValidationError as e:
-        raise HTTPException(status_code=422, detail=e.errors()) from e
+        raise HTTPException(status_code=422, detail=json.loads(e.json())) from e
 
-    if imported.auth.enabled and not imported.auth.password_hash:
-        raise HTTPException(status_code=422, detail=AUTH_PASSWORD_REQUIRED_TO_ENABLE_MESSAGE)
+    keep_installation_bound_keys(imported, settings)
 
-    # These keys belong to this installation, not to its configuration: the session
-    # secret signs the owner's current login, and the OAuth key decrypts tokens stored
-    # in this database. Taking them from a backup signed the importer out, could
-    # reinstate a secret rotated after a leak, and stranded the stored OAuth tokens.
-    imported.auth.session_secret = settings.auth.session_secret
-    imported.auth.oauth_token_secret = settings.auth.oauth_token_secret
+    warnings: list[str] = [] if includes_secrets else [OWN_INSTALL_KEPT_NOTE]
+    warnings.extend(import_consequences(settings, imported))
 
-    previous_classifier = (
-        settings.classification.model,
-        settings.classification.inference_provider,
-        settings.classification.image_execution_mode,
-        settings.classification.bird_crop_accurate_detector,
-        settings.classification.bird_crop_inference_provider,
-        settings.location.latitude,
-        settings.location.longitude,
+    # Check whether the imported active model is installed before mutating anything.
+    requested_model_raw = (imported.classification.model or "").strip()
+    canonical_requested_model = canonical_model_id(requested_model_raw)
+    current_active_raw = getattr(model_manager, "active_model_id", None) or settings.classification.model
+    canonical_current_model = canonical_model_id(current_active_raw)
+    model_to_activate: Optional[str] = None
+    effective_active_model_id = canonical_current_model
+
+    if not canonical_requested_model:
+        imported.classification.model = settings.classification.model
+        effective_active_model_id = canonical_current_model
+        warnings.append(f"Backup specified an empty classifier model. Keeping active model '{current_active_raw}'.")
+    elif canonical_requested_model != canonical_current_model:
+        if is_retired_model(canonical_requested_model):
+            imported.classification.model = settings.classification.model
+            effective_active_model_id = canonical_current_model
+            warnings.append(
+                f"Model '{requested_model_raw}' has been retired and is no longer available. "
+                f"Keeping active model '{current_active_raw}'."
+            )
+        else:
+            is_installed = await asyncio.to_thread(model_manager.is_classifier_installed, canonical_requested_model)
+            if is_installed:
+                model_to_activate = canonical_requested_model
+                imported.classification.model = canonical_requested_model
+                effective_active_model_id = canonical_requested_model
+            else:
+                imported.classification.model = settings.classification.model
+                effective_active_model_id = canonical_current_model
+                warnings.append(
+                    f"Model '{requested_model_raw}' is not installed on this host. Keeping active model "
+                    f"'{current_active_raw}'. Download '{requested_model_raw}' in Model Manager to use it."
+                )
+    else:
+        imported.classification.model = canonical_requested_model
+
+    warnings.extend(
+        validate_and_normalize_imported_settings(
+            imported,
+            config,
+            requested_model_id=requested_model_raw,
+            effective_active_model_id=effective_active_model_id,
+            is_retired_model_fn=is_retired_model,
+            get_registry_model_meta_fn=model_manager._get_registry_model_meta,
+        )
     )
+
+    # Host-availability fallback for explicit accelerator providers so restoring a backup
+    # onto different hardware never leaves the classifier or bird finder unrunnable.
+    requested_provider = imported.classification.inference_provider
+    if requested_provider not in {"auto", "cpu"}:
+        from app.services.classifier_service import get_classifier
+        from app.services.model_validation import host_eligible_providers
+
+        status = get_classifier().get_status()
+        if effective_active_model_id == canonical_current_model:
+            selectable = {
+                str(provider or "").strip().lower()
+                for provider in (status.get("available_providers") or [])
+                if str(provider or "").strip()
+            }
+        else:
+            host_providers = status.get("host_available_providers")
+            if host_providers is None:
+                host_providers = status.get("available_providers") or []
+            host_selectable = {
+                str(provider or "").strip().lower() for provider in host_providers if str(provider or "").strip()
+            }
+            target_meta = model_manager._get_registry_model_meta(effective_active_model_id) or {}
+            target_validated = {
+                str(provider or "").strip().lower()
+                for provider in host_eligible_providers(
+                    effective_active_model_id,
+                    artifact_sha256=target_meta.get("sha256"),
+                )
+                if str(provider or "").strip()
+            }
+            raw_supported = target_meta.get("supported_inference_providers")
+            if isinstance(raw_supported, (list, tuple, set)) and raw_supported:
+                packaged_supported = {
+                    str(provider or "").strip().lower() for provider in raw_supported if str(provider or "").strip()
+                }
+                selectable = host_selectable & target_validated & packaged_supported
+            else:
+                selectable = host_selectable & target_validated
+        if requested_provider not in selectable:
+            imported.classification.inference_provider = "auto"
+            warnings.append(
+                f"Inference provider '{requested_provider}' is not available or validated for "
+                f"'{effective_active_model_id}' on this host; fell back to 'auto'."
+            )
+
+    requested_crop_provider = imported.classification.bird_crop_inference_provider
+    if requested_crop_provider not in {"auto", "cpu"}:
+        from app.services.model_validation import host_eligible_providers
+
+        finder = imported.classification.bird_crop_accurate_detector
+        finder_model_id = f"bird_crop_detector_accurate_{finder}"
+        finder_meta = model_manager._get_registry_model_meta(finder_model_id) or {}
+        eligible = host_eligible_providers(finder_model_id, artifact_sha256=finder_meta.get("sha256"))
+        if requested_crop_provider not in eligible:
+            imported.classification.bird_crop_inference_provider = "auto"
+            warnings.append(
+                f"Bird finder provider '{requested_crop_provider}' is not available or validated for "
+                f"'{finder}' on this host; fell back to 'auto'."
+            )
+
+    previous_settings = settings.model_copy(deep=True)
+    previous_session_version = settings.auth.session_version
+    previous_classifier = _classifier_reload_snapshot(settings)
+    previous_mqtt = _mqtt_connection_snapshot(settings)
+    previous_secondary_model_id = settings.classification.secondary_model_id
+    previous_secondary_idle_unload = settings.classification.secondary_model_idle_unload_seconds
+    previous_region_override = settings.classification.bird_model_region_override
     previous_ebird_naming = (settings.ebird.api_key, settings.ebird.locale, settings.ebird.enabled)
+    previous_camera_health_monitor = _camera_health_monitor_snapshot()
     telemetry_was_enabled = settings.telemetry.enabled or settings.telemetry.health_enabled
     telemetry_installation_id = settings.telemetry.installation_id
 
     changed_fields = [
         field for field in AppSettings.model_fields if getattr(settings, field) != getattr(imported, field)
     ]
+    restart_required_fields = diff_restart_required_fields(previous_settings, imported)
+
     await apply_update(settings, imported)
+
+    model_activated = False
+    if model_to_activate is not None:
+        model_activated = await model_manager.activate_model(model_to_activate)
+        if not model_activated:
+            rollback_candidate = settings.model_copy(deep=True)
+            rollback_candidate.classification.model = previous_settings.classification.model
+            if rollback_candidate.classification.inference_provider not in {"auto", "cpu"}:
+                from app.services.classifier_service import get_classifier
+
+                current_status = get_classifier().get_status()
+                current_selectable = {
+                    str(provider or "").strip().lower()
+                    for provider in (current_status.get("available_providers") or [])
+                    if str(provider or "").strip()
+                }
+                if rollback_candidate.classification.inference_provider not in current_selectable:
+                    rollback_candidate.classification.inference_provider = "auto"
+            await apply_update(settings, rollback_candidate)
+            warnings.append(
+                f"Model '{model_to_activate}' could not be activated on this host. Keeping active model "
+                f"'{current_active_raw}'."
+            )
+
+    reauth_required = bool(settings.auth.enabled and settings.auth.session_version != previous_session_version)
+
     await _broadcast_settings_imported(changed_fields, auth.username)
 
     # The same follow-up a settings save does, so an import takes effect without a restart.
@@ -1574,28 +1847,67 @@ async def _import_settings(
 
         background_tasks.add_task(start_background_refresh)
 
-    current_classifier = (
-        settings.classification.model,
-        settings.classification.inference_provider,
-        settings.classification.image_execution_mode,
-        settings.classification.bird_crop_accurate_detector,
-        settings.classification.bird_crop_inference_provider,
-        settings.location.latitude,
-        settings.location.longitude,
-    )
-    if current_classifier != previous_classifier:
+    from app.services.range_filter_service import range_filter_service
+
+    background_tasks.add_task(range_filter_service.settings_changed)
+
+    if _mqtt_connection_snapshot(settings) != previous_mqtt:
+        from app.services.mqtt_service import mqtt_service
+
+        background_tasks.add_task(mqtt_service.request_reconnect, reason="settings_imported")
+
+    current_classifier = _classifier_reload_snapshot(settings)
+    if current_classifier != previous_classifier or model_activated:
         from app.services.classifier_service import reload_classifier_out_of_band
 
-        execution_mode_changed = current_classifier[2] != previous_classifier[2]
-        background_tasks.add_task(reload_classifier_out_of_band, full_restart=execution_mode_changed)
+        full_restart = (
+            settings.classification.image_execution_mode != previous_settings.classification.image_execution_mode
+            or settings.classification.live_worker_count != previous_settings.classification.live_worker_count
+            or settings.classification.background_worker_count
+            != previous_settings.classification.background_worker_count
+        )
+        background_tasks.add_task(reload_classifier_out_of_band, full_restart=full_restart)
 
+    if (
+        previous_secondary_model_id != settings.classification.secondary_model_id
+        or previous_region_override != settings.classification.bird_model_region_override
+        or current_classifier != previous_classifier
+        or model_activated
+    ):
+        from app.services.second_opinion_service import second_opinion_service
+
+        background_tasks.add_task(second_opinion_service.invalidate)
+    elif previous_secondary_idle_unload != settings.classification.secondary_model_idle_unload_seconds:
+        from app.services.second_opinion_service import second_opinion_service
+
+        background_tasks.add_task(second_opinion_service.apply_idle_policy)
+
+    if _camera_health_monitor_snapshot() != previous_camera_health_monitor:
+        from app.services.camera_health_monitor import camera_health_monitor
+
+        background_tasks.add_task(camera_health_monitor.notify_settings_changed)
+
+    from app.services.review_queue_cache import invalidate_review_queue_cache
+
+    invalidate_review_queue_cache()
     log.info(
         "AUTH_AUDIT: Config backup imported",
         event_type="config_imported",
         username=auth.username,
         changed_fields=changed_fields,
+        reauth_required=reauth_required,
+        restart_required_fields=restart_required_fields,
+        env_overridden_fields=env_overridden_fields,
+        warnings=warnings,
     )
-    return SettingsImportResponse(status="imported", changed_fields=changed_fields)
+    return SettingsImportResponse(
+        status="imported",
+        changed_fields=changed_fields,
+        reauth_required=reauth_required,
+        restart_required_fields=restart_required_fields,
+        env_overridden_fields=env_overridden_fields,
+        warnings=warnings,
+    )
 
 
 @router.get("/settings/public", response_model=PublicSettings)
@@ -1608,6 +1920,13 @@ async def get_public_settings() -> PublicSettings:
     fields, so what is public is a decision rather than an oversight.
     """
     return build_public_settings()
+
+
+def _current_active_model_id() -> Optional[str]:
+    from app.services.model_manager import model_manager
+    from app.services.second_opinion_policy import canonical_model_id
+
+    return canonical_model_id(getattr(model_manager, "active_model_id", None) or settings.classification.model) or None
 
 
 @router.get("/settings", response_model=SettingsResponse)
@@ -1630,6 +1949,9 @@ async def get_settings(auth: AuthContext = Depends(require_owner)):
     ebird_active = is_ebird_active()
 
     return {
+        "undone_at_restart": find_settings_undone_at_restart(
+            settings.model_dump(mode="json"), settings_at_start.model_dump(mode="json")
+        ),
         "frigate_url": settings.frigate.frigate_url,
         "frigate_ingest_labels": settings.frigate.ingest_labels,
         "frigate_external_url": settings.frigate.frigate_external_url,
@@ -1683,6 +2005,8 @@ async def get_settings(auth: AuthContext = Depends(require_owner)):
         "media_integrity_scan_interval_hours": settings.maintenance.media_integrity_scan_interval_hours,
         "media_integrity_scan_batch_size": settings.maintenance.media_integrity_scan_batch_size,
         "auto_analyze_unknowns": settings.maintenance.auto_analyze_unknowns,
+        "auto_analyze_unknowns_time": settings.maintenance.auto_analyze_unknowns_time,
+        "instance_timezone": str(instance_timezone()),
         "blocked_labels": settings.classification.blocked_labels,
         "blocked_species": settings.classification.blocked_species,
         "trust_frigate_sublabel": settings.classification.trust_frigate_sublabel,
@@ -1704,6 +2028,9 @@ async def get_settings(auth: AuthContext = Depends(require_owner)):
         "bird_crop_inference_provider": settings.classification.bird_crop_inference_provider,
         "bird_crop_source_priority": settings.classification.bird_crop_source_priority,
         "bird_model_region_override": settings.classification.bird_model_region_override,
+        "secondary_model_id": settings.classification.secondary_model_id,
+        "secondary_model_idle_unload_seconds": settings.classification.secondary_model_idle_unload_seconds,
+        "active_model_id": _current_active_model_id(),
         "crop_model_overrides": settings.classification.crop_model_overrides,
         "crop_source_overrides": settings.classification.crop_source_overrides,
         "video_classification_circuit_open": circuit_status.get("open", False),
@@ -1841,6 +2168,9 @@ async def get_settings(auth: AuthContext = Depends(require_owner)):
         "notifications_delay_until_video": settings.notifications.delay_until_video,
         "notifications_video_fallback_timeout": settings.notifications.video_fallback_timeout,
         "notifications_notification_cooldown_minutes": settings.notifications.notification_cooldown_minutes,
+        "notifications_camera_offline_enabled": settings.notifications.camera_offline_enabled,
+        "notifications_camera_offline_grace_seconds": settings.notifications.camera_offline_grace_seconds,
+        "notifications_camera_offline_notify_recovery": settings.notifications.camera_offline_notify_recovery,
         # Accessibility
         "accessibility_high_contrast": settings.accessibility.high_contrast,
         "accessibility_dyslexia_font": settings.accessibility.dyslexia_font,
@@ -1897,10 +2227,14 @@ async def _update_settings(
     update: SettingsUpdate, background_tasks: BackgroundTasks, auth: AuthContext
 ) -> SettingsUpdateResponse:
     previous_classifier_location = (settings.location.latitude, settings.location.longitude)
+    previous_secondary_model_id = settings.classification.secondary_model_id
+    previous_secondary_idle_unload = settings.classification.secondary_model_idle_unload_seconds
+    previous_region_override = settings.classification.bird_model_region_override
     previous_finder = (
         settings.classification.bird_crop_accurate_detector,
         settings.classification.bird_crop_inference_provider,
     )
+    previous_camera_health_monitor = _camera_health_monitor_snapshot()
     telemetry_was_enabled = settings.telemetry.enabled or settings.telemetry.health_enabled
     telemetry_installation_id = settings.telemetry.installation_id
     prepared = prepare_update(settings, update, auth.username)
@@ -1932,6 +2266,29 @@ async def _update_settings(
 
     background_tasks.add_task(range_filter_service.settings_changed)
 
+    runtime_settings_changed = (
+        prepared.inference_provider_changed
+        or execution_mode_changed
+        or previous_finder
+        != (settings.classification.bird_crop_accurate_detector, settings.classification.bird_crop_inference_provider)
+        or previous_classifier_location != (settings.location.latitude, settings.location.longitude)
+        or previous_region_override != settings.classification.bird_model_region_override
+    )
+
+    if previous_secondary_model_id != settings.classification.secondary_model_id or runtime_settings_changed:
+        from app.services.second_opinion_service import second_opinion_service
+
+        background_tasks.add_task(second_opinion_service.invalidate)
+    elif previous_secondary_idle_unload != settings.classification.secondary_model_idle_unload_seconds:
+        from app.services.second_opinion_service import second_opinion_service
+
+        background_tasks.add_task(second_opinion_service.apply_idle_policy)
+
+    if _camera_health_monitor_snapshot() != previous_camera_health_monitor:
+        from app.services.camera_health_monitor import camera_health_monitor
+
+        background_tasks.add_task(camera_health_monitor.notify_settings_changed)
+
     if (
         prepared.inference_provider_changed
         or execution_mode_changed
@@ -1948,6 +2305,9 @@ async def _update_settings(
 
         background_tasks.add_task(full_reload)
 
+    from app.services.review_queue_cache import invalidate_review_queue_cache
+
+    invalidate_review_queue_cache()
     try:
         from app.services.broadcaster import broadcaster
 
@@ -2165,6 +2525,10 @@ async def run_cleanup(auth: AuthContext = Depends(require_owner)):
         # Old BirdNET-Go audio used to survive until the next automatic run.
         audio_deleted_count = await repo.delete_audio_detections_older_than(cutoff)
 
+    if deleted_count > 0:
+        from app.services.review_queue_cache import invalidate_review_queue_cache
+
+        invalidate_review_queue_cache()
     log.info(
         "Manual cleanup completed",
         deleted_count=deleted_count,
@@ -2189,6 +2553,10 @@ async def clear_favorites(auth: AuthContext = Depends(require_owner)):
 
     from app.services.archive_service import archive_service
 
+    if deleted_count > 0:
+        from app.services.review_queue_cache import invalidate_review_queue_cache
+
+        invalidate_review_queue_cache()
     await archive_service.remove_all()
     return {
         "status": "completed",

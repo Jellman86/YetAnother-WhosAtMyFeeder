@@ -97,19 +97,16 @@ describe('"Settings → …" pointers in copy', () => {
         const dictionary = authoredLocale(language);
         const settingsWord = text(dictionary, 'nav.settings');
         const section = (id: string): string => text(dictionary, `settings.sections.${id}`);
-        // Importing missed detections is a job in Storage & upkeep; the AI key is an integration;
-        // sign-in is in Access & privacy; the channels are in Notifications.
+        // Importing missed detections is a job in Storage & upkeep; the AI key is an integration.
         expect(text(dictionary, 'events.empty_desc')).toContain(`${settingsWord} → ${section('storage')}`);
         expect(text(dictionary, 'detection.ai.conversation_error')).toContain(`${settingsWord} → ${section('integrations')}`);
-        expect(text(dictionary, 'setup.account.already')).toContain(`${settingsWord} → ${section('access')}`);
-        expect(text(dictionary, 'setup.integrations.notifications_note')).toContain(`${settingsWord} → ${section('notifications')}`);
     });
 
     it.each(LANGUAGES)('%s leaves a place that has moved before to the navigation labels', (language) => {
         const dictionary = authoredLocale(language);
-        // These name the feeder location, BirdNET-Go and Hardware, which have each moved section. The
-        // sentence holds a slot; settings-place.ts fills it from the section and part labels.
-        for (const key of ['garden.country_missing', 'garden.automatic_location_required', 'setup.model.location_hint', 'settings.detection.model_manager_location_desc', 'events.heard.none_stored', 'settings.beta.garden_device_note', 'settings.models.status_missing_next_about']) {
+        // These name Settings places from the navigation labels. The sentence holds a slot;
+        // settings-place.ts fills it from the section and part labels.
+        for (const key of ['garden.country_missing', 'garden.automatic_location_required', 'setup.account.already', 'setup.connection.later_note', 'setup.cameras.description', 'setup.model.location_hint', 'setup.quality.finder_missing', 'setup.integrations.notifications_note', 'settings.detection.model_manager_location_desc', 'events.heard.none_stored', 'settings.beta.garden_device_note', 'settings.models.status_missing_next_about']) {
             expect(text(dictionary, key), key).toContain('{place}');
         }
         for (const key of ['settings.beta.garden_country_missing', 'settings.beta.garden_alerts_elsewhere', 'settings.range_filter.status_needs_location_detail', 'settings.frigate.stage_frigate_next', 'settings.frigate.stage_mqtt_next', 'settings.notifications.garden_off', 'settings.integrations.elsewhere_pipeline']) {

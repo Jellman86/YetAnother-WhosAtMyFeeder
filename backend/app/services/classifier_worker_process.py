@@ -2,9 +2,8 @@ import asyncio
 import json
 import os
 import inspect
+import signal
 import sys
-from base64 import b64decode
-from io import BytesIO
 from typing import Any, Awaitable, Callable
 
 from PIL import Image
@@ -20,6 +19,7 @@ from .classifier_worker_protocol import (
     build_retirement_event,
     build_runtime_recovery_event,
     build_result_event,
+    classifier_image_nbytes,
     decode_protocol_message,
     encode_protocol_message,
 )
@@ -54,6 +54,20 @@ class _WindowsStdinReader:
         if len(data) > WORKER_PROTOCOL_STREAM_LIMIT_BYTES:
             raise ValueError("Worker protocol frame exceeds the stream limit")
         return data
+
+    async def readexactly(self, size: int) -> bytes:
+        return await asyncio.to_thread(self._read_exact, size)
+
+    def _read_exact(self, size: int) -> bytes:
+        remaining = size
+        chunks: list[bytes] = []
+        while remaining:
+            chunk = self._stream.read(remaining)
+            if not chunk:
+                raise EOFError("Classifier image was cut short")
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        return b"".join(chunks)
 
 
 class ClassifierWorkerProcess:
@@ -118,6 +132,9 @@ class ClassifierWorkerProcess:
                 if message["type"] == "shutdown":
                     break
                 if message["type"] == "classify":
+                    width = message["image"]["width"]
+                    height = message["image"]["height"]
+                    message["image_rgb"] = await self._read_exact(classifier_image_nbytes(width, height))
                     await self._handle_classify(message)
                 if message["type"] == "classify_video":
                     await self._handle_classify_video(message)
@@ -131,6 +148,12 @@ class ClassifierWorkerProcess:
             close = getattr(self.writer, "close", None)
             if callable(close):
                 close()
+
+    async def _read_exact(self, size: int) -> bytes:
+        try:
+            return await self.reader.readexactly(size)
+        except asyncio.IncompleteReadError as exc:
+            raise EOFError("Classifier image was cut short") from exc
 
     async def _emit(self, message: dict[str, Any]) -> None:
         self.writer.write(encode_protocol_message(message))
@@ -171,7 +194,9 @@ class ClassifierWorkerProcess:
         try:
             before_recovery = self._runtime_recovery_snapshot()
             classify_kwargs = {
-                "image_b64": message["image_b64"],
+                "image_rgb": message["image_rgb"],
+                "width": message["image"]["width"],
+                "height": message["image"]["height"],
                 "camera_name": message.get("camera_name"),
                 "model_id": message.get("model_id"),
             }
@@ -457,23 +482,27 @@ def _build_default_classify_fn() -> Callable[..., list[dict[str, Any]]]:
 
     raw_approval = os.environ.pop("YA_WAMF_NATIVE_APPROVAL", None)
     approval = json.loads(raw_approval) if raw_approval else None
+    model_id_override = (os.environ.pop("YA_WAMF_WORKER_MODEL_ID", None) or "").strip() or None
     if approval is None:
-        service = ClassifierService(worker_process_mode=True)
+        service = ClassifierService(worker_process_mode=True, model_id_override=model_id_override)
     else:
         service = ClassifierService(
             worker_process_mode=True,
+            model_id_override=model_id_override,
             crash_quarantine_factory=lambda getter: NativeCrashQuarantine(getter, inherited_approval=approval),
         )
 
     def _classify_fn(
         *,
-        image_b64: str,
+        image_rgb: bytes,
+        width: int,
+        height: int,
         camera_name: str | None,
         model_id: str | None,
         input_context: dict[str, Any] | None = None,
         model_kind: str = "bird",
     ) -> list[dict[str, Any]]:
-        image = Image.open(BytesIO(b64decode(image_b64.encode("ascii")))).convert("RGB")
+        image = Image.frombytes("RGB", (width, height), image_rgb)
         if model_kind == "wildlife":
             return service.classify_wildlife(image, input_context=input_context)
         if model_kind != "bird":
@@ -486,14 +515,36 @@ def _build_default_classify_fn() -> Callable[..., list[dict[str, Any]]]:
     return _classify_fn
 
 
+def _install_clean_sigterm_handler() -> None:
+    """Restore default SIGTERM termination so native teardown hooks never run.
+
+    OpenVINO Intel GPU / OpenCL / Level Zero runtimes can register native
+    teardown or signal hooks that abort with SIGABRT (longjmp) when a live
+    worker is stopped during container shutdown (#1306). Using SIG_DFL
+    overwrites any vendor C SIGTERM handler via sigaction, terminates
+    immediately in kernel space even while the main thread is inside native
+    C++ code, and runs zero Python or C++ atexit destructors. Fault signals
+    (SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE) are intentionally untouched so
+    genuine runtime crashes still report their real exit code.
+    """
+    if not hasattr(signal, "SIGTERM"):
+        return
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
+
 def main() -> None:
     worker_generation = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     heartbeat_interval_seconds = float(os.getenv("CLASSIFIER_WORKER_HEARTBEAT_INTERVAL_SECONDS", "1.0"))
     protocol_stdout = os.fdopen(os.dup(sys.stdout.fileno()), "wb", closefd=True)
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+    _install_clean_sigterm_handler()
+    classify_fn = _build_default_classify_fn()
+    # Re-install after native runtime imports and model load in case a vendor
+    # library registered its own SIGTERM handler during initialisation.
+    _install_clean_sigterm_handler()
     worker = asyncio.run(
         run_worker_main(
-            classify_fn=(classify_fn := _build_default_classify_fn()),
+            classify_fn=classify_fn,
             classify_video_fn=getattr(classify_fn, "_video_classify_fn", None),
             worker_generation=worker_generation,
             heartbeat_interval_seconds=heartbeat_interval_seconds,
@@ -508,6 +559,13 @@ def main() -> None:
         # hook so the failed GPU objects are never destroyed in this
         # process; the OS reclaims them (#721).
         os._exit(WORKER_RETIREMENT_EXIT_CODE)
+    # Bypass CPython and native C++ atexit destructors on clean EOF / shutdown
+    # exit as well so OpenVINO GPU teardown cannot abort on the way out (#1306).
+    try:
+        sys.stderr.flush()
+    except Exception:
+        pass
+    os._exit(0)
 
 
 if __name__ == "__main__":

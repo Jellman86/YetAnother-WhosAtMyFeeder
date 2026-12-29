@@ -75,7 +75,8 @@ function jobAsNotification(job: JobProgressItem): NotificationItem {
             kind: job.kind,
             status: job.status,
             current: job.current,
-            total: job.total
+            total: job.total,
+            ...(job.queue ? { waiting: job.queue.waiting } : {})
         }
     };
 }
@@ -137,6 +138,30 @@ export function isStoppedJob(item: NotificationItem): boolean {
     return item.meta?.status === 'stopped';
 }
 
+/** Whether a timeline row represents background job activity rather than a notification. */
+export function isJobTimelineItem(item: NotificationItem): boolean {
+    return item.type === 'process' || Boolean(item.meta?.status);
+}
+
+export interface TimelineCountsSummary {
+    notifications: number;
+    jobs: number;
+    unread: number;
+}
+
+/** Separates user-facing notifications from background job rows so the header counts each honestly. */
+export function summarizeTimelineCounts(items: readonly NotificationItem[]): TimelineCountsSummary {
+    let notifications = 0;
+    let jobs = 0;
+    let unread = 0;
+    for (const item of items) {
+        if (isJobTimelineItem(item)) jobs += 1;
+        else notifications += 1;
+        if (!item.read) unread += 1;
+    }
+    return { notifications, jobs, unread };
+}
+
 export function progressOf(item: NotificationItem): { percent: number; current: number; total: number } | null {
     const meta = item.meta ?? {};
     const total = Number(meta.total ?? 0);
@@ -152,6 +177,8 @@ export function showsProgress(item: NotificationItem): boolean {
     const progress = progressOf(item);
     if (!progress) return false;
     if (isStoppedJob(item)) return true;
+    // The banner draws no bar here either: the total leaves out what still waits behind the queue.
+    if ((item.meta?.waiting ?? 0) > 0) return false;
     const status = item.meta?.status;
     return progress.percent < 100 && status !== 'completed' && status !== 'failed' && !isFailure(item);
 }

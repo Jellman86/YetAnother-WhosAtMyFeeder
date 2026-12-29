@@ -9,18 +9,26 @@ connection it is given.
 """
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 
 import aiosqlite
+import structlog
 
 from app.config import settings
+from app.database import get_db
 from app.models import ClassificationReading, DetectionBirdSummary, DetectionResponse
 from app.repositories.audio_history_repository import AudioHistoryRepository
 from app.repositories.bird_observation_repository import BirdObservationRepository
 from app.repositories.detection_repository import Detection as StoredDetection
 from app.services.frigate_event_check import EventAvailability
+from app.services.i18n_service import i18n_service
+from app.services.localized_names import localized_names as localized_name_store
+from app.services.owner_species_names import load_manual_common_name_overrides
 from app.services.species_catalog_resolver import species_catalog_resolver
+from app.services.species_names import SpeciesIdentityNames, normalize_language, species_name_lookup
+from app.services.species_reference import species_reference
 from app.services.bird_summary_names import (
     name_summaries,
     reading_names,
@@ -30,9 +38,14 @@ from app.services.bird_summary_names import (
 )
 from app.services.taxonomy.taxonomy_service import taxonomy_service
 from app.utils.audio_localization import localize_audio_detections, localize_audio_species_name
-from app.utils.canonical_species import user_facing_species_fields
+from app.utils.canonical_species import (
+    UNKNOWN_BIRD_DISPLAY_LABEL,
+    should_hide_species_label,
+    user_facing_species_fields,
+)
 from app.utils.public_access import approximate_coordinate, hide_public_audio_fields, refresh_public_audio_fields
 
+log = structlog.get_logger()
 LOCALIZED_NAME_CONCURRENCY = 5
 
 
@@ -113,6 +126,272 @@ def detection_model_provenance(
     return raw_model_id, model_name, artifact_id, output_index
 
 
+async def load_cached_species_names(
+    db: aiosqlite.Connection,
+    scientific_names: Iterable[str | None],
+    languages: Iterable[str],
+) -> dict[str, dict[str, str]]:
+    """The common names records head these species with, by casefolded scientific name and language.
+
+    The owner's rename stands in every language, then the cached translation, then in English the
+    cached canonical name. Only the cache is read: a name it lacks is left out, never fetched.
+    """
+    wanted = sorted({name.strip().casefold() for name in scientific_names if isinstance(name, str) and name.strip()})
+    tags = list(dict.fromkeys(normalize_language(language) for language in languages))
+    if not wanted or not tags:
+        return {}
+    languages_in = ",".join(["?"] * len(tags))
+    found: dict[str, dict[str, str]] = {}
+    renamed_species: set[str] = set()
+    for start in range(0, len(wanted), _CACHED_NAMES_CHUNK_SIZE):
+        chunk = wanted[start : start + _CACHED_NAMES_CHUNK_SIZE]
+        async with db.execute(
+            "SELECT LOWER(c.scientific_name), c.common_name, c.manual_common_name, t.language_code, t.common_name"
+            " FROM taxonomy_cache c"
+            f" LEFT JOIN taxonomy_translations t ON t.taxa_id = c.taxa_id AND t.language_code IN ({languages_in})"
+            f" WHERE COALESCE(c.is_not_found, 0) = 0 AND LOWER(c.scientific_name) IN ({','.join(['?'] * len(chunk))})",
+            [*tags, *chunk],
+        ) as cursor:
+            rows = await cursor.fetchall()
+        for scientific, english, renamed, language, translated in rows:
+            sci_key = str(scientific)
+            names = found.setdefault(sci_key, {})
+            if str(renamed or "").strip():
+                names.update(dict.fromkeys(tags, str(renamed).strip()))
+                renamed_species.add(sci_key)
+                continue
+            if sci_key in renamed_species:
+                continue
+            if "en" in tags and str(english or "").strip():
+                names["en"] = str(english).strip()
+            if language and language != "en" and str(translated or "").strip():
+                names[str(language)] = str(translated).strip()
+    # A name the owner gave under another spelling of the species reaches its records too.
+    _, owner_names = await load_manual_common_name_overrides(
+        db, scientific_names=(name for name in wanted if name not in renamed_species)
+    )
+    for sci_key, owner_name in owner_names.items():
+        found.setdefault(sci_key, {}).update(dict.fromkeys(tags, owner_name))
+    return found
+
+
+_SQLITE_IN_CHUNK_SIZE = 500
+_CACHED_NAMES_CHUNK_SIZE = 400
+
+
+def _resolve_local_localized_names_sync(
+    items: list[tuple[int | None, str | None]],
+    language: str,
+) -> tuple[dict[int, str], dict[str, str]]:
+    """Resolve viewer-language names from local stores only (runs off the event loop).
+
+    Precedence:
+      1. Species catalogue (owner ``species_name_overrides`` then curated vernacular name in ``language``).
+      2. Local eBird name store (``species_names.db``) for the matching locale.
+      3. Bundled IOC ``species_reference.db`` localized name in ``language``.
+    """
+    tag = normalize_language(language)
+    if tag == "en" or not items:
+        return {}, {}
+
+    explicit_species_ids: set[int] = set()
+    sci_names: dict[str, str] = {}
+    for species_id, scientific_name in items:
+        if isinstance(species_id, int) and not isinstance(species_id, bool):
+            explicit_species_ids.add(species_id)
+        if isinstance(scientific_name, str) and scientific_name.strip():
+            cleaned = scientific_name.strip()
+            sci_names.setdefault(cleaned.casefold(), cleaned)
+
+    sci_to_species_id: dict[str, int] = {}
+    for sci_key, sci_text in sci_names.items():
+        resolved_id, status = species_catalog_resolver.resolve_scientific_name(sci_text)
+        if status == "resolved" and resolved_id is not None:
+            sci_to_species_id[sci_key] = resolved_id
+
+    by_species_id: dict[int, str] = {}
+    by_scientific: dict[str, str] = {}
+
+    all_species_ids = sorted(explicit_species_ids | set(sci_to_species_id.values()))
+    if all_species_ids:
+        for start in range(0, len(all_species_ids), _SQLITE_IN_CHUNK_SIZE):
+            chunk_ids = all_species_ids[start : start + _SQLITE_IN_CHUNK_SIZE]
+            catalogue_entries = species_name_lookup.language_names(chunk_ids, language=tag)
+            for species_id, entry in catalogue_entries.items():
+                if entry.in_language:
+                    by_species_id[species_id] = entry.in_language
+        for sci_key, species_id in sci_to_species_id.items():
+            if species_id in by_species_id:
+                by_scientific[sci_key] = by_species_id[species_id]
+
+    unresolved_sci = [sci_text for sci_key, sci_text in sci_names.items() if sci_key not in by_scientific]
+    if unresolved_sci:
+        configured = settings.ebird.locale
+        ebird_locale = configured if normalize_language(configured) == tag else tag
+        for start in range(0, len(unresolved_sci), _SQLITE_IN_CHUNK_SIZE):
+            chunk_sci = unresolved_sci[start : start + _SQLITE_IN_CHUNK_SIZE]
+            ebird_hits = localized_name_store.lookup_many(chunk_sci, ebird_locale)
+            for sci_key, localized in ebird_hits.items():
+                if localized:
+                    by_scientific[sci_key] = localized
+
+    still_unresolved_sci = [sci_text for sci_key, sci_text in sci_names.items() if sci_key not in by_scientific]
+    if still_unresolved_sci:
+        ref_hits = species_reference.localized_names_many(still_unresolved_sci, tag)
+        for sci_key, localized in ref_hits.items():
+            if localized:
+                by_scientific[sci_key] = localized
+
+    return by_species_id, by_scientific
+
+
+async def resolve_local_localized_names(
+    items: Iterable[tuple[int | None, str | None]],
+    language: str,
+) -> tuple[dict[int, str], dict[str, str]]:
+    """Resolve viewer-language names from local stores off the event loop in one batch."""
+    tag = normalize_language(language)
+    if tag == "en":
+        return {}, {}
+    unique_items: list[tuple[int | None, str | None]] = []
+    seen: set[tuple[int | None, str | None]] = set()
+    for species_id, scientific_name in items:
+        valid_id = species_id if isinstance(species_id, int) and not isinstance(species_id, bool) else None
+        cleaned_sci = scientific_name.strip() if isinstance(scientific_name, str) and scientific_name.strip() else None
+        if valid_id is None and cleaned_sci is None:
+            continue
+        key = (valid_id, cleaned_sci.casefold() if cleaned_sci else None)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique_items.append((valid_id, cleaned_sci))
+    if not unique_items:
+        return {}, {}
+    try:
+        return await asyncio.to_thread(_resolve_local_localized_names_sync, unique_items, tag)
+    except Exception as exc:
+        log.debug("Local localized species name fallback failed", language=tag, error=str(exc))
+        return {}, {}
+
+
+async def resolve_notification_display_name(
+    detection: object | None,
+    *,
+    language: str | None = None,
+    db_factory: Callable[[], AbstractAsyncContextManager[aiosqlite.Connection]] | None = None,
+) -> str | None:
+    """Resolve the notification-language display name for a stored detection.
+
+    Reads owner common-name overrides and cached taxonomy translations inside a
+    short database checkout, then releases the connection before consulting
+    local off-loop species stores so pool connections are never held across
+    ``asyncio.to_thread``.
+    """
+    if detection is None:
+        return None
+
+    raw_display_name = getattr(detection, "display_name", None)
+    raw_category_name = getattr(detection, "category_name", None)
+    if not isinstance(raw_display_name, str) and not isinstance(raw_category_name, str):
+        return None
+
+    display_name = raw_display_name if isinstance(raw_display_name, str) else None
+    category_name = raw_category_name if isinstance(raw_category_name, str) else None
+    raw_scientific = getattr(detection, "scientific_name", None)
+    scientific_name = raw_scientific.strip() if isinstance(raw_scientific, str) and raw_scientific.strip() else None
+    raw_common = getattr(detection, "common_name", None)
+    common_name = raw_common.strip() if isinstance(raw_common, str) and raw_common.strip() else None
+    raw_taxa_id = getattr(detection, "taxa_id", None)
+    taxa_id = raw_taxa_id if isinstance(raw_taxa_id, int) and not isinstance(raw_taxa_id, bool) else None
+    raw_species_id = getattr(detection, "species_id", None)
+    species_id = raw_species_id if isinstance(raw_species_id, int) and not isinstance(raw_species_id, bool) else None
+
+    target_lang = normalize_language(
+        language if language is not None else (getattr(settings.notifications, "notification_language", None) or "en")
+    )
+
+    public_species = user_facing_species_fields(
+        display_name=display_name,
+        category_name=category_name,
+        scientific_name=scientific_name,
+        common_name=common_name,
+        taxa_id=taxa_id,
+        extra_unknown_labels=settings.classification.unknown_bird_labels,
+    )
+    public_display = str(public_species.get("display_name") or "").strip()
+    public_scientific_val = public_species.get("scientific_name")
+    public_scientific = (
+        public_scientific_val.strip()
+        if isinstance(public_scientific_val, str) and public_scientific_val.strip()
+        else None
+    )
+    public_common_val = public_species.get("common_name")
+    public_common = (
+        public_common_val.strip() if isinstance(public_common_val, str) and public_common_val.strip() else None
+    )
+    public_taxa_val = public_species.get("taxa_id")
+    public_taxa_id = (
+        public_taxa_val if isinstance(public_taxa_val, int) and not isinstance(public_taxa_val, bool) else None
+    )
+
+    if public_display == UNKNOWN_BIRD_DISPLAY_LABEL and public_scientific is None and public_taxa_id is None:
+        translated = i18n_service.translate("errors.species.unknown_bird", lang=target_lang)
+        if translated and translated != "errors.species.unknown_bird":
+            return translated
+        return UNKNOWN_BIRD_DISPLAY_LABEL
+
+    # Custom manual tags without canonical taxonomy stay verbatim.
+    if public_taxa_id is None and public_scientific is None:
+        return public_display or None
+
+    if (
+        not settings.classification.display_common_names or settings.classification.scientific_name_primary
+    ) and public_scientific is not None:
+        return public_scientific
+
+    sci_key = public_scientific.casefold() if public_scientific is not None else None
+    manual_override: str | None = None
+    db_localized: str | None = None
+    open_db = db_factory or get_db
+    try:
+        async with open_db() as db:
+            manual_by_taxa, manual_by_sci = await load_manual_common_name_overrides(
+                db,
+                taxa_ids=[public_taxa_id],
+                scientific_names=[public_scientific],
+            )
+            manual_override = (manual_by_taxa.get(public_taxa_id) if public_taxa_id is not None else None) or (
+                manual_by_sci.get(sci_key) if sci_key is not None else None
+            )
+            if not manual_override and public_taxa_id is not None:
+                if target_lang != "en":
+                    db_localized = await taxonomy_service.get_localized_common_name(public_taxa_id, target_lang, db=db)
+                else:
+                    db_localized = await taxonomy_service.get_canonical_english_name(public_taxa_id, db=db)
+    except Exception as exc:
+        log.debug("Notification display-name DB lookup skipped", error=str(exc))
+
+    if manual_override:
+        return manual_override
+    if db_localized:
+        return db_localized
+
+    if target_lang != "en":
+        local_by_species, local_by_sci = await resolve_local_localized_names(
+            [(species_id, public_scientific)],
+            target_lang,
+        )
+        local_name = (local_by_species.get(species_id) if species_id is not None else None) or (
+            local_by_sci.get(sci_key) if sci_key is not None else None
+        )
+        if local_name:
+            return local_name
+
+    if public_common and (not public_display or (sci_key is not None and public_display.casefold() == sci_key)):
+        return public_common
+    return public_display or public_common
+
+
 @dataclass(frozen=True)
 class PresentedNames:
     """The names one detection shows a viewer."""
@@ -125,22 +404,75 @@ class PresentedNames:
     audio_species: str | None
 
 
-async def present_names(detection: StoredDetection, language: str, db: aiosqlite.Connection) -> PresentedNames:
+async def present_names(
+    detection: StoredDetection,
+    language: str,
+    db: aiosqlite.Connection,
+    *,
+    manual_overrides: tuple[dict[int, str], dict[str, str]] | None = None,
+    local_localized_names: tuple[dict[int, str], dict[str, str]] | None = None,
+) -> PresentedNames:
     """Common name in the viewer's language, unknown labels folded, heard species named the same way.
 
     One detection at a time, for surfaces that show only a handful; the event
     list resolves a whole page's names together in `present_detections`.
     """
+    normalized_lang = normalize_language(language)
+    if manual_overrides is not None:
+        manual_by_taxa, manual_by_sci = manual_overrides
+    else:
+        manual_by_taxa, manual_by_sci = await load_manual_common_name_overrides(
+            db,
+            taxa_ids=[detection.taxa_id],
+            scientific_names=[detection.scientific_name],
+        )
+    sci_key = str(detection.scientific_name or "").strip().casefold() or None
+    species_id = (
+        getattr(detection, "species_id", None)
+        if detection.scientific_name is not None or detection.taxa_id is not None
+        else None
+    )
+    manual_override = (manual_by_taxa.get(detection.taxa_id) if detection.taxa_id else None) or (
+        manual_by_sci.get(sci_key) if sci_key else None
+    )
+
     common_name = detection.common_name
-    if detection.taxa_id:
-        if language != "en":
-            localized = await taxonomy_service.get_localized_common_name(detection.taxa_id, language, db=db)
-            if localized:
-                common_name = localized
-        else:
-            canonical = await taxonomy_service.get_canonical_english_name(detection.taxa_id, db=db)
-            if canonical:
-                common_name = canonical
+    resolved_visual_localized: str | None = None
+    if manual_override:
+        common_name = manual_override
+        resolved_visual_localized = manual_override
+    else:
+        if detection.taxa_id:
+            if normalized_lang != "en":
+                localized = await taxonomy_service.get_localized_common_name(detection.taxa_id, language, db=db)
+                if localized:
+                    common_name = localized
+                    resolved_visual_localized = localized
+            else:
+                canonical = await taxonomy_service.get_canonical_english_name(detection.taxa_id, db=db)
+                if canonical:
+                    common_name = canonical
+                    resolved_visual_localized = canonical
+
+        if (
+            resolved_visual_localized is None
+            and detection.taxa_id is None
+            and normalized_lang != "en"
+            and (species_id is not None or sci_key)
+        ):
+            if local_localized_names is not None:
+                local_by_species, local_by_sci = local_localized_names
+            else:
+                local_by_species, local_by_sci = await resolve_local_localized_names(
+                    [(species_id, detection.scientific_name)],
+                    normalized_lang,
+                )
+            local_name = (local_by_species.get(species_id) if species_id is not None else None) or (
+                local_by_sci.get(sci_key) if sci_key else None
+            )
+            if local_name:
+                common_name = local_name
+                resolved_visual_localized = local_name
 
     public_species = user_facing_species_fields(
         display_name=detection.display_name,
@@ -153,12 +485,17 @@ async def present_names(detection: StoredDetection, language: str, db: aiosqlite
 
     audio_species = detection.audio_species
     if audio_species:
-        confirmed_taxa_id = (
-            int(public_species["taxa_id"]) if detection.audio_confirmed and public_species.get("taxa_id") else None
-        )
-        resolved = await localize_audio_species_name(audio_species, language, db, confirmed_taxa_id=confirmed_taxa_id)
-        if resolved:
-            audio_species = resolved
+        if detection.audio_confirmed and resolved_visual_localized and public_species.get("common_name") is not None:
+            audio_species = resolved_visual_localized
+        else:
+            confirmed_taxa_id = (
+                int(public_species["taxa_id"]) if detection.audio_confirmed and public_species.get("taxa_id") else None
+            )
+            resolved = await localize_audio_species_name(
+                audio_species, language, db, confirmed_taxa_id=confirmed_taxa_id
+            )
+            if resolved:
+                audio_species = resolved
 
     return PresentedNames(
         display_name=str(public_species["display_name"]),
@@ -205,47 +542,37 @@ def summary_detection_fields(
     }
 
 
-async def _disagreeing_readings(
-    events: list[StoredDetection], language: str
-) -> dict[str, tuple[ClassificationReading, ClassificationReading]]:
-    """Both readings of each capture whose readings disagree, named in one catalogue lookup (#804)."""
-    pending: list[tuple[StoredDetection, dict, str]] = []
+def _snapshot_reading_key(snapshot: dict) -> tuple[str, int | None]:
+    return (
+        str(snapshot.get("category_name") or snapshot.get("scientific_name") or ""),
+        snapshot.get("model_output_index"),
+    )
+
+
+def _collect_reading_keys(events: list[StoredDetection]) -> set[tuple[str, int | None]]:
+    """Every snapshot/video reading key needed for a page of owner detail records."""
+    unknown_labels = settings.classification.unknown_bird_labels
+    keys: set[tuple[str, int | None]] = set()
     for event in events:
-        snapshot = getattr(event, "snapshot_reading", None)
         video_label = str(event.video_classification_label or "").strip()
-        if getattr(event, "reading_agreement", None) != "disagree" or not isinstance(snapshot, dict) or not video_label:
-            continue
-        pending.append((event, snapshot, video_label))
-    if not pending:
+        if video_label and not should_hide_species_label(video_label, extra_unknown_labels=unknown_labels):
+            keys.add((video_label, getattr(event, "video_classification_index", None)))
+        snapshot = getattr(event, "snapshot_reading", None)
+        if getattr(event, "reading_agreement", None) == "disagree" and isinstance(snapshot, dict) and video_label:
+            snap_key = _snapshot_reading_key(snapshot)
+            if snap_key[0] and not should_hide_species_label(snap_key[0], extra_unknown_labels=unknown_labels):
+                keys.add(snap_key)
+    return keys
+
+
+async def resolve_event_reading_names(
+    events: list[StoredDetection], language: str
+) -> dict[tuple[str, int | None], SpeciesIdentityNames]:
+    """Resolve snapshot and video reading names off the event loop without holding a DB connection."""
+    keys = _collect_reading_keys(events)
+    if not keys:
         return {}
-
-    def snapshot_key(snapshot: dict) -> tuple[str, int | None]:
-        return str(snapshot.get("category_name") or snapshot.get("scientific_name") or ""), snapshot.get(
-            "model_output_index"
-        )
-
-    keys = {snapshot_key(snapshot) for _event, snapshot, _label in pending}
-    keys.update((label, event.video_classification_index) for event, _snapshot, label in pending)
-    names = await asyncio.to_thread(resolve_reading_names, keys, language)
-    readings: dict[str, tuple[ClassificationReading, ClassificationReading]] = {}
-    for event, snapshot, video_label in pending:
-        first = reading_names(
-            str(snapshot.get("category_name") or snapshot.get("display_name") or ""),
-            float(snapshot.get("score") or 0.0),
-            names.get(snapshot_key(snapshot)),
-            stored_scientific=snapshot.get("scientific_name"),
-            stored_common=snapshot.get("common_name"),
-        )
-        second = reading_names(
-            video_label,
-            float(event.video_classification_score or 0.0),
-            names.get((video_label, event.video_classification_index)),
-        )
-        readings[event.frigate_event] = (
-            ClassificationReading.model_validate(first),
-            ClassificationReading.model_validate(second),
-        )
-    return readings
+    return await asyncio.to_thread(resolve_reading_names, keys, language)
 
 
 async def present_detections(
@@ -255,17 +582,53 @@ async def present_detections(
     *,
     clip_availability: dict[str, EventAvailability],
     manual_observations: dict[str, dict[str, object]],
+    local_localized_names: tuple[dict[int, str], dict[str, str]] | None = None,
+    precomputed_reading_names: dict[tuple[str, int | None], SpeciesIdentityNames] | None = None,
 ) -> list[DetectionResponse]:
     """The detection view of each stored row, in order, with everything this viewer may not see removed."""
     language = scope.language
+    normalized_lang = normalize_language(language)
     event_ids = [event.frigate_event for event in events]
     audio_history = AudioHistoryRepository(db)
     # Get labels that should be displayed as "Unknown Bird"
     unknown_labels = settings.classification.unknown_bird_labels
 
+    if scope.is_owner and scope.include_reading_names:
+        resolved_reading_names = (
+            precomputed_reading_names
+            if precomputed_reading_names is not None
+            else await resolve_event_reading_names(events, language)
+        )
+    else:
+        resolved_reading_names = {}
+
+    reading_scientific_names = [
+        *(found.scientific for found in resolved_reading_names.values() if found.scientific),
+        *(
+            snapshot.get("scientific_name")
+            for event in events
+            if scope.is_owner
+            and scope.include_reading_names
+            and getattr(event, "reading_agreement", None) == "disagree"
+            and isinstance((snapshot := getattr(event, "snapshot_reading", None)), dict)
+            and snapshot.get("scientific_name")
+        ),
+    ]
+    manual_by_taxa, manual_by_sci = await load_manual_common_name_overrides(
+        db,
+        taxa_ids=(event.taxa_id for event in events),
+        scientific_names=(*(event.scientific_name for event in events), *reading_scientific_names),
+    )
+
+    # A reading is named as the records of its species are, so one record never shows two names for it.
+    cached_reading_names = await load_cached_species_names(db, reading_scientific_names, [normalized_lang])
+
+    def known_reading_name(scientific_key: str | None) -> str | None:
+        return cached_reading_names.get(scientific_key or "", {}).get(normalized_lang)
+
     # Preload localized names for this page to avoid per-row network calls.
     localized_names: dict[int, str] = {}
-    taxa_ids = {event.taxa_id for event in events if event.taxa_id}
+    taxa_ids = {event.taxa_id for event in events if event.taxa_id and event.taxa_id not in manual_by_taxa}
     if taxa_ids:
         semaphore = asyncio.Semaphore(LOCALIZED_NAME_CONCURRENCY)
 
@@ -273,7 +636,7 @@ async def present_detections(
             async with semaphore:
                 name = (
                     await taxonomy_service.get_localized_common_name(taxa_id, language, db=db)
-                    if language != "en"
+                    if normalized_lang != "en"
                     else await taxonomy_service.get_canonical_english_name(taxa_id, db=db)
                 )
                 return taxa_id, name
@@ -281,12 +644,31 @@ async def present_detections(
         results = await asyncio.gather(*(lookup(taxa_id) for taxa_id in taxa_ids))
         localized_names = {taxa_id: name for taxa_id, name in results if name}
 
+    local_by_species: dict[int, str] = {}
+    local_by_sci: dict[str, str] = {}
+    if normalized_lang != "en":
+        if local_localized_names is not None:
+            local_by_species, local_by_sci = local_localized_names
+        else:
+            local_fallback_items: list[tuple[int | None, str | None]] = []
+            for event in events:
+                if event.taxa_id is not None:
+                    continue
+                sci_key = str(event.scientific_name or "").strip().casefold() or None
+                if sci_key and sci_key in manual_by_sci:
+                    continue
+                event_species_id = getattr(event, "species_id", None) if event.scientific_name is not None else None
+                if event_species_id is not None or sci_key:
+                    local_fallback_items.append((event_species_id, event.scientific_name))
+            if local_fallback_items:
+                local_by_species, local_by_sci = await resolve_local_localized_names(
+                    local_fallback_items, normalized_lang
+                )
+
     bird_summaries = await BirdObservationRepository(db).summaries_for_events(event_ids) if scope.is_owner else {}
     if bird_summaries:
         label_names = await asyncio.to_thread(resolve_label_names, summary_labels(bird_summaries), language)
         bird_summaries = name_summaries(bird_summaries, label_names)
-
-    readings = await _disagreeing_readings(events, language) if scope.is_owner and scope.include_reading_names else {}
 
     public_audio = {}
     if not scope.is_owner:
@@ -382,21 +764,32 @@ async def present_detections(
         common_name = public_species["common_name"]
         scientific_name = public_species["scientific_name"]
         taxa_id = public_species["taxa_id"]
-        # Replace stored name with canonical/localized name to handle BirdNET locale mismatch
-        if taxa_id:
-            localized_name = localized_names.get(taxa_id)
-            if localized_name:
-                common_name = localized_name
+        species_id = getattr(event, "species_id", None) if scientific_name is not None or taxa_id is not None else None
+        sci_key = str(scientific_name or "").strip().casefold() or None
+        # Replace stored name with owner override, canonical/localized cache name, or local bundled name.
+        manual_override = (manual_by_taxa.get(taxa_id) if taxa_id else None) or (
+            manual_by_sci.get(sci_key) if sci_key else None
+        )
+        resolved_localized = (
+            manual_override
+            or (localized_names.get(taxa_id) if taxa_id else None)
+            or (
+                (local_by_species.get(species_id) if species_id is not None else None)
+                or (local_by_sci.get(sci_key) if sci_key else None)
+                if taxa_id is None
+                else None
+            )
+        )
+        if resolved_localized:
+            common_name = resolved_localized
 
-        # Resolve audio_species: confirmed case shares taxa_id with visual detection;
-        # unconfirmed (or confirmed-but-no-taxa_id) was pre-resolved above.
+        # Resolve audio_species: confirmed case shares identity with visual detection;
+        # unconfirmed was pre-resolved above.
         raw_audio_species = event.audio_species
         if raw_audio_species:
-            if event.audio_confirmed and taxa_id:
-                # Same species as visual — canonical name already in localized_names
-                resolved_audio = localized_names.get(taxa_id) or raw_audio_species
+            if event.audio_confirmed and resolved_localized:
+                resolved_audio = resolved_localized
             elif event.audio_confirmed:
-                # Confirmed but taxonomy not enriched yet — nothing to resolve
                 resolved_audio = raw_audio_species
             else:
                 resolved_audio = unconfirmed_audio_canonical.get(raw_audio_species.strip(), raw_audio_species)
@@ -490,9 +883,71 @@ async def present_detections(
             if scope.include_reading_agreement:
                 response_event.reading_agreement = getattr(event, "reading_agreement", None)
             if scope.include_reading_names:
-                response_event.snapshot_reading, response_event.video_reading = readings.get(
-                    event.frigate_event, (None, None)
-                )
+                video_label = str(event.video_classification_label or "").strip()
+                snapshot_reading_model: ClassificationReading | None = None
+                video_reading_model: ClassificationReading | None = None
+                if video_label:
+                    if should_hide_species_label(video_label, extra_unknown_labels=unknown_labels):
+                        video_reading_model = ClassificationReading(
+                            label=UNKNOWN_BIRD_DISPLAY_LABEL,
+                            scientific_name=None,
+                            common_name=None,
+                            score=float(event.video_classification_score or 0.0),
+                        )
+                    else:
+                        video_found = resolved_reading_names.get(
+                            (video_label, getattr(event, "video_classification_index", None))
+                        )
+                        video_sci = video_found.scientific if video_found else None
+                        video_sci_key = str(video_sci or "").strip().casefold() or None
+                        video_species_id = video_found.species_id if video_found else None
+                        if video_species_id is not None and species_id is not None:
+                            same_species_as_event = video_species_id == species_id
+                        elif video_sci_key is not None and sci_key is not None:
+                            same_species_as_event = video_sci_key == sci_key
+                        else:
+                            same_species_as_event = (
+                                not bool(getattr(event, "manual_tagged", False))
+                                and getattr(event, "reading_agreement", None) == "agree"
+                            )
+                        video_manual_override = (
+                            (manual_by_sci.get(video_sci_key) if video_sci_key else None)
+                            or (manual_by_taxa.get(taxa_id) if same_species_as_event and taxa_id else None)
+                            or (manual_by_sci.get(sci_key) if same_species_as_event and sci_key else None)
+                        )
+                        stored_video_sci = scientific_name if (video_found is None and same_species_as_event) else None
+                        stored_video_common = common_name if (video_found is None and same_species_as_event) else None
+                        video_reading_model = ClassificationReading.model_validate(
+                            reading_names(
+                                video_label,
+                                float(event.video_classification_score or 0.0),
+                                video_found,
+                                stored_scientific=stored_video_sci,
+                                stored_common=stored_video_common,
+                                known_common_name=video_manual_override or known_reading_name(video_sci_key),
+                            )
+                        )
+
+                    snapshot = getattr(event, "snapshot_reading", None)
+                    if getattr(event, "reading_agreement", None) == "disagree" and isinstance(snapshot, dict):
+                        snap_key = _snapshot_reading_key(snapshot)
+                        snap_found = resolved_reading_names.get(snap_key)
+                        snap_sci = (snap_found.scientific if snap_found else None) or snapshot.get("scientific_name")
+                        snap_sci_key = str(snap_sci or "").strip().casefold() or None
+                        snap_manual_override = manual_by_sci.get(snap_sci_key) if snap_sci_key else None
+                        snapshot_reading_model = ClassificationReading.model_validate(
+                            reading_names(
+                                str(snapshot.get("category_name") or snapshot.get("display_name") or ""),
+                                float(snapshot.get("score") or 0.0),
+                                snap_found,
+                                stored_scientific=snapshot.get("scientific_name"),
+                                stored_common=snapshot.get("common_name"),
+                                known_common_name=snap_manual_override or known_reading_name(snap_sci_key),
+                            )
+                        )
+
+                response_event.snapshot_reading = snapshot_reading_model
+                response_event.video_reading = video_reading_model
         if not scope.is_owner:
             # Public HTTP responses are the authoritative projection used after
             # SSE invalidation; producer diagnostics are owner information.

@@ -130,6 +130,29 @@ def test_hls_assets_stream_without_nginx_buffering(
     assert block_start < clip_location
 
 
+@pytest.mark.parametrize(("config_path", "backend_upstream"), FRONTEND_NGINX_UPSTREAMS)
+@pytest.mark.parametrize(
+    ("location", "upstream_path", "limit"),
+    [
+        ("location /api/ {", "/api/", "300s"),
+        (r"location ~ ^/api/models/[^/]+/validate$ {", "", "1800s"),
+    ],
+)
+def test_nginx_waits_as_long_as_the_page_for_a_slow_answer(
+    config_path: Path, backend_upstream: str, location: str, upstream_path: str, limit: str
+) -> None:
+    """nginx gives up after 60 seconds unless told otherwise.
+
+    Model Manager then said a check had failed that went on to finish and pass.
+    """
+    config = config_path.read_text(encoding="utf-8")
+    block_start = config.index(location)
+    block = config[block_start : config.index("\n    }", block_start)]
+
+    assert f"proxy_pass {backend_upstream}{upstream_path};" in block
+    assert f"proxy_read_timeout {limit};" in block
+
+
 def test_monolith_healthcheck_exercises_public_readiness_route() -> None:
     healthcheck = (REPOSITORY_ROOT / "docker/monolith/healthcheck.sh").read_text(encoding="utf-8")
 
@@ -224,3 +247,19 @@ def test_api_json_is_compressed_without_touching_streams_or_media(config_path: P
             assert "image/png" not in line
             assert "audio/" not in line
             assert "mpegurl" not in line
+
+
+@pytest.mark.parametrize(("config_path", "backend_upstream"), FRONTEND_NGINX_UPSTREAMS)
+def test_api_uploads_allow_the_documented_revalidation_payload(
+    config_path: Path,
+    backend_upstream: str,
+) -> None:
+    """The quarantine revalidation card allows three 25 MiB photos and a 32 MiB clip."""
+    config = config_path.read_text(encoding="utf-8")
+    block_start = config.index("location /api/ {")
+    block_end = config.index("\n    }", block_start)
+    block = config[block_start:block_end]
+
+    assert f"proxy_pass {backend_upstream}/api/;" in block
+    assert "client_max_body_size 128m;" in block
+    assert "client_max_body_size 1m;" not in block

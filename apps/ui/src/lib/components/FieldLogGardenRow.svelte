@@ -22,13 +22,14 @@
         visit: GardenServerVisit;
         scope?: GardenCaptureScope;
         oncapture?: (capture: GardenCapture, index: number) => void;
+        onplay?: (capture: GardenCapture, title: string) => void;
         /** The log's column template, shared so every row lines up. */
         grid: string;
         showCamera: boolean;
         onopen: (visit: GardenServerVisit) => void;
     }
 
-    let { visit, scope, oncapture, grid, showCamera, onopen }: Props = $props();
+    let { visit, scope, oncapture, onplay, grid, showCamera, onopen }: Props = $props();
 
     const translate = (key: string, fallback: string, values?: Record<string, string | number>): string =>
         get(_)(key, { values, default: fallback });
@@ -122,7 +123,7 @@
     {#if scope && oncapture}
         <div class="col-[3/-1] min-w-0 log-narrow:col-[2/-1]">
             <GardenVisitCaptures visit={{ id: visit.id, kind: visit.kind, captureCount: visit.capture_count, items: [capture] }}
-                {scope} layout="inline" onselect={oncapture} />
+                {scope} layout="inline" onselect={oncapture} {onplay} />
         </div>
     {/if}
 </li>

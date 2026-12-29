@@ -3,11 +3,11 @@
     import { settingsPartPath } from '../settings/settings-route';
     import { onMount, untrack, type Snippet } from 'svelte';
     import LazyModal from '../components/LazyModal.svelte';
-    import { loadGardenCaptureModal, loadReviewQueueModal, loadSpeciesDetailModal } from '../components/lazy-dialogs';
+    import { loadGardenCaptureModal, loadGardenReviewQueueModal, loadReviewQueueModal, loadSpeciesDetailModal } from '../components/lazy-dialogs';
     import DailyHistogram from '../components/DailyHistogram.svelte';
     import TopVisitors from '../components/TopVisitors.svelte';
     import FieldLog from '../components/FieldLog.svelte';
-    import { fetchGardenVisits, type GardenServerVisit } from '../api/garden';
+    import { fetchGardenVisits, type GardenCapture, type GardenServerVisit } from '../api/garden';
     import { gardenHistory } from '../stores/garden_history.svelte';
     import { GardenVisitViewer } from '../utils/garden-visit-viewer.svelte';
     import { fieldLogWindowLink, mergeFieldLog } from '../utils/field-log';
@@ -21,19 +21,22 @@
     import { detectionsStore } from '../stores/detections.svelte';
     import { toastStore } from '../stores/toast.svelte';
     import type { AudioSummaryResponse, BlockedCapture, Detection, DailySummary, EbirdObservation } from '../api';
-    import { blockSuggestedSpecies, deferReview, deleteDetection, hideDetection, IdentificationChangedError, undoReviewDecision, UndoRefusedError, updateDetectionSpecies, fetchAudioSummary, fetchDailySummary, fetchReviewQueue, fetchLeaderboardSpecies, fetchAudioSpeciesLeaderboard } from '../api';
+    import { deferReview, deleteDetection, hideDetection, IdentificationChangedError, updateDetectionSpecies, fetchAudioSummary, fetchDailySummary, fetchReviewQueue, fetchLeaderboardSpecies, fetchAudioSpeciesLeaderboard, UndoRefusedError } from '../api';
     import { readRangeCheck, speciesChecksLink, type RangeCheckReading } from '../leaderboard/species-checks';
+    import { windowsAgree } from '../leaderboard/period';
     import { createCoalescedReader, newerReading, readingFrom, withoutKnownWrites, writeSettled, writeStarted, type LocalWrite, type QueueReading } from '../utils/review-reading';
+    import { blockShownSpecies, undoOwnerDecision } from '../utils/species-block';
     import { latestSkipStatuses, serializeSkipWrites, skipSettled, skipStarted, withSkipsApplied, type SkipRecord } from '../utils/review-skips';
     import { needsYourCall, type ReadingStatus, type SpeciesChecksView } from '../utils/needs-your-call';
     import type { DomesticBirdKey } from '../utils/domestic-birds';
     import { DomesticBirdOffers } from '../utils/domestic-bird-offers.svelte';
     import { birdNames } from '../naming';
-    import { rereadOnLanguageChange } from '../i18n/api-language.svelte';
+    import { rereadWhenNamesChange } from '../i18n/api-language.svelte';
     import { videoHeadingFor } from '../components/video-heading';
     import RecordDialogs from '../components/RecordDialogs.svelte';
     import { recordVisit, type RecordVisit } from '../components/record-visit';
     import type { RecordVideo } from '../components/record-video';
+    import type ReviewQueueModalDialog from '../components/ReviewQueueModal.svelte';
     import { canWatchRecordVideo, recordingClipsOn } from '../utils/record-access';
     import { settingsStore } from '../stores/settings.svelte';
     import { publicSettingsStore } from '../stores/public_settings.svelte';
@@ -42,6 +45,7 @@
     import { authStore } from '../stores/auth.svelte';
     import { guestRecentAudioPollDelayMs } from '../app/public-refresh-budget';
     import { REFRESH_CADENCE_MS } from '../app/refresh-cadence';
+    import { createTrailingDebounce, DETECTION_REFRESH_DEBOUNCE_MS } from '../app/trailing-debounce';
     import { startLiveReading, type LiveReading } from '../app/live-reading';
     import { createSingleFlightRunner } from '../app/single-flight';
     import { audioActivity } from '../stores/audio_activity.svelte';
@@ -121,18 +125,26 @@
     let summaryLoading = $state(true);
     let selectedEvent = $state<Detection | null>(null);
     let selectedSpecies = $state<string | null>(null);
+    let selectedScientificName = $state<string | null>(null);
     // The eBird code and individual checklists of the Notable nearby group the card was opened from.
     let selectedEbirdCode = $state<string | null>(null);
     let selectedNotableObservations = $state<EbirdObservation[] | null>(null);
 
-    function openSpecies(species: string, ebirdSpeciesCode?: string, notableObservations?: EbirdObservation[]): void {
+    function openSpecies(
+        species: string,
+        ebirdSpeciesCode?: string,
+        notableObservations?: EbirdObservation[],
+        scientificName?: string | null
+    ): void {
         selectedSpecies = species;
+        selectedScientificName = scientificName ?? null;
         selectedEbirdCode = ebirdSpeciesCode ?? null;
         selectedNotableObservations = notableObservations?.length ? notableObservations : null;
     }
 
     function closeSpecies(): void {
         selectedSpecies = null;
+        selectedScientificName = null;
         selectedEbirdCode = null;
         selectedNotableObservations = null;
     }
@@ -155,6 +167,17 @@
         video = null;
         openedVisit = recordVisit(detection.frigate_event, visit);
         selectedEvent = detection;
+    }
+
+    function playGardenClip(capture: GardenCapture, title?: string): void {
+        if (!capture.clip_event) return;
+        video = {
+            frigateEvent: capture.clip_event,
+            heading: { name: title || $_('garden.explorer.eyebrow_capture', { default: 'Garden capture' }), at: capture.observed_at },
+            shareToken: null,
+            playIntent: 'user'
+        };
+        selectedEvent = null;
     }
 
     // One window for the whole desk, so the day bar, the log and the context cards agree. A capture
@@ -192,21 +215,21 @@
         if (!canReview) closeReviewSession();
     });
 
-    async function identifyFromQueue(detection: Detection, species: string): Promise<string | null> {
+    async function identifyFromQueue(detection: Detection, species: string, modelId?: string | null): Promise<string | null> {
         try {
             // The queue shows a snapshot; the server applies this only while the visit still reads as shown.
-            const result = await updateDetectionSpecies(detection.frigate_event, species, detection.category_name);
+            const result = await updateDetectionSpecies(detection.frigate_event, species, detection.category_name, modelId);
             detectionsStore.recordOwnerSpeciesChoice(applyManualTagResult(detection, result));
             // The dialog's own line says what was saved and offers Undo, so no toast competes with it.
-            loadReviewQueue();
-            void loadSummary();
+            reviewReading = withoutEvent(reviewReading, detection.frigate_event);
+            refreshDeskAfterReview.schedule();
             return result.undo_token ?? null;
         } catch (e) {
             if (e instanceof IdentificationChangedError) {
                 // Changed elsewhere: say what it reads now, and show that rather than the old copy.
                 detectionsStore.updateDetection({ ...detection, ...e.current });
                 toastStore.show(e.message, 'info');
-                loadReviewQueue();
+                refreshDeskAfterReview.schedule();
                 throw e;
             }
             toastStore.show(getErrorMessage(e), 'error');
@@ -220,8 +243,7 @@
             const result = await hideDetection(detection.frigate_event, true);
             detectionsStore.removeDetection(detection.frigate_event, detection.detection_time);
             reviewReading = withoutEvent(reviewReading, detection.frigate_event);
-            loadReviewQueue();
-            void loadSummary();
+            refreshDeskAfterReview.schedule();
             return result.undo_token ?? null;
         } catch (e) {
             toastStore.show(getErrorMessage(e), 'error');
@@ -234,8 +256,7 @@
             await deleteDetection(detection.frigate_event);
             detectionsStore.removeDetection(detection.frigate_event, detection.detection_time);
             reviewReading = withoutEvent(reviewReading, detection.frigate_event);
-            loadReviewQueue();
-            await loadSummary();
+            refreshDeskAfterReview.schedule();
         } catch (e) {
             toastStore.show(getErrorMessage(e), 'error');
             throw e;
@@ -244,38 +265,20 @@
 
     async function blockFromQueue(detection: Detection): Promise<BlockedCapture> {
         try {
-            const blocked = await blockSuggestedSpecies(detection.frigate_event, detection.category_name ?? detection.display_name);
-            detectionsStore.recordOwnerSpeciesChoice(blocked.capture);
-            void settingsStore.load();
-            loadReviewQueue();
-            void loadSummary();
+            const blocked = await blockShownSpecies(detection);
+            reviewReading = withoutEvent(reviewReading, detection.frigate_event);
+            refreshDeskAfterReview.schedule();
             return blocked;
         } catch (e) {
-            if (e instanceof IdentificationChangedError) {
-                detectionsStore.updateDetection({ ...detection, ...e.current });
-                toastStore.show(e.message, 'info');
-                loadReviewQueue();
-                throw e;
-            }
-            toastStore.show(getErrorMessage(e), 'error');
+            if (e instanceof IdentificationChangedError) refreshDeskAfterReview.schedule();
             throw e;
         }
     }
 
     async function undoFromQueue(detection: Detection, undoToken: string): Promise<Detection> {
-        try {
-            const restored = await undoReviewDecision(detection.frigate_event, undoToken);
-            // Back as it was: undecided, visible again after Not a bird, and named again after a block.
-            detectionsStore.updateDetection(restored);
-            void settingsStore.load();
-            loadReviewQueue();
-            void loadSummary();
-            return restored;
-        } catch (e) {
-            // A refusal is said on the dialog's own line, next to the decision it is about.
-            if (!(e instanceof UndoRefusedError)) toastStore.show(getErrorMessage(e), 'error');
-            throw e;
-        }
+        const restored = await undoOwnerDecision(detection, undoToken);
+        refreshDeskAfterReview.schedule();
+        return restored;
     }
 
     // Skip for now (#1183): the walkthrough moves on at once and the skips are saved behind it, one at
@@ -303,7 +306,7 @@
                     'error'
                 );
             }
-            loadReviewQueue();
+            refreshDeskAfterReview.schedule();
         });
     }
 
@@ -342,8 +345,37 @@
             return await write();
         } finally {
             reviewWrites = writeSettled(reviewWrites, ticket, tick());
-            fullReader.request();
+            refreshWalkthrough.schedule();
         }
+    }
+
+    // The record blocks and undoes as the walkthrough does, and tells the walkthrough it was opened
+    // from, so going back shows the capture as it reads now, with the Undo still there (#1309).
+    let walkthrough = $state<ReviewQueueModalDialog | null>(null);
+    async function blockFromRecord(detection: Detection): Promise<BlockedCapture> {
+        const session = authStore.sessionGeneration;
+        const blocked = await whileWriting(detection, () => blockFromQueue(detection));
+        if (session === authStore.sessionGeneration) walkthrough?.blockedInRecord(blocked);
+        return blocked;
+    }
+    async function undoFromRecord(detection: Detection, undoToken: string): Promise<Detection> {
+        const session = authStore.sessionGeneration;
+        try {
+            const restored = await whileWriting(detection, () => undoFromQueue(detection, undoToken));
+            if (session === authStore.sessionGeneration) walkthrough?.undoneInRecord(restored);
+            return restored;
+        } catch (error) {
+            // Spent at once: what the capture reads now is asked for next, and may take a while.
+            if (error instanceof UndoRefusedError && session === authStore.sessionGeneration) walkthrough?.undoRefusedInRecord(detection.frigate_event, error);
+            throw error;
+        }
+    }
+
+    /** The record settled its block another way, so the walkthrough asks the server whether the capture still waits. */
+    function blockSettledFromRecord(eventId: string, refused: UndoRefusedError | null, reads: Detection | null): void {
+        if (!walkthrough) return;
+        walkthrough.blockSettledInRecord(eventId, refused, reads);
+        fullReader.request();
     }
 
     /** The walkthrough finished: read the queue once more, and answer when it finished. */
@@ -364,10 +396,12 @@
     // Whether each part of the day failed on its last read. Reads the view takes itself (the first,
     // and those after an edit or an announcement) are counted by the day's reading too, so a failure
     // is retried at the poll cadence instead of waiting for the five-minute safety read.
-    const dayReadFailed = { summary: false, checks: false, queue: false };
+    const dayReadFailed = { summary: false, checks: false, queue: false, gardenQueue: false };
     let daySafetyReading: LiveReading | undefined;
     function reportDayRead(): void {
-        daySafetyReading?.report(!dayReadFailed.summary && !dayReadFailed.checks && !dayReadFailed.queue);
+        daySafetyReading?.report(
+            !dayReadFailed.summary && !dayReadFailed.checks && !dayReadFailed.queue && !dayReadFailed.gardenQueue
+        );
     }
 
     const reviewQueueLoader = createObservationProjectionLoader({
@@ -406,6 +440,121 @@
         reviewReadingStatus = 'loading';
         loadReviewQueue();
     }
+    // A burst of review edits updates the card at once, then reads the desk once it goes quiet.
+    const refreshDeskAfterReview = createTrailingDebounce(() => {
+        loadReviewQueue();
+        loadGardenQueue();
+        void loadSummary();
+    }, DETECTION_REFRESH_DEBOUNCE_MS);
+    const refreshWalkthrough = createTrailingDebounce(() => {
+        fullReader.request();
+    }, DETECTION_REFRESH_DEBOUNCE_MS);
+
+    const GARDEN_QUEUE_PREVIEW_LIMIT = 4;
+    const GARDEN_SESSION_READ_LIMIT = 200;
+    let gardenReviewVisits = $state.raw<GardenServerVisit[]>([]);
+    let gardenReviewTotal = $state(0);
+    let gardenReviewStatus = $state<ReadingStatus>('loading');
+    let gardenReviewWindow = $state.raw<{ start: string; end: string } | null>(null);
+    let gardenSessionOpen = $state(false);
+    let gardenSessionVisits = $state.raw<GardenServerVisit[]>([]);
+    let gardenSessionMoreWaiting = $state(0);
+    let gardenSessionWindow = $state.raw<{ start: string; end: string } | null>(null);
+    let gardenSessionOpening = false;
+    let gardenSessionRequest = 0;
+
+    async function openGardenReviewSession(): Promise<void> {
+        if (!gardenOwner || gardenSessionOpening) return;
+        gardenSessionOpening = true;
+        const request = ++gardenSessionRequest;
+        try {
+            const { value } = await readDeskDay(
+                async (window) => {
+                    const start = window.start.toISOString();
+                    const end = window.end.toISOString();
+                    const page = await fetchGardenVisits(
+                        { start, end, status: 'needs_review', order: 'oldest', limit: GARDEN_SESSION_READ_LIMIT }
+                    );
+                    return { page, start, end };
+                },
+                ({ start }) => [start]
+            );
+            if (request !== gardenSessionRequest) return;
+            gardenSessionVisits = value.page.visits;
+            gardenSessionMoreWaiting = Math.max(value.page.total - value.page.visits.length, 0);
+            gardenSessionWindow = { start: value.start, end: value.end };
+            gardenSessionOpen = true;
+        } catch (e) {
+            if (request !== gardenSessionRequest) return;
+            if (e instanceof DayTurnedError) rollOverIfNewDay();
+            else toastStore.show(getErrorMessage(e), 'error');
+        } finally {
+            gardenSessionOpening = false;
+        }
+    }
+
+    function closeGardenReviewSession(): void {
+        gardenSessionOpen = false;
+        gardenSessionVisits = [];
+        gardenSessionMoreWaiting = 0;
+        gardenSessionWindow = null;
+        loadGardenQueue();
+        void loadSummary();
+    }
+
+    const gardenQueueLoader = createObservationProjectionLoader({
+        fetch: (signal) => readDeskDay(
+            async (window) => {
+                const start = window.start.toISOString();
+                const end = window.end.toISOString();
+                const page = await fetchGardenVisits(
+                    { start, end, status: 'needs_review', order: 'oldest', limit: GARDEN_QUEUE_PREVIEW_LIMIT },
+                    signal
+                );
+                return { page, start, end };
+            },
+            ({ start }) => [start]
+        ),
+        apply: ({ value: { page, start, end } }) => {
+            gardenReviewVisits = page.visits;
+            gardenReviewTotal = page.total;
+            gardenReviewWindow = { start, end };
+            gardenReviewStatus = 'ready';
+            dayReadFailed.gardenQueue = false;
+        },
+        clear: () => {
+            gardenReviewVisits = [];
+            gardenReviewTotal = 0;
+            gardenReviewWindow = null;
+            gardenReviewStatus = 'loading';
+            dayReadFailed.gardenQueue = false;
+        },
+        fail: (e) => {
+            if (e instanceof DayTurnedError) { rollOverIfNewDay(); return; }
+            gardenReviewStatus = 'unavailable';
+            dayReadFailed.gardenQueue = true;
+            logger.warn('Garden review queue unavailable', { message: getErrorMessage(e) });
+        },
+        settled: () => reportDayRead()
+    });
+    function loadGardenQueue(): void {
+        if (!gardenOwner) return;
+        void gardenQueueLoader.load();
+    }
+    function retryGardenQueue(): void {
+        gardenReviewStatus = 'loading';
+        loadGardenQueue();
+    }
+
+    $effect(() => {
+        if (gardenOwner) {
+            untrack(loadGardenQueue);
+            return;
+        }
+        gardenQueueLoader.invalidate();
+        gardenSessionRequest += 1;
+        gardenSessionOpen = false;
+    });
 
     $effect(() => {
         if (canReview) {
@@ -469,8 +618,9 @@
         }
     }
 
-    // The range check over the desk's window (the Species page's day window, or Today), flagged the
-    // same way, so the desk never says nothing is waiting while a species check is.
+    // The range check over the Leaderboard's own window (its Last 24 hours, or Today), flagged the same
+    // way, so a species named here is there when its checks are opened, and the desk never says nothing
+    // is waiting while a species check is.
     const UNREAD_RANGE_CHECK: RangeCheckReading = { status: 'loading', checks: [], nearbyRadiusKm: null };
     let rangeCheck = $state.raw<RangeCheckReading>(UNREAD_RANGE_CHECK);
     const speciesChecksLoader = createObservationProjectionLoader({
@@ -485,7 +635,9 @@
                 : Promise.resolve(null);
             const [leaderboard, audio] = await Promise.all([fetchLeaderboardSpecies(span, signal), heard]);
             return { leaderboard, audio };
-        }, ({ leaderboard, audio }) => [leaderboard.window_start, audio?.window_start ?? null]),
+        }, ({ leaderboard, audio }) => [leaderboard.window_start, audio?.window_start ?? null],
+            // Answers either side of the turn of an hour would set sightings beside another window's calls.
+            ({ leaderboard, audio }) => windowsAgree([leaderboard.window_start, audio?.window_start])),
         apply: ({ value: { leaderboard, audio } }) => {
             const next = readRangeCheck(rangeCheck, leaderboard, audio?.species ?? null);
             if (next.status !== 'unavailable') domesticOffers.measured();
@@ -655,8 +807,12 @@
     let summaryUnavailable = $derived(summary === null && !summaryLoading);
     let queueStatus = $derived<ReadingStatus>(reviewReadingStatus);
     let countedQueue = $derived(canReview && queueStatus === 'ready' ? reviewReading : null);
-    let unresolvedCount = $derived<number | null>(
+    let birdUnresolvedCount = $derived<number | null>(
         countedQueue?.unresolvedCount ?? (typeof summary?.unresolved_count === 'number' ? summary.unresolved_count : null)
+    );
+    let gardenUnresolvedCount = $derived(gardenOwner ? gardenReviewTotal : 0);
+    let unresolvedCount = $derived<number | null>(
+        birdUnresolvedCount === null ? null : birdUnresolvedCount + gardenUnresolvedCount
     );
 
     // A guest's Today starts where the owner's shared history does when that is after their midnight.
@@ -714,11 +870,15 @@
         summaryLoader.invalidate();
         audioSummaryLoader.invalidate();
         reviewQueueLoader.invalidate();
+        gardenQueueLoader.invalidate();
         speciesChecksLoader.invalidate();
         reviewSessionRequest += 1;
+        gardenSessionRequest += 1;
+        gardenSessionOpen = false;
         void loadSummary();
         if (birdnetEnabled) void audioSummaryLoader.load();
         loadReviewQueue();
+        loadGardenQueue();
         loadSpeciesChecks();
         if (reviewSessionOpen) void refreshReviewSession();
     }
@@ -743,6 +903,8 @@
         canReview,
         queueStatus,
         queueTotal: reviewQueue.total,
+        gardenStatus: gardenOwner ? gardenReviewStatus : 'off',
+        gardenTotal: gardenOwner ? gardenReviewTotal : 0,
         checksStatus: checksView.status,
         checkCount: checksView.names.length
     }));
@@ -762,8 +924,9 @@
         daySafetyReading = startLiveReading({
             read: async () => {
                 loadReviewQueue();
+                loadGardenQueue();
                 await Promise.all([loadSummary(), canReview ? readSpeciesChecksOnce() : Promise.resolve(true)]);
-                return !dayReadFailed.summary && !dayReadFailed.checks && !dayReadFailed.queue;
+                return !dayReadFailed.summary && !dayReadFailed.checks && !dayReadFailed.queue && !dayReadFailed.gardenQueue;
             },
             live: () => detectionsStore.connected,
             pollMs: () => DAY_POLL_MS,
@@ -788,7 +951,7 @@
             quietMs: REFRESH_CADENCE_MS.liveSafetyRead,
             readAtStart: false
         });
-        return () => { stopFollowingHistory(); daySafetyReading?.stop(); dayAudioReading?.stop(); summaryLoader.dispose(); audioSummaryLoader.dispose(); reviewQueueLoader.dispose(); };
+        return () => { refreshDeskAfterReview.cancel(); refreshWalkthrough.cancel(); stopFollowingHistory(); daySafetyReading?.stop(); dayAudioReading?.stop(); summaryLoader.dispose(); audioSummaryLoader.dispose(); reviewQueueLoader.dispose(); gardenQueueLoader.dispose(); };
     });
 
     $effect(() => {
@@ -820,13 +983,13 @@
         untrack(() => { void loadSummary(); });
     });
 
-    // A Garden review here or elsewhere changes the log's rows; quick successive changes read once.
+    // A Garden review here or elsewhere changes the log's rows and waiting count; quick successive changes read once.
     let handledGardenHistory = gardenHistory.version;
     $effect(() => {
         const version = gardenHistory.version;
         if (version === handledGardenHistory || !gardenAvailable) return;
         handledGardenHistory = version;
-        const timer = setTimeout(() => { void loadSummary(); }, 350);
+        const timer = setTimeout(() => { void loadSummary(); loadGardenQueue(); }, 350);
         return () => clearTimeout(timer);
     });
 
@@ -834,6 +997,7 @@
         gardenHistory.invalidate();
         gardenViewer.close();
         void loadSummary();
+        loadGardenQueue();
         const message = $_('garden.batch_dismissed', { default: '{count, plural, one {# photo dismissed.} other {# photos dismissed.}}', values: { count: ids.length } });
         if (skipped > 0) {
             toastStore.warning(`${message} ${$_('garden.batch_skipped', { default: '{count, plural, one {# photo was unchanged because its review or availability changed.} other {# photos were unchanged because their review or availability changed.}}', values: { count: skipped } })}`);
@@ -848,7 +1012,7 @@
         if (version <= handledVisitMutation) return;
         handledVisitMutation = version;
         // An owner's correction can confirm a flagged species, so the range check is read again too.
-        const timeout = setTimeout(() => { void loadSummary(); loadSpeciesChecks(); }, 2000);
+        const timeout = setTimeout(() => { void loadSummary(); loadSpeciesChecks(); }, DETECTION_REFRESH_DEBOUNCE_MS);
         // Each read asks Frigate about every listed event, so a busy feeder reads this less often.
         // The owner's own decisions read it straight away.
         const queueTimeout = setTimeout(loadReviewQueue, Math.max(2000, lastReviewQueueRead + REVIEW_QUEUE_MIN_INTERVAL_MS - Date.now()));
@@ -905,10 +1069,11 @@
 
     // The desk's names are the server's, in the language each read asked in. What is on screen
     // stays until the new language's answers land; the newest read of each wins.
-    rereadOnLanguageChange(() => {
+    rereadWhenNamesChange(() => {
         void loadSummary();
         if (birdnetEnabled) void audioSummaryLoader.load();
         loadReviewQueue();
+        loadGardenQueue();
         loadSpeciesChecks();
     });
 
@@ -916,6 +1081,7 @@
         return pageRefreshAction.register(async () => {
             summaryLoading = true;
             notableRefreshKey += 1;
+            loadGardenQueue();
             loadSpeciesChecks({ retry: true });
             await Promise.all([
                 detectionsStore.loadInitial(),
@@ -933,8 +1099,7 @@
 
     /** A bird correction, exclusion or recount changes the day's total and the log's summaries. */
     function handleBirdsChanged(): void {
-        void loadSummary();
-        loadReviewQueue();
+        refreshDeskAfterReview.schedule();
         void detectionsStore.refreshAfterOwnerEdit();
     }
 </script>
@@ -949,7 +1114,7 @@
         speciesCount={summary ? windowSpeciesCount : null}
         unresolvedCount={unresolvedCount}
         additionalNewSpeciesCount={countedQueue?.additionalNewSpeciesCount ?? 0}
-        othersAwaitReview={canReview && ((needsCall.checks !== 'clear' && needsCall.checks !== 'off') || needsCall.visits !== 'clear')}
+        othersAwaitReview={canReview && ((needsCall.checks !== 'clear' && needsCall.checks !== 'off') || (needsCall.garden !== 'clear' && needsCall.garden !== 'off') || needsCall.visits !== 'clear')}
         audioCalls={audioSummary?.total ?? null}
         audioConfirmations={summary ? audioConfirmations : null}
         slots={daySlots}
@@ -979,10 +1144,16 @@
                 <ReviewQueueCard
                     queue={reviewQueue}
                     status={queueStatus}
+                    gardenVisits={gardenOwner ? gardenReviewVisits : []}
+                    gardenTotal={gardenOwner ? gardenReviewTotal : 0}
+                    gardenStatus={gardenOwner ? gardenReviewStatus : 'off'}
                     checks={checksView}
                     onretry={retryReviewQueue}
                     onreview={openRecord}
                     onreviewall={() => void openReviewSession()}
+                    ongardenreview={(visit) => gardenViewer.open(visit, undefined, gardenReviewWindow ? { ...gardenReviewWindow, status: 'needs_review' } : { status: 'needs_review' })}
+                    ongardenreviewall={() => void openGardenReviewSession()}
+                    onretrygarden={retryGardenQueue}
                     onopenchecks={() => onnavigate?.(speciesChecksLink(deskKind))}
                     onretrychecks={() => loadSpeciesChecks({ retry: true })}
                     onkept={speciesKept}
@@ -1004,6 +1175,7 @@
                 ongardenopen={(visit) => gardenViewer.open(visit)}
                 {gardenScope}
                 ongardencapture={(visit, capture, index) => gardenViewer.open(visit, { capture, index })}
+                ongardenplay={playGardenClip}
                 onretry={() => void loadSummary()}
                 canIdentify={canReview}
                 onselect={openRecord}
@@ -1083,12 +1255,13 @@
     <LazyModal loader={loadReviewQueueModal} onclose={closeReviewSession}>
         {#snippet children(ReviewQueueModal)}
             <ReviewQueueModal
+                bind:this={walkthrough}
                 onbirdschanged={handleBirdsChanged}
                 queue={fullQueue.items}
                 moreWaiting={fullQueue.remaining}
                 reasons={fullQueue.reasons}
-                onidentify={(detection, species, followUp) => whileWriting(detection, async () => {
-                    const undoToken = await identifyFromQueue(detection, species);
+                onidentify={(detection, species, followUp, modelId) => whileWriting(detection, async () => {
+                    const undoToken = await identifyFromQueue(detection, species, modelId);
                     await followUp?.(undoToken);
                     return undoToken;
                 })}
@@ -1117,9 +1290,28 @@
     bind:record={selectedEvent}
     bind:video
     bind:visit={openedVisit}
-    onViewSpecies={(species: string) => openSpecies(species)}
+    onViewSpecies={(species: string, scientificName?: string | null) => openSpecies(species, undefined, undefined, scientificName)}
     onbirdschanged={handleBirdsChanged}
+    onblock={blockFromRecord}
+    onundo={undoFromRecord}
+    onblocksettled={blockSettledFromRecord}
 />
+
+{#if gardenSessionOpen && gardenOwner}
+    <LazyModal loader={loadGardenReviewQueueModal} onclose={closeGardenReviewSession}>
+        {#snippet children(GardenReviewQueueModal)}
+            <GardenReviewQueueModal
+                visits={gardenSessionVisits}
+                moreWaiting={gardenSessionMoreWaiting}
+                setAside={Boolean(gardenViewer.capture || video)}
+                onclose={closeGardenReviewSession}
+                onchanged={() => { loadGardenQueue(); void loadSummary(); }}
+                onopenrecord={(visit) => gardenViewer.open(visit, undefined, gardenSessionWindow ? { ...gardenSessionWindow, status: 'needs_review' } : { status: 'needs_review' })}
+                onplay={playGardenClip}
+            />
+        {/snippet}
+    </LazyModal>
+{/if}
 
 {#if gardenViewer.capture && gardenAvailable}
     <LazyModal loader={loadGardenCaptureModal} onclose={() => gardenViewer.close()}>
@@ -1135,9 +1327,10 @@
                     groupError={gardenViewer.error}
                     onpage={(index) => void gardenViewer.page(index)}
                     onclose={() => gardenViewer.close()}
-                    onchanged={(next) => { gardenViewer.changed(next); void loadSummary(); }}
+                    onchanged={(next) => { gardenViewer.changed(next); void loadSummary(); loadGardenQueue(); }}
                     onselect={(capture) => (gardenViewer.capture = capture)}
                     ongroupdismissed={gardenGroupDismissed}
+                    onplay={(capture, title) => { gardenViewer.close(); playGardenClip(capture, title); }}
                 />
             {/if}
         {/snippet}
@@ -1147,7 +1340,7 @@
 {#if selectedSpecies}
     <LazyModal loader={loadSpeciesDetailModal} onclose={closeSpecies}>
         {#snippet children(SpeciesDetailModal)}
-            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies} ebirdSpeciesCode={selectedEbirdCode} ebirdNotableObservations={selectedNotableObservations} onclose={closeSpecies} />{/if}
+            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies} scientificName={selectedScientificName} ebirdSpeciesCode={selectedEbirdCode} ebirdNotableObservations={selectedNotableObservations} onclose={closeSpecies} />{/if}
         {/snippet}
     </LazyModal>
 {/if}

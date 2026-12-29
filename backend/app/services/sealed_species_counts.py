@@ -4,8 +4,9 @@ The Leaderboard and the species list count stored captures. After an age cleanup
 only its favourites and the newest few of each species, so those counts would fall. This gathers
 what the stored rows no longer hold, the way the species stats and the timeline already do:
 
-- a window takes a sealed day's total only when the whole day lies inside it, so a rolling window
-  that opens part way through a sealed day keeps that day's stored captures instead of its total;
+- a window takes a sealed day's total only when the whole day lies inside it, so a window that
+  opens part way through a sealed day, as one can for a viewer in another zone than the instance's,
+  keeps that day's stored captures instead of its total;
 - ``ranges`` names the sealed days a window took, and the caller leaves stored captures inside them
   out of its own counts, because the totals already include them;
 - a capture Frigate lost still counts on its live day.

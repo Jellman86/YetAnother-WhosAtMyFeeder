@@ -7,8 +7,13 @@ import { join, relative } from 'node:path';
 // these catch the same mistakes in markup that a scan only reaches once a section is opened.
 
 const SETTINGS_DIR = __dirname;
-// The Health tab's body lives in pages/Errors.svelte.
-const EXTRA_FILES = [join(__dirname, '../../pages/Settings.svelte'), join(__dirname, '../../pages/Errors.svelte')];
+// The Health tab's body lives in pages/Health.svelte and the parts under components/health.
+const HEALTH_PARTS_DIR = join(__dirname, '../health');
+const EXTRA_FILES = [
+    join(__dirname, '../../pages/Settings.svelte'),
+    join(__dirname, '../../pages/Health.svelte'),
+    ...readdirSync(HEALTH_PARTS_DIR).filter((entry) => entry.endsWith('.svelte')).map((entry) => join(HEALTH_PARTS_DIR, entry))
+];
 
 function settingsSources(dir = SETTINGS_DIR): string[] {
     const files: string[] = [];

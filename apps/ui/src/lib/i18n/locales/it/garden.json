@@ -173,6 +173,7 @@
     "play_clip": "Riproduci il clip di {name}",
     "play_clip_short": "Riproduci clip",
     "state_below_threshold": "Animale rilevato; specie sotto la soglia di denominazione",
+    "state_crop_too_small": "Da verificare. L’animale è troppo piccolo in questa foto per essere nominato in modo affidabile.",
     "state_domestic": "Nominato automaticamente come uccello domestico che allevi",
     "state_domestic_moved": "Spostato dagli uccelli come uccello domestico che allevi",
     "awaiting_check": "{count, plural, one {# cattura della fotocamera in attesa del controllo automatico} other {# catture della fotocamera in attesa del controllo automatico}}",
@@ -185,6 +186,7 @@
   "automatic_animal_manual": "Animale rilevato. La denominazione automatica è disattivata o questo risultato precedente attende una nuova verifica.",
   "automatic_below_threshold": "Sotto la soglia automatica. Spostato in Scartati; ripristina la foto per esaminarla.",
   "automatic_identity_unavailable": "Animale rilevato, ma il nome non è associabile al catalogo locale. Nessun nome automatico salvato.",
+  "automatic_crop_too_small": "È stato rilevato un animale, ma ci sono troppo pochi dettagli per identificarlo in modo affidabile. Controlla la foto e conferma o scarta l’acquisizione.",
   "automatic_location_required": "Animale rilevato. Imposta un paese in {place} per assegnargli automaticamente un nome.",
   "automatic_score": "Punteggio specie {score}%; soglia nome {threshold}%.",
   "automatic_uncertain_pending": "Questo risultato incerto precedente attende la verifica automatica aggiornata.",
@@ -206,7 +208,7 @@
   "visit_return_help": "Tornare in revisione non conferma nuovamente la presenza o la specie. Le foto scartate possono lasciare spazio a nuove acquisizioni.",
   "rename": {
     "search": "Cerca una specie animale",
-    "help": "Digita almeno due lettere del nome comune o scientifico, poi scegli una specie.",
+    "help": "Digita almeno due lettere, poi scegli una specie.",
     "search_failed": "Impossibile cercare le specie. Modifica la ricerca per riprovare.",
     "no_matches": "Nessuna specie animale corrispondente nel catalogo Garden.",
     "matches": "Specie animali corrispondenti",
@@ -215,7 +217,8 @@
     "revert": "Rimuovi la mia correzione della specie",
     "chosen_by_you": "Specie scelta da te",
     "pick": "Scegli una specie",
-    "chosen_by_owner": "Specie scelta dal proprietario"
+    "chosen_by_owner": "Specie scelta dal proprietario",
+    "confirm_and_save": "Conferma e salva specie"
   },
   "entry_dismiss_mixed": "Le catture qui hanno stati di revisione diversi. Scartale una alla volta.",
   "capture_link_unavailable": "Questa cattura del giardino non è più disponibile o non è condivisa qui.",
@@ -252,5 +255,20 @@
   "confidence_high": "Meno proposte",
   "naming_low": "Nomina di più",
   "naming_high": "Nomina di meno",
-  "capture_label": "Cattura del giardino"
+  "capture_label": "Cattura del giardino",
+  "confirmed_and_named": "Confermato e nominato come {name}.",
+  "second_opinion": {
+    "title": "Chiedi a un altro modello",
+    "help": "Non viene salvato nulla finché non scegli una specie.",
+    "ask_ai": "Chiedi all’IA",
+    "asking_ai": "Richiesta all’IA…",
+    "ask_whole": "Foto intera",
+    "ask_crop": "Ritaglio animale",
+    "checking": "Controllo foto…",
+    "running": "Controllo della foto con il modello selezionato…",
+    "failed": "Impossibile ottenere una seconda opinione. Riprova.",
+    "use_species": "Usa {name}",
+    "search_catalogue": "Cerca nel catalogo",
+    "no_candidates": "Nessuna specie animale suggerita da questa foto."
+  }
 }

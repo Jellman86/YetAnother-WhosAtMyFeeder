@@ -206,11 +206,19 @@ export async function undoReviewDecision(eventId: string, undoToken: string): Pr
 /**
  * Sets a detection's species. `shownCategoryName` is the identification the owner was looking at:
  * given, the server applies the change only while the detection still carries it, and otherwise
- * refuses with what it says now (IdentificationChangedError).
+ * refuses with what it says now (IdentificationChangedError). `modelId`, when set (for example,
+ * when applying a second-opinion result), records that model as the capture's provenance.
  */
-export async function updateDetectionSpecies(eventId: string, displayName: string, shownCategoryName?: string | null): Promise<UpdateDetectionResult> {
+export async function updateDetectionSpecies(
+    eventId: string,
+    displayName: string,
+    shownCategoryName?: string | null,
+    modelId?: string | null
+): Promise<UpdateDetectionResult> {
     const body: components['schemas']['UpdateDetectionRequest'] = { display_name: displayName };
     if (shownCategoryName) body.expected_category_name = shownCategoryName;
+    const normalizedModelId = typeof modelId === 'string' ? modelId.trim() : '';
+    if (normalizedModelId) body.model_id = normalizedModelId;
     const response = await apiFetch(`${API_BASE}/events/${encodeURIComponent(eventId)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },

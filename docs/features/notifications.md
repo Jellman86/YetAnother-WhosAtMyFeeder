@@ -32,11 +32,10 @@ Opening Settings restores the last detection and weather backfill results withou
 them again. A backfill observed running on that page announces its completion or failure once;
 returning to Settings or reloading it does not replay the result.
 
-For a support report, follow **Open Health** to the **Health** page and expand
-**Diagnostics export**. **Capture bundle** saves a snapshot; **Download without saving** exports
-one directly. Both request current server evidence, even with no browser errors. These actions
-require owner access and do not send a report automatically. A saved bundle retains its original
-capture time. See [Diagnostics](../troubleshooting/diagnostics.md#capture-current-evidence-for-a-report).
+For a support report, follow **Open Health** to the **Health** page and, under **System
+snapshot**, select **Generate fresh snapshot**. The server builds it when you ask, even with no
+browser errors; copy or download the JSON to attach it. It requires owner access and does not send
+a report automatically. See [Diagnostics](../troubleshooting/diagnostics.md#capture-current-evidence-for-a-report).
 
 ## Supported Platforms
 
@@ -190,6 +189,32 @@ You can choose channels for Garden alone instead. Bird filters, notification mod
 and the cooldown above apply to birds only. See
 [Send Garden notifications](garden-animals.md#send-garden-notifications) for when an
 alert is sent, what it contains and who can open its link.
+
+## Camera connection alerts
+
+Turn on **Camera offline alerts** (`NOTIFICATIONS__CAMERA_OFFLINE_ENABLED`) to be notified
+when Frigate stops receiving frames from a monitored camera. While disabled, YA-WAMF does
+not poll Frigate for camera connection alerts.
+
+- **How outages are detected:** YA-WAMF polls Frigate's `/api/stats` endpoint every 30 seconds
+  and checks `camera_fps` for your configured cameras (including Garden cameras when the
+  Garden animals beta is enabled, or every valid camera reported by Frigate when no camera
+  filter is configured).
+- **Grace window:** A camera must report `camera_fps == 0` continuously for at least
+  `camera_offline_grace_seconds` (default `120` seconds, allowed `30` to `3600`, environment
+  variable `NOTIFICATIONS__CAMERA_OFFLINE_GRACE_SECONDS`) before one alert is sent, so brief
+  RTSP reconnects do not trigger noise.
+- **False-alert guards:** Cameras that are intentionally disabled in Frigate, or cameras with
+  missing FPS readings, never trigger alerts. When Frigate itself is unreachable or reports
+  itself offline over MQTT, pending outage timers pause so a Frigate restart does not fire
+  false per-camera alerts.
+- **Recovery alerts:** When `camera_offline_notify_recovery` is enabled (on by default,
+  `NOTIFICATIONS__CAMERA_OFFLINE_NOTIFY_RECOVERY`), YA-WAMF sends one follow-up notification
+  when a previously alerted camera starts receiving frames again.
+- **Delivery:** Alerts go to every enabled and configured channel (Discord, Pushover,
+  Telegram, and email) and bypass bird species filters, confidence thresholds, audio-only
+  rules, bird notification cooldowns, and email end-only mode. When **Instance address** is
+  configured, alerts include a link to **Health**.
 
 ## How it Works
 

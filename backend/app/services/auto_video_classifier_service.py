@@ -23,6 +23,13 @@ from app.services.high_quality_snapshot_service import high_quality_snapshot_ser
 from app.services.hq_classification_refinement import crop_labels_disputing_full_frame
 from app.services import classifier_service as classifier_service_module
 from app.services.broadcaster import broadcaster
+from app.services.detection_presenter import resolve_notification_display_name
+from app.services.live_label_names import (
+    RunProgressStream,
+    chosen_first,
+    resolve_detection_label_names,
+    with_label_names,
+)
 from app.services.media_cache import media_cache
 from app.services.video_snapshot_service import reconcile_snapshot_identity, replace_video_snapshot
 from app.services.video_scene_cache import VideoSceneCache
@@ -50,7 +57,7 @@ from app.services.video_media_misses import VIDEO_MEDIA_MISS_REASONS, VideoMedia
 
 if TYPE_CHECKING:
     from app.repositories.detection_repository import Detection, VideoJobOrigin
-    from app.services.detection_service import NonBirdSaveRejection
+    from app.services.detection_service import NonBirdSaveRejection, OwnerRequestIdentity
 
 log = structlog.get_logger()
 
@@ -70,6 +77,8 @@ def decode_image_bytes(contents: bytes) -> Image.Image:
 
 
 MAX_PENDING_QUEUE = 1000
+# What an owner was looking at when they asked, for their latest requests; about 100 bytes each.
+MAX_REMEMBERED_REQUESTS = 2000
 # The durable queue is each capture's `video_classification_status`; the memory queue only holds
 # what runs next. Restore tops the memory queue up to this many jobs from the database, never to
 # its full capacity, so fresh captures and owner requests are never queued behind a reclaimed
@@ -364,6 +373,9 @@ class AutoVideoClassifierService:
         # physical event owner while preserving user-initiated fallback and
         # feedback semantics for the eventual result.
         self._manual_requested_ids: set[str] = set()
+        # What each visit was called when its owner asked for a reclassification. Outlives the
+        # marker above, which a finishing task clears before its own retry sets it again.
+        self._manual_request_identities: dict[str, "OwnerRequestIdentity"] = {}
         self._queue_lock = asyncio.Lock()
         self._processor_task: Optional[asyncio.Task] = None
         self._stale_task: Optional[asyncio.Task] = None
@@ -479,6 +491,7 @@ class AutoVideoClassifierService:
         self._pending_metadata.clear()
         self._active_metadata.clear()
         self._manual_requested_ids.clear()
+        self._manual_request_identities.clear()
         self._timeout_state = _empty_timeout_state()
         log.info("AutoVideoClassifierService stopped")
 
@@ -592,6 +605,7 @@ class AutoVideoClassifierService:
         self._pending_metadata.clear()
         self._active_metadata.clear()
         self._manual_requested_ids.clear()
+        self._manual_request_identities.clear()
 
         # Reset circuit breaker state
         self._reset_all_breakers()
@@ -1314,6 +1328,7 @@ class AutoVideoClassifierService:
         precheck_retry_attempt: int = 0,
         origin: VideoJobOrigin | None = None,
         captured_at_epoch: float | None = None,
+        requested_for: "OwnerRequestIdentity | None" = None,
     ) -> Literal["queued", "duplicate", "deferred", "full", "blocked"]:
         """
         Queue a video classification task.
@@ -1325,6 +1340,12 @@ class AutoVideoClassifierService:
         """
         async with self._queue_lock:
             self._cleanup_completed_tasks()
+            if requested_for is not None:
+                # Kept by age, not by who holds the job: a full queue leaves jobs to the database.
+                self._manual_request_identities.pop(frigate_event, None)
+                self._manual_request_identities[frigate_event] = requested_for
+                while len(self._manual_request_identities) > MAX_REMEMBERED_REQUESTS:
+                    self._manual_request_identities.pop(next(iter(self._manual_request_identities)))
             retry_tasks = (
                 self._precheck_retry_tasks.get(frigate_event),
                 self._worker_failure_retry_tasks.get(frigate_event),
@@ -2412,22 +2433,19 @@ class AutoVideoClassifierService:
                                 "top_score": float(frame_score),
                             }
                         )
-                    # Broadcast progress via SSE
-                    await broadcaster.broadcast(
+                    # Queued for SSE, so naming a label never holds up the next frame.
+                    progress_stream.publish(
                         {
-                            "type": "reclassification_progress",
-                            "data": {
-                                "event_id": frigate_event,
-                                "current_frame": current_frame,
-                                "total_frames": total_frames,
-                                "frame_score": frame_score,
-                                "top_label": top_label,
-                                "frame_thumb": frame_thumb,
-                                "frame_index": frame_index,
-                                "clip_total": clip_total,
-                                "model_name": model_name,
-                                "ram_usage": get_ram_usage_string(),
-                            },
+                            "event_id": frigate_event,
+                            "current_frame": current_frame,
+                            "total_frames": total_frames,
+                            "frame_score": frame_score,
+                            "top_label": top_label,
+                            "frame_thumb": frame_thumb,
+                            "frame_index": frame_index,
+                            "clip_total": clip_total,
+                            "model_name": model_name,
+                            "ram_usage": get_ram_usage_string(),
                         }
                     )
 
@@ -2466,19 +2484,21 @@ class AutoVideoClassifierService:
                         ]
                         input_context["event_target_label_source"] = target_source
                     video_scenes = VideoSceneCache()
-                    results = await asyncio.wait_for(
-                        self._classifier.classify_video_async(
-                            tmp_path,
-                            max_frames=settings.classification.video_classification_frames,
-                            progress_callback=progress_callback,
-                            camera_name=camera,
-                            input_context=input_context,
-                            propagate_worker_failure=True,
-                            diagnostics_callback=capture_video_diagnostics,
-                            scene_cache=video_scenes,
-                        ),
-                        timeout=timeout,
-                    )
+                    # Leaving sends every queued frame, so no outcome below can overtake one.
+                    async with RunProgressStream(broadcaster.broadcast) as progress_stream:
+                        results = await asyncio.wait_for(
+                            self._classifier.classify_video_async(
+                                tmp_path,
+                                max_frames=settings.classification.video_classification_frames,
+                                progress_callback=progress_callback,
+                                camera_name=camera,
+                                input_context=input_context,
+                                propagate_worker_failure=True,
+                                diagnostics_callback=capture_video_diagnostics,
+                                scene_cache=video_scenes,
+                            ),
+                            timeout=timeout,
+                        )
                 except asyncio.TimeoutError:
                     log.warning("Video classification timed out", event_id=frigate_event, timeout_seconds=timeout)
                     timeout_context = {
@@ -2743,11 +2763,15 @@ class AutoVideoClassifierService:
                     )
 
                     # Broadcast completion
+                    detection = await self._load_detection_for_notification(frigate_event)
+                    display_name = await resolve_notification_display_name(detection, db_factory=get_db)
                     await self._broadcast_reclassification_completed(
                         frigate_event,
                         results,
                         outcome="success",
                         photo_outcome=photo_outcome,
+                        display_name=display_name,
+                        detection=detection,
                     )
 
                     log.info(
@@ -3484,6 +3508,20 @@ class AutoVideoClassifierService:
             log.error("Failed to apply missing clip policy", event_id=frigate_event, error=str(e))
 
     @staticmethod
+    async def _load_detection_for_notification(frigate_event: str) -> object | None:
+        try:
+            async with get_db() as db:
+                return await DetectionRepository(db).get_by_frigate_event(frigate_event)
+        except Exception:
+            return None
+
+    @staticmethod
+    async def _resolve_notification_display_name(frigate_event: str) -> str | None:
+        """Read the saved detection and resolve its notification-localized display name."""
+        detection = await AutoVideoClassifierService._load_detection_for_notification(frigate_event)
+        return await resolve_notification_display_name(detection, db_factory=get_db)
+
+    @staticmethod
     async def _broadcast_reclassification_completed(
         frigate_event: str,
         results: list,
@@ -3492,11 +3530,14 @@ class AutoVideoClassifierService:
         reason: str | None = None,
         diagnostics: dict | None = None,
         photo_outcome: str | None = None,
+        display_name: str | None = None,
+        detection: object | None = None,
     ) -> None:
         """Publish an explicit terminal result for progress and notification clients."""
+        named_results = await with_label_names(results)
         data: dict = {
             "event_id": frigate_event,
-            "results": results,
+            "results": named_results,
             "outcome": outcome,
         }
         if photo_outcome:
@@ -3505,6 +3546,16 @@ class AutoVideoClassifierService:
             data["reason"] = reason
         if diagnostics:
             data["diagnostics"] = diagnostics
+        if display_name:
+            data["display_name"] = display_name
+        if detection is not None:
+            display_name_names = await resolve_detection_label_names(
+                detection,
+                named_results=named_results,
+                db_factory=get_db,
+            )
+            if display_name_names:
+                data["display_name_names"] = display_name_names
         await broadcaster.broadcast({"type": "reclassification_completed", "data": data})
 
     async def _update_status(
@@ -3582,6 +3633,25 @@ class AutoVideoClassifierService:
                             },
                         }
                     )
+            if updated and status in {"processing", "failed", "skipped", "cancelled"}:
+                from app.services.capture_diagnostics_service import capture_diagnostics_service
+
+                step_status = "info" if status == "processing" else ("error" if status == "failed" else "skipped")
+                await capture_diagnostics_service.record_step(
+                    "bird",
+                    frigate_event,
+                    stage="video",
+                    status=step_status,
+                    title=f"Video classification {status}",
+                    summary=error or f"Status transitioned to {status}",
+                    data={
+                        "status": status,
+                        "error": error,
+                        "origin": origin,
+                        "diagnostics": diagnostics,
+                    },
+                    db=db,
+                )
             return updated
 
     async def _persist_video_top_frames(
@@ -3630,7 +3700,11 @@ class AutoVideoClassifierService:
         compare_snapshot: bool = True,
     ) -> bool | None | NonBirdSaveRejection:
         """Save final results via DetectionService to handle intelligent overrides."""
-        from app.services.detection_service import DetectionService
+        from app.services.detection_service import (
+            UNKNOWN_REQUEST_IDENTITY,
+            DetectionService,
+            NonBirdSaveRejection,
+        )
 
         svc = DetectionService(self._classifier)
 
@@ -3649,6 +3723,7 @@ class AutoVideoClassifierService:
             video_diagnostics=video_diagnostics,
             manual_tagged=manual_tagged,
             compare_snapshot=compare_snapshot,
+            requested_for=self._manual_request_identities.get(frigate_event, UNKNOWN_REQUEST_IDENTITY),
         )
         if publish_completion:
             await video_classification_waiter.publish(
@@ -3660,6 +3735,36 @@ class AutoVideoClassifierService:
                 score=result.get("score") if usable_result else None,
                 error=None,
             )
+        from app.services.capture_diagnostics_service import capture_diagnostics_service
+
+        is_veto = isinstance(usable_result, NonBirdSaveRejection) or usable_result is False
+        duration_ms = None
+        if isinstance(video_diagnostics, dict):
+            raw_dur = video_diagnostics.get("duration_ms") or video_diagnostics.get("inference_ms")
+            if isinstance(raw_dur, (int, float)) and raw_dur >= 0:
+                duration_ms = float(raw_dur)
+        await capture_diagnostics_service.record_step(
+            "bird",
+            frigate_event,
+            stage="video",
+            status="veto" if is_veto else "ok",
+            title="Video classification completed",
+            summary=f"{result.get('label')} ({round(float(result.get('score') or 0.0) * 100, 1)}%)",
+            duration_ms=duration_ms,
+            data={
+                "label": result.get("label"),
+                "score": result.get("score"),
+                "provider": result.get("inference_provider"),
+                "backend": result.get("inference_backend"),
+                "model_id": result.get("model_id"),
+                "input_source": result.get("input_source"),
+                "frames_analyzed": (
+                    video_diagnostics.get("frames_analyzed") if isinstance(video_diagnostics, dict) else None
+                ),
+                "owner_requested": manual_tagged,
+                "accepted": bool(usable_result) and not isinstance(usable_result, NonBirdSaveRejection),
+            },
+        )
         return usable_result
         # _record_success is already called on completion in _process_event.
 
@@ -3856,11 +3961,15 @@ class AutoVideoClassifierService:
             score=top.get("score") if usable_result else None,
             error=None,
         )
+        detection = await self._load_detection_for_notification(frigate_event)
+        display_name = await resolve_notification_display_name(detection, db_factory=get_db)
         await self._broadcast_reclassification_completed(
             frigate_event,
-            results,
+            chosen_first(top, results),
             outcome="success",
             photo_outcome=photo_outcome,
+            display_name=display_name,
+            detection=detection,
         )
         log.info(
             "Snapshot fallback classification completed",
@@ -3921,6 +4030,17 @@ class AutoVideoClassifierService:
                     "reason": reason,
                 },
             }
+        )
+        from app.services.capture_diagnostics_service import capture_diagnostics_service
+
+        await capture_diagnostics_service.record_step(
+            "bird",
+            frigate_event,
+            stage="video",
+            status="fallback",
+            title="Video classification fell back to snapshot",
+            summary=f"Reason: {reason}",
+            data={"from": "video", "to": "snapshot", "reason": reason},
         )
         if jitter:
             # Bulk recovery can make many retained-clip misses converge on the

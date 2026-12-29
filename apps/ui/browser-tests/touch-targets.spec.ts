@@ -31,8 +31,6 @@ test(`navigation targets fit narrow phones and keep distinct hit regions (${text
     await page.route(url => url.pathname.startsWith('/api/'), async route => {
         if (new URL(route.request().url()).pathname === '/api/update-status') {
             await route.fulfill({ json: { update_available: false } });
-        } else if (new URL(route.request().url()).pathname === '/api/system-telemetry') {
-            await route.fulfill({ status: 503, json: { detail: 'Fixture telemetry unavailable' } });
         } else throw new Error(`Unexpected chrome fixture request: ${route.request().url()}`);
     });
     page.on('pageerror', error => { throw error; });
@@ -43,10 +41,9 @@ test(`navigation targets fit narrow phones and keep distinct hit regions (${text
     await expect(sidebar.getByRole('button', { name: 'Log out', exact: true })).toBeVisible();
     await targetSizes(sidebar.locator('button:visible'));
     await sidebar.getByRole('button', { name: 'English', exact: true }).click();
-    await targetSizes(sidebar.getByRole('menuitemradio'));
-    await sidebar.getByRole('menu').focus();
+    await targetSizes(sidebar.getByRole('option'));
     await page.keyboard.press('Escape');
-    await expect(sidebar.getByRole('menu')).toHaveCount(0);
+    await expect(sidebar.getByRole('listbox')).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath(`navigation-targets-320-${textSize}.png`), fullPage: true });
     await sidebar.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
@@ -141,7 +138,7 @@ test('Leaderboard span tabs clear the touch floor and run from day to total', as
     const spans = page.getByRole('group', { name: 'Time span' });
     await expect(spans).toBeVisible({ timeout: 15000 });
     const tabs = spans.getByRole('button');
-    await expect(tabs).toHaveText(['Today', 'Last 24 hours', 'Last 7 days', 'Last 30 days', 'All time'].map(name => new RegExp(name)));
+    await expect(tabs).toHaveText(['Today', 'Last 24 hours', 'Last 7 days', 'Last 30 days', 'All time', 'Custom'].map(name => new RegExp(name)));
     await expect(spans.getByRole('button', { name: /Last 30 days/ })).toHaveAttribute('aria-pressed', 'true');
     await targetSizes(tabs);
 });

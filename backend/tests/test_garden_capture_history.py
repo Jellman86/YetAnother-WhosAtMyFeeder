@@ -496,6 +496,27 @@ async def test_late_suggestion_cannot_overwrite_owner_identification_review():
 
 
 @pytest.mark.asyncio
+async def test_a_suggestion_saved_before_a_field_existed_can_still_be_replaced_and_reviewed():
+    """Its JSON has no automatic flag, which reading it fills in; that is not a change."""
+    await garden_capture_service.process(event())
+    async with get_db() as db:
+        repository = GardenRepository(db)
+        capture = (await repository.list("pending", 20, 0))[0]
+        capture = await repository.review(capture.id, "confirmed")
+        assert await repository.save_identification(capture, identification())
+
+        async def as_saved_earlier():
+            await db.execute("UPDATE garden_identifications SET result_json=json_remove(result_json,'$.automatic')")
+            await db.commit()
+            return await repository.get(capture.id)
+
+        assert await repository.save_identification(await as_saved_earlier(), identification())
+        older = await as_saved_earlier()
+        assert await repository.review_identification(capture.id, "accepted", expected=older.identification)
+        assert not await repository.review_identification(capture.id, "dismissed", expected=older.identification)
+
+
+@pytest.mark.asyncio
 async def test_species_confirmation_checks_the_current_photo_and_never_writes_birds(monkeypatch):
     await garden_capture_service.process(event())
     async with get_db() as db:

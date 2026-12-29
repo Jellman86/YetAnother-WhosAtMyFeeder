@@ -609,3 +609,32 @@ it('keeps localized common_name when an unlocalized SSE detection_updated arrive
         activateApiLanguage('en');
     }
 });
+
+it('never hands a page the stored English name of a capture the store does not hold', async () => {
+    const { activateApiLanguage } = await import('../i18n/api-language.svelte');
+    const { DetectionsStore } = await import('./detections.svelte');
+    const { withLiveFields } = await import('../utils/detection-sync');
+    const update = {
+        frigate_event: 'sse-ru-2', display_name: 'Dunnock', category_name: 'Prunella modularis',
+        scientific_name: 'Prunella modularis', common_name: 'Dunnock', taxa_id: 13988, score: 0.99,
+        detection_time: '2026-12-19T11:02:00Z', camera_name: 'birdcam', video_classification_status: 'completed'
+    } as Detection;
+    activateApiLanguage('ru');
+    try {
+        const store = new DetectionsStore();
+        store.updateDetection(update, { fromSse: true });
+
+        // The Explorer's own row, read in Russian, follows the update without losing its name.
+        const row = { ...update, common_name: 'Лесная завирушка', score: 0.9, video_classification_status: 'processing' } as Detection;
+        const shown = withLiveFields(row, store.getDetectionPatch('sse-ru-2'));
+        expect(shown.common_name).toBe('Лесная завирушка');
+        expect(shown.video_classification_status).toBe('completed');
+        // An open record follows the store's list instead.
+        expect(withLiveFields(row, store.detections[0]).common_name).toBe('Лесная завирушка');
+    } finally {
+        activateApiLanguage('en');
+    }
+    const english = new DetectionsStore();
+    english.updateDetection(update, { fromSse: true });
+    expect(english.getDetectionPatch('sse-ru-2')?.common_name).toBe('Dunnock');
+});

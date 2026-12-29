@@ -2,7 +2,7 @@
 <CommunityApplications>
   <!-- Repository overview shown in Community Applications. Markdown is supported. -->
   <Profile>
-YA-WAMF (Yet Another WhosAtMyFeeder) identifies the birds visiting your feeder from Frigate NVR events using local machine-learning models — no cloud required. It serves a real-time dashboard, correlates visual detections with BirdNET-Go audio, enriches species with iNaturalist taxonomy, and can send notifications.
+YA-WAMF (Yet Another WhosAtMyFeeder) identifies birds and garden wildlife from Frigate NVR events using local ONNX, OpenVINO, CUDA and TensorFlow Lite models with no cloud required. It serves a real-time dashboard, correlates visual detections with BirdNET-Go audio, enriches species from the IOC World Bird List, Catalogue of Life, eBird, Wikipedia and iNaturalist, and connects with Home Assistant and notifications.
 
 This repository provides the Unraid Community Applications template for the monolithic Docker image (`ghcr.io/jellman86/yawamf-monalithic`). It needs a reachable Frigate instance publishing events over MQTT.
 

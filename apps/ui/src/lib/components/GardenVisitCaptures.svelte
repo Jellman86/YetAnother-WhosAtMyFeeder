@@ -13,6 +13,7 @@
     import { formatTime } from '../utils/datetime';
     import { gardenCaptureFacts, gardenEntryText, gardenEntryView, type GardenVisit } from '../utils/garden-explorer';
     import { authStore } from '../stores/auth.svelte';
+    import { canWatchRecordVideo } from '../utils/record-access';
     import { GardenVisitCaptureList } from '../utils/garden-visit-capture-list.svelte';
     import type { GardenCaptureScope } from '../utils/garden-visit-viewer.svelte';
 
@@ -27,8 +28,9 @@
         /** Card grids float the captures above neighbouring cards without moving the grid. */
         floating?: boolean;
         onselect: (capture: GardenCapture, index: number) => void;
+        onplay?: (capture: GardenCapture, title: string) => void;
     }
-    let { visit, scope, layout = 'footer', floating = false, onselect }: Props = $props();
+    let { visit, scope, layout = 'footer', floating = false, onselect, onplay }: Props = $props();
     const uid = $props.id();
     const panelId = `${uid}-garden-captures`;
     let open = $state(false);
@@ -180,10 +182,23 @@
                                     {/if}
                                 </p>
                             </div>
-                            <div class="pointer-events-none relative z-10 min-w-10 text-right">
-                                {#if view.score !== null}
-                                    <span class="text-xs font-bold tabular-nums {scoreTone(view.score, Boolean(view.review))}">{Math.round(view.score * 100)}%</span>
+                            <div class="relative z-10 flex items-center justify-end gap-1">
+                                {#if onplay && canWatchRecordVideo(authStore) && capture.clip_event}
+                                    <button
+                                        type="button"
+                                        class="inline-flex h-11 w-11 items-center justify-center rounded-full text-muted transition-colors hover:bg-surface-raised hover:text-accent-ink focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus"
+                                        aria-label={$_('detection.play_video', { values: { species: `${text.title}, ${time}` } })}
+                                        onclick={(event) => { event.stopPropagation(); if (floating) panel?.hidePopover(); onplay?.(capture, text.title); }}
+                                        data-garden-visit-capture-play
+                                    >
+                                        <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>
+                                    </button>
                                 {/if}
+                                <div class="pointer-events-none min-w-10 text-right">
+                                    {#if view.score !== null}
+                                        <span class="text-xs font-bold tabular-nums {scoreTone(view.score, Boolean(view.review))}">{Math.round(view.score * 100)}%</span>
+                                    {/if}
+                                </div>
                             </div>
                         </li>
                     {/each}

@@ -26,6 +26,9 @@ async def clean_detections(monkeypatch):
     try:
         async with get_db() as db:
             await db.execute("DELETE FROM detections")
+            await db.execute("DELETE FROM species_daily_totals")
+            await db.execute("DELETE FROM daily_totals_days")
+            await db.execute("DELETE FROM lost_captures")
             await db.commit()
         yield
     finally:
@@ -311,3 +314,77 @@ async def test_additional_new_species_count_excludes_overlap_even_when_the_read_
     assert data["unresolved_count"] == 2
     assert data["additional_new_species_count"] == 2
     assert events(data) == ["outside"]
+
+
+@pytest.mark.asyncio
+async def test_single_day_burst_of_new_species_stays_as_one_review_queue_item():
+    """Six unconfirmed detections in one afternoon stay in review-queue as one entry (#1270)."""
+    await seed_established_species()
+    for index in range(6):
+        await seed(
+            f"siskin-{index}",
+            name="Pine Siskin",
+            scientific="Spinus pinus",
+            score=0.78,
+            age_hours=2 - index * 0.1,
+        )
+
+    data = await read_queue()
+
+    assert data["total"] == 1
+    assert data["unresolved_count"] == 0
+    assert data["additional_new_species_count"] == 1
+    assert events(data) == ["siskin-5"]
+    assert data["items"][0]["reason"] == "new_species"
+    assert data["items"][0]["species_sightings"] == 6
+
+
+@pytest.mark.asyncio
+async def test_review_queue_excludes_short_retention_regular_backed_by_daily_totals():
+    await seed_established_species()
+    await seed("finch-1", name="House Finch", scientific="Haemorhous mexicanus", score=0.92, age_hours=1)
+    async with get_db() as db:
+        await db.execute(
+            """
+            INSERT INTO daily_totals_days (day, sealed_at, complete)
+            VALUES (date('now', '-20 days'), datetime('now', '-13 days'), 1)
+            """
+        )
+        await db.execute(
+            """
+            INSERT INTO species_daily_totals (
+                day, species_key, species_id, taxa_id, scientific_name, common_name,
+                display_name, capture_count, visit_count
+            )
+            VALUES (
+                date('now', '-20 days'), 'species:999', 999, 1001, 'Haemorhous mexicanus',
+                'House Finch', 'House Finch', 12, 4
+            )
+            """
+        )
+        await db.commit()
+
+    data = await read_queue()
+
+    assert data["total"] == 0
+    assert data["items"] == []
+
+
+@pytest.mark.asyncio
+async def test_noncanonical_substring_label_is_queued_as_unknown_not_new_species():
+    """Non-canonical labels like 'Finches and allies' never enter the new-species queue."""
+    await seed_established_species()
+    await seed("sub-1", name="Finches and allies", category="Finches and allies", score=0.95, scientific=None)
+    await seed("sub-2", name="Rare Finch", category="Finches and allies", score=0.95, scientific=None)
+
+    data = await read_queue()
+
+    assert data["total"] == 2
+    assert data["unresolved_count"] == 2
+    assert data["additional_new_species_count"] == 0
+    assert {item["reason"] for item in data["items"]} == {"unknown_species"}
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        new_species_res = await client.get("/api/events/new-species")
+    assert new_species_res.status_code == 200
+    assert new_species_res.json()["items"] == []

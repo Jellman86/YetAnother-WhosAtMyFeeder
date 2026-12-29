@@ -42,6 +42,7 @@
   "group_yesterday": "昨日",
   "group_older": "それ以前",
   "count_events": "{count, plural, other {件の通知}}",
+  "count_jobs": "{count, plural, other {件のジョブ}}",
   "count_unread": "未読",
   "empty_title": "まだ何も起きていません",
   "empty_body": "分類器が名前を付けた訪問と、実行中のバックグラウンド処理が、新しいものから順にここに表示されます。",
@@ -54,6 +55,8 @@
   "filter_group": "通知を絞り込む",
   "count_unread_unit": "{count, plural, other {未読}}",
   "cleared": "{count, plural, other {# 件の通知を消去しました。}}",
+  "cleared_jobs": "{count, plural, other {# 件の完了済みジョブを消去しました。}}",
+  "cleared_notifications_and_jobs": "{notifications, plural, other {# 件の通知}}と {jobs, plural, other {# 件の完了済みジョブ}}を消去しました。",
   "owner_only_note": "バックグラウンドの処理、状態やシステムのイベントはあなたにだけ表示され、訪問者には表示されません。",
   "system_health_cause": {
     "mqtt_down": "MQTT ブローカーに接続されていないため、新しい検出が届きません。",

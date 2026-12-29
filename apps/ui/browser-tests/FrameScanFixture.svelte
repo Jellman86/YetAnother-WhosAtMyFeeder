@@ -65,8 +65,6 @@
         strategy: 'video',
         currentFrame: read,
         totalFrames: total,
-        frameIndex: read,
-        clipTotal: total,
         frameResults: Array.from({ length: read }, (_, index) => ({ score: scoreAt(index), label: labelAt(index) })),
         status: read >= total ? 'completed' : 'running',
         startedAt: 0,
@@ -113,8 +111,6 @@
     <DetectionRow detection={lastRow} />
 </section>
 
-{#each ['compact', 'detail', 'overlay'] as const as variant (variant)}
-    <section data-fixture={variant} class="w-full max-w-md">
-        <FrameScanRibbon {progress} {variant} />
-    </section>
-{/each}
+<section data-fixture="overlay" class="w-full max-w-md">
+    <FrameScanRibbon {progress} variant="overlay" />
+</section>

@@ -35,6 +35,7 @@
         type AudioSpeciesLeaderboardItem,
         type DetectionsActivityHeatmapResponse,
         type DetectionsTimelineSpanResponse,
+        type LeaderboardDateRange,
         type LeaderboardSpan,
         type SpeciesInfo
     } from '../api';
@@ -46,6 +47,7 @@
     import { loadSpeciesDetailModal } from '../components/lazy-dialogs';
     import { rowFigureFor } from '../leaderboard/row-figure';
     import { defaultLeaderboardChartPreferences } from '../leaderboard/chart-defaults';
+    import { timelineTooltipFooter } from '../leaderboard/timeline-tooltip';
     import { buildLeaderboardAnalysisPromptConfig } from '../leaderboard/analysis-config';
     import {
         activityTimestampForMode,
@@ -72,6 +74,8 @@
     import { displayDistance } from '../utils/display-distance.svelte';
     import { logger } from '../utils/logger';
     import { toLocalYMD } from '../utils/date-only';
+    import { defaultCustomDateRange, validateCustomDateRange } from '../utils/custom-date-range';
+    import { msUntilNextLocalMidnight } from './audio-history-window';
     import { _, locale } from 'svelte-i18n';
     import { apiLanguage } from '../i18n/api-language.svelte';
     import { refreshCoordinator } from '../stores/refresh_coordinator.svelte';
@@ -85,7 +89,8 @@
     import { standingSpecies } from '../leaderboard/standing';
     import { pictureInLanguage, prunePictureCache } from '../utils/species-picture-cache';
     import { heardFor, heardLookup, needsSpeciesCheck, parseSpeciesPageLink } from '../leaderboard/species-checks';
-    import { shortenedWindowStart, trendGap, windowsAgree, type WindowMismatch, type WindowReading } from '../leaderboard/period';
+    import { readLeaderboardCustomRange, readLeaderboardSpan, saveLeaderboardCustomRange, saveLeaderboardSpan } from '../leaderboard/span-preference';
+    import { leaderboardPeriodKey, opensOnTheClock, shortenedWindowStart, trendGap, windowsAgree, type WindowMismatch, type WindowReading } from '../leaderboard/period';
     import { HEATMAP_SPECIES_CHOICES, busiestHourOfDay, keptHeatmapChoice, weekdayHourTable } from '../leaderboard/heatmap';
     import ActivityHeatmap from '../components/ActivityHeatmap.svelte';
     import HeatmapSpeciesChips from '../components/HeatmapSpeciesChips.svelte';
@@ -148,14 +153,63 @@
     let error = $state<string | null>(null);
     // A link can ask for a window and for the checks card, as the Dashboard's "Needs your call" does.
     const pageLink = parseSpeciesPageLink(window.location.search, window.location.hash);
-    let span = $state<LeaderboardSpan>(pageLink.span ?? 'month');
+    let span = $state<NonNullable<LeaderboardSpan>>(pageLink.span ?? readLeaderboardSpan());
+    const initialCustomRange = pageLink.customRange ?? readLeaderboardCustomRange();
+    let customStartDate = $state(initialCustomRange?.start ?? '');
+    let customEndDate = $state(initialCustomRange?.end ?? '');
+    const customRangeState = $derived(validateCustomDateRange(customStartDate, customEndDate));
+    const activeCustomRange = $derived(
+        span === 'custom' && customRangeState.status === 'valid' ? customRangeState.range : null
+    );
+    const selectedPeriodKey = $derived(leaderboardPeriodKey(span, activeCustomRange));
+    let viewerToday = $state(new Date());
+    $effect(() => {
+        void viewerToday;
+        const timer = setTimeout(() => { viewerToday = new Date(); }, msUntilNextLocalMidnight(new Date()) + 1000);
+        return () => clearTimeout(timer);
+    });
+    const todayYmd = $derived(toLocalYMD(viewerToday));
+
+    function chooseSpan(next: NonNullable<LeaderboardSpan>): void {
+        if (next === 'custom' && !customStartDate && !customEndDate) {
+            const defaults = defaultCustomDateRange(viewerToday);
+            customStartDate = defaults.start;
+            customEndDate = defaults.end;
+            saveLeaderboardCustomRange(defaults);
+        }
+        span = next;
+        if (next === 'custom') {
+            const check = validateCustomDateRange(customStartDate, customEndDate);
+            if (check.status === 'valid') {
+                saveLeaderboardCustomRange(check.range);
+                saveLeaderboardSpan(next);
+            }
+        } else {
+            saveLeaderboardSpan(next);
+        }
+    }
+
+    function updateCustomDates(next: { start?: string; end?: string }): void {
+        if (next.start !== undefined) customStartDate = next.start;
+        if (next.end !== undefined) customEndDate = next.end;
+        const check = validateCustomDateRange(customStartDate, customEndDate);
+        if (check.status === 'valid') {
+            saveLeaderboardCustomRange(check.range);
+            if (span === 'custom') saveLeaderboardSpan('custom');
+        }
+    }
+
     // The period the rows on screen were counted over. Until a newly chosen period answers, the old
     // rows keep the name they were counted under rather than borrowing the new one.
     let loadedSpan = $state<LeaderboardSpan | null>(null);
+    let loadedPeriodKey = $state<string | null>(null);
+    let loadedCustomRange = $state<LeaderboardDateRange | null>(null);
     let shownSpan = $derived(loadedSpan ?? span);
     let leaderboardWindow = $state<{ start: string; end: string } | null>(null);
     // Today's start as the rankings on screen counted it, which every overlay must share.
     let acceptedTodayStart = $derived(loadedSpan === 'today' ? (leaderboardWindow?.start ?? null) : null);
+    // The start of any period that opens where the clock turns, which the species grid must share.
+    let acceptedClockStart = $derived(opensOnTheClock(loadedSpan) ? (leaderboardWindow?.start ?? null) : null);
     let historyStart = $state<string | null>(null);
     let countsAreVisits = $state(false);
     let previousWindowComplete = $state(false);
@@ -218,7 +272,8 @@
         { value: 'day', label: $_('leaderboard.sort_by_day') },
         { value: 'week', label: $_('leaderboard.sort_by_week') },
         { value: 'month', label: $_('leaderboard.sort_by_month') },
-        { value: 'all', label: $_('leaderboard.sort_by_total') }
+        { value: 'all', label: $_('leaderboard.sort_by_total') },
+        { value: 'custom', label: $_('events.filters.custom', { default: 'Custom' }) }
     ]);
     const sourceOptions = $derived<{ value: SourceMode; label: string }[]>([
         { value: 'seen', label: $_('leaderboard.source_seen', { default: 'Seen' }) },
@@ -226,6 +281,15 @@
         { value: 'both', label: $_('leaderboard.source_both', { default: 'Both' }) }
     ]);
     let selectedSpecies = $state<string | null>(null);
+    // Names the species for the dialog even when it was only ever heard, and finds its row after a rename.
+    let selectedScientificName = $state<string | null>(null);
+
+    function openSpecies(name: string, scientificName?: string | null): void {
+        selectedSpecies = name;
+        selectedScientificName = scientificName
+            ?? leaderboardRows.find((row) => row.species === name)?.scientific_name
+            ?? null;
+    }
     /** The flagged species the owner opened the check sheet on, or null when it is closed. */
     let checkStart = $state<string | null>(null);
     let timeline = $state.raw<DetectionsTimelineSpanResponse | null>(null);
@@ -362,23 +426,34 @@
     // This feeder's own photograph of each leading species, fetched beside the standings and
     // never blocking them; a species without one shows its reference image, labelled.
     let portraits = $state.raw<LeaderboardPortrait[]>([]);
+    let portraitsRequestGeneration = 0;
     $effect(() => {
-        // Asked for the period on screen, and for Today the midnight its rankings counted from.
+        // Asked for the selected period once its rankings have committed, and for Today the midnight
+        // its rankings counted from. Switching span or custom dates aborts any in-flight portraits for the old period.
+        const selectedSpan = span;
+        const selectedKey = selectedPeriodKey;
         const requestedSpan = loadedSpan;
+        const requestedKey = loadedPeriodKey;
+        const requestedRange = loadedCustomRange;
         const todayStart = acceptedTodayStart;
         const publicVersion = authStore.isGuest ? detectionsStore.publicHistoryVersion : 0;
         void publicVersion;
+        const requestGeneration = ++portraitsRequestGeneration;
+        if (requestedSpan === null) {
+            portraits = [];
+            return;
+        }
+        if (requestedSpan !== selectedSpan || requestedKey !== selectedKey) return;
         portraits = [];
-        if (requestedSpan === null) return;
         const controller = new AbortController();
-        void fetchLeaderboardPortraits(requestedSpan, controller.signal, RANKING_PORTRAITS)
+        void fetchLeaderboardPortraits(requestedSpan, controller.signal, RANKING_PORTRAITS, requestedRange ?? undefined)
             .then((response) => {
-                if (controller.signal.aborted) return;
+                if (controller.signal.aborted || requestGeneration !== portraitsRequestGeneration || span !== requestedSpan || selectedPeriodKey !== requestedKey) return;
                 // Photographs chosen for another day are left out rather than shown under this one.
                 portraits = todayStart && !windowsAgree([todayStart, response.window_start]) ? [] : response.portraits;
             })
             .catch((error) => {
-                if (controller.signal.aborted) return;
+                if (controller.signal.aborted || requestGeneration !== portraitsRequestGeneration) return;
                 logger.warn('Leaderboard portraits unavailable', { message: getErrorMessage(error) });
             });
         return () => controller.abort();
@@ -422,12 +497,12 @@
     const WALL_FIELDS = 'frigate_event,detection_time,display_name,score,camera_name,has_clip,has_snapshot,is_hidden,observation_source,scientific_name,taxa_id';
     // A guest's photographs share the request budget with everything else the page asks for.
     const GUEST_WALL_TILES = 24;
-    // The captures are kept with the span they were fetched for, so a wall never shows one window
+    // The captures are kept with the period they were fetched for, so a wall never shows one window
     // under another's heading while the next load is in flight.
-    let wallFetched = $state.raw<{ span: LeaderboardSpan | null; detections: Detection[] }>({ span: null, detections: [] });
+    let wallFetched = $state.raw<{ span: LeaderboardSpan | null; periodKey: string | null; detections: Detection[] }>({ span: null, periodKey: null, detections: [] });
     // Dates select whole days, so the captures are cut to the window's own start and end.
     let wallDetections = $derived.by(() => {
-        if (wallFetched.span !== loadedSpan) return [];
+        if (wallFetched.span !== loadedSpan || wallFetched.periodKey !== loadedPeriodKey) return [];
         const start = leaderboardWindow ? Date.parse(leaderboardWindow.start) : Number.NaN;
         const end = leaderboardWindow ? Date.parse(leaderboardWindow.end) : Number.NaN;
         if (Number.isNaN(start) || Number.isNaN(end)) return wallFetched.detections;
@@ -440,19 +515,26 @@
     // too quiet for a wall must not push the page about with a placeholder.
     let wallLoading = $state(true);
     let wallLoadGeneration = $state(0);
+    let wallRequestGeneration = 0;
     $effect(() => {
-        // The wall shows the window the rankings beside it counted, and changes when they do.
+        // The wall shows the selected window once its rankings have committed; switching span or custom
+        // dates aborts any in-flight capture fetch for the old period instead of letting it land late.
+        const selectedSpan = span;
+        const selectedKey = selectedPeriodKey;
         const requestedSpan = loadedSpan;
+        const requestedKey = loadedPeriodKey;
         const range = leaderboardWindow;
         const publicVersion = authStore.isGuest ? detectionsStore.publicHistoryVersion : 0;
         void publicVersion;
-        if (requestedSpan === null || (requestedSpan !== 'all' && range === null)) {
+        const requestGeneration = ++wallRequestGeneration;
+        if (requestedSpan === null || requestedSpan !== selectedSpan || requestedKey !== selectedKey || (requestedSpan !== 'all' && range === null)) {
             wallLoading = true;
             return;
         }
         const controller = new AbortController();
+        const isCurrent = () => !controller.signal.aborted && requestGeneration === wallRequestGeneration && span === requestedSpan && selectedPeriodKey === requestedKey;
         wallLoading = true;
-        if (authStore.isGuest) wallFetched = { span: requestedSpan, detections: [] };
+        if (authStore.isGuest) wallFetched = { span: requestedSpan, periodKey: requestedKey, detections: [] };
         void fetchEvents({
             limit: WALL_CAPTURES,
             fields: WALL_FIELDS,
@@ -462,18 +544,18 @@
             signal: controller.signal
         })
             .then((response) => {
-                if (!controller.signal.aborted) {
-                    wallFetched = { span: requestedSpan, detections: response };
+                if (isCurrent()) {
+                    wallFetched = { span: requestedSpan, periodKey: requestedKey, detections: response };
                     wallLoadGeneration += 1;
                 }
             })
             .catch((error) => {
-                if (controller.signal.aborted) return;
-                wallFetched = { span: requestedSpan, detections: [] };
+                if (!isCurrent()) return;
+                wallFetched = { span: requestedSpan, periodKey: requestedKey, detections: [] };
                 logger.warn('Leaderboard wall unavailable', { message: getErrorMessage(error) });
             })
             .finally(() => {
-                if (!controller.signal.aborted) wallLoading = false;
+                if (isCurrent()) wallLoading = false;
             });
         return () => controller.abort();
     });
@@ -598,15 +680,16 @@
     let speciesHeatmap = $state.raw<DetectionsActivityHeatmapResponse | null>(null);
     let speciesHeatmapLoading = $state(false);
     let speciesHeatmapFailed = $state(false);
-    // The period (and for Today the day) the rankings on screen count, and the one the species grid
-    // was drawn for: a grid of another period is never shown, not even dimmed, under this one.
-    let heatmapPeriod = $derived(`${loadedSpan ?? ''}|${acceptedTodayStart ?? ''}`);
+    // The period, and the start it was counted from, of the rankings on screen, and the one the species
+    // grid was drawn for: a grid of another period is never shown, not even dimmed, under this one.
+    let heatmapPeriod = $derived(`${loadedPeriodKey ?? ''}|${acceptedClockStart ?? ''}`);
     let speciesHeatmapPeriod = $state<string | null>(null);
     let currentSpeciesHeatmap = $derived(speciesHeatmapPeriod === heatmapPeriod ? speciesHeatmap : null);
     $effect(() => {
         const requested = heatmapSpecies;
         const requestedSpan = loadedSpan;
-        const todayStart = acceptedTodayStart;
+        const requestedRange = loadedCustomRange;
+        const boardStart = acceptedClockStart;
         const period = heatmapPeriod;
         if (!requested || requestedSpan === null) {
             speciesHeatmapLoading = false;
@@ -616,14 +699,16 @@
         const controller = new AbortController();
         speciesHeatmapLoading = true;
         speciesHeatmapFailed = false;
-        fetchDetectionsActivityHeatmapSpan(requestedSpan, controller.signal, requested)
+        fetchDetectionsActivityHeatmapSpan(requestedSpan, controller.signal, requested, requestedRange ?? undefined)
             .then((response) => {
                 if (controller.signal.aborted) return;
                 speciesHeatmapLoading = false;
-                // A grid for another day is not this day's: it is reported unavailable, not shown.
-                if (todayStart && !windowsAgree([todayStart, response.window_start])) {
+                // The clock turned since the rankings were read: the grid is not theirs, so it is not
+                // shown, and the whole board is read again, which asks for this grid again with it.
+                if (boardStart && !windowsAgree([boardStart, response.window_start])) {
                     speciesHeatmap = null;
                     speciesHeatmapFailed = true;
+                    void loadLeaderboard();
                     return;
                 }
                 speciesHeatmap = response;
@@ -663,7 +748,7 @@
             const heard = heardFor(item, map);
             if (heard) {
                 if (heard.scientific_name) usedAudioKeys.add(`sci:${heard.scientific_name.toLowerCase()}`);
-                if (heard.species) usedAudioKeys.add(`nm:${heard.species.toLowerCase()}`);
+                else if (heard.species) usedAudioKeys.add(`nm:${heard.species.toLowerCase()}`);
             }
             return {
                 ...item,
@@ -682,7 +767,7 @@
         if (birdnetEnabled && mode !== 'seen') {
             for (const a of audioSpecies) {
                 const sciKey = a.scientific_name ? `sci:${a.scientific_name.toLowerCase()}` : null;
-                const nmKey = a.species ? `nm:${a.species.toLowerCase()}` : null;
+                const nmKey = !sciKey && a.species ? `nm:${a.species.toLowerCase()}` : null;
                 if ((sciKey && usedAudioKeys.has(sciKey)) || (nmKey && usedAudioKeys.has(nmKey))) continue;
                 if (!includeUnknownBird && a.species === 'Unknown Bird') continue;
                 rows.push({
@@ -709,7 +794,7 @@
                     audio_only: true
                 });
                 if (sciKey) usedAudioKeys.add(sciKey);
-                if (nmKey) usedAudioKeys.add(nmKey);
+                else if (nmKey) usedAudioKeys.add(nmKey);
             }
         }
 
@@ -732,14 +817,24 @@
 
     onDestroy(() => {
         leaderboardLoadGeneration += 1;
+        portraitsRequestGeneration += 1;
+        wallRequestGeneration += 1;
         leaderboardAbortController?.abort();
         dropTimelineRead();
         speciesInfoAbortController.abort();
     });
 
-    // Read again for another period or another language: the rankings carry the server's names.
+    // Read again for another period, custom range, language or species name: the rankings carry the server's names.
     $effect(() => {
-        const _deps = [span, apiLanguage.current];
+        const _deps = [span, activeCustomRange?.start ?? '', activeCustomRange?.end ?? '', apiLanguage.current, apiLanguage.renames];
+        if (span === 'custom' && !activeCustomRange) {
+            leaderboardLoadGeneration += 1;
+            leaderboardAbortController?.abort();
+            leaderboardAbortController = null;
+            dropTimelineRead();
+            loading = false;
+            return;
+        }
         void loadLeaderboard();
     });
 
@@ -754,6 +849,8 @@
             refreshHeight = pageElement?.getBoundingClientRect().height ?? 0;
             species = [];
             audioSpecies = [];
+            portraits = [];
+            wallFetched = { span: null, periodKey: null, detections: [] };
             timeline = null;
             chartedCompareSpecies = null;
             leaderboardWindow = null;
@@ -825,21 +922,28 @@
         return pickCompareSpecies(rows, includeUnknownBird);
     }
 
-    // A Today load sent either side of midnight can be answered for two different days; it is asked
-    // again, at most this many times, rather than summing or charting the two as one.
-    const MAX_TODAY_RELOADS = 2;
+    // A load sent either side of midnight can be answered for two different days, for Today and for the
+    // 7 or 30 days that end with it, and the last 24 hours turn with the hour; it is asked again, at most this many times, rather than summing
+    // or charting the two as one.
+    const MAX_DAY_RELOADS = 2;
 
     function loadLeaderboard(): Promise<void> {
         return loadLeaderboardAttempt(0);
     }
 
     async function loadLeaderboardAttempt(attempt: number): Promise<void> {
+        const requestedSpan = span;
+        const requestedCustom = requestedSpan === 'custom' ? activeCustomRange : null;
+        if (requestedSpan === 'custom' && !requestedCustom) return;
+        const requestedRange: LeaderboardDateRange | undefined = requestedCustom
+            ? { startDate: requestedCustom.start, endDate: requestedCustom.end }
+            : undefined;
+        const requestedKey = leaderboardPeriodKey(requestedSpan, requestedCustom);
         leaderboardAbortController?.abort();
         dropTimelineRead();
         const controller = new AbortController();
         leaderboardAbortController = controller;
         const loadGeneration = ++leaderboardLoadGeneration;
-        const requestedSpan = span;
         const superseded = () => loadGeneration !== leaderboardLoadGeneration || controller.signal.aborted;
         loading = true;
         error = null;
@@ -847,15 +951,15 @@
         // answered for one window, and are then replaced together: today's visits beside thirty days
         // of calls, or old rows under new dates, would read as one count.
         const [rankingResult, audioResult] = await Promise.allSettled([
-            fetchLeaderboardSpecies(requestedSpan, controller.signal),
-            birdnetEnabled ? fetchAudioSpeciesLeaderboard(requestedSpan, controller.signal) : Promise.resolve(null)
+            fetchLeaderboardSpecies(requestedSpan, controller.signal, requestedRange),
+            birdnetEnabled ? fetchAudioSpeciesLeaderboard(requestedSpan, controller.signal, requestedRange) : Promise.resolve(null)
         ]);
         if (superseded()) return;
         const rankingStart = rankingResult.status === 'fulfilled' ? rankingResult.value.window_start : null;
         const audioStart = audioResult.status === 'fulfilled' ? audioResult.value?.window_start : null;
-        if (requestedSpan === 'today' && !windowsAgree([rankingStart, audioStart])) {
-            if (attempt < MAX_TODAY_RELOADS) return loadLeaderboardAttempt(attempt + 1);
-            refuseStraddledToday(loadGeneration);
+        if (opensOnTheClock(requestedSpan) && !windowsAgree([rankingStart, audioStart])) {
+            if (attempt < MAX_DAY_RELOADS) return loadLeaderboardAttempt(attempt + 1);
+            refuseStraddledDay(loadGeneration);
             return;
         }
 
@@ -867,6 +971,8 @@
             countsAreVisits = windowCountsAreVisits(response);
             species = mapWindowSpecies(response, countsAreVisits, !allTime);
             loadedSpan = requestedSpan;
+            loadedPeriodKey = requestedKey;
+            loadedCustomRange = requestedRange ?? null;
             leaderboardWindow = allTime ? null : { start: response.window_start, end: response.window_end };
             historyStart = allTime ? null : (response.history_start ?? null);
             previousWindowComplete = response.previous_window_complete ?? false;
@@ -881,6 +987,8 @@
             error = $_('leaderboard.load_failed');
             species = [];
             loadedSpan = requestedSpan;
+            loadedPeriodKey = requestedKey;
+            loadedCustomRange = requestedRange ?? null;
             leaderboardWindow = null;
             if (isTransientRequestError(rankingResult.reason)) {
                 logger.warn('Leaderboard species fetch failed (transient)', {
@@ -929,9 +1037,10 @@
             fetchDetectionsTimelineSpan(requestedSpan, {
                 includeWeather: true,
                 compareSpecies,
+                ...requestedRange,
                 signal: controller.signal
             }),
-            fetchDetectionsActivityHeatmapSpan(requestedSpan, controller.signal)
+            fetchDetectionsActivityHeatmapSpan(requestedSpan, controller.signal, undefined, requestedRange)
         ]);
         if (superseded()) return;
         const chartStarts = [
@@ -939,9 +1048,9 @@
             timelineResult.status === 'fulfilled' ? timelineResult.value.window_start : null,
             heatmapResult.status === 'fulfilled' ? heatmapResult.value.window_start : null
         ];
-        if (requestedSpan === 'today' && !windowsAgree(chartStarts)) {
-            if (attempt < MAX_TODAY_RELOADS) return loadLeaderboardAttempt(attempt + 1);
-            // Charts of another period or day are taken down, not left beside today's rankings.
+        if (opensOnTheClock(requestedSpan) && !windowsAgree(chartStarts)) {
+            if (attempt < MAX_DAY_RELOADS) return loadLeaderboardAttempt(attempt + 1);
+            // Charts of another period or day are taken down, not left beside these rankings.
             timeline = null;
             activityHeatmap = null;
             chartsDayChanged = true;
@@ -963,9 +1072,9 @@
     }
 
     /** Midnight passed during every try: what was on screen stays, with a way to count the new day. */
-    function refuseStraddledToday(loadGeneration: number): void {
+    function refuseStraddledDay(loadGeneration: number): void {
         error = $_('leaderboard.today_changed', { default: 'The day changed while the Leaderboard was loading, so nothing new is shown. Retry to count the new day.' });
-        logger.warn('Leaderboard Today answered for two days', { attempts: MAX_TODAY_RELOADS + 1 });
+        logger.warn('Leaderboard answered for two days', { attempts: MAX_DAY_RELOADS + 1 });
         if (loadGeneration === leaderboardLoadGeneration) {
             loading = false;
             leaderboardAbortController = null;
@@ -1044,17 +1153,23 @@
         const controller = new AbortController();
         timelineAbortController = controller;
         const requestedSpan = loadedSpan ?? span;
+        const requestedRange = loadedCustomRange;
         const refillWritesBefore = refillWritesSettled;
         let result: PromiseSettledResult<DetectionsTimelineSpanResponse>;
         try {
-            const value = await fetchDetectionsTimelineSpan(requestedSpan, { includeWeather: true, compareSpecies, signal: controller.signal });
+            const value = await fetchDetectionsTimelineSpan(requestedSpan, {
+                includeWeather: true,
+                compareSpecies,
+                ...(requestedRange ?? {}),
+                signal: controller.signal
+            });
             result = { status: 'fulfilled', value };
         } catch (reason) {
             result = { status: 'rejected', reason };
         }
         if (generation !== timelineReadGeneration || controller.signal.aborted) return;
         timelineAbortController = null;
-        if (requestedSpan === 'today' && result.status === 'fulfilled' && !windowsAgree([leaderboardWindow?.start, result.value.window_start])) {
+        if (opensOnTheClock(requestedSpan) && result.status === 'fulfilled' && !windowsAgree([leaderboardWindow?.start, result.value.window_start])) {
             // The day turned since the rankings were read: the whole board is read for the new day.
             void loadLeaderboard();
             return;
@@ -1104,6 +1219,7 @@
         if (period === 'day') return $_('leaderboard.sort_by_day');
         if (period === 'week') return $_('leaderboard.sort_by_week');
         if (period === 'month') return $_('leaderboard.sort_by_month');
+        if (period === 'custom') return $_('events.filters.custom', { default: 'Custom' });
         return $_('leaderboard.sort_by_total');
     }
 
@@ -1201,7 +1317,7 @@
         if (!showRawSeries) return false;
         if (chartViewMode === 'line') return false;
         if (chartViewMode === 'bar') return true;
-        return span === 'week' || span === 'month';
+        return span === 'week' || span === 'month' || (span === 'custom' && timeline?.bucket === 'day');
     });
     // Exposed at component scope so the template can adapt container height
     let isStackedChart = $derived(() => detectionUsesBars() && (timeline?.compare_series?.length ?? 0) > 0);
@@ -1327,10 +1443,11 @@
         try {
             const fresh = await fetchDetectionsTimelineSpan(current.span as LeaderboardSpan, {
                 includeWeather: true,
-                compareSpecies: (current.compare_series ?? []).map((series) => series.species)
+                compareSpecies: (current.compare_series ?? []).map((series) => series.species),
+                ...(loadedCustomRange ?? {})
             });
             if (generation !== refillReadGeneration || session !== authStore.sessionGeneration) return false;
-            if (current.span === 'today' && !windowsAgree([leaderboardWindow?.start, fresh.window_start])) {
+            if (opensOnTheClock(current.span) && !windowsAgree([leaderboardWindow?.start, fresh.window_start])) {
                 // The day turned while the owner wrote: the whole board is read for the new day.
                 void loadLeaderboard();
                 return false;
@@ -1643,7 +1760,15 @@
                             title: (items) => indexedPoints[items[0]?.dataIndex]?.point.label ?? '',
                             label: (item) => {
                                 return `${item.dataset.label ?? ''}: ${formatMetricValue(item.parsed.y ?? 0)}`;
-                            }
+                            },
+                            footer: (items) => timelineTooltipFooter(
+                                items,
+                                isStacked,
+                                (total) => $_('leaderboard.tooltip_total_captures', {
+                                    values: { count: formatMetricValue(total) },
+                                    default: 'Total captures: {count}'
+                                })
+                            )
                         }
                     }
                 },
@@ -2127,7 +2252,7 @@
             >
                 <div class="mt-6 w-full shrink-0 {isStackedChart() ? 'chart-h-tall' : 'chart-h'}">
                     {#if timeline?.points?.length}
-                        {#key `${span}-${timeline.total_count}-${timeline.bucket}-${showPrecip}-${isDark()}-${isHighContrast()}-${themeStore.colorTheme}-${accessibilityApplied.reducedMotion}`}
+                        {#key `${selectedPeriodKey}-${timeline.window_start}-${timeline.window_end}-${timeline.total_count}-${timeline.bucket}-${showPrecip}-${isDark()}-${isHighContrast()}-${themeStore.colorTheme}-${accessibilityApplied.reducedMotion}`}
                             <div class="flex h-full min-w-0 flex-col">
                                 <div class="relative min-h-0 flex-1"><canvas use:chartjsWhenNear={chartOptions()} bind:this={chartEl} aria-label="{$_('leaderboard.detections_over_time')}: {metricLabel()}" class="w-full"></canvas></div>
                             </div>
@@ -2141,7 +2266,7 @@
                     <div class="mt-3" data-leaderboard-weather-panel={panel.key}>
                         <p class="mb-1 text-xs font-semibold text-muted">{panel.title}</p>
                         <div class="h-24 w-full">
-                            {#key `${span}-${timeline?.total_count}-${timeline?.bucket}-${isDark()}-${panel.key}`}
+                            {#key `${selectedPeriodKey}-${timeline?.window_start}-${timeline?.window_end}-${timeline?.total_count}-${timeline?.bucket}-${isDark()}-${panel.key}`}
                                 <canvas use:chartjsWhenNear={panel.config} aria-label={panel.title}></canvas>
                             {/key}
                         </div>
@@ -2275,7 +2400,7 @@
                             <span class="text-xs text-muted">
                                 {weatherOverlayEligible()
                                     ? $_('leaderboard.weather_overlay_no_data', { default: 'No weather data in this range yet.' })
-                                    : $_('leaderboard.weather_overlay_range_limited', { default: 'Weather overlays are available for the day, week and month spans.' })}
+                                    : $_('leaderboard.weather_overlay_range_limited', { default: 'Weather overlays are available for spans up to 31 days.' })}
                             </span>
                         {/if}
                     </div>
@@ -2315,15 +2440,18 @@
         <div class="flex flex-wrap items-center gap-x-4 gap-y-3 lg:justify-between">
             <label class="sm:hidden">
                 <span class="sr-only">{$_('leaderboard.span_group', { default: 'Time span' })}</span>
-                <select class="select-base min-h-11 w-auto py-2 text-sm" bind:value={span} data-leaderboard-span-select>
+                <select class="select-base min-h-11 w-auto py-2 text-sm" value={span} onchange={(event) => {
+                    const option = spanOptions[event.currentTarget.selectedIndex];
+                    if (option) chooseSpan(option.value);
+                }} data-leaderboard-span-select>
                     {#each spanOptions as option (option.value)}<option value={option.value}>{option.label}</option>{/each}
                 </select>
             </label>
             <div class="hidden sm:block">
             <Segmented
-                value={span ?? 'month'}
+                value={span}
                 options={spanOptions}
-                onchange={(next) => (span = next)}
+                onchange={chooseSpan}
                 label={$_('leaderboard.span_group', { default: 'Time span' })}
                 width="content"
                 size="sm"
@@ -2354,6 +2482,48 @@
                 </Disclosure>
             </div>
         </div>
+        {#if span === 'custom'}
+            <div class="mt-3 flex flex-wrap items-end gap-3 border-t border-line-soft pt-3" data-leaderboard-custom-range>
+                <label class="block min-w-0 flex-1 sm:flex-none">
+                    <span class="mb-1 block text-xs font-semibold leading-4 text-muted">{$_('events.filters.start_date', { default: 'From' })}</span>
+                    <input
+                        class="input-base min-h-11 text-sm focus-visible:ring-2 focus-visible:ring-focus"
+                        type="date"
+                        value={customStartDate}
+                        max={customEndDate && customEndDate <= todayYmd ? customEndDate : todayYmd}
+                        aria-describedby={customRangeState.status !== 'valid' ? 'leaderboard-custom-range-hint' : undefined}
+                        onchange={(event) => updateCustomDates({ start: event.currentTarget.value })}
+                        data-leaderboard-custom-start
+                    />
+                </label>
+                <label class="block min-w-0 flex-1 sm:flex-none">
+                    <span class="mb-1 block text-xs font-semibold leading-4 text-muted">{$_('events.filters.end_date', { default: 'To' })}</span>
+                    <input
+                        class="input-base min-h-11 text-sm focus-visible:ring-2 focus-visible:ring-focus"
+                        type="date"
+                        value={customEndDate}
+                        min={customStartDate && customStartDate <= todayYmd ? customStartDate : undefined}
+                        max={todayYmd}
+                        aria-describedby={customRangeState.status !== 'valid' ? 'leaderboard-custom-range-hint' : undefined}
+                        onchange={(event) => updateCustomDates({ end: event.currentTarget.value })}
+                        data-leaderboard-custom-end
+                    />
+                </label>
+                {#if customRangeState.status === 'inverted'}
+                    <p id="leaderboard-custom-range-hint" class="w-full text-xs font-semibold text-status-fail sm:w-auto sm:pb-3" role="status" data-leaderboard-custom-hint>
+                        {$_('events.filters.custom_range_inverted', { default: 'Choose a start date on or before the end date.' })}
+                    </p>
+                {:else if customRangeState.status === 'too_long'}
+                    <p id="leaderboard-custom-range-hint" class="w-full text-xs font-semibold text-status-fail sm:w-auto sm:pb-3" role="status" data-leaderboard-custom-hint>
+                        {$_('events.filters.custom_range_too_long', { values: { days: customRangeState.maxDays }, default: 'Choose a range of at most {days} days.' })}
+                    </p>
+                {:else if customRangeState.status === 'incomplete'}
+                    <p id="leaderboard-custom-range-hint" class="w-full text-xs text-muted sm:w-auto sm:pb-3" role="status" data-leaderboard-custom-hint>
+                        {$_('events.filters.custom_range_incomplete', { default: 'Choose both dates to load this range.' })}
+                    </p>
+                {/if}
+            </div>
+        {/if}
     </div>
 
     {#if shortenedFrom}
@@ -2383,6 +2553,8 @@
                 {$_('common.retry')}
             </button>
         </div>
+    {:else if loadedSpan === null && span === 'custom' && !activeCustomRange && !error}
+        <!-- Waiting for a valid custom range before the first measurement; avoid claiming zero visits. -->
     {:else if error && leaderboardRows.length === 0}
         <!-- The alert above says the rankings did not load; an empty board would claim they were measured. -->
     {:else if leaderboardRows.length === 0}
@@ -2433,17 +2605,17 @@
                 otherColour={otherSeriesColor(isDark())}
                 unknownHatch={unknownHatchGradient(isDark(), isHighContrast())}
                 unknownSwatchHatch={unknownHatchGradient(isDark(), isHighContrast(), true)}
-                loading={wallLoading && wallFetched.span !== loadedSpan}
+                loading={wallLoading && (wallFetched.span !== loadedSpan || wallFetched.periodKey !== loadedPeriodKey)}
                 retryGeneration={wallLoadGeneration}
                 maxTiles={authStore.isGuest ? GUEST_WALL_TILES : undefined}
-                onopen={(key) => (selectedSpecies = key)}
+                onopen={openSpecies}
                 onchecks={scrollToChecks}
             />
             <SpeciesChecks
                 checks={showcaseRows.filter((row) => row.flagged)}
                 countLabel={showcaseCountLabel}
                 nearbyRadiusKm={nearbyCheck?.radiusKm ?? null}
-                onopen={(key) => (selectedSpecies = key)}
+                onopen={openSpecies}
                 oncheck={authStore.hasOwnerAccess ? (key) => (checkStart = key) : undefined}
                 {keptBirds}
                 onkept={(bird) => {
@@ -2561,7 +2733,7 @@
                 </div>
             {/if}
 
-            {#key `${sourceMode}-${span}`}
+            {#key `${sourceMode}-${selectedPeriodKey}`}
                 <!-- The ranking is a table only where its columns have room at the reader's text size:
                      the widths below are in rem of this box, so larger text reflows it into rows.
                      Only the arrangement that fits is built: the ruler is the 56rem the table needs, in this
@@ -2570,11 +2742,11 @@
                 <div class="pointer-events-none invisible absolute inset-x-0 top-0 h-0 overflow-hidden" aria-hidden="true"><div class="h-0 w-4xl" data-room-ruler></div></div>
                 {#if rankingTableFits === false}
                 <div class="divide-y divide-line border-y border-line" data-leaderboard-stacked-rankings>
-                {#each leaderboardRows as item, index (`mobile-${item.species}|${item.audio_only}|${index}`)}
+                {#each leaderboardRows as item, index (`mobile-${item.scientific_name || item.species}|${item.audio_only}|${index}`)}
                     {@const evidence = evidenceOf(item)}
                     <button
                         type="button"
-                        onclick={() => selectedSpecies = item.species}
+                        onclick={() => openSpecies(item.species, item.scientific_name)}
                         class="group flex min-h-20 w-full flex-wrap items-center gap-x-3 gap-y-1 py-3 text-left transition hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus {unlikelyHere(item) ? 'bg-status-attention-soft' : ''}"
                         title={item.species === "Unknown Bird" ? $_('leaderboard.unidentified_desc') : ""}
                     >
@@ -2618,14 +2790,14 @@
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-line-soft">
-                        {#each leaderboardRows as item, index (`desktop-${item.species}|${item.audio_only}|${index}`)}
+                        {#each leaderboardRows as item, index (`desktop-${item.scientific_name || item.species}|${item.audio_only}|${index}`)}
                             {@const rowCountPct = maxCount > 0 ? Math.round((item.count / maxCount) * 100) : 0}
                             {@const rowHeardPct = maxHeard > 0 ? Math.round((item.heard_count / maxHeard) * 100) : 0}
                             {@const evidence = evidenceOf(item)}
                             <tr class="transition hover:bg-surface-raised {unlikelyHere(item) ? 'bg-status-attention-soft' : ''}" data-leaderboard-unlikely={unlikelyHere(item) ? 'true' : undefined}>
                                 <td class="px-3 py-3 text-center"><span class="inline-flex h-8 w-8 items-center justify-center rounded-full text-sm font-bold tabular-nums {index < 3 ? 'bg-accent-soft text-accent-ink' : 'text-muted'}" aria-label={`${$_('leaderboard.rank')} ${index + 1}`}>{index + 1}</span></td>
                                 <td class="px-3 py-3">
-                                    <button type="button" onclick={() => selectedSpecies = item.species} class="group flex min-h-11 max-w-full items-center gap-3 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus">
+                                    <button type="button" onclick={() => openSpecies(item.species, item.scientific_name)} class="group flex min-h-11 max-w-full items-center gap-3 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus">
                                         {@render rowPortrait(index, item, 'h-10 w-10')}
                                         <span class="min-w-0"><span class="block wrap-break-word font-semibold text-strong group-hover:text-accent-ink">{item.displayName}</span>{#if item.subName}<span class="block wrap-break-word text-xs italic text-muted">{item.subName}</span>{/if}</span>
                                     </button>
@@ -2740,7 +2912,7 @@
                 >
                     <div class="min-h-64">
                         {#if donutHasData()}
-                            {#key `${span}-${donutSeries().series.join(',')}-${isDark()}-${isHighContrast()}-${themeStore.colorTheme}-${accessibilityApplied.reducedMotion}`}
+                            {#key `${selectedPeriodKey}-${donutSeries().series.join(',')}-${isDark()}-${isHighContrast()}-${themeStore.colorTheme}-${accessibilityApplied.reducedMotion}`}
                                 <div class="relative chart-h w-full"><canvas use:chartjsWhenNear={donutChartOptions()} bind:this={donutChartEl} aria-label={$_('leaderboard.detection_breakdown_subtitle', { default: 'Species composition' })}></canvas></div>
                                 <div class="mt-2 flex flex-wrap justify-center gap-x-1" role="group" aria-label={$_('leaderboard.detection_breakdown_subtitle', { default: 'Species composition' })}>
                                     {#each donutSeries().labels as label, index}
@@ -2767,7 +2939,7 @@
 {#if selectedSpecies}
     <LazyModal loader={loadSpeciesDetailModal} onclose={() => (selectedSpecies = null)}>
         {#snippet children(SpeciesDetailModal)}
-            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies} openedFrom={rowFigureFor(leaderboardRows, selectedSpecies, { countsAreVisits, span: shownSpan })} onclose={() => (selectedSpecies = null)} />{/if}
+            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies} scientificName={selectedScientificName} openedFrom={rowFigureFor(leaderboardRows, selectedSpecies, { countsAreVisits, span: shownSpan }, selectedScientificName)} onclose={() => (selectedSpecies = null)} />{/if}
         {/snippet}
     </LazyModal>
 {/if}
@@ -2785,6 +2957,7 @@
         checks={showcaseRows.filter((row) => row.flagged).map((row) => ({ key: row.key, displayName: row.displayName, scientificName: row.scientificName }))}
         startKey={checkStart}
         window={leaderboardWindow}
+        dateRange={loadedSpan === 'custom' && leaderboardWindow ? { start: toLocalYMD(leaderboardWindow.start), end: toLocalYMD(leaderboardWindow.end) } : null}
         nearbyRadiusKm={nearbyCheck?.radiusKm ?? null}
         onclose={() => (checkStart = null)}
         onchanged={() => void loadLeaderboard()}

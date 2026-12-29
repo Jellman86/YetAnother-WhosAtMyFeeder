@@ -13,15 +13,23 @@ it. A request is meant to hold one only while it is running statements. If somet
 while it waits on Frigate, on the weather archive, on iNaturalist, on an AI model or on image
 classification, that connection is unavailable to everyone else for as long as that call takes.
 
+Repeated reads of the day's summary, the visit list, and the event list share one in-flight query
+and a short-lived answer after authentication, and any capture change, background reclassification,
+or settings update drops those saved reads immediately. While those reads are being recomputed,
+only one summary read, one review-queue read, one visit-list read, and one event-list read hold a
+database connection at a time. Set `YAWAMF_READ_CACHE=0` to compare a page with that cache off.
+
 With five connections, a handful of those at once leaves nothing for the page you are looking at.
 Requests queue, the browser times out, and the live-updates stream drops with them.
 
 ## Confirming it
 
-Open the **Health** page and generate a diagnostics bundle, or read the health endpoint directly:
+Open the **Health** page and generate a system snapshot, or read the health endpoint directly. With sign-in on,
+`db_pool` is only in the owner's report, so send your
+[bearer token](../api.md#authentication):
 
 ```bash
-curl -fsS http://localhost:9852/health | jq .db_pool
+curl -fsS -H "Authorization: Bearer <token>" http://localhost:9852/health | jq .db_pool
 ```
 
 The fields that matter:
@@ -53,7 +61,7 @@ Slow DB connection hold   held_ms=12043.2  held_by=app.routers.ai:analyze_event 
 ## What to do
 
 **If `slow_hold_last_label` names a handler**, that handler is holding a connection through work
-that does not need one. Report it with the label and the bundle; it is a bug in that handler.
+that does not need one. Report it with the label and the snapshot; it is a bug in that handler.
 
 **If `acquire_timeouts` is climbing and requests return 503**, the pool is saturated rather than
 blocked by one offender. Consider whether background work is set too high:
@@ -63,9 +71,10 @@ blocked by one offender. Consider whether background work is set too high:
   The legacy `video_classification_max_concurrent` field is ignored. Start with one and compare
   queue waiting ages, memory and database holds before increasing it. See
   [maintenance settings](../setup/configuration.md#maintenance).
-- `DB_POOL_SIZE` raises the pool itself. Each connection carries its own 64 MB page cache, so five
-  connections is roughly 320 MB of headroom; raising it costs memory in proportion, and SQLite does
-  not write faster with more connections.
+- `DB_POOL_SIZE` raises the pool itself. Each connection carries its own SQLite page cache
+  (`DB_CACHE_SIZE_KB`, 64 MB by default), so five connections is roughly 320 MB of headroom; raising
+  `DB_POOL_SIZE` costs memory in proportion (lower `DB_CACHE_SIZE_KB` if raising the pool on a
+  memory-constrained host), and SQLite does not write faster with more connections.
 
 Durable ingestion uses an unbounded database-acquisition wait so this pool timeout does not
 refuse a sighting. That is not a guarantee against every source of lost events: a network outage,
@@ -78,6 +87,6 @@ on hardware slow enough that the default sixty seconds is genuinely too short.
 
 ## Include the evidence
 
-Report the exact build, `slow_hold_last_label`, recent wait/hold values and a fresh diagnostics
-bundle while the stall is happening. Do not assume that one old list of slow handlers identifies
+Report the exact build, `slow_hold_last_label`, recent wait/hold values and a fresh system
+snapshot while the stall is happening. Do not assume that one old list of slow handlers identifies
 a current regression: name lookups, cache state and background workload can differ between runs.

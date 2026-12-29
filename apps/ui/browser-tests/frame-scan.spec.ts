@@ -25,17 +25,17 @@ test('every frame keeps its place and the ribbon never resizes as results arrive
     expect(await overlay.boundingBox()).toEqual(before);
 });
 
-test('the progress is announced in words, and colour is backed by a legend and scores', async ({ page }) => {
+test('the progress is announced in words, and every bar says its frame, bird and score', async ({ page }) => {
     await open(page);
     await page.getByRole('button', { name: 'Read four frames' }).click();
-    const bar = page.locator('[data-fixture="detail"]').getByRole('progressbar', { name: 'Video frames read' });
+    const overlay = page.locator('[data-fixture="overlay"]');
+    const bar = overlay.getByRole('progressbar', { name: 'Video frames read' });
     await expect(bar).toHaveAttribute('aria-valuenow', '4');
     await expect(bar).toHaveAttribute('aria-valuemax', '12');
     await expect(bar).toHaveAttribute('aria-valuetext', '4 of 12 frames read');
-    const detail = page.locator('[data-fixture="detail"]');
-    await expect(detail.getByText('80% and over')).toBeVisible();
-    await expect(detail.getByText('Under 50%')).toBeVisible();
-    await expect(detail.getByText('88%')).toBeVisible();
+    await expect(overlay.getByText('4 of 12 frames read', { exact: true })).toBeVisible();
+    await expect(overlay.getByTitle('Frame 4: Great Tit 88%')).toBeVisible();
+    await expect(overlay.getByTitle('Frame 5: not read yet')).toBeVisible();
 });
 
 test('the playhead sits over the frame being read and leaves once the run completes', async ({ page }) => {
@@ -54,12 +54,14 @@ test('the playhead sits over the frame being read and leaves once the run comple
     for (let step = 0; step < 2; step += 1) await page.getByRole('button', { name: 'Read four frames' }).click();
     await expect(playhead).toHaveCount(0);
     await expect(overlay.getByText('All 12 frames read')).toBeVisible();
+    // Nothing more is coming, so the clearest frame is no longer "so far".
+    await expect(overlay.getByText(/^Clearest: frame 7, /)).toBeVisible();
 });
 
 test('a long clip fits every frame without scrolling the card sideways', async ({ page }) => {
     await open(page);
     await page.getByRole('button', { name: 'Long clip' }).click();
-    for (const variant of ['card', 'compact', 'overlay']) {
+    for (const variant of ['card', 'overlay']) {
         const section = page.locator(`[data-fixture="${variant}"]`);
         await expect(section.locator('[data-frame-scan-tone]')).toHaveCount(240);
         const overflow = await section.locator('.frame-scan-ribbon').evaluate(node => node.scrollWidth - node.clientWidth);
