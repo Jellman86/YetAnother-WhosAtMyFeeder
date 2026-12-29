@@ -367,6 +367,11 @@ jobs:
           # The in-app update prompt ignores them: it compares the GIT_HASH build-arg
           # with the commit published to D1, so adding a label cannot trigger a prompt.
           labels: |
+            org.opencontainers.image.title=Yet Another WhosAtMyFeeder (YA-WAMF)
+            org.opencontainers.image.description=Self-hosted AI bird and wildlife identification for Frigate NVR with local ONNX, OpenVINO, CUDA and TFLite models, BirdNET-Go audio, and Home Assistant.
+            org.opencontainers.image.url=https://github.com/${{ github.repository }}
+            org.opencontainers.image.documentation=https://github.com/${{ github.repository }}/blob/main/docs/index.md
+            org.opencontainers.image.licenses=MIT
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ env.APP_VERSION_BASE }}
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
@@ -449,6 +454,11 @@ jobs:
           # The in-app update prompt ignores them: it compares the GIT_HASH build-arg
           # with the commit published to D1, so adding a label cannot trigger a prompt.
           labels: |
+            org.opencontainers.image.title=Yet Another WhosAtMyFeeder (YA-WAMF)
+            org.opencontainers.image.description=Self-hosted AI bird and wildlife identification for Frigate NVR with local ONNX, OpenVINO, CUDA and TFLite models, BirdNET-Go audio, and Home Assistant.
+            org.opencontainers.image.url=https://github.com/${{ github.repository }}
+            org.opencontainers.image.documentation=https://github.com/${{ github.repository }}/blob/main/docs/index.md
+            org.opencontainers.image.licenses=MIT
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ env.APP_VERSION_BASE }}
             org.opencontainers.image.source=https://github.com/${{ github.repository }}

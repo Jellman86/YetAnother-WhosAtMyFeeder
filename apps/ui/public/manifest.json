@@ -1,7 +1,7 @@
 {
   "name": "Yet Another WhosAtMyFeeder",
   "short_name": "YA-WAMF",
-  "description": "Bird detection and classification for your backyard feeder",
+  "description": "Self-hosted AI bird and garden wildlife identification for Frigate NVR with local models and BirdNET-Go audio matching.",
   "theme_color": "#14b8a6",
   "background_color": "#ffffff",
   "display": "standalone",

@@ -504,3 +504,43 @@ def test_only_the_intel_image_builds_a_pinned_minimal_vaapi_decoder() -> None:
     patch_text = patch_file.read_text(encoding="utf-8")
     assert "dp->hwaccel_pix_fmt == AV_PIX_FMT_NONE" in patch_text
     assert "ffmpeg-vaapi-defer-context-free.patch" in dockerfile
+
+
+def test_seo_and_package_metadata_stay_current_across_repo_surfaces() -> None:
+    """Published images, Unraid templates, and the web app carry consistent, current metadata."""
+    workflow = (REPO_ROOT / ".github/workflows/build-and-push.yml").read_text(encoding="utf-8")
+    steps = workflow.split("uses: docker/build-push-action@")[1:]
+    assert len(steps) == 2
+    for step in steps:
+        with_block = step.split("\n      - name:", 1)[0]
+        assert "org.opencontainers.image.title=" in with_block
+        assert "org.opencontainers.image.description=" in with_block
+        assert "org.opencontainers.image.url=https://github.com/${{ github.repository }}" in with_block
+        assert "org.opencontainers.image.documentation=" in with_block
+        assert "org.opencontainers.image.licenses=MIT" in with_block
+
+    template = ET.parse(REPO_ROOT / "unraid/yawamf.xml").getroot()
+    extra_terms = set((template.findtext("ExtraSearchTerms") or "").split())
+    for term in ("bird", "feeder", "frigate", "birdnet-go", "wildlife", "openvino", "onnx", "cuda", "home-assistant"):
+        assert term in extra_terms
+
+    profile_text = ET.parse(REPO_ROOT / "ca_profile.xml").getroot().findtext("Profile") or ""
+    assert "IOC World Bird List" in profile_text
+    assert "BirdNET-Go" in profile_text
+
+    index_html = (REPO_ROOT / "apps/ui/index.html").read_text(encoding="utf-8")
+    for tag in (
+        'property="og:type"',
+        'property="og:title"',
+        'property="og:description"',
+        'property="og:image"',
+        'name="twitter:card"',
+    ):
+        assert tag in index_html
+
+    manifest = json.loads((REPO_ROOT / "apps/ui/public/manifest.json").read_text(encoding="utf-8"))
+    assert "Frigate NVR" in manifest["description"]
+
+    robots = (REPO_ROOT / "apps/ui/public/robots.txt").read_text(encoding="utf-8")
+    for route in ("/settings", "/api", "/health", "/system-health", "/diagnostics", "/notifications", "/jobs"):
+        assert f"Disallow: {route}" in robots
