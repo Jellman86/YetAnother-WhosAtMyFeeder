@@ -15,6 +15,10 @@ updates:
       # 1.7), not a dependency bump; the pin lives in requirements-provider-{cuda,full}.txt.
       - dependency-name: "onnxruntime-gpu"
         versions: [">=1.27.0"]
+      # NumPy 2.6.0 made np.issubdtype a C builtin, breaking tensorflow-cpu 2.22.1 on
+      # import in the cpu and cuda images (full/intel inherit openvino's numpy<2.6 cap).
+      - dependency-name: "numpy"
+        versions: [">=2.6.0"]
 
   - package-ecosystem: npm
     directory: "/apps/ui"
