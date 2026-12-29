@@ -127,3 +127,20 @@ def test_python_version_is_the_same_in_every_image_ci_job_and_lint_target():
 
     assert all(len(found) == 1 for found in named.values()), named
     assert len(set.union(*named.values())) == 1, named
+
+
+def test_numpy_is_capped_below_2_6_for_tensorflow_compatibility():
+    """NumPy 2.6.0 made np.issubdtype a C builtin, breaking tensorflow-cpu 2.22.1 on import.
+
+    The full and intel images inherit openvino's numpy<2.6 constraint, so CI's
+    test-backend job (which installs requirements-provider-full.txt) would not
+    catch a numpy 2.6 bump; cpu and cuda omit openvino and crash on boot.
+    """
+    backend_root = Path(__file__).resolve().parents[1]
+    base_requirements = (backend_root / "requirements-base.txt").read_text(encoding="utf-8")
+    assert "numpy<2.6.0" in base_requirements.splitlines()
+
+    dependabot = (backend_root.parent / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+    pip_block = dependabot.split("- package-ecosystem: pip", 1)[1].split("- package-ecosystem:", 1)[0]
+    assert '- dependency-name: "numpy"' in pip_block
+    assert 'versions: [">=2.6.0"]' in pip_block
