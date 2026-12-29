@@ -73,3 +73,21 @@ async def test_ebird_notable_tolerates_thumbnail_enrichment_failure(client: http
     # The typed response contract always carries thumbnail_url; it is null when
     # enrichment fails rather than being omitted from the observation.
     assert payload["results"][0]["thumbnail_url"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/api/ebird/nearby", "/api/ebird/notable"])
+async def test_ebird_search_failure_hides_internal_exception_details(client: httpx.AsyncClient, path: str):
+    internal_detail = "internal upstream traceback marker 10.20.30.40"
+    with patch(
+        "app.routers.ebird.ebird_service.get_recent_observations",
+        new=AsyncMock(side_effect=RuntimeError(internal_detail)),
+    ):
+        response = await client.get(path)
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "error"
+    assert payload["results"] == []
+    assert internal_detail not in (payload.get("message") or "")
+    assert "eBird" in (payload.get("message") or "")

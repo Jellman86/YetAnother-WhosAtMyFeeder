@@ -29,8 +29,6 @@ log = structlog.get_logger()
 
 #: `04815_Animalia_Chordata_Aves_Passeriformes_Paridae_Cyanistes_caeruleus`
 _HIERARCHY = re.compile(r"^\d+(?:_[A-Za-z\-]+)+$")
-#: `Haemorhous cassinii (Cassin's Finch)`
-_PAIRED = re.compile(r"^\s*(?P<scientific>[^()]+?)\s*\((?P<common>.+)\)\s*$")
 #: `Genus species`. This shape cannot separate `Cyanistes caeruleus` from
 #: `African crake`, so it is honoured only when the artifact declares that its
 #: label file holds scientific names. Tested against the real label files, a
@@ -72,6 +70,38 @@ CREATE TABLE IF NOT EXISTS model_taxon_coverage (
 """
 
 
+def _split_paired(text: str) -> Optional[tuple[str, str]]:
+    """Split `left (right)` in linear time without backtracking regexes."""
+    if not text or not text.endswith(")"):
+        return None
+    open_idx = text.find("(")
+    if open_idx <= 0:
+        return None
+    left = text[:open_idx]
+    if ")" in left:
+        return None
+    scientific = left.strip()
+    if not scientific:
+        return None
+    common = text[open_idx + 1 : -1]
+    if not common or "\n" in common:
+        return None
+    return scientific, common
+
+
+def _strip_trailing_parenthetical(name: str) -> str:
+    """Drop a single trailing `(...)` qualifier in linear time."""
+    rstripped = name.rstrip()
+    if not rstripped.endswith(")"):
+        return name
+    open_idx = rstripped.rfind("(")
+    if open_idx < 0:
+        return name
+    if ")" in rstripped[open_idx + 1 : -1]:
+        return name
+    return rstripped[:open_idx].rstrip()
+
+
 def scientific_name_from_label(label: Optional[str], *, label_format: Optional[str] = None) -> Optional[str]:
     """Read the scientific name out of a model label, or None if it carries none.
 
@@ -97,9 +127,9 @@ def scientific_name_from_label(label: Optional[str], *, label_format: Optional[s
     if label_format is None:
         if _HIERARCHY.match(text):
             return _hierarchy_scientific(text)
-        paired = _PAIRED.match(text)
+        paired = _split_paired(text)
         if paired:
-            left = paired.group("scientific").strip()
+            left, _ = paired
             if _BINOMIAL.match(left):
                 return left
         return None
@@ -110,9 +140,9 @@ def scientific_name_from_label(label: Optional[str], *, label_format: Optional[s
         return None
 
     if label_format == "scientific_paired_common":
-        paired = _PAIRED.match(text)
+        paired = _split_paired(text)
         if paired:
-            return paired.group("scientific").strip() or None
+            return paired[0]
         return None
 
     if label_format == "scientific_binomial":
@@ -164,9 +194,6 @@ def _hierarchy_scientific(text: str) -> Optional[str]:
     return f"{genus[:1].upper()}{genus[1:]} {species.lower()}"
 
 
-#: A trailing `(…)` qualifier: the common half of a paired label, or the
-#: plumage note the NABirds files append to one.
-_TRAILING_PARENTHETICAL = re.compile(r"\s*\([^()]*\)\s*$")
 _APOSTROPHES = str.maketrans("", "", "'\u2019")
 _HYPHENS = re.compile(r"[-\u2010-\u2015]")
 # American spellings the bird models are trained on, against the British ones IOC
@@ -188,10 +215,10 @@ def paired_common_name(label: Optional[str]) -> Optional[str]:
     """
     if not isinstance(label, str):
         return None
-    paired = _PAIRED.match(label.strip())
+    paired = _split_paired(label.strip())
     if not paired:
         return None
-    return paired.group("common").strip() or None
+    return paired[1].strip() or None
 
 
 def normalize_common_name(name: str) -> str:
@@ -206,7 +233,7 @@ def normalize_common_name(name: str) -> str:
     folds spellings only as whole words, because `Grayling` is a fish. Accents fold
     too, so a label that lost them still finds `Kr\u00fcper\u2019s Nuthatch`.
     """
-    stripped = _TRAILING_PARENTHETICAL.sub("", name)
+    stripped = _strip_trailing_parenthetical(name)
     decomposed = unicodedata.normalize("NFKD", stripped.translate(_APOSTROPHES).casefold())
     unaccented = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
     folded = _HYPHENS.sub(" ", unaccented)
@@ -219,7 +246,7 @@ def normalize_common_name(name: str) -> str:
 _FILLER_WORDS = frozenset(
     {"common", "northern", "southern", "eastern", "western", "great", "greater", "lesser", "american", "european"}
 )
-_TRINOMIAL = re.compile(r"^([A-Z][a-z]+) ([a-z]+) ([a-z]+)\b\s*(?:\((.*)\))?\s*$")
+_TRINOMIAL = re.compile(r"^([A-Z][a-z]+) ([a-z]+) ([a-z]+)(?:\s*\((.*)\))?$")
 
 
 def subspecies_candidates(label: str) -> tuple[Optional[str], Optional[str], Optional[str]]:
