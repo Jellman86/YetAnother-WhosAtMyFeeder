@@ -28,8 +28,11 @@ tzdata==2026.6  # zone data for TZ and X-Timezone on every image, whatever its b
 # added in the same commit as the original NumPy 1 cap. 4.10 is confirmed
 # NumPy 2 compatible, so the cap is not load-bearing for that. Leave it until
 # someone establishes whether it guards something else.
+# Capped below 2.6.0: NumPy 2.6.0 made np.issubdtype a C builtin without __dict__,
+# which crashes tensorflow-cpu 2.22.1 during tf_export on import. full and intel
+# inherit openvino's numpy<2.6 cap, while cpu and cuda omit openvino.
 Pillow>=13.0.0
-numpy<3.0.0
+numpy<2.6.0
 opencv-python-headless<4.11
 
 # TensorFlow Lite compatibility. ARM64 uses Google's current standalone LiteRT
