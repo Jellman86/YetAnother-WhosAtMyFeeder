@@ -1,1 +1,0 @@
-- Visit and event lists can be answered from one covering index on detections.
