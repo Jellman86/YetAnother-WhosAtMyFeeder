@@ -191,6 +191,13 @@
     const referenceName = $derived(view.name && capture.scientific_name && (capture.owner_identification || capture.identification?.rank === 'species') ? view.name : null);
     const referenceScientificName = $derived(capture.scientific_name ?? null);
     const lineageName = $derived(view.name ? capture.scientific_name ?? null : null);
+    const lineageTaxonId = $derived(
+        capture.owner_identification?.species_id ??
+            (view.name ? (capture.identification?.species_id ?? null) : null)
+    );
+    const lineageRank = $derived(
+        capture.owner_identification ? 'species' : (capture.identification?.rank ?? null)
+    );
     let speciesInfo = $state.raw<SpeciesInfo | null>(null);
     let speciesInfoLoading = $state(false);
     let speciesInfoError = $state<string | null>(null);
@@ -766,8 +773,8 @@
                 {/if}
                 {#if error}<p class="text-sm font-semibold text-status-fail" role="alert">{error}</p>{/if}
 
-                {#if lineageName}
-                    <TaxonomyLineage scientificName={lineageName} commonName={view.name} subject="animal" />
+                {#if lineageName || lineageTaxonId}
+                    <TaxonomyLineage scientificName={lineageName ?? ''} taxonId={lineageTaxonId} rank={lineageRank} commonName={view.name} subject="animal" />
                 {/if}
 
                 {#if referenceName && (speciesInfoLoading || speciesInfo || speciesInfoError)}

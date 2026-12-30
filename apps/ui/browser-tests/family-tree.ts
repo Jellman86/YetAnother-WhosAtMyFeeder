@@ -18,4 +18,15 @@ document.getElementById('toggle-theme')?.addEventListener('click', () => themeSt
 const target = document.getElementById('app');
 if (!target) throw new Error('Missing family tree fixture mount');
 // ?common= is the common name the record's heading gives the species.
-mount(TaxonomyLineage, { target, props: { scientificName: params.get('name') ?? 'Prunella modularis', commonName: params.get('common'), subject: params.get('subject') === 'animal' ? 'animal' : 'bird' } });
+const taxonIdParam = params.get('taxonId');
+const taxonId = taxonIdParam && /^\d+$/.test(taxonIdParam) ? Number(taxonIdParam) : null;
+mount(TaxonomyLineage, {
+    target,
+    props: {
+        scientificName: params.get('name') ?? 'Prunella modularis',
+        taxonId,
+        rank: params.get('rank'),
+        commonName: params.get('common'),
+        subject: params.get('subject') === 'animal' ? 'animal' : 'bird'
+    }
+});

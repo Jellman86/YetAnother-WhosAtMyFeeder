@@ -58,9 +58,13 @@ COL_BIRD_LINEAGE: tuple[tuple[str, str, str], ...] = (
 )
 DEFAULT_REFERENCE = _BACKEND_DIR / "app" / "assets" / "species_reference.db"
 DEFAULT_COL_CONCEPTS = _BACKEND_DIR / "app" / "assets" / "col_nonbird_concepts.json"
+DEFAULT_COL_LINEAGES = _BACKEND_DIR / "app" / "assets" / "col_nonbird_lineages.json"
+DEFAULT_HIGHER_NAMES = _BACKEND_DIR / "app" / "assets" / "higher_taxon_names.json"
 DEFAULT_BIRD_SYNONYMS = _BACKEND_DIR / "app" / "assets" / "col_bird_synonyms.json"
 DEFAULT_MODEL_MAPPINGS = _BACKEND_DIR / "app" / "assets" / "model_output_mappings.json"
 DEFAULT_OUTPUT = _BACKEND_DIR / "app" / "assets" / "species_catalog_seed.db"
+HIGHER_NAMES_PROVIDER = "yawamf-higher-taxa"
+HIGHER_NAMES_RELEASE = "1"
 _ENGLISH_TAG = "en"
 
 
@@ -116,6 +120,8 @@ def build(
     *,
     manifest_path: Path | None = None,
     col_concepts_path: Path | None = None,
+    col_lineages_path: Path | None = None,
+    higher_names_path: Path | None = None,
     bird_synonyms_path: Path | None = None,
     model_mappings_path: Path | None = None,
 ) -> str:
@@ -147,6 +153,16 @@ def build(
             col_source = require_build_source(manifest, COL_SOURCE_NAME, content_sha256=recorded)
         except SourceProvenanceError as error:
             raise SystemExit(f"Provenance gate refused the build: {error}") from error
+
+    col_lineages: dict[str, object] = {}
+    if col_lineages_path is not None:
+        col_lineages = json.loads(Path(col_lineages_path).read_text(encoding="utf-8"))
+        recorded = str((col_lineages.get("source") or {}).get("export_sha256") or "")
+        try:
+            lineage_source = require_build_source(manifest, COL_SOURCE_NAME, content_sha256=recorded)
+        except SourceProvenanceError as error:
+            raise SystemExit(f"Provenance gate refused the build: {error}") from error
+        col_source = col_source or lineage_source
 
     generated_at = _frozen_on(manifest_path)
     sources = (
@@ -275,6 +291,17 @@ def build(
                 col=col_source,
                 first_free_id=connection.execute("SELECT COALESCE(MAX(species_id), 0) + 1 FROM species").fetchone()[0],
             )
+
+        if col_lineages and col_source is not None:
+            _insert_col_nonbird_classification(
+                connection,
+                col_lineages=col_lineages,
+                col=col_source,
+                first_free_id=connection.execute("SELECT COALESCE(MAX(species_id), 0) + 1 FROM species").fetchone()[0],
+            )
+
+        if higher_names_path is not None:
+            _insert_higher_taxon_names(connection, higher_names_path=higher_names_path)
 
         if model_mappings_path is not None:
             mappings = json.loads(Path(model_mappings_path).read_text(encoding="utf-8"))
@@ -462,22 +489,187 @@ def _insert_bird_classification(
     )
 
 
+def _insert_col_nonbird_classification(
+    connection: sqlite3.Connection,
+    *,
+    col_lineages: dict[str, object],
+    col,
+    first_free_id: int,
+) -> None:
+    """Attach Catalogue of Life higher-rank lineages to every resolved non-bird species and animal class.
+
+    Reuses any COL higher taxon already created for birds (Animalia through Aves) so birds and
+    non-bird animals share one trunk. Higher taxa are numbered after existing rows so species keep
+    their durable ids. Missing ranks in COL stay absent rather than being invented.
+    """
+    col_to_species: dict[str, int] = {
+        str(col_id): int(species_id)
+        for col_id, species_id in connection.execute(
+            "SELECT provider_taxon_id, species_id FROM species_concepts WHERE provider = ?",
+            (col.id,),
+        )
+    }
+    next_id = first_free_id
+    added = 0
+
+    taxa = list(col_lineages.get("taxa") or [])
+    # Insert every higher taxon first so parent links can always resolve regardless of order.
+    for entry in taxa:
+        col_id = str(entry["col_id"])
+        if col_id in col_to_species:
+            authorship = str(entry.get("authorship") or "").strip() or None
+            if authorship:
+                connection.execute(
+                    "UPDATE species_concepts SET authorship = COALESCE(authorship, ?)"
+                    " WHERE provider = ? AND provider_taxon_id = ?",
+                    (authorship, col.id, col_id),
+                )
+            continue
+        taxon_id = next_id
+        next_id += 1
+        col_to_species[col_id] = taxon_id
+        added += 1
+        connection.execute(
+            "INSERT INTO species (species_id, rank, status) VALUES (?, ?, 'accepted')",
+            (taxon_id, str(entry["rank"])),
+        )
+        authorship = str(entry.get("authorship") or "").strip() or None
+        connection.execute(
+            "INSERT INTO species_concepts"
+            " (species_id, provider, provider_taxon_id, source_release, scientific_name, authorship, status)"
+            " VALUES (?, ?, ?, ?, ?, ?, 'accepted')",
+            (taxon_id, col.id, col_id, col.version, str(entry["scientific_name"]), authorship),
+        )
+
+    # Order siblings alphabetically by scientific name within each COL parent so reads are stable.
+    by_parent: dict[str, list[tuple[str, int]]] = {}
+    for entry in taxa:
+        parent_col_id = entry.get("parent_col_id")
+        if not parent_col_id:
+            continue
+        parent_species_id = col_to_species.get(str(parent_col_id))
+        child_species_id = col_to_species.get(str(entry["col_id"]))
+        if parent_species_id is None or child_species_id is None or parent_species_id == child_species_id:
+            continue
+        by_parent.setdefault(str(parent_col_id), []).append(
+            (str(entry["scientific_name"]).casefold(), child_species_id)
+        )
+
+    for parent_col_id, children in by_parent.items():
+        parent_species_id = col_to_species[parent_col_id]
+        for sequence, (_, child_species_id) in enumerate(sorted(children), start=1):
+            connection.execute(
+                "UPDATE species SET parent_species_id = ?, sequence = COALESCE(sequence, ?)"
+                " WHERE species_id = ? AND parent_species_id IS NULL",
+                (parent_species_id, sequence, child_species_id),
+            )
+
+    # Link every resolved non-bird species to its COL parent.
+    species_names_by_col: dict[str, str] = {
+        str(col_id): str(scientific)
+        for col_id, scientific in connection.execute(
+            "SELECT provider_taxon_id, scientific_name FROM species_concepts WHERE provider = ?",
+            (col.id,),
+        )
+    }
+    species_by_parent: dict[int, list[tuple[str, int]]] = {}
+    species_parents = col_lineages.get("species_parents") or {}
+    assert isinstance(species_parents, dict)
+    for species_col_id, parent_col_id in species_parents.items():
+        species_id = col_to_species.get(str(species_col_id))
+        parent_species_id = col_to_species.get(str(parent_col_id))
+        if species_id is None or parent_species_id is None or species_id == parent_species_id:
+            continue
+        scientific = species_names_by_col.get(str(species_col_id), str(species_col_id)).casefold()
+        species_by_parent.setdefault(parent_species_id, []).append((scientific, species_id))
+
+    linked = 0
+    for parent_species_id, children in species_by_parent.items():
+        for sequence, (_, species_id) in enumerate(sorted(children), start=1):
+            cursor = connection.execute(
+                "UPDATE species SET parent_species_id = ?, sequence = COALESCE(sequence, ?)"
+                " WHERE species_id = ? AND parent_species_id IS NULL",
+                (parent_species_id, sequence, species_id),
+            )
+            linked += cursor.rowcount
+
+    print(f"  non-bird classification: {added} COL higher taxa, {linked} species linked", file=sys.stderr)
+
+
+def _insert_higher_taxon_names(connection: sqlite3.Connection, *, higher_names_path: Path) -> None:
+    """Populate localized vernacular names for higher-rank taxa from the curated asset.
+
+    Never overwrites an existing preferred name for the same `(species_id, language_tag)` so
+    IOC master English family names remain authoritative.
+    """
+    payload = json.loads(Path(higher_names_path).read_text(encoding="utf-8"))
+    taxa_by_rank = payload.get("taxa") or {}
+    if not isinstance(taxa_by_rank, dict):
+        return
+
+    lookup: dict[tuple[str, str], dict[str, str]] = {}
+    for rank, entries in taxa_by_rank.items():
+        if not isinstance(entries, dict):
+            continue
+        for scientific, langs in entries.items():
+            if isinstance(langs, dict):
+                lookup[(str(rank).strip().lower(), str(scientific).strip().casefold())] = {
+                    str(lang).strip().lower(): str(value).strip()
+                    for lang, value in langs.items()
+                    if isinstance(value, str) and value.strip()
+                }
+
+    existing_preferred = {
+        (int(species_id), str(language_tag))
+        for species_id, language_tag in connection.execute(
+            "SELECT species_id, language_tag FROM species_names WHERE preferred = 1"
+        )
+    }
+
+    written = 0
+    for species_id, rank, scientific in connection.execute(
+        "SELECT DISTINCT s.species_id, s.rank, c.scientific_name"
+        " FROM species s JOIN species_concepts c ON c.species_id = s.species_id"
+        " WHERE s.rank != 'species' ORDER BY s.species_id"
+    ):
+        names = lookup.get((str(rank).strip().lower(), str(scientific).strip().casefold()))
+        if not names:
+            continue
+        for language_tag, name in sorted(names.items()):
+            if (int(species_id), language_tag) in existing_preferred:
+                continue
+            connection.execute(
+                "INSERT OR IGNORE INTO species_names"
+                " (species_id, language_tag, name, name_kind, preferred, provider, source_release)"
+                " VALUES (?, ?, ?, 'vernacular', 1, ?, ?)",
+                (int(species_id), language_tag, name, HIGHER_NAMES_PROVIDER, HIGHER_NAMES_RELEASE),
+            )
+            written += 1
+    print(f"  higher taxon names: {written} localized entries", file=sys.stderr)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path, default=DEFAULT_REFERENCE)
     parser.add_argument("--col-concepts", type=Path, default=DEFAULT_COL_CONCEPTS)
+    parser.add_argument("--col-lineages", type=Path, default=DEFAULT_COL_LINEAGES)
+    parser.add_argument("--higher-names", type=Path, default=DEFAULT_HIGHER_NAMES)
     parser.add_argument("--bird-synonyms", type=Path, default=DEFAULT_BIRD_SYNONYMS)
     parser.add_argument("--model-mappings", type=Path, default=DEFAULT_MODEL_MAPPINGS)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     args = parser.parse_args()
 
     col_concepts = args.col_concepts if args.col_concepts.is_file() else None
+    col_lineages = args.col_lineages if args.col_lineages.is_file() else None
+    higher_names = args.higher_names if args.higher_names.is_file() else None
     bird_synonyms = args.bird_synonyms if args.bird_synonyms.is_file() else None
     model_mappings = args.model_mappings if args.model_mappings.is_file() else None
     digest = build(
         args.reference,
         args.output,
         col_concepts_path=col_concepts,
+        col_lineages_path=col_lineages,
+        higher_names_path=higher_names,
         bird_synonyms_path=bird_synonyms,
         model_mappings_path=model_mappings,
     )

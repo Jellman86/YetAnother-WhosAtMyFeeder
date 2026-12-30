@@ -82,6 +82,16 @@ class TestShippedManifest:
         assert artifact["counts"]["resolved"] == len(artifact["concepts"])
         assert artifact["counts"]["unresolved"] == len(artifact["unresolved"])
 
+    def test_the_col_lineages_artifact_matches_the_manifest_pin(self):
+        artifact = json.loads((ASSETS / "col_nonbird_lineages.json").read_text(encoding="utf-8"))
+        sources = load_source_manifest()
+
+        assert artifact["source"]["export_sha256"] == sources["catalogue-of-life"].content_sha256
+        assert artifact["source"]["version"] == sources["catalogue-of-life"].version
+        assert artifact["counts"]["higher_taxa"] == len(artifact["taxa"])
+        assert artifact["counts"]["species_linked"] == len(artifact["species_parents"])
+        assert artifact["counts"]["missing_parents"] == 0
+
     def test_the_manifest_matches_the_shipped_reference_database(self):
         """The manifest's IOC checksum is the digest the committed asset was built from."""
         sources = load_source_manifest()

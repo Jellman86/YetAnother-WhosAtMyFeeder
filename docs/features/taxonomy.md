@@ -141,8 +141,24 @@ The bundled reference is generated from the IOC World Bird List and redistribute
 
 ## The family tree
 
-A bird or Garden animal record shows where it sits, from its class to its species, and **Open the
-family tree** opens the whole classification around it. The tree is your feeder's: each species seen
+A bird or Garden animal record shows where it sits, from its class down to its identified rank, and
+**Open the family tree** opens the whole classification around it. Coarser-than-species
+identifications (such as a genus, family, order, or class) stop cleanly at their actual rank with
+an explicit note rather than being dropped or forced into a species leaf, and any principal rank
+omitted by the source taxonomy is marked as not recorded rather than invented. Non-bird species
+and Garden animal classes join the pinned Catalogue of Life COL26.7 hierarchy back to Animalia
+(and Plantae or Fungi for non-animal model classes), without divergence dates or invented ancestry.
+
+Inside the family tree dialog, use the search field to look up any taxon by common name (in your
+interface language or English), scientific name, or recorded synonym. Selecting a match expands
+only the branches needed to reveal it, highlights it distinctly by both shape and accent colour,
+and keeps the selected bird intact with a button to jump back to it.
+
+Higher taxonomic ranks (kingdoms, phyla, classes, all 44 IOC bird orders, all 254 IOC bird
+families, and Garden animal orders and families) carry curated common names in English and all
+supported interface languages, and placeholder labels from model taxonomies are filtered out.
+
+The tree is your feeder's: each species seen
 here shows your own newest photograph, its visits and, when BirdNET-Go recorded it, that it was heard.
 Point at or focus any name for its card:
 

@@ -36,7 +36,13 @@
     "subfamily": "Subfamilia",
     "tribe": "Tribu",
     "subgenus": "Subgénero",
-    "subspecies": "Subespecie"
+    "subspecies": "Subespecie",
+    "subkingdom": "Subreino",
+    "superclass": "Superclase",
+    "infraclass": "Infraclase",
+    "infraorder": "Infraorden",
+    "parvorder": "Parvorden",
+    "subtribe": "Subtribu"
   },
   "reference_photo": "Foto de referencia",
   "no_reference_photo": "Sin foto de referencia",
@@ -90,5 +96,21 @@
   "description_failed": "No se pudo cargar la descripción.",
   "animal_seen": "{seen, plural, =0 {Ninguno visto aquí} one {# visto aquí} other {# vistos aquí}}",
   "legend_seen_animal": "Visto aquí",
-  "visits_count": "{count, plural, one {# visita} other {# visitas}}"
+  "visits_count": "{count, plural, one {# visita} other {# visitas}}",
+  "rank_not_recorded": "No registrado",
+  "higher_ranks_not_recorded": "Los rangos superiores no están registrados en este catálogo.",
+  "coarser_rank_note": "Identificado hasta {rank}; los rangos inferiores no están determinados.",
+  "search_label": "Buscar en el árbol genealógico",
+  "search_placeholder": "Buscar nombre común o científico…",
+  "search_no_matches": "No hay taxones coincidentes en este árbol.",
+  "search_failed": "No se pudo cargar la búsqueda.",
+  "search_loading": "Buscando…",
+  "search_match_aria": "resultado de búsqueda",
+  "legend_match": "Resultado de búsqueda",
+  "return_to_selected": "Volver a {name}",
+  "clear_highlight": "Quitar resaltado",
+  "matched_synonym": "Sinónimo: {name}",
+  "search_truncated": "{count, plural, one {Mostrando # resultado más cercano. Escriba más para acotar.} other {Mostrando los # resultados más cercanos. Escriba más para acotar.}}",
+  "search_outside_tree": "Ese taxón pertenece a otra rama fuera de este árbol.",
+  "search_clear": "Borrar búsqueda"
 }

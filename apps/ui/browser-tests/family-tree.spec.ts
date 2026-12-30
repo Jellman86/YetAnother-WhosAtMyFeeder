@@ -139,15 +139,95 @@ async function prepare(page: Page, path = '/browser-tests/family-tree.html', fam
             const own = Number(names[1]) === 50 ? NAMES : [];
             return route.fulfill({ json: { taxon_id: Number(names[1]), names: own, languages: new Set(own.map((n) => n.language)).size, truncated: false } });
         }
+        if (url.pathname === '/api/taxonomy/search') {
+            const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+            const pigeonGenus = t(61, 'genus', 'Columba', null, 60, 35, 1, 3);
+            const woodPigeon = t(62, 'species', 'Columba palumbus', 'Common Wood Pigeon', 61, 1, 1, 3);
+            const pool: Array<{ taxon: Taxon; terms: Array<{ text: string; kind: 'common' | 'scientific' | 'synonym' }> }> = [
+                {
+                    taxon: woodPigeon,
+                    terms: [
+                        { text: 'Common Wood Pigeon', kind: 'common' },
+                        { text: 'Columba palumbus', kind: 'scientific' }
+                    ]
+                },
+                {
+                    taxon: columbidae[0],
+                    terms: [
+                        { text: 'Pigeons, Doves', kind: 'common' },
+                        { text: 'Columbidae', kind: 'scientific' }
+                    ]
+                },
+                {
+                    taxon: lineage[7],
+                    terms: [
+                        { text: 'Dunnock', kind: 'common' },
+                        { text: 'Prunella modularis', kind: 'scientific' }
+                    ]
+                }
+            ];
+            const results = pool
+                .map((entry) => {
+                    const hit = entry.terms.find((term) => term.text.toLowerCase().includes(q));
+                    return hit ? { taxon: entry.taxon, matched_name: hit.text, matched_kind: hit.kind } : null;
+                })
+                .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+            return route.fulfill({ json: { query: q, results, truncated: false } });
+        }
+        const lineageById = url.pathname.match(/^\/api\/taxonomy\/(\d+)\/lineage$/);
+        if (lineageById) {
+            const id = Number(lineageById[1]);
+            if (id === 62) {
+                const pigeonGenus = t(61, 'genus', 'Columba', null, 60, 35, 1, 3);
+                const woodPigeon = t(62, 'species', 'Columba palumbus', 'Common Wood Pigeon', 61, 1, 1, 3);
+                return route.fulfill({ json: { lineage: [lineage[0], lineage[1], lineage[2], lineage[3], orders[1], columbidae[0], pigeonGenus, woodPigeon] } });
+            }
+            if (id === 60) {
+                return route.fulfill({ json: { lineage: [lineage[0], lineage[1], lineage[2], lineage[3], orders[1], columbidae[0]] } });
+            }
+            if (id === 50) return route.fulfill({ json: { lineage } });
+            return route.fulfill({ status: 404, json: { detail: 'Taxon not found' } });
+        }
         if (url.pathname === '/api/taxonomy/lineage') {
-            if (url.searchParams.get('scientific_name') === 'Vulpes vulpes') return route.fulfill({ json: { lineage: animalLineage } });
-            if (url.searchParams.get('scientific_name') !== 'Prunella modularis') return route.fulfill({ status: 404, json: { detail: 'Species not in the catalogue' } });
+            const requestedName = url.searchParams.get('scientific_name');
+            const requestedRank = url.searchParams.get('rank');
+            if (requestedName === 'Prunellidae' && requestedRank === 'family') {
+                return route.fulfill({ json: { lineage: lineage.slice(0, 6) } });
+            }
+            if (requestedName === 'Mammalia' && requestedRank === 'class') {
+                return route.fulfill({ json: { lineage: animalLineage.slice(0, 3) } });
+            }
+            if (requestedName === 'Panchlora nivea') {
+                return route.fulfill({
+                    json: {
+                        lineage: [
+                            t(1, 'kingdom', 'Animalia', 'Animals', null, 100),
+                            t(90, 'phylum', 'Arthropoda', 'Arthropods', 1, 100),
+                            t(91, 'class', 'Insecta', 'Insects', 90, 100),
+                            t(92, 'family', 'Blaberidae', 'Giant Cockroaches', 91, 10),
+                            t(93, 'genus', 'Panchlora', null, 92, 5),
+                            t(94, 'species', 'Panchlora nivea', 'Cuban Cockroach', 93, 1)
+                        ]
+                    }
+                });
+            }
+            if (requestedName === 'Vulpes vulpes') return route.fulfill({ json: { lineage: animalLineage } });
+            if (requestedName !== 'Prunella modularis') return route.fulfill({ status: 404, json: { detail: 'Species not in the catalogue' } });
             const named = lineage.map((taxon) => (taxon.rank === 'family' ? { ...taxon, name: familyName } : taxon));
             // A source that lists ranks out of order must still read from the top down.
             return route.fulfill({ json: { lineage: shuffle ? [named[7], named[2], named[4], named[0], named[6], named[3], named[5], named[1]] : named } });
         }
         const match = url.pathname.match(/^\/api\/taxonomy\/(\d+)\/children$/);
-        if (match) return route.fulfill({ json: { parent_id: Number(match[1]), children: children[Number(match[1])] ?? [] } });
+        if (match) {
+            const parentId = Number(match[1]);
+            if (parentId === 60) {
+                return route.fulfill({ json: { parent_id: 60, children: [t(61, 'genus', 'Columba', null, 60, 35, 1, 3)] } });
+            }
+            if (parentId === 61) {
+                return route.fulfill({ json: { parent_id: 61, children: [t(62, 'species', 'Columba palumbus', 'Common Wood Pigeon', 61, 1, 1, 3)] } });
+            }
+            return route.fulfill({ json: { parent_id: parentId, children: children[parentId] ?? [] } });
+        }
         throw new Error(`Unexpected family tree fixture request: ${url}`);
     });
     await page.goto(path);
@@ -745,5 +825,84 @@ test('the ladder and the tree name the species as the record that opened them do
         await expect(dialog.getByRole('treeitem', { selected: true }).first()).toContainText('Hedge Sparrow');
         await expect(dialog).not.toContainText('Dunnock');
     }
+    expect(errors).toEqual([]);
+});
+
+test('searching by common or scientific name expands the match, highlights it, and keeps the selected bird', async ({ page }) => {
+    const { errors } = await prepare(page);
+    await page.getByRole('button', { name: 'Open the family tree' }).click();
+    const dialog = page.locator('[data-family-tree]');
+    const input = dialog.locator('[data-family-tree-search-input]');
+
+    // Search by common name reaches Common Wood Pigeon (62), expands its path, and highlights it.
+    await input.fill('Wood Pigeon');
+    await expect(dialog.locator('[data-family-tree-search-option="62"]')).toBeVisible();
+    await dialog.locator('[data-family-tree-search-option="62"]').click();
+
+    const svg = dialog.locator('[data-family-tree-svg="tree"]');
+    await expect(svg.locator('[data-family-tree-node="62"]')).toHaveAttribute('data-family-tree-highlighted', 'true');
+    // The original bird (Dunnock, 50) stays selected and present on its own path.
+    await expect(svg.locator('[data-family-tree-node="50"]')).toHaveAttribute('aria-current', 'true');
+    await expect(dialog.locator('[data-family-tree-highlight-bar]')).toContainText('Common Wood Pigeon');
+
+    // Returning to the selected bird focuses Dunnock without losing the tree state.
+    await dialog.locator('[data-family-tree-return-current]').click();
+    await expect(svg.locator('[data-family-tree-node="50"]')).toBeFocused();
+
+    // Clear highlight, then search by scientific name and reach the exact same taxon (62).
+    await dialog.locator('[data-family-tree-clear-highlight]').click();
+    await expect(dialog.locator('[data-family-tree-highlight-bar]')).toHaveCount(0);
+    await input.fill('Columba palumbus');
+    await expect(dialog.locator('[data-family-tree-search-option="62"]')).toBeVisible();
+    await input.press('Enter');
+    await expect(svg.locator('[data-family-tree-node="62"]')).toHaveAttribute('data-family-tree-highlighted', 'true');
+    expect(errors).toEqual([]);
+});
+
+test('coarser-than-species identifications render cleanly at their own rank without fabricating finer ranks', async ({ page }) => {
+    const { errors } = await prepare(page, '/browser-tests/family-tree.html?name=Prunellidae&rank=family');
+    const card = page.locator('[data-taxonomy-lineage]');
+    await expect(card).toBeVisible();
+    await expect(card.locator('li')).toHaveText([/Class\s*Aves/, /Order\s*Passeriformes/, /Family\s*Accentors/]);
+    await expect(card.locator('[aria-current="true"]')).toHaveAttribute('data-taxon-rank', 'family');
+    await expect(card.locator('[data-taxonomy-coarser-rank]')).toContainText('Identified to family');
+
+    await page.getByRole('button', { name: 'Open the family tree' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Family tree of Accentors' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('[data-family-tree-node="30"]')).toHaveAttribute('aria-current', 'true');
+    expect(errors).toEqual([]);
+});
+
+test('single-rank class identification is shown rather than dropped, and missing principal ranks show as Not recorded', async ({ page }) => {
+    const { errors } = await prepare(page, '/browser-tests/family-tree.html?name=Mammalia&rank=class&subject=animal');
+    await expect(page.locator('[data-taxonomy-lineage] li')).toHaveCount(1);
+    await expect(page.locator('[data-taxonomy-coarser-rank]')).toContainText('Identified to class');
+
+    await prepare(page, '/browser-tests/family-tree.html?name=Panchlora%20nivea&subject=animal');
+    await expect(page.locator('[data-taxon-missing="order"]')).toContainText('Not recorded');
+    expect(errors).toEqual([]);
+});
+
+test('in-tree search works in the 320px mobile outline layout without horizontal overflow', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    const { errors } = await prepare(page);
+    await page.getByRole('button', { name: 'Open the family tree' }).click();
+    const dialog = page.locator('[data-family-tree]');
+    const outline = dialog.locator('[data-family-tree-outline]');
+    await expect(outline).toBeVisible();
+
+    const input = dialog.locator('[data-family-tree-search-input]');
+    await input.fill('Columba palumbus');
+    await expect(dialog.locator('[data-family-tree-search-option="62"]')).toBeVisible();
+    await dialog.locator('[data-family-tree-search-option="62"]').click();
+
+    await expect(outline.locator('[data-family-tree-node="62"]')).toHaveAttribute('data-family-tree-highlighted', 'true');
+    await expect(outline.locator('[data-family-tree-node="50"]')).toHaveAttribute('aria-current', 'true');
+    await dialog.locator('[data-family-tree-return-current]').click();
+    await expect(outline.locator('[data-family-tree-node="50"]')).toBeFocused();
+
+    const overflow = await dialog.evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
     expect(errors).toEqual([]);
 });

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import re
-import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Literal
@@ -18,21 +17,15 @@ from app.database import get_db
 from app.repositories.detection_repository import DetectionRepository
 from app.repositories.garden_repository import GardenRepository
 from app.services.taxonomy_tree import SEARCHABLE_RANKS, NamedTaxon, taxonomy_tree
+from app.utils.search_text import match_strength as _match_strength
+from app.utils.search_text import normalize_search_text
 
 #: Frigate names an event by its start time and a short random suffix: 1793624285.74056-6j3htl.
 _FRIGATE_EVENT_ID = re.compile(r"^\d{9,11}\.\d{1,8}-[a-z0-9]{4,16}$")
 #: A Garden capture is a UUID written as 32 hex digits.
 _GARDEN_CAPTURE_ID = re.compile(r"^[a-f0-9]{32}$")
-_SEPARATORS = re.compile(r"[\s\-_.,;:'’()/]+")
 
 RecordKind = Literal["detection", "garden"]
-
-
-def normalize_search_text(value: str) -> str:
-    """Case, accents and separators set aside, so "Mésange-charbonnière" is typed as "mesange charbonniere"."""
-    decomposed = unicodedata.normalize("NFKD", value)
-    bare = "".join(character for character in decomposed if not unicodedata.combining(character))
-    return " ".join(_SEPARATORS.sub(" ", bare.casefold()).split())
 
 
 def record_id_kind(query: str) -> RecordKind | None:
@@ -42,20 +35,6 @@ def record_id_kind(query: str) -> RecordKind | None:
         return "garden"
     if _FRIGATE_EVENT_ID.match(text):
         return "detection"
-    return None
-
-
-def _match_strength(query: str, name: str) -> int | None:
-    """0 for the whole name, 1 for its start, 2 for the start of a later word, 3 anywhere; None for no match."""
-    normalized = normalize_search_text(name)
-    if normalized == query:
-        return 0
-    if normalized.startswith(query):
-        return 1
-    if f" {query}" in f" {normalized}":
-        return 2
-    if query in normalized:
-        return 3
     return None
 
 

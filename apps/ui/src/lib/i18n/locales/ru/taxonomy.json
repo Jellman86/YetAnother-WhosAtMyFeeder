@@ -36,7 +36,13 @@
     "subfamily": "Подсемейство",
     "tribe": "Триба",
     "subgenus": "Подрод",
-    "subspecies": "Подвид"
+    "subspecies": "Подвид",
+    "subkingdom": "Подцарство",
+    "superclass": "Надкласс",
+    "infraclass": "Инфракласс",
+    "infraorder": "Инфраотряд",
+    "parvorder": "Парвотряд",
+    "subtribe": "Подтриба"
   },
   "reference_photo": "Эталонное фото",
   "no_reference_photo": "Нет эталонного фото",
@@ -90,5 +96,21 @@
   "description_failed": "Не удалось загрузить описание.",
   "animal_seen": "{seen, plural, =0 {Здесь не замечены} one {# замечен здесь} few {# замечены здесь} many {# замечены здесь} other {# замечены здесь}}",
   "legend_seen_animal": "Замечен здесь",
-  "visits_count": "{count, plural, one {# визит} few {# визита} many {# визитов} other {# визита}}"
+  "visits_count": "{count, plural, one {# визит} few {# визита} many {# визитов} other {# визита}}",
+  "rank_not_recorded": "Не указано",
+  "higher_ranks_not_recorded": "Более высокие ранги в этом каталоге не указаны.",
+  "coarser_rank_note": "Определено до ранга «{rank}»; более точные ранги не установлены.",
+  "search_label": "Поиск в родословном древе",
+  "search_placeholder": "Поиск по обычному или научному названию…",
+  "search_no_matches": "В этом дереве нет подходящих таксонов.",
+  "search_failed": "Не удалось загрузить результаты поиска.",
+  "search_loading": "Поиск…",
+  "search_match_aria": "найденный таксон",
+  "legend_match": "Результат поиска",
+  "return_to_selected": "Вернуться к: {name}",
+  "clear_highlight": "Сбросить выбор",
+  "matched_synonym": "Синоним: {name}",
+  "search_truncated": "{count, plural, one {Показано # ближайшее совпадение. Введите больше символов для уточнения.} few {Показаны # ближайших совпадения. Введите больше символов для уточнения.} many {Показаны # ближайших совпадений. Введите больше символов для уточнения.} other {Показаны # ближайших совпадений. Введите больше символов для уточнения.}}",
+  "search_outside_tree": "Этот таксон относится к другой ветви за пределами этого дерева.",
+  "search_clear": "Очистить поиск"
 }

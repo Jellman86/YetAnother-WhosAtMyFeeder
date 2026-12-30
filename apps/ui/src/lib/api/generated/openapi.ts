@@ -3642,6 +3642,16 @@ export interface components {
     species_count?: number | null;
     taxon_id: number;
 };
+    TaxonSearchHitResponse: {
+    matched_kind: "common" | "scientific" | "synonym";
+    matched_name: string;
+    taxon: components['schemas']['TaxonResponse'];
+};
+    TaxonSearchResponse: {
+    query: string;
+    results: Array<components['schemas']['TaxonSearchHitResponse']>;
+    truncated: boolean;
+};
     TaxonomySyncStartResponse: {
     status: string;
 };
@@ -6612,10 +6622,25 @@ export interface paths {
       operationId: "get_species_lineage_api_taxonomy_lineage_get";
       path: never;
       query: {
+    kingdom?: string | null;
+    rank?: string | null;
     scientific_name: string;
 };
       requestBody: unknown;
       response: components['schemas']['TaxonLineageResponse'];
+    };
+  };
+  "/api/taxonomy/search": {
+    get: {
+      operationId: "search_taxonomy_api_taxonomy_search_get";
+      path: never;
+      query: {
+    limit?: number;
+    q: string;
+    root_id?: number | null;
+};
+      requestBody: unknown;
+      response: components['schemas']['TaxonSearchResponse'];
     };
   };
   "/api/taxonomy/{taxon_id}/children": {

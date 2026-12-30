@@ -15,9 +15,10 @@ const withOwnClearButton = Object.entries(sources).filter(
 );
 
 describe('search fields with their own clear button', () => {
-    it('include Audio history, the Explorer and Settings', () => {
+    it('include Audio history, the Explorer, the family tree and Settings', () => {
         expect(withOwnClearButton.map(([path]) => path).sort()).toEqual([
             './components/ExplorerSearch.svelte',
+            './components/FamilyTreeDialog.svelte',
             './components/settings/SettingsSearch.svelte',
             './pages/AudioHistory.svelte'
         ]);
