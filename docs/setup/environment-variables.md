@@ -273,11 +273,11 @@ Discord / Pushover / Telegram / Email:
 | `AUTH__SESSION_EXPIRY_HOURS` | `168` | Session lifetime in hours. |
 | `AUTH__INITIAL_SETUP_COMPLETE` | `false` | Marks first-run setup as done. |
 | `AUTH__RECOVERY_EMAIL` | _(unset)_ | Optional owner recovery email address for self-service password reset links (requires Email enabled under Notifications). |
-| `AUTH__SSO_GOOGLE_ENABLED` | `false` | Enable optional Google OAuth2 owner sign-in. Requires client ID, client secret, and allowed identities. |
+| `AUTH__SSO_GOOGLE_ENABLED` | `false` | Enable optional Google OAuth2 owner sign-in. Requires client ID, client secret, allowed identities, and a configured public base URL (`NOTIFICATIONS__INSTANCE_URL`, `PUBLIC_ACCESS__EXTERNAL_BASE_URL`, or `NOTIFICATIONS__EMAIL__DASHBOARD_URL`). |
 | `AUTH__SSO_GOOGLE_CLIENT_ID` | _(unset)_ | Google OAuth2 client ID for owner SSO. |
 | `AUTH__SSO_GOOGLE_CLIENT_SECRET` | _(unset)_ | Google OAuth2 client secret for owner SSO (redacted in Settings API and never logged). |
 | `AUTH__SSO_GOOGLE_ALLOWED_IDENTITIES` | _(empty)_ | Comma-separated verified Google emails or `sub:<id>` values allowed to sign in as owner. |
-| `AUTH__SSO_GITHUB_ENABLED` | `false` | Enable optional GitHub OAuth2 owner sign-in. Requires client ID, client secret, and allowed identities. |
+| `AUTH__SSO_GITHUB_ENABLED` | `false` | Enable optional GitHub OAuth2 owner sign-in. Requires client ID, client secret, allowed identities, and a configured public base URL (`NOTIFICATIONS__INSTANCE_URL`, `PUBLIC_ACCESS__EXTERNAL_BASE_URL`, or `NOTIFICATIONS__EMAIL__DASHBOARD_URL`). |
 | `AUTH__SSO_GITHUB_CLIENT_ID` | _(unset)_ | GitHub OAuth2 client ID for owner SSO. |
 | `AUTH__SSO_GITHUB_CLIENT_SECRET` | _(unset)_ | GitHub OAuth2 client secret for owner SSO (redacted in Settings API and never logged). |
 | `AUTH__SSO_GITHUB_ALLOWED_IDENTITIES` | _(empty)_ | Comma-separated verified GitHub emails or `id:<numeric_id>` values allowed to sign in as owner. |

@@ -26,6 +26,7 @@ def upgrade() -> None:
             token_hash TEXT NOT NULL UNIQUE,
             username TEXT NOT NULL,
             session_version INTEGER NOT NULL DEFAULT 0,
+            recovery_email_hash TEXT NOT NULL DEFAULT '',
             expires_at TIMESTAMP NOT NULL,
             used_at TIMESTAMP NULL,
             created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,

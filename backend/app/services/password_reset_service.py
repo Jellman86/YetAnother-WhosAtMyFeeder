@@ -46,6 +46,11 @@ def hash_reset_token(raw_token: str) -> str:
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
+def hash_recovery_email(email: str) -> str:
+    """Return the normalized SHA-256 hex digest binding a reset token to a recovery mailbox."""
+    return hashlib.sha256(email.strip().lower().encode("utf-8")).hexdigest()
+
+
 def resolve_configured_public_base_url(current: Settings = settings) -> str | None:
     """Return the owner-configured public base URL or None. Never trusts request Host headers."""
     return configured_public_base(
@@ -160,11 +165,22 @@ def dispatch_password_reset_request(
     task.add_done_callback(_on_done)
 
 
-async def drain_pending_password_reset_tasks() -> None:
+async def drain_pending_password_reset_tasks(*, timeout: float | None = None) -> None:
     """Wait for any in-flight background password reset tasks to finish."""
     while _pending_reset_tasks:
         pending = list(_pending_reset_tasks)
-        await asyncio.gather(*pending, return_exceptions=True)
+        gather = asyncio.gather(*pending, return_exceptions=True)
+        if timeout is None:
+            await gather
+        else:
+            try:
+                await asyncio.wait_for(gather, timeout=timeout)
+            except asyncio.TimeoutError:
+                log.warning(
+                    "Timed out draining pending password reset tasks during shutdown",
+                    remaining=len(_pending_reset_tasks),
+                )
+                return
 
 
 async def request_password_reset(
@@ -201,6 +217,7 @@ async def request_password_reset(
     token_hash = hash_reset_token(raw_token)
     username = settings.auth.username
     session_version = settings.auth.session_version
+    recovery_email_hash = hash_recovery_email(recovery_email)
 
     async with _reset_request_lock:
         now = datetime.now(timezone.utc)
@@ -211,6 +228,7 @@ async def request_password_reset(
                 latest = await repo.latest_unused_created_at(
                     username=username,
                     session_version=session_version,
+                    recovery_email_hash=recovery_email_hash,
                     now=now,
                 )
                 if latest is not None and (now - latest).total_seconds() < PASSWORD_RESET_COOLDOWN_SECONDS:
@@ -225,6 +243,7 @@ async def request_password_reset(
                 token_hash=token_hash,
                 username=username,
                 session_version=session_version,
+                recovery_email_hash=recovery_email_hash,
                 expires_at=expires_at,
                 requested_ip=client_ip,
                 now=now,
@@ -315,12 +334,17 @@ async def confirm_password_reset(
         now = datetime.now(timezone.utc)
         username = current.auth.username
         session_version = current.auth.session_version
+        recovery_email = (current.auth.recovery_email or "").strip()
+        if not recovery_email:
+            return False
+        recovery_email_hash = hash_recovery_email(recovery_email)
         async with get_db() as db:
             repo = PasswordResetRepository(db)
             if not await repo.has_valid_token(
                 token_hash=token_hash,
                 username=username,
                 session_version=session_version,
+                recovery_email_hash=recovery_email_hash,
                 now=now,
             ):
                 return False
@@ -335,6 +359,7 @@ async def confirm_password_reset(
                     token_hash=token_hash,
                     username=username,
                     session_version=session_version,
+                    recovery_email_hash=recovery_email_hash,
                     now=datetime.now(timezone.utc),
                 )
                 if not consumed:
@@ -365,12 +390,20 @@ async def confirm_password_reset(
 
 
 async def invalidate_outstanding_reset_tokens() -> None:
-    """Clear unconsumed reset tokens after password, recovery email, or auth changes."""
+    """Clear unconsumed reset tokens after password, recovery email, or auth changes.
+
+    Best-effort cleanup only: tokens are also cryptographically bound to both
+    ``session_version`` and ``recovery_email_hash``, so transient DB errors here
+    cannot leave old tokens usable or fail an already-persisted settings save.
+    """
     try:
         async with get_db() as db:
             await PasswordResetRepository(db).invalidate_all_unused()
-    except (aiosqlite.Error, RuntimeError):
-        pass
+    except Exception as exc:
+        log.warning(
+            "Failed to clear outstanding password reset tokens after auth update",
+            error=safe_error_message(exc),
+        )
 
 
 async def cleanup_expired_password_reset_tokens() -> int:

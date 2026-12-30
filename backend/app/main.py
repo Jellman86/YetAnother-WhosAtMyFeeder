@@ -950,6 +950,14 @@ async def lifespan(app: FastAPI):
         await _run_lifecycle_phase(
             app, "crop_process_shutdown", lambda: asyncio.to_thread(close_crop_processes), fatal=False
         )
+        from app.services.password_reset_service import drain_pending_password_reset_tasks
+
+        await _run_lifecycle_phase(
+            app,
+            "password_reset_tasks_drain",
+            lambda: drain_pending_password_reset_tasks(timeout=5.0),
+            fatal=False,
+        )
     await close_db()  # Close database connection pool
 
 

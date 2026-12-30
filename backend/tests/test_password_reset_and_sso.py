@@ -354,14 +354,16 @@ class TestPasswordResetFlow:
         assert await request_password_reset("owner", client_ip="203.0.113.2") is False
         assert len(sent_tokens) == 1
         from app.repositories.password_reset_repository import PasswordResetRepository
-        from app.services.password_reset_service import hash_reset_token
+        from app.services.password_reset_service import hash_recovery_email, hash_reset_token
 
+        email_hash = hash_recovery_email("owner@example.com")
         async with _database() as db:
             assert (
                 await PasswordResetRepository(db).has_valid_token(
                     token_hash=hash_reset_token(token_a),
                     username="owner",
                     session_version=settings.auth.session_version,
+                    recovery_email_hash=email_hash,
                 )
                 is True
             )
@@ -388,6 +390,7 @@ class TestPasswordResetFlow:
                 token_hash=hash_reset_token(newer_token),
                 username="owner",
                 session_version=settings.auth.session_version,
+                recovery_email_hash=email_hash,
                 expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
                 requested_ip="198.51.100.4",
             )
@@ -531,7 +534,7 @@ class TestPasswordResetFlow:
             )
         ).status_code == 400
 
-        # Issue first token then supersede with second token.
+        # Issue two live tokens; expiring both in DB causes both to be rejected.
         await client.post("/api/auth/password-reset/request", json={"identifier": "admin"})
         await _drain_reset_tasks()
         await client.post("/api/auth/password-reset/request", json={"identifier": "admin"})
@@ -539,14 +542,7 @@ class TestPasswordResetFlow:
         assert len(sent_tokens) == 2
         first_token, second_token = sent_tokens
 
-        assert (
-            await client.post(
-                "/api/auth/password-reset/confirm",
-                json={"token": first_token, "new_password": "NewPassword123"},
-            )
-        ).status_code == 400
-
-        # Expire the second token in DB and verify it is rejected.
+        # Expire both tokens in DB and verify both are rejected.
         expired_at = (datetime.now(timezone.utc) - timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M:%S")
         with sqlite3.connect(db_path) as conn:
             conn.execute("UPDATE password_reset_tokens SET expires_at = ?", (expired_at,))
@@ -555,9 +551,136 @@ class TestPasswordResetFlow:
         assert (
             await client.post(
                 "/api/auth/password-reset/confirm",
+                json={"token": first_token, "new_password": "NewPassword123"},
+            )
+        ).status_code == 400
+
+        assert (
+            await client.post(
+                "/api/auth/password-reset/confirm",
                 json={"token": second_token, "new_password": "NewPassword123"},
             )
         ).status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_token_bound_to_recovery_email_hash_rejects_race_or_failed_invalidation(
+        self, isolated_env, monkeypatch
+    ):
+        """Re-check finding 1: a token minted for an old recovery email must fail closed
+        even if a race or failed DB delete leaves the row in SQLite."""
+        client, _db_path, _cfg_path, _database = isolated_env
+        sent_tokens: list[str] = []
+
+        async def fake_send(**kwargs):
+            sent_tokens.append(_extract_reset_token(kwargs["plain_body"]))
+            return True
+
+        monkeypatch.setattr("app.services.password_reset_service.smtp_service.send_email_password", fake_send)
+
+        settings.auth.enabled = True
+        settings.auth.initial_setup_complete = True
+        settings.auth.username = "owner"
+        settings.auth.password_hash = hash_password("InitialPass1")
+        settings.auth.recovery_email = "old@example.com"
+        settings.notifications.email.enabled = True
+        settings.notifications.email.smtp_host = "smtp.example.com"
+        settings.notifications.email.from_email = "feeder@example.com"
+
+        await client.post("/api/auth/password-reset/request", json={"identifier": "owner"})
+        await _drain_reset_tasks()
+        old_token = sent_tokens[0]
+
+        # Simulate a concurrent race / failed DB cleanup where recovery_email changed without
+        # bumping session_version or deleting the stale DB row.
+        settings.auth.recovery_email = "new@example.com"
+
+        confirm_stale = await client.post(
+            "/api/auth/password-reset/confirm",
+            json={"token": old_token, "new_password": "newpass1234"},
+        )
+        assert confirm_stale.status_code == 400
+
+        # Also verify a pool timeout during apply_update token invalidation never returns 503
+        # after the settings save already succeeded.
+        from app.database import DatabasePoolTimeout
+
+        class _FailPoolCtx:
+            async def __aenter__(self):
+                raise DatabasePoolTimeout("pool saturated")
+
+            async def __aexit__(self, *args):
+                return False
+
+        monkeypatch.setattr("app.services.password_reset_service.get_db", lambda: _FailPoolCtx())
+        owner_jwt = create_access_token("owner", AuthLevel.OWNER)
+        save_resp = await client.post(
+            "/api/settings",
+            headers={"Authorization": f"Bearer {owner_jwt}"},
+            json={"auth_recovery_email": "final@example.com"},
+        )
+        assert save_resp.status_code == 200
+        assert settings.auth.recovery_email == "final@example.com"
+
+    @pytest.mark.asyncio
+    async def test_aged_delivered_token_survives_subsequent_failed_and_successful_requests(
+        self, isolated_env, monkeypatch
+    ):
+        """Re-check finding 2: after the 60s cooldown, neither a failed send nor a second
+        request kills an already-delivered live link; confirming either invalidates the rest."""
+        client, db_path, _cfg_path, _database = isolated_env
+        sent_tokens: list[str] = []
+        send_outcomes = [True, False, True]
+
+        async def scripted_send(**kwargs):
+            outcome = send_outcomes.pop(0)
+            if outcome:
+                sent_tokens.append(_extract_reset_token(kwargs["plain_body"]))
+            return outcome
+
+        monkeypatch.setattr("app.services.password_reset_service.smtp_service.send_email_password", scripted_send)
+
+        settings.auth.enabled = True
+        settings.auth.username = "owner"
+        settings.auth.password_hash = hash_password("InitialPass1")
+        settings.auth.recovery_email = "owner@example.com"
+        settings.notifications.email.enabled = True
+        settings.notifications.email.smtp_host = "smtp.example.com"
+        settings.notifications.email.from_email = "feeder@example.com"
+
+        # 1. Deliver token A and age it past the 60s cooldown.
+        await client.post("/api/auth/password-reset/request", json={"identifier": "owner"})
+        await _drain_reset_tasks()
+        assert len(sent_tokens) == 1
+        token_a = sent_tokens[0]
+
+        aged = (datetime.now(timezone.utc) - timedelta(seconds=65)).strftime("%Y-%m-%d %H:%M:%S")
+        with sqlite3.connect(db_path) as conn:
+            conn.execute("UPDATE password_reset_tokens SET created_at = ?", (aged,))
+            conn.commit()
+
+        # 2. Second request after 60s fails SMTP delivery -> must NOT kill token A.
+        await client.post("/api/auth/password-reset/request", json={"identifier": "owner"})
+        await _drain_reset_tasks()
+        assert len(sent_tokens) == 1
+
+        # 3. Third request after 60s succeeds (token B) -> must NOT kill delivered token A.
+        await client.post("/api/auth/password-reset/request", json={"identifier": "owner"})
+        await _drain_reset_tasks()
+        assert len(sent_tokens) == 2
+        token_b = sent_tokens[1]
+
+        # Confirming token A succeeds and atomically invalidates token B.
+        confirm_a = await client.post(
+            "/api/auth/password-reset/confirm",
+            json={"token": token_a, "new_password": "newpass1234"},
+        )
+        assert confirm_a.status_code == 200
+
+        confirm_b = await client.post(
+            "/api/auth/password-reset/confirm",
+            json={"token": token_b, "new_password": "anotherpass1234"},
+        )
+        assert confirm_b.status_code == 400
 
     @pytest.mark.asyncio
     async def test_concurrent_confirm_consumes_token_only_once(self, isolated_env, monkeypatch):

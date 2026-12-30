@@ -28,18 +28,23 @@ class PasswordResetRepository:
         *,
         username: str,
         session_version: int,
+        recovery_email_hash: str,
         now: datetime | None = None,
     ) -> datetime | None:
-        """Return creation time of the newest unexpired, unused token for this owner."""
+        """Return creation time of the newest unexpired, unused token for this owner and recovery email."""
         current = _utc_stamp(now or datetime.now(timezone.utc))
         cursor = await self.db.execute(
             """
             SELECT created_at FROM password_reset_tokens
-            WHERE username = ? AND session_version = ? AND used_at IS NULL AND expires_at > ?
+            WHERE username = ?
+              AND session_version = ?
+              AND recovery_email_hash = ?
+              AND used_at IS NULL
+              AND expires_at > ?
             ORDER BY id DESC
             LIMIT 1
             """,
-            (username, session_version, current),
+            (username, session_version, recovery_email_hash, current),
         )
         row = await cursor.fetchone()
         if not row or not row[0]:
@@ -52,25 +57,27 @@ class PasswordResetRepository:
         token_hash: str,
         username: str,
         session_version: int,
+        recovery_email_hash: str,
         expires_at: datetime,
         requested_ip: str | None = None,
         now: datetime | None = None,
     ) -> None:
-        """Replace any prior unused tokens and store a new hashed reset token."""
+        """Prune expired rows and store a new hashed reset token without wiping live delivered tokens."""
         current = _utc_stamp(now or datetime.now(timezone.utc))
         expiry = _utc_stamp(expires_at)
         await self.db.execute(
-            "DELETE FROM password_reset_tokens WHERE used_at IS NULL OR expires_at <= ?",
+            "DELETE FROM password_reset_tokens WHERE expires_at <= ?",
             (current,),
         )
         await self.db.execute(
             """
             INSERT INTO password_reset_tokens (
-                token_hash, username, session_version, expires_at, created_at, requested_ip
+                token_hash, username, session_version, recovery_email_hash,
+                expires_at, created_at, requested_ip
             )
-            VALUES (?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            (token_hash, username, session_version, expiry, current, requested_ip),
+            (token_hash, username, session_version, recovery_email_hash, expiry, current, requested_ip),
         )
         await self.db.commit()
 
@@ -80,9 +87,10 @@ class PasswordResetRepository:
         token_hash: str,
         username: str,
         session_version: int,
+        recovery_email_hash: str,
         now: datetime | None = None,
     ) -> bool:
-        """Return True if an unexpired, unused token hash exists for this username and session version."""
+        """Return True if an unexpired, unused token hash exists for this owner, version, and recovery email."""
         current = _utc_stamp(now or datetime.now(timezone.utc))
         cursor = await self.db.execute(
             """
@@ -90,11 +98,12 @@ class PasswordResetRepository:
             WHERE token_hash = ?
               AND username = ?
               AND session_version = ?
+              AND recovery_email_hash = ?
               AND used_at IS NULL
               AND expires_at > ?
             LIMIT 1
             """,
-            (token_hash, username, session_version, current),
+            (token_hash, username, session_version, recovery_email_hash, current),
         )
         row = await cursor.fetchone()
         return row is not None
@@ -105,6 +114,7 @@ class PasswordResetRepository:
         token_hash: str,
         username: str,
         session_version: int,
+        recovery_email_hash: str,
         now: datetime | None = None,
     ) -> bool:
         """Atomically mark a valid token as used and invalidate any other unused tokens."""
@@ -116,10 +126,11 @@ class PasswordResetRepository:
             WHERE token_hash = ?
               AND username = ?
               AND session_version = ?
+              AND recovery_email_hash = ?
               AND used_at IS NULL
               AND expires_at > ?
             """,
-            (current, token_hash, username, session_version, current),
+            (current, token_hash, username, session_version, recovery_email_hash, current),
         )
         consumed = cursor.rowcount == 1
         if consumed:
