@@ -385,14 +385,14 @@
 
             <li class="py-4" data-health-subsystem="naming">
                 {@render subsystemHead($_('jobs.errors_card_naming', { default: 'Naming sources' }), statusLabel(namingStatus()), namingStatus(), namingStatus())}
-                <p class="mt-1 text-sm text-ink">{namingSummary()}</p>
+                <p class="mt-1 max-w-prose text-sm text-ink">{namingSummary()}</p>
                 {@render metricList([
                     { label: $_('jobs.errors_metric_offline_species', { default: 'Offline species' }), value: asNumber(health.naming?.species_reference?.taxon_count).toLocaleString() },
                     { label: $_('jobs.errors_metric_languages', { default: 'Languages' }), value: namingLocales() },
                     { label: $_('jobs.errors_metric_catalog', { default: 'Catalogue species' }), value: catalogSpecies() }
                 ])}
                 {#if catalogSummary()}
-                    <p class="mt-2 text-xs text-ink">{catalogSummary()}</p>
+                    <p class="mt-2 max-w-prose text-xs text-ink">{catalogSummary()}</p>
                 {/if}
                 {#if catalogSources().length > 0}
                     <p class="mt-3 text-xs font-bold text-ink">{$_('jobs.errors_catalog_sources', { default: 'Catalogue sources' })}</p>
