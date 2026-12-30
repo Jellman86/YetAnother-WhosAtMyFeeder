@@ -205,7 +205,7 @@ def _format_catalogue_activation_error(model_id: str, block: dict) -> str:
     if verdict == "incomplete_rows":
         return (
             f"Cannot activate {model_id}: the species catalogue output mapping for this model is incomplete. "
-            "Refresh the species catalogue before activating."
+            "Refresh the species catalogue or restore /data/species_catalog.db from a backup before activating."
         )
     if verdict == "checksum_mismatch":
         if block.get("reason") == "installed_weights_checksum_mismatch":

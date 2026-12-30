@@ -378,11 +378,12 @@ async def refresh_species_catalogue(
             return False, None
         models_map = ml_health.get("models")
         bird_entry = models_map.get("bird") if isinstance(models_map, dict) else None
+        bird_loaded = bool(bird_entry.get("loaded", True)) if isinstance(bird_entry, dict) else True
         bird_error = str(bird_entry.get("error") or "").strip() if isinstance(bird_entry, dict) else ""
         in_process_unloaded = getattr(classifier, "_image_execution_mode", "in_process") != "subprocess" and not bool(
             getattr(classifier, "model_loaded", True)
         )
-        is_healthy = ml_health.get("status") == "ok" and not bird_error and not in_process_unloaded
+        is_healthy = ml_health.get("status") != "error" and bird_loaded and not bird_error and not in_process_unloaded
         return is_healthy, ml_health
 
     pre_healthy = True

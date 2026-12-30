@@ -969,3 +969,32 @@ async def test_registry_model_without_labels_txt_and_deleted_row_fails_closed_an
     monkeypatch.setattr(models_router, "get_classifier", lambda: svc)
     resp_act_ok = await client.post("/api/models/convnext_large_inat21/activate")
     assert resp_act_ok.status_code == 200, resp_act_ok.text
+
+    # 7. P2-e: Even if a worker reports the selected model_id string, a mismatched model_sha256
+    #    (such as bundled MobileNet weights still loaded) must mark Health as error.
+    worker_state["model_id"] = "convnext_large_inat21"
+    worker_state["model_sha256"] = "0" * 64
+    health_mismatch = svc.check_health()
+    assert health_mismatch["status"] == "error", health_mismatch
+    assert health_mismatch["models"]["bird"]["loaded"] is False
+
+    # 8. P2-b: A degraded system (e.g. bird finder on CPU) with a healthy bird classifier
+    #    must not needlessly reload on already_imported refresh, and must report
+    #    classifier_reloaded=True when a real reload recovers the bird model while still degraded.
+    worker_state["model_sha256"] = convnext_sha
+    svc._crop_detector_status = lambda _m: {
+        "cpu_fallback": {"active": True, "model_id": "rfdetr", "provider": "cpu", "reason": "test", "action": "test"}
+    }
+    assert svc.check_health()["status"] == "degraded"
+    reloads.clear()
+    resp_degraded_noop = await client.post("/api/taxonomy/catalogue/refresh")
+    assert resp_degraded_noop.status_code == 200, resp_degraded_noop.text
+    assert resp_degraded_noop.json()["classifier_reloaded"] is False
+    assert reloads == []
+
+    worker_state["loaded"] = False
+    worker_state["error"] = "stale catalogue refusal"
+    resp_degraded_recover = await client.post("/api/taxonomy/catalogue/refresh")
+    assert resp_degraded_recover.status_code == 200, resp_degraded_recover.text
+    assert resp_degraded_recover.json()["classifier_reloaded"] is True
+    assert reloads == ["convnext_large_inat21"]

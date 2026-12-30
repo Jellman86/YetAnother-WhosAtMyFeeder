@@ -3196,7 +3196,7 @@ class ClassifierService:
 
             spec = self._resolve_active_bird_model_spec()
             resolved_id = str(spec.get("model_id") or "").strip()
-            selected_raw = str(getattr(model_manager, "active_model_id", "") or "").strip()
+            selected_raw = str(self._resolve_active_model_id() or "").strip()
             selected_id = "mobilenet_v2_birds" if selected_raw.lower() == "model.tflite" else selected_raw
 
             # If the owner selected a supported registry classifier whose runtime fell back
@@ -3340,23 +3340,28 @@ class ClassifierService:
                 try:
                     from app.services.model_manager import is_retired_model, model_manager
 
-                    selected_raw = str(getattr(model_manager, "active_model_id", "") or "").strip()
+                    selected_raw = str(self._resolve_active_model_id() or "").strip()
                     selected_id = "mobilenet_v2_birds" if selected_raw.lower() == "model.tflite" else selected_raw
-                    if (
-                        selected_id
-                        and selected_id != "mobilenet_v2_birds"
-                        and not is_retired_model(selected_id)
-                        and model_manager._get_registry_model_meta(selected_id) is not None
-                    ):
+                    selected_meta = (
+                        model_manager._get_registry_model_meta(selected_id)
+                        if selected_id and selected_id != "mobilenet_v2_birds" and not is_retired_model(selected_id)
+                        else None
+                    )
+                    if selected_meta is not None:
+                        expected_sha = str(selected_meta.get("sha256") or "").strip().lower()
                         for pool in (live_pool, background_pool):
                             runtime = pool.get("runtime") if isinstance(pool, dict) else None
                             if not isinstance(runtime, dict):
                                 continue
                             worker_model_id = str(runtime.get("model_id") or "").strip()
-                            if worker_model_id == "mobilenet_v2_birds":
+                            worker_sha = str(runtime.get("model_sha256") or "").strip().lower()
+                            if worker_model_id == "mobilenet_v2_birds" or (
+                                expected_sha and worker_sha and worker_sha != expected_sha
+                            ):
                                 bird_runtime_ready = False
                                 subprocess_bird_error = (
-                                    f"Selected model {selected_id} fell back to bundled mobilenet_v2_birds in worker. "
+                                    f"Selected model {selected_id} is not running in worker "
+                                    f"(worker loaded {worker_model_id or worker_sha[:12]}). "
                                     "Refresh the species catalogue or reload the classifier."
                                 )
                                 break
