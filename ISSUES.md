@@ -23,7 +23,7 @@ FocalNet EU, medium birds EU, and small birds EU/NA. Some reruns pass, so a
 single successful compile is not enough evidence. The running NPU configuration
 remained healthy.
 
-Containment and recovery landed across `v2.23.0` through `v2.27.0`: exact
+Containment and recovery landed across `v2.21.0` through `v2.27.0`: exact
 launch-profile quarantine persists on `/config`, same-model CPU recovery runs in
 an isolated worker, and validated profiles stay active across restarts. In
 `v2.27.0`, `#1306` (`#1307`) stopped shutdown `longjmp` aborts from creating
@@ -31,10 +31,11 @@ false GPU quarantines, `#1284` (`#1294`) cleared stale CPU recovery status after
 a successful revalidation, `#1282` (`#1287`) fixed plain-HTTP profile checks,
 `#1283` (`#1286`) raised nginx upload limits so revalidation uploads stop
 hitting HTTP 413, and `#1260` improved live worker burst handling across
-restarts. `#1298` tracked the recurring Intel GPU OpenVINO crash for
-`eu_medium_focalnet_b`. Keep this entry open until repeated exact-image hardware
-checks confirm the underlying OpenVINO/driver crash cause is resolved. Tracked
-in the [broader coverage roadmap](ROADMAP.md#broader-end-to-end-coverage-).
+restarts. The single December 13 crash incident is tracked in `#722` (`#1298`
+was closed as retracted after the reporter confirmed there was no second native
+crash). Keep this entry open until repeated exact-image hardware checks confirm
+the underlying OpenVINO/driver crash cause is resolved. Tracked in the
+[broader coverage roadmap](ROADMAP.md#broader-end-to-end-coverage-).
 
 ### Post-2.27.0 Follow-Ups
 
@@ -83,9 +84,10 @@ in the [broader coverage roadmap](ROADMAP.md#broader-end-to-end-coverage-).
   debug/probe endpoints are not yet covered by the same worker deadline
   contract. Tracked in the
   [inference isolation roadmap](ROADMAP.md#keep-the-web-service-and-ingest-off-the-inference-path-).
-- **Long-running native memory curve.** After `#314` (`MALLOC_ARENA_MAX=2`), the
-  reference install runs steadily around 2.6 GB on `v2.27.0`, but multi-day
-  native allocator growth between restart and steady state has not been fully
+- **Long-running native memory curve.** After `#314` (`MALLOC_ARENA_MAX=2`),
+  dated October 4 measurements showed the API process around 0.9 GB rising to
+  about 2 GB over long runs with flat Python block counts, and multi-day native
+  allocator growth between restart and steady state has not yet been fully
   attributed between OpenVINO arenas and image decoding buffers.
 
 ## Open on the Tracker (14 Open GitHub Issues)
@@ -109,10 +111,12 @@ Open GitHub issues are the source of truth for active bugs and requests.
 - **#734** Crop detector misses two birds and counts feeder hardware in a 4K
   visit.
 - **#1139** Follow-ups from `v2.26.0`.
-- **#1191** Health Issues: video media misses separated from faults in `v2.26.3`
-  and Health redesigned in `v2.27.0`; open for remaining feedback.
+- **#1191** Health Issues: video media misses separated from faults in `v2.26.4`
+  (`#1206`) and Health redesigned in `v2.27.0`; open for remaining feedback.
 - **#1231** UI Bug: Family tree in Observation Record is only partially
-  localized (taxonomic names remain in English).
+  localized (taxonomic names remain in English): curated 9-locale higher-rank
+  names and COL26.7 non-bird lineages landed on `dev` (`#1384`); left open for
+  reporter confirmation.
 - **#1258** Species statistics ignore birds named by the counted-bird scan
   ("Also in this capture: ...").
 
@@ -143,13 +147,14 @@ Open GitHub issues are the source of truth for active bugs and requests.
 - **#1282 (`#1287`), #1283 (`#1286`), #1284 (`#1294`)** Plain-HTTP quarantined
   profile checks, nginx upload-size limits, and clearing stale CPU recovery
   status after revalidation shipped in `v2.27.0`.
-- **#1260 / #1298** Live classification burst handling across worker restarts
-  and recurring Intel GPU OpenVINO crash tracking for `eu_medium_focalnet_b`
-  closed December 2026.
+- **#1260** Live classification burst handling across worker restarts (`v2.27.0`,
+  closed December 2026); `#1298` was closed as retracted after the reporter
+  confirmed there was no second native crash.
 - **#576** Repeated video decoding during photo updates: closed December 19,
   2026.
 - **#490** Backfill and live feed fail repeatedly: isolated worker recovery and
-  backfill circuit-breaker safeguards shipped; closed November 22, 2026.
+  backfill circuit-breaker safeguards shipped; closed November 22, 2026 after no
+  further reports (not a confirmed root-cause fix).
 - **#755 / #762** Storage measurement timeouts moved to short-request polling
   (`GET /api/cache/measurement`) and leaderboard taxonomy joins indexed in
   October 2026.

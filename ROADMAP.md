@@ -172,7 +172,7 @@ New consumers should key on `species_id`, never on label or name text.
   catalogue identity and keep their label text.
 - ✅ Measured: 84 of 707 European model labels (11.9%) resolve to no scientific name in the bundled
   IOC reference, dominated by stripped possessive apostrophes (`Audouins gull`) that a Phase 2
-  apostrophe-insensitive alias rule should recover — see the
+  apostrophe-insensitive alias rule should recover; see the
   [Phase 0 inventory](docs/reviews/2026-08-19-species-catalogue-phase0-inventory.md). No further
   source is warranted before that rule exists.
 
@@ -245,10 +245,8 @@ the rest of the app. It was the only page on Tailwind's `gray` ramp while every 
 `slate`, used Tailwind blue where the app's accent is `brand`, styled its controls as raw utility
 classes rather than the kit in `app.css`, and had no control meeting the touch-target floor. Add
 observation was checked against the Evidence page shape and already follows it: slim bar, the
-1.35fr media and 0.85fr decision rail, and a confirm that names the bird it will add. Remaining on
-this surface: most of Model Evaluation is still untranslated, which is its own piece of work
-rather than part of the visual pass. Only the compatibility-only run view goes through
-`svelte-i18n` so far.
+1.35fr media and 0.85fr decision rail, and a confirm that names the bird it will add. Model
+Evaluation was subsequently translated into all nine published languages in `v2.24.0`.
 
 ✅ **Background work pass:** the separate Jobs page is gone. It showed the same work three times
 over, as four counters, a "Work Lanes" list and an "Active Work" list, with two lanes sharing the
@@ -399,7 +397,7 @@ Candidate features, roughly ordered by value. These can land before `3.0` when t
 but otherwise remain post-3.0 backlog; they do not delay the release.
 
 #### Taxonomy explorer and family tree 🌳
-**Priority:** P2 | **Effort:** L | **Status:** 🔄 Mostly shipped: birds classified from IOC 14.2 and Catalogue of Life; a lineage ladder on each detection and in species details; the full tree centred on the bird with its path open, seen groups marked and branches loaded as they open; fan and outline views (the outline opens first on a phone); and a card for every name, with a reference photograph for species. Remaining: search by either name inside the tree, coarser-than-species identifications at their own rank, non-bird lineages, and English plus localized order/taxonomic names ([#1231](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1231)) ([design](docs/plans/2026-10-04-taxonomy-tree-design.md))
+**Priority:** P2 | **Effort:** L | **Status:** ✅ Shipped on `dev` (`#1384`): birds classified from IOC 14.2 and Catalogue of Life; pinned COL26.7 non-bird lineages linking Garden animals back to Animalia; a lineage ladder on each detection (including coarser-than-species identifications at their own rank) and in species details; the full tree centred on the bird with its path open, in-tree common/scientific/synonym search (`GET /api/taxonomy/search`), seen groups marked, and branches loaded as they open; fan and outline views (the outline opens first on a phone); curated 9-locale higher-rank names covering all bird orders/families and major Garden animal groups ([#1231](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1231), awaiting reporter confirmation); and a card for every name with a reference photograph for species ([design](docs/plans/2026-10-04-taxonomy-tree-design.md))
 
 Show where each bird belongs within Animalia, from kingdom and phylum through class,
 order, suborder, family, genus and species. Include intermediate groups when the chosen
@@ -421,12 +419,14 @@ scientific searches reach the same taxon, and source provenance, missing-rank st
 keyboard navigation, mobile layouts and bounded branch loading are tested.
 
 #### Finish multi-user: password reset + SSO 👥
-**Priority:** P2 | **Effort:** M | **Status:** 🔄 Core shipped (v2.6.0), two gaps remain
+**Priority:** P2 | **Effort:** M | **Status:** ✅ Shipped on `dev` (`#1383`, generic OpenID Connect SSO in progress)
 
-JWT auth, registration/login/logout, Admin (Owner) + Viewer (Guest) roles, rate limiting, and
-session management all shipped. Remaining:
-- Self-service password reset flow (currently a manual `config.json` reset).
-- Optional SSO (OAuth2: Google, GitHub).
+JWT auth, registration/login/logout, Admin (Owner) + Viewer (Guest) roles, rate limiting,
+session management, self-service owner password reset via Email/SMTP, and optional Google and
+GitHub OAuth2 SSO with verified owner identity allow-lists all shipped on `dev`
+([design](docs/plans/2026-12-30-password-reset-and-oauth-sso-design.md)). Optional Generic
+OpenID Connect (OIDC) SSO for self-hosted identity providers (Authentik, Authelia, Pocket ID,
+Keycloak, etc.) is in progress.
 
 #### Enhanced notification rules 🔔
 **Priority:** P2 | **Effort:** S | **Status:** ☐ Not started
@@ -446,27 +446,12 @@ day-bucket timeline strip with keyboard nav. Remaining:
 - Highlight scoring (confidence, rarity, activity) and clip stitching/preview thumbnails.
 
 #### Let confident video corrections teach the initial identification 🎓
-**Priority:** P2 | **Effort:** M | **Status:** ☐ Ready (`v2.27.0` shipped)
+**Priority:** P2 | **Effort:** M | **Status:** ✅ Shipped on `dev` (`#1382`, [#481](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/481))
 
-Personalized reranking learns only from owner corrections today (`classification_feedback` rows
-with source `manual_tag`). When the deep video analysis overturns an initial identification, as with
-a Downy Woodpecker first read as a Hairy Woodpecker, the detection is fixed but the next initial
-identification learns nothing ([#481](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/481)).
-Record such corrections as feedback with their own source and a lower weight than a person's:
-
-- only when the video result is a clear consensus (several independent frames agreeing, above the
-  confidence floor), never from an abstention or a weak majority;
-- never against an owner's correction of the same detection, and withdrawn if the owner later
-  changes it;
-- weighted below `manual_tag` within the existing caps, half-life and minimum-feedback rules, and
-  reported separately in the personalization status so an owner can see what taught the model;
-- resettable on its own: clearing what the video taught leaves the owner's corrections, and the
-  reverse, as the #481 reporter suggested.
-
-**Acceptance:** a camera whose initial identification is often overturned by video shifts toward the
-video's answer over time without ever overriding an owner's correction; a model that learns a wrong
-video answer cannot move a score further than the existing caps allow; tests cover the consensus
-threshold, owner precedence, withdrawal, the weight, and resetting each source on its own.
+Deep video consensus overturns now feed back into personalized initial-classification reranking
+(`source = 'video_consensus'`) behind the clear multi-frame consensus gate, owner precedence and
+atomic withdrawal rules, lower source weight (`0.35`) within stricter shift caps, separate status
+reporting, and independent reset controls ([design](docs/plans/2026-12-30-video-consensus-personalization-design.md)).
 
 #### Moments with several species in the Explorer 🐦
 **Priority:** P2 | **Effort:** M | **Status:** ☐ Ready (`v2.27.0` shipped)
@@ -490,12 +475,12 @@ weather overlays) are shipped. Add: a confidence-distribution histogram, a camer
 chart, and an insights panel (rarest sighting this week, best detection hour, weather correlation).
 
 #### Advanced BirdNET-Go visualization 🎵
-**Priority:** P2 | **Effort:** S | **Status:** 🔄 Mostly shipped; confidence fusion remains
+**Priority:** P2 | **Effort:** S | **Status:** ✅ Shipped on `dev` (`#1381`)
 
 Audio-visual correlation, buffering, camera↔sensor mapping, the recent-audio widget, spectrogram
-visualization, authenticated clip playback, and the dedicated Audio History page are shipped.
-Remaining: design and validate an explainable confidence-fusion score that combines visual and
-audio evidence without overstating certainty.
+visualization, authenticated clip playback, the dedicated Audio History page, and explainable
+read-time audio+visual confidence fusion (`GET /api/audio/fusion/event/{event_id}`) are shipped
+([design](docs/plans/2026-12-30-explainable-audio-visual-confidence-fusion-design.md)).
 
 #### Local LLM support (Ollama) 🏠
 **Priority:** P2 | **Effort:** M | **Status:** ☐ Not started
@@ -603,9 +588,9 @@ very different obligations therefore share one process, and nothing bounds how m
 takes: ONNX hardcodes `intra_op_num_threads = 4` regardless of the host, OpenVINO is configured
 `PERFORMANCE_HINT: LATENCY` with no thread cap, and the container is shipped with no CPU limit.
 
-It is already costing detections rather than just page loads. A reporter's bundle recorded
-`save_and_notify` timing out after six seconds with `fault_drops: 1` and `critical_failures: 1`,
-which was resolved in October 2026 (`REG-2026-09-15-01`).
+Before the October 2026 fix (`REG-2026-09-15-01`), this contention cost detections rather than just
+page loads: a reporter's bundle recorded `save_and_notify` timing out after six seconds with
+`fault_drops: 1` and `critical_failures: 1`.
 
 ✅ The first slice is delivered: hardware capability detection no longer happens on a request. It
 spawned up to three child processes, each importing an inference runtime with a five second timeout,
@@ -770,6 +755,8 @@ Small, incremental gold-standard follow-ups. They may land before `3.0`, but do 
     mirrors in `species.ts` (cosmetic, low priority).
 - **Coverage ratchet:** raise the backend coverage floor as low-coverage modules gain focused tests.
 - **Keep dated reviews current** as significant subsystems change.
+
+<a id="17-breaking-changes--removals--required-at-30"></a>
 
 ### 1.7 Breaking changes & removals (required at 3.0)
 

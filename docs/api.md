@@ -1626,11 +1626,11 @@ stores it (parentheses included when the source writes them), or null when unrec
 - `GET /api/classifier/quarantine/revalidation` (owner only, no-store): current exact profile, eligibility and latest process-local attempt.
 - `POST /api/classifier/quarantine/revalidation/prepare` (owner only): reserve a client UUID `attempt_id` with a current 64-character `profile_fingerprint`. No native work starts; the upload reservation expires after five minutes.
 - `POST /api/classifier/quarantine/revalidation/{attempt_id}/inputs` (owner only): multipart `images` (exactly three distinct photos, each up to 25 MiB) and `video` (one clip up to 32 MiB). Total stream limit includes 1 MiB multipart overhead. A current reservation, unchanged profile and unchanged incidents are required. Starts one bounded disposable-process diagnostic; returns status immediately after input acceptance.
-- `POST /api/classifier/quarantine/revalidation/{attempt_id}/cancel` (owner only): cancels a reservation or waits for diagnostic child cleanup. Never clears retained crash evidence. States are `idle`, `uploading`, `checking`, `running`, `restoring`, `succeeded`, `failed`, `cancelled`, `superseded`. A passed owner check is saved across restarts for the exact unchanged profile and crash evidence; any new crash or profile change withdraws it. See [the safety contract](reviews/2026-10-19-owner-native-profile-revalidation.md).
+- `POST /api/classifier/quarantine/revalidation/{attempt_id}/cancel` (owner only): cancels a reservation or waits for diagnostic child cleanup. Never clears retained crash evidence. States are `idle`, `uploading`, `checking`, `running`, `restoring`, `succeeded`, `failed`, `cancelled`, `superseded`. A passed owner check is saved across restarts for the exact unchanged profile and crash evidence; any new crash or profile change withdraws it. See [Hardware acceleration](setup/hardware-acceleration.md) for the current recovery behavior and [the original safety contract](reviews/2026-10-19-owner-native-profile-revalidation.md) for the design history.
 
 Native quarantine retains a stable primary model/provider/runtime block across
-video-frame and crop/wildlife artifact changes; process-local approval remains
-bound to the full checked profile. Existing incident files are retained. Failure
+video-frame and crop/wildlife artifact changes; saved approval across restarts
+remains bound to the full checked profile and unchanged crash evidence. Existing incident files are retained. Failure
 status/audit messages use allow-listed input, output, crop, provider or device
 causes where available, with recognised GPU device codes only. Raw child stderr,
 exception details and uploaded paths are not returned. Unreadable/malformed or
@@ -1638,7 +1638,7 @@ excessive saved evidence makes the profile ineligible for owner revalidation.
 See the [evidence identity and failure-report contract](reviews/2026-10-21-native-quarantine-evidence-and-failure-reports.md).
 
 - `GET /api/classifier/provider-validation` (owner only): automatic accelerator recovery state, model, provider, reason and check time. States are `idle`, `running`, `succeeded`, `failed`, `interrupted` and `superseded`.
-- `GET /api/classifier/status`: owner receives the full report (image flavor, packaged providers, host probes, worker counts, queues, timings, and personalization summary). Unauthenticated and guest callers receive only the allow-listed model/runtime summary (`visitor_classifier_status()` in `backend/app/models/classifier_status.py`), without queues, timings, load, hardware probes, or image details.
+- `GET /api/classifier/status`: an owner caller (or any caller when sign-in is disabled) receives the full report (image flavor, packaged providers, host probes, worker counts, queues, timings, and personalization summary). When sign-in is enabled and public access is enabled, unauthenticated guest callers receive only the allow-listed model/runtime summary (`visitor_classifier_status()` in `backend/app/models/classifier_status.py`), without queues, timings, load, hardware probes, or image details. When sign-in is enabled and public access is disabled, unauthenticated callers receive `401`.
 - `GET /api/classifier/labels`
 - `GET /api/classifier/wildlife/status`
 - `GET /api/classifier/wildlife/labels`
