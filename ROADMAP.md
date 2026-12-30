@@ -261,34 +261,13 @@ detail so two clips analysed at once are still told apart. The empty state names
 surface now owns, visits and background work, so nothing remains on it.
 
 #### A public projection of the settings a viewer needs 👥
-**Priority:** P1 | **Effort:** S
+**Priority:** P1 | **Effort:** S | **Status:** ✅ Shipped (`GET /api/settings/public`)
 
-`/api/settings` is owner-only and returns everything, so the SPA has no way to read a single
-display preference as a guest. Every setting that shapes what a visitor sees has therefore been
-copied onto `/api/auth/status` one field at a time as somebody notices it is missing. That payload
-now carries around twenty display preferences and is not really an auth endpoint any more, and the
-pattern only finds a defect after a visitor has already been given the wrong interface.
-
-Four were fixed this way in the 2.18.0 follow-up work: the Explorer layout, high contrast, the
-dyslexia font, and reduce motion. A sweep of every `settingsStore.settings` read outside the
-Settings page found three more still open, all on guest-visible surfaces:
-
-- `classification_threshold`. `needsReview()` returns `false` when the threshold is null, so a
-  guest never sees a row flagged as needing a person on confidence, on the Explorer list, the
-  Dashboard field log, or a detection card. The layout standard states that flag as one of the
-  three signals a visit carries, so the guest view is currently making a claim it cannot support.
-- `ebird_default_days_back`. The nearby radius already travels publicly, so the window beside it
-  reads "last 14 days" to a guest whatever the owner configured. Same defect the radius fix closed,
-  one field along.
-- `recording_clip_enabled` and `clips_enabled`. Both read false for a guest, so the play affordance
-  is withheld independently of `public_access_allow_clip_downloads`, which is the setting that is
-  supposed to decide it.
-
-The outcome wanted is one small public projection of the settings a viewer legitimately needs,
-served to guest and owner alike, so a new display preference is public or owner-only by decision
-rather than by whether anyone remembered. Complete when the three above are served from it, the
-auth status payload stops accreting display preferences, and a test asserts that a guest and an
-owner resolve the same value for every setting in the projection.
+Viewer-visible display preferences (`classification_threshold`, `ebird_default_days_back`,
+`clips_enabled`, `recording_clip_enabled`, `bird_counting_enabled`, `visit_gap_seconds`, and
+related display settings) now travel through `GET /api/settings/public`
+(`backend/app/models/public_settings.py`, `apps/ui/src/lib/stores/public_settings.svelte.ts`)
+instead of accreting onto `/api/auth/status`, so guests and owners resolve the same projection.
 
 ✅ **Primary observation and history pass:** Dashboard, Leaderboard, Species details, BirdNET-Go
 History, Explorer filters, detection tiles, and detection details now share the calmer first-run
@@ -419,7 +398,7 @@ Candidate features, roughly ordered by value. These can land before `3.0` when t
 but otherwise remain post-3.0 backlog; they do not delay the release.
 
 #### Taxonomy explorer and family tree 🌳
-**Priority:** P2 | **Effort:** L | **Status:** 🔄 Mostly shipped in `dev`: birds classified from IOC 14.2 and Catalogue of Life; a lineage ladder on each detection and in species details; the full tree centred on the bird with its path open, seen groups marked and branches loaded as they open; fan and outline views (the outline opens first on a phone); and a card for every name, with a reference photograph for species. Remaining: search by either name inside the tree, coarser-than-species identifications at their own rank, non-bird lineages, and English order names ([design](docs/plans/2026-10-04-taxonomy-tree-design.md))
+**Priority:** P2 | **Effort:** L | **Status:** 🔄 Mostly shipped: birds classified from IOC 14.2 and Catalogue of Life; a lineage ladder on each detection and in species details; the full tree centred on the bird with its path open, seen groups marked and branches loaded as they open; fan and outline views (the outline opens first on a phone); and a card for every name, with a reference photograph for species. Remaining: search by either name inside the tree, coarser-than-species identifications at their own rank, non-bird lineages, and English plus localized order/taxonomic names ([#1231](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/1231)) ([design](docs/plans/2026-10-04-taxonomy-tree-design.md))
 
 Show where each bird belongs within Animalia, from kingdom and phylum through class,
 order, suborder, family, genus and species. Include intermediate groups when the chosen
@@ -465,31 +444,8 @@ day-bucket timeline strip with keyboard nav. Remaining:
 - Fuller grouped-browsing timeline UI + advanced keyboard UX.
 - Highlight scoring (confidence, rarity, activity) and clip stitching/preview thumbnails.
 
-#### One flow for choosing the frame and the identification 🖼️
-**Priority:** P2 | **Effort:** M | **Status:** ✅ Shipped in 2.20.0; #256 closed September 12
-
-The detection record now has one strip of the visit's moments beneath its photograph, and
-"Use this frame" changes the photograph and never the identification. The rest of this entry
-records the original problem and acceptance criteria.
-
-Tracked in [#256](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/256). A person
-choosing the most representative photograph of a visit does not care whether it came from Frigate's
-preview or from footage extraction, and does not expect the identification shown beside a candidate
-frame to be advisory. Today frame choice and reclassification are two surfaces with two vocabularies,
-and the split by source is the app showing its own plumbing. The bug halves of the report have
-shipped: the delete control names its effect, and species information is stated once.
-
-Remaining: one flow in which the owner picks the frame and confirms or corrects the identification
-together, with the source of each frame demoted to a detail, and the technical identifiers behind
-progressive disclosure as they are elsewhere. This is a layout-standard decision before it is code;
-the page shape must be recorded in `docs/standards/layout-patterns.md` first.
-
-**Acceptance:** a first-time owner can choose the frame and settle the species from one place without
-reading the docs; no control on that surface names a subsystem; the existing tests for frame
-replacement and reclassification still pass unchanged.
-
 #### Let confident video corrections teach the initial identification 🎓
-**Priority:** P2 | **Effort:** M | **Status:** ☐ After the next release (feature freeze until then)
+**Priority:** P2 | **Effort:** M | **Status:** ☐ Ready (`v2.27.0` shipped)
 
 Personalized reranking learns only from owner corrections today (`classification_feedback` rows
 with source `manual_tag`). When the deep video analysis overturns an initial identification, as with
@@ -512,7 +468,7 @@ video answer cannot move a score further than the existing caps allow; tests cov
 threshold, owner precedence, withdrawal, the weight, and resetting each source on its own.
 
 #### Moments with several species in the Explorer 🐦
-**Priority:** P2 | **Effort:** M | **Status:** ☐ After the next release (feature freeze until then)
+**Priority:** P2 | **Effort:** M | **Status:** ☐ Ready (`v2.27.0` shipped)
 
 A visit is one species: its captures on one camera less than a minute apart. People also want to see
 the moments when several species were at the feeder together. Add **Moments with several species**
@@ -524,18 +480,6 @@ capture, stays as it is.
 
 **Acceptance:** a robin and two tits arriving together read as one entry naming both species;
 counts, paging and guest windows match the other two views; the choice sits in the filter rail.
-
-#### Seen and heard in one Explorer timeline 🎧
-**Priority:** P2 | **Effort:** M | **Status:** ✅ Implemented in `dev`; broader field review continues
-
-The Explorer has a per-device **Heard calls** toggle. Audio-only call bouts appear in the timeline,
-and matched calls fold into a corresponding seen visit. Guest audio restrictions and visual-only
-filters are kept explicit. Audio History remains available for individual persisted messages;
-the leaderboard keeps its separate Seen, Heard and Both rankings. See the [Explorer guide](docs/features/explorer.md).
-
-**Acceptance:** one timeline answers "what was here, seen or heard" without leaving the Explorer;
-guest audio visibility rules hold; an unavailable BirdNET-Go is said plainly and never shown as no
-activity; spectrogram thumbnails are readable at row size.
 
 #### Analytics: insights panel + camera comparison 📊
 **Priority:** P2 | **Effort:** M | **Status:** ☐ Not started
@@ -619,61 +563,31 @@ These are high-value follow-ups. A measured regression can promote a specific it
 exit criteria; the broad initiatives do not block the release by default.
 
 #### Telemetry-confirmed regression queue
-**Priority:** P1 | **Effort:** M | **Status:** ✅ Complete; all three regressions have field evidence
+**Priority:** P1 | **Effort:** M | **Status:** ✅ Complete; all three regressions verified and shipped
 
-The September 15 fleet-health review promoted three concrete regressions ahead of new reliability
-work. Their evidence, counting rules and completion criteria live in [`ISSUES.md`](ISSUES.md):
-
-- [REG-2026-09-15-01](ISSUES.md#reg-2026-09-15-01--accepted-detections-can-expire-before-notification-dispatch)
-  now ends the six-second deadline at the database decision, hands notification work to its queue
-  immediately after commit, and runs slower optional integrations afterwards. Verified in the field
-  on October 4: real detections delivered with no `save_and_notify` timeout or paired drop.
-- [REG-2026-09-15-02](ISSUES.md#reg-2026-09-15-02--legacy-health-batches-disappear-from-telemetry-breakdowns)
-  is resolved in `dev`: mixed v1/v3 fleet-health reporting now combines cohorts before applying the
-  privacy floor and labels cumulative legacy counters instead of presenting them as fresh events.
-- [REG-2026-09-15-03](ISSUES.md#reg-2026-09-15-03--final-mode-detection-notifications)
-  is verified in the field on October 4: a real final-mode visit reached the live page at once and
-  sent its Telegram notification only after video analysis. The fix is in `dev` via PR #467 and is
-  not in stable `2.20.1`.
-
-The queue is complete when the open regression meets its linked acceptance criteria and both fixed
-regressions have end-to-end field evidence. It is a sequencing rule for reliability work, not an
-implicit promotion of unrelated backlog into the `3.0` exit criteria.
+All three September 15 fleet-health regressions (`REG-2026-09-15-01` notification-dispatch
+deadline, `REG-2026-09-15-02` mixed v1/v3 telemetry cohort reporting, and `REG-2026-09-15-03`
+final-mode detection notifications) were verified in the field in October 2026 and shipped in
+stable releases. See [`ISSUES.md`](ISSUES.md) for current open exposure and tracker state.
 
 #### Performance optimization 🚀
-**Priority:** P1 | **Effort:** L | **Status:** 🔄 Foundations in progress
+**Priority:** P1 | **Effort:** L | **Status:** 🔄 Major foundations shipped through `v2.27.0`
 
-✅ Connection pooling, route/locale lazy loading, bounded frontend work, and provider-family runtime
-images are delivered. The full compatibility image remains available, while additive CPU, Intel and
-CUDA images isolate large hardware stacks and remove build-only tooling/layers. Image promotion is
-gated by per-flavor startup checks and a shared-volume full → CPU → full integrity round trip.
-Runtime hardware validation is now governed by the same per-flavor contract, including CUDA in the
-full image even when OpenVINO CPU is also present. Evidence is scoped per model to the exact image
-flavor, failed reruns invalidate stale passes, and activation uses only a recommendation that still
-matches the current eligibility record.
-The first queue-reliability tranche is also delivered: MQTT intake starts after its consumers and
-drains before they stop; distinct BirdNET observations are ordered and idempotent when BirdNET
-publishes a stable ID; final Frigate events recover missed initial state; automatic video jobs are
-reclaimed from durable detection status; and full-visit/HQ overflow uses bounded worker lanes with
-reconciliation. Remaining: DB query optimization (indexes, optional result caching, cursor
-pagination), a durable multi-process job broker only if deployment scale requires work beyond the
-current single-container contract, targeted virtual scrolling, and a benchmark suite for
-regression testing.
+✅ Connection pooling, route/locale lazy loading, bounded frontend work, provider-family runtime
+images (`full`, `cpu`, `intel`, `cuda`, `rpi`), indexed leaderboard taxonomy joins (`#762`),
+short-request storage measurement polling (`#755`), and the `v2.27.0` performance tranche
+(covering indexes on detections and audio history, raw RGB frame transport to classifier and
+bird-finder workers, unchanged-sidecar media cache sweeps, single-flight Dashboard/review read
+caching, shared Frigate event availability checks, and indexed shared-recording lookup; `#1348`,
+`#1221`, `#1363`) are delivered. The queue-reliability tranche is also shipped: ordered MQTT
+startup/drain, idempotent BirdNET observations, final Frigate event recovery, durable automatic
+video job reclamation, and bounded worker lanes.
 
-The species filter is the live instance and the reports disagree with the fix that has shipped.
-Dropping the taxonomy join took the measured worst case from 247ms to 63ms, but
-[#258](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/258) then reported the
-opposite of what that predicts: a species with 2,700 detections loads in seconds while one with
-under a hundred does not finish, and
-[#301](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/301) is the same case at its
-limit. Rarer being slower is the signature of `ORDER BY ... LIMIT` over a low-selectivity
-predicate, where the planner walks the timestamp index backwards until it fills a page, so the
-fewer rows match the deeper it reads. `resolve_species_aliases` is a second, fixed cost on the same
-path: it selects distinct display names with ORs across four columns wrapped in `LOWER(...)`, the
-exact shape the comment in `_canonical_species_query_parts` records as unservable by an index, so
-it scans `detections` once per request before the slow part starts. Neither is addressed by an
-index. Both want measuring on a database with a realistic long tail rather than on species counts
-that happen to be healthy.
+Remaining: cursor pagination for very large histories, targeted virtual scrolling, a durable
+multi-process job broker only if deployment scale exceeds the single-container contract, and a
+repeatable benchmark suite for long-tail query regression testing (`#258` and `#301` are closed,
+but long-tail low-selectivity `ORDER BY ... LIMIT` scans and `resolve_species_aliases` still
+warrant measurement on large multi-year databases).
 
 #### Keep the web service and ingest off the inference path 🧵
 **Priority:** P1 | **Effort:** M
@@ -688,11 +602,9 @@ very different obligations therefore share one process, and nothing bounds how m
 takes: ONNX hardcodes `intra_op_num_threads = 4` regardless of the host, OpenVINO is configured
 `PERFORMANCE_HINT: LATENCY` with no thread cap, and the container is shipped with no CPU limit.
 
-It is already costing detections rather than just page loads. A reporter's bundle records
+It is already costing detections rather than just page loads. A reporter's bundle recorded
 `save_and_notify` timing out after six seconds with `fault_drops: 1` and `critical_failures: 1`,
-which is a lost detection and therefore a section 1 concern. The fleet-confirmed form and its
-completion criteria are tracked as
-[REG-2026-09-15-01](ISSUES.md#reg-2026-09-15-01--accepted-detections-can-expire-before-notification-dispatch).
+which was resolved in October 2026 (`REG-2026-09-15-01`).
 
 ✅ The first slice is delivered: hardware capability detection no longer happens on a request. It
 spawned up to three child processes, each importing an inference runtime with a five second timeout,
@@ -751,17 +663,16 @@ historical-migration gaps listed in that guide. Heavy runs remain local, without
 matrix or scheduled soak.
 
 The September 23 installed-image sweep found intermittent Intel GPU native crashes
-([REG-2026-09-23-02](ISSUES.md#reg-2026-09-23-02--intermittent-intel-gpu-native-crashes-during-model-validation))
+([REG-2026-09-23-02](ISSUES.md#reg-2026-09-23-02-intermittent-intel-gpu-native-crashes-during-model-validation))
 and a pipe-EOF/process-exit race fixed by PR #498. The strict local hardware gate now
 records every child outcome, compares exact regional artifacts against CPU, and
-separates detector contracts from classifier tests. Remaining acceptance work is
-repeatable cold/warm-cache and mixed-load GPU validation, broader CUDA model coverage,
-a pinned accuracy corpus with previous-release comparison, and full-app
+separates detector contracts from classifier tests. In `v2.27.0`, shutdown-induced false GPU
+quarantines were eliminated, validated profiles persist across restarts, and pre-migration backups
+now copy `species_catalog.db` alongside `speciesid.db`. Issue `#490` closed in November 2026.
+Remaining acceptance work is repeatable cold/warm-cache and mixed-load GPU validation, broader CUDA
+model coverage, a pinned accuracy corpus with previous-release comparison, and full-app
 owner/guest, backfill and recovery browser journeys. A retry pass does not erase a
 native crash, and CPU/provider agreement is not a species-accuracy score.
-Persistent launch-profile quarantine and a standalone cold/warm-cache OpenVINO
-reproducer now support that investigation; neither establishes the crash's cause
-or closes the reporter-confirmation requirement for #490.
 Same-artifact isolated CPU recovery now checks actual provider, weight/label
 identity and workload deadlines; another installed model is not required. Bounded
 native-crash/recovery diagnostics use existing opt-in batches without higher
@@ -992,14 +903,27 @@ panel** (ingress-authenticated dashboard), which survives an integration reload,
 change takes effect without restarting Home Assistant (2.19.4).
 
 **UI & platform:** real-time SSE dashboard, dark mode, advanced search/filtering, statistics +
-leaderboard analytics, species detail modals, PWA baseline, complete i18n (9+ languages), the
-settings architecture refactor + per-tab routing, a dedicated Jobs workspace, favourites, the
-Explorer audio-matches filter, route-level and locale-level lazy delivery with resilient retry,
-compressed immutable frontend assets, the in-app channel-aware update prompt, a grouped
-status-aware desktop sidebar with a one-minute CPU/accelerator activity trace, and the Unraid Docker
-template + setup guide. Audio History and Species analytics use on-demand Chart.js charts with
-keyboard-operable filters, reduced-motion support and responsive layouts; the ApexCharts dependency
-has been removed.
+leaderboard analytics, species detail modals, single-flow frame selection and identification
+(`#256`, `v2.20.0`), Seen and heard Explorer timeline (`Heard calls` toggle), PWA baseline with
+modal/dialog Back navigation (`#1172`, `v2.27.0`), complete i18n (9 languages) with a searchable
+language picker, the settings architecture refactor + per-tab routing, unified Notifications
+background-work surface, favourites, custom and remembered time ranges on Explorer, Leaderboard,
+and Audio History, naming a bird from anywhere, route-level and locale-level lazy delivery with
+resilient retry, compressed immutable frontend assets, the in-app channel-aware update prompt,
+a grouped status-aware desktop sidebar with owner-only CPU, accelerator, and free disk space
+(`#1244`, `v2.27.0`) meters hidden from guests (`#1372`), `GET /api/settings/public` viewer
+settings projection, and the Unraid Docker template + setup guide. Audio History and Species
+analytics use on-demand Chart.js charts with keyboard-operable filters, reduced-motion support and
+responsive layouts; the ApexCharts dependency has been removed.
+
+**Garden animals & multi-model (v2.23.0 through v2.27.0):** [Garden animals beta](docs/features/garden-animals.md)
+with SpeciesNet motion capture, VAAPI hardware decode, full **Needs your call** walkthrough with
+**Ask another model**, motion clip playback, and visit grouping; plus on-demand second-opinion
+bird model checks (`#804` first slice, `v2.27.0`) with configurable unload policy and side-by-side
+comparison, and a redesigned **Health** page with active-problem auto-clearing, per-capture
+diagnostic traces (**Recent capture logs**), and sanitized support snapshots. Split
+`wamf-backend`/`wamf-frontend` image publishing ended after `v2.26.5`; `v2.27.0` is the first
+monolith-only release.
 
 **Backend & quality:** Alembic-only migrations, the repository pattern, opt-in anonymous telemetry
 + privacy-preserving daily rollups + replay-safe health identities + distinct aggregate User
