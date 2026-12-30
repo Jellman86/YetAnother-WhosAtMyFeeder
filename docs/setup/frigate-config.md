@@ -1,6 +1,6 @@
 # Recommended Frigate Configuration
 
-> **Frigate version:** This guide targets **Frigate 0.17+**. If you are on an older version, the `record` section structure differs — see the [Frigate updating guide](https://docs.frigate.video/frigate/updating/) before upgrading.
+> **Frigate version:** This guide targets **Frigate 0.17+**. If you are on an older version, the `record` section structure differs; see the [Frigate updating guide](https://docs.frigate.video/frigate/updating/) before upgrading.
 
 To get the best results with YA-WAMF, your Frigate NVR should be configured to capture high-quality snapshots and recordings of birds. Using **go2rtc** is highly recommended for low-latency streaming and efficient handling of multiple roles (detect, record, etc.).
 

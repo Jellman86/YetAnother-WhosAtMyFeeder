@@ -10,7 +10,7 @@ a stable installation.
 
 - **Precedence:** environment variable → `config/config.json` (what the UI writes)
   → built-in default. **If an env var is set, it wins and the matching field
-  becomes read-only-in-effect** — editing it in the UI won't stick across a
+  becomes read-only-in-effect**: editing it in the UI won't stick across a
   restart because the env value is re-applied on load.
 - **Naming:** `SECTION__FIELD`, upper-case, with a **double underscore** between
   the section and the field (and again for nested notification channels, e.g.
@@ -46,7 +46,7 @@ settings and do not follow the `SECTION__FIELD` precedence rules above.
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `YA_WAMF_API_KEY` | _(unset)_ | Deprecated owner API-key authentication, accepted via `X-API-Key`. Prefer the owner login; public/auth routes follow their own access rules. |
+| `YA_WAMF_API_KEY` | _(unset)_ | Deprecated owner API-key authentication, accepted via `X-API-Key` (counts as owner even while public access is on as of `v2.27.0`; removed in `v3.0`). Prefer the owner login; public/auth routes follow their own access rules. |
 | `CONFIG_FILE` | `/config/config.json` | Path to the persisted config file. |
 | `DB_PRE_MIGRATION_BACKUP_RETENTION` | `10` | Number of newest automatic pre-migration backups to keep for each database (`speciesid.db` and `species_catalog.db`); values below `1` still retain one restore point. Manual backups are unaffected. |
 | `DB_POOL_SIZE` | `5` | Database connections shared by every request. Each carries its own SQLite page cache (`DB_CACHE_SIZE_KB`, 64 MB by default), so raising this costs memory. |
@@ -116,13 +116,13 @@ settings and do not follow the `SECTION__FIELD` precedence rules above.
 | `CLASSIFICATION__VIDEO_CLASSIFICATION_FRAMES` | `15` | Frames sampled per video. |
 | `CLASSIFICATION__VIDEO_CLASSIFICATION_MAX_RETRIES` | `3` | Retries for a failed video job. |
 | `CLASSIFICATION__VIDEO_CLASSIFICATION_RETRY_INTERVAL` | `15` | Seconds between video retries. |
-| `CLASSIFICATION__VIDEO_CLASSIFICATION_MAX_CONCURRENT` | _(ignored)_ | Legacy. Video-job concurrency now follows `CLASSIFICATION__BACKGROUND_WORKER_COUNT` — one image per worker. |
+| `CLASSIFICATION__VIDEO_CLASSIFICATION_MAX_CONCURRENT` | _(ignored)_ | Legacy. Video-job concurrency now follows `CLASSIFICATION__BACKGROUND_WORKER_COUNT` (one image per worker). |
 | `CLASSIFICATION__VIDEO_CLASSIFICATION_TIMEOUT_SECONDS` | `180` | Per-video timeout. |
 | `CLASSIFICATION__VIDEO_CLASSIFICATION_STALE_MINUTES` | `15` | Age after which a queued video is dropped. |
 | `CLASSIFICATION__VIDEO_FAILURE_THRESHOLD` | `5` | Failures before the video circuit opens. |
 | `CLASSIFICATION__VIDEO_FAILURE_WINDOW_MINUTES` | `10` | Window for counting video failures. |
 | `CLASSIFICATION__VIDEO_FAILURE_COOLDOWN_MINUTES` | `15` | Cooldown while the video circuit is open. |
-| `CLASSIFICATION__LIVE_WORKER_COUNT` | _(one)_ | Live-inference worker processes; unset means one. Each worker holds its own copy of the model, so raising this buys parallelism at one model copy per worker — scale it deliberately. Admission capacity always equals the worker count. |
+| `CLASSIFICATION__LIVE_WORKER_COUNT` | _(one)_ | Live-inference worker processes; unset means one. Each worker holds its own copy of the model, so raising this buys parallelism at one model copy per worker; scale it deliberately. Admission capacity always equals the worker count. |
 | `CLASSIFICATION__BACKGROUND_WORKER_COUNT` | _(one)_ | Background-inference worker processes; unset means one. |
 | `CLASSIFICATION__LIVE_EVENT_COALESCING_ENABLED` | `true` | Coalesce rapid live events. |
 | `CLASSIFICATION__LIVE_EVENT_STALE_DROP_SECONDS` | `30.0` | Drop live events older than this. |
@@ -261,7 +261,7 @@ Discord / Pushover / Telegram / Email:
 | `NOTIFICATIONS__EMAIL__INCLUDE_SNAPSHOT` | `true` | Attach a snapshot. |
 | `NOTIFICATIONS__EMAIL__DASHBOARD_URL` | _(unset)_ | Older name for `NOTIFICATIONS__INSTANCE_URL`; still honoured when the newer one is unset. |
 
-## Security — Authentication & Public access
+## Security: Authentication & Public access
 
 | Variable | Default | Description |
 | --- | --- | --- |
@@ -323,7 +323,7 @@ Discord / Pushover / Telegram / Email:
 ## UI/file-only settings
 
 These are stored in `config/config.json` (written by the UI) and have **no env
-override** — they're per-install data rather than deployment config:
+override**: they're per-install data rather than deployment config:
 
 - **Location:** latitude, longitude, auto-detect, weather unit system.
 - **Detection tuning:** confidence threshold, minimum-confidence floor, blocked
@@ -346,5 +346,5 @@ override** — they're per-install data rather than deployment config:
 - **Text size:** a per-browser preference rather than a server environment setting.
 
 If you need one of these fixed at deploy time, set it once in the UI (it persists
-to `config.json`) or open an issue — the env surface above is what the loader
+to `config.json`) or open an issue. The env surface above is what the loader
 (`backend/app/config_loader.py`) currently reads.

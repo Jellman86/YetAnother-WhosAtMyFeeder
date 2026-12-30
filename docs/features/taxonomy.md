@@ -174,11 +174,11 @@ alongside the model artifact and output index that produced them.
 
 The **Naming sources** card on the **Health** page reports:
 
-- **Catalogue species** — how many identities the active release holds.
-- **Model output classes with no catalogue identity** — outputs that keep their original label text
+- **Catalogue species:** how many identities the active release holds.
+- **Model output classes with no catalogue identity:** outputs that keep their original label text
   because no source could say what they are. These are counted rather than guessed at, and a
   detection from one of them is still recorded, just without a canonical identity.
-- **Catalogue sources** — the pinned source of every piece of data in the active release, with its
+- **Catalogue sources:** the pinned source of every piece of data in the active release, with its
   version, licence, and citation.
 
 ### Sources and attribution

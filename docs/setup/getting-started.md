@@ -84,7 +84,7 @@ first-run account setup cannot be reused.
 ![Admin account and access setup with username, password, confirmation and an explicit Skip authentication choice](../images/setup-wizard-account.png)
 
 Follow the connection, cameras, model and optional integration steps. Connection
-tests use the values in the form. Optional history import runs in **Jobs** after
+tests use the values in the form. Optional history import runs in **Notifications → Jobs** after
 setup and can recover only bird events Frigate still retains, not missing BirdNET-Go audio.
 
 In **Model and hardware**, download missing models before validating them.

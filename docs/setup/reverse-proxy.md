@@ -11,10 +11,10 @@ byte-range headers.
 
 ## Deployment Modes
 
-YA-WAMF supports two proxy layouts:
+Two proxy layouts exist for reference:
 
-- **Monolithic (recommended):** `yawamf-monalithic:8080` — one container, one upstream
-- **Legacy split:** `yawamf-frontend:80` plus `yawamf-backend:8000` — two containers
+- **Monolithic (recommended):** `yawamf-monalithic:8080` (one container, one upstream)
+- **Legacy split (stopped at `v2.26.5`):** `yawamf-frontend:80` plus `yawamf-backend:8000` (two containers)
 
 Use the monolithic examples below for new installs. Only use the split upstreams if you are still running the old two-container stack and have not yet migrated.
 
@@ -249,7 +249,7 @@ the upload.
 
 ## 4. Caddy (Caddyfile)
 
-Caddy handles SSE automatically in most cases, but ensuring `flush_interval` is set to -1 (immediate) helps.
+Caddy handles SSE automatically in most cases, though setting `flush_interval` to -1 (immediate) helps.
 
 ```caddyfile
 your-domain.com {

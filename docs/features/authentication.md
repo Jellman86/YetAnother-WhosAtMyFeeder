@@ -93,7 +93,7 @@ management action stay behind your login.
 
 ### What a guest can see
 
-Each switch is enforced at the server, not merely hidden in the interface, and a guest is told a
+Each switch is enforced at the server so a guest cannot bypass it through the API, and a guest is told a
 medium is not shared rather than shown a broken image or an error.
 
 | Control | Default | What it decides |
@@ -103,7 +103,7 @@ medium is not shared rather than shown a broken image or an error.
 | **Share photographs with guests** | On | Snapshots and thumbnails. Off means visitors see placeholders instead of images. |
 | **Share video with guests** | On | Clip playback. Off hides the play button on every record, Explorer card and row, field log row and Garden capture, wherever it is opened. |
 | **Allow clip downloads** | **Off** | Whether a guest can save a clip file, rather than only stream it. |
-| **Show AI conversation threads** | **Off** | Whether guests can read the AI Naturalist conversation, not just the summary. |
+| **Show AI conversation threads** | **Off** | Whether guests can read the AI Naturalist conversation in addition to the summary. |
 | **History window (days)** | **Same as retention policy** | How far back the public detection list reaches, capped at 365 days. In custom mode, `0` means today only. |
 | **Media window (days)** | **Same as retention policy** | How far back snapshots and clips are served, capped at 365 days. In custom mode, `0` means today only. |
 | **Location shown to guests** | **Approximate** | How precisely guest-facing features may use your configured location. |
@@ -129,8 +129,8 @@ and model-evaluation artifacts require owner access even when public viewing is 
 history or media window does not grant access to these operational reports. Saved credentials remain
 redacted in API responses and are preserved when you save other settings.
 
-Guests get no sign of how busy the computer is. The CPU, GPU and Disk meters in the sidebar are the
-owner's alone, `/api/system-telemetry` refuses anyone else, and without the owner's sign-in `/health`
+Guests get no sign of how busy the computer is. The CPU, accelerator (GPU/NPU) and Disk meters in the sidebar are the
+owner's alone, `/api/system-telemetry` and `/api/update-status` refuse anyone else, and without the owner's sign-in `/health`
 and `/api/classifier/status` leave out queues, timings and load.
 
 Guests can never request the current live frame from a camera. Header camera previews and
@@ -146,7 +146,7 @@ historical media are shared.
 4. **Leave clip downloads off** unless someone actually needs the files.
 5. **Set Trusted proxy hosts** so `X-Forwarded-*` headers cannot be spoofed.
 6. **Keep the instance behind a single reverse proxy** with HTTPS.
-7. **Read your AI output** before publishing it — it is generated text on a public page.
+7. **Read your AI output** before publishing it. It is generated text on a public page.
 
 To check the result, open your public URL in a private browser window. A guest session is labelled
 **Public view** at the foot of the sidebar, with a **Sign in** button beside it, so you can tell at
@@ -205,7 +205,8 @@ Signing out clears owner detail caches. Already downloaded data cannot be recall
   accepts the session cookie or a Bearer header.
 - **Session Expiry:** Sessions are valid for 7 days by default (configurable).
 - **Rate Limiting:** Login attempts are limited to 5 per minute and 20 per hour per client address.
-- **Legacy API Key:** Older `YA_WAMF_API_KEY` authentication still works but is deprecated.
+- **Legacy API Key:** Older `YA_WAMF_API_KEY` authentication still works (and counts as owner even
+  while public access is on as of `v2.27.0`), but it is deprecated and scheduled for removal in `v3.0`.
 
 Guest audio confirmation uses currently visible evidence from the camera's mapped microphones.
 Location precision also applies to saved manual-observation pins; owners keep the original coordinates.

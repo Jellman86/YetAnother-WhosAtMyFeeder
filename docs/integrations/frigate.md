@@ -7,7 +7,7 @@ YA-WAMF is a companion to [Frigate NVR](https://frigate.video/).
 Before connecting YA-WAMF to Frigate you need:
 
 - A running Frigate instance accessible from the YA-WAMF container
-- An MQTT broker (Mosquitto) that both Frigate and YA-WAMF can reach — see the [MQTT Broker Setup](../setup/mqtt-broker.md) guide if you don't have one yet
+- An MQTT broker (Mosquitto) that both Frigate and YA-WAMF can reach; see the [MQTT Broker Setup](../setup/mqtt-broker.md) guide if you don't have one yet
 - Network routes from YA-WAMF to the Frigate HTTP API and MQTT broker. A shared Docker network is needed for Docker service names such as `frigate` and `mosquitto`; reachable LAN addresses can also be used.
 
 ## MQTT Configuration
@@ -33,9 +33,9 @@ See the full [Recommended Frigate Config](../setup/frigate-config.md) for optimi
 
 In YA-WAMF, set **Settings → Cameras & connection → Frigate NVR → Server URL** to the internal URL of your Frigate instance (e.g., `http://frigate:5000`). The backend uses the Frigate HTTP API to fetch:
 
-- **Snapshots** — Frigate's final clean best frame plus its tracked-object coordinates
-- **Video clips** — used for **Auto video analysis** and **Full clips**
-- **Config** — to auto-discover your configured camera names
+- **Snapshots:** Frigate's final clean best frame plus its tracked-object coordinates
+- **Video clips:** used for **Auto video analysis** and **Full clips**
+- **Config:** to auto-discover your configured camera names
 
 **Test connection** probes the Frigate URL currently visible in the form, before you save it. When
 that URL differs from the saved Frigate origin, YA-WAMF deliberately does not forward the stored
@@ -176,10 +176,10 @@ camera requests of its own. When that status is not available, and each time you
 the button asks the owner-only `GET /api/frigate/cameras/status` route directly. YA-WAMF never uses
 preview image loading as a health test.
 
-- **Green** — every selected camera is producing frames.
-- **Amber** — some cameras are online and some are offline or unknown.
-- **Red** — every selected camera has a known result and is offline.
-- **Grey** — the first check is running, status could not be retrieved, or Frigate did not report a
+- **Green:** every selected camera is producing frames.
+- **Amber:** some cameras are online and some are offline or unknown.
+- **Red:** every selected camera has a known result and is offline.
+- **Grey:** the first check is running, status could not be retrieved, or Frigate did not report a
   usable frame rate. This avoids presenting an untested camera as failed.
 
 Opening the viewer fetches only the selected camera's latest frame, and refreshes it every 15 seconds

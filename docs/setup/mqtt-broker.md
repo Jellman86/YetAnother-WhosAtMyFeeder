@@ -57,7 +57,7 @@ Create the config directory and a minimal `mosquitto.conf`:
 mkdir -p mosquitto/config mosquitto/data mosquitto/log
 ```
 
-### Option A — No Authentication (simplest, trusted LAN only)
+### Option A: No Authentication (simplest, trusted LAN only)
 
 `mosquitto/config/mosquitto.conf`:
 
@@ -69,7 +69,7 @@ persistence_location /mosquitto/data/
 log_dest file /mosquitto/log/mosquitto.log
 ```
 
-### Option B — Username/Password Authentication (recommended)
+### Option B: Username/Password Authentication (recommended)
 
 `mosquitto/config/mosquitto.conf`:
 
@@ -82,7 +82,7 @@ persistence_location /mosquitto/data/
 log_dest file /mosquitto/log/mosquitto.log
 ```
 
-Then create the password file. Run this from your stack directory — it starts a temporary Mosquitto container to generate the file safely:
+Then create the password file. Run this from your stack directory; it starts a temporary Mosquitto container to generate the file safely:
 
 ```bash
 docker run --rm -it \
@@ -193,7 +193,7 @@ Choose **Save changes**, then verify a real event arrives.
 | `Not authorised` in logs | Auth mismatch | Check `MQTT_USERNAME`/`MQTT_PASSWORD` in `.env` match the credentials in the passwd file; confirm `MQTT_AUTH=true` is set |
 | YA-WAMF connects but receives no events | Frigate not publishing | Check `docker logs frigate` for MQTT errors; confirm `topic_prefix: frigate` in Frigate's config |
 | `Connection refused` from Frigate | Frigate on a different network | Use a shared user-defined network for service names, or a reachable LAN broker address and port |
-| Password file errors at Mosquitto startup | Wrong ownership or permissions | Run `sudo chown 1883:1883 mosquitto/config/passwd && sudo chmod 0600 mosquitto/config/passwd` — 1883 is the mosquitto UID inside the container |
+| Password file errors at Mosquitto startup | Wrong ownership or permissions | Run `sudo chown 1883:1883 mosquitto/config/passwd && sudo chmod 0600 mosquitto/config/passwd` (1883 is the mosquitto UID inside the container) |
 
 ### Checking which network containers are on
 

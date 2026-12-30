@@ -26,7 +26,7 @@ When enabled, the system sends a lightweight "heartbeat" JSON payload once every
 | **Configuration** | `{ "model_type": "eva02", "birdnet": true }` | Shows which features are most popular. |
 | **Runtime** | `{ "inference_provider_active": "intel_cpu", "model_runtime": "onnx" }` | Shows which inference paths are actually in use. |
 | **Hardware Capability** | `{ "cuda_available": false, "intel_gpu_available": true }` | Helps prioritize GPU/runtime support without storing device serials or host details. |
-| **Deployment** | `{ "mode": "monolith", "image_flavor": "intel", "image_arch": "x86_64" }` | Tracks whether the install runs the single image (`monolith`) or the separate backend and frontend images (`split`), and which packaged runtime family and architecture are active. Branch and Git identity are separate deployment fields. |
+| **Deployment** | `{ "mode": "monolith", "image_flavor": "intel", "image_arch": "x86_64" }` | Tracks whether the install runs the single image (`monolith`) or the legacy separate backend and frontend images (`split`, stopped after `v2.26.5`), and which packaged runtime family and architecture are active. Branch and Git identity are separate deployment fields. |
 
 ## Anonymous Health Diagnostics
 
@@ -86,8 +86,8 @@ You can toggle this feature off at any time, and the background reporting servic
 The aggregated, anonymised results are published at
 **[yawamf-telemetry.pownet.uk/dashboard](https://yawamf-telemetry.pownet.uk/dashboard)**
 (also linked from the Transparency list in **Settings → Access & privacy → Telemetry**).
-It shows only fleet-wide aggregates — install counts, versions, accelerators, and
-health-issue reason codes grouped by component/severity — with no per-install data,
+It shows only fleet-wide aggregates (install counts, versions, accelerators, and
+health-issue reason codes grouped by component/severity) with no per-install data,
 payloads, or identifiers. Figures are cached for a few minutes.
 
 The daily charts show completed UTC days only. Today's reports are still arriving and

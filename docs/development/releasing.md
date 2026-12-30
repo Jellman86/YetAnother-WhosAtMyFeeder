@@ -62,7 +62,7 @@ Avoid leading with the implementation:
 > Refactored taxonomy normalisation in the classifier pipeline.
 
 The implementation belongs in the changelog. Release notes should still be
-specific—“faster classification” is not useful unless they say where it is
+specific: "faster classification" is not useful unless they say where it is
 faster, on which hardware, and whether accuracy or power use changes.
 
 ## Voice and structure
@@ -158,7 +158,7 @@ commit, or the next release pull request conflicts with `main` on every release 
 - [ ] **Thanks** credits relevant open-issue reporters, attachment providers and retesters with linked handles and issues; `CONTRIBUTORS.md` is current, and unresolved faults are not described as fixed.
 - [ ] The opening summary makes sense without reading the changelog.
 - [ ] Bullets describe feeder-owner outcomes rather than internal components.
-- [ ] **Before you update** states every required action—or says none is needed.
+- [ ] **Before you update** states every required action, or says none is needed.
 - [ ] Defaults, opt-in features, model/hardware limits, privacy, and retention are honest.
 - [ ] **Before you update** says that unsuffixed tags remain the full compatibility image and links the optional provider-family guidance when relevant.
 - [ ] No token, private hostname, camera URL, location, or other secret appears.

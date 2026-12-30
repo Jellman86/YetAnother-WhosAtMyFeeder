@@ -277,8 +277,8 @@ closed until a different one appears. Then:
 | **Device** (bird finder) | `Automatic` | Device preference for the accurate finder, separate from identification. **Automatic** uses the fastest device that passed its check. A device without a passing check is listed as **not passed on this host**. A saved one stays saved, and the finder runs on CPU until it passes **Check devices for the bird finder**; one that is not saved cannot be chosen until it passes. The **Runs on** row above it states the device in use and why. **Save changes** saves the preference. |
 | **Bird finder** | `Standard (YOLOX-Tiny)` | Which detector locates birds before they are identified and counted. **Wide frame (RF-DETR Nano)** is optional. Like every other field on the page, a change is saved by **Save changes**. |
 | **Isolation** | `Separate worker processes (recommended)` | Separate worker processes run inference in isolated workers the app can restart, so a stalled or crashed classification cannot take the interface with it. `Inside the app (less memory)` shares one model copy with the app: less memory, but heavy inference competes with the UI. |
-| **Models** | — | Download, validate, and activate identification models, and download the bird finders. Activating a model takes effect at once; it is not part of **Save changes**. |
-| **Runtime report** | — | **Image**, **Packaged**, **Selected**, **Active**, device probes, backend, and any fallback reason. |
+| **Models** | n/a | Download, validate, and activate identification models, and download the bird finders. Activating a model takes effect at once; it is not part of **Save changes**. |
+| **Runtime report** | n/a | **Image**, **Packaged**, **Selected**, **Active**, device probes, backend, and any fallback reason. |
 | **Auto video analysis** | Disabled | Analyse the clip across multiple frames after the event ends. Frame count defaults to `15`. |
 | **Learn from my corrections** | Disabled | Use your manual corrections to re-rank future predictions for the same camera and model. |
 | **Range filter** | Disabled | Set aside new automatic identifications of species eBird has never recorded in your region, falling back to the model's best in-range answer. Needs a location and an eBird API key; fails open when the list is missing or stale. See [Range filter](../features/range-filter.md). |
@@ -379,8 +379,8 @@ because those modes set their own triggers. See
 
 ![Settings → Notifications: the Global notification filters card reading "Tell me about new visits that are at least 70% sure of any species on no channel yet", then the Channels card with Discord, Pushover, Telegram and email, and More options folded with the cooldown, language, link and species filter](../images/settings-notifications.png)
 
-The filter reads as a sentence — *Tell me about **new visits** that are at least **70% sure**
-of **any species** on **Discord*** — and each highlighted part is a control.
+The filter reads as a sentence (*Tell me about **new visits** that are at least **70% sure**
+of **any species** on **Discord***), and each highlighted part is a control.
 
 | Control | Default | Description |
 |---|---|---|
@@ -446,13 +446,13 @@ a test call through the real pipeline. See [BirdNET-Go](../integrations/birdnet-
 Credentials are redacted as `***REDACTED***` once saved, and
 a saved credential can be re-tested without typing it again.
 
-- **BirdWeather** — enter your **Station token** to contribute identified detections to the
+- **BirdWeather:** enter your **Station token** to contribute identified detections to the
   community project. **Test connection** sends a mock "Eurasian Blue Tit (Test)" detection to your station.
-- **eBird** — an API key enables nearby and notable sightings. Enable the integration to show
+- **eBird:** an API key enables nearby and notable sightings. Enable the integration to show
   the CSV export controls here; exporting your detections does not require an API key.
-- **iNaturalist** — owner-reviewed submissions over OAuth. Needs App Owner approval from
+- **iNaturalist:** owner-reviewed submissions over OAuth. Needs App Owner approval from
   iNaturalist first.
-- **Home Assistant weather** — use selected HA sensors instead of a regional forecast.
+- **Home Assistant weather:** use selected HA sensors instead of a regional forecast.
   Readings are reused for up to 30 seconds; unavailable sensors stay unknown rather
   than borrowing forecast values. An optional **Illuminance entity** stores a lux sensor's
   reading with each new detection. See
@@ -509,15 +509,15 @@ Who can reach YA-WAMF, and what a visitor can see.
 
 ![Settings → Access & privacy: the Sign-in card switched on, with the profile picture, the owner user name and the new password fields, then Public access switched off](../images/settings-security.png)
 
-- **Sign-in** — turn on sign-in, set the **Owner user name** and password, and choose the
+- **Sign-in:** turn on sign-in, set the **Owner user name** and password, and choose the
   **Session expiry (hours)** under **Session & reverse proxy**. Saved passwords display as `***REDACTED***` and are preserved when you
   save other settings.
-- **Public access** — a read-only, rate-limited guest view. **Show camera names**, **Share
+- **Public access:** a read-only, rate-limited guest view. **Show camera names**, **Share
   audio with guests**, **Share photographs with guests**, and **Share video with guests** are separate switches, all enforced at
   the server. You also choose how far back the public history reaches. Public history and
   media windows use UTC calendar days; “today only” runs from 00:00 UTC to the next midnight,
   independent of the server timezone and local capture-time display.
-- **Trusted proxy hosts** (under **Session & reverse proxy** in the Sign-in card) — if you run behind a reverse proxy, list its IPs, CIDR ranges, or
+- **Trusted proxy hosts** (under **Session & reverse proxy** in the Sign-in card): if you run behind a reverse proxy, list its IPs, CIDR ranges, or
   container/DNS names so client IP addresses are trusted correctly.
 
 > **Enable authentication before you expose YA-WAMF beyond your own network.** The UI and API
@@ -546,7 +546,7 @@ history, are in [Maintenance](#maintenance). Telemetry, what leaves this install
 
 ![Settings → Storage & upkeep: the Retention policy card keeping everything, then Photos and video with Frigate event-clip copies, 326 MB used, 8 archived favourites and a 2 GB storage limit](../images/settings-data.png)
 
-- **Retention policy** — **History duration** sets how long sightings are kept
+- **Retention policy:** **History duration** sets how long sightings are kept
   (`maintenance.retention_days`; **Keep everything** is the default). Cleanup runs once at
   startup and then every 24 hours from that point, so the time of day it lands on follows when the
   container last started. Choosing a shorter window (or any window after **Keep everything**)
@@ -576,7 +576,7 @@ history, are in [Maintenance](#maintenance). Telemetry, what leaves this install
   video analysis, leaves the record as it was, and so does a record you added by hand.
   Automatic missing-media deletion checks favourites in its final database decision. A favourite
   accepted before that decision keeps its detection and cached photos, even if a scan is running.
-- **Photos and video** — photographs, full clips and previews are YA-WAMF's own record and are
+- **Photos and video:** photographs, full clips and previews are YA-WAMF's own record and are
   kept until a retention or size limit removes them; Frigate may delete its copies much sooner.
   **Keep copies of Frigate's event clips** is the one choice, because Frigate already holds those.
   If the media folder cannot be written, the card, system checks and `/health` say so. On upgrade
@@ -594,14 +594,14 @@ history, are in [Maintenance](#maintenance). Telemetry, what leaves this install
   and their Frigate clip while event-clip copies are on, under the same retention; **Space used**
   includes them and says how much is Garden's. See
   [Kept photographs and clips](../features/garden-animals.md#kept-photographs-and-clips).
-- **Best available event snapshots** — start from Frigate's completed clean best frame and
+- **Best available event snapshots:** start from Frigate's completed clean best frame and
   tracked-object crop, then sample high-quality clip frames. A clip frame replaces the baseline
   only when a compatible species result improves confidence by at least two points. JPEG quality
   is configurable; crop source selection is automatic. A reliable matching portrait can win
   when its species confidence is within five points of the whole scene. A stale cropped photograph
   cannot block a newer confidently matching frame. A photo chosen by the owner stays chosen until
   they explicitly regenerate or choose another one.
-- **Automatically find additional birds** — off by default, including upgrades. Normal target
+- **Automatically find additional birds:** off by default, including upgrades. Normal target
   identification and photo selection continue; the optional wider search, additional crop
   classifications and count rechecks run only when enabled. Existing counts are kept when you
   turn this off. Enable it under **Settings → Storage & upkeep → Snapshot quality** to scan retained whole
@@ -615,8 +615,8 @@ history, are in [Maintenance](#maintenance). Telemetry, what leaves this install
   retry keeps earlier counted-bird records and says so. With the RF-DETR Nano bird finder the
   count includes only confident boxes; weaker ones are listed as not counted and the result
   says **At least N birds confirmed in this frame**.
-- **Bird scanning effort** — applies to automatic and requested additional-bird scans. **Standard** uses one detector scan per sampled frame and up to three
-  classified crop choices. **Intensive** additionally searches nine overlapping tiles in large
+- **Bird scanning effort:** applies to automatic and requested additional-bird scans. **Standard** uses one detector scan per sampled frame and up to three
+  classified crop choices. **Intensive** also searches nine overlapping tiles in large
   high-resolution frames and classifies up to eight crop choices. Intensive remains the effort default; automatic scanning is off unless enabled. Both count all usable detector boxes from the selected scene;
   neither promises to find every bird in the clip, and uncertain species remain Unknown Bird.
   Regeneration preserves per-bird corrections and exclusions, retaining the existing
@@ -625,7 +625,7 @@ history, are in [Maintenance](#maintenance). Telemetry, what leaves this install
 
 ![The Photos and video card: Frigate event-clip copies, the space used and archived favourites, a 2 GB storage limit, and the per-species limits opened, keeping photos of each species' newest captures and limiting captures per species to 50](../images/settings-media-retention.png)
 
-- **Limit the space photos and video use** — a switch, with the limit in GB beside it once it is
+- **Limit the space photos and video use:** a switch, with the limit in GB beside it once it is
   on; the line under it says what the rules add up to. It periodically removes the oldest
   non-favourite cached captures until ordinary cached snapshots, choices, thumbnails, clips,
   previews and metadata, and confirmed Garden animals' kept photos and clips, fit the budget.
@@ -683,27 +683,27 @@ Each job says when to run it and what it changes, and has a line for its last ru
 maintenance history so it survives a restart. **Apply timezone repair** stays disabled until a
 scan finds something, and says so beside the button.
 
-- **Missed visits** — import bird events Frigate still retains, over a day, week, month, or a
+- **Missed visits:** import bird events Frigate still retains, over a day, week, month, or a
   custom range. Import is idempotent by Frigate event ID, so running it twice is safe.
   Photo requests are saved when the memory queue is full and recovered after a restart. A finished
-  detection import can still have photo work pending in Jobs. Saved counters survive a restart;
+  detection import can still have photo work pending in **Notifications → Jobs**. Saved counters survive a restart;
   an interrupted import is marked failed rather than reported as completed. Restarting the import
   is explicit. Historical missing photo output is checked in pages of 100 every five minutes,
   with bounded retries when Frigate no longer retains the source media.
-- **Batch analysis** — re-run classification over detections currently saved as Unknown Bird,
+- **Batch analysis:** re-run classification over detections currently saved as Unknown Bird,
   either on demand or automatically each day. A capture that gets named can join a nearby visit
   of the same species on the same camera. That lowers the visit count, not the number of captures.
   **Analyse all unknowns** is also on the Dashboard, beside **Work through the queue**. The daily
   run begins at its **Start time** (02:00 unless you change it), in the server's time zone, which
   the `TZ` environment variable sets. Restarting YA-WAMF does not start a run. If YA-WAMF is not
   running at the start time, that day's run is skipped and the next one is a day later.
-- **Taxonomy repair** — normalise species names across your whole history against iNaturalist.
+- **Taxonomy repair:** normalise species names across your whole history against iNaturalist.
   It fills in missing names only and commits each detection as it goes, so live detections keep
   saving while it waits on lookups.
-- **Timezone repair** — owner-only fix for legacy detections affected by a UTC timestamp shift.
+- **Timezone repair:** owner-only fix for legacy detections affected by a UTC timestamp shift.
   It previews the change first and needs explicit confirmation, and it is only offered when
   affected rows exist.
-- **Migration backups** — before applying database migrations YA-WAMF writes a timestamped
+- **Migration backups:** before applying database migrations YA-WAMF writes a timestamped
   restore point beside `speciesid.db`, keeping the newest 10 by default. Set
   `DB_PRE_MIGRATION_BACKUP_RETENTION` to keep more. At least one restore point is always kept,
   and manual backups are never removed.
@@ -723,14 +723,14 @@ then **Delete all history**. Only these buttons are red.
 #### Jobs at once
 
 **Jobs at once** (`maintenance_max_concurrent`, default `1`) controls how many jobs of the *same* maintenance
-kind may overlap — backfill, weather backfill, video classification, taxonomy repair, timezone
+kind may overlap: backfill, weather backfill, video classification, taxonomy repair, timezone
 repair, and analyse-unknowns each get that many slots. Different kinds already run
 independently, subject to `maintenance.total_max_concurrent` (default `3`) across all kinds.
 `maintenance.per_kind_capacity` can override the limit for an individual kind. Keep the per-kind
 default at `1` to limit competition with live event processing.
 
 Video-analysis concurrency is separate, and no longer has its own setting. It follows the
-background worker count (`CLASSIFICATION__BACKGROUND_WORKER_COUNT`) — one clip per worker.
+background worker count (`CLASSIFICATION__BACKGROUND_WORKER_COUNT`), one clip per worker.
 `video_classification_max_concurrent` remains readable and writable for compatibility, but is
 ignored.
 

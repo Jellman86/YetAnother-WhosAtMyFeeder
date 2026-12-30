@@ -57,9 +57,9 @@ an exception or of a server reply: that stays in the logs.
 ## What it does
 
 1. Builds a species panel: hand-curated 50-species **shared core** of common feeder birds plus a region-aware extension drawn from iNaturalist `species_counts` near the configured location (lat / lng from settings, falls back to shared core only when location is unset).
-2. Fetches up to 3 taxonomy-verified images per species — **iNaturalist research-grade observations first, Wikimedia Commons fallback** when iNat returns fewer than the requested count. A photo larger than 1024 px on its longest side is stored at that size, so latency measures the model rather than a full-size upload (Wikipedia's lead images are often 3840 px).
+2. Fetches up to 3 taxonomy-verified images per species: **iNaturalist research-grade observations first, Wikimedia Commons fallback** when iNat returns fewer than the requested count. A photo larger than 1024 px on its longest side is stored at that size, so latency measures the model rather than a full-size upload (Wikipedia's lead images are often 3840 px).
 3. When provider validation is enabled, validates every model's providers first. A model loads only on providers validated on this host, so validating afterwards would score a model on its CPU fallback.
-4. For each installed classifier (detector models are skipped), activates the model through the live `ModelManager`, runs every fetched image through `ClassifierService.classify_async()` — the same pipeline production uses — and records the result.
+4. For each installed classifier (detector models are skipped), activates the model through the live `ModelManager`, runs every fetched image through `ClassifierService.classify_async()` (the same pipeline production uses), and records the result.
 5. Restores the originally-active model after the run finishes (even on failure).
 6. Cleans up the image cache at the end of the run; **persistent artifacts are kept** until you delete the run from the UI.
 
@@ -92,7 +92,7 @@ Each run writes a directory at `/config/yawamf-eval/<run_id>/` containing:
 | `summary.json` | headline metrics + per-model breakdown (top-1/3/5 accuracy, latency, abstention, shared-core vs regional split, sanity-check warnings) |
 | `runtime.json` | per-model provider / device / startup benchmark / drift factor / `InferenceHealth` snapshot |
 | `confusions.csv` | top wrong→right confusions per model, ranked by frequency |
-| `results.jsonl` | per-image top-5 predictions with scores, output index, catalogue `species_id` and taxa_id resolution, plus the expected species and whether the model can name it — only when **Keep each photo's result** is on |
+| `results.jsonl` | per-image top-5 predictions with scores, output index, catalogue `species_id` and taxa_id resolution, plus the expected species and whether the model can name it (only when **Keep each photo's result** is on) |
 | `device_matrix.json` | image-aware classifier and crop-detector provider compile, finite-output, CPU-agreement and median inference-latency results when provider validation is enabled |
 
 The container mount means you can pull these straight off the host:
@@ -109,15 +109,15 @@ A prediction is scored by species, not by label text. Its species comes from the
 
 A model can only name the species it has an output for. A European model has none for a Blue Jay, so every figure is reported twice:
 
-- **`top1_accuracy`**, **`shared_core_top1`**, **`regional_top1`** — over every test image. Production threshold work usually compares against top-1.
-- **`top1_accuracy_in_vocabulary`**, **`shared_core_top1_in_vocabulary`**, **`regional_top1_in_vocabulary`** (and top-3/top-5) — over the images of species the model can name. This is the fair cross-model number, and the one the page shows. `images_in_vocabulary` and `species_outside_vocabulary` (out of `panel_species`) say how much of the test set that covers; the page shows it under **Species it can name**. These are `null` when `vocabulary_known` is false.
+- **`top1_accuracy`**, **`shared_core_top1`**, **`regional_top1`**: over every test image. Production threshold work usually compares against top-1.
+- **`top1_accuracy_in_vocabulary`**, **`shared_core_top1_in_vocabulary`**, **`regional_top1_in_vocabulary`** (and top-3/top-5): over the images of species the model can name. This is the fair cross-model number, and the one the page shows. `images_in_vocabulary` and `species_outside_vocabulary` (out of `panel_species`) say how much of the test set that covers; the page shows it under **Species it can name**. These are `null` when `vocabulary_known` is false.
 
 Only a species the catalogue proves is outside the model's outputs is set aside. Some outputs have no catalogue identity (the European models' "Feral pigeon" and "Great bittern"); a species stays in the score when any of those could be it, by sharing its genus or the last word of its common name. A species whose membership is unknown still counts, so a miss is never hidden on a guess. Which species a model can name is decided from the test panel, not from the images that classified successfully.
 
 ### Latency
 
-- **`mean_latency_ms`** / **`p95_latency_ms`** — observed inference time per image during the run.
-- **`startup_benchmark_ms`** — what the model was measured at when it was first loaded (CPU baseline or accelerated). The startup self-test does not run in subprocess mode, so it is empty there and no drift ratio is computed.
+- **`mean_latency_ms`** / **`p95_latency_ms`**: observed inference time per image during the run.
+- **`startup_benchmark_ms`**: what the model was measured at when it was first loaded (CPU baseline or accelerated). The startup self-test does not run in subprocess mode, so it is empty there and no drift ratio is computed.
 - **`latency_drift_ratio`** = mean / startup_benchmark. A value above ~5 is unusual and surfaces as the `latency_drift_high` warning. This is the signature pattern from issue #33 (OpenVINO Intel GPU running at ~12 s/frame instead of ~600 ms).
 
 ### Warnings
@@ -127,18 +127,18 @@ The page states each warning as one line under the model's row, with its next st
 
 | Code | What it means | What to do |
 |---|---|---|
-| `latency_drift_high` | measured mean > 5× the startup benchmark | suspect the accelerated provider — try toggling to CPU and rerun |
+| `latency_drift_high` | measured mean > 5× the startup benchmark | suspect the accelerated provider; try toggling to CPU and rerun |
 | `high_abstention` | model returned `Unknown` / `Background` on > 10% of images | check vocabulary coverage, catalogue readiness and preprocessing; a model may not include the feeder species |
 | `low_shared_core` | top-1 < 50% on the shared-core species the model can name (on every shared-core species when its vocabulary is unknown) | inspect install readiness, catalogue or custom label mapping, and preprocessing |
-| `partial_vocabulary` | the model cannot name some test species, usually because they are outside its region | informational — accuracy is shown on the species it can name |
+| `partial_vocabulary` | the model cannot name some test species, usually because they are outside its region | informational: accuracy is shown on the species it can name |
 | `provider_fallback_active` | requested an accelerated provider but actually running on CPU | first check **Image** and **Packaged** under **Settings → Identifying birds → More options → Hardware → Runtime report**, then inspect `runtime.json` for a device or model fallback reason |
 | `incomplete_install` | model is not ready, required config is missing, or neither a complete catalogue mapping nor required legacy labels is available | use Model Manager's repair download; catalogue-backed installs do not require `labels.txt` |
 | `inference_health_unhealthy` | the `InferenceHealth` verdict for this model on the provider it ran on is `unhealthy` at run end | the runtime errored or timed out during the run; check classifier logs |
-| `region_mismatch` | EU model evaluated against NA region (or vice versa) | informational — accuracy will look low but isn't a regression |
+| `region_mismatch` | EU model evaluated against NA region (or vice versa) | informational: accuracy will look low but isn't a regression |
 
 ### Confusions CSV
 
-Each row is `(expected_taxa, expected_common, predicted_taxa, predicted_common, count, mean_score)`. Sorted by frequency. Useful for spotting systematic biases — e.g. a model that consistently predicts "Purple Finch" for every "House Finch" suggests a vocabulary or training-set issue rather than a runtime problem.
+Each row is `(expected_taxa, expected_common, predicted_taxa, predicted_common, count, mean_score)`. Sorted by frequency. Useful for spotting systematic biases, e.g. a model that consistently predicts "Purple Finch" for every "House Finch" suggests a vocabulary or training-set issue rather than a runtime problem.
 
 ## Scope and trade-offs
 
@@ -178,7 +178,7 @@ documented in [`../plans/2026-07-16-model-crop-policy.md`](../plans/2026-07-16-m
 
 A compatibility sweep tests the intersection of the selected model's reviewed providers, the
 running image and visible hardware. Each provider runs in an isolated process and must produce
-finite output agreeing with CPU on up to 24 representative images. Crop detectors additionally use
+finite output agreeing with CPU on up to 24 representative images. Crop detectors also use
 hard negatives and compare detection presence, box geometry and confidence. Failed rows remain in
 `device_matrix.json`; they do not become recommendations.
 
