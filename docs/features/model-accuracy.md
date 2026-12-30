@@ -31,7 +31,7 @@ that a photograph contains a bird.
 
 Results are measured against 60 labeled bird images drawn from iNaturalist (15 species × 4 images each). Images cover both North American and European feeder birds, plus common rejection cases (out-of-scope birds that should still be classified but at lower confidence).
 
-Each run tests two preprocessing modes — **raw** (image sent as-is) and **letterbox** (padded to a square with gray borders) — to identify whether padding helps or hurts each model.
+Each run tests two preprocessing modes, **raw** (image sent as-is) and **letterbox** (padded to a square with gray borders), to identify whether padding helps or hurts each model.
 
 > **Note on scope mismatch:** The birds-only models are not directly comparable to the wildlife-wide models on this mixed fixture set. `Small Birds` and `Medium Birds` resolve to regional variants, the published benchmark rows here use the EU variants, `EU FocalNet-B` is European-only, and `FlexiViT Israel Birds` covers a smaller 550-class Israel-checklist bird label space. Lower scores here often reflect out-of-scope input in the fixture set, not a real-world failure on their intended deployment.
 
@@ -95,7 +95,7 @@ Each run tests two preprocessing modes — **raw** (image sent as-is) and **lett
   remains pending. The latest accurate sweep measured 32.7 ms on CPU, 14.3 ms on Intel CPU,
   10.7 ms on Intel GPU, and 14.5 ms on Intel NPU. The private unguided field
   replay admitted only 6/30 positives at the safe `0.02` evidence floor (and 0/13 negatives), so
-  distant-subject recall—not provider correctness—remains the main replacement-model question.
+  distant-subject recall (not provider correctness) remains the main replacement-model question.
   The subsequent runtime optimization uses same-frame Frigate coordinates as a high-resolution
   YOLOX search region and activates bounded overlapping tiles only after an unguided native miss.
   Saved candidates retain the strategy, and model crops must materially improve downstream
@@ -108,7 +108,7 @@ Each run tests two preprocessing modes — **raw** (image sent as-is) and **lett
   model from the Quark comparison below. Both crop-enabled classifiers and generated thumbnails try
   the validated accurate detector path automatically with a safe fast fallback.
 
-> **Note on score changes from previous run (15 March 2026):** Accuracy is 5–7% lower than the March 15 results. This is due to iNaturalist serving different photos on re-download — the fixture set is the same 15 species but the 4 images per species changed. Scores will vary slightly between runs for this reason.
+> **Note on score changes from previous run (15 March 2026):** Accuracy is 5–7% lower than the March 15 results. This is due to iNaturalist serving different photos on re-download: the fixture set is the same 15 species, but the 4 images per species changed. Scores will vary slightly between runs for this reason.
 
 ---
 
@@ -324,8 +324,9 @@ Runtime CPU. Follow the current passing order rather than the device's name.
 
 The 10 October 2026 Quark compatibility run rejected **Medium Birds** on Intel GPU for non-finite
 output, despite the dated pass above. The gate excluded that path. EVA-02's isolated host pass also
-does not resolve the reporter's sustained Intel GPU/backfill failure in
-[issue #490](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/490). Keep the exact
+does not prove EVA-02's original Intel GPU/backfill fault in
+[issue #490](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/490) was resolved on the
+reporter's hardware (#490 closed November 22, 2026 with no further reports after worker recovery shipped). Keep the exact
 runtime, artifact and test workload alongside any claimed hardware result.
 
 The `auto` provider setting uses the measured passing order for the exact model artifact, runtime
@@ -365,7 +366,7 @@ python3 backend/scripts/download_test_fixtures.py --count 4
 
 Alternatively, pass `--auto_download` and the script will fetch them automatically if not already present.
 
-The `--base_url` should point at your running YA-WAMF instance. Use `http://localhost:9852` for the monolithic deployment (host port 9852) or `http://localhost:8946` for the legacy split deployment.
+The `--base_url` should point at your running YA-WAMF instance. Use `http://localhost:9852` for the monolithic deployment (host port 9852) or `http://localhost:8946` for the legacy split deployment (stopped at `v2.26.5`).
 
 ### Run against the active model
 

@@ -28,16 +28,16 @@ release assets remain available to pre-3.0 applications until the planned 3.0 as
 ### Validate before you select (post-install gate)
 
 A downloaded model is *installed* (files present) but not yet *validated* (proven to run on your
-specific hardware). Setting up a model runs through one guided wizard — the same staged dialog used
-by the connection tests — with three stages:
+specific hardware). Setting up a model runs through one guided wizard (the same staged dialog used
+by the connection tests) with three stages:
 
-1. **Download** — fetches the model with live progress shown in the dialog (skipped when the model
+1. **Download:** fetches the model with live progress shown in the dialog (skipped when the model
    is already downloaded).
-2. **Validate and tune on this hardware** — intersects the running image, host probe, and model
+2. **Validate and tune on this hardware:** intersects the running image, host probe, and model
    contract; then tests ONNX CPU/CUDA and OpenVINO CPU/GPU/NPU as applicable. Each provider runs in
    an isolated process, must produce finite output matching the CPU baseline, and reports median
    per-frame inference latency. The measured passing order becomes this installation's recommendation.
-3. **Enable for selection** — makes the model active, restoring the previous model if validation
+3. **Enable for selection:** makes the model active, restoring the previous model if validation
    fails. Only after activation succeeds is the still-eligible recommendation applied.
 
 A model that has never been validated on this host shows **Validate to enable** instead of
@@ -113,7 +113,7 @@ Birds is not offered; a Raspberry Pi image is only offered the starter model.
 |---|---|
 | **RoPE ViT-B14 (224 px)** | Wildlife-wide classifier, the suggested step up when Small Birds is not offered; 10,000 outputs. |
 | **ConvNeXt Large** | Larger wildlife-wide alternative; compare on your own feeder images. |
-| **EVA-02 Large** | Large comparison model. The reporter's sustained Intel GPU/backfill fault in [#490](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/490) remains unconfirmed; another host's passing check does not close it. |
+| **EVA-02 Large** | Large comparison model. Issue [#490](https://github.com/Jellman86/YetAnother-WhosAtMyFeeder/issues/490) (sustained Intel GPU/backfill fault) closed November 22, 2026 with no further reports after worker recovery shipped; the original host's fault was not separately confirmed resolved. |
 
 #### Birds-Only Families: Small Birds / Medium Birds
 - Region-aware family entries that resolve to EU or North America candidate assets. **Bird model region**, in the setup wizard's model step and **Settings → Identifying birds**, decides which. On **Auto** it follows your saved country, and with no country saved it uses North America.

@@ -128,7 +128,7 @@ only produces a below-threshold candidate, it explains the downgrade and uses th
 Frigate snapshot as a fallback.
 
 The action is admitted to the same bounded queue as live and maintenance video work, returns
-immediately, and deduplicates by event. The Jobs view is authoritative for queued/running progress.
+immediately, and deduplicates by event. **Notifications → Jobs** is authoritative for queued/running progress.
 Temporal inference always runs in a supervised subprocess; cancellation or a hard timeout
 terminates that worker, so native OpenVINO/ONNX work cannot continue invisibly after the request
 ends.
@@ -244,7 +244,7 @@ A missing clip is a media-availability problem; it does not establish an inferen
 the recording configuration on the specific camera, including after changing its power or network
 connection. A working live stream or snapshots do not prove that Frigate recorded a clip.
 
-- Enable recording and an FFmpeg `record` role on every analyzed camera. Event clips need retained event footage. **Full clips** additionally require positive `record.continuous.days` (at least `1` in the example configuration); alert/detection retention alone cannot guarantee that longer window.
+- Enable recording and an FFmpeg `record` role on every analyzed camera. Event clips need retained event footage. **Full clips** also require positive `record.continuous.days` (at least `1` in the example configuration); alert/detection retention alone cannot guarantee that longer window.
 - The active model must be downloaded. Deep Video Analysis uses the same model as real-time detection.
 
 See the [Recommended Frigate Config](../setup/frigate-config.md) for the exact recording settings needed.

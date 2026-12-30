@@ -102,7 +102,7 @@ Bugs are tracked as GitHub issues. Please include:
 - a clear title and description,
 - steps to reproduce,
 - backend logs (`docker compose -f docker-compose.monolith.yml logs yawamf`, or
-  `docker compose logs yawamf-backend` for the legacy split deployment),
+  `docker compose logs yawamf-backend` for the legacy split deployment, which stopped at `v2.26.5`),
 - browser console errors for UI issues,
 - a fresh support bundle from the **Health** page when requested, reviewed for private details before sharing. Include the running build and what happened around the failure; a healthy later capture cannot prove an earlier incident did not occur.
 

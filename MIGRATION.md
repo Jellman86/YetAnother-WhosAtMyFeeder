@@ -85,7 +85,7 @@ with a downloaded catalogue seed. See the
 [October model catalogue](docs/features/model-catalogue-2026-10.md).
 
 DINOv2 reads the saved feeder latitude and longitude at runtime. The setup wizard
-and **Settings → Sharing & integrations → Your feeder’s location** edit the same values. Missing coordinates
+and **Settings → Cameras & connection → Your feeder’s location** edit the same values. Missing coordinates
 use neutral metadata; date and location uncertainty are not supplied. Changing
 coordinates reloads classifier workers.
 
@@ -95,7 +95,7 @@ Password authentication and read-only public access were introduced in v2.6.0.
 An existing installation without authentication remains accessible until you enable
 it; do that before exposing the UI or API beyond your trusted network.
 
-1. Open **Settings → Sharing & integrations**, turn on **Sign-in**, and fill in
+1. Open **Settings → Access & privacy**, turn on **Sign-in**, and fill in
    **Owner user name**, **New password** and **Confirm password**.
 2. Select **Save changes** and confirm you can sign in.
 3. Turn on **Public access** only if you want a guest view, then review its separate
