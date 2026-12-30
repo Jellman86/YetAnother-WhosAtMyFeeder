@@ -153,7 +153,7 @@ export interface components {
     audio_score?: number | null;
     event_id: string;
     explanation: string;
-    explanation_code: "owner_confirmed" | "owner_confirmed_with_match" | "owner_confirmed_with_other" | "unknown_visual" | "unknown_visual_with_audio" | "unmapped_sensor" | "unmapped_sensor_with_suppressed" | "no_audio" | "agreement_boosted" | "agreement_visual_floor" | "agreement_edge_of_window" | "agreement_at_ceiling" | "disagreement_discounted" | "disagreement_neutral";
+    explanation_code: "owner_confirmed" | "owner_confirmed_with_match" | "owner_confirmed_with_other" | "unknown_visual" | "unknown_visual_with_audio" | "unmapped_sensor" | "unmapped_sensor_with_suppressed" | "no_audio" | "no_audio_other_sensors" | "agreement_boosted" | "agreement_visual_floor" | "agreement_edge_of_window" | "agreement_at_ceiling" | "disagreement_discounted" | "disagreement_neutral";
     factors: components['schemas']['FusionFactorsResponse'];
     formula_version?: number;
     fused_score: number;

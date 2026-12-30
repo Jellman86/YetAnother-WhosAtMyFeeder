@@ -251,4 +251,107 @@ describe('explainable audio+visual confidence fusion on a record', () => {
         expect(modalSource).toContain('fusion={audioFusion}');
         expect(modalSource).toContain('SCORE_FILL[scoreBand(detection.score)]');
     });
+
+    it('never claims no nearby BirdNET species while audio context is loading or failed (P1-2)', () => {
+        const loadingHtml = renderEvidence({
+            confirmed: false,
+            nearbySummary: '',
+            loading: true,
+            loaded: false,
+            error: null,
+            fusion: null,
+            fusionLoading: true,
+            fusionError: null
+        });
+        expect(text(loadingHtml)).not.toContain('No nearby BirdNET species');
+        expect(loadingHtml).toContain('data-record-audio-fusion-loading');
+
+        const errorHtml = renderEvidence({
+            confirmed: false,
+            nearbySummary: '',
+            loading: false,
+            loaded: false,
+            error: 'Error',
+            fusion: null,
+            fusionLoading: false,
+            fusionError: 'unavailable'
+        });
+        expect(text(errorHtml)).not.toContain('No nearby BirdNET species');
+        expect(errorHtml).toContain('data-record-audio-fusion-error');
+    });
+
+    it('explains calls on other microphones honestly for linked cameras in owner and guest views (P1-3)', () => {
+        const otherMicsFusion = makeFusion({
+            agreement_state: 'no_audio',
+            audio_score: null,
+            fused_score: 0.72,
+            score_delta: 0,
+            explanation_code: 'no_audio_other_sensors',
+            selected_call: null,
+            factors: {
+                ...makeFusion().factors,
+                audio_score: null,
+                time_delta_seconds: null,
+                temporal_weight: 0,
+                sensor_link_quality: 'explicit',
+                correlation_quality: 0,
+                effective_audio_evidence: 0,
+                match_basis: 'none',
+                suppressed_by_mapping: 2,
+                boost_cap_reason: 'no_audio'
+            }
+        });
+        const guestHtml = renderEvidence({
+            confirmed: false,
+            nearbySummary: '',
+            calls: [],
+            suppressed: 2,
+            fusion: otherMicsFusion,
+            isOwner: false
+        });
+        const guestWords = text(guestHtml);
+        expect(guestWords).toContain('Linked microphone');
+        expect(guestWords).not.toContain('No microphone is linked to this camera');
+        expect(guestWords).toContain('other microphones');
+        expect(guestWords).not.toContain('No nearby BirdNET species');
+    });
+
+    it('uses role="group" on the labelled fusion container and treats negligible deltas as Unchanged (P2-2, P2-5)', () => {
+        const html = renderEvidence({
+            fusion: makeFusion({
+                agreement_state: 'disagreement',
+                visual_score: 0.98,
+                audio_score: 0.95,
+                fused_score: 0.9762,
+                score_delta: -0.0038,
+                explanation_code: 'disagreement_neutral',
+                selected_call: {
+                    species: 'Blue Tit',
+                    scientific_name: 'Cyanistes caeruleus',
+                    species_id: 202,
+                    confidence: 0.95,
+                    offset_seconds: 0,
+                    birdnet_id: 4002,
+                    sensor_id: 'FeederMic',
+                    source_name: 'FeederMic'
+                }
+            })
+        });
+        expect(html).toContain('role="group"');
+        const words = text(html);
+        expect(words).toContain('Unchanged');
+        expect(words).not.toContain('0.0-point');
+        expect(words).not.toContain('0-point');
+    });
+
+    it('refreshes audio context on identity changes and aligns matched audio with fusion selection (P1-4, P2-6)', () => {
+        expect(modalSource).toContain('selectMatchedAudioCall');
+        expect(modalSource).toContain('selectDisplayAudioEntry');
+        const contextEffectStart = modalSource.indexOf('fetchEventAudioContext(eventId');
+        const effectStart = modalSource.lastIndexOf('$effect(() => {', contextEffectStart);
+        expect(effectStart).toBeGreaterThan(-1);
+        const contextEffectHeader = modalSource.slice(effectStart, contextEffectStart);
+        expect(contextEffectHeader).toContain('detection.manual_tagged');
+        expect(contextEffectHeader).toContain('detection.display_name');
+    });
 });

@@ -12,7 +12,7 @@ Four invariants hold everywhere:
 1. **Preserve provenance.** Raw visual confidence (`detections.score`) and raw BirdNET-Go confidence (`audio_detections.confidence` / `detections.audio_score`) stay intact in storage and API payloads. Fused confidence is always presented alongside the raw visual and audio inputs, never in place of them.
 2. **Stay bounded and honest.** Agreement adds a strictly capped boost scaled by temporal proximity, sensor-camera link quality, and visual credibility. Silence is neutral. Nearby calls of another species never silently replace the visual species or inflate confidence.
 3. **Explain every factor.** Both the API and the observation record surface (`RecordAudioEvidence.svelte`) expose the raw visual score, raw audio score, time offset, temporal weight, sensor link quality, agreement state, cap reason, fused score, and plain-language explanation across all 9 published locales.
-4. **Protect owner decisions and safety gates.** Owner confirmations (`manual_tagged = True`) are never overridden or adjusted by audio. Admission thresholds, naming thresholds (`classification.threshold`), retention, and Frigate sublabel promotion remain visual-only by default.
+4. **Protect owner decisions and safety gates.** Owner confirmations (`manual_tagged = True`) are never overridden or adjusted by audio. Naming and admission thresholds (`classification.threshold`, `classification.min_confidence`) and retention remain visual-only; existing `audio_confirmed` Frigate sublabels and opt-in `audio_confirmed_only` notification filters keep working unchanged.
 
 ## Why Naive Fusion Overstates Certainty
 
@@ -148,6 +148,6 @@ Fusion is computed on read from the authoritative `detections` and `audio_detect
 
 ## Non-Goals and Policy Boundaries
 
-- Admission thresholds (`classification.threshold`, `classification.min_confidence`), Frigate sublabel writes, notification filters, and retention policies stay strictly visual-only by default.
+- Naming and admission thresholds (`classification.threshold`, `classification.min_confidence`) and retention policies remain strictly visual-only. Existing `audio_confirmed` Frigate sublabel writes and opt-in `audio_confirmed_only` notification filters keep working unchanged and are not altered by `fused_score`.
 - No automatic species replacement when audio disagrees with the camera.
 - No changes to `GET /api/events` or `GET /api/visits` list payloads so list performance and golden presentation contracts remain untouched.

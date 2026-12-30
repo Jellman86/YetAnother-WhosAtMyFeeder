@@ -1323,16 +1323,32 @@ async def get_event_audio_context(
         if settings.frigate.camera_audio_mapping:
             mapping_value = settings.frigate.camera_audio_mapping.get(event.camera_name)
 
-        detections, suppressed_by_mapping = await AudioHistoryRepository(db).get_audio_context(
+        window_seconds = max(0, int(settings.frigate.audio_correlation_window_seconds))
+        all_detections, suppressed_by_mapping = await AudioHistoryRepository(db).get_audio_context(
             target_time=event.detection_time,
-            window_seconds=settings.frigate.audio_correlation_window_seconds,
+            window_seconds=window_seconds,
             mapping_value=mapping_value,
-            limit=8,
+            limit=200,
             minimum_start=public_start,
             maximum_end=public_end,
             include_species_id=True,
         )
         visual = _visual_evidence_from_detection(event)
+        fusion = compute_confidence_fusion(
+            visual=visual,
+            calls=[_audio_call_from_context_item(item) for item in all_detections],
+            mapping_value=mapping_value,
+            window_seconds=window_seconds,
+            suppressed_by_mapping=suppressed_by_mapping,
+        )
+        # Keep the 8 closest calls while guaranteeing the fusion-selected call is present so the
+        # record's facts row, spectrogram, call list, and fusion card never disagree.
+        context_limit = 8
+        if fusion.selected_call_index is not None and fusion.selected_call_index >= context_limit:
+            detections = [*all_detections[: context_limit - 1], all_detections[fusion.selected_call_index]]
+        else:
+            detections = all_detections[:context_limit]
+
         for detection in detections:
             detection["matches_visual"] = (
                 audio_call_matches_visual(visual, _audio_call_from_context_item(detection)) != "none"

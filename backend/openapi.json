@@ -1135,6 +1135,7 @@
               "unmapped_sensor",
               "unmapped_sensor_with_suppressed",
               "no_audio",
+              "no_audio_other_sensors",
               "agreement_boosted",
               "agreement_visual_floor",
               "agreement_edge_of_window",

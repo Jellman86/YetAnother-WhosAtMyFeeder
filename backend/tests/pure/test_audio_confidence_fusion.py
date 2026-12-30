@@ -527,3 +527,67 @@ def test_monotonicity_in_audio_confidence_and_defensive_clamping():
     assert 0.0 <= weird.visual_score <= 1.0
     assert 0.0 <= weird.fused_score <= 1.0
     assert weird.audio_score == 1.0
+    assert weird.selected_call is not None
+    assert weird.selected_call.confidence == 1.0
+
+    negative_call = compute_confidence_fusion(
+        visual=_visual(score=0.72),
+        calls=[_call(confidence=-0.5, offset_seconds=5)],
+        mapping_value="BirdCam",
+        window_seconds=300,
+    )
+    assert negative_call.audio_score == 0.0
+    assert negative_call.selected_call is not None
+    assert negative_call.selected_call.confidence == 0.0
+
+
+def test_linked_camera_with_calls_only_on_other_microphones_uses_explicit_explanation_code():
+    result = compute_confidence_fusion(
+        visual=_visual(score=0.72),
+        calls=[],
+        mapping_value="BirdCam",
+        window_seconds=300,
+        suppressed_by_mapping=2,
+    )
+
+    assert result.agreement_state == "no_audio"
+    assert result.fused_score == 0.72
+    assert result.score_delta == 0.0
+    assert result.factors.sensor_link_quality == "explicit"
+    assert result.factors.suppressed_by_mapping == 2
+    assert result.explanation_code == "no_audio_other_sensors"
+    assert "other microphones" in result.explanation.lower()
+
+
+def test_negligible_deltas_below_half_point_never_claim_zero_point_adjustments():
+    # Near window edge: positive delta is ~+0.0027 (< 0.005)
+    near_edge_agree = compute_confidence_fusion(
+        visual=_visual(score=0.72),
+        calls=[_call(confidence=0.90, offset_seconds=270)],
+        mapping_value="BirdCam",
+        window_seconds=300,
+    )
+    assert 0.0 < near_edge_agree.score_delta < 0.005
+    assert near_edge_agree.explanation_code == "agreement_edge_of_window"
+    assert "0 percentage" not in near_edge_agree.explanation
+    assert "0.0" not in near_edge_agree.explanation
+
+    # Very high visual score with conflict: negative delta is ~-0.0038 (abs < 0.005)
+    tiny_disagree = compute_confidence_fusion(
+        visual=_visual(score=0.98),
+        calls=[
+            _call(
+                species="Blue Tit",
+                scientific_name="Cyanistes caeruleus",
+                species_id=202,
+                confidence=0.95,
+                offset_seconds=0,
+            )
+        ],
+        mapping_value="BirdCam",
+        window_seconds=300,
+    )
+    assert -0.005 < tiny_disagree.score_delta < 0.0
+    assert tiny_disagree.explanation_code == "disagreement_neutral"
+    assert "0.0-point" not in tiny_disagree.explanation
+    assert "0-point" not in tiny_disagree.explanation

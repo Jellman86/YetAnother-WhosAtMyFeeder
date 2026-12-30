@@ -80,16 +80,13 @@
     }
 
     function deltaLabel(delta: number): string | null {
-        const points = delta * 100;
-        if (Math.abs(points) < 0.05) return null;
-        const sign = points > 0 ? '+' : '-';
-        const absPoints = Math.abs(points);
-        return `${sign}${absPoints >= 1 ? Math.round(absPoints) : absPoints.toFixed(1)}%`;
+        if (Math.abs(delta) < 0.005) return null;
+        const sign = delta > 0 ? '+' : '-';
+        return `${sign}${Math.round(Math.abs(delta) * 100)}%`;
     }
 
     function deltaPointsText(delta: number): string {
-        const absPoints = Math.abs(delta * 100);
-        return absPoints >= 1 ? String(Math.round(absPoints)) : absPoints.toFixed(1);
+        return String(Math.max(1, Math.round(Math.abs(delta) * 100)));
     }
 
     function formatOffsetPhrase(offsetSeconds: number | null | undefined): string {
@@ -201,6 +198,10 @@
                 return $_('audio.fusion.explain_no_audio', {
                     default: 'No calls were heard inside the correlation window. Silence is neutral, so the visual score stays unchanged.'
                 });
+            case 'no_audio_other_sensors':
+                return $_('audio.fusion.explain_no_audio_other_sensors', {
+                    default: 'No calls were heard on this camera’s linked microphone inside the correlation window. Nearby calls were heard only on other microphones, so the visual score stays unchanged.'
+                });
             case 'agreement_boosted':
                 return $_('audio.fusion.explain_agreement_boosted', {
                     values: { species, offset, delta },
@@ -258,11 +259,27 @@
             {confirmed ? $_('detection.audio_match_evidence', { default: 'The matching call' }) : $_('detection.audio_context')}
         </h3>
         {#if !confirmed}
-            <p class="text-sm font-bold text-ink wrap-break-word">
-                {nearbySummary
-                    ? $_('detection.audio_nearby', { values: { species: nearbySummary }, default: 'Nearby audio: {species}' })
-                    : $_('detection.audio_no_match_desc', { default: 'No nearby BirdNET species in the matching window' })}
-            </p>
+            {#if nearbySummary}
+                <p class="text-sm font-bold text-ink wrap-break-word">
+                    {$_('detection.audio_nearby', { values: { species: nearbySummary }, default: 'Nearby audio: {species}' })}
+                </p>
+            {:else if loading}
+                <p class="text-xs text-muted" role="status">
+                    {$_('detection.audio_context_loading', { default: 'Loading audio context…' })}
+                </p>
+            {:else if error || !loaded}
+                <p class="text-xs text-muted">
+                    {$_('common.unavailable', { default: 'Unavailable' })}
+                </p>
+            {:else if suppressed > 0}
+                <p class="text-sm font-bold text-ink wrap-break-word">
+                    {$_('audio.fusion.nearby_other_microphones', { default: 'Calls heard only on other microphones' })}
+                </p>
+            {:else}
+                <p class="text-sm font-bold text-ink wrap-break-word">
+                    {$_('detection.audio_no_match_desc', { default: 'No nearby BirdNET species in the matching window' })}
+                </p>
+            {/if}
         {/if}
     </div>
 
@@ -270,6 +287,7 @@
         <div
             data-record-audio-fusion
             data-fusion-state={fusion.agreement_state}
+            role="group"
             aria-labelledby={fusionHeadingId}
             class="space-y-2.5 rounded-xl border border-line-soft bg-surface-raised p-3"
         >
@@ -285,7 +303,7 @@
                     {percentLabel(fusion.fused_score)}
                 </span>
                 <span
-                    class="text-xs font-semibold tabular-nums {fusion.score_delta > 0 ? 'text-status-ok' : 'text-muted'}"
+                    class="text-xs font-semibold tabular-nums {fusionDeltaText && fusion.score_delta > 0 ? 'text-status-ok' : 'text-muted'}"
                     data-record-audio-fusion-delta
                 >
                     {fusionDeltaText ?? $_('audio.fusion.unchanged', { default: 'Unchanged' })}
@@ -456,9 +474,13 @@
                         values: { count: suppressed },
                         default: 'Nearby audio was heard, but on a microphone this camera is not mapped to. Change the sensor mapping in Settings to include it.'
                     })
-                    : $_('audio.fusion.explain_unmapped_sensor_with_suppressed', {
-                        default: 'No microphone is linked to this camera, so the visual score stays unchanged. Nearby calls were heard on unlinked microphones.'
-                    })}
+                    : fusion?.factors.sensor_link_quality === 'unmapped'
+                        ? $_('audio.fusion.explain_unmapped_sensor_with_suppressed', {
+                            default: 'No microphone is linked to this camera, so the visual score stays unchanged. Nearby calls were heard on unlinked microphones.'
+                        })
+                        : $_('audio.fusion.guest_suppressed_other_sensors', {
+                            default: 'Nearby calls were heard only on other microphones not linked to this camera.'
+                        })}
             </p>
         {:else if calls.length === 0}
             <p class="text-xs text-muted">{$_('detection.audio_context_empty')}</p>

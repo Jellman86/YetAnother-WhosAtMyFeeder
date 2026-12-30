@@ -305,7 +305,8 @@ async def test_fusion_endpoint_respects_guest_privacy_and_redacts_sensor_names(c
     settings.frigate.camera_audio_mapping = {"secret-garden-cam": "PrivateGardenMic"}
     settings.frigate.audio_correlation_window_seconds = 300
 
-    now = datetime.now(timezone.utc).replace(microsecond=0)
+    # Noon UTC keeps `target - 10s` safely inside today's UTC window at any wall-clock time.
+    now = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
     await _seed_detection(
         event_id="evt-fusion-guest-visible",
         target=now,
@@ -456,3 +457,169 @@ async def test_fusion_endpoint_wildcard_and_manual_upload_and_guest_window_clamp
     assert guest_payload["fused_score"] == 0.72
     assert guest_payload["score_delta"] == 0.0
     assert guest_payload["factors"]["suppressed_by_mapping"] == 0
+
+
+@pytest.mark.asyncio
+async def test_fusion_endpoint_clamps_malformed_out_of_range_audio_confidence(client: httpx.AsyncClient):
+    """P1-1: stored audio confidence > 1.0 or < 0.0 must clamp cleanly instead of raising 500."""
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+    settings.frigate.camera_audio_mapping = {"feeder-cam": "FeederMic"}
+    settings.frigate.audio_correlation_window_seconds = 300
+
+    target = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
+    await _seed_detection(
+        event_id="evt-fusion-high-raw-conf",
+        target=target,
+        score=0.72,
+        display_name="European Robin",
+        category_name="Erithacus rubecula",
+        scientific_name="Erithacus rubecula",
+        species_id=101,
+    )
+    await _seed_audio(
+        [
+            (
+                (target + timedelta(seconds=5)).isoformat(sep=" "),
+                "European Robin",
+                92.0,
+                "FeederMic",
+                json.dumps({"detectionId": 5101, "nm": "FeederMic"}),
+                "Erithacus rubecula",
+                101,
+                0,
+            )
+        ]
+    )
+
+    high_res = await client.get("/api/audio/fusion/event/evt-fusion-high-raw-conf")
+    assert high_res.status_code == 200, high_res.text
+    high_payload = high_res.json()
+    assert high_payload["audio_score"] == 1.0
+    assert high_payload["selected_call"]["confidence"] == 1.0
+    assert high_payload["fused_score"] <= 0.99
+
+    await _seed_audio(
+        [
+            (
+                (target + timedelta(seconds=5)).isoformat(sep=" "),
+                "European Robin",
+                -0.5,
+                "FeederMic",
+                json.dumps({"detectionId": 5102, "nm": "FeederMic"}),
+                "Erithacus rubecula",
+                101,
+                0,
+            )
+        ]
+    )
+
+    neg_res = await client.get("/api/audio/fusion/event/evt-fusion-high-raw-conf")
+    assert neg_res.status_code == 200, neg_res.text
+    neg_payload = neg_res.json()
+    assert neg_payload["audio_score"] == 0.0
+    assert neg_payload["selected_call"]["confidence"] == 0.0
+    assert neg_payload["score_delta"] == 0.0
+
+
+@pytest.mark.asyncio
+async def test_fusion_endpoint_reports_other_microphones_for_linked_camera(client: httpx.AsyncClient):
+    """P1-3: linked camera with calls only on another mic reports no_audio_other_sensors."""
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+    settings.frigate.camera_audio_mapping = {"feeder-cam": "FeederMic"}
+    settings.frigate.audio_correlation_window_seconds = 300
+
+    target = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
+    await _seed_detection(
+        event_id="evt-fusion-other-mic",
+        target=target,
+        score=0.76,
+        display_name="European Robin",
+        category_name="Erithacus rubecula",
+        scientific_name="Erithacus rubecula",
+        species_id=101,
+    )
+    await _seed_audio(
+        [
+            (
+                (target + timedelta(seconds=8)).isoformat(sep=" "),
+                "Blue Tit",
+                0.88,
+                "BackyardMic",
+                json.dumps({"detectionId": 5201, "nm": "BackyardMic"}),
+                "Cyanistes caeruleus",
+                202,
+                0,
+            )
+        ]
+    )
+
+    res = await client.get("/api/audio/fusion/event/evt-fusion-other-mic")
+    assert res.status_code == 200, res.text
+    payload = res.json()
+    assert payload["agreement_state"] == "no_audio"
+    assert payload["factors"]["sensor_link_quality"] == "explicit"
+    assert payload["factors"]["suppressed_by_mapping"] == 1
+    assert payload["explanation_code"] == "no_audio_other_sensors"
+
+
+@pytest.mark.asyncio
+async def test_event_context_includes_fusion_selected_match_even_past_eight_nearer_calls(client: httpx.AsyncClient):
+    """P1-4: 9 nearer non-matching calls + 1 matching call at +40s must stay aligned across context and fusion."""
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+    settings.frigate.camera_audio_mapping = {"feeder-cam": "FeederMic"}
+    settings.frigate.audio_correlation_window_seconds = 300
+
+    target = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
+    event_id = "evt-fusion-nine-sparrows-one-robin"
+    await _seed_detection(
+        event_id=event_id,
+        target=target,
+        score=0.74,
+        display_name="European Robin",
+        category_name="Erithacus rubecula",
+        scientific_name="Erithacus rubecula",
+        species_id=101,
+    )
+    rows = [
+        (
+            (target + timedelta(seconds=offset)).isoformat(sep=" "),
+            "House Sparrow",
+            0.91,
+            "FeederMic",
+            json.dumps({"detectionId": 5400 + offset, "nm": "FeederMic"}),
+            "Passer domesticus",
+            303,
+            0,
+        )
+        for offset in range(1, 10)
+    ]
+    rows.append(
+        (
+            (target + timedelta(seconds=40)).isoformat(sep=" "),
+            "European Robin",
+            0.89,
+            "FeederMic",
+            json.dumps({"detectionId": 5500, "nm": "FeederMic"}),
+            "Erithacus rubecula",
+            101,
+            0,
+        )
+    )
+    await _seed_audio(rows)
+
+    fusion_res = await client.get(f"/api/audio/fusion/event/{event_id}")
+    assert fusion_res.status_code == 200, fusion_res.text
+    fusion_payload = fusion_res.json()
+    assert fusion_payload["agreement_state"] == "agreement"
+    assert fusion_payload["selected_call"]["birdnet_id"] == 5500
+
+    context_res = await client.get(f"/api/audio/context/event/{event_id}")
+    assert context_res.status_code == 200, context_res.text
+    context_items = context_res.json()
+    assert len(context_items) == 8
+    matched_items = [item for item in context_items if item["birdnet_id"] == 5500]
+    assert len(matched_items) == 1
+    assert matched_items[0]["matches_visual"] is True

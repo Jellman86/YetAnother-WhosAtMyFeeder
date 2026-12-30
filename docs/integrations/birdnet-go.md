@@ -267,7 +267,9 @@ spectrogram and nearby calls.
   photos because gardens often have several species calling at once).
 - **Owner decisions and admission gates stay protected.** Captures confirmed or named by the owner
   (`manual_tagged`) are never adjusted by audio. Naming thresholds, admission thresholds,
-  retention, and automatic classification gates remain visual-only.
+  retention, and automatic classification gates remain visual-only, while existing
+  `audio_confirmed` Frigate sublabels and `audio_confirmed_only` notification filters keep working
+  unchanged.
 
 See [the confidence-fusion design note](../plans/2026-12-30-explainable-audio-visual-confidence-fusion-design.md)
 for the exact formula and monotonicity proofs.

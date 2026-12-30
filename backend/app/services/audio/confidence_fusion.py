@@ -7,7 +7,7 @@ docs/plans/2026-12-30-explainable-audio-visual-confidence-fusion-design.md.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 import re
 from typing import Literal, Sequence
@@ -28,6 +28,10 @@ AGREEMENT_CEILING = 0.99
 # do not falsify a clear visual capture).
 MAX_DISAGREEMENT_PENALTY = 0.08
 DISAGREEMENT_UNCERTAINTY_FACTOR = 0.20
+
+# Minimum adjustment (0.5 percentage points) required before wording describes a visible
+# score change; smaller adjustments stay exact for monotonicity while wording stays neutral.
+NEGLIGIBLE_DELTA_THRESHOLD = 0.005
 
 # Sensor-camera link weights.
 EXPLICIT_LINK_WEIGHT = 1.0
@@ -67,6 +71,7 @@ FusionExplanationCode = Literal[
     "unmapped_sensor",
     "unmapped_sensor_with_suppressed",
     "no_audio",
+    "no_audio_other_sensors",
     "agreement_boosted",
     "agreement_visual_floor",
     "agreement_edge_of_window",
@@ -142,6 +147,7 @@ class ConfidenceFusionResult:
     explanation: str
     selected_call: AudioCallEvidence | None
     factors: FusionFactors
+    selected_call_index: int | None = None
 
 
 def _clamp_unit(value: float) -> float:
@@ -261,8 +267,9 @@ def build_fusion_explanation(
     """Render a concise plain-language English explanation for API consumers."""
     species = species_name or "another species"
     offset = _format_offset_phrase(offset_seconds)
-    delta_points = round(abs(score_delta) * 100.0, 1)
-    delta_text = f"{delta_points:.0f}" if delta_points == int(delta_points) else f"{delta_points:.1f}"
+    delta_points = max(1, round(abs(score_delta) * 100.0))
+    delta_text = str(delta_points)
+    point_word = "percentage point" if delta_points == 1 else "percentage points"
 
     templates: dict[FusionExplanationCode, str] = {
         "owner_confirmed": "Owner confirmed this species, so audio does not adjust the model score.",
@@ -281,8 +288,11 @@ def build_fusion_explanation(
             "No microphone is linked to this camera, so the visual score stays unchanged. Nearby calls were heard on unlinked microphones."
         ),
         "no_audio": "No calls were heard inside the correlation window. Silence is neutral, so the visual score stays unchanged.",
+        "no_audio_other_sensors": (
+            "No calls were heard on this camera's linked microphone inside the correlation window. Nearby calls were heard only on other microphones, so the visual score stays unchanged."
+        ),
         "agreement_boosted": (
-            f"A matching {species} call heard {offset} supports the visual score, adding {delta_text} percentage points within the bounded cap."
+            f"A matching {species} call heard {offset} supports the visual score, adding {delta_text} {point_word} within the bounded cap."
         ),
         "agreement_visual_floor": (
             f"A matching {species} call was heard {offset}, but the visual score is below the floor for audio to raise it."
@@ -319,9 +329,9 @@ def compute_confidence_fusion(
     link_quality, link_weight = classify_sensor_link(mapping_value)
 
     # Filter strictly to calls inside [-window, +window] and only when a sensor is linked.
-    in_window: list[tuple[AudioCallEvidence, float, float, float, SpeciesMatchBasis]] = []
+    in_window: list[tuple[int, AudioCallEvidence, float, float, float, SpeciesMatchBasis]] = []
     if link_quality != "unmapped":
-        for call in calls:
+        for index, call in enumerate(calls):
             if abs(int(call.offset_seconds)) > bounded_window:
                 continue
             c = _clamp_unit(call.confidence)
@@ -329,24 +339,24 @@ def compute_confidence_fusion(
             corr_quality = t_weight * link_weight
             eff_evidence = c * corr_quality
             basis = audio_call_matches_visual(visual, call)
-            in_window.append((call, c, t_weight, eff_evidence, basis))
+            in_window.append((index, call, c, t_weight, eff_evidence, basis))
 
-    matching = [entry for entry in in_window if entry[4] != "none"]
-    non_matching = [entry for entry in in_window if entry[4] == "none"]
-    other_species_count = len({_distinct_species_key(entry[0]) for entry in non_matching})
+    matching = [entry for entry in in_window if entry[5] != "none"]
+    non_matching = [entry for entry in in_window if entry[5] == "none"]
+    other_species_count = len({_distinct_species_key(entry[1]) for entry in non_matching})
 
     def _pick_best(
-        candidates: list[tuple[AudioCallEvidence, float, float, float, SpeciesMatchBasis]],
-    ) -> tuple[AudioCallEvidence, float, float, float, SpeciesMatchBasis] | None:
+        candidates: list[tuple[int, AudioCallEvidence, float, float, float, SpeciesMatchBasis]],
+    ) -> tuple[int, AudioCallEvidence, float, float, float, SpeciesMatchBasis] | None:
         if not candidates:
             return None
         return max(
             candidates,
             key=lambda item: (
-                item[3],  # highest effective audio evidence
-                -abs(int(item[0].offset_seconds)),  # closest in time
-                item[1],  # highest raw audio confidence
-                1 if item[0].birdnet_id is not None else 0,  # prefer servable spectrogram/clip
+                item[4],  # highest effective audio evidence
+                -abs(int(item[1].offset_seconds)),  # closest in time
+                item[2],  # highest clamped audio confidence
+                1 if item[1].birdnet_id is not None else 0,  # prefer servable spectrogram/clip
             ),
         )
 
@@ -359,15 +369,22 @@ def compute_confidence_fusion(
         fused_score: float,
         score_delta: float,
         explanation_code: FusionExplanationCode,
-        selected: tuple[AudioCallEvidence, float, float, float, SpeciesMatchBasis] | None,
+        selected: tuple[int, AudioCallEvidence, float, float, float, SpeciesMatchBasis] | None,
         boost_cap_reason: BoostCapReason,
     ) -> ConfidenceFusionResult:
-        selected_call = selected[0] if selected is not None else None
-        selected_audio_score = selected[1] if selected is not None else None
-        selected_t_weight = selected[2] if selected is not None else 0.0
+        selected_index = selected[0] if selected is not None else None
+        selected_audio_score = selected[2] if selected is not None else None
+        # Normalize selected_call.confidence into [0, 1] so malformed stored values stay consistent
+        # with audio_score and never fail response validation.
+        selected_call = (
+            replace(selected[1], confidence=selected_audio_score)
+            if selected is not None and selected_audio_score is not None
+            else None
+        )
+        selected_t_weight = selected[3] if selected is not None else 0.0
         selected_corr_quality = selected_t_weight * link_weight if selected is not None else 0.0
-        selected_eff = selected[3] if selected is not None else 0.0
-        selected_basis: SpeciesMatchBasis = selected[4] if selected is not None else "none"
+        selected_eff = selected[4] if selected is not None else 0.0
+        selected_basis: SpeciesMatchBasis = selected[5] if selected is not None else "none"
         selected_delta_s = int(selected_call.offset_seconds) if selected_call is not None else None
 
         # Normalize signed zero so JSON payloads never emit -0.0.
@@ -392,6 +409,7 @@ def compute_confidence_fusion(
             explanation_code=explanation_code,
             explanation=explanation,
             selected_call=selected_call,
+            selected_call_index=selected_index,
             factors=FusionFactors(
                 visual_score=v,
                 visual_gate=gate,
@@ -474,7 +492,7 @@ def compute_confidence_fusion(
 
     # 4. Agreement (matching species takes precedence over other birds heard nearby).
     if best_match is not None:
-        _call, _audio_c, t_weight, eff_evidence, _basis = best_match
+        _index, _call, _audio_c, t_weight, eff_evidence, _basis = best_match
         if gate <= 0.0:
             return _result(
                 agreement_state="agreement",
@@ -512,24 +530,28 @@ def compute_confidence_fusion(
             cap_reason = "max_boost_cap"
         delta = gate * eff_evidence * raw_cap
         fused = min(1.0, v + delta)
+        actual_delta = fused - v
+        explanation_code: FusionExplanationCode = (
+            "agreement_boosted" if actual_delta >= NEGLIGIBLE_DELTA_THRESHOLD else "agreement_edge_of_window"
+        )
         return _result(
             agreement_state="agreement",
             fused_score=fused,
-            score_delta=fused - v,
-            explanation_code="agreement_boosted",
+            score_delta=actual_delta,
+            explanation_code=explanation_code,
             selected=best_match,
             boost_cap_reason=cap_reason,
         )
 
     # 5. Disagreement (only different species heard in window on linked sensors).
     if best_other is not None:
-        _call, _audio_c, t_weight, eff_evidence, _basis = best_other
+        _index, _call, _audio_c, t_weight, eff_evidence, _basis = best_other
         low_taper = min(1.0, v / VISUAL_FLOOR) if VISUAL_FLOOR > 0.0 else 1.0
         penalty_cap = min(MAX_DISAGREEMENT_PENALTY, DISAGREEMENT_UNCERTAINTY_FACTOR * (1.0 - v))
         delta = -(penalty_cap * eff_evidence * low_taper)
         fused = max(0.0, v + delta)
         actual_delta = fused - v
-        if actual_delta < 0.0:
+        if abs(actual_delta) >= NEGLIGIBLE_DELTA_THRESHOLD and actual_delta < 0.0:
             return _result(
                 agreement_state="disagreement",
                 fused_score=fused,
@@ -540,19 +562,19 @@ def compute_confidence_fusion(
             )
         return _result(
             agreement_state="disagreement",
-            fused_score=v,
-            score_delta=0.0,
+            fused_score=fused,
+            score_delta=actual_delta,
             explanation_code="disagreement_neutral",
             selected=best_other,
             boost_cap_reason="disagreement",
         )
 
-    # 6. Silence in window on linked sensors is strictly neutral.
+    # 6. No calls heard on linked sensors (distinguish true silence from calls only on other mics).
     return _result(
         agreement_state="no_audio",
         fused_score=v,
         score_delta=0.0,
-        explanation_code="no_audio",
+        explanation_code="no_audio_other_sensors" if suppressed > 0 else "no_audio",
         selected=None,
         boost_cap_reason="no_audio",
     )
