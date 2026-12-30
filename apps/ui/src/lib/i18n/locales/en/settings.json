@@ -1181,7 +1181,10 @@
     "clear_owner_feedback_confirm": "Delete your manual identification corrections? Video-taught corrections stay, and captures and photos stay. This cannot be undone.",
     "clear_video_feedback_confirm": "Delete video-taught corrections? Your own manual corrections stay, and captures and photos stay. This cannot be undone.",
     "feedback_cleared": "Learning data deleted.",
-    "clear_feedback_error": "Could not delete learning data. Check the server connection and try again."
+    "clear_feedback_error": "Could not delete learning data. Check the server connection and try again.",
+    "feedback_cleared_count": "Deleted {count, plural, =0 {no learning entries} one {# learning entry} other {# learning entries}}.",
+    "owner_feedback_cleared": "Deleted {count, plural, =0 {no manual corrections} one {# manual correction} other {# manual corrections}}.",
+    "video_feedback_cleared": "Deleted {count, plural, =0 {no video-taught corrections} one {# video-taught correction} other {# video-taught corrections}}."
   },
   "detection": {
     "confidence_threshold": "Naming threshold",
@@ -1446,7 +1449,7 @@
     "active_model_label": "Active model",
     "personalization_owner_tags": "Your corrections",
     "personalization_video_tags": "Video consensus",
-    "personalization_sources_summary": "Learned so far: {owner} from your corrections, {video} from video consensus ({active} active camera/model pairs, min {min})."
+    "personalization_sources_summary": "Learned so far: {owner} from your corrections, {video} from video consensus (each video entry counts at {weight}% weight; {active} active camera/model pairs, weighted min {min})."
   },
   "llm": {
     "toggle_label": "Turn on AI insights",

@@ -419,13 +419,16 @@ def extract_video_consensus_evidence(
     supporting: int | None = None
     confident: int | None = None
     support_ratio: float | None = None
-    score: float | None = None
+    raw_score: float | None = None
+    fallback_score: float | None = None
+    result_label = str(result.get("label") or "").strip().casefold() if isinstance(result, Mapping) else ""
 
     if isinstance(result, Mapping):
         raw_supporting = result.get("temporal_supporting_frames")
         raw_confident = result.get("temporal_confident_frames")
         raw_ratio = result.get("temporal_support_ratio")
-        raw_score = result.get("score") if video_score is None else video_score
+        explicit_raw_score = result.get("temporal_raw_score")
+        result_score = result.get("score") if video_score is None else video_score
 
         if isinstance(raw_supporting, int) and not isinstance(raw_supporting, bool):
             supporting = raw_supporting
@@ -433,10 +436,12 @@ def extract_video_consensus_evidence(
             confident = raw_confident
         if isinstance(raw_ratio, (int, float)) and not isinstance(raw_ratio, bool) and math.isfinite(float(raw_ratio)):
             support_ratio = float(raw_ratio)
-        if isinstance(raw_score, (int, float)) and not isinstance(raw_score, bool):
-            score = float(raw_score)
+        if isinstance(explicit_raw_score, (int, float)) and not isinstance(explicit_raw_score, bool):
+            raw_score = float(explicit_raw_score)
+        if isinstance(result_score, (int, float)) and not isinstance(result_score, bool):
+            fallback_score = float(result_score)
 
-    if (supporting is None or confident is None) and isinstance(video_diagnostics, Mapping):
+    if isinstance(video_diagnostics, Mapping):
         sources = video_diagnostics.get("sources")
         if isinstance(sources, Mapping):
             source_key = str(
@@ -469,12 +474,18 @@ def extract_video_consensus_evidence(
                     cand_ratio = first_candidate.get("support_ratio")
                     if isinstance(cand_ratio, (int, float)) and not isinstance(cand_ratio, bool):
                         support_ratio = float(cand_ratio)
-                if score is None:
-                    if video_score is not None:
-                        score = float(video_score)
-                    elif first_candidate is not None and isinstance(first_candidate.get("median_score"), (int, float)):
-                        score = float(first_candidate["median_score"])
+                # Prefer raw consensus median from diagnostics over any reranked video_score.
+                if raw_score is None and first_candidate is not None:
+                    cand_median = first_candidate.get("median_score")
+                    cand_label = str(first_candidate.get("label") or "").strip().casefold()
+                    if (
+                        isinstance(cand_median, (int, float))
+                        and not isinstance(cand_median, bool)
+                        and (not result_label or not cand_label or cand_label == result_label)
+                    ):
+                        raw_score = float(cand_median)
 
+    score = raw_score if raw_score is not None else fallback_score
     if supporting is None or confident is None:
         return None
     if score is None:

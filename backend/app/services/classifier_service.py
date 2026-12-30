@@ -5555,6 +5555,7 @@ class ClassifierService:
                     {
                         "index": int(i),
                         "score": score,
+                        "temporal_raw_score": float(score),
                         "label": label,
                         "inference_provider": str(self._active_inference_provider or ""),
                         "inference_backend": str(self._inference_backend or ""),
@@ -5850,6 +5851,15 @@ class ClassifierService:
             return base_results
 
         try:
+            raw_scores_by_label = {
+                str(item.get("label", "")).strip(): float(item["temporal_raw_score"])
+                if isinstance(item.get("temporal_raw_score"), (int, float))
+                else float(item["score"])
+                for item in base_results
+                if isinstance(item, dict)
+                and str(item.get("label", "")).strip()
+                and isinstance(item.get("temporal_raw_score", item.get("score")), (int, float))
+            }
             # Video analysis only consumes owner corrections so video consensus teaches initial
             # identifications without creating a self-reinforcing video feedback loop.
             reranked = await personalization_service.rerank(
@@ -5858,6 +5868,11 @@ class ClassifierService:
                 results=base_results,
                 allowed_sources=(FEEDBACK_SOURCE_MANUAL_TAG,),
             )
+            for item in reranked:
+                if isinstance(item, dict):
+                    label_key = str(item.get("label", "")).strip()
+                    if label_key in raw_scores_by_label:
+                        item["temporal_raw_score"] = raw_scores_by_label[label_key]
             if (
                 reranked
                 and base_results

@@ -199,3 +199,62 @@ def test_extract_video_consensus_evidence_from_result_and_diagnostics():
     assert abstained is not None
     assert abstained.outcome == "abstained"
     assert qualifies_for_video_consensus_feedback(abstained, min_confidence_floor=0.70) == (False, "abstained")
+
+
+def test_confidence_floor_uses_raw_consensus_median_not_reranked_score():
+    # Raw consensus median 0.62 was boosted to 0.82 by manual personalization; floor must check 0.62.
+    from_raw_field = extract_video_consensus_evidence(
+        {
+            "label": "Downy Woodpecker",
+            "score": 0.82,
+            "temporal_raw_score": 0.62,
+            "temporal_supporting_frames": 4,
+            "temporal_confident_frames": 4,
+            "temporal_support_ratio": 1.0,
+        },
+        video_diagnostics={"outcome": "accepted"},
+        video_score=0.82,
+    )
+    assert from_raw_field is not None
+    assert from_raw_field.score == pytest.approx(0.62)
+    assert qualifies_for_video_consensus_feedback(from_raw_field, min_confidence_floor=0.70) == (
+        False,
+        "below_confidence_floor",
+    )
+
+    # Even without temporal_raw_score on the dict, diagnostics median_score takes precedence over reranked video_score.
+    from_diag_median = extract_video_consensus_evidence(
+        {
+            "label": "Downy Woodpecker",
+            "score": 0.82,
+            "input_source": "frigate_hint_crop",
+            "temporal_supporting_frames": 4,
+            "temporal_confident_frames": 4,
+            "temporal_support_ratio": 1.0,
+        },
+        video_diagnostics={
+            "outcome": "accepted",
+            "sources": {
+                "frigate_hint_crop": {
+                    "reason": "accepted",
+                    "confident_frames": 4,
+                    "top_candidates": [
+                        {
+                            "label": "Downy Woodpecker",
+                            "supporting_frames": 4,
+                            "support_ratio": 1.0,
+                            "median_score": 0.62,
+                        }
+                    ],
+                }
+            },
+        },
+        video_input_source="frigate_hint_crop",
+        video_score=0.82,
+    )
+    assert from_diag_median is not None
+    assert from_diag_median.score == pytest.approx(0.62)
+    assert qualifies_for_video_consensus_feedback(from_diag_median, min_confidence_floor=0.70) == (
+        False,
+        "below_confidence_floor",
+    )

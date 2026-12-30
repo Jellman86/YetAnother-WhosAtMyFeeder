@@ -846,3 +846,397 @@ async def test_video_classification_rerank_excludes_video_consensus_to_prevent_l
     assert mock_rerank.await_args.kwargs["allowed_sources"] == (FEEDBACK_SOURCE_MANUAL_TAG,)
     assert out[0]["label"] == "Downy Woodpecker"
     assert out[0].get("personalized_rerank_overturned") is True
+    assert out[0].get("temporal_raw_score") == pytest.approx(0.15)
+
+
+@pytest.mark.asyncio
+async def test_undo_after_rename_confirm_reject_and_hide_restores_video_consensus_despite_rowid_reuse(
+    client: httpx.AsyncClient,
+):
+    """P1-1: Undo must remove a mistakenly inserted manual_tag even when SQLite reuses the deleted
+    video_consensus row's id, and must restore the withdrawn video_consensus row cleanly."""
+    rename_event = f"vc-undo-rename-{uuid.uuid4().hex[:8]}"
+    confirm_event = f"vc-undo-confirm-{uuid.uuid4().hex[:8]}"
+    reject_event = f"vc-undo-reject-{uuid.uuid4().hex[:8]}"
+    hide_event = f"vc-undo-hide-{uuid.uuid4().hex[:8]}"
+    other_event = f"vc-undo-other-{uuid.uuid4().hex[:8]}"
+
+    async with get_db() as db:
+        repo = DetectionRepository(db)
+        for ev in (rename_event, confirm_event, reject_event, hide_event, other_event):
+            await repo.create(_make_detection(ev, label="Downy Woodpecker", score=0.88))
+
+    try:
+        # 1. Rename where the video_consensus row has the HIGHEST id in classification_feedback so
+        #    SQLite reuses that exact rowid for the newly inserted manual_tag row.
+        async with get_db() as db:
+            await db.execute(
+                """
+                INSERT INTO classification_feedback (
+                    frigate_event, camera_name, model_id, predicted_label, corrected_label, predicted_score, source
+                ) VALUES (?, 'feeder-north', 'eva02_large_inat21', 'Hairy Woodpecker', 'Downy Woodpecker', 0.74, ?)
+                """,
+                (rename_event, FEEDBACK_SOURCE_VIDEO_CONSENSUS),
+            )
+            await db.commit()
+            cursor = await db.execute("SELECT id FROM classification_feedback WHERE frigate_event = ?", (rename_event,))
+            original_id = (await cursor.fetchone())[0]
+
+        with (
+            patch(
+                "app.routers.events.taxonomy_service.get_names",
+                new=AsyncMock(
+                    return_value={
+                        "scientific_name": "Melanerpes carolinus",
+                        "common_name": "Red-bellied Woodpecker",
+                        "taxa_id": 18205,
+                    }
+                ),
+            ),
+            patch(
+                "app.routers.events.audio_service.correlate_species", new=AsyncMock(return_value=(False, None, None))
+            ),
+            patch("app.routers.events.broadcaster.broadcast", new=AsyncMock()),
+            patch("app.routers.events.batch_check_clips", new=AsyncMock(return_value={})),
+        ):
+            renamed = await client.patch(
+                f"/api/events/{rename_event}",
+                json={"display_name": "Red-bellied Woodpecker", "expected_category_name": "Downy Woodpecker"},
+            )
+            assert renamed.status_code == 200, renamed.text
+            undo_token = renamed.json()["undo_token"]
+            assert undo_token
+
+            # Confirm SQLite indeed reused the rowid (or even if not, manual_tag replaced video_consensus).
+            rows_after_rename = await _feedback_rows_for(rename_event)
+            assert [r[5] for r in rows_after_rename] == [FEEDBACK_SOURCE_MANUAL_TAG]
+            async with get_db() as db:
+                cursor = await db.execute(
+                    "SELECT id FROM classification_feedback WHERE frigate_event = ?", (rename_event,)
+                )
+                reused_id = (await cursor.fetchone())[0]
+            assert reused_id == original_id
+
+            undone = await client.post(f"/api/events/{rename_event}/undo-decision", json={"undo_token": undo_token})
+            assert undone.status_code == 200, undone.text
+
+        rows_after_undo = await _feedback_rows_for(rename_event)
+        assert len(rows_after_undo) == 1
+        assert rows_after_undo[0][5] == FEEDBACK_SOURCE_VIDEO_CONSENSUS
+        assert rows_after_undo[0][2] == "Hairy Woodpecker"
+        assert rows_after_undo[0][3] == "Downy Woodpecker"
+
+        # 2. Confirm -> Undo restores video_consensus even if another event grabbed the freed id.
+        async with get_db() as db:
+            await db.execute(
+                """
+                INSERT INTO classification_feedback (
+                    frigate_event, camera_name, model_id, predicted_label, corrected_label, predicted_score, source
+                ) VALUES (?, 'feeder-north', 'eva02_large_inat21', 'Hairy Woodpecker', 'Downy Woodpecker', 0.74, ?)
+                """,
+                (confirm_event, FEEDBACK_SOURCE_VIDEO_CONSENSUS),
+            )
+            await db.commit()
+
+        with (
+            patch("app.routers.events.broadcaster.broadcast", new=AsyncMock()),
+            patch("app.routers.events.batch_check_clips", new=AsyncMock(return_value={})),
+        ):
+            confirmed = await client.patch(
+                f"/api/events/{confirm_event}",
+                json={"display_name": "Downy Woodpecker", "expected_category_name": "Downy Woodpecker"},
+            )
+            assert confirmed.status_code == 200, confirmed.text
+            confirm_token = confirmed.json()["undo_token"]
+            assert await _feedback_rows_for(confirm_event) == []
+
+            # Another event claims the freed max rowid before undo runs.
+            async with get_db() as db:
+                await db.execute(
+                    """
+                    INSERT INTO classification_feedback (
+                        frigate_event, camera_name, model_id, predicted_label, corrected_label, predicted_score, source
+                    ) VALUES (?, 'feeder-north', 'eva02_large_inat21', 'Blue Jay', 'Northern Cardinal', 0.75, ?)
+                    """,
+                    (other_event, FEEDBACK_SOURCE_VIDEO_CONSENSUS),
+                )
+                await db.commit()
+
+            undone_confirm = await client.post(
+                f"/api/events/{confirm_event}/undo-decision", json={"undo_token": confirm_token}
+            )
+            assert undone_confirm.status_code == 200, undone_confirm.text
+
+        assert [r[5] for r in await _feedback_rows_for(confirm_event)] == [FEEDBACK_SOURCE_VIDEO_CONSENSUS]
+        assert len(await _feedback_rows_for(other_event)) == 1
+
+        # 3. Reject/block -> Undo restores video_consensus.
+        async with get_db() as db:
+            await db.execute(
+                """
+                INSERT INTO classification_feedback (
+                    frigate_event, camera_name, model_id, predicted_label, corrected_label, predicted_score, source
+                ) VALUES (?, 'feeder-north', 'eva02_large_inat21', 'Hairy Woodpecker', 'Downy Woodpecker', 0.74, ?)
+                """,
+                (reject_event, FEEDBACK_SOURCE_VIDEO_CONSENSUS),
+            )
+            await db.commit()
+
+        async def _fake_persist_alongside(_live, _candidate, commit):
+            await commit()
+
+        with (
+            patch("app.services.review_species_block.persist_alongside", new=_fake_persist_alongside),
+            patch("app.services.review_decision_undo.persist_alongside", new=_fake_persist_alongside),
+            patch("app.routers.events.broadcaster.broadcast", new=AsyncMock()),
+            patch("app.routers.events.batch_check_clips", new=AsyncMock(return_value={})),
+        ):
+            blocked = await block_suggested_species(reject_event, "Downy Woodpecker")
+            assert blocked is not None and blocked.undo_token
+            assert await _feedback_rows_for(reject_event) == []
+            undone_reject = await client.post(
+                f"/api/events/{reject_event}/undo-decision", json={"undo_token": blocked.undo_token}
+            )
+            assert undone_reject.status_code == 200, undone_reject.text
+        assert [r[5] for r in await _feedback_rows_for(reject_event)] == [FEEDBACK_SOURCE_VIDEO_CONSENSUS]
+
+        # 4. Hide withdraws video_consensus (P2-8), and Undo of hide restores it cleanly.
+        async with get_db() as db:
+            await db.execute(
+                """
+                INSERT INTO classification_feedback (
+                    frigate_event, camera_name, model_id, predicted_label, corrected_label, predicted_score, source
+                ) VALUES (?, 'feeder-north', 'eva02_large_inat21', 'Hairy Woodpecker', 'Downy Woodpecker', 0.74, ?)
+                """,
+                (hide_event, FEEDBACK_SOURCE_VIDEO_CONSENSUS),
+            )
+            await db.commit()
+
+        with (
+            patch("app.routers.events.broadcaster.broadcast", new=AsyncMock()),
+            patch("app.routers.events.batch_check_clips", new=AsyncMock(return_value={})),
+        ):
+            hidden = await client.post(f"/api/events/{hide_event}/hide", json={"hidden": True})
+            assert hidden.status_code == 200, hidden.text
+            hide_token = hidden.json()["undo_token"]
+            assert await _feedback_rows_for(hide_event) == []
+            undone_hide = await client.post(f"/api/events/{hide_event}/undo-decision", json={"undo_token": hide_token})
+            assert undone_hide.status_code == 200, undone_hide.text
+        assert [r[5] for r in await _feedback_rows_for(hide_event)] == [FEEDBACK_SOURCE_VIDEO_CONSENSUS]
+    finally:
+        await _cleanup_events(rename_event, confirm_event, reject_event, hide_event, other_event)
+
+
+@pytest.mark.asyncio
+async def test_stale_video_feedback_is_withdrawn_across_all_contradicting_or_reclassifying_runs():
+    """P1-3: Withdraw stale video_consensus rows on (a) weak-majority reclassify back to initial,
+    (b) snapshot reclassify back to initial, (c) weak-majority promotion to a third species, and
+    (d) an agreeing video run that scores too low to promote."""
+    ev_a = f"vc-stale-a-{uuid.uuid4().hex[:8]}"
+    ev_b = f"vc-stale-b-{uuid.uuid4().hex[:8]}"
+    ev_c = f"vc-stale-c-{uuid.uuid4().hex[:8]}"
+    ev_d = f"vc-stale-d-{uuid.uuid4().hex[:8]}"
+
+    async with get_db() as db:
+        repo = DetectionRepository(db)
+        for ev in (ev_a, ev_b, ev_c, ev_d):
+            await repo.create(_make_detection(ev, label="Hairy Woodpecker", score=0.72, model_id="eva02_large_inat21"))
+
+    svc = DetectionService(_mock_classifier())
+    taxonomy_map = {
+        "Downy Woodpecker": {
+            "scientific_name": "Dryobates pubescens",
+            "common_name": "Downy Woodpecker",
+            "taxa_id": 792988,
+        },
+        "Hairy Woodpecker": {
+            "scientific_name": "Leuconotopicus villosus",
+            "common_name": "Hairy Woodpecker",
+            "taxa_id": 792990,
+        },
+        "Red-bellied Woodpecker": {
+            "scientific_name": "Melanerpes carolinus",
+            "common_name": "Red-bellied Woodpecker",
+            "taxa_id": 18205,
+        },
+    }
+    try:
+        with (
+            patch(
+                "app.services.detection_service._lookup_capture_taxonomy",
+                new=AsyncMock(side_effect=lambda label, **_kw: taxonomy_map.get(label, {})),
+            ),
+            patch(
+                "app.services.audio.audio_service.audio_service.correlate_species",
+                new=AsyncMock(return_value=(False, None, None)),
+            ),
+            patch.object(svc, "_broadcast_identification_update", new=AsyncMock()),
+            patch(
+                "app.services.garden_domestic_service.garden_domestic_service.move_renamed_detection",
+                new=AsyncMock(return_value=None),
+            ),
+        ):
+            # Seed clear video consensus Hairy -> Downy on all 4 events.
+            for ev in (ev_a, ev_b, ev_c, ev_d):
+                applied = await svc.apply_video_result(
+                    frigate_event=ev,
+                    video_label="Downy Woodpecker",
+                    video_score=0.90,
+                    video_index=12,
+                    video_model_id="eva02_large_inat21",
+                    video_input_source="frigate_hint_crop",
+                    video_diagnostics=_accepted_diagnostics(supporting=4, confident=4, score=0.90),
+                    video_consensus_evidence={
+                        "temporal_supporting_frames": 4,
+                        "temporal_confident_frames": 4,
+                        "temporal_support_ratio": 1.0,
+                        "score": 0.90,
+                    },
+                )
+                assert applied is True
+                assert len(await _feedback_rows_for(ev)) == 1
+
+            # (a) Owner-requested video reclassify back to initial species with weak 3/5 majority.
+            await svc.apply_video_result(
+                frigate_event=ev_a,
+                video_label="Hairy Woodpecker",
+                video_score=0.82,
+                video_index=10,
+                manual_tagged=True,
+                video_model_id="eva02_large_inat21",
+                video_input_source="frigate_hint_crop",
+                video_diagnostics=_accepted_diagnostics(
+                    supporting=3, confident=5, score=0.82, label="Hairy Woodpecker"
+                ),
+                video_consensus_evidence={
+                    "temporal_supporting_frames": 3,
+                    "temporal_confident_frames": 5,
+                    "temporal_support_ratio": 0.60,
+                    "score": 0.82,
+                },
+            )
+            assert await _feedback_rows_for(ev_a) == []
+
+            # (b) Owner-requested snapshot reclassify (persist_video_result=False) back to initial species.
+            await svc.apply_video_result(
+                frigate_event=ev_b,
+                video_label="Hairy Woodpecker",
+                video_score=0.85,
+                video_index=10,
+                manual_tagged=True,
+                persist_video_result=False,
+                video_model_id="eva02_large_inat21",
+                video_input_source="frigate_snapshot_cropped",
+            )
+            assert await _feedback_rows_for(ev_b) == []
+
+            # (c) Weak-majority video promotion (3/5 frames) to a third species.
+            await svc.apply_video_result(
+                frigate_event=ev_c,
+                video_label="Red-bellied Woodpecker",
+                video_score=0.93,
+                video_index=15,
+                video_model_id="eva02_large_inat21",
+                video_input_source="frigate_hint_crop",
+                video_diagnostics=_accepted_diagnostics(
+                    supporting=3, confident=5, score=0.93, label="Red-bellied Woodpecker"
+                ),
+                video_consensus_evidence={
+                    "temporal_supporting_frames": 3,
+                    "temporal_confident_frames": 5,
+                    "temporal_support_ratio": 0.60,
+                    "score": 0.93,
+                },
+            )
+            assert await _feedback_rows_for(ev_c) == []
+
+            # (d) Agreeing video run scoring too low to promote (0.76 < current 0.90).
+            promoted_d = await svc.apply_video_result(
+                frigate_event=ev_d,
+                video_label="Hairy Woodpecker",
+                video_score=0.76,
+                video_index=10,
+                video_model_id="eva02_large_inat21",
+                video_input_source="frigate_hint_crop",
+                video_diagnostics=_accepted_diagnostics(
+                    supporting=4, confident=4, score=0.76, label="Hairy Woodpecker"
+                ),
+                video_consensus_evidence={
+                    "temporal_supporting_frames": 4,
+                    "temporal_confident_frames": 4,
+                    "temporal_support_ratio": 1.0,
+                    "score": 0.76,
+                },
+            )
+            assert promoted_d is False
+            assert await _feedback_rows_for(ev_d) == []
+    finally:
+        await _cleanup_events(ev_a, ev_b, ev_c, ev_d)
+
+
+@pytest.mark.asyncio
+async def test_video_feedback_conditional_insert_and_delete_and_hidden_guards():
+    """P2-4 and P2-8: Conditional insert rejects deleted/hidden/changed detections and
+    delete_by_frigate_event withdraws video_consensus rows."""
+    ev_deleted = f"vc-race-del-{uuid.uuid4().hex[:8]}"
+    ev_hidden = f"vc-race-hid-{uuid.uuid4().hex[:8]}"
+    ev_changed = f"vc-race-chg-{uuid.uuid4().hex[:8]}"
+    ev_hard_del = f"vc-hard-del-{uuid.uuid4().hex[:8]}"
+
+    async with get_db() as db:
+        repo = DetectionRepository(db)
+        await repo.create(_make_detection(ev_hidden, label="Downy Woodpecker", score=0.88))
+        await repo.toggle_hidden(ev_hidden, hidden=True)
+        await repo.create(_make_detection(ev_changed, label="Red-bellied Woodpecker", score=0.90))
+        await repo.create(_make_detection(ev_hard_del, label="Downy Woodpecker", score=0.88))
+
+        # Deleted / missing detection must not accept video_consensus feedback.
+        assert not await repo.insert_classification_feedback(
+            frigate_event=ev_deleted,
+            camera_name="feeder-north",
+            model_id="eva02_large_inat21",
+            predicted_label="Hairy Woodpecker",
+            corrected_label="Downy Woodpecker",
+            predicted_score=0.72,
+            source=FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+            expected_category_name="Downy Woodpecker",
+        )
+        # Hidden detection must not accept video_consensus feedback.
+        assert not await repo.insert_classification_feedback(
+            frigate_event=ev_hidden,
+            camera_name="feeder-north",
+            model_id="eva02_large_inat21",
+            predicted_label="Hairy Woodpecker",
+            corrected_label="Downy Woodpecker",
+            predicted_score=0.72,
+            source=FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+            expected_category_name="Downy Woodpecker",
+        )
+        # Detection whose category_name changed concurrently must not accept stale video_consensus feedback.
+        assert not await repo.insert_classification_feedback(
+            frigate_event=ev_changed,
+            camera_name="feeder-north",
+            model_id="eva02_large_inat21",
+            predicted_label="Hairy Woodpecker",
+            corrected_label="Downy Woodpecker",
+            predicted_score=0.72,
+            source=FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+            expected_category_name="Downy Woodpecker",
+        )
+        # Valid detection accepts video_consensus, then hard delete withdraws it.
+        assert await repo.insert_classification_feedback(
+            frigate_event=ev_hard_del,
+            camera_name="feeder-north",
+            model_id="eva02_large_inat21",
+            predicted_label="Hairy Woodpecker",
+            corrected_label="Downy Woodpecker",
+            predicted_score=0.72,
+            source=FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+            expected_category_name="Downy Woodpecker",
+            commit=True,
+        )
+        assert len(await _feedback_rows_for(ev_hard_del)) == 1
+        assert await repo.delete_by_frigate_event(ev_hard_del) is True
+        assert await _feedback_rows_for(ev_hard_del) == []
+
+    await _cleanup_events(ev_deleted, ev_hidden, ev_changed, ev_hard_del)

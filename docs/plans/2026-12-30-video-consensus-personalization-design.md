@@ -24,7 +24,8 @@ all of the following hold after a video result promotes a new primary identifica
 4. **Clear agreement ratio (no weak majority)**: at least `VIDEO_FEEDBACK_MIN_SUPPORT_RATIO = 0.75`
    of confident independent frames agree on the winning species (for example 3/3, 3/4, or 4/5;
    rejects 3/5 = 60% and 2/3 = 66.7%).
-5. **Above confidence floor**: the consensus median score is finite and at least
+5. **Above confidence floor (raw consensus median)**: the raw temporal consensus median score
+   (before any manual personalized reranking) is finite and at least
    `max(VIDEO_FEEDBACK_MIN_CONFIDENCE, settings.classification.threshold, settings.classification.min_confidence)`
    where `VIDEO_FEEDBACK_MIN_CONFIDENCE = 0.70`.
 6. **Distinct, eligible initial identification**:
@@ -36,22 +37,33 @@ all of the following hold after a video result promotes a new primary identifica
      (`reading_agreement != 'agree'`, case-folded labels differ, and `not is_same_bird(...)`).
    - When both initial and video model IDs are recorded, they refer to the same model so one
      model's mistake is not attributed to another.
-7. **One row per detection**: inserting a `video_consensus` row replaces any earlier
-   `video_consensus` row for the same `frigate_event`. If a later video run agrees with the initial
-   identification, any prior `video_consensus` row for that `frigate_event` is withdrawn.
+7. **One row per detection and automatic stale withdrawal**: inserting a `video_consensus` row
+   runs inside an atomic write transaction (`BEGIN IMMEDIATE`) using a conditional
+   `INSERT ... SELECT` verifying the detection still exists, is visible (`is_hidden = 0`), is not
+   `manual_tagged`, has no `detection_species_choices` or `manual_tag` feedback row, and still
+   carries the corrected label. Any primary species change in `update_primary_classification`, any
+   persisted video reclassification, or any agreeing video reading (`reading_agreement == 'agree'`
+   or matching initial species, even if too low to promote) withdraws prior `video_consensus` rows
+   for that event.
 
-## 2. Owner Precedence and Automatic Withdrawal
+## 2. Owner Precedence, Automatic Withdrawal, and Undo Safety
 
 - **Never record against owner decisions**: `apply_video_result` and
   `DetectionRepository.insert_classification_feedback` refuse to insert `video_consensus` feedback
-  when the detection has `manual_tagged = 1`, has a row in `detection_species_choices`, or already
-  has a `manual_tag` row in `classification_feedback` for that `frigate_event`.
-- **Automatic withdrawal on owner edits**: `apply_manual_species_tag`,
-  `confirm_manual_species_tag`, and `reject_species` delete any `source = 'video_consensus'` row
-  for that `frigate_event` inside the same database transaction.
+  when the detection has `manual_tagged = 1`, is hidden, has a row in `detection_species_choices`,
+  or already has a `manual_tag` row in `classification_feedback` for that `frigate_event`.
+- **Automatic withdrawal on owner edits, hides, and deletes**: `apply_manual_species_tag`,
+  `confirm_manual_species_tag`, `reject_species`, `toggle_hidden` (when hiding), and
+  `delete_by_frigate_event` delete any `source = 'video_consensus'` row for that `frigate_event`
+  inside the same database transaction.
+- **Undo snapshot restoration**: `DecisionState` snapshots the full `classification_feedback` rows
+  for the capture before and after a decision, and `restore_decision_state` restores them
+  atomically inside `BEGIN IMMEDIATE` (handling SQLite rowid reuse safely). Undoing a rename,
+  confirmation, rejection, or hide removes any mistaken `manual_tag` row and restores the prior
+  `video_consensus` row.
 - **Read-time guard**: `PersonalizationService` ignores any `video_consensus` row whose
-  `frigate_event` belongs to a `manual_tagged = 1` detection or also has a `manual_tag` feedback
-  row.
+  `frigate_event` belongs to a `manual_tagged = 1` or `is_hidden = 1` detection or also has a
+  `manual_tag` feedback row.
 - **No self-reinforcing video loop**: `classify_video_async` passes
   `allowed_sources=('manual_tag',)` to `personalization_service.rerank`, so video consensus teaches
   initial image classifications and never bootstraps its own video reranking.
@@ -67,13 +79,15 @@ all of the following hold after a video result promotes a new primary identifica
   Twenty manual tags activate immediately; video consensus alone requires 58 rows (or a weighted
   combination with owner tags).
 - **Half-life decay**: both sources share the same 30-day exponential decay
-  (`exp(-ln(2) / half_life_days * age_days)`). Each row contributes `source_weight * decay_weight`.
-- **Bounds and video ceiling**: overall shifts stay strictly within `max_relative_shift = 0.35` and
-  `max_absolute_shift = 0.20`. For a predicted label with decayed manual weight `m`, the shift cap
-  scales smoothly from `VIDEO_CONSENSUS_MAX_SHIFT_SCALE = 0.65` at `m = 0` toward `1.0` as manual
-  support grows (`0.65 + 0.35 * (1 - exp(-m / 3.0))`). Pure video feedback therefore stays strictly
-  below manual feedback (at most 65% of the cap, e.g. 0.13 absolute), while adding agreeing video
-  evidence never reduces an owner-established shift.
+  (`exp(-ln(2) / half_life_days * age_days)`).
+- **Two-phase cap enforcement (owner precedence)**:
+  - Phase 1 applies `manual_tag` feedback first at the full existing caps
+    (`max_relative_shift = 0.35`, `max_absolute_shift = 0.20`), keeping manual-only reranking
+    byte-for-byte identical to the baseline and guaranteeing video rows never oppose or outvote
+    even a single owner correction for the same predicted species.
+  - Phase 2 applies `video_consensus` feedback only for predicted labels that have no owner
+    corrections, capped strictly at `VIDEO_CONSENSUS_MAX_SHIFT_SCALE = 0.65` of the existing caps
+    (at most `0.13` absolute and `22.75%` relative).
 
 ## 4. Schema Migration
 

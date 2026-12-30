@@ -18,7 +18,6 @@ VALID_FEEDBACK_SOURCES: frozenset[str] = frozenset({FEEDBACK_SOURCE_MANUAL_TAG, 
 MANUAL_TAG_FEEDBACK_WEIGHT = 1.0
 VIDEO_CONSENSUS_FEEDBACK_WEIGHT = 0.35
 VIDEO_CONSENSUS_MAX_SHIFT_SCALE = 0.65
-MANUAL_SHIFT_UNLOCK_DECAY_SCALE = 3.0
 
 
 def normalize_feedback_source(source: object) -> str:
@@ -180,9 +179,10 @@ class PersonalizationService:
         if len(label_set) < 2:
             return reranked
 
-        total_by_predicted: dict[str, float] = {}
         manual_total_by_predicted: dict[str, float] = {}
-        pair_by_predicted_corrected: dict[tuple[str, str], float] = {}
+        manual_pair_by_predicted_corrected: dict[tuple[str, str], float] = {}
+        video_total_by_predicted: dict[str, float] = {}
+        video_pair_by_predicted_corrected: dict[tuple[str, str], float] = {}
 
         for row, source, src_weight in eligible_rows:
             predicted = str(row.get("predicted_label", "")).strip()
@@ -196,49 +196,72 @@ class PersonalizationService:
             if decay_weight <= 0.0:
                 continue
 
-            row_weight = src_weight * decay_weight
-            total_by_predicted[predicted] = total_by_predicted.get(predicted, 0.0) + row_weight
             if source == FEEDBACK_SOURCE_MANUAL_TAG:
                 manual_total_by_predicted[predicted] = manual_total_by_predicted.get(predicted, 0.0) + decay_weight
-            if corrected in label_set:
-                key = (predicted, corrected)
-                pair_by_predicted_corrected[key] = pair_by_predicted_corrected.get(key, 0.0) + row_weight
+                if corrected in label_set:
+                    key = (predicted, corrected)
+                    manual_pair_by_predicted_corrected[key] = (
+                        manual_pair_by_predicted_corrected.get(key, 0.0) + decay_weight
+                    )
+            elif source == FEEDBACK_SOURCE_VIDEO_CONSENSUS:
+                row_weight = src_weight * decay_weight
+                video_total_by_predicted[predicted] = video_total_by_predicted.get(predicted, 0.0) + row_weight
+                if corrected in label_set:
+                    key = (predicted, corrected)
+                    video_pair_by_predicted_corrected[key] = (
+                        video_pair_by_predicted_corrected.get(key, 0.0) + row_weight
+                    )
 
-        if not pair_by_predicted_corrected:
+        if not manual_pair_by_predicted_corrected and not video_pair_by_predicted_corrected:
             return reranked
 
         adjustments: dict[str, float] = {label: 0.0 for label in label_set}
         labels_in_order = sorted(label_set, key=lambda label: label_order[label])
         for predicted in labels_in_order:
-            total_weight = total_by_predicted.get(predicted, 0.0)
-            if total_weight <= 0.0:
-                continue
-
             base_score = max(0.0, score_by_label.get(predicted, 0.0))
-            base_transferable = min(self.max_absolute_shift, base_score * self.max_relative_shift)
-            if base_transferable <= 0.0:
+            max_transferable = min(self.max_absolute_shift, base_score * self.max_relative_shift)
+            if max_transferable <= 0.0:
                 continue
 
-            # Pure video consensus stays strictly below owner-taught shift caps; manual support
-            # unlocks the full cap monotonically so agreeing video rows never weaken an owner tag.
+            # Phase 1: owner corrections apply first at full existing caps, keeping manual-only
+            # reranking identical to the prior baseline and preventing video rows from ever
+            # opposing or outvoting an owner's correction for the same predicted label.
             manual_total = manual_total_by_predicted.get(predicted, 0.0)
-            if self.video_consensus_max_shift_scale >= 1.0:
-                shift_scale = 1.0
-            else:
-                shift_scale = self.video_consensus_max_shift_scale + (1.0 - self.video_consensus_max_shift_scale) * (
-                    1.0 - math.exp(-manual_total / MANUAL_SHIFT_UNLOCK_DECAY_SCALE)
-                )
-            transferable = base_transferable * shift_scale
+            if manual_total > 0.0:
+                transferred = 0.0
+                for corrected in labels_in_order:
+                    if corrected == predicted:
+                        continue
+                    pair_weight = manual_pair_by_predicted_corrected.get((predicted, corrected), 0.0)
+                    if pair_weight <= 0.0:
+                        continue
+                    probability = pair_weight / manual_total
+                    delta = max_transferable * probability
+                    if delta <= 0.0:
+                        continue
+                    adjustments[corrected] += delta
+                    transferred += delta
+                adjustments[predicted] -= transferred
+                continue
+
+            # Phase 2: video consensus applies only for predicted labels with no owner corrections,
+            # strictly bounded by video_consensus_max_shift_scale of the existing caps.
+            video_total = video_total_by_predicted.get(predicted, 0.0)
+            if video_total <= 0.0:
+                continue
+            video_transferable = max_transferable * self.video_consensus_max_shift_scale
+            if video_transferable <= 0.0:
+                continue
 
             transferred = 0.0
             for corrected in labels_in_order:
                 if corrected == predicted:
                     continue
-                pair_weight = pair_by_predicted_corrected.get((predicted, corrected), 0.0)
+                pair_weight = video_pair_by_predicted_corrected.get((predicted, corrected), 0.0)
                 if pair_weight <= 0.0:
                     continue
-                probability = pair_weight / total_weight
-                delta = transferable * probability
+                probability = pair_weight / video_total
+                delta = video_transferable * probability
                 if delta <= 0.0:
                     continue
                 adjustments[corrected] += delta
@@ -283,7 +306,7 @@ class PersonalizationService:
                     AND EXISTS (
                         SELECT 1 FROM detections d
                         WHERE d.frigate_event = cf.frigate_event
-                          AND COALESCE(d.manual_tagged, 0) = 1
+                          AND (COALESCE(d.manual_tagged, 0) = 1 OR COALESCE(d.is_hidden, 0) = 1)
                     )
                 )"""
             )

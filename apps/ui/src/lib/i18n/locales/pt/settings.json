@@ -1181,7 +1181,10 @@
     "clear_owner_feedback_confirm": "Excluir suas correções manuais de identificação? As correções aprendidas por vídeo, capturas e fotos permanecem. Não é possível desfazer.",
     "clear_video_feedback_confirm": "Excluir as correções aprendidas por vídeo? Suas correções manuais, capturas e fotos permanecem. Não é possível desfazer.",
     "feedback_cleared": "Dados de aprendizado excluídos.",
-    "clear_feedback_error": "Não foi possível excluir os dados de aprendizado. Verifique a conexão com o servidor e tente novamente."
+    "clear_feedback_error": "Não foi possível excluir os dados de aprendizado. Verifique a conexão com o servidor e tente novamente.",
+    "feedback_cleared_count": "{count, plural, =0 {Nenhuma entrada de aprendizado excluída} one {# entrada de aprendizado excluída} other {# entradas de aprendizado excluídas}}.",
+    "owner_feedback_cleared": "{count, plural, =0 {Nenhuma correção manual excluída} one {# correção manual excluída} other {# correções manuais excluídas}}.",
+    "video_feedback_cleared": "{count, plural, =0 {Nenhuma correção aprendida por vídeo excluída} one {# correção aprendida por vídeo excluída} other {# correções aprendidas por vídeo excluídas}}."
   },
   "detection": {
     "confidence_threshold": "Limiar de identificação",
@@ -1446,7 +1449,7 @@
     "active_model_label": "Modelo ativo",
     "personalization_owner_tags": "Suas correções",
     "personalization_video_tags": "Consenso de vídeo",
-    "personalization_sources_summary": "Aprendido até agora: {owner} das suas correções, {video} do consenso de vídeo ({active} pares câmera/modelo ativos, mín. {min})."
+    "personalization_sources_summary": "Aprendido até agora: {owner} das suas correções, {video} do consenso de vídeo (cada entrada de vídeo conta com {weight}% de peso; {active} pares câmera/modelo ativos, mín. ponderado {min})."
   },
   "llm": {
     "toggle_label": "Ativar análises de IA",

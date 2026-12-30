@@ -1181,7 +1181,10 @@
     "clear_owner_feedback_confirm": "Eliminare le tue correzioni manuali di identificazione? Le correzioni apprese dai video, le catture e le foto restano. Non si può annullare.",
     "clear_video_feedback_confirm": "Eliminare le correzioni apprese dai video? Le tue correzioni manuali, le catture e le foto restano. Non si può annullare.",
     "feedback_cleared": "Dati di apprendimento eliminati.",
-    "clear_feedback_error": "Impossibile eliminare i dati di apprendimento. Controlla la connessione al server e riprova."
+    "clear_feedback_error": "Impossibile eliminare i dati di apprendimento. Controlla la connessione al server e riprova.",
+    "feedback_cleared_count": "{count, plural, =0 {Nessuna voce di apprendimento eliminata} one {Eliminata # voce di apprendimento} other {Eliminate # voci di apprendimento}}.",
+    "owner_feedback_cleared": "{count, plural, =0 {Nessuna correzione manuale eliminata} one {Eliminata # correzione manuale} other {Eliminate # correzioni manuali}}.",
+    "video_feedback_cleared": "{count, plural, =0 {Nessuna correzione appresa dai video eliminata} one {Eliminata # correzione appresa dai video} other {Eliminate # correzioni apprese dai video}}."
   },
   "detection": {
     "confidence_threshold": "Soglia di identificazione",
@@ -1446,7 +1449,7 @@
     "active_model_label": "Modello attivo",
     "personalization_owner_tags": "Le tue correzioni",
     "personalization_video_tags": "Consenso video",
-    "personalization_sources_summary": "Appreso finora: {owner} dalle tue correzioni, {video} dal consenso video ({active} coppie fotocamera/modello attive, min. {min})."
+    "personalization_sources_summary": "Appreso finora: {owner} dalle tue correzioni, {video} dal consenso video (ogni voce video conta al {weight}% di peso; {active} coppie fotocamera/modello attive, min. ponderato {min})."
   },
   "llm": {
     "toggle_label": "Attiva analisi IA",

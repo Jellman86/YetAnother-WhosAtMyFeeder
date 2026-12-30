@@ -1181,7 +1181,10 @@
     "clear_owner_feedback_confirm": "删除你的手动识别更正？视频学到的更正以及抓拍和照片会保留。此操作无法撤销。",
     "clear_video_feedback_confirm": "删除视频学到的更正？你自己的手动更正以及抓拍和照片会保留。此操作无法撤销。",
     "feedback_cleared": "已删除学习数据。",
-    "clear_feedback_error": "无法删除学习数据。请检查服务器连接后重试。"
+    "clear_feedback_error": "无法删除学习数据。请检查服务器连接后重试。",
+    "feedback_cleared_count": "{count, plural, =0 {没有可删除的学习条目。} other {已删除 # 条学习条目。}}",
+    "owner_feedback_cleared": "{count, plural, =0 {没有可删除的手动更正。} other {已删除 # 条手动更正。}}",
+    "video_feedback_cleared": "{count, plural, =0 {没有可删除的视频学习更正。} other {已删除 # 条视频学习更正。}}"
   },
   "detection": {
     "confidence_threshold": "命名阈值",
@@ -1446,7 +1449,7 @@
     "active_model_label": "当前模型",
     "personalization_owner_tags": "你的更正",
     "personalization_video_tags": "视频共识",
-    "personalization_sources_summary": "已学习：来自你的更正 {owner} 条，来自视频共识 {video} 条（活动摄像头/模型组合 {active}，最少 {min}）。"
+    "personalization_sources_summary": "已学习：来自你的更正 {owner} 条，来自视频共识 {video} 条（每条视频记录按 {weight}% 权重计入；活动摄像头/模型组合 {active}，加权最少 {min}）。"
   },
   "llm": {
     "toggle_label": "切换 AI 洞察",

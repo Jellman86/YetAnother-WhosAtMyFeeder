@@ -2247,8 +2247,23 @@
         clearingFeedbackSource = source;
         try {
             const result = await clearClassificationFeedback(source);
-            notify('success', result.message);
-            toastStore.success(result.message || $_('settings.danger.feedback_cleared', { default: 'Learning data deleted.' }));
+            const deletedCount = result.deleted_count ?? 0;
+            const clearedMessage = source === 'video_consensus'
+                ? $_('settings.danger.video_feedback_cleared', {
+                    default: 'Deleted {count, plural, =0 {no video-taught corrections} one {# video-taught correction} other {# video-taught corrections}}.',
+                    values: { count: deletedCount }
+                })
+                : source === 'manual_tag'
+                    ? $_('settings.danger.owner_feedback_cleared', {
+                        default: 'Deleted {count, plural, =0 {no manual corrections} one {# manual correction} other {# manual corrections}}.',
+                        values: { count: deletedCount }
+                    })
+                    : $_('settings.danger.feedback_cleared_count', {
+                        default: 'Deleted {count, plural, =0 {no learning entries} one {# learning entry} other {# learning entries}}.',
+                        values: { count: deletedCount }
+                    });
+            notify('success', clearedMessage);
+            toastStore.success(clearedMessage);
             await loadClassifierStatus();
         } catch (e) {
             const errorMessage = getErrorMessage(e) || $_('settings.danger.clear_feedback_error', { default: 'Could not delete learning data. Check the server connection and try again.' });

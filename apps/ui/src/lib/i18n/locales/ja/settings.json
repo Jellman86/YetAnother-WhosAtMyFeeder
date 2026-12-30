@@ -1181,7 +1181,10 @@
     "clear_owner_feedback_confirm": "手動で行った識別の訂正を削除しますか？動画から学習した訂正、キャプチャ、写真は残ります。元に戻せません。",
     "clear_video_feedback_confirm": "動画から学習した訂正を削除しますか？手動で行った訂正、キャプチャ、写真は残ります。元に戻せません。",
     "feedback_cleared": "学習データを削除しました。",
-    "clear_feedback_error": "学習データを削除できませんでした。サーバー接続を確認してもう一度お試しください。"
+    "clear_feedback_error": "学習データを削除できませんでした。サーバー接続を確認してもう一度お試しください。",
+    "feedback_cleared_count": "{count, plural, =0 {削除する学習データはありませんでした。} other {学習データを # 件削除しました。}}",
+    "owner_feedback_cleared": "{count, plural, =0 {削除する手動の訂正はありませんでした。} other {手動の訂正を # 件削除しました。}}",
+    "video_feedback_cleared": "{count, plural, =0 {削除する動画学習の訂正はありませんでした。} other {動画学習の訂正を # 件削除しました。}}"
   },
   "detection": {
     "confidence_threshold": "識別のしきい値",
@@ -1446,7 +1449,7 @@
     "active_model_label": "有効なモデル",
     "personalization_owner_tags": "自分の訂正",
     "personalization_video_tags": "動画の一致",
-    "personalization_sources_summary": "これまでの学習: 自分の訂正 {owner} 件、動画の一致 {video} 件（有効なカメラ/モデル組み合わせ {active}、最小 {min}）。"
+    "personalization_sources_summary": "これまでの学習: 自分の訂正 {owner} 件、動画の一致 {video} 件（動画は 1 件あたり {weight}% の重みで計算、有効なカメラ/モデル組み合わせ {active}、重み付き最小 {min}）。"
   },
   "llm": {
     "toggle_label": "AI インサイトを切り替える",

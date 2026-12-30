@@ -131,11 +131,17 @@ async def _restore(undo: DecisionUndo) -> UndoResult:
             if not still_as_decided(undo, now, counted_bird_now=bird_now):
                 raise UndoRefused("decision_changed")
 
+            feedback_changed = (
+                undo.before.feedback_rows != undo.after.feedback_rows
+                or undo.before.feedback_ids != undo.after.feedback_ids
+            )
             await repo.restore_decision_state(
                 detection_id=undo.before.detection_id,
+                frigate_event=undo.event_id,
                 columns=restored_columns(undo),
                 species_choice=undo.before.species_choice,
-                remove_feedback_ids=added_ids(undo.before.feedback_ids, undo.after.feedback_ids),
+                remove_feedback_ids=(),
+                restore_feedback_rows=undo.before.feedback_rows if feedback_changed else None,
                 remove_rejection_ids=added_ids(undo.before.rejection_ids, undo.after.rejection_ids),
             )
             if undo.counted_bird:

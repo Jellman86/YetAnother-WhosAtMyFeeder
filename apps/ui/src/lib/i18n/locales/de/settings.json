@@ -1181,7 +1181,10 @@
     "clear_owner_feedback_confirm": "Ihre manuellen Korrekturen von Bestimmungen löschen? Per Video gelernte Korrekturen sowie Aufnahmen und Fotos bleiben. Das lässt sich nicht rückgängig machen.",
     "clear_video_feedback_confirm": "Per Video gelernte Korrekturen löschen? Ihre eigenen manuellen Korrekturen sowie Aufnahmen und Fotos bleiben. Das lässt sich nicht rückgängig machen.",
     "feedback_cleared": "Lerndaten gelöscht.",
-    "clear_feedback_error": "Die Lerndaten konnten nicht gelöscht werden. Prüfen Sie die Verbindung zum Server und starten Sie den Vorgang erneut."
+    "clear_feedback_error": "Die Lerndaten konnten nicht gelöscht werden. Prüfen Sie die Verbindung zum Server und starten Sie den Vorgang erneut.",
+    "feedback_cleared_count": "{count, plural, =0 {Keine Lerneinträge} one {# Lerneintrag} other {# Lerneinträge}} gelöscht.",
+    "owner_feedback_cleared": "{count, plural, =0 {Keine manuellen Korrekturen} one {# manuelle Korrektur} other {# manuelle Korrekturen}} gelöscht.",
+    "video_feedback_cleared": "{count, plural, =0 {Keine per Video gelernten Korrekturen} one {# per Video gelernte Korrektur} other {# per Video gelernte Korrekturen}} gelöscht."
   },
   "detection": {
     "confidence_threshold": "Benennungsschwelle",
@@ -1446,7 +1449,7 @@
     "active_model_label": "Aktives Modell",
     "personalization_owner_tags": "Ihre Korrekturen",
     "personalization_video_tags": "Videokonsens",
-    "personalization_sources_summary": "Bisher gelernt: {owner} aus Ihren Korrekturen, {video} aus Videokonsens ({active} aktive Kamera-/Modellpaare, min. {min})."
+    "personalization_sources_summary": "Bisher gelernt: {owner} aus Ihren Korrekturen, {video} aus Videokonsens (jeder Videoeintrag zählt mit {weight} % Gewicht; {active} aktive Kamera-/Modellpaare, gewichtetes Min. {min})."
   },
   "llm": {
     "toggle_label": "KI-Einblicke umschalten",

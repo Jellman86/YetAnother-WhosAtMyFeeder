@@ -1246,6 +1246,13 @@ class DetectionService:
                     blocked=is_blocked,
                     reading_agreement=reading_agreement,
                 )
+                if compare_snapshot and not is_blocked and not hidden_video_label:
+                    await self._withdraw_video_feedback_if_agrees_with_initial(
+                        repo=repo,
+                        frigate_event=frigate_event,
+                        normalized_video_label=normalized_video_label,
+                        reading_agreement=reading_agreement,
+                    )
 
             if is_blocked:
                 log.debug(
@@ -1507,6 +1514,7 @@ class DetectionService:
                     whole_frame_correction_of=whole_frame_correction_of,
                     expected_category_name=existing.category_name,
                     expected_manual_tagged=bool(existing.manual_tagged),
+                    withdraw_video_feedback=persist_video_result,
                 )
                 if not primary_updated:
                     log.info(
@@ -1735,9 +1743,10 @@ class DetectionService:
                 corrected_label=corrected_label,
                 predicted_score=predicted_score,
                 source=FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+                expected_category_name=new_species,
+                commit=True,
             )
             if inserted:
-                await db.commit()
                 log.info(
                     "Recorded video consensus personalization feedback",
                     event_id=frigate_event,
@@ -1757,3 +1766,36 @@ class DetectionService:
                 error=type(exc).__name__,
             )
             return False
+
+    async def _withdraw_video_feedback_if_agrees_with_initial(
+        self,
+        *,
+        repo: DetectionRepository,
+        frigate_event: str,
+        normalized_video_label: str,
+        reading_agreement: ReadingAgreement | None,
+    ) -> None:
+        """Withdraw stale video_consensus rows whenever a newer video reading agrees with the initial ID."""
+        try:
+            agrees = reading_agreement == "agree"
+            if not agrees and normalized_video_label:
+                snapshot_reading = await repo.get_snapshot_reading(frigate_event)
+                if (
+                    snapshot_reading is not None
+                    and snapshot_reading.label_source != INITIAL_LABEL_SOURCE_FRIGATE_SUBLABEL
+                    and normalize_classifier_label(snapshot_reading.label).casefold()
+                    == normalized_video_label.casefold()
+                ):
+                    agrees = True
+            if agrees:
+                await repo.delete_classification_feedback_for_event(
+                    frigate_event,
+                    source=FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+                    commit=True,
+                )
+        except Exception as exc:
+            log.debug(
+                "Could not check video consensus withdrawal on agreeing reading",
+                event_id=frigate_event,
+                error=type(exc).__name__,
+            )

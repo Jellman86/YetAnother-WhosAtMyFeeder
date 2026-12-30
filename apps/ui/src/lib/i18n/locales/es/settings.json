@@ -1181,7 +1181,10 @@
     "clear_owner_feedback_confirm": "¿Eliminar tus correcciones manuales de identificación? Las correcciones aprendidas por vídeo se conservan, igual que las capturas y las fotos. No se puede deshacer.",
     "clear_video_feedback_confirm": "¿Eliminar las correcciones aprendidas por vídeo? Tus correcciones manuales se conservan, igual que las capturas y las fotos. No se puede deshacer.",
     "feedback_cleared": "Datos de aprendizaje eliminados.",
-    "clear_feedback_error": "No se pudieron eliminar los datos de aprendizaje. Comprueba la conexión con el servidor e inténtalo de nuevo."
+    "clear_feedback_error": "No se pudieron eliminar los datos de aprendizaje. Comprueba la conexión con el servidor e inténtalo de nuevo.",
+    "feedback_cleared_count": "{count, plural, =0 {No se eliminaron entradas de aprendizaje} one {Se eliminó # entrada de aprendizaje} other {Se eliminaron # entradas de aprendizaje}}.",
+    "owner_feedback_cleared": "{count, plural, =0 {No se eliminaron correcciones manuales} one {Se eliminó # corrección manual} other {Se eliminaron # correcciones manuales}}.",
+    "video_feedback_cleared": "{count, plural, =0 {No se eliminaron correcciones aprendidas por vídeo} one {Se eliminó # corrección aprendida por vídeo} other {Se eliminaron # correcciones aprendidas por vídeo}}."
   },
   "detection": {
     "confidence_threshold": "Umbral de identificación",
@@ -1446,7 +1449,7 @@
     "active_model_label": "Modelo activo",
     "personalization_owner_tags": "Tus correcciones",
     "personalization_video_tags": "Consenso de vídeo",
-    "personalization_sources_summary": "Aprendido hasta ahora: {owner} de tus correcciones, {video} del consenso de vídeo ({active} pares cámara/modelo activos, mín. {min})."
+    "personalization_sources_summary": "Aprendido hasta ahora: {owner} de tus correcciones, {video} del consenso de vídeo (cada entrada de vídeo cuenta con un peso del {weight}%; {active} pares cámara/modelo activos, mín. ponderado {min})."
   },
   "llm": {
     "toggle_label": "Alternar análisis de IA",

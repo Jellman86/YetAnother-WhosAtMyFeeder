@@ -1181,7 +1181,10 @@
     "clear_owner_feedback_confirm": "Supprimer vos corrections manuelles d’identification ? Les corrections apprises par vidéo restent, tout comme les captures et les photos. Impossible d’annuler.",
     "clear_video_feedback_confirm": "Supprimer les corrections apprises par vidéo ? Vos corrections manuelles restent, tout comme les captures et les photos. Impossible d’annuler.",
     "feedback_cleared": "Données d’apprentissage supprimées.",
-    "clear_feedback_error": "Impossible de supprimer les données d’apprentissage. Vérifiez la connexion au serveur puis réessayez."
+    "clear_feedback_error": "Impossible de supprimer les données d’apprentissage. Vérifiez la connexion au serveur puis réessayez.",
+    "feedback_cleared_count": "{count, plural, =0 {Aucune entrée d’apprentissage supprimée} one {# entrée d’apprentissage supprimée} other {# entrées d’apprentissage supprimées}}.",
+    "owner_feedback_cleared": "{count, plural, =0 {Aucune correction manuelle supprimée} one {# correction manuelle supprimée} other {# corrections manuelles supprimées}}.",
+    "video_feedback_cleared": "{count, plural, =0 {Aucune correction apprise par vidéo supprimée} one {# correction apprise par vidéo supprimée} other {# corrections apprises par vidéo supprimées}}."
   },
   "detection": {
     "confidence_threshold": "Seuil d’identification",
@@ -1446,7 +1449,7 @@
     "active_model_label": "Modèle actif",
     "personalization_owner_tags": "Vos corrections",
     "personalization_video_tags": "Consensus vidéo",
-    "personalization_sources_summary": "Appris jusqu’ici : {owner} depuis vos corrections, {video} depuis le consensus vidéo ({active} paires caméra/modèle actives, min. {min})."
+    "personalization_sources_summary": "Appris jusqu’ici : {owner} depuis vos corrections, {video} depuis le consensus vidéo (chaque entrée vidéo compte à {weight} % ; {active} paires caméra/modèle actives, min. pondéré {min})."
   },
   "llm": {
     "toggle_label": "Activer les analyses IA",

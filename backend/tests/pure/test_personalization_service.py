@@ -254,3 +254,72 @@ def test_video_consensus_respects_decay_event_precedence_and_source_filter():
         )
         == results
     )
+
+
+def test_manual_only_rerank_is_byte_for_byte_identical_to_prior_baseline():
+    """Manual-only shifts must keep exact full-cap behavior even with 1 fresh tag or 20 aged tags."""
+    now = datetime(2026, 12, 30, tzinfo=timezone.utc)
+    service = PersonalizationService(
+        min_feedback_tags=20,
+        half_life_days=30,
+        max_relative_shift=0.35,
+        max_absolute_shift=0.2,
+    )
+    results = [_result("A", 0.60), _result("B", 0.25), _result("C", 0.15)]
+    expected_transferable = min(0.2, 0.60 * 0.35)  # 0.20 exactly
+
+    # Case 1: 1 fresh manual tag on A -> B (plus 19 on another species to clear min_feedback_tags).
+    one_fresh = [
+        _feedback("A", "B", now, source=FEEDBACK_SOURCE_MANUAL_TAG),
+        *(_feedback("Z", "Y", now, source=FEEDBACK_SOURCE_MANUAL_TAG) for _ in range(19)),
+    ]
+    reranked_one = service.rerank_with_feedback(results=results, feedback_rows=one_fresh, now=now)
+    assert _score_for(reranked_one, "A") == pytest.approx(0.60 - expected_transferable, abs=1e-12)
+    assert _score_for(reranked_one, "B") == pytest.approx(0.25 + expected_transferable, abs=1e-12)
+
+    # Case 2: 20 aged 90-day manual tags on A -> B (decayed sum = 20 * 0.125 = 2.5).
+    twenty_aged = [_feedback("A", "B", now - timedelta(days=90), source=FEEDBACK_SOURCE_MANUAL_TAG) for _ in range(20)]
+    reranked_aged = service.rerank_with_feedback(results=results, feedback_rows=twenty_aged, now=now)
+    assert _score_for(reranked_aged, "A") == pytest.approx(0.60 - expected_transferable, abs=1e-12)
+    assert _score_for(reranked_aged, "B") == pytest.approx(0.25 + expected_transferable, abs=1e-12)
+
+
+def test_video_consensus_never_outvotes_or_opposes_even_a_single_owner_tag():
+    now = datetime(2026, 12, 30, tzinfo=timezone.utc)
+    service = PersonalizationService(
+        min_feedback_tags=20,
+        half_life_days=30,
+        max_relative_shift=0.35,
+        max_absolute_shift=0.2,
+    )
+    results = [_result("A", 0.60), _result("B", 0.20), _result("C", 0.20)]
+
+    # Even 3 or 50 video consensus rows (A -> C) must never outvote 1 owner tag (A -> B).
+    one_manual_vs_many_video = [
+        _feedback("A", "B", now - timedelta(days=1), source=FEEDBACK_SOURCE_MANUAL_TAG),
+        *(_feedback("A", "C", now - timedelta(days=1), source=FEEDBACK_SOURCE_VIDEO_CONSENSUS) for _ in range(50)),
+        *(_feedback("Z", "Y", now - timedelta(days=1), source=FEEDBACK_SOURCE_MANUAL_TAG) for _ in range(19)),
+    ]
+    reranked = service.rerank_with_feedback(results=results, feedback_rows=one_manual_vs_many_video, now=now)
+    assert _score_for(reranked, "B") == pytest.approx(0.40, abs=1e-12)
+    assert _score_for(reranked, "C") == pytest.approx(0.20, abs=1e-12)
+    assert _score_for(reranked, "A") == pytest.approx(0.40, abs=1e-12)
+
+    # Even when the owner's manual correction targets a species outside current top-K candidates,
+    # video consensus must not oppose the owner's correction on the same predicted label.
+    owner_outside_topk = [
+        _feedback("A", "D", now - timedelta(days=1), source=FEEDBACK_SOURCE_MANUAL_TAG),
+        *(_feedback("A", "C", now - timedelta(days=1), source=FEEDBACK_SOURCE_VIDEO_CONSENSUS) for _ in range(60)),
+        *(_feedback("Z", "Y", now - timedelta(days=1), source=FEEDBACK_SOURCE_MANUAL_TAG) for _ in range(19)),
+    ]
+    reranked_outside = service.rerank_with_feedback(results=results, feedback_rows=owner_outside_topk, now=now)
+    assert reranked_outside == results
+
+    # Video consensus still teaches a different predicted label that has no owner corrections.
+    other_species = [
+        *(_feedback("Z", "Y", now - timedelta(days=1), source=FEEDBACK_SOURCE_MANUAL_TAG) for _ in range(10)),
+        *(_feedback("A", "B", now - timedelta(days=1), source=FEEDBACK_SOURCE_VIDEO_CONSENSUS) for _ in range(30)),
+    ]
+    reranked_other = service.rerank_with_feedback(results=results, feedback_rows=other_species, now=now)
+    assert _score_for(reranked_other, "B") == pytest.approx(0.20 + 0.20 * 0.65, abs=1e-12)
+    assert _score_for(reranked_other, "A") == pytest.approx(0.60 - 0.20 * 0.65, abs=1e-12)

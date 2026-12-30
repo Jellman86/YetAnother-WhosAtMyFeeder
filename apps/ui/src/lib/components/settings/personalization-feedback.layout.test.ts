@@ -9,6 +9,7 @@ describe('personalization feedback status and independent reset controls', () =>
         expect(namingSource).toContain('data-personalization-sources');
         expect(namingSource).toContain('personalization_manual_feedback_rows');
         expect(namingSource).toContain('personalization_video_feedback_rows');
+        expect(namingSource).toContain('personalization_video_feedback_weight');
         expect(namingSource).toContain('settings.detection.personalization_sources_summary');
 
         expect(hardwareSource).toContain('data-personalization-status');
@@ -33,6 +34,10 @@ describe('personalization feedback status and independent reset controls', () =>
         expect(body).toContain('settings.danger.clear_video_feedback_confirm');
         expect(body).toContain('settings.danger.clear_owner_feedback_confirm');
         expect(body).toContain('settings.danger.clear_feedback_confirm');
+        expect(body).toContain('settings.danger.video_feedback_cleared');
+        expect(body).toContain('settings.danger.owner_feedback_cleared');
+        expect(body).toContain('settings.danger.feedback_cleared_count');
+        expect(body).not.toContain('result.message');
         expect(body).toContain('await confirmAction(');
         expect(body).toContain('await clearClassificationFeedback(source)');
         expect(body).toContain('await loadClassifierStatus()');

@@ -184,16 +184,17 @@ analysis can also teach future initial identifications for that camera and model
 overturns a distinct initial species reading with a clear consensus:
 
 - **Clear consensus only**: at least three independent frames (250 ms or more apart), at least 75%
-  of confident frames agreeing on the winning species, and a median score at or above both 0.70 and
-  your naming threshold. Abstentions, weak majorities, snapshot fallbacks, borrowed Frigate
-  sub-labels, whole-view reads, and Unknown bird upgrades are never recorded.
+  of confident frames agreeing on the winning species, and a raw consensus median score at or above
+  both 0.70 and your naming threshold. Abstentions, weak majorities, snapshot fallbacks, borrowed
+  Frigate sub-labels, whole-view reads, and Unknown bird upgrades are never recorded.
 - **Owner decisions always win**: video consensus is never recorded against a capture you already
-  tagged or confirmed. If you later rename, confirm, or reject a capture, its video-taught feedback
-  entry is withdrawn automatically.
+  tagged or confirmed. If you later rename, confirm, reject, hide, or delete a capture (or a later
+  reclassification changes or contradicts the result), its video-taught feedback entry is withdrawn
+  automatically. Undoing a review decision restores the capture's prior feedback state cleanly.
 - **Lower weight inside existing caps**: video-taught entries carry weight 0.35 compared with 1.0
   for your own corrections, share the same 30-day half-life and weighted 20-tag activation
-  threshold, stay strictly below the existing score shift caps, and never feed back into video
-  reranking itself.
+  threshold, never oppose or outvote an owner correction for the same species, stay strictly below
+  the existing score shift caps, and never feed back into video reranking itself.
 - **Separate status and independent reset**: **Settings → Identifying birds** and **Runtime
   diagnostics** report your corrections and video consensus separately, and **Settings → Storage &
   upkeep → Delete data** lets you delete video learning, your corrections, or both on their own.

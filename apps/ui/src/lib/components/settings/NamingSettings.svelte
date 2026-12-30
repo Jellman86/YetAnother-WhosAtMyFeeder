@@ -78,10 +78,11 @@
         {#if classifierStatus}
             <p class="text-xs leading-relaxed text-muted" data-personalization-sources>
                 {$_('settings.detection.personalization_sources_summary', {
-                    default: 'Learned so far: {owner} from your corrections, {video} from video consensus ({active} active camera/model pairs, min {min}).',
+                    default: 'Learned so far: {owner} from your corrections, {video} from video consensus (each video entry counts at {weight}% weight; {active} active camera/model pairs, weighted min {min}).',
                     values: {
                         owner: classifierStatus.personalization_manual_feedback_rows ?? 0,
                         video: classifierStatus.personalization_video_feedback_rows ?? 0,
+                        weight: Math.round((classifierStatus.personalization_video_feedback_weight ?? 0.35) * 100),
                         active: classifierStatus.personalization_active_camera_models ?? 0,
                         min: classifierStatus.personalization_min_feedback_tags ?? 20
                     }

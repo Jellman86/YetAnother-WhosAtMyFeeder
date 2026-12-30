@@ -61,6 +61,7 @@ class DecisionState:
     species_choice: tuple[object, ...] | None
     feedback_ids: frozenset[int]
     rejection_ids: frozenset[int]
+    feedback_rows: tuple[tuple[object, ...], ...] = ()
 
 
 @dataclass(frozen=True)
