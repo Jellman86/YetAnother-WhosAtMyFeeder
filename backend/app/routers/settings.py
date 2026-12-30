@@ -548,6 +548,7 @@ class ClearFeedbackResponse(BaseModel):
     status: str
     message: str
     deleted_count: int
+    source: Literal["all", "manual_tag", "video_consensus"] = "all"
 
 
 _Channel = TypeVar("_Channel", bound=BaseModel)
@@ -3258,18 +3259,33 @@ async def reset_video_circuit(
 
 
 @router.delete("/maintenance/feedback/clear", response_model=ClearFeedbackResponse)
-async def clear_classification_feedback(background_tasks: BackgroundTasks, auth: AuthContext = Depends(require_owner)):
-    """Clear all personalized re-ranking classification feedback. Owner only."""
+async def clear_classification_feedback(
+    background_tasks: BackgroundTasks,
+    source: Literal["all", "manual_tag", "video_consensus"] = Query(
+        default="all",
+        description="Which feedback source to clear: 'all' (default), 'manual_tag' (owner corrections), or 'video_consensus' (video-taught corrections).",
+    ),
+    auth: AuthContext = Depends(require_owner),
+):
+    """Clear personalized re-ranking classification feedback for all sources or one source. Owner only."""
     from app.services.classifier_service import reload_classifier_out_of_band
 
     async with get_db() as db:
         repo = DetectionRepository(db)
-        deleted_count = await repo.clear_all_classification_feedback()
+        deleted_count = await repo.clear_classification_feedback(source=source)
 
     background_tasks.add_task(reload_classifier_out_of_band, full_restart=False)
 
+    if source == "manual_tag":
+        message = f"Cleared {deleted_count} owner correction feedback records."
+    elif source == "video_consensus":
+        message = f"Cleared {deleted_count} video consensus feedback records."
+    else:
+        message = f"Cleared {deleted_count} feedback records."
+
     return {
         "status": "success",
-        "message": f"Cleared {deleted_count} feedback records.",
+        "message": message,
         "deleted_count": deleted_count,
+        "source": source,
     }

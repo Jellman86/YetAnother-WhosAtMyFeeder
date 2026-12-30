@@ -29,6 +29,7 @@
         resetDatabase,
         fetchResetPreview,
         clearClassificationFeedback,
+        type FeedbackClearSource,
         fetchAudioSources,
         searchSpecies,
         fetchRecordingClipCapability,
@@ -1304,7 +1305,8 @@
     let backfillPollInterval: ReturnType<typeof setInterval> | null = null;
     let backfillStatusLoading = false;
     let resettingDatabase = $state(false);
-    let clearingFeedback = $state(false);
+    let clearingFeedbackSource = $state<FeedbackClearSource | null>(null);
+    const clearingFeedback = $derived(clearingFeedbackSource !== null);
     let exportingConfigBackup = $state(false);
     let importingConfigBackup = $state(false);
     let configImportFeedback = $state.raw<ConfigBackupImportResult | null>(keptImportNotes.read());
@@ -2257,30 +2259,59 @@
         }
     }
 
-    async function handleClearFeedback() {
-        const label = $_('settings.danger.clear_feedback_button', { default: 'Delete corrections' });
+    async function handleClearFeedback(source: FeedbackClearSource = 'all') {
+        const label = source === 'video_consensus'
+            ? $_('settings.danger.clear_video_feedback_button', { default: 'Delete video learning' })
+            : source === 'manual_tag'
+                ? $_('settings.danger.clear_owner_feedback_button', { default: 'Delete your corrections' })
+                : $_('settings.danger.clear_feedback_button', { default: 'Delete all learning data' });
+        const message = source === 'video_consensus'
+            ? $_('settings.danger.clear_video_feedback_confirm', {
+                default: 'Delete video-taught corrections? Your own manual corrections stay, and captures and photos stay. This cannot be undone.'
+            })
+            : source === 'manual_tag'
+                ? $_('settings.danger.clear_owner_feedback_confirm', {
+                    default: 'Delete your manual identification corrections? Video-taught corrections stay, and captures and photos stay. This cannot be undone.'
+                })
+                : $_('settings.danger.clear_feedback_confirm', {
+                    default: "Delete both your identification corrections and video-taught corrections? Scores go back to the model's own, and captures and photos stay. This cannot be undone."
+                });
         const confirmed = await confirmAction({
             title: label,
-            message: $_('settings.danger.clear_feedback_confirm', {
-                default: "Delete your identification corrections? Scores go back to the model's own, and detections and photos stay. This cannot be undone."
-            }),
+            message,
             confirmLabel: label
         });
         if (!confirmed) {
             return;
         }
 
-        clearingFeedback = true;
+        clearingFeedbackSource = source;
         try {
-            const result = await clearClassificationFeedback();
-            notify('success', result.message);
-            toastStore.success(result.message || 'Personalization data cleared');
+            const result = await clearClassificationFeedback(source);
+            const deletedCount = result.deleted_count ?? 0;
+            const clearedMessage = source === 'video_consensus'
+                ? $_('settings.danger.video_feedback_cleared', {
+                    default: 'Deleted {count, plural, =0 {no video-taught corrections} one {# video-taught correction} other {# video-taught corrections}}.',
+                    values: { count: deletedCount }
+                })
+                : source === 'manual_tag'
+                    ? $_('settings.danger.owner_feedback_cleared', {
+                        default: 'Deleted {count, plural, =0 {no manual corrections} one {# manual correction} other {# manual corrections}}.',
+                        values: { count: deletedCount }
+                    })
+                    : $_('settings.danger.feedback_cleared_count', {
+                        default: 'Deleted {count, plural, =0 {no learning entries} one {# learning entry} other {# learning entries}}.',
+                        values: { count: deletedCount }
+                    });
+            notify('success', clearedMessage);
+            toastStore.success(clearedMessage);
+            await loadClassifierStatus();
         } catch (e) {
-            const errorMessage = getErrorMessage(e) || 'Failed to clear personalization data';
+            const errorMessage = getErrorMessage(e) || $_('settings.danger.clear_feedback_error', { default: 'Could not delete learning data. Check the server connection and try again.' });
             notify('error', errorMessage);
             toastStore.error(errorMessage);
         } finally {
-            clearingFeedback = false;
+            clearingFeedbackSource = null;
         }
     }
 
@@ -4240,6 +4271,7 @@
                 {applyingTimezoneRepair}
                 {resettingDatabase}
                 {clearingFeedback}
+                {clearingFeedbackSource}
                 analyzingUnknowns={unknownAnalysisStore.starting}
                 {analysisStatus}
                 {analysisTotal}

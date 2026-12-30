@@ -4,13 +4,13 @@ Stores only the SHA-256 hex digest of each short-lived owner password reset
 token so plaintext recovery tokens are never persisted to disk.
 
 Revision ID: f4a9c2e8b1d0
-Revises: e7a1c3b9d2f4
+Revises: f2b4c6d8e0a1
 """
 
 from alembic import op
 
 revision = "f4a9c2e8b1d0"
-down_revision = "e7a1c3b9d2f4"
+down_revision = "f2b4c6d8e0a1"
 branch_labels = None
 depends_on = None
 

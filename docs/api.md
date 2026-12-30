@@ -1680,6 +1680,9 @@ The status separates packaging, hardware availability, and the active model sess
 | `runtime_source` | `worker` is a worker-reported loaded session; `in_process` or `in_process_fallback` describes a loaded parent session. `planned` and `default` do not prove inference has run. |
 | `labels_count` | Number of ordered catalogue outputs for this artifact, or legacy label-file entries if no complete catalogue mapping is available. It is independent of whether the parent process holds the model. |
 | `fallback_reason` | Why the active session differs from the selected provider, when known. |
+| `personalization_manual_feedback_rows` | Owner-only count of active manual correction rows (`source = 'manual_tag'`) stored for personalized reranking. |
+| `personalization_video_feedback_rows` | Owner-only count of active video-taught correction rows (`source = 'video_consensus'`) stored for personalized reranking. |
+| `personalization_video_feedback_weight` | Relative weight applied to each `video_consensus` row compared with `1.0` for `manual_tag` (default `0.35`). |
 
 Use these fields together. For example, an Intel image can legitimately report
 `intel_gpu` as packaged but omit it from `available_providers` when `/dev/dri`
@@ -2056,7 +2059,9 @@ return 422. It does not reclassify saved detections or wait indefinitely for an 
   as not analysed. `settled_jobs_by_reason` counts jobs settled without running since startup, by
   the code kept on the capture: `auto_video_off`, `auto_video_backlog_expired` or `stale_timeout`.
   `GET /health` reports the same fields under `video_classifier`.
-- `DELETE /api/maintenance/feedback/clear` (owner)
+- `DELETE /api/maintenance/feedback/clear` (owner). Optional query parameter `source`
+  (`all`, `manual_tag`, or `video_consensus`; defaults to `all`) deletes all personalization
+  feedback or only one source, returning `status`, `message`, `deleted_count`, and `source`.
 - `GET /api/cache/measurement` (owner, `no-store`). Without `measurement_id`,
   starts a read-only storage measurement or joins the one already running.
   Returns `id`, `status` (`running`, `completed`, `failed`), `started_at`,

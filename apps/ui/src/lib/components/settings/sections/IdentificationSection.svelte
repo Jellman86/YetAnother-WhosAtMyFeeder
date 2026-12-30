@@ -118,6 +118,7 @@
             bind:threshold
             bind:minConfidence
             bind:personalizedRerankEnabled
+            {classifierStatus}
             gardenEnabled={enabled}
             bind:automaticNaming
             bind:namingThreshold

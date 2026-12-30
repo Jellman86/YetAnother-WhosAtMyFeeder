@@ -317,6 +317,17 @@ Index(
     classification_feedback.c.predicted_label,
     classification_feedback.c.created_at,
 )
+Index(
+    "idx_classification_feedback_event_source",
+    classification_feedback.c.frigate_event,
+    classification_feedback.c.source,
+)
+Index(
+    "idx_classification_feedback_source",
+    classification_feedback.c.source,
+    classification_feedback.c.camera_name,
+    classification_feedback.c.model_id,
+)
 
 taxonomy_cache = Table(
     "taxonomy_cache",

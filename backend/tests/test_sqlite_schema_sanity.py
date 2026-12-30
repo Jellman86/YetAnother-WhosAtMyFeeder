@@ -53,6 +53,8 @@ def test_classification_feedback_schema_exists(migrated_history_db):
         index_names = {row[1] for row in indexes}
         assert "idx_classification_feedback_camera_model_time" in index_names
         assert "idx_classification_feedback_camera_model_predicted_time" in index_names
+        assert "idx_classification_feedback_event_source" in index_names
+        assert "idx_classification_feedback_source" in index_names
     finally:
         conn.close()
 
