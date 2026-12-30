@@ -23,13 +23,43 @@ import os
 import sqlite3
 import threading
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import structlog
 
 from app.services.species_catalog_compatibility import LOCAL_REGISTRY_PREFIX
 
 log = structlog.get_logger()
+
+
+def registry_classifier_entry_for_sha256(model_sha256: Optional[str]) -> Optional[dict[str, Any]]:
+    """Return the supported registry classifier entry matching `model_sha256`, if any.
+
+    Crop detectors live in `REMOTE_REGISTRY` too, under `artifact_kind='crop_detector'`,
+    and are never mapped in the species catalogue; only classifier artifacts match here.
+    """
+    checksum = str(model_sha256 or "").strip().lower()
+    if not checksum:
+        return None
+    from app.services.model_manager import REMOTE_REGISTRY
+
+    for model in REMOTE_REGISTRY:
+        if not isinstance(model, dict):
+            continue
+        if str(model.get("artifact_kind") or "classifier").strip().lower() != "classifier":
+            continue
+        entries = [model, *(model.get("region_variants") or {}).values(), *(model.get("variants") or [])]
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            if str(entry.get("sha256") or "").strip().lower() == checksum:
+                return entry
+    return None
+
+
+def is_registry_classifier_sha256(model_sha256: Optional[str]) -> bool:
+    """Whether `model_sha256` belongs to a supported classifier in `REMOTE_REGISTRY`."""
+    return registry_classifier_entry_for_sha256(model_sha256) is not None
 
 
 def published_model_sha256(model_id: str, region: Optional[str] = None) -> Optional[str]:
@@ -131,18 +161,13 @@ def _catalogue_labels_for_model_uncached(
     # Completeness alone cannot detect an edited name or a permutation. The
     # registry's original ordered-name digest also binds catalogue text to the
     # checkpoint, without trusting a downloaded sidecar or a separate label file.
-    from app.services.model_manager import REMOTE_REGISTRY
-
-    for model in REMOTE_REGISTRY:
-        entries = [model, *(model.get("region_variants") or {}).values(), *(model.get("variants") or [])]
-        for entry in entries:
-            if str(entry.get("sha256") or "").lower() != checksum:
-                continue
-            expected = str(entry.get("labels_sha256") or "").lower()
-            actual = hashlib.sha256(("\n".join(labels) + "\n").encode("utf-8")).hexdigest()
-            if expected and actual != expected:
-                log.warning("Species catalogue output names failed checksum verification", model_sha256=checksum)
-                return None
+    entry = registry_classifier_entry_for_sha256(checksum)
+    if entry is not None:
+        expected = str(entry.get("labels_sha256") or "").strip().lower()
+        actual = hashlib.sha256(("\n".join(labels) + "\n").encode("utf-8")).hexdigest()
+        if expected and actual != expected:
+            log.warning("Species catalogue output names failed checksum verification", model_sha256=checksum)
+            return None
     return labels
 
 

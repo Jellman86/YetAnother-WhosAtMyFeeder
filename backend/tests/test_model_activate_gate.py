@@ -261,3 +261,104 @@ async def test_validate_route_404_for_missing_model(client, monkeypatch):
 
     resp = await client.post("/api/models/nope/validate")
     assert resp.status_code == 404, resp.text
+
+
+@pytest.mark.parametrize(
+    "verdict",
+    ["unavailable", "unregistered", "incomplete_rows", "checksum_mismatch", "width_mismatch"],
+)
+def test_registry_model_activation_fails_closed_when_catalogue_check_fails(monkeypatch, tmp_path, verdict):
+    """Even when labels.txt exists on disk, a registry classifier cannot activate if structural catalogue check fails."""
+    model_dir = tmp_path / "convnext_large_inat21"
+    model_dir.mkdir(parents=True)
+    (model_dir / "model.onnx").write_bytes(b"onnx")
+    (model_dir / "labels.txt").write_text("Cyanistes caeruleus\n", encoding="utf-8")
+    (model_dir / "model_config.json").write_text("{}", encoding="utf-8")
+    persisted: list[str] = []
+
+    monkeypatch.setattr("app.services.model_manager.MODELS_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.services.species_catalog_status.species_catalog_status.activation_check",
+        lambda _sha, **_kwargs: {"verdict": verdict, "structural_ready": False},
+    )
+    manager = models_router.model_manager.__class__()
+    monkeypatch.setattr(manager, "_save_active_model_id", persisted.append)
+
+    assert manager._activate_model_sync("convnext_large_inat21") is False
+    assert persisted == []
+    block = manager.consume_activation_block("convnext_large_inat21")
+    assert block is not None and block["verdict"] == verdict
+
+
+def test_bundled_mobilenet_activates_without_labels_txt_when_catalogue_is_ready(monkeypatch, tmp_path):
+    """Bundled MobileNet must activate with no labels.txt when structural check is ready, and fail closed otherwise."""
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    bundled_dir = tmp_path / "bundled"
+    bundled_dir.mkdir()
+    (bundled_dir / "model.tflite").write_bytes(b"tflite")
+    persisted: list[str] = []
+
+    monkeypatch.setattr("app.services.model_manager.MODELS_DIR", str(models_dir))
+    monkeypatch.setattr("app.services.model_manager.BUNDLED_MODELS_DIR", str(bundled_dir))
+    manager = models_router.model_manager.__class__()
+    monkeypatch.setattr(manager, "_save_active_model_id", persisted.append)
+
+    monkeypatch.setattr(
+        "app.services.species_catalog_status.species_catalog_status.activation_check",
+        lambda _sha, **_kwargs: {"verdict": "unavailable", "structural_ready": False},
+    )
+    assert manager._activate_model_sync("mobilenet_v2_birds") is False
+    assert persisted == []
+
+    monkeypatch.setattr(
+        "app.services.species_catalog_status.species_catalog_status.activation_check",
+        lambda _sha, **_kwargs: {"verdict": "ready", "structural_ready": True},
+    )
+    assert manager._activate_model_sync("mobilenet_v2_birds") is True
+    assert persisted == ["mobilenet_v2_birds"]
+
+
+def test_custom_non_registry_model_can_still_activate_without_registry_catalogue_entry(monkeypatch, tmp_path):
+    """Owner-supplied custom models outside REMOTE_REGISTRY keep their compatibility activation path."""
+    custom_dir = tmp_path / "owner_custom_classifier"
+    custom_dir.mkdir(parents=True)
+    (custom_dir / "model.onnx").write_bytes(b"custom-weights")
+    (custom_dir / "labels.txt").write_text("European Robin\n", encoding="utf-8")
+    persisted: list[str] = []
+
+    monkeypatch.setattr("app.services.model_manager.MODELS_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.services.species_catalog_status.species_catalog_status.activation_check",
+        lambda _sha, **_kwargs: {"verdict": "unavailable", "structural_ready": False},
+    )
+    manager = models_router.model_manager.__class__()
+    monkeypatch.setattr(manager, "_save_active_model_id", persisted.append)
+
+    assert manager._activate_model_sync("owner_custom_classifier") is True
+    assert persisted == ["owner_custom_classifier"]
+
+
+@pytest.mark.asyncio
+async def test_activate_route_returns_409_when_catalogue_activation_check_fails(client, monkeypatch, tmp_path):
+    """The API route surfaces a structural catalogue failure as 409 with a plain-English reason."""
+    model_dir = tmp_path / "convnext_large_inat21"
+    model_dir.mkdir(parents=True)
+    (model_dir / "model.onnx").write_bytes(b"onnx")
+    (model_dir / "labels.txt").write_text("Cyanistes caeruleus\n", encoding="utf-8")
+    (model_dir / "model_config.json").write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr("app.services.model_manager.MODELS_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.services.species_catalog_status.species_catalog_status.activation_check",
+        lambda _sha, **_kwargs: {"verdict": "checksum_mismatch", "structural_ready": False},
+    )
+
+    async def fake_installed():
+        return [_installed("convnext_large_inat21", validated=True)]
+
+    monkeypatch.setattr(models_router.model_manager, "list_installed_models", fake_installed)
+
+    resp = await client.post("/api/models/convnext_large_inat21/activate")
+    assert resp.status_code == 409, resp.text
+    assert "checksum" in resp.json()["detail"].lower()

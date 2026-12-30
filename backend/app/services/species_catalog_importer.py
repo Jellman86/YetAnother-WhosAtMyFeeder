@@ -223,14 +223,16 @@ def _richer_identity(current: tuple, incoming: tuple) -> bool:
 
 def _identity_gains(
     held: dict[int, tuple[str, Optional[int], str]], incoming: list[dict]
-) -> Optional[list[tuple[int, int]]]:
+) -> Optional[list[tuple[int, str, Optional[int]]]]:
     """The outputs this mapping names that the catalogue could not, or None.
 
     An output the catalogue holds as `unknown` with no species carries no
     claim: it records the model's label and says nothing about what it is.
-    A release that can name it is therefore adding knowledge, not correcting
-    a claim. Group-only enrichment may also preserve richer live identities;
-    its caller must reject mixtures with identity gains or added/removed rows.
+    A release that names it (either a canonical species or an explicit
+    interspecific `hybrid` class) is therefore adding knowledge, not
+    correcting a claim. Group-only enrichment may also preserve richer live
+    identities; its caller must reject mixtures with identity gains or
+    added/removed rows.
 
     Every other difference returns None so the caller refuses the release:
     an identity being replaced or withdrawn, a label being rewritten, or a
@@ -244,7 +246,7 @@ def _identity_gains(
     if set(held) - {int(row["output_index"]) for row in incoming}:
         return None
 
-    gains: list[tuple[int, int]] = []
+    gains: list[tuple[int, str, Optional[int]]] = []
     for row in incoming:
         index = int(row["output_index"])
         current = held.get(index)
@@ -258,12 +260,15 @@ def _identity_gains(
             continue
         if current[2] != candidate[2]:
             return None
-        gained_identity = (
+        gained_species = (
             current[0] == "unknown" and current[1] is None and candidate[0] == "species" and candidate[1] is not None
         )
-        if not gained_identity:
+        gained_hybrid = (
+            current[0] == "unknown" and current[1] is None and candidate[0] == "hybrid" and candidate[1] is None
+        )
+        if not (gained_species or gained_hybrid):
             return None
-        gains.append((index, int(candidate[1])))
+        gains.append((index, candidate[0], int(candidate[1]) if candidate[1] is not None else None))
     return gains
 
 
@@ -352,9 +357,51 @@ def _complete_registered_mappings(live: sqlite3.Connection, bundle: "_Bundle") -
 
 
 def _refresh_output_groups(path: Path) -> None:
+    from app.services.species_catalog_overrides import invalidate_owner_names_cache
     from app.services.species_catalog_resolver import species_catalog_resolver
+    from app.services import species_catalog_status as catalog_status_module
 
     species_catalog_resolver.refresh_output_groups_for(path)
+    invalidate_owner_names_cache(path)
+    catalog_status_module.species_catalog_status.invalidate()
+
+
+def list_releases(catalog_path: Optional[Path] = None) -> list[dict[str, object]]:
+    """List recorded catalogue releases newest first; fail-soft empty when unavailable."""
+    from app.services.species_catalog_status import _manifest_sources
+
+    path = Path(catalog_path or default_catalog_path())
+    if not path.is_file():
+        return []
+    try:
+        connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        connection.row_factory = sqlite3.Row
+    except sqlite3.Error:
+        return []
+    try:
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(catalogue_releases)")}
+        activated_column = "activated_at" if "activated_at" in columns else "NULL AS activated_at"
+        rows = connection.execute(
+            f"SELECT id, schema_version, state, generated_at, {activated_column}, content_sha256, source_manifest"
+            " FROM catalogue_releases ORDER BY id DESC"
+        ).fetchall()
+    except sqlite3.Error as error:
+        log.warning("Could not list catalogue releases", path=str(path), error=str(error))
+        return []
+    finally:
+        connection.close()
+    return [
+        {
+            "id": int(row["id"]),
+            "schema_version": int(row["schema_version"]),
+            "state": str(row["state"]),
+            "generated_at": row["generated_at"],
+            "activated_at": row["activated_at"],
+            "content_sha256": str(row["content_sha256"]),
+            "sources": _manifest_sources(row["source_manifest"]),
+        }
+        for row in rows
+    ]
 
 
 def import_release(bundle_path: Path, catalog_path: Optional[Path] = None) -> ImportResult:
@@ -550,11 +597,11 @@ def import_release(bundle_path: Path, catalog_path: Optional[Path] = None) -> Im
                         )
                         if preserves_richer and (gains or set(held) != {int(row["output_index"]) for row in incoming}):
                             raise CatalogImportError("Group enrichment cannot merge different identity mappings")
-                        for output_index, species_id in gains:
+                        for output_index, class_kind, species_id in gains:
                             live.execute(
-                                "UPDATE model_output_taxa SET class_kind = 'species', species_id = ?"
+                                "UPDATE model_output_taxa SET class_kind = ?, species_id = ?"
                                 " WHERE model_artifact_id = ? AND output_index = ?",
-                                (species_id, artifact_row_id, output_index),
+                                (class_kind, species_id, artifact_row_id, output_index),
                             )
                         if not preserves_richer:
                             live.execute(
@@ -668,4 +715,5 @@ def rollback_to_release(release_id: int, catalog_path: Optional[Path] = None) ->
             raise CatalogImportError(f"Rollback interrupted, nothing changed: {error}") from error
     finally:
         live.close()
+    _refresh_output_groups(path)
     log.info("Catalogue rolled back", release_id=release_id)

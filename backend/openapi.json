@@ -4964,6 +4964,234 @@
         "title": "CaptureDiagnosticSummary",
         "type": "object"
       },
+      "CatalogArtifactStatusSummary": {
+        "properties": {
+          "activation_verdict": {
+            "default": "unavailable",
+            "title": "Activation Verdict",
+            "type": "string"
+          },
+          "complete": {
+            "default": false,
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "declared_non_species": {
+            "default": 0,
+            "title": "Declared Non Species",
+            "type": "integer"
+          },
+          "mapped_outputs": {
+            "default": 0,
+            "title": "Mapped Outputs",
+            "type": "integer"
+          },
+          "model_sha256": {
+            "title": "Model Sha256",
+            "type": "string"
+          },
+          "output_width": {
+            "title": "Output Width",
+            "type": "integer"
+          },
+          "registry_id": {
+            "title": "Registry Id",
+            "type": "string"
+          },
+          "rows_present": {
+            "default": 0,
+            "title": "Rows Present",
+            "type": "integer"
+          },
+          "structural_ready": {
+            "default": false,
+            "title": "Structural Ready",
+            "type": "boolean"
+          },
+          "taxonomy_complete": {
+            "default": false,
+            "title": "Taxonomy Complete",
+            "type": "boolean"
+          },
+          "unresolved_outputs": {
+            "default": 0,
+            "title": "Unresolved Outputs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "registry_id",
+          "model_sha256",
+          "output_width"
+        ],
+        "title": "CatalogArtifactStatusSummary",
+        "type": "object"
+      },
+      "CatalogReleaseOfferSummary": {
+        "properties": {
+          "detail": {
+            "default": "",
+            "title": "Detail",
+            "type": "string"
+          },
+          "release_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "CatalogReleaseOfferSummary",
+        "type": "object"
+      },
+      "CatalogReleaseSummary": {
+        "properties": {
+          "activated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Activated At"
+          },
+          "content_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Sha256"
+          },
+          "generated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generated At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "schema_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schema Version"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogSourceSummary"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "CatalogReleaseSummary",
+        "type": "object"
+      },
+      "CatalogSourceSummary": {
+        "properties": {
+          "citation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Citation"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "licence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Licence"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "title": "CatalogSourceSummary",
+        "type": "object"
+      },
       "ClassificationEvidence": {
         "additionalProperties": false,
         "properties": {
@@ -26059,6 +26287,127 @@
         "title": "SpeciesCacheClearResponse",
         "type": "object"
       },
+      "SpeciesCatalogManagementResponse": {
+        "properties": {
+          "active_release": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogReleaseSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "artifacts": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogArtifactStatusSummary"
+            },
+            "title": "Artifacts",
+            "type": "array"
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "last_release_offer": {
+            "$ref": "#/components/schemas/CatalogReleaseOfferSummary"
+          },
+          "releases": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogReleaseSummary"
+            },
+            "title": "Releases",
+            "type": "array"
+          },
+          "species_count": {
+            "default": 0,
+            "title": "Species Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "available",
+          "last_release_offer"
+        ],
+        "title": "SpeciesCatalogManagementResponse",
+        "type": "object"
+      },
+      "SpeciesCatalogRefreshResponse": {
+        "properties": {
+          "active_release": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogReleaseSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "detail": {
+            "default": "",
+            "title": "Detail",
+            "type": "string"
+          },
+          "release_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "SpeciesCatalogRefreshResponse",
+        "type": "object"
+      },
+      "SpeciesCatalogRollbackResponse": {
+        "properties": {
+          "active_release": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogReleaseSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "release_id": {
+            "title": "Release Id",
+            "type": "integer"
+          },
+          "releases": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogReleaseSummary"
+            },
+            "title": "Releases",
+            "type": "array"
+          },
+          "status": {
+            "const": "rolled_back",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "release_id"
+        ],
+        "title": "SpeciesCatalogRollbackResponse",
+        "type": "object"
+      },
       "SpeciesCountItem": {
         "description": "One row of the species leaderboard/list with rolling-window metrics.",
         "properties": {
@@ -31685,7 +32034,7 @@
     },
     "/api/classifier/download": {
       "post": {
-        "description": "Download the default bird classifier model. Owner only.",
+        "description": "Download the checksum-pinned default bird classifier model. Owner only.\n\nOutput labels for the bundled MobileNet classifier come from the versioned\nspecies catalogue rather than a separate `labels.txt` download.",
         "operationId": "download_default_model_api_classifier_download_post",
         "responses": {
           "200": {
@@ -44309,6 +44658,126 @@
         "summary": "Get System Telemetry History",
         "tags": [
           "stats"
+        ]
+      }
+    },
+    "/api/taxonomy/catalogue/refresh": {
+      "post": {
+        "description": "Offer the shipped seed catalogue bundle to the live database transactionally. Owner only.",
+        "operationId": "refresh_species_catalogue_api_taxonomy_catalogue_refresh_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpeciesCatalogRefreshResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "Refresh Species Catalogue",
+        "tags": [
+          "taxonomy"
+        ]
+      }
+    },
+    "/api/taxonomy/catalogue/rollback/{release_id}": {
+      "post": {
+        "description": "Reactivate a retired species catalogue release while preserving history and owner overrides. Owner only.",
+        "operationId": "rollback_species_catalogue_api_taxonomy_catalogue_rollback__release_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "release_id",
+            "required": true,
+            "schema": {
+              "title": "Release Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpeciesCatalogRollbackResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "Rollback Species Catalogue",
+        "tags": [
+          "taxonomy"
+        ]
+      }
+    },
+    "/api/taxonomy/catalogue/status": {
+      "get": {
+        "description": "Inspect active and retired species catalogue releases and per-model structural readiness. Owner only.",
+        "operationId": "get_species_catalogue_status_api_taxonomy_catalogue_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpeciesCatalogManagementResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "Get Species Catalogue Status",
+        "tags": [
+          "taxonomy"
         ]
       }
     },

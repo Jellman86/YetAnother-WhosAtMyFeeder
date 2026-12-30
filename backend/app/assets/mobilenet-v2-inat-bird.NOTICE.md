@@ -1,6 +1,7 @@
 # MobileNet V2 iNaturalist bird model
 
-The bundled `model.tflite` and `labels.txt` are sourced from Google Coral's
+The bundled `model.tflite` and the species catalogue output mapping compiled
+from `inat_bird_labels.txt` are sourced from Google Coral's
 `google-coral/test_data` repository at revision
 `104342d2d3480b3e66203073dac24f4e2dbb4c41`.
 

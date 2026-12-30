@@ -214,21 +214,89 @@ async def test_classifier_test_upload_reports_undecodable_images_without_errorin
 
 @pytest.mark.asyncio
 async def test_default_model_download_reloads_through_supported_service_api(client, monkeypatch, tmp_path):
+    import hashlib
+
+    model_bytes = b"\x00" * 2048
+    model_sha = hashlib.sha256(model_bytes).hexdigest()
+    requested_paths: list[str] = []
+
     async def upstream(request):
-        content = b"\x00" * 2048 if request.url.path.endswith(".tflite") else b"0 bird (Robin)\n"
-        return httpx.Response(200, content=content)
+        requested_paths.append(request.url.path)
+        assert request.url.path.endswith(".tflite"), f"unexpected download: {request.url}"
+        return httpx.Response(200, content=model_bytes)
 
     upstream_client = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
     monkeypatch.setattr(httpx, "AsyncClient", lambda **_: upstream_client)
     monkeypatch.setattr(classifier_router, "Path", lambda _: tmp_path)
+    monkeypatch.setattr(
+        "app.services.model_manager.model_manager._get_registry_model_meta",
+        lambda model_id: (
+            {
+                "id": "mobilenet_v2_birds",
+                "download_url": "https://models.test/mobilenet_v2_1.0_224_inat_bird_quant.tflite",
+                "sha256": model_sha,
+            }
+            if model_id == "mobilenet_v2_birds"
+            else None
+        ),
+    )
+    monkeypatch.setattr(
+        "app.services.catalogue_labels.catalogue_labels_for_model",
+        lambda sha: ["Robin", "Blue Tit"] if sha == model_sha else None,
+    )
     fake_classifier = SimpleNamespace(reload_bird_model=AsyncMock())
     monkeypatch.setattr(classifier_router, "classifier_service", fake_classifier)
     app.dependency_overrides[require_owner] = lambda: AuthContext(auth_level=AuthLevel.OWNER, username="owner")
     response = await client.post("/api/classifier/download")
     assert response.status_code == 200, response.text
-    assert response.json()["status"] == "ok", response.text
+    payload = response.json()
+    assert payload["status"] == "ok", response.text
+    assert payload["labels_count"] == 2
     fake_classifier.reload_bird_model.assert_awaited_once()
-    assert (tmp_path / "labels.txt").read_text() == "Robin\n"
+    assert (tmp_path / "model.tflite").read_bytes() == model_bytes
+    assert not (tmp_path / "labels.txt").exists()
+    assert len(requested_paths) == 1
+
+
+@pytest.mark.asyncio
+async def test_default_model_download_fails_closed_on_missing_catalogue_or_bad_checksum(client, monkeypatch, tmp_path):
+    model_bytes = b"\x01" * 2048
+    expected_sha = "a" * 64
+
+    async def upstream(_request):
+        return httpx.Response(200, content=model_bytes)
+
+    upstream_client = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **_: upstream_client)
+    monkeypatch.setattr(classifier_router, "Path", lambda _: tmp_path)
+    monkeypatch.setattr(
+        "app.services.model_manager.model_manager._get_registry_model_meta",
+        lambda _model_id: {
+            "id": "mobilenet_v2_birds",
+            "download_url": "https://models.test/model.tflite",
+            "sha256": expected_sha,
+        },
+    )
+    fake_classifier = SimpleNamespace(reload_bird_model=AsyncMock())
+    monkeypatch.setattr(classifier_router, "classifier_service", fake_classifier)
+    app.dependency_overrides[require_owner] = lambda: AuthContext(auth_level=AuthLevel.OWNER, username="owner")
+
+    # 1. Missing catalogue mapping fails closed before downloading anything.
+    monkeypatch.setattr("app.services.catalogue_labels.catalogue_labels_for_model", lambda _sha: None)
+    resp_no_cat = await client.post("/api/classifier/download")
+    assert resp_no_cat.status_code == 200
+    assert resp_no_cat.json()["status"] == "error"
+    assert "catalogue" in resp_no_cat.json()["message"].lower()
+    assert not (tmp_path / "model.tflite").exists()
+
+    # 2. Checksum mismatch rejects the downloaded weights without saving or reloading.
+    monkeypatch.setattr("app.services.catalogue_labels.catalogue_labels_for_model", lambda _sha: ["Robin"])
+    resp_bad_sha = await client.post("/api/classifier/download")
+    assert resp_bad_sha.status_code == 200
+    assert resp_bad_sha.json()["status"] == "error"
+    assert "checksum" in resp_bad_sha.json()["message"].lower()
+    assert not (tmp_path / "model.tflite").exists()
+    fake_classifier.reload_bird_model.assert_not_awaited()
 
 
 @pytest.mark.asyncio

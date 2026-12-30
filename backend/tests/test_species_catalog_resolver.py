@@ -354,3 +354,23 @@ def test_speciesnet_duplicate_concept_does_not_shadow_authoritative_synonym(cata
     assert resolver.resolve_scientific_name("Speciesnet unicus") == (21900, "resolved")
     assert resolver.resolve_scientific_name("Shared homonym") == (None, "ambiguous")
     assert resolver.accepted_scientific_names("Shared homonym") == frozenset()
+
+
+def test_declared_unknown_class_is_non_species_and_excluded_from_unresolved_gaps(catalog):
+    """Explicit model `Unknown` classes are declared non-species outputs, not taxonomy gaps."""
+    with sqlite3.connect(catalog) as db:
+        db.execute("UPDATE model_artifacts SET output_width = 5 WHERE model_sha256 = ?", (MODEL_SHA,))
+        db.execute(
+            "INSERT INTO model_output_taxa (model_artifact_id, output_index, class_kind, species_id, source_label)"
+            " VALUES ((SELECT id FROM model_artifacts WHERE model_sha256 = ?), 4, 'unknown', NULL, 'Unknown')",
+            (MODEL_SHA,),
+        )
+        db.commit()
+
+    resolver = SpeciesCatalogResolver(catalog)
+    assert resolver.shadow_resolve(MODEL_SHA, 4, None).verdict == "non_species"
+    assert resolver.shadow_resolve(MODEL_SHA, 3, "Mystery bird").verdict == "unresolved_index"
+    assert resolver.unresolved_output_labels(MODEL_SHA) == ("Mystery bird",)
+    coverage = resolver.model_species_coverage(MODEL_SHA)
+    assert coverage is not None
+    assert coverage.unresolved_outputs == 1

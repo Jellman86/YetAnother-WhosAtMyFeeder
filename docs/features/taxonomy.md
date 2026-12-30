@@ -176,10 +176,28 @@ The **Naming sources** card on the **Health** page reports:
 
 - **Catalogue species:** how many identities the active release holds.
 - **Model output classes with no catalogue identity:** outputs that keep their original label text
-  because no source could say what they are. These are counted rather than guessed at, and a
-  detection from one of them is still recorded, just without a canonical identity.
+  because no pinned source could identify them. Explicitly declared non-species classes
+  (`background`, `Unknown`, and interspecific hybrids) are counted separately from these gaps.
+  Unresolved classes stay visible rather than being guessed at, and detections from them are still
+  recorded with their raw label text.
 - **Catalogue sources:** the pinned source of every piece of data in the active release, with its
   version, licence, and citation.
+
+### Model output verification and `labels.txt`
+
+For supported registry classifiers, `/data/species_catalog.db` is the runtime authority for output
+labels and species identity. Activation and model loading verify that the model checksum is
+registered in the catalogue, that every output index from `0` to `output_width - 1` is present and
+contiguous, that the ordered labels match the registry checksum, and that the output tensor width
+matches the mapping. Supported models fail closed if this verification fails rather than falling
+back to an unverified `labels.txt` file, and container images no longer bundle Coral's `labels.txt`.
+
+Owner-supplied custom models outside the registry keep their `labels.txt` compatibility path and
+receive a locally derived mapping under the `local:` namespace without overriding any reviewed
+registry entry.
+
+Bounded `taxonomy_cache` reads remain for genuinely unresolvable legacy rows (such as `Unknown Bird`
+or coarser-than-species detections) and iNaturalist enrichment metadata (`taxa_id` and thumbnails).
 
 ### Sources and attribution
 
@@ -194,7 +212,10 @@ you are actually running was built from, which is the version that matters.
 ### Updates, rollback, and backups
 
 A catalogue release is imported whole or not at all. An interrupted import leaves the previous
-release active, and identities are never deleted by an update.
+release active, and identities are never deleted by an update. Owners can inspect releases,
+re-offer the shipped seed bundle transactionally, or roll back to a retired release through the
+catalogue management API (`GET /api/taxonomy/catalogue/status`,
+`POST /api/taxonomy/catalogue/refresh`, and `POST /api/taxonomy/catalogue/rollback/{release_id}`).
 
 A release can name an output that an earlier one could not, because an output the catalogue could
 not name carries no claim about what it is. A release that would *change* an identity already
@@ -202,5 +223,7 @@ recorded, rewrite a model's label, or withdraw an identity is refused outright: 
 correction, and a correction needs a deliberate decision rather than arriving in an update.
 
 **The catalogue is a separate file from your detection history.** Rolling a release back changes
-names, never your recorded sightings. Both databases live under `/data`. Back up that directory
-and `/config` to preserve the catalogue, detection history, and configuration.
+names and active-release metadata, never your recorded sightings or owner overrides. Both
+`speciesid.db` and `species_catalog.db` live under `/data`, and pre-migration backups capture both
+databases. Back up `/data` and `/config` together to preserve detection history, the species
+catalogue, owner overrides, and configuration.

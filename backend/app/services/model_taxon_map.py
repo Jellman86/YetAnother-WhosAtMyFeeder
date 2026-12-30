@@ -202,8 +202,20 @@ _SPELLINGS = (
     (re.compile(r"\bgray\b"), "grey"),
     (re.compile(r"\bgrayish\b"), "greyish"),
     (re.compile(r"\bmustached\b"), "moustached"),
-    (re.compile(r"\bcolored\b"), "coloured"),
+    (re.compile(r"\b(bi|multi|tri|uni|versi)?colored\b"), r"\1coloured"),
 )
+#: Explicit interspecific hybrid cross (`Genus epithet × epithet`, including the
+#: literal `\xd7` escape used by Coral's iNaturalist bird label file). Deliberately
+#: requires whitespace on both sides of the cross so botanical hybrid epithets like
+#: `Malus ×domestica` remain binomial species labels.
+_INTERSPECIFIC_HYBRID = re.compile(r"^[A-Z][a-z]+\s+[a-z][a-z-]+\s+(?:\u00d7|\\xd7)\s+[a-z][a-z-]+(?:\s*\(.*\))?$")
+
+
+def is_interspecific_hybrid_label(label: Optional[str]) -> bool:
+    """Whether a label explicitly names an interspecific hybrid cross."""
+    if not isinstance(label, str):
+        return False
+    return bool(_INTERSPECIFIC_HYBRID.match(label.strip()))
 
 
 def paired_common_name(label: Optional[str]) -> Optional[str]:

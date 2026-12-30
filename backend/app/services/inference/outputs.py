@@ -211,6 +211,33 @@ def check_catalogue_output_width(labels: list[str], output_width: int, source: s
         raise ValueError(f"Catalogue output width {len(labels)} differs from model output width {output_width}")
 
 
+class CatalogueActivationError(ValueError):
+    """Raised when a supported registry classifier fails structural catalogue verification at load."""
+
+    def __init__(self, message: str, *, verdict: str, model_sha256: Optional[str] = None) -> None:
+        super().__init__(message)
+        self.verdict = verdict
+        self.model_sha256 = model_sha256
+
+
+def verify_loaded_output_width(
+    labels: list[str],
+    output_width: Optional[int],
+    source: str,
+    *,
+    model_sha256: Optional[str] = None,
+) -> None:
+    """Fail closed at load time when a model's static output tensor width differs from catalogue labels."""
+    if source != "catalogue" or type(output_width) is not int or output_width <= 0:
+        return
+    if len(labels) != output_width:
+        raise CatalogueActivationError(
+            f"Catalogue output width {len(labels)} differs from model output width {output_width}",
+            verdict="width_mismatch",
+            model_sha256=model_sha256,
+        )
+
+
 def resolve_model_labels(
     labels_path: str,
     label_grouping: dict,
@@ -218,25 +245,31 @@ def resolve_model_labels(
     model_sha256: Optional[str] = None,
     context: str = "model",
 ) -> tuple[list[str], list[str], str]:
-    """Labels and their grouping, preferring the catalogue over the label file.
+    """Resolve model output labels and grouping from the species catalogue.
 
-    `labels.txt` is verified when a model is downloaded and never again, so every
-    inference since has trusted whatever is on disk. The catalogue holds the same
-    labels compiled from a file that was proven at install time.
+    For supported registry classifiers, the versioned species catalogue is the
+    sole runtime label authority: if structural verification fails (unavailable,
+    unregistered, incomplete rows, or checksum mismatch), this fails closed with
+    `CatalogueActivationError` instead of falling back to `labels.txt`.
 
-    The catalogue is used only when it holds a complete, contiguous set matching
-    the model's declared output width; anything short of that falls back to the
-    file, so a model it does not know behaves exactly as it does today.
+    For owner-supplied custom models outside the registry (or callers without a
+    checksum), the catalogue is preferred when it holds a verified mapping and
+    `labels.txt` remains the compatibility fallback.
 
     Returns the labels, the grouped labels, and which source supplied them.
     """
     labels: list[str] = []
     source = "none"
+    is_registry_classifier = False
 
     if model_sha256:
         try:
-            from app.services.catalogue_labels import catalogue_labels_for_model
+            from app.services.catalogue_labels import (
+                catalogue_labels_for_model,
+                is_registry_classifier_sha256,
+            )
 
+            is_registry_classifier = is_registry_classifier_sha256(model_sha256)
             from_catalogue = catalogue_labels_for_model(model_sha256)
         except Exception as error:  # pragma: no cover - defensive
             log.debug("Catalogue labels unavailable", context=context, error=str(error))
@@ -244,6 +277,28 @@ def resolve_model_labels(
         if from_catalogue:
             labels = normalize_classifier_labels(from_catalogue)
             source = "catalogue"
+        elif is_registry_classifier:
+            verdict = "unavailable"
+            try:
+                from app.services import species_catalog_status as catalog_status_module
+
+                check = catalog_status_module.species_catalog_status.activation_check(model_sha256)
+                verdict = str(check.get("verdict") or "unavailable")
+                if verdict == "ready":
+                    verdict = "unavailable"
+            except Exception as error:  # pragma: no cover - defensive
+                log.debug("Catalogue activation check failed during load", context=context, error=str(error))
+            log.error(
+                "Refusing to load supported registry classifier without verified catalogue labels",
+                context=context,
+                model_sha256=model_sha256,
+                verdict=verdict,
+            )
+            raise CatalogueActivationError(
+                f"Species catalogue verification failed for registry model {model_sha256[:12]} ({verdict})",
+                verdict=verdict,
+                model_sha256=model_sha256,
+            )
         try:
             from app.services.species_catalog_resolver import species_catalog_resolver
 
@@ -253,7 +308,7 @@ def resolve_model_labels(
         except Exception as error:
             log.debug("Catalogue group snapshot unavailable", context=context, error_type=type(error).__name__)
 
-    if not labels and os.path.exists(labels_path):
+    if not labels and not is_registry_classifier and os.path.exists(labels_path):
         try:
             with open(labels_path, "r", encoding="utf-8", errors="replace") as handle:
                 labels = normalize_classifier_labels(line.strip() for line in handle.readlines() if line.strip())

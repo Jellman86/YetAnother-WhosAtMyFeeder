@@ -713,6 +713,40 @@ export interface components {
     score?: number | null;
     source_kind?: string | null;
 };
+    CatalogArtifactStatusSummary: {
+    activation_verdict?: string;
+    complete?: boolean;
+    declared_non_species?: number;
+    mapped_outputs?: number;
+    model_sha256: string;
+    output_width: number;
+    registry_id: string;
+    rows_present?: number;
+    structural_ready?: boolean;
+    taxonomy_complete?: boolean;
+    unresolved_outputs?: number;
+};
+    CatalogReleaseOfferSummary: {
+    detail?: string;
+    release_id?: number | null;
+    status: string;
+};
+    CatalogReleaseSummary: {
+    activated_at?: string | null;
+    content_sha256?: string | null;
+    generated_at?: string | null;
+    id: number;
+    schema_version?: number | null;
+    sources?: Array<components['schemas']['CatalogSourceSummary']>;
+    state?: string | null;
+};
+    CatalogSourceSummary: {
+    citation?: string | null;
+    id?: string | null;
+    licence?: string | null;
+    url?: string | null;
+    version?: string | null;
+};
     ClassificationEvidence: {
     box?: [number, number, number, number] | null;
     frame_sha256?: string | null;
@@ -3396,6 +3430,26 @@ export interface components {
     SpeciesCacheClearResponse: {
     species: string;
     status: string;
+};
+    SpeciesCatalogManagementResponse: {
+    active_release?: components['schemas']['CatalogReleaseSummary'] | null;
+    artifacts?: Array<components['schemas']['CatalogArtifactStatusSummary']>;
+    available: boolean;
+    last_release_offer: components['schemas']['CatalogReleaseOfferSummary'];
+    releases?: Array<components['schemas']['CatalogReleaseSummary']>;
+    species_count?: number;
+};
+    SpeciesCatalogRefreshResponse: {
+    active_release?: components['schemas']['CatalogReleaseSummary'] | null;
+    detail?: string;
+    release_id?: number | null;
+    status: string;
+};
+    SpeciesCatalogRollbackResponse: {
+    active_release?: components['schemas']['CatalogReleaseSummary'] | null;
+    release_id: number;
+    releases?: Array<components['schemas']['CatalogReleaseSummary']>;
+    status: "rolled_back";
 };
     SpeciesCountItem: {
     avg_confidence?: number | null;
@@ -6594,6 +6648,35 @@ export interface paths {
       query: never;
       requestBody: unknown;
       response: components['schemas']['SystemTelemetryHistoryResponse'];
+    };
+  };
+  "/api/taxonomy/catalogue/refresh": {
+    post: {
+      operationId: "refresh_species_catalogue_api_taxonomy_catalogue_refresh_post";
+      path: never;
+      query: never;
+      requestBody: unknown;
+      response: components['schemas']['SpeciesCatalogRefreshResponse'];
+    };
+  };
+  "/api/taxonomy/catalogue/rollback/{release_id}": {
+    post: {
+      operationId: "rollback_species_catalogue_api_taxonomy_catalogue_rollback__release_id__post";
+      path: {
+    release_id: number;
+};
+      query: never;
+      requestBody: unknown;
+      response: components['schemas']['SpeciesCatalogRollbackResponse'];
+    };
+  };
+  "/api/taxonomy/catalogue/status": {
+    get: {
+      operationId: "get_species_catalogue_status_api_taxonomy_catalogue_status_get";
+      path: never;
+      query: never;
+      requestBody: unknown;
+      response: components['schemas']['SpeciesCatalogManagementResponse'];
     };
   };
   "/api/taxonomy/facts": {

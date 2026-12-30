@@ -296,11 +296,8 @@ RUN set -eux; \
     curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 \
         -o /app/app/assets/model.tflite \
         "${coral_base}/mobilenet_v2_1.0_224_inat_bird_quant.tflite"; \
-    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 \
-        -o /app/app/assets/labels.txt \
-        "${coral_base}/inat_bird_labels.txt"; \
     echo "350fcd8cf1df1560060d464595dfed8b174b05792788052896004848d9ad04f9  /app/app/assets/model.tflite" | sha256sum -c -; \
-    echo "a16108dfe3f8daff015b87a97ab6a17e717b9b1bccd719f6d8f747746d7b9277  /app/app/assets/labels.txt" | sha256sum -c -
+    rm -f /app/app/assets/labels.txt
 
 # Build the seed species catalogue from the committed, digest-verified IOC
 # reference, plus the Catalogue of Life assets beside it: non-bird concepts and

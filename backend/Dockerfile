@@ -136,7 +136,8 @@ COPY --chown=appuser:appuser scripts /app/scripts
 # Build the seed species catalogue so the split image seeds first start the
 # same way the monolith does; an existing empty catalogue is also replaced by
 # this seed on upgrade.
-RUN python /app/scripts/build_species_catalog_seed.py \
+RUN rm -f /app/app/assets/labels.txt && \
+    python /app/scripts/build_species_catalog_seed.py \
         --reference /app/app/assets/species_reference.db \
         --output /app/app/assets/species_catalog_seed.db && \
     chown appuser:appuser /app/app/assets/species_catalog_seed.db /app/app/assets/species_catalog_seed.db.sha256

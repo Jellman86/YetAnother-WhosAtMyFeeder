@@ -375,3 +375,86 @@ def test_native_load_retains_file_fallback_for_incomplete_catalogue(native_loade
     assert model.load() is True
     assert model.labels == ["First", "Second", "Third", "Fourth"]
     model.cleanup()
+
+
+def test_registry_model_fails_closed_instead_of_falling_back_to_labels_txt(monkeypatch, tmp_path):
+    """Supported registry classifiers must never silently fall back to labels.txt when catalogue verification fails."""
+    from app.services.inference import outputs
+
+    registry_sha = published_model_sha256("mobilenet_v2_birds")
+    assert registry_sha
+    labels_file = tmp_path / "labels.txt"
+    labels_file.write_text("Untrusted file label\n", encoding="utf-8")
+
+    monkeypatch.setattr("app.services.catalogue_labels.catalogue_labels_for_model", lambda _sha: None)
+    monkeypatch.setattr(
+        "app.services.species_catalog_status.species_catalog_status.activation_check",
+        lambda _sha, **_kwargs: {"verdict": "checksum_mismatch", "structural_ready": False},
+    )
+
+    with pytest.raises(outputs.CatalogueActivationError) as exc_info:
+        outputs.resolve_model_labels(str(labels_file), {}, model_sha256=registry_sha, context="bird")
+    assert exc_info.value.verdict == "checksum_mismatch"
+
+
+def test_native_load_fails_closed_for_registry_model_even_with_labels_txt(native_loader, monkeypatch, tmp_path):
+    """Every inference adapter refuses to load a supported registry classifier whose catalogue mapping fails."""
+    registry_sha = published_model_sha256("mobilenet_v2_birds")
+    assert registry_sha
+    weights = tmp_path / "weights"
+    weights.write_bytes(b"simulated registry weights")
+    labels = tmp_path / "labels.txt"
+    labels.write_text("Untrusted label\n", encoding="utf-8")
+
+    adapter_module = importlib.import_module(native_loader.__module__)
+    monkeypatch.setattr(adapter_module, "artifact_digest", lambda _path: registry_sha)
+    monkeypatch.setattr("app.services.catalogue_labels.catalogue_labels_for_model", lambda _sha: None)
+    monkeypatch.setattr(
+        "app.services.species_catalog_status.species_catalog_status.activation_check",
+        lambda _sha, **_kwargs: {"verdict": "incomplete_rows", "structural_ready": False},
+    )
+
+    model = native_loader("bird", str(weights), str(labels))
+    assert model.load() is False
+    assert model.loaded is False
+    assert model.error and "incomplete_rows" in model.error
+
+
+def test_native_load_fails_closed_on_static_output_width_mismatch(native_loader, catalogue, monkeypatch, tmp_path):
+    """A tensor width mismatch against catalogue output count fails at load time before any inference runs."""
+    from app.services.inference import runtimes
+
+    weights = tmp_path / "weights"
+    weights.write_bytes(b"mismatched-width-weights")
+    digest = hashlib.sha256(weights.read_bytes()).hexdigest()
+    with sqlite3.connect(catalogue) as connection:
+        connection.execute("UPDATE model_artifacts SET model_sha256=? WHERE id=1", (digest,))
+    monkeypatch.setattr(
+        "app.services.catalogue_labels.catalogue_labels_for_model",
+        lambda sha: catalogue_labels_for_model(sha, catalog_path=catalogue),
+    )
+
+    # Configure each mocked runtime to expose a concrete static output width of 999 vs 3 catalogue labels.
+    onnx_output = MagicMock()
+    onnx_output.shape = [1, 999]
+    runtimes.ort.InferenceSession.return_value.get_outputs.return_value = [onnx_output]
+
+    ov_dim = MagicMock()
+    ov_dim.is_static = True
+    ov_dim.get_length.return_value = 999
+    ov_rank = MagicMock()
+    ov_rank.is_static = True
+    ov_rank.get_length.return_value = 2
+    ov_pshape = MagicMock()
+    ov_pshape.rank = ov_rank
+    ov_pshape.__getitem__.return_value = ov_dim
+    ov_output = MagicMock()
+    ov_output.get_partial_shape.return_value = ov_pshape
+    runtimes.OpenVINOCore.return_value.compile_model.return_value.outputs = [ov_output]
+
+    runtimes.tflite.Interpreter.return_value.get_output_details.return_value = [{"shape": [1, 999]}]
+
+    model = native_loader("bird", str(weights), str(tmp_path / "absent.txt"))
+    assert model.load() is False
+    assert model.loaded is False
+    assert model.error and "width" in model.error.lower()

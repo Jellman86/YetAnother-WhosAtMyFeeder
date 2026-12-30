@@ -817,6 +817,7 @@ class ModelManager:
         # without turning an evaluation mechanism into a persistent setting.
         self._diagnostic_crop_model_overrides: dict[str, str] = {}
         self._diagnostic_crop_source_overrides: dict[str, str] = {}
+        self._activation_blocks: dict[str, dict[str, Any]] = {}
         # (model_dir, tuple(sorted(unsupported_providers))) → already-logged marker.
         # get_active_model_spec runs on every inference path; without deduping,
         # the same "unsupported inference providers" warning was emitted on
@@ -2418,6 +2419,43 @@ class ModelManager:
         """Set a model active without blocking the async event loop on filesystem checks."""
         return await asyncio.to_thread(self._activate_model_sync, model_id)
 
+    def consume_activation_block(self, model_id: str) -> Optional[dict[str, Any]]:
+        """Return and clear the most recent catalogue activation failure for `model_id`, if any."""
+        blocks = getattr(self, "_activation_blocks", None)
+        if not isinstance(blocks, dict):
+            return None
+        return blocks.pop(str(model_id or "").strip(), None)
+
+    def _enforce_catalogue_activation_check(
+        self, model_id: str, artifact_sha256: Optional[str]
+    ) -> Optional[dict[str, Any]]:
+        """Enforce structural catalogue integrity for supported registry classifiers.
+
+        Returns the failing check dict if blocked, or None when activation may proceed.
+        """
+        checksum = str(artifact_sha256 or "").strip().lower()
+        blocks = getattr(self, "_activation_blocks", None)
+        if not isinstance(blocks, dict):
+            blocks = {}
+            self._activation_blocks = blocks
+        blocks.pop(model_id, None)
+        if not checksum:
+            return None
+
+        from app.services import species_catalog_status as catalog_status_module
+
+        check = catalog_status_module.species_catalog_status.activation_check(checksum)
+        if check.get("verdict") != "ready":
+            blocks[model_id] = dict(check)
+            log.warning(
+                "Activation blocked by species catalogue structural check",
+                model_id=model_id,
+                model_sha256=checksum,
+                verdict=check.get("verdict"),
+            )
+            return check
+        return None
+
     def _activate_model_sync(self, model_id: str) -> bool:
         """Set a model as active."""
         if is_retired_model(model_id):
@@ -2456,18 +2494,20 @@ class ModelManager:
                         model_dir=str(Path(resolved["model_path"]).parent) if resolved else target_dir,
                     )
                     return False
+                artifact_sha256 = resolved.get("artifact_sha256") if resolved is not None else model_meta.get("sha256")
+                if self._enforce_catalogue_activation_check(model_id, artifact_sha256) is not None:
+                    return False
             self._save_active_model_id(model_id)
             return True
 
         # 2. Special case for mobilenet_v2_birds (default model)
         if model_id == "mobilenet_v2_birds":
-            # Check legacy flat files in MODELS_DIR
-            if os.path.exists(os.path.join(MODELS_DIR, "model.tflite")):
-                self._save_active_model_id(model_id)
-                return True
-
-            # Check bundled assets
-            if os.path.exists(os.path.join(BUNDLED_MODELS_DIR, "model.tflite")):
+            model_meta = self._get_registry_model_meta(model_id) or {}
+            if os.path.exists(os.path.join(MODELS_DIR, "model.tflite")) or os.path.exists(
+                os.path.join(BUNDLED_MODELS_DIR, "model.tflite")
+            ):
+                if self._enforce_catalogue_activation_check(model_id, model_meta.get("sha256")) is not None:
+                    return False
                 self._save_active_model_id(model_id)
                 return True
 
