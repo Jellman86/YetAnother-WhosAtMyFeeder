@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { _ } from 'svelte-i18n';
+    import { _, locale } from 'svelte-i18n';
     import { fetchSpeciesLineage, fetchTaxonLineage, type Taxon } from '../api/taxonomy';
     import { buildLineageLadder } from '../taxonomy/lineage-model';
     import { currentNamingStyle } from '../taxonomy/naming-style';
@@ -195,9 +195,12 @@
             {/each}
         </ol>
         {#if ladder.coarserRank}
+            {@const coarseLabel = ($locale ?? 'en').split('-')[0].toLowerCase() === 'de'
+                ? rankLabel(ladder.coarserRank)
+                : rankLabel(ladder.coarserRank).toLocaleLowerCase($locale ?? undefined)}
             <p class="text-xs text-muted" data-taxonomy-coarser-rank>
                 {$_('taxonomy.coarser_rank_note', {
-                    values: { rank: rankLabel(ladder.coarserRank).toLowerCase() },
+                    values: { rank: coarseLabel },
                     default: 'Identified to {rank}; finer ranks are not determined.'
                 })}
             </p>

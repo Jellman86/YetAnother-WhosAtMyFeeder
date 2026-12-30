@@ -208,3 +208,162 @@ def test_coarser_than_species_lineage_lookup_resolves_explicit_rank_and_disambig
     assert mammal_class.status_code == 200
     assert mammal_class.json()["lineage"][-1]["rank"] == "class"
     assert mammal_class.json()["lineage"][-1]["scientific_name"] == "Mammalia"
+
+
+def test_search_caches_normalized_index_and_invalidates_on_catalogue_changes(rich_seed, monkeypatch):
+    tree = TaxonomyTree(rich_seed)
+    dunnock_id = _id(rich_seed, "Prunella modularis")
+    builds = 0
+    original_build = TaxonomyTree._build_search_index
+
+    def counting_build(connection, language):
+        nonlocal builds
+        builds += 1
+        return original_build(connection, language)
+
+    monkeypatch.setattr(TaxonomyTree, "_build_search_index", staticmethod(counting_build))
+
+    # First query builds the index once; repeated queries in the same language reuse it.
+    first = tree.search("Dunnock", language="en")
+    second = tree.search("Prunella", language="en", root_id=_id(rich_seed, "Aves"))
+    assert first.hits[0].taxon.taxon_id == dunnock_id
+    assert second.hits
+    assert builds == 1
+
+    # Inserting an owner override invalidates the cached index automatically.
+    with sqlite3.connect(rich_seed) as db:
+        db.execute(
+            "INSERT INTO species_name_overrides (species_id, language_tag, name) VALUES (?, 'en', 'Hedge Accentor')",
+            (dunnock_id,),
+        )
+    after_insert = tree.search("Hedge Accentor", language="en")
+    assert after_insert.hits and after_insert.hits[0].taxon.taxon_id == dunnock_id
+    assert builds == 2
+
+    # Updating the override in place to a same-length string still invalidates cleanly.
+    with sqlite3.connect(rich_seed) as db:
+        db.execute(
+            "UPDATE species_name_overrides SET name = 'Briar Accentor' WHERE species_id = ? AND language_tag = 'en'",
+            (dunnock_id,),
+        )
+    after_update = tree.search("Briar Accentor", language="en")
+    assert after_update.hits and after_update.hits[0].taxon.taxon_id == dunnock_id
+    assert builds == 3
+
+
+def test_cached_search_stays_fast_on_large_catalogue(tmp_path):
+    import time
+
+    db_path = tmp_path / "large_catalog.db"
+    with sqlite3.connect(db_path) as db:
+        db.executescript(
+            """
+            CREATE TABLE species (
+                species_id INTEGER PRIMARY KEY,
+                rank TEXT NOT NULL,
+                status TEXT NOT NULL,
+                parent_species_id INTEGER,
+                sequence INTEGER
+            );
+            CREATE TABLE species_concepts (
+                id INTEGER PRIMARY KEY,
+                species_id INTEGER NOT NULL,
+                provider TEXT NOT NULL,
+                provider_taxon_id TEXT NOT NULL,
+                source_release TEXT NOT NULL,
+                scientific_name TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'accepted',
+                authorship TEXT
+            );
+            CREATE TABLE species_names (
+                id INTEGER PRIMARY KEY,
+                species_id INTEGER NOT NULL,
+                language_tag TEXT NOT NULL,
+                name TEXT NOT NULL,
+                name_kind TEXT NOT NULL,
+                preferred INTEGER NOT NULL DEFAULT 0,
+                provider TEXT NOT NULL,
+                source_release TEXT NOT NULL
+            );
+            CREATE TABLE species_aliases (
+                id INTEGER PRIMARY KEY,
+                alias TEXT NOT NULL,
+                alias_kind TEXT NOT NULL,
+                species_id INTEGER,
+                resolution TEXT NOT NULL,
+                source TEXT NOT NULL
+            );
+            CREATE TABLE species_name_overrides (
+                id INTEGER PRIMARY KEY,
+                species_id INTEGER NOT NULL,
+                language_tag TEXT NOT NULL,
+                name TEXT NOT NULL
+            );
+            """
+        )
+        # 1 kingdom -> 1 phylum -> 1 class -> 10 orders -> 100 families -> 500 genera -> 5,000 species.
+        species_rows = [
+            (1, "kingdom", "accepted", None, 1),
+            (2, "phylum", "accepted", 1, 1),
+            (3, "class", "accepted", 2, 1),
+        ]
+        concept_rows = [
+            (1, "catalogue-of-life", "1", "1", "Animalia"),
+            (2, "catalogue-of-life", "2", "1", "Chordata"),
+            (3, "catalogue-of-life", "3", "1", "Aves"),
+        ]
+        name_rows = []
+        next_id = 10
+        order_ids = []
+        for o in range(10):
+            oid = next_id
+            next_id += 1
+            order_ids.append(oid)
+            species_rows.append((oid, "order", "accepted", 3, o + 1))
+            concept_rows.append((oid, "ioc-world-bird-list", f"o{o}", "14.2", f"Orderform{o}es"))
+        family_ids = []
+        for f in range(100):
+            fid = next_id
+            next_id += 1
+            family_ids.append(fid)
+            species_rows.append((fid, "family", "accepted", order_ids[f % 10], f + 1))
+            concept_rows.append((fid, "ioc-world-bird-list", f"f{f}", "14.2", f"Famili{f}dae"))
+            name_rows.append((fid, "en", f"Songbirds Group {f}", "vernacular", 1, "ioc-world-bird-list", "14.2"))
+        genus_ids = []
+        for g in range(500):
+            gid = next_id
+            next_id += 1
+            genus_ids.append(gid)
+            species_rows.append((gid, "genus", "accepted", family_ids[g % 100], g + 1))
+            concept_rows.append((gid, "ioc-world-bird-list", f"g{g}", "14.2", f"Genusalpha{g}"))
+        for s in range(5000):
+            sid = next_id
+            next_id += 1
+            species_rows.append((sid, "species", "accepted", genus_ids[s % 500], s + 1))
+            concept_rows.append((sid, "ioc-world-bird-list", f"s{s}", "14.2", f"Genusalpha{s % 500} sp{s}"))
+            name_rows.append((sid, "en", f"Painted Finch {s}", "vernacular", 1, "ioc-world-bird-list", "14.2"))
+        db.executemany("INSERT INTO species VALUES (?, ?, ?, ?, ?)", species_rows)
+        db.executemany(
+            "INSERT INTO species_concepts (species_id, provider, provider_taxon_id, source_release, scientific_name)"
+            " VALUES (?, ?, ?, ?, ?)",
+            concept_rows,
+        )
+        db.executemany(
+            "INSERT INTO species_names (species_id, language_tag, name, name_kind, preferred, provider, source_release)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            name_rows,
+        )
+
+    tree = TaxonomyTree(db_path)
+    # Warm the cache once.
+    warm = tree.search("Painted Finch 42", language="en", root_id=3)
+    assert warm.hits and warm.hits[0].taxon.scientific_name == "Genusalpha42 sp42"
+
+    # Subsequent broad and narrow queries must stay fast (well under 50ms each).
+    start = time.perf_counter()
+    for query in ("a", "finch", "Genusalpha12", "Songbirds Group 7", "Aves", "Painted Finch 999") * 2:
+        res = tree.search(query, language="en", root_id=3, limit=15)
+        assert res.hits
+    elapsed_ms = (time.perf_counter() - start) * 1000.0
+    per_query_ms = elapsed_ms / 12
+    assert per_query_ms < 50.0, f"Expected cached search < 50ms/query, got {per_query_ms:.1f}ms"

@@ -48,7 +48,7 @@
   "no_reference_photo": "Нет эталонного фото",
   "this_animal": "это животное",
   "legend_path_animal": "Путь к этому животному",
-  "source_note_animal": "Классификация по таксономии SpeciesNet для животных сада. Показывает, как сгруппированы виды, а не когда они разошлись.",
+  "source_note_animal": "Классификация животных сада по SpeciesNet и Catalogue of Life (CC BY). Показывает, как сгруппированы виды, а не когда они разошлись.",
   "group_counts": "{total, plural, one {# вид} few {# вида} many {# видов} other {# вида}} в мире, замечено здесь: {seen}",
   "node_counts": "{total, plural, one {# вид} few {# вида} many {# видов} other {# вида}}, замечено здесь: {seen}",
   "legend_this_bird": "Эта птица",

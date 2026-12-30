@@ -48,7 +48,7 @@
   "no_reference_photo": "Nessuna foto di riferimento",
   "this_animal": "questo animale",
   "legend_path_animal": "Percorso fino a questo animale",
-  "source_note_animal": "Classificazione dalla tassonomia SpeciesNet per gli animali del giardino. Mostra come sono raggruppate le specie, non quando si sono separate.",
+  "source_note_animal": "Classificazione secondo SpeciesNet e il Catalogue of Life (CC BY) per gli animali del giardino. Mostra come sono raggruppate le specie, non quando si sono separate.",
   "group_counts": "{total, plural, one {# specie} other {# specie}} nel mondo, {seen} viste qui",
   "node_counts": "{total, plural, one {# specie} other {# specie}}, {seen} viste qui",
   "legend_this_bird": "Questo uccello",

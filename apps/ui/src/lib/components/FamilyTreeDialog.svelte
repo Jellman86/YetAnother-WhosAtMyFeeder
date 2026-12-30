@@ -85,6 +85,7 @@
     let searchNotice = $state<string | null>(null);
     let searchInput = $state<HTMLInputElement | null>(null);
     let searchBox = $state<HTMLElement | null>(null);
+    let lastSearchPointer = { x: -1, y: -1 };
     const highlightedNames = $derived(highlightedTaxon ? taxonNames(highlightedTaxon, style) : null);
 
     function setBranch(id: number, change: Partial<BranchState>): void {
@@ -147,6 +148,9 @@
         const controller = new AbortController();
         searchLoading = true;
         searchError = null;
+        searchResults = [];
+        searchTruncated = false;
+        activeResultIndex = -1;
         const timer = setTimeout(() => {
             fetchTaxonSearch(trimmed, { rootId: scopeRoot, limit: 15, signal: controller.signal })
                 .then((response) => {
@@ -164,7 +168,7 @@
                     searchLoading = false;
                     searchError = $_('taxonomy.search_failed', { default: 'Search could not load.' });
                 });
-        }, 150);
+        }, 250);
         return () => {
             clearTimeout(timer);
             controller.abort();
@@ -225,9 +229,31 @@
 
     async function returnToSelected(): Promise<void> {
         if (!current) return;
+        const ancestors = pathTaxa.slice(0, -1).map((taxon) => taxon.taxon_id);
+        const missing = ancestors.filter((id) => !expanded.has(id));
+        if (missing.length > 0) {
+            const nextExpanded = new Set(expanded);
+            for (const id of missing) nextExpanded.add(id);
+            expanded = nextExpanded;
+            await Promise.all(missing.map((id) => load(id)));
+            await tick();
+        }
         const targetNodeId = `taxon:${current.taxon_id}`;
         centreOnNode(targetNodeId);
         await focusNode(targetNodeId);
+    }
+
+    function moveSearchSelection(step: number): void {
+        if (searchLoading || searchResults.length === 0) return;
+        searchOpen = true;
+        const count = searchResults.length;
+        const base = activeResultIndex < 0 ? (step > 0 ? -1 : 0) : activeResultIndex;
+        activeResultIndex = (base + step + count) % count;
+        void tick().then(() => {
+            document
+                .getElementById(`family-tree-search-option-${activeResultIndex}`)
+                ?.scrollIntoView({ block: 'nearest' });
+        });
     }
 
     function onSearchKey(event: KeyboardEvent): void {
@@ -240,25 +266,25 @@
             return;
         }
         if (event.key === 'ArrowDown') {
-            if (searchResults.length > 0) {
+            if (!searchLoading && searchResults.length > 0) {
                 event.preventDefault();
-                searchOpen = true;
-                activeResultIndex = (activeResultIndex + 1) % searchResults.length;
+                moveSearchSelection(1);
             }
             return;
         }
         if (event.key === 'ArrowUp') {
-            if (searchResults.length > 0) {
+            if (!searchLoading && searchResults.length > 0) {
                 event.preventDefault();
-                searchOpen = true;
-                activeResultIndex = activeResultIndex <= 0 ? searchResults.length - 1 : activeResultIndex - 1;
+                moveSearchSelection(-1);
             }
             return;
         }
-        if (event.key === 'Enter' && searchOpen && searchResults.length > 0) {
+        if (event.key === 'Enter' && searchOpen) {
             event.preventDefault();
-            const chosen = searchResults[activeResultIndex >= 0 ? activeResultIndex : 0];
-            if (chosen) void revealSearchHit(chosen);
+            if (!searchLoading && searchResults.length > 0) {
+                const chosen = searchResults[activeResultIndex >= 0 ? activeResultIndex : 0];
+                if (chosen) void revealSearchHit(chosen);
+            }
         }
     }
 
@@ -294,15 +320,15 @@
 
     // Geometry in rem, drawn at the root size, so the tree grows with the reader's text size.
     let unit = $state(16);
-    const COLUMN = 17.5;
-    const ROW = 3.25;
+    const COLUMN = 18.5;
+    const ROW = 4.75;
     const JUNCTION = 1;
     // Room left of the root for its label, above the first row for the rank headings, and right
     // of the deepest tips for theirs.
-    const LEAD = 11;
-    const HEADING = 2.5;
-    const INSET = 1.5;
-    const TIP = 16;
+    const LEAD = 17;
+    const HEADING = 2.25;
+    const INSET = 2.6;
+    const TIP = 18;
     const RING = 8;
     const FAN_LABEL = 13;
 
@@ -392,6 +418,11 @@
             const entry = facts.get(taxon.taxon_id);
             const visits = entry?.state === 'ready' ? entry.facts.visits : 0;
             return visits > 0 ? $_('taxonomy.visits_count', { values: { count: visits }, default: '{count, plural, one {# visit} other {# visits}}' }) : null;
+        }
+        if ((taxon.seen_species ?? 0) === 0 && (taxon.seen_count ?? 0) > 0) {
+            const entry = facts.get(taxon.taxon_id);
+            const visits = entry?.state === 'ready' && entry.facts.visits > 0 ? entry.facts.visits : (taxon.seen_count ?? 0);
+            return $_('taxonomy.visits_count', { values: { count: visits }, default: '{count, plural, one {# visit} other {# visits}}' });
         }
         if (subject === 'animal') {
             return (taxon.seen_species ?? 0) > 0
@@ -712,7 +743,11 @@
                                                 aria-selected={isActive}
                                                 class="flex min-h-11 w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm transition-colors {isActive ? 'bg-surface-raised' : 'hover:bg-surface-raised'}"
                                                 onclick={() => void revealSearchHit(hit)}
-                                                onpointerenter={() => (activeResultIndex = index)}
+                                                onpointermove={(event) => {
+                                                    if (event.clientX === lastSearchPointer.x && event.clientY === lastSearchPointer.y) return;
+                                                    lastSearchPointer = { x: event.clientX, y: event.clientY };
+                                                    activeResultIndex = index;
+                                                }}
                                                 data-family-tree-search-option={hit.taxon.taxon_id}
                                             >
                                                 <span class="min-w-0 flex-1">
@@ -906,7 +941,7 @@
                             {#each columnHeadings as heading (heading.depth)}
                                 <text
                                     x={position({ depth: heading.depth, row: 0 }).x}
-                                    y={INSET * unit}
+                                    y={1.25 * unit}
                                     text-anchor="middle"
                                     class="fill-muted text-3xs font-semibold "
                                     aria-hidden="true"
@@ -960,8 +995,8 @@
                                 data-family-tree-highlighted={item.kind === 'taxon' && item.highlighted ? 'true' : undefined}
                             >
                                 {#if mode === 'tree'}
-                                    <!-- The whole row is the target, label and gap included, one 44px row tall. -->
-                                    <rect x={(before ? -16 : -0.9) * unit} y={(-ROW / 2) * unit} width={16.9 * unit} height={ROW * unit} class="fill-transparent" data-family-tree-hit />
+                                    <!-- The whole row is the target, label and gap included, at least 44px tall. -->
+                                    <rect x={(before ? -17 : -0.9) * unit} y={(-ROW / 2) * unit} width={17.9 * unit} height={ROW * unit} class="fill-transparent" data-family-tree-hit />
                                 {/if}
                                 <circle r={0.875 * unit} class="focus-ring fill-transparent stroke-accent-line" stroke-width="2" data-tree-anchor />
                                 <TaxonMarker marker={markerFor(item)} {unit} />
@@ -984,20 +1019,42 @@
                                 {#if item.kind === 'more'}
                                     <text x={labelX} y={0.3 * unit} text-anchor={before ? 'end' : 'start'} class="tree-label fill-muted text-xs font-medium ">{moreLabel(item.hidden)}</text>
                                 {:else if names}
-                                    <!-- The name above the branch, the second name or rank and the counts below it. -->
+                                    {@const hasSecondary = Boolean(names.secondary)}
+                                    {@const hasMeta = Boolean(counts) || heardHere(item.taxon)}
+                                    {@const isSeen = (item.taxon.seen_species ?? 0) > 0 || (item.taxon.seen_count ?? 0) > 0}
+                                    <!-- Primary name above the branch, scientific subtitle below it, and counts on a separate third line. -->
                                     <text
                                         x={labelX}
-                                        y={-0.4 * unit}
+                                        y={-0.45 * unit}
                                         text-anchor={before ? 'end' : 'start'}
                                         class="tree-label text-xs {item.current ? 'font-bold fill-strong ' : isHighlighted ? 'font-bold fill-accent-ink ' : 'font-semibold fill-strong '}"
                                         data-family-tree-label
                                     >{@render svgName(names.primary.parts)}</text>
-                                    <text
-                                        x={labelX}
-                                        y={1 * unit}
-                                        text-anchor={before ? 'end' : 'start'}
-                                        class="tree-label fill-muted text-3xs "
-                                    >{#if mode === 'fan'}<tspan class="font-semibold ">{rankLabel(item.taxon.rank)}</tspan>{:else if names.secondary}{@render svgName(names.secondary.parts)}{/if}{#if counts}{#if mode === 'fan' || names.secondary}<tspan>{' · '}</tspan>{/if}<tspan class="tabular-nums {item.kind === 'taxon' && (item.taxon.seen_species ?? 0) > 0 ? 'fill-status-ok ' : ''}">{counts}</tspan>{/if}{#if heardHere(item.taxon)}{#if mode === 'fan' || names.secondary || counts}<tspan>{' · '}</tspan>{/if}<tspan data-family-tree-heard>{$_('taxonomy.heard_word', { default: 'heard' })}</tspan>{/if}</text>
+                                    {#if mode === 'fan'}
+                                        <text
+                                            x={labelX}
+                                            y={0.9 * unit}
+                                            text-anchor={before ? 'end' : 'start'}
+                                            class="tree-label fill-muted text-3xs "
+                                        ><tspan class="font-semibold ">{rankLabel(item.taxon.rank)}</tspan>{#if counts}<tspan>{' · '}</tspan><tspan class="tabular-nums {isSeen ? 'fill-status-ok ' : ''}">{counts}</tspan>{/if}{#if heardHere(item.taxon)}<tspan>{' · '}</tspan><tspan data-family-tree-heard>{$_('taxonomy.heard_word', { default: 'heard' })}</tspan>{/if}</text>
+                                    {:else}
+                                        {#if hasSecondary}
+                                            <text
+                                                x={labelX}
+                                                y={0.85 * unit}
+                                                text-anchor={before ? 'end' : 'start'}
+                                                class="tree-label fill-muted text-3xs "
+                                            >{@render svgName(names.secondary!.parts)}</text>
+                                        {/if}
+                                        {#if hasMeta}
+                                            <text
+                                                x={labelX}
+                                                y={(hasSecondary ? 2.05 : 0.85) * unit}
+                                                text-anchor={before ? 'end' : 'start'}
+                                                class="tree-label fill-muted text-3xs "
+                                            >{#if counts}<tspan class="tabular-nums {isSeen ? 'fill-status-ok ' : ''}">{counts}</tspan>{/if}{#if heardHere(item.taxon)}{#if counts}<tspan>{' · '}</tspan>{/if}<tspan data-family-tree-heard>{$_('taxonomy.heard_word', { default: 'heard' })}</tspan>{/if}</text>
+                                        {/if}
+                                    {/if}
                                 {/if}
                             </g>
                         {/each}
@@ -1011,7 +1068,7 @@
                 <span class="mr-2 font-semibold text-status-attention">{$_('taxonomy.branch_failed', { default: 'Part of the tree could not load. Open it again to retry.' })}</span>
             {/if}
             {subject === 'animal'
-                ? $_('taxonomy.source_note_animal', { default: 'Classification from the SpeciesNet taxonomy for Garden animals. It shows how species are grouped, not when they diverged.' })
+                ? $_('taxonomy.source_note_animal', { default: 'Classification from SpeciesNet and the Catalogue of Life (CC BY) for Garden animals. It shows how species are grouped, not when they diverged.' })
                 : $_('taxonomy.source_note', { default: 'Classification from the IOC World Bird List for birds and the Catalogue of Life above them. It shows how species are grouped, not when they diverged.' })}
         </div>
     </div>

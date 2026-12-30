@@ -48,7 +48,7 @@
   "no_reference_photo": "Kein Referenzfoto",
   "this_animal": "dieses Tier",
   "legend_path_animal": "Pfad zu diesem Tier",
-  "source_note_animal": "Klassifikation aus der SpeciesNet-Taxonomie für Gartentiere. Sie zeigt, wie Arten gruppiert sind, nicht wann sie sich getrennt haben.",
+  "source_note_animal": "Systematik nach SpeciesNet und dem Catalogue of Life (CC BY) für Gartentiere. Sie zeigt, wie Arten gruppiert sind, nicht wann sie sich getrennt haben.",
   "group_counts": "{total, plural, one {# Art} other {# Arten}} weltweit, {seen} hier gesehen",
   "node_counts": "{total, plural, one {# Art} other {# Arten}}, {seen} hier gesehen",
   "legend_this_bird": "Dieser Vogel",

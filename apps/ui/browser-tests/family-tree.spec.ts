@@ -98,6 +98,10 @@ interface Options {
     /** Answer the facts route with a server error until this many requests have failed. */
     factsFailures?: number;
     conservation?: string | null;
+    /** Optional override for /api/taxonomy/search responses in a test. */
+    searchHandler?: (q: string) => Promise<{ results: Array<{ taxon: Taxon; matched_name: string; matched_kind: 'common' | 'scientific' | 'synonym' }>; truncated: boolean }>;
+    /** Optional localized Class/Order names and realistic counts for layout geometry tests. */
+    localizedTree?: { className: string; orderName: string; familyName: string; classSpecies: number; orderSpecies: number; seenSpecies: number };
 }
 
 async function prepare(page: Page, path = '/browser-tests/family-tree.html', familyName = 'Accentors', shuffle = false, options: Options = {}) {
@@ -140,7 +144,12 @@ async function prepare(page: Page, path = '/browser-tests/family-tree.html', fam
             return route.fulfill({ json: { taxon_id: Number(names[1]), names: own, languages: new Set(own.map((n) => n.language)).size, truncated: false } });
         }
         if (url.pathname === '/api/taxonomy/search') {
-            const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+            const q = (url.searchParams.get('q') ?? '').trim();
+            if (options.searchHandler) {
+                const payload = await options.searchHandler(q);
+                return route.fulfill({ json: { query: q, ...payload } });
+            }
+            const qLower = q.toLowerCase();
             const pigeonGenus = t(61, 'genus', 'Columba', null, 60, 35, 1, 3);
             const woodPigeon = t(62, 'species', 'Columba palumbus', 'Common Wood Pigeon', 61, 1, 1, 3);
             const pool: Array<{ taxon: Taxon; terms: Array<{ text: string; kind: 'common' | 'scientific' | 'synonym' }> }> = [
@@ -168,11 +177,11 @@ async function prepare(page: Page, path = '/browser-tests/family-tree.html', fam
             ];
             const results = pool
                 .map((entry) => {
-                    const hit = entry.terms.find((term) => term.text.toLowerCase().includes(q));
+                    const hit = entry.terms.find((term) => term.text.toLowerCase().includes(qLower));
                     return hit ? { taxon: entry.taxon, matched_name: hit.text, matched_kind: hit.kind } : null;
                 })
                 .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
-            return route.fulfill({ json: { query: q, results, truncated: false } });
+            return route.fulfill({ json: { query: qLower, results, truncated: false } });
         }
         const lineageById = url.pathname.match(/^\/api\/taxonomy\/(\d+)\/lineage$/);
         if (lineageById) {
@@ -194,6 +203,19 @@ async function prepare(page: Page, path = '/browser-tests/family-tree.html', fam
             if (requestedName === 'Prunellidae' && requestedRank === 'family') {
                 return route.fulfill({ json: { lineage: lineage.slice(0, 6) } });
             }
+            if (requestedName === 'Mustelidae' && requestedRank === 'family') {
+                return route.fulfill({
+                    json: {
+                        lineage: [
+                            t(1, 'kingdom', 'Animalia', 'Animals', null, 3539, 0, 4),
+                            t(2, 'phylum', 'Chordata', 'Chordates', 1, 3539, 0, 4),
+                            t(70, 'class', 'Mammalia', 'Mammals', 2, 600, 0, 4),
+                            t(71, 'order', 'Carnivora', 'Carnivores', 70, 120, 0, 4),
+                            t(76, 'family', 'Mustelidae', 'Weasels, Badgers, Otters', 71, 60, 0, 4)
+                        ]
+                    }
+                });
+            }
             if (requestedName === 'Mammalia' && requestedRank === 'class') {
                 return route.fulfill({ json: { lineage: animalLineage.slice(0, 3) } });
             }
@@ -213,7 +235,20 @@ async function prepare(page: Page, path = '/browser-tests/family-tree.html', fam
             }
             if (requestedName === 'Vulpes vulpes') return route.fulfill({ json: { lineage: animalLineage } });
             if (requestedName !== 'Prunella modularis') return route.fulfill({ status: 404, json: { detail: 'Species not in the catalogue' } });
-            const named = lineage.map((taxon) => (taxon.rank === 'family' ? { ...taxon, name: familyName } : taxon));
+            const named = lineage.map((taxon) => {
+                if (options.localizedTree) {
+                    if (taxon.rank === 'class') {
+                        return { ...taxon, name: options.localizedTree.className, species_count: options.localizedTree.classSpecies, seen_species: options.localizedTree.seenSpecies };
+                    }
+                    if (taxon.rank === 'order') {
+                        return { ...taxon, name: options.localizedTree.orderName, species_count: options.localizedTree.orderSpecies, seen_species: options.localizedTree.seenSpecies };
+                    }
+                    if (taxon.rank === 'family') {
+                        return { ...taxon, name: options.localizedTree.familyName };
+                    }
+                }
+                return taxon.rank === 'family' ? { ...taxon, name: familyName } : taxon;
+            });
             // A source that lists ranks out of order must still read from the top down.
             return route.fulfill({ json: { lineage: shuffle ? [named[7], named[2], named[4], named[0], named[6], named[3], named[5], named[1]] : named } });
         }
@@ -226,7 +261,25 @@ async function prepare(page: Page, path = '/browser-tests/family-tree.html', fam
             if (parentId === 61) {
                 return route.fulfill({ json: { parent_id: 61, children: [t(62, 'species', 'Columba palumbus', 'Common Wood Pigeon', 61, 1, 1, 3)] } });
             }
-            return route.fulfill({ json: { parent_id: parentId, children: children[parentId] ?? [] } });
+            if (parentId === 71 && options.facts?.[76]) {
+                return route.fulfill({ json: { parent_id: 71, children: [t(76, 'family', 'Mustelidae', 'Weasels, Badgers, Otters', 71, 60, 0, 4)] } });
+            }
+            if (parentId === 76) {
+                return route.fulfill({ json: { parent_id: 76, children: [] } });
+            }
+            const baseChildren = children[parentId] ?? [];
+            const localizedChildren = options.localizedTree
+                ? baseChildren.map((child) => {
+                      if (child.taxon_id === 20) {
+                          return { ...child, name: options.localizedTree!.orderName, species_count: options.localizedTree!.orderSpecies, seen_species: options.localizedTree!.seenSpecies };
+                      }
+                      if (child.taxon_id === 30) {
+                          return { ...child, name: options.localizedTree!.familyName };
+                      }
+                      return child;
+                  })
+                : baseChildren;
+            return route.fulfill({ json: { parent_id: parentId, children: localizedChildren } });
         }
         throw new Error(`Unexpected family tree fixture request: ${url}`);
     });
@@ -594,7 +647,9 @@ test('a Garden animal gets the same tree with its own Garden visits and no world
     await expect(card).toHaveCount(0);
     await svg.locator('[data-family-tree-node="72"]').hover();
     await expect(card.locator('[data-taxon-card-caption]')).toHaveText('Your photo of Red Fox');
-    await expect(page.locator('[data-family-tree] [data-family-tree-source]')).toContainText('SpeciesNet taxonomy');
+    const sourceNote = page.locator('[data-family-tree] [data-family-tree-source]');
+    await expect(sourceNote).toContainText('SpeciesNet');
+    await expect(sourceNote).toContainText('Catalogue of Life (CC BY)');
     expect(errors).toEqual([]);
 });
 
@@ -905,4 +960,222 @@ test('in-tree search works in the 320px mobile outline layout without horizontal
     const overflow = await dialog.evaluate((el) => el.scrollWidth - el.clientWidth);
     expect(overflow).toBeLessThanOrEqual(1);
     expect(errors).toEqual([]);
+});
+
+test('coarse Garden family record shows its visit count instead of None seen here in card and tree', async ({ page }) => {
+    const coarseFacts = {
+        ...defaultFacts(),
+        70: seen(70, 'class', 4, 0, FIRST, LAST, null, null, ['garden']),
+        71: seen(71, 'order', 4, 0, FIRST, LAST, null, null, ['garden']),
+        76: seen(76, 'family', 4, 0, FIRST, LAST, null, null, ['garden'])
+    };
+    const { errors } = await prepare(page, '/browser-tests/family-tree.html?name=Mustelidae&rank=family&subject=animal', 'Accentors', false, {
+        facts: coarseFacts
+    });
+    const card = page.locator('[data-taxonomy-lineage]');
+    await card.getByRole('button', { name: /Weasels, Badgers, Otters/ }).click();
+    const popover = page.locator('[data-taxon-card]');
+    await expect(popover.locator('[data-taxon-card-seen]')).toHaveText('4 visits');
+    await expect(popover).not.toContainText('None seen here');
+    await page.keyboard.press('Escape');
+
+    await page.getByRole('button', { name: 'Open the family tree' }).click();
+    const dialog = page.locator('[data-family-tree]');
+    await expect(dialog.getByRole('treeitem', { name: /Weasels, Badgers, Otters.*4 visits/ })).toHaveCount(1);
+    expect(errors).toEqual([]);
+});
+
+test('pressing Enter while a second search query is still loading does not jump to the previous result', async ({ page }) => {
+    let releaseSecondSearch: () => void = () => {};
+    const secondSearchReady = new Promise<void>((resolve) => {
+        releaseSecondSearch = resolve;
+    });
+    let secondSearchStartedResolve: () => void = () => {};
+    const secondSearchStarted = new Promise<void>((resolve) => {
+        secondSearchStartedResolve = resolve;
+    });
+
+    const woodPigeon = t(62, 'species', 'Columba palumbus', 'Common Wood Pigeon', 61, 1, 1, 3);
+    const { errors } = await prepare(page, undefined, 'Accentors', false, {
+        searchHandler: async (q) => {
+            if (q.toLowerCase().includes('wood')) {
+                return { results: [{ taxon: woodPigeon, matched_name: 'Common Wood Pigeon', matched_kind: 'common' }], truncated: false };
+            }
+            secondSearchStartedResolve();
+            await secondSearchReady;
+            return { results: [{ taxon: columbidae[0], matched_name: 'Pigeons, Doves', matched_kind: 'common' }], truncated: false };
+        }
+    });
+
+    await page.getByRole('button', { name: 'Open the family tree' }).click();
+    const dialog = page.locator('[data-family-tree]');
+    const input = dialog.locator('[data-family-tree-search-input]');
+
+    await input.fill('Wood Pigeon');
+    await expect(dialog.locator('[data-family-tree-search-option="62"]')).toBeVisible();
+
+    // Type a second query and press Enter while its response is in flight: must NOT select Wood Pigeon (62).
+    await input.fill('Pigeons');
+    await secondSearchStarted;
+    await input.press('Enter');
+    await expect(dialog.locator('[data-family-tree-highlight-bar]')).toHaveCount(0);
+    await expect(dialog.locator('[data-family-tree-node="62"]')).toHaveCount(0);
+
+    // Once the second query resolves, Enter highlights Columbidae (60) instead.
+    releaseSecondSearch();
+    await expect(dialog.locator('[data-family-tree-search-option="60"]')).toBeVisible();
+    await input.press('Enter');
+    await expect(dialog.locator('[data-family-tree-highlight-bar]')).toContainText('Pigeons, Doves');
+    expect(errors).toEqual([]);
+});
+
+test('arrow-key navigation scrolls the active search option into view inside a 15-result list', async ({ page }) => {
+    const many = Array.from({ length: 15 }, (_, index) => ({
+        taxon: t(500 + index, 'species', `Prunella specimen${index}`, `Accentor Species ${index + 1}`, 40, 1, 0, 0),
+        matched_name: `Accentor Species ${index + 1}`,
+        matched_kind: 'common' as const
+    }));
+    const { errors } = await prepare(page, undefined, 'Accentors', false, {
+        searchHandler: async () => ({ results: many, truncated: true })
+    });
+
+    await page.getByRole('button', { name: 'Open the family tree' }).click();
+    const dialog = page.locator('[data-family-tree]');
+    const input = dialog.locator('[data-family-tree-search-input]');
+    await input.fill('Accentor');
+    const listbox = dialog.locator('[data-family-tree-search-results]');
+    await expect(dialog.locator('[data-family-tree-search-option="514"]')).toBeAttached();
+
+    for (let step = 0; step < 11; step += 1) {
+        await input.press('ArrowDown');
+    }
+
+    const active = dialog.locator('#family-tree-search-option-11');
+    await expect(active).toHaveAttribute('aria-selected', 'true');
+    const metrics = await Promise.all([
+        listbox.evaluate((el) => ({ scrollTop: el.scrollTop, rect: el.getBoundingClientRect() })),
+        active.evaluate((el) => el.getBoundingClientRect())
+    ]);
+    expect(metrics[0].scrollTop).toBeGreaterThan(0);
+    expect(metrics[1].top).toBeGreaterThanOrEqual(metrics[0].rect.top - 1);
+    expect(metrics[1].bottom).toBeLessThanOrEqual(metrics[0].rect.bottom + 1);
+    expect(errors).toEqual([]);
+});
+
+test('Back to selected bird re-expands its collapsed branch before focusing it', async ({ page }) => {
+    const { errors } = await prepare(page);
+    await page.getByRole('button', { name: 'Open the family tree' }).click();
+    const dialog = page.locator('[data-family-tree]');
+    const svg = dialog.locator('[data-family-tree-svg="tree"]');
+    const input = dialog.locator('[data-family-tree-search-input]');
+
+    await input.fill('Wood Pigeon');
+    await dialog.locator('[data-family-tree-search-option="62"]').click();
+    await expect(svg.locator('[data-family-tree-node="62"]')).toHaveAttribute('data-family-tree-highlighted', 'true');
+
+    // Collapse Passeriformes (20) so Dunnock (50) is hidden, then click Back to Dunnock.
+    await svg.locator('[data-family-tree-node="20"]').click();
+    await expect(svg.locator('[data-family-tree-node="50"]')).toHaveCount(0);
+
+    await dialog.locator('[data-family-tree-return-current]').click();
+    await expect(svg.locator('[data-family-tree-node="50"]')).toHaveCount(1);
+    await expect(svg.locator('[data-family-tree-node="50"]')).toBeFocused();
+    expect(errors).toEqual([]);
+});
+
+test('German coarser-rank note keeps the rank noun capitalized', async ({ page }) => {
+    const { errors } = await prepare(page, '/browser-tests/family-tree.html?name=Prunellidae&rank=family&lang=de');
+    await expect(page.locator('[data-taxonomy-coarser-rank]')).toContainText('Bis zum Rang Familie bestimmt');
+    expect(errors).toEqual([]);
+});
+
+test('tree column labels never overlap adjacent columns or clip on the left edge in EN, DE, and RU', async ({ page }) => {
+    const locales = [
+        { lang: 'en', className: 'Birds', orderName: 'Perching Birds', familyName: 'Accentors' },
+        { lang: 'de', className: 'Vögel', orderName: 'Sperlingsvögel', familyName: 'Braunellen' },
+        { lang: 'ru', className: 'Птицы', orderName: 'Воробьинообразные', familyName: 'Завирушковые' }
+    ];
+    for (const loc of locales) {
+        const { errors } = await prepare(page, `/browser-tests/family-tree.html?lang=${loc.lang}`, loc.familyName, false, {
+            localizedTree: {
+                className: loc.className,
+                orderName: loc.orderName,
+                familyName: loc.familyName,
+                classSpecies: 11276,
+                orderSpecies: 6719,
+                seenSpecies: 35
+            }
+        });
+        await page.locator('[data-taxonomy-open-tree]').click();
+        const svg = page.locator('[data-family-tree-svg="tree"]');
+        await expect(svg).toBeVisible();
+
+        const geometry = await svg.evaluate((svgEl) => {
+            const svgRect = svgEl.getBoundingClientRect();
+            const nodes = [...svgEl.querySelectorAll<SVGGElement>('[data-family-tree-node]')].map((group) => {
+                const id = group.dataset.familyTreeNode ?? '';
+                const level = Number(group.getAttribute('aria-level') ?? '0');
+                const anchor = group.querySelector('[data-tree-anchor]')?.getBoundingClientRect();
+                const texts = [...group.querySelectorAll('text')].map((textEl) => {
+                    const r = textEl.getBoundingClientRect();
+                    return { text: textEl.textContent ?? '', left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+                });
+                return {
+                    id,
+                    level,
+                    anchor: anchor ? { left: anchor.left, right: anchor.right, top: anchor.top, bottom: anchor.bottom } : null,
+                    texts
+                };
+            });
+            return {
+                svg: { left: svgRect.left, right: svgRect.right, top: svgRect.top, bottom: svgRect.bottom },
+                nodes
+            };
+        });
+
+        for (const node of geometry.nodes) {
+            for (const text of node.texts) {
+                expect(text.left, `${loc.lang} node ${node.id} "${text.text}" clipped on left`).toBeGreaterThanOrEqual(geometry.svg.left - 0.5);
+                expect(text.top, `${loc.lang} node ${node.id} "${text.text}" clipped on top`).toBeGreaterThanOrEqual(geometry.svg.top - 0.5);
+                expect(text.bottom, `${loc.lang} node ${node.id} "${text.text}" clipped on bottom`).toBeLessThanOrEqual(geometry.svg.bottom + 0.5);
+            }
+            // Check lines within a single node do not overlap each other vertically.
+            for (let i = 0; i < node.texts.length; i += 1) {
+                for (let j = i + 1; j < node.texts.length; j += 1) {
+                    const a = node.texts[i];
+                    const b = node.texts[j];
+                    const vOverlap = a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+                    expect(vOverlap, `${loc.lang} node ${node.id} lines "${a.text}" and "${b.text}" overlap`).toBe(false);
+                }
+            }
+        }
+
+        // Check no node's text overlaps any other node's anchor or text.
+        for (let i = 0; i < geometry.nodes.length; i += 1) {
+            const a = geometry.nodes[i];
+            for (let j = 0; j < geometry.nodes.length; j += 1) {
+                if (i === j) continue;
+                const b = geometry.nodes[j];
+                for (const text of a.texts) {
+                    if (b.anchor) {
+                        const hitsAnchor =
+                            text.left < b.anchor.right - 1 &&
+                            b.anchor.left < text.right - 1 &&
+                            text.top < b.anchor.bottom - 1 &&
+                            b.anchor.top < text.bottom - 1;
+                        expect(hitsAnchor, `${loc.lang} "${text.text}" overlaps anchor of node ${b.id}`).toBe(false);
+                    }
+                    for (const otherText of b.texts) {
+                        const hitsText =
+                            text.left < otherText.right - 1 &&
+                            otherText.left < text.right - 1 &&
+                            text.top < otherText.bottom - 1 &&
+                            otherText.top < text.bottom - 1;
+                        expect(hitsText, `${loc.lang} "${text.text}" overlaps "${otherText.text}"`).toBe(false);
+                    }
+                }
+            }
+        }
+        expect(errors).toEqual([]);
+    }
 });

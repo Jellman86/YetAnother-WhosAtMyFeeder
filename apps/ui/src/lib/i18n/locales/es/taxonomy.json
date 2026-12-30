@@ -48,7 +48,7 @@
   "no_reference_photo": "Sin foto de referencia",
   "this_animal": "este animal",
   "legend_path_animal": "Ruta hasta este animal",
-  "source_note_animal": "Clasificación de la taxonomía de SpeciesNet para los animales del jardín. Muestra cómo se agrupan las especies, no cuándo divergieron.",
+  "source_note_animal": "Clasificación de SpeciesNet y del Catalogue of Life (CC BY) para los animales del jardín. Muestra cómo se agrupan las especies, no cuándo divergieron.",
   "group_counts": "{total, plural, one {# especie} other {# especies}} en el mundo, {seen} vistas aquí",
   "node_counts": "{total, plural, one {# especie} other {# especies}}, {seen} vistas aquí",
   "legend_this_bird": "Esta ave",

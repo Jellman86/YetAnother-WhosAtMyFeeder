@@ -444,3 +444,31 @@ async def test_garden_animal_names_reach_the_tree_cased_as_the_garden_record_sho
     assert (photo["name"], photo["scientific_name"]) == ("Red Fox", "Vulpes vulpes")
     other = (await get(f"/api/taxonomy/{fox}/names", lang="fr")).json()["names"]
     assert [(n["language"], n["name"]) for n in other] == [("de", "rotfuchs"), ("en", "Red Fox")]
+
+
+@pytest.mark.asyncio
+async def test_coarse_garden_family_record_keeps_visits_without_inflating_species_seen(catalogue, reader, snapshots):
+    # A confirmed Garden capture identified only to family rank (Canidae) must count its visits and
+    # keep its own saved crop without counting the family itself as a seen species.
+    canidae = _id(catalogue, "Canidae")
+    carnivora = _id(catalogue, "Carnivora")
+    fox = _id(catalogue, "Vulpes vulpes")
+    for idx in range(4):
+        await add_garden(f"{idx + 1:x}" * 32, canidae, "confirmed", RECENT - timedelta(hours=idx * 2), crop=(idx == 0))
+
+    before = await facts(canidae, carnivora)
+    assert before[canidae]["visits"] == 4
+    assert before[canidae]["species_seen"] == 0
+    assert before[canidae]["sources"] == ["garden"]
+    assert before[canidae]["photo"] is not None
+    assert before[carnivora]["visits"] == 4
+    assert before[carnivora]["species_seen"] == 0
+
+    # Once a species-level Red Fox capture is added beneath Canidae, species_seen becomes 1 while visits totals 5.
+    taxon_facts.taxon_facts_service.clear()
+    await add_garden("f" * 32, fox, "confirmed", RECENT + timedelta(hours=2), crop=False)
+    after = await facts(canidae, carnivora)
+    assert after[canidae]["visits"] == 5
+    assert after[canidae]["species_seen"] == 1
+    assert after[carnivora]["visits"] == 5
+    assert after[carnivora]["species_seen"] == 1

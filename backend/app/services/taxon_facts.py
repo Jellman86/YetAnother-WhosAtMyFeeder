@@ -152,23 +152,36 @@ def _ordinal(value: Optional[datetime]) -> float:
 
 
 def roll_up(
-    records: Mapping[int, SpeciesRecord], members_by_taxon: Mapping[int, Iterable[int]]
+    records: Mapping[int, SpeciesRecord],
+    members_by_taxon: Mapping[int, Iterable[int]],
+    *,
+    species_ranks: Optional[Mapping[int, str]] = None,
 ) -> dict[int, TaxonRecord]:
-    """Each taxon's facts over the species beneath it. A taxon with nothing recorded beneath it is left out."""
+    """Each taxon's facts over the taxa beneath it. A taxon with nothing recorded beneath it is left out.
+
+    Coarser-than-species captures contribute visits and crops without inflating ``species_seen`` when
+    ``species_ranks`` is supplied.
+    """
     rolled: dict[int, TaxonRecord] = {}
     for taxon_id, members in members_by_taxon.items():
-        beneath = [records[species_id] for species_id in set(members) if species_id in records]
-        if not beneath:
+        member_ids = [species_id for species_id in set(members) if species_id in records]
+        if not member_ids:
             continue
+        beneath = [records[species_id] for species_id in member_ids]
         rolled[taxon_id] = TaxonRecord(
             visits=sum(record.visits for record in beneath),
-            species_seen=sum(1 for record in beneath if record.visits > 0),
+            species_seen=sum(
+                1
+                for species_id in member_ids
+                if records[species_id].visits > 0
+                and (species_ranks is None or species_ranks.get(species_id) == "species")
+            ),
             first_seen=_earliest(*(record.first_seen for record in beneath)),
             last_seen=_latest(*(record.last_seen for record in beneath)),
             heard=sum(record.heard for record in beneath),
             last_heard=_latest(*(record.last_heard for record in beneath)),
             sources=tuple(source for source in SOURCES if any(source in record.sources for record in beneath)),
-            members=ordered_members(records, members),
+            members=ordered_members(records, member_ids),
         )
     return rolled
 
@@ -282,8 +295,10 @@ class TaxonFactsService:
             },
             heard={key: HeardSpan(count, _stamp(last)) for key, (count, last) in heard.items()},
         )
-        members = await asyncio.to_thread(taxonomy_tree.members_by_taxon, list(records))
-        return _Snapshot(records=records, rolled=roll_up(records, members))
+        record_ids = list(records)
+        members = await asyncio.to_thread(taxonomy_tree.members_by_taxon, record_ids)
+        species_ranks = await asyncio.to_thread(taxonomy_tree.ranks, record_ids)
+        return _Snapshot(records=records, rolled=roll_up(records, members, species_ranks=species_ranks))
 
     async def _photographs(self, scope: ReaderScope, species_ids: list[int]) -> dict[int, Optional[TaxonPhoto]]:
         """Each species' newest stored crop this reader may load: a camera crop or a Garden crop, whichever is newer."""

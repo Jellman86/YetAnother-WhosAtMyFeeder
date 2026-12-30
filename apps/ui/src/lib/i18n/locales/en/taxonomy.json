@@ -48,7 +48,7 @@
   "no_reference_photo": "No reference photo",
   "this_animal": "this animal",
   "legend_path_animal": "Path to this animal",
-  "source_note_animal": "Classification from the SpeciesNet taxonomy for Garden animals. It shows how species are grouped, not when they diverged.",
+  "source_note_animal": "Classification from SpeciesNet and the Catalogue of Life (CC BY) for Garden animals. It shows how species are grouped, not when they diverged.",
   "group_counts": "{total, plural, one {# species} other {# species}} worldwide, {seen} seen here",
   "node_counts": "{total, plural, one {# species} other {# species}}, {seen} seen here",
   "legend_this_bird": "This bird",

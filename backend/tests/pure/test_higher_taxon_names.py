@@ -80,6 +80,16 @@ def test_issue_1231_russian_and_english_examples_are_accurate():
     assert higher_taxon_name("class", "Aves", "en") == "Birds"
 
 
+def test_reviewed_bird_family_names_are_accurate_and_distinct():
+    assert higher_taxon_name("family", "Climacteridae", "zh") == "短嘴旋木雀科"
+    assert higher_taxon_name("family", "Neosittidae", "zh") == "澳鳾科"
+    assert higher_taxon_name("family", "Cnemophilidae", "zh") == "短嘴极乐鸟科"
+    assert higher_taxon_name("family", "Eulacestomatidae", "ja") != higher_taxon_name("family", "Falcunculidae", "ja")
+    assert higher_taxon_name("family", "Maluridae", "es") == "Ratonas australianas"
+    petroicidae_fr = higher_taxon_name("family", "Petroicidae", "fr")
+    assert petroicidae_fr is not None and "cassicans" not in petroicidae_fr.lower()
+
+
 def test_every_entry_is_clean_non_placeholder_and_uses_expected_script():
     catalog = load_higher_taxon_names()
     for rank, taxa in catalog.items():

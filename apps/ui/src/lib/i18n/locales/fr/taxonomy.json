@@ -48,7 +48,7 @@
   "no_reference_photo": "Pas de photo de référence",
   "this_animal": "cet animal",
   "legend_path_animal": "Chemin vers cet animal",
-  "source_note_animal": "Classification issue de la taxonomie SpeciesNet pour les animaux du jardin. Elle montre comment les espèces sont regroupées, pas quand elles ont divergé.",
+  "source_note_animal": "Classification issue de SpeciesNet et du Catalogue of Life (CC BY) pour les animaux du jardin. Elle montre comment les espèces sont regroupées, pas quand elles ont divergé.",
   "group_counts": "{total, plural, one {# espèce} other {# espèces}} dans le monde, {seen} vues ici",
   "node_counts": "{total, plural, one {# espèce} other {# espèces}}, {seen} vues ici",
   "legend_this_bird": "Cet oiseau",

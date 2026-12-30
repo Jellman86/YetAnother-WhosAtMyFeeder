@@ -48,7 +48,7 @@
   "no_reference_photo": "参考写真なし",
   "this_animal": "この動物",
   "legend_path_animal": "この動物までの経路",
-  "source_note_animal": "庭の動物の分類は SpeciesNet の分類体系によるものです。種のまとまりを示すもので、分岐した時期を示すものではありません。",
+  "source_note_animal": "庭の動物の分類は SpeciesNet と Catalogue of Life (CC BY) によるものです。種のまとまりを示すもので、分岐の時期は示しません。",
   "group_counts": "世界で{total, plural, other {#種}}、ここで{seen}種を確認",
   "node_counts": "{total, plural, other {#種}}、ここで{seen}種",
   "legend_this_bird": "この鳥",

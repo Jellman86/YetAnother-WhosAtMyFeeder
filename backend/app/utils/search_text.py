@@ -15,10 +15,9 @@ def normalize_search_text(value: str) -> str:
     return " ".join(_SEPARATORS.sub(" ", bare.casefold()).split())
 
 
-def match_strength(query: str, name: str) -> int | None:
+def match_strength_normalized(query: str, normalized: str) -> int | None:
     """0 for the whole name, 1 for its start, 2 for the start of a later word, 3 anywhere; None for no match."""
-    normalized = normalize_search_text(name)
-    if not normalized or not query:
+    if not normalized or not query or query not in normalized:
         return None
     if normalized == query:
         return 0
@@ -26,6 +25,9 @@ def match_strength(query: str, name: str) -> int | None:
         return 1
     if f" {query}" in f" {normalized}":
         return 2
-    if query in normalized:
-        return 3
-    return None
+    return 3
+
+
+def match_strength(query: str, name: str) -> int | None:
+    """0 for the whole name, 1 for its start, 2 for the start of a later word, 3 anywhere; None for no match."""
+    return match_strength_normalized(query, normalize_search_text(name))

@@ -1,5 +1,5 @@
 import { mount } from 'svelte';
-import { i18nReady } from '../src/lib/i18n';
+import { i18nReady, setAppLocale } from '../src/lib/i18n';
 import { authStore } from '../src/lib/stores/auth.svelte';
 import { themeStore } from '../src/lib/stores/theme.svelte';
 import TaxonomyLineage from '../src/lib/components/TaxonomyLineage.svelte';
@@ -10,6 +10,8 @@ authStore.statusLoaded = true;
 authStore.statusHealthy = true;
 authStore.authRequired = false;
 const params = new URLSearchParams(location.search);
+const lang = params.get('lang');
+if (lang) await setAppLocale(lang);
 // ?style=scientific or ?style=hobbyist stands in for the reader's Bird Naming Style.
 authStore.displayCommonNames = params.get('style') !== 'scientific';
 authStore.scientificNamePrimary = params.get('style') === 'hobbyist';

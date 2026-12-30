@@ -1124,7 +1124,7 @@
         "ja": "キノボリ科",
         "pt": "Climacterídeos",
         "ru": "Австралийские пищухи",
-        "zh": "澳鳾科"
+        "zh": "短嘴旋木雀科"
       },
       "Cnemophilidae": {
         "de": "Atlasvögel",
@@ -1135,7 +1135,7 @@
         "ja": "カザリドリモドキ科",
         "pt": "Cnemofilídeos",
         "ru": "Атласные птицы",
-        "zh": "缎蓝园丁鸟科"
+        "zh": "短嘴极乐鸟科"
       },
       "Coccinellidae": {
         "de": "Marienkäfer",
@@ -1528,7 +1528,7 @@
         "es": "Picoarado",
         "fr": "Eulacestome",
         "it": "Eulacestoma",
-        "ja": "ハシブトモズヒタキ科",
+        "ja": "ホオダレモズガラ科",
         "pt": "Eulacestomatídeos",
         "ru": "Гребнеклювы",
         "zh": "肉垂啸鹟科"
@@ -2207,7 +2207,7 @@
       "Maluridae": {
         "de": "Staffelschwänze",
         "en": "Australasian Wrens",
-        "es": "Ratona australianas",
+        "es": "Ratonas australianas",
         "fr": "Mérions",
         "it": "Maluridi",
         "ja": "オーストラリアムシクイ科",
@@ -2802,7 +2802,7 @@
         "de": "Südseeschnäpper",
         "en": "Australasian Robins",
         "es": "Petirrojos australianos",
-        "fr": "Miros et cassicans",
+        "fr": "Pétroïcidés",
         "it": "Petroicidi",
         "ja": "オーストラリアヒタキ科",
         "pt": "Petroicídeos",
