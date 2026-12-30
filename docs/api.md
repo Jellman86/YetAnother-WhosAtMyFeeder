@@ -1436,19 +1436,33 @@ Notes:
 ### Taxonomy
 
 Catalogue data only, the same for every reader. Birds take order, family and genus from the pinned
-IOC World Bird List release and the ranks above Aves from Catalogue of Life; each taxon says which
-in `source`. Intermediate ranks a source records (subphylum, infraphylum, parvphylum, megaclass) are
-returned with `principal: false` so a view may collapse them. A taxon id is the catalogue identity:
-for a species it is the same `species_id` detections carry.
+IOC World Bird List release and the ranks above Aves from Catalogue of Life; non-bird species and
+Garden animal classes take their higher-rank lineages from the same pinned Catalogue of Life
+release; each taxon says which in `source`. Intermediate ranks a source records (such as
+subphylum, infraphylum, parvphylum, megaclass, subclass, and suborder) are returned with
+`principal: false` so compact views may collapse them while tree navigation follows actual parent
+edges. A taxon id is the catalogue identity: for a species it is the same `species_id` detections
+carry.
 
-- `GET /api/taxonomy/{taxon_id}/lineage`: the taxon and every taxon above it, root first, each with
-  rank, scientific name, common name in the reader's language where one exists, source and
-  `species_count`, the species beneath it. 404 when the catalogue does not hold the taxon.
-- `GET /api/taxonomy/lineage?scientific_name=`: the same lineage for a species named by its
-  scientific name, as a detection carries it. Only species resolve; 404 for a name the catalogue
-  does not hold.
+- `GET /api/taxonomy/search`: search taxa in the catalogue by common name (in the reader's
+  language or English), scientific name, or recorded synonym so common and scientific queries reach
+  the same `taxon_id`. Query: `q` (1 to 100 characters, required), `root_id` (optional subtree root
+  id to scope matches inside an open tree), and `limit` (1 to 50, default 20). Returns `query`,
+  `results` (each with `taxon`, `matched_name`, and `matched_kind`: `common`, `scientific`, or
+  `synonym`), and `truncated`. Sets `Cache-Control: private, no-store` and returns 403 for guests
+  when public access is switched off.
+- `GET /api/taxonomy/{taxon_id}/lineage`: the taxon and every taxon above it, root first, each
+  with rank, scientific name, localized common name where one exists, source and `species_count`,
+  the species beneath it. 404 when the catalogue does not hold the taxon.
+- `GET /api/taxonomy/lineage?scientific_name=`: the same lineage for a taxon named by its
+  scientific name. Defaults to species-only resolution (synonyms included). Pass optional `rank`
+  (such as `genus`, `family`, `order`, `class`, or `kingdom`) and optional `kingdom` (such as
+  `Animalia` to disambiguate cross-kingdom homonyms) to resolve coarser-than-species
+  identifications at their own rank. Returns 404 when the catalogue does not hold an unambiguous
+  match.
 - `GET /api/taxonomy/{taxon_id}/children`: the taxa directly beneath one in the source's order
-  (IOC sequence for birds), each with `species_count`. Query: `limit` (1 to 5000, default 500).
+  (IOC sequence for birds, alphabetical by scientific name for Catalogue of Life branches), each
+  with `species_count`. Query: `limit` (1 to 5000, default 500).
 
 Every taxon in these responses also carries what this feeder has seen beneath it: `seen_species`
 (distinct species) and `seen_count` (visible detections plus confirmed Garden captures while Garden

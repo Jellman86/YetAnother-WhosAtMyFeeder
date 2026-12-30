@@ -13,6 +13,9 @@ export type TreeItem =
           taxon: Taxon;
           onPath: boolean;
           current: boolean;
+          /** Highlighted by an in-tree search without replacing the selected bird. */
+          highlighted: boolean;
+          onHighlightedPath: boolean;
           /** It has (or may have) taxa beneath it to open. */
           expandable: boolean;
           expanded: boolean;
@@ -34,10 +37,13 @@ export interface TreeView {
     /** The taxa from the root down to the bird being viewed. */
     path: ReadonlySet<number>;
     currentId: number | null;
+    /** Optional search match kept highlighted alongside the selected bird. */
+    highlightedId?: number | null;
+    highlightedPath?: ReadonlySet<number>;
 }
 
 function isSeen(taxon: Taxon): boolean {
-    return (taxon.seen_species ?? 0) > 0;
+    return (taxon.seen_species ?? 0) > 0 || (taxon.seen_count ?? 0) > 0;
 }
 
 /** The visible tree, in the shape the layout takes. */
@@ -50,6 +56,8 @@ export function visibleTree(view: TreeView): LayoutInput<TreeItem> {
             taxon,
             onPath: view.path.has(taxon.taxon_id),
             current: taxon.taxon_id === view.currentId,
+            highlighted: taxon.taxon_id === view.highlightedId,
+            onHighlightedPath: Boolean(view.highlightedPath?.has(taxon.taxon_id)),
             expandable: taxon.rank !== 'species',
             expanded,
             loading: Boolean(branch?.loading)
@@ -57,7 +65,11 @@ export function visibleTree(view: TreeView): LayoutInput<TreeItem> {
         const children: LayoutInput<TreeItem>[] = [];
         if (expanded && branch?.children) {
             const shown = branch.children.filter(
-                (child) => branch.showAll || view.path.has(child.taxon_id) || isSeen(child)
+                (child) =>
+                    branch.showAll ||
+                    view.path.has(child.taxon_id) ||
+                    Boolean(view.highlightedPath?.has(child.taxon_id)) ||
+                    isSeen(child)
             );
             for (const child of shown) children.push(build(child));
             const hidden = branch.children.length - shown.length;
@@ -76,10 +88,10 @@ export function visibleTree(view: TreeView): LayoutInput<TreeItem> {
 
 /**
  * How a node is drawn, the same in the tree, the fan, the outline and the legend. Tone says where
- * it stands (this bird, on its path, seen here, anything else); `closed` adds a plus for a group
- * that has more inside, so neither depends on colour alone.
+ * it stands (this bird, search match, on its path, seen here, anything else); `closed` adds a plus
+ * for a group that has more inside, so neither depends on colour alone.
  */
-type MarkerTone = 'current' | 'path' | 'seen' | 'plain' | 'more';
+type MarkerTone = 'current' | 'highlighted' | 'path' | 'seen' | 'plain' | 'more';
 
 export interface NodeMarker {
     tone: MarkerTone;
@@ -90,6 +102,7 @@ export function nodeMarker(item: TreeItem, showSeen: boolean): NodeMarker {
     if (item.kind === 'more') return { tone: 'more', closed: false };
     const closed = item.expandable && !item.expanded;
     if (item.current) return { tone: 'current', closed };
+    if (item.highlighted) return { tone: 'highlighted', closed };
     if (item.onPath) return { tone: 'path', closed };
     if (showSeen && isSeen(item.taxon)) return { tone: 'seen', closed };
     return { tone: 'plain', closed };

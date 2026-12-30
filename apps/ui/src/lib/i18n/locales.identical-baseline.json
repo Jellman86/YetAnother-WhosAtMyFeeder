@@ -133,6 +133,7 @@
     "status.state_live",
     "status.tile_audio",
     "taxonomy.iucn_label",
+    "taxonomy.matched_synonym",
     "theme.font_default",
     "theme.font_studio",
     "theme.horizontal",

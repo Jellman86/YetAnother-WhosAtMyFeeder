@@ -28232,6 +28232,61 @@
         "title": "TaxonResponse",
         "type": "object"
       },
+      "TaxonSearchHitResponse": {
+        "properties": {
+          "matched_kind": {
+            "enum": [
+              "common",
+              "scientific",
+              "synonym"
+            ],
+            "title": "Matched Kind",
+            "type": "string"
+          },
+          "matched_name": {
+            "description": "The common, scientific, or synonym name that matched the query",
+            "title": "Matched Name",
+            "type": "string"
+          },
+          "taxon": {
+            "$ref": "#/components/schemas/TaxonResponse"
+          }
+        },
+        "required": [
+          "taxon",
+          "matched_name",
+          "matched_kind"
+        ],
+        "title": "TaxonSearchHitResponse",
+        "type": "object"
+      },
+      "TaxonSearchResponse": {
+        "properties": {
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/TaxonSearchHitResponse"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "truncated": {
+            "description": "More taxa matched than the limit returned",
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "query",
+          "results",
+          "truncated"
+        ],
+        "title": "TaxonSearchResponse",
+        "type": "object"
+      },
       "TaxonomySyncStartResponse": {
         "properties": {
           "status": {
@@ -44855,7 +44910,7 @@
     },
     "/api/taxonomy/lineage": {
       "get": {
-        "description": "Where a species sits, found by its scientific name through the catalogue (synonyms included).",
+        "description": "Where a species or coarser-rank taxon sits, found by scientific name through the catalogue.",
         "operationId": "get_species_lineage_api_taxonomy_lineage_get",
         "parameters": [
           {
@@ -44867,6 +44922,46 @@
               "minLength": 1,
               "title": "Scientific Name",
               "type": "string"
+            }
+          },
+          {
+            "description": "Optional rank for coarser-than-species identifications; defaults to species",
+            "in": "query",
+            "name": "rank",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional rank for coarser-than-species identifications; defaults to species",
+              "title": "Rank"
+            }
+          },
+          {
+            "description": "Optional kingdom hint to disambiguate cross-kingdom homonyms at higher ranks",
+            "in": "query",
+            "name": "kingdom",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 60,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional kingdom hint to disambiguate cross-kingdom homonyms at higher ranks",
+              "title": "Kingdom"
             }
           }
         ],
@@ -44904,6 +44999,97 @@
           }
         ],
         "summary": "Get Species Lineage",
+        "tags": [
+          "taxonomy"
+        ]
+      }
+    },
+    "/api/taxonomy/search": {
+      "get": {
+        "description": "Search the family tree by common name, scientific name, or synonym so all queries reach the same taxon.",
+        "operationId": "search_taxonomy_api_taxonomy_search_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional subtree root to scope matches to",
+            "in": "query",
+            "name": "root_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMaximum": 9223372036854775808,
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional subtree root to scope matches to",
+              "title": "Root Id"
+            }
+          },
+          {
+            "description": "Maximum number of matching taxa to return",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "Maximum number of matching taxa to return",
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaxonSearchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "Search Taxonomy",
         "tags": [
           "taxonomy"
         ]

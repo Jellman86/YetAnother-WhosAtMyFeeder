@@ -13,13 +13,22 @@ Never raises into a read path: an absent or unreadable catalogue yields nothing.
 from __future__ import annotations
 
 import sqlite3
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Iterable, Mapping, Optional
+from typing import Iterable, Literal, Mapping, Optional
 
 import structlog
 
+from app.services.higher_taxon_names import (
+    higher_taxon_all_names,
+    higher_taxon_name,
+    is_placeholder_vernacular,
+    load_higher_taxon_names,
+)
 from app.services.species_names import DEFAULT_LANGUAGE, normalize_language, vernacular_case
+from app.utils.search_text import match_strength_normalized, normalize_search_text
 
 log = structlog.get_logger()
 
@@ -34,6 +43,60 @@ SEARCHABLE_RANKS = ("species", "genus", "family", "order")
 
 #: A guard against a cycle in the parent links: no real lineage is this deep.
 _MAX_DEPTH = 40
+
+#: Bounded per-(catalogue, language) search index entries kept in memory.
+_SEARCH_CACHE_MAX = 3
+
+_MATCH_KIND_PRIORITY: dict[str, int] = {"common": 0, "scientific": 1, "synonym": 2}
+
+
+@dataclass(frozen=True)
+class _SearchIndex:
+    """Normalized in-memory search index for one (catalogue snapshot, language)."""
+
+    #: (normalized_text, taxon_id, kind_priority, display_text, matched_kind)
+    entries: tuple[tuple[str, int, int, str, MatchKind], ...]
+    parent_by_id: dict[int, Optional[int]]
+    rank_by_id: dict[int, str]
+    accepted_ids: frozenset[int]
+    species_count_by_id: dict[int, int]
+
+
+def _catalog_version_token(path: Path) -> Optional[tuple[object, ...]]:
+    """Cheap snapshot token that changes whenever the SQLite catalogue is written or replaced.
+
+    Combines OS stat metadata with SQLite's 4-byte file-change counter (header bytes 24..28) and,
+    when WAL mode is active, the WAL file's metadata and head/tail checksum bytes. This detects
+    both rollback-journal commits (including same-length in-place UPDATEs within the same mtime
+    tick) and WAL-mode commits across connections without opening a full scan.
+    """
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    change_counter = b""
+    try:
+        with path.open("rb") as handle:
+            handle.seek(24)
+            change_counter = handle.read(4)
+    except OSError:
+        return None
+    wal_sig: Optional[tuple[object, ...]] = None
+    wal_path = Path(f"{path}-wal")
+    try:
+        wst = wal_path.stat()
+        wal_head = b""
+        wal_tail = b""
+        if wst.st_size > 0:
+            with wal_path.open("rb") as wal_handle:
+                wal_head = wal_handle.read(32)
+                if wst.st_size > 32:
+                    wal_handle.seek(max(0, wst.st_size - 24))
+                    wal_tail = wal_handle.read(24)
+        wal_sig = (wst.st_ino, wst.st_size, wst.st_mtime_ns, wal_head, wal_tail)
+    except OSError:
+        wal_sig = None
+    return (st.st_ino, st.st_size, st.st_mtime_ns, change_counter, wal_sig)
 
 
 @dataclass(frozen=True)
@@ -83,17 +146,36 @@ class NamedTaxon:
     names: tuple[str, ...]
 
 
+MatchKind = Literal["common", "scientific", "synonym"]
+
+
+@dataclass(frozen=True)
+class TaxonSearchHit:
+    """One taxon matched by a family-tree search, with the name that matched."""
+
+    taxon: Taxon
+    matched_name: str
+    matched_kind: MatchKind
+
+
+@dataclass(frozen=True)
+class TaxonSearchResult:
+    hits: tuple[TaxonSearchHit, ...]
+    truncated: bool
+
+
 def _display_name(name: Optional[str], scientific_name: str) -> Optional[str]:
     """A common name as a reader should see it.
 
-    SpeciesNet calls a genus "<genus> species", a placeholder for an unidentified member
-    rather than a name; the genus reads better as itself.
+    SpeciesNet labels unresolved higher ranks as "<name> species", "<name> order", or
+    "<name> family", which are placeholders rather than vernacular names.
     """
     if not name:
         return None
-    if scientific_name and name.casefold() == f"{scientific_name} species".casefold():
+    cleaned = name.strip()
+    if not cleaned or is_placeholder_vernacular(cleaned, scientific_name):
         return None
-    return name
+    return cleaned
 
 
 def _with_seen(taxon: "Taxon", seen: Optional[dict[int, tuple[int, int]]]) -> "Taxon":
@@ -125,8 +207,18 @@ def _taxon(
 
 
 class TaxonomyTree:
+    _search_cache: OrderedDict[tuple[Path, str], tuple[tuple[object, ...], _SearchIndex]] = OrderedDict()
+    _search_cache_lock = threading.Lock()
+
     def __init__(self, path: Optional[Path] = None) -> None:
         self._path = path
+
+    def _resolved_path(self) -> Path:
+        if self._path is not None:
+            return self._path.resolve()
+        from app.services.species_catalog_store import default_catalog_path
+
+        return default_catalog_path().resolve()
 
     def _connect(self) -> Optional[sqlite3.Connection]:
         path = self._path
@@ -143,37 +235,95 @@ class TaxonomyTree:
         return connection
 
     @staticmethod
-    def _names(connection: sqlite3.Connection, ids: list[int], language: str) -> dict[int, str]:
+    def _ranks_map(connection: sqlite3.Connection, ids: list[int]) -> dict[int, str]:
         if not ids:
             return {}
+        placeholders = ",".join("?" * len(ids))
+        return {
+            int(row["species_id"]): str(row["rank"])
+            for row in connection.execute(
+                f"SELECT species_id, rank FROM species WHERE species_id IN ({placeholders})", ids
+            )
+        }
+
+    @classmethod
+    def _names(
+        cls,
+        connection: sqlite3.Connection,
+        ids: list[int],
+        language: str,
+        *,
+        concepts: Optional[Mapping[int, tuple[str, str, Optional[str]]]] = None,
+        ranks: Optional[Mapping[int, str]] = None,
+    ) -> dict[int, str]:
+        if not ids:
+            return {}
+        resolved_concepts = concepts if concepts is not None else cls._concepts(connection, ids)
+        resolved_ranks = ranks if ranks is not None else cls._ranks_map(connection, ids)
         placeholders = ",".join("?" * len(ids))
         found: dict[int, dict[str, str]] = {}
         for row in connection.execute(
             f"SELECT species_id, language_tag, name, provider FROM species_names"
-            f" WHERE species_id IN ({placeholders}) AND language_tag IN (?, ?)",
+            f" WHERE species_id IN ({placeholders}) AND language_tag IN (?, ?)"
+            " ORDER BY preferred DESC,"
+            " CASE provider"
+            "   WHEN 'ioc-world-bird-list-master' THEN 0"
+            "   WHEN 'ioc-world-bird-list' THEN 1"
+            "   WHEN 'yawamf-higher-taxa' THEN 2"
+            "   WHEN 'google-speciesnet' THEN 9"
+            "   ELSE 5"
+            " END, id",
             [*ids, language, DEFAULT_LANGUAGE],
         ):
+            taxon_id = int(row["species_id"])
+            scientific = resolved_concepts.get(taxon_id, ("", "", None))[0]
             # SpeciesNet names its taxa in lowercase; other sources' casing is their own.
-            name = vernacular_case(str(row["name"])) if row["provider"] == "google-speciesnet" else str(row["name"])
-            found.setdefault(int(row["species_id"]), {})[str(row["language_tag"])] = name
+            raw = vernacular_case(str(row["name"])) if row["provider"] == "google-speciesnet" else str(row["name"])
+            cleaned = _display_name(raw, scientific)
+            if not cleaned:
+                continue
+            found.setdefault(taxon_id, {}).setdefault(str(row["language_tag"]), cleaned)
         for row in connection.execute(
             f"SELECT species_id, language_tag, name FROM species_name_overrides WHERE species_id IN ({placeholders})",
             ids,
         ):
             tag = str(row["language_tag"] or "")
             if tag in ("", language):
-                found.setdefault(int(row["species_id"]), {})["override"] = str(row["name"])
-        return {
-            taxon_id: names.get("override") or names.get(language) or names.get(DEFAULT_LANGUAGE)
-            for taxon_id, names in found.items()
-            if names.get("override") or names.get(language) or names.get(DEFAULT_LANGUAGE)
-        }
+                cleaned = str(row["name"] or "").strip()
+                if cleaned:
+                    found.setdefault(int(row["species_id"]), {})["override"] = cleaned
 
-    @staticmethod
-    def _searchable_names(connection: sqlite3.Connection, ids: list[int], language: str) -> dict[int, list[str]]:
+        result: dict[int, str] = {}
+        for taxon_id in ids:
+            names = found.get(taxon_id, {})
+            rank = resolved_ranks.get(taxon_id, "")
+            scientific = resolved_concepts.get(taxon_id, ("", "", None))[0]
+            chosen = (
+                names.get("override")
+                or names.get(language)
+                or higher_taxon_name(rank, scientific, language)
+                or names.get(DEFAULT_LANGUAGE)
+                or higher_taxon_name(rank, scientific, DEFAULT_LANGUAGE)
+            )
+            if chosen:
+                result[taxon_id] = chosen
+        return result
+
+    @classmethod
+    def _searchable_names(
+        cls,
+        connection: sqlite3.Connection,
+        ids: list[int],
+        language: str,
+        *,
+        concepts: Optional[Mapping[int, tuple[str, str, Optional[str]]]] = None,
+        ranks: Optional[Mapping[int, str]] = None,
+    ) -> dict[int, list[str]]:
         """Every vernacular name a reader may type for each taxon: their language's, English and the owner's own."""
         if not ids:
             return {}
+        resolved_concepts = concepts if concepts is not None else cls._concepts(connection, ids)
+        resolved_ranks = ranks if ranks is not None else cls._ranks_map(connection, ids)
         placeholders = ",".join("?" * len(ids))
         found: dict[int, list[str]] = {}
         for row in connection.execute(
@@ -181,14 +331,27 @@ class TaxonomyTree:
             f" WHERE species_id IN ({placeholders}) AND language_tag IN (?, ?)",
             [*ids, language, DEFAULT_LANGUAGE],
         ):
-            name = vernacular_case(str(row["name"])) if row["provider"] == "google-speciesnet" else str(row["name"])
-            found.setdefault(int(row["species_id"]), []).append(name)
+            taxon_id = int(row["species_id"])
+            scientific = resolved_concepts.get(taxon_id, ("", "", None))[0]
+            raw = vernacular_case(str(row["name"])) if row["provider"] == "google-speciesnet" else str(row["name"])
+            cleaned = _display_name(raw, scientific)
+            if cleaned:
+                found.setdefault(taxon_id, []).append(cleaned)
         for row in connection.execute(
             f"SELECT species_id, language_tag, name FROM species_name_overrides WHERE species_id IN ({placeholders})",
             ids,
         ):
             if str(row["language_tag"] or "") in ("", language):
-                found.setdefault(int(row["species_id"]), []).append(str(row["name"]))
+                cleaned = str(row["name"] or "").strip()
+                if cleaned:
+                    found.setdefault(int(row["species_id"]), []).append(cleaned)
+        for taxon_id in ids:
+            rank = resolved_ranks.get(taxon_id, "")
+            scientific = resolved_concepts.get(taxon_id, ("", "", None))[0]
+            for tag in (language, DEFAULT_LANGUAGE):
+                curated = higher_taxon_name(rank, scientific, tag)
+                if curated:
+                    found.setdefault(taxon_id, []).append(curated)
         return found
 
     @staticmethod
@@ -249,14 +412,20 @@ class TaxonomyTree:
     def _seen_by_taxon(cls, connection: sqlite3.Connection, counts: Mapping[int, int]) -> dict[int, tuple[int, int]]:
         """Roll detection counts up the classification: each taxon gets its species seen and their detections.
 
-        Walks up from each species seen here, a few dozen at most, rather than down from every taxon.
+        Walks up from each taxon seen here, a few dozen at most, rather than down from every taxon.
+        Coarser-than-species identifications contribute to `seen_count` without inflating `seen_species`.
         """
         seen = {int(species_id): int(count) for species_id, count in counts.items() if count > 0}
+        if not seen:
+            return {}
+        ranks = cls._ranks_map(connection, list(seen))
         rolled: dict[int, list[int]] = {}
         for species_id, chain in cls._chains(connection, seen).items():
+            is_species = ranks.get(species_id) == "species"
             for taxon_id in chain:
                 entry = rolled.setdefault(taxon_id, [0, 0])
-                entry[0] += 1
+                if is_species:
+                    entry[0] += 1
                 entry[1] += seen[species_id]
         return {taxon_id: (species, total) for taxon_id, (species, total) in rolled.items()}
 
@@ -306,9 +475,9 @@ class TaxonomyTree:
                     if str(row["rank"]) in ranks:
                         ranked[int(row["species_id"])] = str(row["rank"])
             ids = sorted(ranked)
-            display = self._names(connection, ids, tag)
-            searchable = self._searchable_names(connection, ids, tag)
             concepts = self._concepts(connection, ids)
+            display = self._names(connection, ids, tag, concepts=concepts, ranks=ranked)
+            searchable = self._searchable_names(connection, ids, tag, concepts=concepts, ranks=ranked)
         except sqlite3.Error as error:
             log.debug("Species catalogue unreadable for the taxonomy", error=str(error))
             return []
@@ -378,7 +547,7 @@ class TaxonomyTree:
             return {}
         try:
             concepts = self._concepts(connection, ids)
-            names = self._names(connection, ids, normalize_language(language))
+            names = self._names(connection, ids, normalize_language(language), concepts=concepts)
         except sqlite3.Error as error:
             log.debug("Species catalogue unreadable for the taxonomy", error=str(error))
             return {}
@@ -423,8 +592,10 @@ class TaxonomyTree:
             return None
         tag = normalize_language(language)
         try:
-            if connection.execute("SELECT 1 FROM species WHERE species_id = ?", (taxon_id,)).fetchone() is None:
+            rank_row = connection.execute("SELECT rank FROM species WHERE species_id = ?", (taxon_id,)).fetchone()
+            if rank_row is None:
                 return None
+            rank = str(rank_row["rank"])
             rows = connection.execute(
                 "SELECT language_tag, name, preferred, provider FROM species_names"
                 " WHERE species_id = ? AND language_tag != ? ORDER BY language_tag, preferred DESC, name, id",
@@ -448,6 +619,15 @@ class TaxonomyTree:
                 continue
             seen.add(key)
             names.append(OtherName(language=key[0], name=name, preferred=bool(row["preferred"])))
+        for lang, curated in sorted(higher_taxon_all_names(rank, scientific).items()):
+            if lang == tag:
+                continue
+            key = (lang, curated.casefold())
+            if key in seen:
+                continue
+            seen.add(key)
+            names.append(OtherName(language=lang, name=curated, preferred=True))
+        names.sort(key=lambda entry: (entry.language, not entry.preferred, entry.name))
         bound = max(1, int(limit))
         return OtherNames(
             names=tuple(names[:bound]),
@@ -477,8 +657,9 @@ class TaxonomyTree:
                 chain.append(row)
                 current = row["parent_species_id"]
             ids = [int(row["species_id"]) for row in chain]
-            names = self._names(connection, ids, tag)
+            ranks = {int(row["species_id"]): str(row["rank"]) for row in chain}
             concepts = self._concepts(connection, ids)
+            names = self._names(connection, ids, tag, concepts=concepts, ranks=ranks)
             counts = {taxon: self._species_beneath(connection, taxon) for taxon in ids}
             rolled = self._seen_by_taxon(connection, seen) if seen is not None else None
         except sqlite3.Error as error:
@@ -508,9 +689,10 @@ class TaxonomyTree:
                 (int(taxon_id), max(1, min(int(limit), 5000))),
             ).fetchall()
             ids = [int(row["species_id"]) for row in rows]
+            ranks = {int(row["species_id"]): str(row["rank"]) for row in rows}
             counts = {child: self._species_beneath(connection, child) for child in ids}
-            names = self._names(connection, ids, tag)
             concepts = self._concepts(connection, ids)
+            names = self._names(connection, ids, tag, concepts=concepts, ranks=ranks)
             rolled = self._seen_by_taxon(connection, seen) if seen is not None else None
         except sqlite3.Error as error:
             log.debug("Species catalogue unreadable for the taxonomy", error=str(error))
@@ -518,6 +700,363 @@ class TaxonomyTree:
         finally:
             connection.close()
         return [_with_seen(_taxon(row, names, concepts, counts), rolled) for row in rows]
+
+    def resolve_taxon(
+        self,
+        scientific_name: str,
+        *,
+        rank: str,
+        kingdom: Optional[str] = None,
+    ) -> Optional[int]:
+        """Resolve an accepted taxon at an explicit rank, optionally disambiguated by kingdom.
+
+        Fails closed on ambiguity: a cross-kingdom homonym (such as bird genus Prunella vs plant
+        genus Prunella) returns None unless `kingdom` narrows it to one taxon.
+        """
+        cleaned_name = str(scientific_name or "").strip()
+        cleaned_rank = str(rank or "").strip().lower()
+        if not cleaned_name or not cleaned_rank:
+            return None
+        connection = self._connect()
+        if connection is None:
+            return None
+        try:
+            candidates = {
+                int(row["species_id"])
+                for row in connection.execute(
+                    "SELECT DISTINCT s.species_id FROM species s"
+                    " JOIN species_concepts c ON c.species_id = s.species_id"
+                    " WHERE LOWER(s.rank) = ? AND s.status = 'accepted'"
+                    " AND c.scientific_name = ? COLLATE NOCASE",
+                    (cleaned_rank, cleaned_name),
+                )
+            }
+            if not candidates:
+                candidates = {
+                    int(row["species_id"])
+                    for row in connection.execute(
+                        "SELECT DISTINCT s.species_id FROM species s"
+                        " JOIN species_aliases a ON a.species_id = s.species_id"
+                        " WHERE LOWER(s.rank) = ? AND s.status = 'accepted'"
+                        " AND a.resolution = 'resolved' AND a.alias = ? COLLATE NOCASE",
+                        (cleaned_rank, cleaned_name),
+                    )
+                }
+            if not candidates:
+                return None
+            if len(candidates) == 1 and not kingdom:
+                return next(iter(candidates))
+            if kingdom:
+                wanted_kingdom = kingdom.strip().casefold()
+                chains = self._chains(connection, candidates)
+                all_ids = sorted({tid for chain in chains.values() for tid in chain})
+                ranks_map = self._ranks_map(connection, all_ids)
+                concepts = self._concepts(connection, all_ids)
+                matched: list[int] = []
+                for candidate_id in sorted(candidates):
+                    chain = chains.get(candidate_id, [])
+                    root_kingdom = next(
+                        (
+                            concepts.get(tid, ("", "", None))[0].casefold()
+                            for tid in chain
+                            if ranks_map.get(tid) == "kingdom"
+                        ),
+                        None,
+                    )
+                    if root_kingdom == wanted_kingdom:
+                        matched.append(candidate_id)
+                if len(matched) == 1:
+                    return matched[0]
+                return None
+            return None
+        except sqlite3.Error as error:
+            log.debug("Species catalogue unreadable for taxon lookup", error=str(error))
+            return None
+        finally:
+            connection.close()
+
+    @staticmethod
+    def _build_search_index(connection: sqlite3.Connection, language: str) -> _SearchIndex:
+        """Build a normalized in-memory search index and parent/count maps for one catalogue language."""
+        parent_by_id: dict[int, Optional[int]] = {}
+        rank_by_id: dict[int, str] = {}
+        accepted_set: set[int] = set()
+        for row in connection.execute("SELECT species_id, rank, status, parent_species_id FROM species"):
+            tid = int(row["species_id"])
+            rank = str(row["rank"])
+            parent = row["parent_species_id"]
+            parent_by_id[tid] = int(parent) if parent is not None else None
+            rank_by_id[tid] = rank
+            if str(row["status"]) == "accepted":
+                accepted_set.add(tid)
+
+        species_count_by_id: dict[int, int] = {}
+        for tid, rank in rank_by_id.items():
+            if rank != "species":
+                continue
+            cur: Optional[int] = tid
+            visited: set[int] = set()
+            while cur is not None and cur not in visited and len(visited) < _MAX_DEPTH:
+                visited.add(cur)
+                species_count_by_id[cur] = species_count_by_id.get(cur, 0) + 1
+                cur = parent_by_id.get(cur)
+
+        entries: list[tuple[str, int, int, str, MatchKind]] = []
+        seen_keys: set[tuple[int, str, int]] = set()
+
+        def add_entry(taxon_id: int, text: str, kind: MatchKind) -> None:
+            norm = normalize_search_text(text)
+            if not norm:
+                return
+            kp = _MATCH_KIND_PRIORITY[kind]
+            key = (taxon_id, norm, kp)
+            if key in seen_keys:
+                return
+            seen_keys.add(key)
+            entries.append((norm, taxon_id, kp, text, kind))
+
+        sci_by_id: dict[int, str] = {}
+        higher_by_rank_sci: dict[tuple[str, str], list[int]] = {}
+        for row in connection.execute(
+            "SELECT s.species_id, s.rank, c.scientific_name FROM species s"
+            " JOIN species_concepts c ON c.species_id = s.species_id"
+            " WHERE s.status = 'accepted'"
+        ):
+            taxon_id = int(row["species_id"])
+            rank = str(row["rank"])
+            scientific = str(row["scientific_name"])
+            sci_by_id.setdefault(taxon_id, scientific)
+            if rank != "species":
+                higher_by_rank_sci.setdefault((rank.lower(), scientific.casefold()), []).append(taxon_id)
+            add_entry(taxon_id, scientific, "scientific")
+
+        for row in connection.execute(
+            "SELECT a.species_id, a.alias FROM species_aliases a"
+            " JOIN species s ON s.species_id = a.species_id"
+            " WHERE a.resolution = 'resolved' AND a.species_id IS NOT NULL AND s.status = 'accepted'"
+        ):
+            add_entry(int(row["species_id"]), str(row["alias"]), "synonym")
+
+        for row in connection.execute(
+            "SELECT n.species_id, n.name, n.provider FROM species_names n"
+            " JOIN species s ON s.species_id = n.species_id"
+            " WHERE n.language_tag IN (?, ?) AND s.status = 'accepted'",
+            (language, DEFAULT_LANGUAGE),
+        ):
+            taxon_id = int(row["species_id"])
+            scientific = sci_by_id.get(taxon_id, "")
+            raw = vernacular_case(str(row["name"])) if row["provider"] == "google-speciesnet" else str(row["name"])
+            cleaned = _display_name(raw, scientific)
+            if cleaned:
+                add_entry(taxon_id, cleaned, "common")
+
+        for row in connection.execute(
+            "SELECT o.species_id, o.name FROM species_name_overrides o"
+            " JOIN species s ON s.species_id = o.species_id"
+            " WHERE o.language_tag IN ('', ?) AND s.status = 'accepted'",
+            (language,),
+        ):
+            cleaned = str(row["name"] or "").strip()
+            if cleaned:
+                add_entry(int(row["species_id"]), cleaned, "common")
+
+        for rank, taxa in load_higher_taxon_names().items():
+            for scientific, locales in taxa.items():
+                taxon_ids = higher_by_rank_sci.get((rank, scientific.casefold()))
+                if not taxon_ids:
+                    continue
+                for lang in (language, DEFAULT_LANGUAGE):
+                    curated = locales.get(lang)
+                    if curated:
+                        for taxon_id in taxon_ids:
+                            add_entry(taxon_id, curated, "common")
+
+        return _SearchIndex(
+            entries=tuple(entries),
+            parent_by_id=parent_by_id,
+            rank_by_id=rank_by_id,
+            accepted_ids=frozenset(accepted_set),
+            species_count_by_id=species_count_by_id,
+        )
+
+    def _get_search_index(self, language: str) -> tuple[Optional[_SearchIndex], Optional[sqlite3.Connection]]:
+        """Return the cached search index for `(catalog_path, language)`, rebuilding on file change."""
+        path = self._resolved_path()
+        version = _catalog_version_token(path)
+        if version is None:
+            return None, None
+        cache_key = (path, language)
+        with self._search_cache_lock:
+            cached = self._search_cache.get(cache_key)
+            if cached is not None and cached[0] == version:
+                self._search_cache.move_to_end(cache_key)
+                return cached[1], None
+
+        connection = self._connect()
+        if connection is None:
+            return None, None
+        try:
+            index = self._build_search_index(connection, language)
+        except BaseException:
+            connection.close()
+            raise
+        with self._search_cache_lock:
+            self._search_cache[cache_key] = (version, index)
+            self._search_cache.move_to_end(cache_key)
+            while len(self._search_cache) > _SEARCH_CACHE_MAX:
+                self._search_cache.popitem(last=False)
+        return index, connection
+
+    @staticmethod
+    def _is_under_root(
+        taxon_id: int,
+        root_id: int,
+        parent_by_id: Mapping[int, Optional[int]],
+        memo: dict[int, bool],
+    ) -> bool:
+        trail: list[int] = []
+        current: Optional[int] = taxon_id
+        visited: set[int] = set()
+        result = False
+        while current is not None and current not in visited and len(visited) < _MAX_DEPTH:
+            cached = memo.get(current)
+            if cached is not None:
+                result = cached
+                break
+            if current == root_id:
+                result = True
+                break
+            visited.add(current)
+            trail.append(current)
+            current = parent_by_id.get(current)
+        for node in trail:
+            memo[node] = result
+        return result
+
+    @staticmethod
+    def _seen_from_index(index: _SearchIndex, counts: Mapping[int, int]) -> dict[int, tuple[int, int]]:
+        """Roll detection counts up the classification in memory using the cached parent/rank maps."""
+        rolled: dict[int, list[int]] = {}
+        for raw_id, raw_count in counts.items():
+            count = int(raw_count)
+            if count <= 0:
+                continue
+            taxon_id = int(raw_id)
+            is_species = index.rank_by_id.get(taxon_id) == "species"
+            current: Optional[int] = taxon_id
+            visited: set[int] = set()
+            while current is not None and current not in visited and len(visited) < _MAX_DEPTH:
+                visited.add(current)
+                entry = rolled.setdefault(current, [0, 0])
+                if is_species:
+                    entry[0] += 1
+                entry[1] += count
+                current = index.parent_by_id.get(current)
+        return {tid: (species, total) for tid, (species, total) in rolled.items()}
+
+    def search(
+        self,
+        query: str,
+        *,
+        language: Optional[str] = None,
+        root_id: Optional[int] = None,
+        limit: int = 20,
+        seen: Optional[Mapping[int, int]] = None,
+    ) -> TaxonSearchResult:
+        """Find taxa by common name (reader's language or English), scientific name, or synonym.
+
+        Common and scientific queries for the same organism always land on the same `taxon_id`.
+        When `root_id` is given, only taxa at or beneath `root_id` are returned.
+        """
+        needle = normalize_search_text(query)
+        if not needle:
+            return TaxonSearchResult(hits=(), truncated=False)
+        tag = normalize_language(language)
+        bound = max(1, min(int(limit), 50))
+        connection: Optional[sqlite3.Connection] = None
+        try:
+            index, connection = self._get_search_index(tag)
+            if index is None:
+                return TaxonSearchResult(hits=(), truncated=False)
+
+            # taxon_id -> (strength, kind_priority, matched_name, matched_kind)
+            best: dict[int, tuple[int, int, str, MatchKind]] = {}
+            for norm, taxon_id, kp, text, kind in index.entries:
+                if needle not in norm:
+                    continue
+                strength = match_strength_normalized(needle, norm)
+                if strength is None:
+                    continue
+                existing = best.get(taxon_id)
+                if existing is None or (strength, kp) < (existing[0], existing[1]):
+                    best[taxon_id] = (strength, kp, text, kind)
+
+            if not best:
+                return TaxonSearchResult(hits=(), truncated=False)
+
+            candidate_ids = sorted(best)
+            if root_id is not None:
+                target_root = int(root_id)
+                memo: dict[int, bool] = {}
+                candidate_ids = [
+                    tid for tid in candidate_ids if self._is_under_root(tid, target_root, index.parent_by_id, memo)
+                ]
+                if not candidate_ids:
+                    return TaxonSearchResult(hits=(), truncated=False)
+
+            rolled = self._seen_from_index(index, seen) if seen is not None else None
+
+            scored: list[tuple[int, int, int, str, int]] = []
+            for taxon_id in candidate_ids:
+                if taxon_id not in index.accepted_ids:
+                    continue
+                strength, _kp, matched_name, _mk = best[taxon_id]
+                seen_count = rolled.get(taxon_id, (0, 0))[1] if rolled is not None else 0
+                scored.append((strength, 0 if seen_count > 0 else 1, -seen_count, matched_name.casefold(), taxon_id))
+
+            scored.sort()
+            truncated = len(scored) > bound
+            chosen_ids = [entry[4] for entry in scored[:bound]]
+            if not chosen_ids:
+                return TaxonSearchResult(hits=(), truncated=False)
+
+            if connection is None:
+                connection = self._connect()
+                if connection is None:
+                    return TaxonSearchResult(hits=(), truncated=False)
+
+            ranks = {tid: index.rank_by_id[tid] for tid in chosen_ids}
+            concepts = self._concepts(connection, chosen_ids)
+            names = self._names(connection, chosen_ids, tag, concepts=concepts, ranks=ranks)
+            hits = []
+            for tid in chosen_ids:
+                scientific_name, source, authorship = concepts.get(tid, ("", None, None))
+                rank = ranks[tid]
+                taxon = Taxon(
+                    taxon_id=tid,
+                    rank=rank,
+                    scientific_name=scientific_name,
+                    name=_display_name(names.get(tid), scientific_name),
+                    source=source,
+                    principal=rank in PRINCIPAL_RANKS,
+                    parent_id=index.parent_by_id.get(tid),
+                    species_count=index.species_count_by_id.get(tid, 0),
+                    authorship=authorship,
+                )
+                hits.append(
+                    TaxonSearchHit(
+                        taxon=_with_seen(taxon, rolled),
+                        matched_name=best[tid][2],
+                        matched_kind=best[tid][3],
+                    )
+                )
+            return TaxonSearchResult(hits=tuple(hits), truncated=truncated)
+        except sqlite3.Error as error:
+            log.debug("Species catalogue unreadable for taxonomy search", error=str(error))
+            return TaxonSearchResult(hits=(), truncated=False)
+        finally:
+            if connection is not None:
+                connection.close()
 
 
 taxonomy_tree = TaxonomyTree()

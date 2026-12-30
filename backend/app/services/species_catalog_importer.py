@@ -144,11 +144,31 @@ def _before_activation(connection: sqlite3.Connection) -> None:
     """Test seam: the last point an interruption can strike before activation."""
 
 
+def _bundle_root_kingdom(
+    bundle_id: int,
+    species_by_id: dict[int, sqlite3.Row],
+    concepts_by_species: dict[int, list[sqlite3.Row]],
+) -> Optional[str]:
+    current: Optional[int] = bundle_id
+    walked: set[int] = set()
+    while current is not None and current not in walked and len(walked) < 40:
+        walked.add(current)
+        row = species_by_id.get(current)
+        if row is None:
+            return None
+        if str(row["rank"]) == "kingdom":
+            concepts = concepts_by_species.get(current, [])
+            return str(concepts[0]["scientific_name"]) if concepts else None
+        current = row["parent_species_id"]
+    return None
+
+
 def _map_species(live: sqlite3.Connection, bundle: _Bundle) -> tuple[dict[int, int], int, int]:
     """Match bundle species to live identities; create the ones nobody knows."""
     concepts_by_species: dict[int, list[sqlite3.Row]] = {}
     for concept in bundle.concepts:
         concepts_by_species.setdefault(concept["species_id"], []).append(concept)
+    species_by_id = {int(species["species_id"]): species for species in bundle.species}
 
     id_map: dict[int, int] = {}
     added = matched = 0
@@ -163,6 +183,30 @@ def _map_species(live: sqlite3.Connection, bundle: _Bundle) -> tuple[dict[int, i
             if row:
                 live_id = row[0]
                 break
+        if (
+            live_id is None
+            and str(species["rank"]) != "species"
+            and (_bundle_root_kingdom(int(bundle_id), species_by_id, concepts_by_species) or "").casefold()
+            == "animalia"
+        ):
+            # A live install with Garden initialized before COL non-bird lineages arrived holds
+            # google-speciesnet-only rows for classes/orders/families like Mammalia or Carnivora.
+            # Upgrade those rows in place rather than duplicating them under Animalia.
+            bundle_concepts = concepts_by_species.get(bundle_id, [])
+            if bundle_concepts:
+                scientific = str(bundle_concepts[0]["scientific_name"])
+                garden_only = live.execute(
+                    "SELECT DISTINCT s.species_id FROM species s JOIN species_concepts c USING(species_id)"
+                    " WHERE s.rank = ? AND s.status = 'accepted' AND c.scientific_name = ? COLLATE NOCASE"
+                    " AND c.provider = 'google-speciesnet'"
+                    " AND NOT EXISTS ("
+                    "   SELECT 1 FROM species_concepts c2"
+                    "   WHERE c2.species_id = s.species_id AND c2.provider != 'google-speciesnet'"
+                    " )",
+                    (species["rank"], scientific),
+                ).fetchall()
+                if len(garden_only) == 1:
+                    live_id = int(garden_only[0][0])
         if live_id is None:
             cursor = live.execute(
                 "INSERT INTO species (rank, status) VALUES (?, ?)", (species["rank"], species["status"])

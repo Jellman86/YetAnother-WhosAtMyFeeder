@@ -55,6 +55,7 @@
     const calls = $derived(heardCount(entry));
     const own = $derived(ownPhoto(entry));
     const seenSpecies = $derived(taxon?.seen_species ?? 0);
+    const seenCount = $derived(taxon?.seen_count ?? 0);
 
     let card = $state<HTMLElement | null>(null);
     // Bumped as the page scrolls or resizes, so the card is placed against where its name is now.
@@ -253,6 +254,13 @@
     /** The group's size and what was seen of it. An animal's catalogue is the model's, not the world's. */
     function seenLine(): string | null {
         if (!taxon || isSpecies) return null;
+        if (seenSpecies === 0 && seenCount > 0) {
+            const visitCount = visits.kind === 'seen' ? visits.visits : seenCount;
+            return $_('taxonomy.visits_count', {
+                values: { count: visitCount },
+                default: '{count, plural, one {# visit} other {# visits}}'
+            });
+        }
         if (subject === 'animal') {
             return $_('taxonomy.animal_seen', { values: { seen: seenSpecies }, default: '{seen, plural, =0 {None seen here} one {# seen here} other {# seen here}}' });
         }
@@ -377,7 +385,7 @@
 
                         <section class="space-y-1.5 border-t border-line-soft pt-3" aria-label={$_('taxonomy.facts.heading', { default: 'Recorded here' })} data-taxon-card-facts>
                             {#if seenLine()}
-                                <p class="text-xs tabular-nums {seenSpecies > 0 ? 'font-semibold text-success-700 dark:text-success-300' : 'text-slate-600 dark:text-slate-400'}" data-taxon-card-seen>{seenLine()}</p>
+                                <p class="text-xs tabular-nums {seenSpecies > 0 || seenCount > 0 ? 'font-semibold text-success-700 dark:text-success-300' : 'text-slate-600 dark:text-slate-400'}" data-taxon-card-seen>{seenLine()}</p>
                             {/if}
                             {#if visits.kind === 'loading'}
                                 <div class="space-y-1.5" aria-busy="true" data-taxon-card-facts-loading>

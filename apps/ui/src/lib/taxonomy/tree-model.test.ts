@@ -57,7 +57,16 @@ describe('the family tree model', () => {
 
     it('marks the bird, its path, what was seen here and closed groups by shape as well as tone', () => {
         const item = (overrides: Partial<Extract<TreeItem, { kind: 'taxon' }>>): TreeItem => ({
-            kind: 'taxon', taxon: paridae, onPath: false, current: false, expandable: true, expanded: false, loading: false, ...overrides
+            kind: 'taxon',
+            taxon: paridae,
+            onPath: false,
+            current: false,
+            highlighted: false,
+            onHighlightedPath: false,
+            expandable: true,
+            expanded: false,
+            loading: false,
+            ...overrides
         });
         expect(nodeMarker(item({ current: true, onPath: true, expanded: true }), true)).toEqual({ tone: 'current', closed: false });
         expect(nodeMarker(item({ onPath: true, expanded: true }), true)).toEqual({ tone: 'path', closed: false });
@@ -67,5 +76,23 @@ describe('the family tree model', () => {
         expect(nodeMarker(item({ taxon: corvidae, expanded: true }), true)).toEqual({ tone: 'plain', closed: false });
         expect(nodeMarker(item({ taxon: { ...corvidae, rank: 'species' }, expandable: false }), true)).toEqual({ tone: 'plain', closed: false });
         expect(nodeMarker({ kind: 'more', parentId: 1, hidden: 3 }, true)).toEqual({ tone: 'more', closed: false });
+    });
+
+    it('reveals a highlighted search match and its path without losing the selected bird or opening unrelated siblings', () => {
+        const tree = visibleTree({
+            ...view({ expanded: [1, 2] }),
+            highlightedId: 7,
+            highlightedPath: new Set([1, 2, 7])
+        });
+        // Corvidae (7) is unseen and showAll is false, yet it appears because it is highlighted;
+        // Piciformes (3) and Strigiformes (4) remain rolled into more:1, and current bird (5) stays on path.
+        expect(ids(tree)).toEqual(['taxon:1', 'taxon:2', 'taxon:7', 'taxon:6', 'taxon:5', 'more:1']);
+        const placed = layoutTree(tree).nodes;
+        const match = placed.find((node) => node.id === 'taxon:7')?.data as Extract<TreeItem, { kind: 'taxon' }>;
+        const current = placed.find((node) => node.id === 'taxon:5')?.data as Extract<TreeItem, { kind: 'taxon' }>;
+        expect(match.highlighted).toBe(true);
+        expect(current.current).toBe(true);
+        expect(nodeMarker(match, true)).toEqual({ tone: 'highlighted', closed: true });
+        expect(nodeMarker(current, true)).toEqual({ tone: 'current', closed: true });
     });
 });

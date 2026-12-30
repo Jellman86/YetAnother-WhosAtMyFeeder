@@ -44,6 +44,34 @@ def taxon_identity(value: dict[str, Any]) -> tuple[str, str] | None:
     return None
 
 
+def _root_kingdom(db: sqlite3.Connection, species_id: int) -> str | None:
+    """Walk parent links to find a taxon's kingdom, or None when unparented."""
+    current: int | None = species_id
+    walked: set[int] = set()
+    while current is not None and current not in walked and len(walked) < 40:
+        walked.add(current)
+        row = db.execute("SELECT rank, parent_species_id FROM species WHERE species_id=?", (current,)).fetchone()
+        if row is None:
+            return None
+        if str(row[0]) == "kingdom":
+            concept = db.execute(
+                "SELECT scientific_name FROM species_concepts WHERE species_id=? LIMIT 1", (current,)
+            ).fetchone()
+            return str(concept[0]) if concept else None
+        current = row[1]
+    return None
+
+
+def _animalia_candidates(db: sqlite3.Connection, known: list[tuple[int]]) -> list[tuple[int]]:
+    """SpeciesNet covers animals only, so never bind an animal taxon to a Plantae or Fungi homonym."""
+    filtered: list[tuple[int]] = []
+    for (species_id,) in known:
+        kingdom = _root_kingdom(db, int(species_id))
+        if kingdom is None or kingdom.casefold() == "animalia":
+            filtered.append((species_id,))
+    return filtered
+
+
 def _link_missing_parents(db: sqlite3.Connection, package: dict[str, Any], bindings: dict[str, int | None]) -> None:
     """Give each bound taxon without a parent the nearest bound taxon above it in the package.
 
@@ -119,11 +147,14 @@ class GardenCatalog:
                             raise ValueError("Existing garden source identity differs from its pinned taxonomy")
                         known = [(source_identity[0],)]
                     else:
-                        known = db.execute(
-                            "SELECT DISTINCT c.species_id FROM species_concepts c JOIN species s USING(species_id) "
-                            "WHERE c.scientific_name=? COLLATE NOCASE AND s.rank=? AND s.status='accepted'",
-                            (scientific, rank),
-                        ).fetchall()
+                        known = _animalia_candidates(
+                            db,
+                            db.execute(
+                                "SELECT DISTINCT c.species_id FROM species_concepts c JOIN species s USING(species_id) "
+                                "WHERE c.scientific_name=? COLLATE NOCASE AND s.rank=? AND s.status='accepted'",
+                                (scientific, rank),
+                            ).fetchall(),
+                        )
                     if len(known) == 1:
                         species_id = known[0][0]
                     elif not known:

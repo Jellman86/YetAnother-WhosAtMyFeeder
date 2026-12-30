@@ -4,17 +4,56 @@ import type { components } from './generated/openapi';
 export type Taxon = components['schemas']['TaxonResponse'];
 type TaxonLineage = components['schemas']['TaxonLineageResponse'];
 type TaxonChildren = components['schemas']['TaxonChildrenResponse'];
+export type TaxonSearchHit = components['schemas']['TaxonSearchHitResponse'];
+export type TaxonSearchResponse = components['schemas']['TaxonSearchResponse'];
 export type TaxonFacts = components['schemas']['TaxonFactsItem'];
 export type TaxonFactsPage = components['schemas']['TaxonFactsResponse'];
 export type TaxonPhoto = components['schemas']['TaxonPhotoResponse'];
 export type TaxonOtherName = components['schemas']['TaxonOtherNameResponse'];
 export type TaxonNames = components['schemas']['TaxonNamesResponse'];
 
-/** Where a species sits, by scientific name, root first, with what was seen here beneath each rank. */
-export async function fetchSpeciesLineage(scientificName: string, signal?: AbortSignal): Promise<TaxonLineage> {
+export interface SpeciesLineageOptions {
+    rank?: string | null;
+    kingdom?: string | null;
+    signal?: AbortSignal;
+}
+
+/** Where a species or coarser-rank taxon sits, by scientific name, root first. */
+export async function fetchSpeciesLineage(
+    scientificName: string,
+    signalOrOptions?: AbortSignal | SpeciesLineageOptions
+): Promise<TaxonLineage> {
+    const options: SpeciesLineageOptions =
+        signalOrOptions instanceof AbortSignal ? { signal: signalOrOptions } : (signalOrOptions ?? {});
     const params = new URLSearchParams({ scientific_name: scientificName });
-    const response = await apiFetch(`${API_BASE}/taxonomy/lineage?${params.toString()}`, { signal, timeoutMs: 15_000 });
+    const rank = options.rank?.trim().toLowerCase();
+    if (rank && rank !== 'species') {
+        params.set('rank', rank);
+        if (options.kingdom?.trim()) params.set('kingdom', options.kingdom.trim());
+    }
+    const response = await apiFetch(`${API_BASE}/taxonomy/lineage?${params.toString()}`, {
+        signal: options.signal,
+        timeoutMs: 15_000
+    });
     return handleResponse<TaxonLineage>(response);
+}
+
+export interface TaxonSearchOptions {
+    rootId?: number | null;
+    limit?: number;
+    signal?: AbortSignal;
+}
+
+/** Search the family tree by common name, scientific name, or synonym. */
+export async function fetchTaxonSearch(query: string, options: TaxonSearchOptions = {}): Promise<TaxonSearchResponse> {
+    const params = new URLSearchParams({ q: query });
+    if (options.rootId != null) params.set('root_id', String(options.rootId));
+    if (options.limit != null) params.set('limit', String(options.limit));
+    const response = await apiFetch(`${API_BASE}/taxonomy/search?${params.toString()}`, {
+        signal: options.signal,
+        timeoutMs: 15_000
+    });
+    return handleResponse<TaxonSearchResponse>(response);
 }
 
 /** Where a taxon sits, root first; the last entry is the taxon itself. */

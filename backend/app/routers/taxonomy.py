@@ -4,7 +4,7 @@ import asyncio
 from datetime import datetime
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app.auth import AuthContext, get_auth_context_with_legacy
@@ -23,6 +23,8 @@ from app.utils.public_access import public_event_query_bounds
 
 #: Taxa one facts request may ask about: an open level of the tree, not the catalogue.
 FACTS_BATCH_LIMIT = 100
+#: Long enough for any common or scientific name; anything longer is not a search.
+MAX_SEARCH_QUERY_LENGTH = 100
 
 router = APIRouter()
 
@@ -56,6 +58,18 @@ class TaxonChildrenResponse(BaseModel):
     children: list[TaxonResponse]
 
 
+class TaxonSearchHitResponse(BaseModel):
+    taxon: TaxonResponse
+    matched_name: str = Field(..., description="The common, scientific, or synonym name that matched the query")
+    matched_kind: Literal["common", "scientific", "synonym"]
+
+
+class TaxonSearchResponse(BaseModel):
+    query: str
+    results: list[TaxonSearchHitResponse]
+    truncated: bool = Field(..., description="More taxa matched than the limit returned")
+
+
 def _response(taxon: Taxon) -> TaxonResponse:
     return TaxonResponse(
         taxon_id=taxon.taxon_id,
@@ -85,15 +99,73 @@ async def _seen_here(auth: AuthContext) -> dict[int, int]:
     return seen
 
 
+@router.get("/taxonomy/search", response_model=TaxonSearchResponse)
+@guest_rate_limit()
+async def search_taxonomy(
+    request: Request,
+    response: Response,
+    q: str = Query(..., min_length=1, max_length=MAX_SEARCH_QUERY_LENGTH, pattern=r"^[^\x00-\x1f\x7f]+$"),
+    root_id: Optional[int] = Query(None, gt=0, lt=2**63, description="Optional subtree root to scope matches to"),
+    limit: int = Query(20, ge=1, le=50, description="Maximum number of matching taxa to return"),
+    auth: AuthContext = Depends(get_auth_context_with_legacy),
+) -> TaxonSearchResponse:
+    """Search the family tree by common name, scientific name, or synonym so all queries reach the same taxon."""
+    response.headers["Cache-Control"] = "private, no-store"
+    if not auth.is_owner and not settings.public_access.enabled:
+        raise HTTPException(403, "Public access is switched off.")
+    query = q.strip()
+    if not query:
+        raise HTTPException(422, "Enter a common or scientific name to search.")
+    seen = await _seen_here(auth)
+    result = await asyncio.to_thread(
+        taxonomy_tree.search,
+        query,
+        language=get_user_language(request),
+        root_id=root_id,
+        limit=limit,
+        seen=seen,
+    )
+    return TaxonSearchResponse(
+        query=query,
+        results=[
+            TaxonSearchHitResponse(
+                taxon=_response(hit.taxon),
+                matched_name=hit.matched_name,
+                matched_kind=hit.matched_kind,
+            )
+            for hit in result.hits
+        ],
+        truncated=result.truncated,
+    )
+
+
 @router.get("/taxonomy/lineage", response_model=TaxonLineageResponse)
 @guest_rate_limit()
 async def get_species_lineage(
     request: Request,
     scientific_name: str = Query(..., min_length=1, max_length=200),
+    rank: Optional[str] = Query(
+        None,
+        min_length=1,
+        max_length=40,
+        description="Optional rank for coarser-than-species identifications; defaults to species",
+    ),
+    kingdom: Optional[str] = Query(
+        None,
+        min_length=1,
+        max_length=60,
+        description="Optional kingdom hint to disambiguate cross-kingdom homonyms at higher ranks",
+    ),
     auth: AuthContext = Depends(get_auth_context_with_legacy),
 ) -> TaxonLineageResponse:
-    """Where a species sits, found by its scientific name through the catalogue (synonyms included)."""
-    species_id, _status = await asyncio.to_thread(species_catalog_resolver.resolve_scientific_name, scientific_name)
+    """Where a species or coarser-rank taxon sits, found by scientific name through the catalogue."""
+    requested_rank = rank.strip().lower() if rank else None
+    if requested_rank is None or requested_rank == "species":
+        species_id, _status = await asyncio.to_thread(species_catalog_resolver.resolve_scientific_name, scientific_name)
+    else:
+        species_id = await asyncio.to_thread(
+            taxonomy_tree.resolve_taxon, scientific_name, rank=requested_rank, kingdom=kingdom
+        )
     if species_id is None:
         raise HTTPException(status_code=404, detail="Species not in the catalogue")
     seen = await _seen_here(auth)
