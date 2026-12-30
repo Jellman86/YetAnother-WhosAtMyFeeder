@@ -200,6 +200,11 @@ def _format_catalogue_activation_error(model_id: str, block: dict) -> str:
             "Refresh the species catalogue before activating."
         )
     if verdict == "checksum_mismatch":
+        if block.get("reason") == "installed_weights_checksum_mismatch":
+            return (
+                f"Cannot activate {model_id}: the installed model weights failed checksum verification. "
+                "Re-download the model before activating."
+            )
         return (
             f"Cannot activate {model_id}: the species catalogue output labels failed checksum verification. "
             "Refresh or restore the species catalogue."

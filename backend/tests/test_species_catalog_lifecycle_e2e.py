@@ -222,6 +222,240 @@ async def test_catalogue_owner_api_status_refresh_and_rollback(client, tmp_path,
     assert missing_rb.status_code == 409
 
 
+@pytest.mark.asyncio
+async def test_rollback_with_missing_catalogue_creates_no_file_and_preserves_missing_guard(
+    client, tmp_path, monkeypatch
+):
+    """P1-1: rollback against an absent or unopenable catalogue must never create a 0-byte DB
+    that would later defeat ensure_catalog_ready()'s MISSING guard or leak a 500."""
+    from app.services.species_catalog_store import CatalogState, ensure_catalog_ready
+
+    seed = _build_release_bundle(tmp_path, name="seed", version="14.2-test", robin_name="European Robin")
+    missing_catalog = tmp_path / "species_catalog.db"
+    marker = tmp_path / "species_catalog.db.initialized"
+    marker.write_text("initialised\n", encoding="utf-8")
+
+    # Direct service call raises CatalogImportError without creating any file.
+    with pytest.raises(importer_module.CatalogImportError):
+        importer_module.rollback_to_release(1, catalog_path=missing_catalog)
+    assert not missing_catalog.exists()
+
+    # Unopenable path (directory) raises CatalogImportError, not raw sqlite3.OperationalError.
+    with pytest.raises(importer_module.CatalogImportError):
+        importer_module.rollback_to_release(1, catalog_path=tmp_path)
+
+    # API route returns 503 (never 500) and leaves no file behind.
+    monkeypatch.setenv("SPECIES_CATALOG_PATH", str(missing_catalog))
+    app.dependency_overrides[require_owner] = lambda: AuthContext(auth_level=AuthLevel.OWNER, username="owner")
+    resp = await client.post("/api/taxonomy/catalogue/rollback/1")
+    assert resp.status_code == 503, resp.text
+    assert not missing_catalog.exists()
+
+    # Restart guard still recognises the catalogue as MISSING rather than seeding over a 0-byte stub.
+    status = ensure_catalog_ready(catalog_path=missing_catalog, seed_path=seed)
+    assert status.state == CatalogState.MISSING
+
+
+@pytest.mark.asyncio
+async def test_catalogue_refresh_returns_503_when_missing_and_409_on_failed_import(client, tmp_path, monkeypatch):
+    """Refresh surfaces missing catalogue as 503 and failed bundle validation as 409."""
+    app.dependency_overrides[require_owner] = lambda: AuthContext(auth_level=AuthLevel.OWNER, username="owner")
+
+    # 1. Missing live catalogue -> 503.
+    missing_catalog = tmp_path / "absent_catalog.db"
+    seed = _build_release_bundle(tmp_path, name="good_seed", version="14.2-test", robin_name="European Robin")
+    monkeypatch.setenv("SPECIES_CATALOG_PATH", str(missing_catalog))
+    monkeypatch.setattr(store_module, "DEFAULT_SEED_PATH", seed)
+    resp_503 = await client.post("/api/taxonomy/catalogue/refresh")
+    assert resp_503.status_code == 503, resp_503.text
+    assert not missing_catalog.exists()
+
+    # 2. Tampered / corrupt seed bundle against an existing catalogue -> 409.
+    live_catalog = _build_release_bundle(tmp_path, name="live_409", version="14.2-test", robin_name="European Robin")
+    bad_seed = tmp_path / "bad_seed.db"
+    bad_seed.write_bytes(b"not a sqlite database")
+    monkeypatch.setenv("SPECIES_CATALOG_PATH", str(live_catalog))
+    monkeypatch.setattr(store_module, "DEFAULT_SEED_PATH", bad_seed)
+    monkeypatch.setattr(status_module, "species_catalog_status", SpeciesCatalogStatus(live_catalog))
+    resp_409 = await client.post("/api/taxonomy/catalogue/refresh")
+    assert resp_409.status_code == 409, resp_409.text
+
+
+def test_import_and_rollback_rewarm_owner_names_cache(tmp_path):
+    """Owner overrides cache must stay immediately warm (not None) after import and rollback."""
+    from app.services.species_catalog_overrides import cached_owner_names_by_species
+
+    live = _build_release_bundle(tmp_path, name="warm_live", version="14.2-test", robin_name="European Robin")
+    v2 = _build_release_bundle(tmp_path, name="warm_v2", version="15.0-test", robin_name="Robin", extra_species=True)
+    assert write_catalogue_override(1, "Feeder Tit", catalog_path=live) is True
+
+    importer_module.import_release(v2, catalog_path=live)
+    assert cached_owner_names_by_species(live) == {1: "Feeder Tit"}
+
+    importer_module.rollback_to_release(1, catalog_path=live)
+    assert cached_owner_names_by_species(live) == {1: "Feeder Tit"}
+
+
+def test_worker_runtime_identity_includes_bird_loaded_and_error(tmp_path):
+    """P1-2: worker ready/result runtime identity must expose loaded=False and load error."""
+    from types import SimpleNamespace
+    from app.services.classifier_service import ClassifierService
+
+    service = ClassifierService.__new__(ClassifierService)
+    service._inference_backend = "tflite"
+    service._active_inference_provider = "tflite"
+    service._bird_crop_service = None
+    service._resolve_active_model_id = lambda: "mobilenet_v2_birds"
+    service._models = {
+        "bird": SimpleNamespace(
+            loaded=False,
+            error="Species catalogue verification failed for registry model 350fcd8cf1df (unavailable)",
+            model_path=str(tmp_path / "model.tflite"),
+            labels_path=str(tmp_path / "labels.txt"),
+        )
+    }
+
+    identity = service.runtime_identity()
+    assert identity["loaded"] is False
+    assert "unavailable" in str(identity["error"])
+
+
+def test_subprocess_health_degrades_on_worker_or_active_catalogue_refusal(tmp_path, monkeypatch):
+    """P1-2: Health must report error/degraded (never ok) when a registry classifier fails
+    catalogue verification, both when a worker reports loaded=False and while idle."""
+    from app.main import HealthFileReadings, build_health_payload
+    from app.services.catalogue_labels import published_model_sha256
+    from app.services.classifier_service import ClassifierService
+    from app.services.health_problems import derive_measured_health_problems
+
+    # Case 1: subprocess worker is alive (workers=1) but reports loaded=False with a catalogue error.
+    service = ClassifierService()
+    service._image_execution_mode = "subprocess"
+    service._models.clear()
+    monkeypatch.setattr(
+        service,
+        "_get_supervisor_metrics",
+        lambda: {
+            "live": {
+                "workers": 1,
+                "circuit_open": False,
+                "last_exit_reason": None,
+                "runtime": {
+                    "model_id": "mobilenet_v2_birds",
+                    "inference_backend": "tflite",
+                    "active_provider": "tflite",
+                    "loaded": False,
+                    "error": "Species catalogue verification failed for registry model 350fcd8cf1df (checksum_mismatch)",
+                },
+            },
+            "background": {"workers": 0, "circuit_open": False, "last_exit_reason": None},
+        },
+    )
+    ml_health = service.check_health()
+    assert ml_health["status"] == "error"
+    assert ml_health["models"]["bird"]["loaded"] is False
+    assert "checksum_mismatch" in str(ml_health["models"]["bird"]["error"])
+
+    payload = build_health_payload(
+        HealthFileReadings(
+            ml=ml_health,
+            naming={"species_catalog": {"available": False, "species_count": 0, "artifacts": []}},
+            host={},
+            process_memory={},
+        )
+    )
+    assert payload["status"] == "degraded"
+    problems = derive_measured_health_problems(payload, None, secrets=[])
+    bird_problem = next((p for p in problems if p.id == "classifier_model_failed"), None)
+    assert bird_problem is not None
+    assert "catalogue" in bird_problem.action_hint.lower()
+
+    # Case 2: subprocess mode idle (workers=0) with a real registry model file on disk whose catalogue fails.
+    weights_file = tmp_path / "model.tflite"
+    weights_file.write_bytes(b"simulated-registry-weights")
+    registry_sha = published_model_sha256("mobilenet_v2_birds")
+    assert registry_sha
+    monkeypatch.setattr(
+        service,
+        "_get_supervisor_metrics",
+        lambda: {
+            "live": {"workers": 0, "circuit_open": False, "last_exit_reason": None},
+            "background": {"workers": 0, "circuit_open": False, "last_exit_reason": None},
+        },
+    )
+    monkeypatch.setattr(
+        service,
+        "_resolve_active_bird_model_spec",
+        lambda: {
+            "model_id": "mobilenet_v2_birds",
+            "model_path": str(weights_file),
+            "labels_path": str(tmp_path / "labels.txt"),
+            "runtime": "tflite",
+            "model_sha256": registry_sha,
+        },
+    )
+    monkeypatch.setattr("app.services.classifier_service.artifact_digest", lambda _path: registry_sha)
+    monkeypatch.setattr(
+        "app.services.species_catalog_status.species_catalog_status.activation_check",
+        lambda _sha, **_kwargs: {"verdict": "unavailable", "structural_ready": False},
+    )
+    idle_health = service.check_health()
+    assert idle_health["status"] == "error"
+    assert idle_health["models"]["bird"]["loaded"] is False
+    assert "unavailable" in str(idle_health["models"]["bird"]["error"])
+
+
+@pytest.mark.asyncio
+async def test_catalogue_refresh_reloads_refused_classifier_and_skips_when_healthy_noop(client, tmp_path, monkeypatch):
+    """P1-2: POST /api/taxonomy/catalogue/refresh reloads the bird classifier after an import
+    or when the active classifier was refused/unloaded, and skips reload on a healthy no-op."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    live_catalog = _build_release_bundle(tmp_path, name="reload_live", version="14.2-test", robin_name="European Robin")
+    v2_seed = _build_release_bundle(
+        tmp_path, name="reload_v2", version="15.0-test", robin_name="Robin", extra_species=True
+    )
+
+    monkeypatch.setenv("SPECIES_CATALOG_PATH", str(live_catalog))
+    monkeypatch.setattr(store_module, "DEFAULT_SEED_PATH", v2_seed)
+    monkeypatch.setattr(status_module, "species_catalog_status", SpeciesCatalogStatus(live_catalog))
+    app.dependency_overrides[require_owner] = lambda: AuthContext(auth_level=AuthLevel.OWNER, username="owner")
+
+    reload_mock = AsyncMock()
+    health_state = {"status": "error"}
+    fake_classifier = SimpleNamespace(
+        reload_bird_model=reload_mock,
+        check_health=lambda: dict(health_state),
+        collect_health=AsyncMock(side_effect=lambda: dict(health_state)),
+        model_loaded=False,
+    )
+    monkeypatch.setattr("app.services.classifier_service.get_classifier", lambda: fake_classifier)
+
+    # 1. Importing a new release reloads the classifier.
+    resp1 = await client.post("/api/taxonomy/catalogue/refresh")
+    assert resp1.status_code == 200, resp1.text
+    assert resp1.json()["status"] == "imported"
+    assert resp1.json()["classifier_reloaded"] is True
+    assert reload_mock.await_count == 1
+
+    # 2. Already imported, but classifier is still unloaded/unhealthy -> still reloads to recover.
+    resp2 = await client.post("/api/taxonomy/catalogue/refresh")
+    assert resp2.status_code == 200, resp2.text
+    assert resp2.json()["status"] == "already_imported"
+    assert resp2.json()["classifier_reloaded"] is True
+    assert reload_mock.await_count == 2
+
+    # 3. Already imported AND classifier is healthy -> no unnecessary reload.
+    health_state["status"] = "ok"
+    fake_classifier.model_loaded = True
+    resp3 = await client.post("/api/taxonomy/catalogue/refresh")
+    assert resp3.status_code == 200, resp3.text
+    assert resp3.json()["status"] == "already_imported"
+    assert resp3.json()["classifier_reloaded"] is False
+    assert reload_mock.await_count == 2
+
+
 def test_upgraded_dual_db_import_rollback_offline_reads_and_backup_restore(tmp_path, monkeypatch):
     """Proves detections, unresolved legacy rows, provider taxa_id, owner overrides, and
     offline reads survive release import, rollback, and coordinated dual-DB backup/restore."""

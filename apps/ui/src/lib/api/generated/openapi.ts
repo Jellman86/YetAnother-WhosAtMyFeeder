@@ -3441,6 +3441,7 @@ export interface components {
 };
     SpeciesCatalogRefreshResponse: {
     active_release?: components['schemas']['CatalogReleaseSummary'] | null;
+    classifier_reloaded?: boolean;
     detail?: string;
     release_id?: number | null;
     status: string;

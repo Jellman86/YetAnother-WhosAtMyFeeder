@@ -2,7 +2,9 @@
 
 import asyncio
 import io
+import os
 import tarfile
+import tempfile
 from fastapi import APIRouter, UploadFile, File, Depends, Request, HTTPException, Query
 from pydantic import BaseModel, Field, JsonValue
 import structlog
@@ -65,11 +67,32 @@ def _extract_tflite(archive: bytes) -> bytes | None:
 
 
 def _write_download(path: Path, content: bytes | str) -> None:
-    """Write a downloaded model asset outside the async event loop."""
-    if isinstance(content, bytes):
-        path.write_bytes(content)
-    else:
-        path.write_text(content)
+    """Atomically write a downloaded model asset outside the async event loop."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mode = "wb" if isinstance(content, bytes) else "w"
+    encoding = None if isinstance(content, bytes) else "utf-8"
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode=mode,
+            encoding=encoding,
+            dir=str(path.parent),
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = handle.name
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
 
 
 log = structlog.get_logger()
@@ -542,6 +565,7 @@ async def download_default_model(auth: AuthContext = Depends(require_owner)):
 
     from app.services.catalogue_labels import catalogue_labels_for_model
     from app.services.model_manager import model_manager
+    from app.services.native_crash_quarantine import artifact_digest
 
     meta = model_manager._get_registry_model_meta("mobilenet_v2_birds") or {}
     model_url = str(
@@ -567,15 +591,23 @@ async def download_default_model(auth: AuthContext = Depends(require_owner)):
     models_dir = Path("/data/models")
     model_path = models_dir / "model.tflite"
 
-    # Check if model already exists
+    # Check if model already exists and matches the pinned registry checksum
     if await asyncio.to_thread(_prepare_download_paths, models_dir, model_path):
-        log.info("Model already exists, skipping download", path=str(model_path))
-        return {
-            "status": "ok",
-            "message": "Model already downloaded",
-            "path": str(model_path),
-            "labels_count": len(catalogue_labels),
-        }
+        existing_sha256 = await asyncio.to_thread(artifact_digest, str(model_path))
+        if not expected_sha256 or (existing_sha256 and existing_sha256.strip().lower() == expected_sha256):
+            log.info("Model already exists and checksum verified, skipping download", path=str(model_path))
+            return {
+                "status": "ok",
+                "message": "Model already downloaded",
+                "path": str(model_path),
+                "labels_count": len(catalogue_labels),
+            }
+        log.warning(
+            "Existing default model failed checksum verification, re-downloading",
+            path=str(model_path),
+            expected_sha256=expected_sha256,
+            actual_sha256=existing_sha256,
+        )
 
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",

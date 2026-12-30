@@ -300,6 +300,60 @@ async def test_default_model_download_fails_closed_on_missing_catalogue_or_bad_c
 
 
 @pytest.mark.asyncio
+async def test_default_model_download_verifies_existing_file_and_redownloads_if_corrupt(client, monkeypatch, tmp_path):
+    """An existing model.tflite on disk with a mismatched digest must be re-downloaded, not trusted."""
+    import hashlib
+
+    valid_bytes = b"\x02" * 2048
+    valid_sha = hashlib.sha256(valid_bytes).hexdigest()
+    (tmp_path / "model.tflite").write_bytes(b"corrupt-existing-bytes")
+    downloads: list[str] = []
+
+    async def upstream(request):
+        downloads.append(request.url.path)
+        return httpx.Response(200, content=valid_bytes)
+
+    real_async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **_: real_async_client(transport=httpx.MockTransport(upstream)),
+    )
+    monkeypatch.setattr(classifier_router, "Path", lambda _: tmp_path)
+    monkeypatch.setattr(
+        "app.services.model_manager.model_manager._get_registry_model_meta",
+        lambda _model_id: {
+            "id": "mobilenet_v2_birds",
+            "download_url": "https://models.test/model.tflite",
+            "sha256": valid_sha,
+        },
+    )
+    monkeypatch.setattr(
+        "app.services.catalogue_labels.catalogue_labels_for_model",
+        lambda sha: ["Robin", "Blue Tit"] if sha == valid_sha else None,
+    )
+    fake_classifier = SimpleNamespace(reload_bird_model=AsyncMock())
+    monkeypatch.setattr(classifier_router, "classifier_service", fake_classifier)
+    app.dependency_overrides[require_owner] = lambda: AuthContext(auth_level=AuthLevel.OWNER, username="owner")
+
+    # 1. Corrupt existing file triggers re-download and reload
+    first = await client.post("/api/classifier/download")
+    assert first.status_code == 200, first.text
+    assert first.json()["status"] == "ok"
+    assert "already downloaded" not in first.json()["message"].lower()
+    assert len(downloads) == 1
+    assert (tmp_path / "model.tflite").read_bytes() == valid_bytes
+    fake_classifier.reload_bird_model.assert_awaited_once()
+
+    # 2. Second call with verified on-disk file skips download
+    second = await client.post("/api/classifier/download")
+    assert second.status_code == 200, second.text
+    assert second.json()["status"] == "ok"
+    assert "already downloaded" in second.json()["message"].lower()
+    assert len(downloads) == 1
+
+
+@pytest.mark.asyncio
 async def test_classifier_probe_endpoint_returns_runtime_diagnostics_for_synthetic_gpu_probe(
     client: httpx.AsyncClient,
     monkeypatch: pytest.MonkeyPatch,

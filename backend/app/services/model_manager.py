@@ -23,6 +23,7 @@ from app.services.model_validation import (
     is_model_validated,
 )
 from app.services.bird_model_region_resolver import resolve_bird_model_region
+from app.services.native_crash_quarantine import artifact_digest
 from app.services.settings_update import commit_settings_change
 
 
@@ -2427,9 +2428,13 @@ class ModelManager:
         return blocks.pop(str(model_id or "").strip(), None)
 
     def _enforce_catalogue_activation_check(
-        self, model_id: str, artifact_sha256: Optional[str]
+        self,
+        model_id: str,
+        artifact_sha256: Optional[str],
+        *,
+        model_path: Optional[str] = None,
     ) -> Optional[dict[str, Any]]:
-        """Enforce structural catalogue integrity for supported registry classifiers.
+        """Enforce installed weight digest and structural catalogue integrity for supported registry classifiers.
 
         Returns the failing check dict if blocked, or None when activation may proceed.
         """
@@ -2441,6 +2446,26 @@ class ModelManager:
         blocks.pop(model_id, None)
         if not checksum:
             return None
+
+        if model_path:
+            actual_sha = artifact_digest(model_path)
+            if not actual_sha or actual_sha.strip().lower() != checksum:
+                block = {
+                    "verdict": "checksum_mismatch",
+                    "model_sha256": checksum,
+                    "actual_model_sha256": actual_sha,
+                    "structural_ready": False,
+                    "reason": "installed_weights_checksum_mismatch",
+                }
+                blocks[model_id] = block
+                log.warning(
+                    "Activation blocked: installed model weights checksum mismatch",
+                    model_id=model_id,
+                    expected_sha256=checksum,
+                    actual_sha256=actual_sha,
+                    model_path=model_path,
+                )
+                return block
 
         from app.services import species_catalog_status as catalog_status_module
 
@@ -2495,7 +2520,19 @@ class ModelManager:
                     )
                     return False
                 artifact_sha256 = resolved.get("artifact_sha256") if resolved is not None else model_meta.get("sha256")
-                if self._enforce_catalogue_activation_check(model_id, artifact_sha256) is not None:
+                if resolved is not None:
+                    installed_model_path = str(resolved["model_path"])
+                else:
+                    runtime = str(model_meta.get("runtime") or "tflite")
+                    installed_model_path = os.path.join(target_dir, self._model_filename_for_runtime(runtime))
+                if (
+                    self._enforce_catalogue_activation_check(
+                        model_id,
+                        artifact_sha256,
+                        model_path=installed_model_path,
+                    )
+                    is not None
+                ):
                     return False
             self._save_active_model_id(model_id)
             return True
@@ -2503,10 +2540,22 @@ class ModelManager:
         # 2. Special case for mobilenet_v2_birds (default model)
         if model_id == "mobilenet_v2_birds":
             model_meta = self._get_registry_model_meta(model_id) or {}
-            if os.path.exists(os.path.join(MODELS_DIR, "model.tflite")) or os.path.exists(
-                os.path.join(BUNDLED_MODELS_DIR, "model.tflite")
-            ):
-                if self._enforce_catalogue_activation_check(model_id, model_meta.get("sha256")) is not None:
+            persistent_path = os.path.join(MODELS_DIR, "model.tflite")
+            bundled_path = os.path.join(BUNDLED_MODELS_DIR, "model.tflite")
+            installed_model_path = (
+                persistent_path
+                if os.path.exists(persistent_path)
+                else (bundled_path if os.path.exists(bundled_path) else None)
+            )
+            if installed_model_path is not None:
+                if (
+                    self._enforce_catalogue_activation_check(
+                        model_id,
+                        model_meta.get("sha256"),
+                        model_path=installed_model_path,
+                    )
+                    is not None
+                ):
                     return False
                 self._save_active_model_id(model_id)
                 return True

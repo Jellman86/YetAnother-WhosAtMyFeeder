@@ -242,6 +242,49 @@ def test_corrupt_eligibility_file_fails_soft(tmp_path, monkeypatch):
     assert ok is False
 
 
+@pytest.mark.asyncio
+async def test_run_validation_probe_preserves_eligibility_on_catalogue_activation_refusal(tmp_path, monkeypatch):
+    """A catalogue activation refusal must report the catalogue cause and preserve saved provider eligibility."""
+    from app.services import model_manager as mm_module
+
+    monkeypatch.setenv("YAWAMF_EVAL_RUNS_DIR", str(tmp_path))
+    monkeypatch.setenv("YAWAMF_IMAGE_FLAVOR", "intel")
+    mv.write_eligibility_entry(
+        "convnext_large_inat21",
+        ["cpu", "intel_gpu"],
+        image_flavor="intel",
+        artifact_sha256="abc123",
+    )
+
+    class _BlockedManager:
+        active_model_id = "mobilenet_v2_birds"
+
+        def _get_registry_model_meta(self, _model_id):
+            return {"sha256": "abc123"}
+
+        async def activate_model(self, _model_id):
+            return False
+
+        def consume_activation_block(self, _model_id):
+            return {"verdict": "unavailable", "structural_ready": False}
+
+        async def restore_active_model(self, _model_id):
+            return True
+
+    monkeypatch.setattr(mm_module, "model_manager", _BlockedManager())
+
+    result = await mv.run_validation_probe("convnext_large_inat21")
+    assert result["ok"] is False
+    assert "catalogue" in result["reason"].lower()
+    assert "unavailable" in result["reason"].lower()
+    assert "missing or incomplete" not in result["reason"].lower()
+    assert mv.host_eligible_providers("convnext_large_inat21", artifact_sha256="abc123") == [
+        "cpu",
+        "intel_gpu",
+    ]
+    assert mv.read_validation_record("convnext_large_inat21") is None
+
+
 def test_unrelated_runtime_update_preserves_intel_gpu_validation(tmp_path, monkeypatch):
     monkeypatch.setenv("YAWAMF_EVAL_RUNS_DIR", str(tmp_path))
     monkeypatch.setenv("YAWAMF_IMAGE_FLAVOR", "full")

@@ -2946,6 +2946,8 @@ class ClassifierService:
             "model_sha256": artifact_digest(model_path),
             "external_weights_sha256": artifact_digest(f"{model_path}.data") if model_path else None,
             "labels_sha256": artifact_digest(str(getattr(bird, "labels_path", "") or "")),
+            "loaded": bool(getattr(bird, "loaded", False)),
+            "error": getattr(bird, "error", None),
         }
 
     def _latest_worker_reported_runtime(self, supervisor_metrics: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -3185,6 +3187,33 @@ class ClassifierService:
         )
         return crop_detector_status
 
+    def _active_model_catalogue_error(self) -> Optional[str]:
+        """Return an actionable error if the active on-disk registry classifier fails catalogue verification."""
+        try:
+            spec = self._resolve_active_bird_model_spec()
+            model_path = str(spec.get("model_path") or "")
+            if not model_path or not os.path.exists(model_path):
+                return None
+            actual_sha = artifact_digest(model_path)
+            if not actual_sha:
+                return None
+            from app.services.catalogue_labels import is_registry_classifier_sha256
+            from app.services import species_catalog_status as catalog_status_module
+
+            if not is_registry_classifier_sha256(actual_sha):
+                return None
+            check = catalog_status_module.species_catalog_status.activation_check(actual_sha)
+            verdict = str(check.get("verdict") or "unavailable")
+            if verdict != "ready":
+                model_id = str(spec.get("model_id") or actual_sha[:12])
+                return (
+                    f"Species catalogue verification failed for active model {model_id} ({verdict}). "
+                    "Refresh or restore /data/species_catalog.db."
+                )
+        except Exception:
+            return None
+        return None
+
     def check_health(self) -> ClassifierHealthReport:
         """Detailed health check for the classification service."""
         bird = self._models.get("bird")
@@ -3228,6 +3257,8 @@ class ClassifierService:
         }
         runtime_recovery_failed = (effective_runtime_recovery or {}).get("status") in {"failed", "recovering"}
         bird_runtime_ready = False
+        subprocess_bird_error: Optional[str] = None
+        subprocess_bird_runtime: str = "tflite"
         if self._image_execution_mode == "subprocess":
             if supervisor_metrics is None:
                 bird_runtime_ready = False
@@ -3256,8 +3287,48 @@ class ClassifierService:
                 )
                 if "native_runtime_quarantined" in {live_exit_reason, background_exit_reason}:
                     bird_runtime_ready = False
+                for pool in (live_pool, background_pool):
+                    runtime = pool.get("runtime") if isinstance(pool, dict) else None
+                    if not isinstance(runtime, dict):
+                        continue
+                    if runtime.get("loaded") is False:
+                        bird_runtime_ready = False
+                        subprocess_bird_runtime = str(runtime.get("inference_backend") or subprocess_bird_runtime)
+                        subprocess_bird_error = (
+                            str(runtime.get("error") or "").strip()
+                            or "Active bird classifier model failed to load in worker."
+                        )
+                        break
+            if bird_runtime_ready:
+                catalogue_error = self._active_model_catalogue_error()
+                if catalogue_error:
+                    bird_runtime_ready = False
+                    subprocess_bird_error = catalogue_error
         else:
             bird_runtime_ready = bool(bird and bird.loaded)
+
+        models_health = {
+            name: {
+                "loaded": model.loaded,
+                "runtime": (
+                    "onnx"
+                    if _safe_isinstance(model, ONNXModelInstance)
+                    else ("openvino" if _safe_isinstance(model, OpenVINOModelInstance) else "tflite")
+                ),
+                "error": model.error,
+                # A label file altered after download names every detection
+                # wrongly, so the verdict is reported rather than only logged.
+                "labels": _label_integrity_for(model),
+            }
+            for name, model in self._models_snapshot()
+        }
+        if subprocess_bird_error and "bird" not in models_health:
+            models_health["bird"] = {
+                "loaded": False,
+                "runtime": subprocess_bird_runtime,
+                "error": subprocess_bird_error,
+                "labels": None,
+            }
 
         health = {
             "status": "ok" if (bird_runtime_ready and not runtime_recovery_failed) else "error",
@@ -3268,21 +3339,7 @@ class ClassifierService:
                 "onnx": {"installed": runtimes.ONNX_AVAILABLE, "available": runtimes.ort is not None},
                 "openvino": {"installed": runtimes.OPENVINO_AVAILABLE, "available": runtimes.OpenVINOCore is not None},
             },
-            "models": {
-                name: {
-                    "loaded": model.loaded,
-                    "runtime": (
-                        "onnx"
-                        if _safe_isinstance(model, ONNXModelInstance)
-                        else ("openvino" if _safe_isinstance(model, OpenVINOModelInstance) else "tflite")
-                    ),
-                    "error": model.error,
-                    # A label file altered after download names every detection
-                    # wrongly, so the verdict is reported rather than only logged.
-                    "labels": _label_integrity_for(model),
-                }
-                for name, model in self._models_snapshot()
-            },
+            "models": models_health,
             "live_image": live_image_health,
             "background_image": background_image_health,
             "background_throttled": background_image_health["background_throttled"],

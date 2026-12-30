@@ -1,6 +1,7 @@
 """Catalogue-backed classifiers must install and report ready without label files."""
 
 import hashlib
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import httpx
@@ -185,6 +186,19 @@ def catalogue_knows_every_artifact(monkeypatch):
             else {"verdict": "unregistered", "structural_ready": False}
         ),
     )
+
+    def _expected_registry_digest(path: str) -> str:
+        p = Path(path)
+        region = p.parent.name
+        family = p.parent.parent.name
+        meta = module.model_manager._get_registry_model_meta(family) or {}
+        variants = meta.get("region_variants") or {}
+        if region in variants:
+            return str(variants[region].get("sha256") or "")
+        direct = module.model_manager._get_registry_model_meta(p.parent.name) or {}
+        return str(direct.get("sha256") or "")
+
+    monkeypatch.setattr(module, "artifact_digest", _expected_registry_digest)
 
 
 @pytest.fixture

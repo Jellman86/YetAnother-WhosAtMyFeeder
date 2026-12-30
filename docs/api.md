@@ -1482,13 +1482,16 @@ stores it (parentheses included when the source writes them), or null when unrec
   structural readiness (`structural_ready`, `activation_verdict`, `rows_present`, `mapped_outputs`,
   `declared_non_species`, `unresolved_outputs`, `taxonomy_complete`).
 - `POST /api/taxonomy/catalogue/refresh` (owner): transactionally offers the shipped seed catalogue
-  bundle to `/data/species_catalog.db`, refreshes live resolver and status caches, and reports
-  `imported`, `already_imported`, or `no_seed`. Returns `409` if bundle validation or import fails,
-  or `503` if the live catalogue database is absent.
-- `POST /api/taxonomy/catalogue/rollback/{release_id}` (owner): reactivates a retired catalogue
-  release while preserving detection history, previously imported species identities, and owner
-  name overrides, then refreshes live caches. Returns `409` if `release_id` is not a retired
-  release.
+  bundle to `/data/species_catalog.db`, refreshes live resolver and status caches, reloads the
+  active bird classifier when a release was imported or the active classifier was previously
+  refused/unloaded (`classifier_reloaded`), and reports `imported`, `already_imported`, or
+  `no_seed`. Returns `409` if bundle validation or import fails, or `503` if the live catalogue
+  database is absent or unreadable.
+- `POST /api/taxonomy/catalogue/rollback/{release_id}` (owner): switches the active release pointer
+  back to a retired catalogue release's metadata and refreshes live caches; additive species
+  concepts, vernacular names, aliases, and model mappings remain in SQLite so detection history
+  and owner name overrides are never disrupted. Returns `409` if `release_id` is not a retired
+  release, or `503` if the live catalogue database is absent or unreadable.
 
 ### Statistics
 
@@ -1610,7 +1613,7 @@ refused with `413` before any classification work runs.
   that states a model's readiness against it. Garden's automatic check model is reported as
   `garden-speciesnet-4.0.3a`.
 - `POST /api/models/{model_id}/validate` (owner): trial-activates a classifier, validates every globally safe or reviewed candidate provider in the running image/host/model intersection in isolated processes, compares accelerator output with a CPU baseline, records schema-4 artifact/runtime/hardware-bound eligibility and median inference latency, orders passing providers by measured latency, and restores the previously active model. Crop-detector artifacts are rejected with `409`.
-- `POST /api/models/{model_id}/activate` (owner): rejected with `409` if the artifact is a crop detector, the classifier has not been validated for this artifact/runtime/install (unless it is bundled or already active), or a supported registry classifier fails structural species catalogue verification (`unavailable`, `unregistered`, `incomplete_rows`, `checksum_mismatch`, or `width_mismatch`); after activation succeeds, applies the first still-eligible provider and never carries an explicit provider from the previous model.
+- `POST /api/models/{model_id}/activate` (owner): rejected with `409` if the artifact is a crop detector, the classifier has not been validated for this artifact/runtime/install (unless it is bundled or already active), or a supported registry classifier fails installed weight SHA-256 verification or structural species catalogue verification (`unavailable`, `unregistered`, `incomplete_rows`, or `checksum_mismatch`; `width_mismatch` is enforced at model load when the runtime inspects tensor output width); after activation succeeds, applies the first still-eligible provider and never carries an explicit provider from the previous model.
 - `DELETE /api/models/{model_id}` (owner): removes an installed model's files and reports `bytes_freed`. Irreversible: the model must be downloaded again. Refused with `409` when the model is active or mid-download, and `404` when it is not installed. The id may contain a slash for a region variant, for example `medium_birds/eu`.
 
 MogaNet-S EU, ConvNeXt-V1 Tiny EU, RegNet-Y-8G EU, and UniFormer-S EU are retired from the

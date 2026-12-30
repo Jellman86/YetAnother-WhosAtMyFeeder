@@ -213,17 +213,22 @@ you are actually running was built from, which is the version that matters.
 
 A catalogue release is imported whole or not at all. An interrupted import leaves the previous
 release active, and identities are never deleted by an update. Owners can inspect releases,
-re-offer the shipped seed bundle transactionally, or roll back to a retired release through the
-catalogue management API (`GET /api/taxonomy/catalogue/status`,
-`POST /api/taxonomy/catalogue/refresh`, and `POST /api/taxonomy/catalogue/rollback/{release_id}`).
+re-offer the shipped seed bundle transactionally (reloading the active classifier when a release is
+imported or when a previously refused classifier can now load), or switch the active release
+pointer back to a retired release through the catalogue management API
+(`GET /api/taxonomy/catalogue/status`, `POST /api/taxonomy/catalogue/refresh`, and
+`POST /api/taxonomy/catalogue/rollback/{release_id}`).
 
 A release can name an output that an earlier one could not, because an output the catalogue could
 not name carries no claim about what it is. A release that would *change* an identity already
 recorded, rewrite a model's label, or withdraw an identity is refused outright: that is a
 correction, and a correction needs a deliberate decision rather than arriving in an update.
 
-**The catalogue is a separate file from your detection history.** Rolling a release back changes
-names and active-release metadata, never your recorded sightings or owner overrides. Both
+**The catalogue is a separate file from your detection history.** Rolling back a release moves the
+active-release pointer back to the chosen release's metadata; additive species concepts, vernacular
+names, aliases, and model mappings imported by a newer release remain in the SQLite tables (never
+deleted), and your recorded sightings and owner overrides are never touched. To revert the entire
+`species_catalog.db` file to an earlier snapshot, restore a coordinated `/data` backup. Both
 `speciesid.db` and `species_catalog.db` live under `/data`, and pre-migration backups capture both
 databases. Back up `/data` and `/config` together to preserve detection history, the species
 catalogue, owner overrides, and configuration.

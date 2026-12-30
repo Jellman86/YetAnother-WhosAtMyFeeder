@@ -357,13 +357,24 @@ def _complete_registered_mappings(live: sqlite3.Connection, bundle: "_Bundle") -
 
 
 def _refresh_output_groups(path: Path) -> None:
-    from app.services.species_catalog_overrides import invalidate_owner_names_cache
+    from app.services.species_catalog_overrides import invalidate_owner_names_cache, warm_owner_names_cache
     from app.services.species_catalog_resolver import species_catalog_resolver
     from app.services import species_catalog_status as catalog_status_module
 
     species_catalog_resolver.refresh_output_groups_for(path)
     invalidate_owner_names_cache(path)
+    warm_owner_names_cache(path)
     catalog_status_module.species_catalog_status.invalidate()
+
+
+def _connect_existing_rw(path: Path) -> sqlite3.Connection:
+    """Open an existing live catalogue read-write without ever creating a 0-byte file."""
+    if not path.is_file():
+        raise CatalogImportError(f"No live catalogue at {path}")
+    try:
+        return sqlite3.connect(f"{path.resolve().as_uri()}?mode=rw", uri=True, isolation_level=None)
+    except sqlite3.Error as error:
+        raise CatalogImportError(f"Live catalogue unreadable at {path}: {error}") from error
 
 
 def list_releases(catalog_path: Optional[Path] = None) -> list[dict[str, object]]:
@@ -374,7 +385,7 @@ def list_releases(catalog_path: Optional[Path] = None) -> list[dict[str, object]
     if not path.is_file():
         return []
     try:
-        connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
         connection.row_factory = sqlite3.Row
     except sqlite3.Error:
         return []
@@ -407,10 +418,7 @@ def list_releases(catalog_path: Optional[Path] = None) -> list[dict[str, object]
 def import_release(bundle_path: Path, catalog_path: Optional[Path] = None) -> ImportResult:
     bundle = _read_bundle(Path(bundle_path))
     path = Path(catalog_path or default_catalog_path())
-    if not path.is_file():
-        raise CatalogImportError(f"No live catalogue at {path}")
-
-    live = sqlite3.connect(path, isolation_level=None)
+    live = _connect_existing_rw(path)
     live.row_factory = sqlite3.Row
     try:
         live.execute("PRAGMA foreign_keys = ON")
@@ -691,10 +699,15 @@ def import_release(bundle_path: Path, catalog_path: Optional[Path] = None) -> Im
 
 
 def rollback_to_release(release_id: int, catalog_path: Optional[Path] = None) -> None:
-    """Reactivate a retired release. Identities and rows are kept, only the
-    active-release pointer moves; that is what makes a refresh reversible."""
+    """Switch the active release pointer back to a retired release.
+
+    Additive species concepts, vernacular names, aliases, and model mappings
+    imported by newer releases remain in the database so historical `species_id`
+    references and owner renames stay intact; only the active release metadata
+    pointer moves.
+    """
     path = Path(catalog_path or default_catalog_path())
-    live = sqlite3.connect(path, isolation_level=None)
+    live = _connect_existing_rw(path)
     try:
         live.execute("BEGIN IMMEDIATE")
         try:

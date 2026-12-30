@@ -313,6 +313,7 @@ class SpeciesCatalogRefreshResponse(BaseModel):
     release_id: Optional[int] = None
     detail: str = ""
     active_release: Optional[CatalogReleaseSummary] = None
+    classifier_reloaded: bool = False
 
 
 class SpeciesCatalogRollbackResponse(BaseModel):
@@ -356,7 +357,13 @@ async def get_species_catalogue_status(
 async def refresh_species_catalogue(
     _auth: AuthContext = Depends(require_owner),
 ) -> SpeciesCatalogRefreshResponse:
-    """Offer the shipped seed catalogue bundle to the live database transactionally. Owner only."""
+    """Offer the shipped seed catalogue bundle to the live database transactionally. Owner only.
+
+    Reloads the bird classifier when a new release is imported or when the active
+    classifier was previously refused or unloaded, so repaired catalogues restore
+    classification without requiring a container restart.
+    """
+    from app.services.classifier_service import get_classifier
     from app.services import species_catalog_status as status_module
     from app.services import species_catalog_store as store_module
 
@@ -380,11 +387,43 @@ async def refresh_species_catalogue(
             status_code=409,
             detail=f"Species catalogue refresh failed: {outcome.get('detail') or 'unknown error'}",
         )
+
+    classifier_reloaded = False
+    if outcome_status in {"imported", "already_imported"}:
+        try:
+            classifier = get_classifier()
+            should_reload = outcome_status == "imported"
+            if not should_reload:
+                collect_health = getattr(classifier, "collect_health", None)
+                if callable(collect_health):
+                    ml_health = await collect_health()
+                else:
+                    ml_health = await asyncio.to_thread(classifier.check_health)
+                should_reload = (
+                    not isinstance(ml_health, dict)
+                    or ml_health.get("status") != "ok"
+                    or (
+                        getattr(classifier, "_image_execution_mode", "in_process") != "subprocess"
+                        and not bool(getattr(classifier, "model_loaded", True))
+                    )
+                )
+            if should_reload:
+                await classifier.reload_bird_model()
+                classifier_reloaded = True
+        except Exception as error:
+            import structlog
+
+            structlog.get_logger().warning(
+                "Classifier reload after species catalogue refresh failed",
+                error=str(error),
+            )
+
     return SpeciesCatalogRefreshResponse(
         status=outcome_status,
         release_id=int(outcome["release_id"]) if outcome.get("release_id") is not None else None,
         detail=str(outcome.get("detail") or ""),
         active_release=CatalogReleaseSummary(**status["active_release"]) if status.get("active_release") else None,
+        classifier_reloaded=classifier_reloaded,
     )
 
 
@@ -393,7 +432,12 @@ async def rollback_species_catalogue(
     release_id: int,
     _auth: AuthContext = Depends(require_owner),
 ) -> SpeciesCatalogRollbackResponse:
-    """Reactivate a retired species catalogue release while preserving history and owner overrides. Owner only."""
+    """Switch the active species catalogue release pointer back to a retired release.
+
+    Additive catalogue rows (species concepts, vernacular names, aliases, and
+    model mappings) and owner name overrides remain intact, and detection history
+    is untouched. Owner only.
+    """
     from app.services import species_catalog_importer as importer_module
     from app.services import species_catalog_status as status_module
 
@@ -406,7 +450,9 @@ async def rollback_species_catalogue(
     try:
         status, releases = await asyncio.to_thread(_run_rollback)
     except importer_module.CatalogImportError as error:
-        raise HTTPException(status_code=409, detail=str(error)) from error
+        message = str(error)
+        status_code = 503 if "No live catalogue" in message or "unreadable" in message else 409
+        raise HTTPException(status_code=status_code, detail=message) from error
 
     return SpeciesCatalogRollbackResponse(
         status="rolled_back",

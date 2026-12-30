@@ -193,6 +193,13 @@ def _collect_classifier_and_worker_problems(
             if bird_error
             else "Active bird classifier model is not loaded."
         )
+        is_catalogue_error = bool(bird_error and "catalogue" in bird_error.lower())
+        action_hint = (
+            "Refresh or restore /data/species_catalog.db (POST /api/taxonomy/catalogue/refresh or restore from backup), "
+            "then check Health diagnostics."
+            if is_catalogue_error
+            else "Verify or re-download the active bird model in Settings -> Models."
+        )
         problems.append(
             MeasuredHealthProblem(
                 id="classifier_model_failed",
@@ -200,7 +207,7 @@ def _collect_classifier_and_worker_problems(
                 severity="error",
                 title="Bird classifier model failed to load",
                 summary=summary,
-                action_hint="Verify or re-download the active bird model in Settings -> Models.",
+                action_hint=action_hint,
             )
         )
 

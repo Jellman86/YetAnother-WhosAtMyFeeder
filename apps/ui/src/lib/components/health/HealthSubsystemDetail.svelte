@@ -229,10 +229,10 @@
     function catalogSummary(): string | null {
         const catalog = health?.naming?.species_catalog;
         if (!catalog?.available) {
-            return $_('jobs.errors_naming_catalog_missing', { default: 'No species catalogue yet. Names come from the bundled reference and model label files.' });
+            return $_('jobs.errors_naming_catalog_missing', { default: 'No species catalogue is available. Supported models cannot classify until the catalogue is restored or refreshed; custom models still use their label files.' });
         }
         if (asNumber(catalog.species_count) === 0) {
-            return $_('jobs.errors_naming_catalog_empty', { default: 'The species catalogue is empty. Names come from the bundled reference and model label files.' });
+            return $_('jobs.errors_naming_catalog_empty', { default: 'The species catalogue is empty. Supported models cannot classify until a catalogue release is imported; custom models still use their label files.' });
         }
         const artifacts = catalog.artifacts ?? [];
         const unresolved = artifacts.reduce((total, artifact) => total + asNumber(artifact?.unresolved_outputs), 0);
@@ -408,7 +408,7 @@
                             </li>
                         {/each}
                     </ul>
-                    <p class="mt-2 text-xs text-ink">{$_('jobs.errors_catalog_rollback', { default: 'The catalogue is a separate file from your visit history. Rolling one back changes names, never your recorded visits, and a backup of the data folder covers both.' })}</p>
+                    <p class="mt-2 text-xs text-ink">{$_('jobs.errors_catalog_rollback', { default: 'The catalogue is a separate file from your visit history. Rolling back switches the active catalogue release without deleting previously imported species or changing your recorded visits, and a backup of the data folder covers both.' })}</p>
                 {/if}
             </li>
 
