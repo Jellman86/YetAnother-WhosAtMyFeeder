@@ -65,7 +65,7 @@
                     onclick={() => handleClearFeedback('video_consensus')}
                     disabled={clearingFeedback}
                     aria-describedby="danger-feedback-consequence"
-                    class="shrink-0 {buttonDangerOutlineClass}"
+                    class="max-w-full whitespace-normal text-center {buttonDangerOutlineClass}"
                 >
                     {#if clearingFeedbackSource === 'video_consensus'}{@render spinner()}{/if}
                     {clearingFeedbackSource === 'video_consensus'
@@ -78,7 +78,7 @@
                     onclick={() => handleClearFeedback('manual_tag')}
                     disabled={clearingFeedback}
                     aria-describedby="danger-feedback-consequence"
-                    class="shrink-0 {buttonDangerOutlineClass}"
+                    class="max-w-full whitespace-normal text-center {buttonDangerOutlineClass}"
                 >
                     {#if clearingFeedbackSource === 'manual_tag'}{@render spinner()}{/if}
                     {clearingFeedbackSource === 'manual_tag'
@@ -91,7 +91,7 @@
                     onclick={() => handleClearFeedback('all')}
                     disabled={clearingFeedback}
                     aria-describedby="danger-feedback-consequence"
-                    class="shrink-0 {buttonDangerOutlineClass}"
+                    class="max-w-full whitespace-normal text-center {buttonDangerOutlineClass}"
                 >
                     {#if clearingFeedbackSource === 'all'}{@render spinner()}{/if}
                     {clearingFeedbackSource === 'all'
