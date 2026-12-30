@@ -388,10 +388,12 @@
                         })}</p>
                     </div>
                 {/if}
-                <p class="text-xs text-muted">
-                    {$_('settings.detection.personalization_status_label', { default: 'Personalization' })}:
+                <p class="text-xs text-muted" data-personalization-status>
+                    {$_('settings.detection.personalization_status_label', { default: 'Personalisation' })}:
                     {(classifierStatus.personalized_rerank_enabled ?? false) ? $_('common.enabled', { default: 'Enabled' }) : $_('common.disabled', { default: 'Disabled' })}
                     · {$_('settings.detection.personalization_active_pairs', { default: 'Active camera/model pairs' })}: {classifierStatus.personalization_active_camera_models ?? 0}
+                    · {$_('settings.detection.personalization_owner_tags', { default: 'Your corrections' })}: {classifierStatus.personalization_manual_feedback_rows ?? 0}
+                    · {$_('settings.detection.personalization_video_tags', { default: 'Video consensus' })}: {classifierStatus.personalization_video_feedback_rows ?? 0}
                     · {$_('settings.detection.personalization_feedback_rows', { default: 'Feedback tags' })}: {classifierStatus.personalization_feedback_rows ?? 0}
                     ({$_('settings.detection.personalization_min_tags', { default: 'min' })} {classifierStatus.personalization_min_feedback_tags ?? 20})
                 </p>

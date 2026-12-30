@@ -428,6 +428,9 @@ async def test_operational_status_contract_preserves_runtime_fields_and_omission
             "personalized_rerank_enabled": settings.classification.personalized_rerank_enabled,
             "personalization_min_feedback_tags": classifier_router.personalization_service.min_feedback_tags,
             "personalization_feedback_rows": 0,
+            "personalization_manual_feedback_rows": 0,
+            "personalization_video_feedback_rows": 0,
+            "personalization_video_feedback_weight": (classifier_router.personalization_service.video_consensus_weight),
             "personalization_active_camera_models": 0,
         }
         schema = app.openapi()["paths"]["/api/classifier/status"]["get"]["responses"]["200"]["content"][

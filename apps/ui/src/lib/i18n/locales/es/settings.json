@@ -1168,14 +1168,20 @@
     "confirm_counting": "Contando las detecciones que se eliminarían…",
     "confirm_uncounted": "¿Eliminar todas las detecciones, todas las fotos y clips en caché, todos los favoritos archivados y los totales diarios del historial antiguo de la clasificación? No se pudo leer el número de detecciones. No se puede deshacer.",
     "reset_confirm_button": "Eliminar todo el historial definitivamente",
-    "clear_feedback_button": "Eliminar correcciones",
-    "clear_feedback_desc": "YA-WAMF usa las especies que usted corrigió para ajustar sus puntuaciones en cada cámara. Al eliminar las correcciones vuelve a las puntuaciones del propio modelo.",
-    "clear_feedback_hint": "Las detecciones y las fotos se conservan. Las nuevas correcciones vuelven a iniciar el ajuste.",
+    "clear_feedback_button": "Eliminar todos los datos de aprendizaje",
+    "clear_feedback_desc": "YA-WAMF aprende de tus correcciones manuales y del consenso sólido de vídeo para ajustar las puntuaciones de cada cámara y modelo. Puedes borrar cada fuente por separado o eliminar ambas.",
+    "clear_feedback_hint": "Las capturas y las fotos se conservan. Las nuevas correcciones vuelven a iniciar el ajuste.",
     "clearing_feedback": "Borrando…",
-    "clear_feedback_confirm": "¿Eliminar sus correcciones de identificación? Las puntuaciones vuelven a las del modelo, y las detecciones y fotos se conservan. No se puede deshacer.",
-    "feedback_title": "Sus correcciones de identificación",
+    "clear_feedback_confirm": "¿Eliminar tanto tus correcciones de identificación como las aprendidas por vídeo? Las puntuaciones vuelven a las del modelo, y las capturas y fotos se conservan. No se puede deshacer.",
+    "feedback_title": "Datos de aprendizaje de identificación",
     "favorites_title": "Favoritos",
-    "reset_title": "Todas las detecciones y sus medios"
+    "reset_title": "Todas las detecciones y sus medios",
+    "clear_owner_feedback_button": "Eliminar tus correcciones",
+    "clear_video_feedback_button": "Eliminar aprendizaje por vídeo",
+    "clear_owner_feedback_confirm": "¿Eliminar tus correcciones manuales de identificación? Las correcciones aprendidas por vídeo se conservan, igual que las capturas y las fotos. No se puede deshacer.",
+    "clear_video_feedback_confirm": "¿Eliminar las correcciones aprendidas por vídeo? Tus correcciones manuales se conservan, igual que las capturas y las fotos. No se puede deshacer.",
+    "feedback_cleared": "Datos de aprendizaje eliminados.",
+    "clear_feedback_error": "No se pudieron eliminar los datos de aprendizaje. Comprueba la conexión con el servidor e inténtalo de nuevo."
   },
   "detection": {
     "confidence_threshold": "Umbral de identificación",
@@ -1241,7 +1247,7 @@
     "mode_subprocess": "Procesos de trabajo separados (recomendado)",
     "mode_in_process": "Dentro de la aplicación (menos memoria)",
     "personalized_rerank": "Aprender de mis correcciones",
-    "personalized_rerank_desc": "Usa las especies que usted corrigió para ajustar las puntuaciones de cada cámara y modelo. Desactivado usa las puntuaciones del propio modelo.",
+    "personalized_rerank_desc": "Usa tus correcciones manuales y el consenso sólido de vídeo para ajustar las puntuaciones de cada cámara y modelo. Desactivado usa las puntuaciones del propio modelo.",
     "cuda_runtime_only": "Entorno CUDA instalado (no se detectó GPU NVIDIA)",
     "cuda_library_starting": "Esta tarjeta NVIDIA necesita una biblioteca de GPU más antigua (cuDNN, unos 700 MB). La descarga está empezando. Las aves se identifican en la CPU hasta que esté lista.",
     "cuda_library_downloading": "Descargando la biblioteca de GPU que necesita esta tarjeta NVIDIA: {done} de {total} MB. Las aves se identifican en la CPU hasta que esté lista.",
@@ -1437,7 +1443,10 @@
     "frigate_video_desc": "Si se usan las etiquetas que ya tiene Frigate, se escriben las especies de YA-WAMF en Frigate y se revisan los clips grabados después de la instantánea.",
     "model_manager_in_use": "En uso",
     "threshold_help": "Con esta puntuación o más, la visita se guarda con el nombre de la especie.",
-    "active_model_label": "Modelo activo"
+    "active_model_label": "Modelo activo",
+    "personalization_owner_tags": "Tus correcciones",
+    "personalization_video_tags": "Consenso de vídeo",
+    "personalization_sources_summary": "Aprendido hasta ahora: {owner} de tus correcciones, {video} del consenso de vídeo ({active} pares cámara/modelo activos, mín. {min})."
   },
   "llm": {
     "toggle_label": "Alternar análisis de IA",

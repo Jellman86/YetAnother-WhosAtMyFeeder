@@ -25,6 +25,7 @@ export interface ResetDatabaseResult {
 }
 
 export type ClearFeedbackResult = paths['/api/maintenance/feedback/clear']['delete']['response'];
+export type FeedbackClearSource = NonNullable<paths['/api/maintenance/feedback/clear']['delete']['query']['source']>;
 
 export type TaxonomySyncStatus = paths['/api/maintenance/taxonomy/status']['get']['response'];
 
@@ -124,8 +125,9 @@ function resetCountFromRefusal(body: unknown): number | null {
     return 'detection_count' in detail && typeof detail.detection_count === 'number' ? detail.detection_count : null;
 }
 
-export async function clearClassificationFeedback(): Promise<ClearFeedbackResult> {
-    const response = await apiFetch(`${API_BASE}/maintenance/feedback/clear`, { method: 'DELETE' });
+export async function clearClassificationFeedback(source: FeedbackClearSource = 'all'): Promise<ClearFeedbackResult> {
+    const query = source === 'all' ? '' : `?source=${encodeURIComponent(source)}`;
+    const response = await apiFetch(`${API_BASE}/maintenance/feedback/clear${query}`, { method: 'DELETE' });
     return handleResponse<ClearFeedbackResult>(response);
 }
 

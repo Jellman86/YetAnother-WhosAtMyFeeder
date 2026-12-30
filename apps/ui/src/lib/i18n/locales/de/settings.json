@@ -1168,14 +1168,20 @@
     "confirm_counting": "Die Aufnahmen, die dabei gelöscht würden, werden gezählt…",
     "confirm_uncounted": "Alle Aufnahmen, alle zwischengespeicherten Fotos und Clips, alle archivierten Favoriten und die Tagessummen der älteren Bestenlisten-Verläufe löschen? Die Anzahl der Aufnahmen konnte nicht gelesen werden. Das lässt sich nicht rückgängig machen.",
     "reset_confirm_button": "Gesamten Verlauf endgültig löschen",
-    "clear_feedback_button": "Korrekturen löschen",
-    "clear_feedback_desc": "YA-WAMF nutzt die Arten, die Sie korrigiert haben, um seine Werte je Kamera anzupassen. Ohne die Korrekturen gelten wieder die Werte des Modells.",
+    "clear_feedback_button": "Alle Lerndaten löschen",
+    "clear_feedback_desc": "YA-WAMF lernt aus Ihren manuellen Korrekturen und aus einem klaren Videokonsens, um die Werte je Kamera und Modell anzupassen. Sie können beide Quellen einzeln oder gemeinsam löschen.",
     "clear_feedback_hint": "Aufnahmen und Fotos bleiben. Neue Korrekturen starten die Anpassung von vorn.",
     "clearing_feedback": "Wird gelöscht…",
-    "clear_feedback_confirm": "Ihre Korrekturen von Bestimmungen löschen? Es gelten wieder die Werte des Modells; Aufnahmen und Fotos bleiben. Das lässt sich nicht rückgängig machen.",
-    "feedback_title": "Ihre Korrekturen von Bestimmungen",
+    "clear_feedback_confirm": "Sowohl Ihre Korrekturen von Bestimmungen als auch die per Video gelernten Korrekturen löschen? Es gelten wieder die Werte des Modells; Aufnahmen und Fotos bleiben. Das lässt sich nicht rückgängig machen.",
+    "feedback_title": "Lerndaten für Bestimmungen",
     "favorites_title": "Favoriten",
-    "reset_title": "Alle Aufnahmen und ihre Medien"
+    "reset_title": "Alle Aufnahmen und ihre Medien",
+    "clear_owner_feedback_button": "Ihre Korrekturen löschen",
+    "clear_video_feedback_button": "Videolerndaten löschen",
+    "clear_owner_feedback_confirm": "Ihre manuellen Korrekturen von Bestimmungen löschen? Per Video gelernte Korrekturen sowie Aufnahmen und Fotos bleiben. Das lässt sich nicht rückgängig machen.",
+    "clear_video_feedback_confirm": "Per Video gelernte Korrekturen löschen? Ihre eigenen manuellen Korrekturen sowie Aufnahmen und Fotos bleiben. Das lässt sich nicht rückgängig machen.",
+    "feedback_cleared": "Lerndaten gelöscht.",
+    "clear_feedback_error": "Die Lerndaten konnten nicht gelöscht werden. Prüfen Sie die Verbindung zum Server und starten Sie den Vorgang erneut."
   },
   "detection": {
     "confidence_threshold": "Benennungsschwelle",
@@ -1241,7 +1247,7 @@
     "mode_subprocess": "Eigene Arbeitsprozesse (empfohlen)",
     "mode_in_process": "In der App (weniger Speicher)",
     "personalized_rerank": "Aus meinen Korrekturen lernen",
-    "personalized_rerank_desc": "Nutzt die Arten, die Sie korrigiert haben, um die Werte je Kamera und Modell anzupassen. Aus nutzt die Werte des Modells.",
+    "personalized_rerank_desc": "Nutzt Ihre manuellen Korrekturen und klaren Videokonsens, um die Werte je Kamera und Modell anzupassen. Aus nutzt die Werte des Modells.",
     "cuda_runtime_only": "CUDA-Laufzeit installiert (keine NVIDIA-GPU erkannt)",
     "cuda_library_starting": "Diese NVIDIA-Karte braucht eine ältere GPU-Bibliothek (cuDNN, etwa 700 MB). Der Download beginnt. Bis sie bereitsteht, werden Vögel auf der CPU bestimmt.",
     "cuda_library_downloading": "Die GPU-Bibliothek für diese NVIDIA-Karte wird geladen: {done} von {total} MB. Bis sie bereitsteht, werden Vögel auf der CPU bestimmt.",
@@ -1437,7 +1443,10 @@
     "frigate_video_desc": "Ob vorhandene Frigate-Labels genutzt, YA-WAMF-Arten an Frigate zurückgeschrieben und aufgezeichnete Clips nach dem Schnappschuss geprüft werden.",
     "model_manager_in_use": "In Verwendung",
     "threshold_help": "Ab diesem Wert wird ein Besuch unter dem Artnamen gespeichert.",
-    "active_model_label": "Aktives Modell"
+    "active_model_label": "Aktives Modell",
+    "personalization_owner_tags": "Ihre Korrekturen",
+    "personalization_video_tags": "Videokonsens",
+    "personalization_sources_summary": "Bisher gelernt: {owner} aus Ihren Korrekturen, {video} aus Videokonsens ({active} aktive Kamera-/Modellpaare, min. {min})."
   },
   "llm": {
     "toggle_label": "KI-Einblicke umschalten",

@@ -5,8 +5,9 @@ from __future__ import annotations
 import math
 import statistics
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from typing import Iterable
+from typing import Any, Iterable
 
 import numpy as np
 
@@ -16,6 +17,11 @@ VIDEO_MIN_SUPPORTING_FRAMES = 2
 VIDEO_CLASS_CONSENSUS_RATIO = 0.60
 VIDEO_MIN_FRAME_SEPARATION_SECONDS = 0.25
 VIDEO_SPARSE_POOL_MAX_FRAMES = 5
+
+# Stricter consensus floor before a video correction may teach initial personalization.
+VIDEO_FEEDBACK_MIN_SUPPORTING_FRAMES = 3
+VIDEO_FEEDBACK_MIN_SUPPORT_RATIO = 0.75
+VIDEO_FEEDBACK_MIN_CONFIDENCE = 0.70
 
 
 @dataclass(frozen=True)
@@ -378,3 +384,140 @@ def select_event_temporal_source_consensus(
     ):
         return None
     return selected
+
+
+@dataclass(frozen=True)
+class VideoConsensusFeedbackEvidence:
+    """Temporal support summary evaluated before recording video-taught personalization feedback."""
+
+    supporting_frames: int
+    confident_frames: int
+    support_ratio: float
+    score: float
+    outcome: str | None = None
+    personalized_rerank_overturned: bool = False
+
+
+def extract_video_consensus_evidence(
+    result: Mapping[str, Any] | None,
+    *,
+    video_diagnostics: Mapping[str, Any] | None = None,
+    video_input_source: str | None = None,
+    video_score: float | None = None,
+) -> VideoConsensusFeedbackEvidence | None:
+    """Extract temporal consensus evidence from a video result or its diagnostics payload.
+
+    Returns None when no temporal consensus fields exist (for example snapshot fallbacks or
+    single-frame reclassifications).
+    """
+    outcome: str | None = None
+    if isinstance(video_diagnostics, Mapping) and video_diagnostics.get("outcome") is not None:
+        outcome = str(video_diagnostics.get("outcome")).strip().lower() or None
+
+    personalized_rerank_overturned = bool(isinstance(result, Mapping) and result.get("personalized_rerank_overturned"))
+
+    supporting: int | None = None
+    confident: int | None = None
+    support_ratio: float | None = None
+    score: float | None = None
+
+    if isinstance(result, Mapping):
+        raw_supporting = result.get("temporal_supporting_frames")
+        raw_confident = result.get("temporal_confident_frames")
+        raw_ratio = result.get("temporal_support_ratio")
+        raw_score = result.get("score") if video_score is None else video_score
+
+        if isinstance(raw_supporting, int) and not isinstance(raw_supporting, bool):
+            supporting = raw_supporting
+        if isinstance(raw_confident, int) and not isinstance(raw_confident, bool):
+            confident = raw_confident
+        if isinstance(raw_ratio, (int, float)) and not isinstance(raw_ratio, bool) and math.isfinite(float(raw_ratio)):
+            support_ratio = float(raw_ratio)
+        if isinstance(raw_score, (int, float)) and not isinstance(raw_score, bool):
+            score = float(raw_score)
+
+    if (supporting is None or confident is None) and isinstance(video_diagnostics, Mapping):
+        sources = video_diagnostics.get("sources")
+        if isinstance(sources, Mapping):
+            source_key = str(
+                video_input_source or (result.get("input_source") if isinstance(result, Mapping) else "") or ""
+            ).strip()
+            source_diag = sources.get(source_key) if source_key else None
+            if not isinstance(source_diag, Mapping):
+                accepted_sources = [
+                    diag
+                    for diag in sources.values()
+                    if isinstance(diag, Mapping) and str(diag.get("reason") or "").strip().lower() == "accepted"
+                ]
+                if len(accepted_sources) == 1:
+                    source_diag = accepted_sources[0]
+            if isinstance(source_diag, Mapping):
+                diag_confident = source_diag.get("confident_frames")
+                top_candidates = source_diag.get("top_candidates")
+                first_candidate = (
+                    top_candidates[0]
+                    if isinstance(top_candidates, list) and top_candidates and isinstance(top_candidates[0], Mapping)
+                    else None
+                )
+                if supporting is None and first_candidate is not None:
+                    cand_supporting = first_candidate.get("supporting_frames")
+                    if isinstance(cand_supporting, int) and not isinstance(cand_supporting, bool):
+                        supporting = cand_supporting
+                if confident is None and isinstance(diag_confident, int) and not isinstance(diag_confident, bool):
+                    confident = diag_confident
+                if support_ratio is None and first_candidate is not None:
+                    cand_ratio = first_candidate.get("support_ratio")
+                    if isinstance(cand_ratio, (int, float)) and not isinstance(cand_ratio, bool):
+                        support_ratio = float(cand_ratio)
+                if score is None:
+                    if video_score is not None:
+                        score = float(video_score)
+                    elif first_candidate is not None and isinstance(first_candidate.get("median_score"), (int, float)):
+                        score = float(first_candidate["median_score"])
+
+    if supporting is None or confident is None:
+        return None
+    if score is None:
+        if video_score is None:
+            return None
+        score = float(video_score)
+
+    computed_ratio = (supporting / confident) if confident > 0 else 0.0
+    if support_ratio is None or not math.isfinite(support_ratio):
+        support_ratio = computed_ratio
+    else:
+        support_ratio = min(support_ratio, computed_ratio)
+
+    return VideoConsensusFeedbackEvidence(
+        supporting_frames=supporting,
+        confident_frames=confident,
+        support_ratio=support_ratio,
+        score=score,
+        outcome=outcome,
+        personalized_rerank_overturned=personalized_rerank_overturned,
+    )
+
+
+def qualifies_for_video_consensus_feedback(
+    evidence: VideoConsensusFeedbackEvidence | None,
+    *,
+    min_confidence_floor: float,
+) -> tuple[bool, str]:
+    """Return whether video temporal consensus is strong enough to teach initial identification."""
+    if evidence is None:
+        return False, "missing_evidence"
+    if evidence.outcome is not None and evidence.outcome != "accepted":
+        return False, "abstained"
+    if evidence.personalized_rerank_overturned:
+        return False, "personalized_rerank_overturned"
+    if evidence.supporting_frames < VIDEO_FEEDBACK_MIN_SUPPORTING_FRAMES:
+        return False, "insufficient_supporting_frames"
+    if evidence.confident_frames < evidence.supporting_frames or evidence.confident_frames <= 0:
+        return False, "invalid_frame_counts"
+    effective_ratio = min(evidence.support_ratio, evidence.supporting_frames / evidence.confident_frames)
+    if not math.isfinite(effective_ratio) or effective_ratio + 1e-9 < VIDEO_FEEDBACK_MIN_SUPPORT_RATIO:
+        return False, "weak_majority"
+    required_score = max(VIDEO_FEEDBACK_MIN_CONFIDENCE, float(min_confidence_floor or 0.0))
+    if not math.isfinite(evidence.score) or evidence.score < required_score:
+        return False, "below_confidence_floor"
+    return True, "accepted"

@@ -878,7 +878,10 @@ export interface components {
     packaged_inference_providers?: Array<string>;
     personalization_active_camera_models?: number;
     personalization_feedback_rows?: number;
+    personalization_manual_feedback_rows?: number;
     personalization_min_feedback_tags?: number;
+    personalization_video_feedback_rows?: number;
+    personalization_video_feedback_weight?: number;
     personalized_rerank_enabled?: boolean;
     process_gid?: number | null;
     process_groups?: Array<number>;
@@ -948,6 +951,7 @@ export interface components {
     ClearFeedbackResponse: {
     deleted_count: number;
     message: string;
+    source?: "all" | "manual_tag" | "video_consensus";
     status: string;
 };
     CommonNameOverrideRequest: {
@@ -5879,7 +5883,9 @@ export interface paths {
     delete: {
       operationId: "clear_classification_feedback_api_maintenance_feedback_clear_delete";
       path: never;
-      query: never;
+      query: {
+    source?: "all" | "manual_tag" | "video_consensus";
+};
       requestBody: unknown;
       response: components['schemas']['ClearFeedbackResponse'];
     };

@@ -1168,14 +1168,20 @@
     "confirm_counting": "削除される検出を数えています…",
     "confirm_uncounted": "すべての検出、キャッシュされたすべての写真とクリップ、アーカイブ済みのすべてのお気に入り、ランキングの過去の履歴を残す日別の合計を削除しますか？検出の件数は読み取れませんでした。元に戻せません。",
     "reset_confirm_button": "履歴をすべて完全に削除",
-    "clear_feedback_button": "訂正を削除",
-    "clear_feedback_desc": "YA-WAMF は、訂正した種を使ってカメラごとにスコアを調整します。訂正を削除すると、モデル本来のスコアに戻ります。",
-    "clear_feedback_hint": "検出と写真は残ります。新しい訂正から調整がやり直されます。",
+    "clear_feedback_button": "学習データをすべて削除",
+    "clear_feedback_desc": "YA-WAMF は手動の訂正と確実な動画の一致結果から学習し、カメラとモデルごとにスコアを調整します。それぞれ個別に削除することも、両方まとめて削除することもできます。",
+    "clear_feedback_hint": "キャプチャと写真は残ります。新しい訂正から調整がやり直されます。",
     "clearing_feedback": "消去中…",
-    "clear_feedback_confirm": "識別の訂正を削除しますか？スコアはモデル本来のものに戻り、検出と写真は残ります。元に戻せません。",
-    "feedback_title": "識別の訂正",
+    "clear_feedback_confirm": "手動の訂正と動画から学習した訂正の両方を削除しますか？スコアはモデル本来のものに戻り、キャプチャと写真は残ります。元に戻せません。",
+    "feedback_title": "識別の学習データ",
     "favorites_title": "お気に入り",
-    "reset_title": "すべての検出とそのメディア"
+    "reset_title": "すべての検出とそのメディア",
+    "clear_owner_feedback_button": "自分の訂正を削除",
+    "clear_video_feedback_button": "動画学習データを削除",
+    "clear_owner_feedback_confirm": "手動で行った識別の訂正を削除しますか？動画から学習した訂正、キャプチャ、写真は残ります。元に戻せません。",
+    "clear_video_feedback_confirm": "動画から学習した訂正を削除しますか？手動で行った訂正、キャプチャ、写真は残ります。元に戻せません。",
+    "feedback_cleared": "学習データを削除しました。",
+    "clear_feedback_error": "学習データを削除できませんでした。サーバー接続を確認してもう一度お試しください。"
   },
   "detection": {
     "confidence_threshold": "識別のしきい値",
@@ -1241,7 +1247,7 @@
     "mode_subprocess": "別のワーカープロセス（推奨）",
     "mode_in_process": "アプリ内（メモリ少なめ）",
     "personalized_rerank": "自分の訂正から学ぶ",
-    "personalized_rerank_desc": "訂正した種を使って、カメラとモデルごとにスコアを調整します。オフではモデル本来のスコアを使います。",
+    "personalized_rerank_desc": "手動の訂正と確実な動画の一致結果を使って、カメラとモデルごとにスコアを調整します。オフではモデル本来のスコアを使います。",
     "cuda_runtime_only": "CUDAランタイムはインストール済みです（NVIDIA GPU は検出されていません）",
     "cuda_library_starting": "この NVIDIA カードには古い GPU ライブラリ（cuDNN、約 700 MB）が必要です。ダウンロードを開始しています。準備が整うまで、鳥の識別は CPU で行います。",
     "cuda_library_downloading": "この NVIDIA カードに必要な GPU ライブラリをダウンロード中です：{total} MB 中 {done} MB。準備が整うまで、鳥の識別は CPU で行います。",
@@ -1437,7 +1443,10 @@
     "frigate_video_desc": "Frigateの既存ラベルを使うか、YA-WAMFの種名をFrigateに書き戻すか、スナップショット後に録画クリップを確認するかを設定します。",
     "model_manager_in_use": "使用中",
     "threshold_help": "このスコア以上なら、訪問は種名で保存されます。",
-    "active_model_label": "有効なモデル"
+    "active_model_label": "有効なモデル",
+    "personalization_owner_tags": "自分の訂正",
+    "personalization_video_tags": "動画の一致",
+    "personalization_sources_summary": "これまでの学習: 自分の訂正 {owner} 件、動画の一致 {video} 件（有効なカメラ/モデル組み合わせ {active}、最小 {min}）。"
   },
   "llm": {
     "toggle_label": "AI インサイトを切り替える",

@@ -91,7 +91,7 @@ from app.services.classifier_supervisor import (
     ClassifierWorkerHeartbeatTimeoutError,
     ClassifierWorkerStartupTimeoutError,
 )
-from app.services.personalization_service import personalization_service
+from app.services.personalization_service import FEEDBACK_SOURCE_MANUAL_TAG, personalization_service
 from app.services.video_classification_policy import (
     SourceTemporalConsensus,
     VIDEO_MIN_FRAME_SEPARATION_SECONDS,
@@ -5565,6 +5565,8 @@ class ClassifierService:
                         "input_is_cropped": input_source != "full_frame",
                         "event_target_selected": event_target_selected,
                         "temporal_supporting_frames": evidence.supporting_frame_count,
+                        "temporal_confident_frames": consensus.confident_frame_count,
+                        "temporal_support_ratio": round(evidence.support_ratio, 4),
                         "temporal_evaluated_frames": consensus.evaluated_frame_count,
                         "temporal_independent_frames": consensus.independent_frame_count,
                         "temporal_required_frames": consensus.required_supporting_frames,
@@ -5848,11 +5850,21 @@ class ClassifierService:
             return base_results
 
         try:
-            return await personalization_service.rerank(
+            # Video analysis only consumes owner corrections so video consensus teaches initial
+            # identifications without creating a self-reinforcing video feedback loop.
+            reranked = await personalization_service.rerank(
                 camera_name=camera_name,
                 model_id=effective_model_id,
                 results=base_results,
+                allowed_sources=(FEEDBACK_SOURCE_MANUAL_TAG,),
             )
+            if (
+                reranked
+                and base_results
+                and str(reranked[0].get("label", "")).strip() != str(base_results[0].get("label", "")).strip()
+            ):
+                reranked[0] = {**reranked[0], "personalized_rerank_overturned": True}
+            return reranked
         except Exception as exc:
             log.warning(
                 "Personalized rerank failed for video classification; using base scores",
