@@ -684,7 +684,7 @@ async def sso_authorize(provider: SsoProvider, request: Request, response: Respo
     return OAuthAuthorizeResponse(authorization_url=authorization_url, state=issued.state)
 
 
-@router.get("/auth/sso/{provider}/callback")
+@router.get("/auth/sso/{provider}/callback", response_class=RedirectResponse)
 @login_rate_limit()
 async def sso_callback(
     provider: SsoProvider,
