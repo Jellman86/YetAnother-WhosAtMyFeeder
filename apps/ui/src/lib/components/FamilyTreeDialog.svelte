@@ -294,7 +294,7 @@
 
     // Geometry in rem, drawn at the root size, so the tree grows with the reader's text size.
     let unit = $state(16);
-    const COLUMN = 14;
+    const COLUMN = 17.5;
     const ROW = 3.25;
     const JUNCTION = 1;
     // Room left of the root for its label, above the first row for the rank headings, and right
@@ -961,7 +961,7 @@
                             >
                                 {#if mode === 'tree'}
                                     <!-- The whole row is the target, label and gap included, one 44px row tall. -->
-                                    <rect x={(before ? -12.5 : -0.9) * unit} y={(-ROW / 2) * unit} width={13.4 * unit} height={ROW * unit} class="fill-transparent" data-family-tree-hit />
+                                    <rect x={(before ? -16 : -0.9) * unit} y={(-ROW / 2) * unit} width={16.9 * unit} height={ROW * unit} class="fill-transparent" data-family-tree-hit />
                                 {/if}
                                 <circle r={0.875 * unit} class="focus-ring fill-transparent stroke-accent-line" stroke-width="2" data-tree-anchor />
                                 <TaxonMarker marker={markerFor(item)} {unit} />
