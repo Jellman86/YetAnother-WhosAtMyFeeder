@@ -4,15 +4,18 @@ from app.services.classification_input_provenance import classification_evidence
 import os
 import asyncio
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal, NamedTuple
+from typing import Any, Literal, NamedTuple
 from app.config import settings
 from app.models.classification_evidence import ClassificationEvidence
 from app.repositories.detection_repository import INITIAL_LABEL_SOURCE_FRIGATE_SUBLABEL, Detection, DetectionRepository
 from app.services.classifier_service import ClassifierService
 from app.services.label_integrity import declared_label_format
 from app.services.model_taxon_map import capture_scientific_name
+from app.services.personalization_service import FEEDBACK_SOURCE_VIDEO_CONSENSUS
+from app.services.second_opinion_policy import models_are_same
 from app.services.species_catalog_resolver import ShadowResolution, species_catalog_resolver
 from app.services.broadcaster import broadcaster
 from app.services.range_filter import RangeCandidate, RangeDecision, decide_range_admission
@@ -22,6 +25,10 @@ from app.services.detection_presenter import detection_model_provenance
 from app.services.taxonomy.taxonomy_service import taxonomy_service
 from app.services.birdweather_service import birdweather_service
 from app.services.ha_weather import valid_illuminance_lux
+from app.services.video_classification_policy import (
+    extract_video_consensus_evidence,
+    qualifies_for_video_consensus_feedback,
+)
 from app.utils.classifier_labels import normalize_classifier_label
 from app.utils.owner_confirmation import BirdIdentity, is_same_bird
 from app.utils.canonical_species import (
@@ -1145,6 +1152,7 @@ class DetectionService:
         video_model_id: str | None = None,
         video_input_source: str | None = None,
         video_diagnostics: dict | None = None,
+        video_consensus_evidence: Mapping[str, Any] | None = None,
         persist_video_result: bool = True,
         video_model_sha256: str | None = None,
         input_evidence: ClassificationEvidence | None = None,
@@ -1210,8 +1218,8 @@ class DetectionService:
             # 1. Video analysis updates its dedicated columns even when the result is blocked.
             # This marks the job as 'completed' so the stale watchdog and re-queue logic
             # don't pick it up again. HQ crop refinement deliberately leaves that state alone.
+            reading_agreement: ReadingAgreement | None = None
             if persist_video_result:
-                reading_agreement: ReadingAgreement | None = None
                 if compare_snapshot:
                     if hidden_video_label or known_nonbird:
                         reading_agreement = "cannot_compare"
@@ -1238,6 +1246,13 @@ class DetectionService:
                     blocked=is_blocked,
                     reading_agreement=reading_agreement,
                 )
+                if compare_snapshot and not is_blocked and not hidden_video_label:
+                    await self._withdraw_video_feedback_if_agrees_with_initial(
+                        repo=repo,
+                        frigate_event=frigate_event,
+                        normalized_video_label=normalized_video_label,
+                        reading_agreement=reading_agreement,
+                    )
 
             if is_blocked:
                 log.debug(
@@ -1499,6 +1514,7 @@ class DetectionService:
                     whole_frame_correction_of=whole_frame_correction_of,
                     expected_category_name=existing.category_name,
                     expected_manual_tagged=bool(existing.manual_tagged),
+                    withdraw_video_feedback=persist_video_result,
                 )
                 if not primary_updated:
                     log.info(
@@ -1509,6 +1525,30 @@ class DetectionService:
                         video_label=new_species,
                     )
                     return False
+
+                if persist_video_result and compare_snapshot:
+                    await self._record_video_consensus_feedback(
+                        db=db,
+                        repo=repo,
+                        existing=existing,
+                        frigate_event=frigate_event,
+                        new_species=new_species,
+                        video_score=video_score,
+                        video_model_id=_resolved_classification_model_id({"model_id": video_model_id}, shadow)
+                        or video_model_id,
+                        video_input_source=video_input_source,
+                        video_diagnostics=video_diagnostics,
+                        video_consensus_evidence=video_consensus_evidence,
+                        reading_agreement=reading_agreement,
+                        new_identity=BirdIdentity(
+                            species_id=shadow.species_id,
+                            taxa_id=taxa_id,
+                            scientific_name=scientific_name,
+                            category_name=new_species,
+                            common_name=common_name,
+                        ),
+                        min_confidence_floor=max(threshold, min_confidence),
+                    )
                 if isinstance(range_fallback, dict):
                     await range_filter_service.record_decision(
                         frigate_event=frigate_event,
@@ -1573,3 +1613,189 @@ class DetectionService:
         if moved:
             await self._announce_garden_move(frigate_event)
         return True
+
+    async def _record_video_consensus_feedback(
+        self,
+        *,
+        db: aiosqlite.Connection,
+        repo: DetectionRepository,
+        existing: Detection,
+        frigate_event: str,
+        new_species: str,
+        video_score: float,
+        video_model_id: str | None,
+        video_input_source: str | None,
+        video_diagnostics: Mapping[str, Any] | None,
+        video_consensus_evidence: Mapping[str, Any] | None,
+        reading_agreement: ReadingAgreement | None,
+        new_identity: BirdIdentity,
+        min_confidence_floor: float,
+    ) -> bool:
+        """Record low-weight personalization feedback when clear video consensus overturns an initial ID."""
+        if getattr(existing, "manual_tagged", False) is True:
+            return False
+
+        consensus_evidence = extract_video_consensus_evidence(
+            video_consensus_evidence,
+            video_diagnostics=video_diagnostics,
+            video_input_source=video_input_source,
+            video_score=video_score,
+        )
+        qualified, reason = qualifies_for_video_consensus_feedback(
+            consensus_evidence,
+            min_confidence_floor=min_confidence_floor,
+        )
+        if not qualified:
+            log.debug(
+                "Skipping video consensus personalization feedback",
+                event_id=frigate_event,
+                reason=reason,
+            )
+            return False
+
+        try:
+            if await repo.get_owner_species_choice_labels(frigate_event) is not None:
+                return False
+
+            snapshot_reading = await repo.get_snapshot_reading(frigate_event)
+            initial_model_id: str | None = None
+            if snapshot_reading is not None:
+                if snapshot_reading.label_source == INITIAL_LABEL_SOURCE_FRIGATE_SUBLABEL:
+                    return False
+                predicted_label = normalize_classifier_label(snapshot_reading.label)
+                predicted_score = snapshot_reading.score
+                if snapshot_reading.model_artifact_id is not None:
+                    initial_model_id = species_catalog_resolver.model_id_for_artifact_id(
+                        snapshot_reading.model_artifact_id
+                    )
+                if not initial_model_id and not existing.video_classification_label:
+                    initial_model_id = existing.classification_model_id
+            else:
+                if existing.video_classification_label:
+                    return False
+                if existing.classification_input is not None and (
+                    existing.classification_input.is_whole_view
+                    or existing.classification_input.source in {"frigate_sublabel", "owner_species_choice"}
+                ):
+                    return False
+                predicted_label = normalize_classifier_label(existing.category_name or existing.display_name or "")
+                predicted_score = existing.score
+                initial_model_id = existing.classification_model_id
+
+            corrected_label = normalize_classifier_label(new_species)
+            extra_unknown = unknown_species_labels()
+            if (
+                not predicted_label
+                or not corrected_label
+                or should_hide_species_label(predicted_label, extra_unknown_labels=extra_unknown)
+                or should_hide_species_label(corrected_label, extra_unknown_labels=extra_unknown)
+            ):
+                return False
+
+            initial_identity = (
+                BirdIdentity(category_name=predicted_label)
+                if snapshot_reading is not None and existing.video_classification_label
+                else BirdIdentity(
+                    species_id=existing.species_id,
+                    taxa_id=existing.taxa_id,
+                    scientific_name=existing.scientific_name,
+                    category_name=predicted_label,
+                    common_name=existing.common_name,
+                )
+            )
+            same_species = (
+                reading_agreement == "agree"
+                or predicted_label.casefold() == corrected_label.casefold()
+                or is_same_bird(initial_identity, new_identity)
+            )
+            if same_species:
+                await repo.delete_classification_feedback_for_event(
+                    frigate_event,
+                    source=FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+                    commit=True,
+                )
+                return False
+
+            resolved_model_id = str(video_model_id or "").strip()
+            if not resolved_model_id and self.classifier is not None:
+                resolver = getattr(self.classifier, "_resolve_active_model_id", None)
+                if callable(resolver):
+                    resolved_model_id = str(resolver() or "").strip()
+            if not resolved_model_id:
+                resolved_model_id = str(initial_model_id or "").strip()
+            if not resolved_model_id:
+                return False
+
+            if initial_model_id and not models_are_same(initial_model_id, resolved_model_id):
+                log.debug(
+                    "Skipping video consensus personalization feedback across different models",
+                    event_id=frigate_event,
+                    initial_model_id=initial_model_id,
+                    video_model_id=resolved_model_id,
+                )
+                return False
+
+            inserted = await repo.insert_classification_feedback(
+                frigate_event=frigate_event,
+                camera_name=existing.camera_name,
+                model_id=resolved_model_id,
+                predicted_label=predicted_label,
+                corrected_label=corrected_label,
+                predicted_score=predicted_score,
+                source=FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+                expected_category_name=new_species,
+                commit=True,
+            )
+            if inserted:
+                log.info(
+                    "Recorded video consensus personalization feedback",
+                    event_id=frigate_event,
+                    camera=existing.camera_name,
+                    model_id=resolved_model_id,
+                    predicted_label=predicted_label,
+                    corrected_label=corrected_label,
+                    supporting_frames=consensus_evidence.supporting_frames if consensus_evidence else None,
+                    confident_frames=consensus_evidence.confident_frames if consensus_evidence else None,
+                    video_score=round(video_score, 4),
+                )
+            return inserted
+        except Exception as exc:
+            log.warning(
+                "Could not record video consensus personalization feedback",
+                event_id=frigate_event,
+                error=type(exc).__name__,
+            )
+            return False
+
+    async def _withdraw_video_feedback_if_agrees_with_initial(
+        self,
+        *,
+        repo: DetectionRepository,
+        frigate_event: str,
+        normalized_video_label: str,
+        reading_agreement: ReadingAgreement | None,
+    ) -> None:
+        """Withdraw stale video_consensus rows whenever a newer video reading agrees with the initial ID."""
+        try:
+            agrees = reading_agreement == "agree"
+            if not agrees and normalized_video_label:
+                snapshot_reading = await repo.get_snapshot_reading(frigate_event)
+                if (
+                    snapshot_reading is not None
+                    and snapshot_reading.label_source != INITIAL_LABEL_SOURCE_FRIGATE_SUBLABEL
+                    and normalize_classifier_label(snapshot_reading.label).casefold()
+                    == normalized_video_label.casefold()
+                ):
+                    agrees = True
+            if agrees:
+                await repo.delete_classification_feedback_for_event(
+                    frigate_event,
+                    source=FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+                    commit=True,
+                )
+        except Exception as exc:
+            log.debug(
+                "Could not check video consensus withdrawal on agreeing reading",
+                event_id=frigate_event,
+                error=type(exc).__name__,
+            )

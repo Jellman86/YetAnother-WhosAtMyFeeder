@@ -1696,6 +1696,7 @@ class DetectionRepository:
         whole_frame_correction_of: ClassificationEvidence | None = None,
         expected_category_name: str | None = None,
         expected_manual_tagged: bool | None = None,
+        withdraw_video_feedback: bool = False,
     ) -> bool:
         """Update the canonical identity without racing a manual correction.
 
@@ -1728,6 +1729,14 @@ class DetectionRepository:
             and taxa_id is None
             and not should_hide_species_label(category_name)
         )
+        async with self.db.execute(
+            "SELECT category_name FROM detections WHERE frigate_event = ?",
+            (frigate_event,),
+        ) as cursor:
+            prior_row = await cursor.fetchone()
+        prior_category = str(prior_row[0]).strip().casefold() if prior_row and prior_row[0] else None
+        new_category = str(category_name or "").strip().casefold()
+
         await self.db.execute(
             """
             UPDATE detections
@@ -1786,6 +1795,14 @@ class DetectionRepository:
             },
         )
         changed = await self._last_statement_changes() > 0
+        if changed and (withdraw_video_feedback or prior_category != new_category):
+            from app.services.personalization_service import FEEDBACK_SOURCE_VIDEO_CONSENSUS
+
+            await self.delete_classification_feedback_for_event(
+                frigate_event,
+                source=FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+                commit=False,
+            )
         await self.db.commit()
         return changed
 
@@ -2051,13 +2068,24 @@ class DetectionRepository:
         corrected_label: str,
         predicted_score: Optional[float],
         source: str = "manual_tag",
+        expected_category_name: Optional[str] = None,
+        commit: bool = False,
     ) -> bool:
         """Insert a feedback row for personalization learning.
 
-        Returns False (without raising) when table/schema support is unavailable.
+        Returns False (without raising) when table/schema support is unavailable or
+        when safety invariants reject the feedback row.
         """
+        from app.services.personalization_service import (
+            FEEDBACK_SOURCE_MANUAL_TAG,
+            FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+            normalize_feedback_source,
+        )
+
         if not await self._table_exists("classification_feedback"):
             return False
+
+        normalized_source = normalize_feedback_source(source)
 
         if frigate_event and await self._table_exists("detection_initial_classifications"):
             async with self.db.execute(
@@ -2080,6 +2108,77 @@ class DetectionRepository:
             )
             return False
 
+        if normalized_source == FEEDBACK_SOURCE_VIDEO_CONSENSUS and frigate_event:
+            has_species_choices = await self._table_exists("detection_species_choices")
+            started_tx = False
+            try:
+                if not self.db.in_transaction:
+                    await self.db.execute("BEGIN IMMEDIATE")
+                    started_tx = True
+
+                await self.db.execute(
+                    "DELETE FROM classification_feedback WHERE frigate_event = ? AND source = ?",
+                    (frigate_event, FEEDBACK_SOURCE_VIDEO_CONSENSUS),
+                )
+                choices_guard = (
+                    """
+                    AND NOT EXISTS (
+                        SELECT 1 FROM detection_species_choices sc
+                        WHERE sc.detection_id = d.id
+                    )
+                    """
+                    if has_species_choices
+                    else ""
+                )
+                await self.db.execute(
+                    f"""
+                    INSERT INTO classification_feedback (
+                        frigate_event, camera_name, model_id, predicted_label, corrected_label, predicted_score, source
+                    )
+                    SELECT ?, ?, ?, ?, ?, ?, ?
+                    FROM detections d
+                    WHERE d.frigate_event = ?
+                      AND COALESCE(d.manual_tagged, 0) = 0
+                      AND COALESCE(d.is_hidden, 0) = 0
+                      AND (? IS NULL OR LOWER(TRIM(d.category_name)) = LOWER(TRIM(?)))
+                      AND NOT EXISTS (
+                          SELECT 1 FROM classification_feedback mf
+                          WHERE mf.frigate_event = d.frigate_event
+                            AND mf.source = ?
+                      )
+                      {choices_guard}
+                    """,
+                    (
+                        frigate_event,
+                        camera_name,
+                        model_id,
+                        predicted_label,
+                        corrected_label,
+                        predicted_score,
+                        normalized_source,
+                        frigate_event,
+                        expected_category_name,
+                        expected_category_name,
+                        FEEDBACK_SOURCE_MANUAL_TAG,
+                    ),
+                )
+                inserted = (await self._last_statement_changes()) > 0
+                if commit or started_tx:
+                    await self.db.commit()
+                return inserted
+            except Exception as exc:
+                if started_tx and self.db.in_transaction:
+                    await self.db.rollback()
+                log.warning(
+                    "Failed to insert classification feedback; continuing without personalization feedback",
+                    error=str(exc),
+                    frigate_event=frigate_event,
+                    camera_name=camera_name,
+                    model_id=model_id,
+                    source=normalized_source,
+                )
+                return False
+
         try:
             await self.db.execute(
                 """
@@ -2094,9 +2193,11 @@ class DetectionRepository:
                     predicted_label,
                     corrected_label,
                     predicted_score,
-                    source,
+                    normalized_source,
                 ),
             )
+            if commit:
+                await self.db.commit()
             return True
         except Exception as exc:
             log.warning(
@@ -2105,8 +2206,35 @@ class DetectionRepository:
                 frigate_event=frigate_event,
                 camera_name=camera_name,
                 model_id=model_id,
+                source=normalized_source,
             )
             return False
+
+    async def delete_classification_feedback_for_event(
+        self,
+        frigate_event: str,
+        *,
+        source: str | None = None,
+        commit: bool = False,
+    ) -> int:
+        """Delete feedback rows for one detection, optionally limited to one feedback source."""
+        if not frigate_event or not await self._table_exists("classification_feedback"):
+            return 0
+        if source is None:
+            async with self.db.execute(
+                "DELETE FROM classification_feedback WHERE frigate_event = ?",
+                (frigate_event,),
+            ) as cursor:
+                deleted = cursor.rowcount or 0
+        else:
+            async with self.db.execute(
+                "DELETE FROM classification_feedback WHERE frigate_event = ? AND source = ?",
+                (frigate_event, source),
+            ) as cursor:
+                deleted = cursor.rowcount or 0
+        if commit:
+            await self.db.commit()
+        return deleted
 
     async def get_ai_prompt_context(self, frigate_event: str) -> tuple[Detection, AIAnalysisRevision] | None:
         """Read the prompt and its compare-and-swap token from the same SQLite snapshot."""
@@ -2184,6 +2312,14 @@ class DetectionRepository:
             query += " AND (manual_tagged = 0 OR manual_tagged IS NULL)"
         await self.db.execute(query, (frigate_event,))
         changed = await self._last_statement_changes()
+        if changed > 0:
+            from app.services.personalization_service import FEEDBACK_SOURCE_VIDEO_CONSENSUS
+
+            await self.delete_classification_feedback_for_event(
+                frigate_event,
+                source=FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+                commit=False,
+            )
         await self.db.commit()
         return changed > 0
 
@@ -2205,6 +2341,14 @@ class DetectionRepository:
             await self.db.execute(
                 "UPDATE detections SET is_hidden = ? WHERE frigate_event = ?", (1 if new_status else 0, frigate_event)
             )
+            if new_status:
+                from app.services.personalization_service import FEEDBACK_SOURCE_VIDEO_CONSENSUS
+
+                await self.delete_classification_feedback_for_event(
+                    frigate_event,
+                    source=FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+                    commit=False,
+                )
         if commit:
             await self.db.commit()
         return new_status
@@ -2369,15 +2513,26 @@ class DetectionRepository:
         await self.db.commit()
         return deleted
 
-    async def clear_all_classification_feedback(self) -> int:
-        """Remove all personalized re-ranking classification feedback and return number of removed rows."""
+    async def clear_classification_feedback(self, *, source: str | None = None) -> int:
+        """Remove personalized re-ranking classification feedback, optionally scoped to one source."""
         if not await self._table_exists("classification_feedback"):
             return 0
 
-        async with self.db.execute("DELETE FROM classification_feedback") as cursor:
-            deleted = cursor.rowcount or 0
+        if source is None or source == "all":
+            async with self.db.execute("DELETE FROM classification_feedback") as cursor:
+                deleted = cursor.rowcount or 0
+        else:
+            async with self.db.execute(
+                "DELETE FROM classification_feedback WHERE COALESCE(NULLIF(TRIM(source), ''), 'manual_tag') = ?",
+                (source,),
+            ) as cursor:
+                deleted = cursor.rowcount or 0
         await self.db.commit()
         return deleted
+
+    async def clear_all_classification_feedback(self) -> int:
+        """Remove all personalized re-ranking classification feedback and return number of removed rows."""
+        return await self.clear_classification_feedback(source=None)
 
     async def get_hidden_count(self) -> int:
         """Get count of hidden detections."""
@@ -3455,8 +3610,14 @@ class DetectionRepository:
         changed = await self._last_statement_changes()
         if changed > 0:
             from app.repositories.capture_diagnostics_repository import CaptureDiagnosticsRepository
+            from app.services.personalization_service import FEEDBACK_SOURCE_VIDEO_CONSENSUS
 
             await CaptureDiagnosticsRepository(self.db).delete_for_capture("bird", frigate_event, commit=False)
+            await self.delete_classification_feedback_for_event(
+                frigate_event,
+                source=FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+                commit=False,
+            )
         await self.db.commit()
         return changed > 0
 
@@ -3821,6 +3982,22 @@ class DetectionRepository:
             },
         )
         updated = await self._last_statement_changes() > 0
+        if updated and await self._table_exists("classification_feedback"):
+            from app.services.personalization_service import FEEDBACK_SOURCE_VIDEO_CONSENSUS
+
+            await self.db.execute(
+                """
+                DELETE FROM classification_feedback
+                WHERE frigate_event = ?
+                  AND source = ?
+                  AND LOWER(TRIM(corrected_label)) != LOWER(TRIM(?))
+                """,
+                (
+                    detection.frigate_event,
+                    FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+                    detection.category_name or "",
+                ),
+            )
         await self.db.commit()
         return (False, updated)
 
@@ -4618,6 +4795,17 @@ class DetectionRepository:
                 detection_id,
             ),
         )
+        if await self._table_exists("classification_feedback"):
+            from app.services.personalization_service import FEEDBACK_SOURCE_VIDEO_CONSENSUS
+
+            await self.db.execute(
+                """
+                DELETE FROM classification_feedback
+                WHERE source = ?
+                  AND frigate_event = (SELECT frigate_event FROM detections WHERE id = ?)
+                """,
+                (FEEDBACK_SOURCE_VIDEO_CONSENSUS, detection_id),
+            )
 
     async def read_decision_state(self, frigate_event: str) -> DecisionState | None:
         """The capture's decision fields and the rows a decision adds or replaces, for undo (#1179)."""
@@ -4639,11 +4827,19 @@ class DetectionRepository:
                 choice_row = await cursor.fetchone()
             choice = tuple(choice_row) if choice_row is not None else None
         feedback_ids: frozenset[int] = frozenset()
+        feedback_rows: tuple[tuple[object, ...], ...] = ()
         if await self._table_exists("classification_feedback"):
             async with self.db.execute(
-                "SELECT id FROM classification_feedback WHERE frigate_event = ?", (frigate_event,)
+                """SELECT id, created_at, frigate_event, camera_name, model_id,
+                          predicted_label, corrected_label, predicted_score, source
+                   FROM classification_feedback
+                   WHERE frigate_event = ?
+                   ORDER BY id ASC""",
+                (frigate_event,),
             ) as cursor:
-                feedback_ids = frozenset(int(r[0]) for r in await cursor.fetchall())
+                rows = await cursor.fetchall()
+                feedback_ids = frozenset(int(r[0]) for r in rows)
+                feedback_rows = tuple(tuple(r) for r in rows)
         rejection_ids: frozenset[int] = frozenset()
         if await self._table_exists("detection_species_rejections"):
             async with self.db.execute(
@@ -4656,6 +4852,7 @@ class DetectionRepository:
             species_choice=choice,
             feedback_ids=feedback_ids,
             rejection_ids=rejection_ids,
+            feedback_rows=feedback_rows,
         )
 
     async def restore_decision_state(
@@ -4666,6 +4863,8 @@ class DetectionRepository:
         species_choice: tuple[object, ...] | None,
         remove_feedback_ids: Collection[int],
         remove_rejection_ids: Collection[int],
+        frigate_event: str | None = None,
+        restore_feedback_rows: Collection[tuple[object, ...]] | None = None,
     ) -> None:
         """Write a capture's prior decision state back inside the caller's write transaction."""
         unknown = set(columns) - set(DECISION_COLUMNS)
@@ -4685,7 +4884,32 @@ class DetectionRepository:
                        VALUES (?, ?, ?, ?, ?)""",
                     (detection_id, *species_choice),
                 )
-        if remove_feedback_ids:
+        if restore_feedback_rows is not None and frigate_event and await self._table_exists("classification_feedback"):
+            await self.db.execute("DELETE FROM classification_feedback WHERE frigate_event = ?", (frigate_event,))
+            for feedback_row in restore_feedback_rows:
+                row_id = feedback_row[0]
+                async with self.db.execute(
+                    "SELECT 1 FROM classification_feedback WHERE id = ? LIMIT 1",
+                    (row_id,),
+                ) as cursor:
+                    id_taken = (await cursor.fetchone()) is not None
+                if id_taken:
+                    await self.db.execute(
+                        """INSERT INTO classification_feedback (
+                               created_at, frigate_event, camera_name, model_id,
+                               predicted_label, corrected_label, predicted_score, source
+                           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                        feedback_row[1:],
+                    )
+                else:
+                    await self.db.execute(
+                        """INSERT INTO classification_feedback (
+                               id, created_at, frigate_event, camera_name, model_id,
+                               predicted_label, corrected_label, predicted_score, source
+                           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        feedback_row,
+                    )
+        elif remove_feedback_ids:
             await self.db.executemany(
                 "DELETE FROM classification_feedback WHERE id = ?", [(i,) for i in remove_feedback_ids]
             )
@@ -4790,7 +5014,13 @@ class DetectionRepository:
         ) as cursor:
             written = (cursor.rowcount or 0) > 0
         if written:
+            from app.services.personalization_service import FEEDBACK_SOURCE_VIDEO_CONSENSUS
+
             await self._record_owner_species_choice(frigate_event)
+            await self.delete_classification_feedback_for_event(
+                frigate_event,
+                source=FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+            )
         return written
 
     async def confirm_manual_species_tag(
@@ -4826,7 +5056,13 @@ class DetectionRepository:
         ) as cursor:
             written = (cursor.rowcount or 0) > 0
         if written:
+            from app.services.personalization_service import FEEDBACK_SOURCE_VIDEO_CONSENSUS
+
             await self._record_owner_species_choice(frigate_event)
+            await self.delete_classification_feedback_for_event(
+                frigate_event,
+                source=FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+            )
         return written
 
     def _species_floor_sql(self, minimum: int) -> str:
@@ -5423,6 +5659,13 @@ class DetectionRepository:
             from app.repositories.capture_diagnostics_repository import CaptureDiagnosticsRepository
 
             await CaptureDiagnosticsRepository(self.db).delete_all_for_kind("bird", commit=False)
+            if await self._table_exists("classification_feedback"):
+                from app.services.personalization_service import FEEDBACK_SOURCE_VIDEO_CONSENSUS
+
+                await self.db.execute(
+                    "DELETE FROM classification_feedback WHERE source = ?",
+                    (FEEDBACK_SOURCE_VIDEO_CONSENSUS,),
+                )
             await self.db.commit()
             return deleted, counted
         except BaseException:

@@ -3721,6 +3721,7 @@ class AutoVideoClassifierService:
             input_evidence=classification_evidence(result),
             **({"admission_candidates": result["admission_candidates"]} if result.get("admission_candidates") else {}),
             video_diagnostics=video_diagnostics,
+            video_consensus_evidence=result if compare_snapshot else None,
             manual_tagged=manual_tagged,
             compare_snapshot=compare_snapshot,
             requested_for=self._manual_request_identities.get(frigate_event, UNKNOWN_REQUEST_IDENTITY),

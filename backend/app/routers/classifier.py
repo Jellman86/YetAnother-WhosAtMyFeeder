@@ -170,6 +170,9 @@ async def classifier_status(
     status["personalized_rerank_enabled"] = bool(getattr(settings.classification, "personalized_rerank_enabled", False))
     status["personalization_min_feedback_tags"] = personalization_service.min_feedback_tags
     status["personalization_feedback_rows"] = 0
+    status["personalization_manual_feedback_rows"] = 0
+    status["personalization_video_feedback_rows"] = 0
+    status["personalization_video_feedback_weight"] = personalization_service.video_consensus_weight
     status["personalization_active_camera_models"] = 0
 
     try:

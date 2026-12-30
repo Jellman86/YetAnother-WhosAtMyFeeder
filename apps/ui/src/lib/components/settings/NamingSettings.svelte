@@ -6,6 +6,7 @@
     import SettingsSlider from './_primitives/SettingsSlider.svelte';
     import SettingsToggle from './_primitives/SettingsToggle.svelte';
     import StatusChip from '../ui/StatusChip.svelte';
+    import type { ClassifierStatus } from '../../api';
     import { thresholdPercentText } from '../../utils/garden-threshold';
 
     // How sure a name must be: the birds' naming threshold and floor, learning from corrections,
@@ -14,6 +15,7 @@
         threshold = $bindable(0.7),
         minConfidence = $bindable(0.4),
         personalizedRerankEnabled = $bindable(false),
+        classifierStatus = null,
         gardenEnabled = false,
         automaticNaming = $bindable(true),
         namingThreshold = $bindable(0.8)
@@ -21,6 +23,7 @@
         threshold: number;
         minConfidence: number;
         personalizedRerankEnabled: boolean;
+        classifierStatus?: ClassifierStatus | null;
         gardenEnabled?: boolean;
         automaticNaming: boolean;
         namingThreshold: number;
@@ -63,7 +66,7 @@
         <SettingsRow
             labelId="setting-personalized-rerank"
             label={$_('settings.detection.personalized_rerank', { default: 'Learn from my corrections' })}
-            description={$_('settings.detection.personalized_rerank_desc', { default: "Uses the species you corrected to adjust scores for each camera and model. Off uses the model's own scores." })}
+            description={$_('settings.detection.personalized_rerank_desc', { default: "Uses your manual corrections and confident video consensus to adjust scores for each camera and model. Off uses the model's own scores." })}
         >
             <SettingsToggle
                 checked={personalizedRerankEnabled}
@@ -72,6 +75,20 @@
                 onchange={(v) => (personalizedRerankEnabled = v)}
             />
         </SettingsRow>
+        {#if classifierStatus}
+            <p class="text-xs leading-relaxed text-muted" data-personalization-sources>
+                {$_('settings.detection.personalization_sources_summary', {
+                    default: 'Learned so far: {owner} from your corrections, {video} from video consensus (each video entry counts at {weight}% weight; {active} active camera/model pairs, weighted min {min}).',
+                    values: {
+                        owner: classifierStatus.personalization_manual_feedback_rows ?? 0,
+                        video: classifierStatus.personalization_video_feedback_rows ?? 0,
+                        weight: Math.round((classifierStatus.personalization_video_feedback_weight ?? 0.35) * 100),
+                        active: classifierStatus.personalization_active_camera_models ?? 0,
+                        min: classifierStatus.personalization_min_feedback_tags ?? 20
+                    }
+                })}
+            </p>
+        {/if}
     </div>
     <!-- Garden names animals with a second threshold of its own; while the beta is on it sits here,
          beside the birds' one, so both are set in one place. -->
