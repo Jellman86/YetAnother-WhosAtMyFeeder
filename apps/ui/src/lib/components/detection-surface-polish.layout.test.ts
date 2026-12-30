@@ -6,6 +6,7 @@ import secondOpinionPanelSource from './record/SecondOpinionPanel.svelte?raw';
 import reviewQueueModalSource from './ReviewQueueModal.svelte?raw';
 import technicalSource from './RecordTechnicalDetails.svelte?raw';
 import audioSource from './record/RecordAudioEvidence.svelte?raw';
+import audioSelectionSource from './record/audio-evidence-selection.ts?raw';
 import noticeSource from './record/RecordVideoStatusNotice.svelte?raw';
 import referenceSource from './record/RecordSpeciesReference.svelte?raw';
 import commonNameEditorSource from './CommonNameEditor.svelte?raw';
@@ -248,7 +249,8 @@ describe('detection surface polish', () => {
         expect(detectionModalSource).toContain('for (const audio of audioContext)');
         expect(detectionModalSource).not.toContain('if (!hasAudioContext) return;');
         expect(detectionModalSource).toContain('if (detection.observation_source === \'manual_upload\')');
-        expect(detectionModalSource).toContain('audioContext.filter((audio) => audio.matches_visual)');
+        expect(detectionModalSource).toContain('selectMatchedAudioCall(audioContext, audioFusion)');
+        expect(audioSelectionSource).toContain('calls.filter((audio) => audio.matches_visual)');
         expect(detectionModalSource).toContain('!isManualObservation && (effectiveAudioConfirmed');
     });
 

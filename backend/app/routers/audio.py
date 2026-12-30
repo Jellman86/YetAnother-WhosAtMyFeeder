@@ -17,6 +17,7 @@ from app.services.audio.confidence_fusion import (
     VisualEvidence,
     audio_call_matches_visual,
     build_fusion_explanation,
+    clamp_unit,
     compute_confidence_fusion,
 )
 from app.services.audio.heard_groups import (
@@ -1350,6 +1351,7 @@ async def get_event_audio_context(
             detections = all_detections[:context_limit]
 
         for detection in detections:
+            detection["confidence"] = clamp_unit(detection.get("confidence", 0.0))
             detection["matches_visual"] = (
                 audio_call_matches_visual(visual, _audio_call_from_context_item(detection)) != "none"
             )

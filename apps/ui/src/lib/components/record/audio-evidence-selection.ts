@@ -2,22 +2,40 @@ import type { AudioConfidenceFusion, AudioContextDetection } from '../../api';
 
 type FusionSelectedCall = NonNullable<AudioConfidenceFusion['selected_call']>;
 
+function sameOptionalText(a: string | null | undefined, b: string | null | undefined): boolean {
+    return (a ?? '').trim().toLowerCase() === (b ?? '').trim().toLowerCase();
+}
+
+function sameSourceIfKnown(call: AudioContextDetection, selected: FusionSelectedCall): boolean {
+    if (call.source_name && selected.source_name && !sameOptionalText(call.source_name, selected.source_name)) {
+        return false;
+    }
+    if (call.sensor_id && selected.sensor_id && !sameOptionalText(call.sensor_id, selected.sensor_id)) {
+        return false;
+    }
+    return true;
+}
+
+function matchesSelectedCallIdentity(call: AudioContextDetection, selected: FusionSelectedCall): boolean {
+    const sameSpecies =
+        sameOptionalText(call.species, selected.species) ||
+        (Boolean(call.scientific_name) &&
+            Boolean(selected.scientific_name) &&
+            sameOptionalText(call.scientific_name, selected.scientific_name));
+    return sameSpecies && call.offset_seconds === selected.offset_seconds && sameSourceIfKnown(call, selected);
+}
+
 function findMatchingContextCall(
     calls: AudioContextDetection[],
     selected: FusionSelectedCall
 ): AudioContextDetection | null {
     if (selected.birdnet_id != null) {
-        const byId = calls.find((call) => call.birdnet_id === selected.birdnet_id);
-        if (byId) return byId;
+        const byIdAndIdentity = calls.find(
+            (call) => call.birdnet_id === selected.birdnet_id && matchesSelectedCallIdentity(call, selected)
+        );
+        if (byIdAndIdentity) return byIdAndIdentity;
     }
-    const targetSpecies = selected.species.trim().toLowerCase();
-    return (
-        calls.find(
-            (call) =>
-                call.offset_seconds === selected.offset_seconds &&
-                call.species.trim().toLowerCase() === targetSpecies
-        ) ?? null
-    );
+    return calls.find((call) => matchesSelectedCallIdentity(call, selected)) ?? null;
 }
 
 function toContextDetection(selected: FusionSelectedCall, matchesVisual: boolean): AudioContextDetection {

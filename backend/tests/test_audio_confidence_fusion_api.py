@@ -499,6 +499,10 @@ async def test_fusion_endpoint_clamps_malformed_out_of_range_audio_confidence(cl
     assert high_payload["selected_call"]["confidence"] == 1.0
     assert high_payload["fused_score"] <= 0.99
 
+    high_ctx = await client.get("/api/audio/context/event/evt-fusion-high-raw-conf")
+    assert high_ctx.status_code == 200, high_ctx.text
+    assert high_ctx.json()[0]["confidence"] == 1.0
+
     await _seed_audio(
         [
             (
@@ -520,6 +524,10 @@ async def test_fusion_endpoint_clamps_malformed_out_of_range_audio_confidence(cl
     assert neg_payload["audio_score"] == 0.0
     assert neg_payload["selected_call"]["confidence"] == 0.0
     assert neg_payload["score_delta"] == 0.0
+
+    neg_ctx = await client.get("/api/audio/context/event/evt-fusion-high-raw-conf")
+    assert neg_ctx.status_code == 200, neg_ctx.text
+    assert neg_ctx.json()[0]["confidence"] == 0.0
 
 
 @pytest.mark.asyncio

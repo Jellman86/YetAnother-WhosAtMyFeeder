@@ -739,15 +739,7 @@
     const naming = $derived($birdNames(namingDetection, showCommon, preferSci));
     const primaryName = $derived(naming.primary);
     const subName = $derived(naming.secondary);
-    const lateAudioMatch = $derived.by(() => {
-        const fusionMatched = selectMatchedAudioCall(audioContext, audioFusion);
-        if (fusionMatched) return fusionMatched;
-        const matches = audioContext.filter((audio) => audio.matches_visual);
-        if (!matches.length) return null;
-        return [...matches].sort(
-            (a, b) => b.confidence - a.confidence || Math.abs(a.offset_seconds) - Math.abs(b.offset_seconds)
-        )[0];
-    });
+    const lateAudioMatch = $derived(selectMatchedAudioCall(audioContext, audioFusion));
     const effectiveAudioConfirmed = $derived(Boolean(detection.audio_confirmed || lateAudioMatch));
     const effectiveAudioSpecies = $derived(lateAudioMatch?.species ?? detection.audio_species);
     const effectiveAudioScore = $derived(lateAudioMatch?.confidence ?? detection.audio_score);

@@ -150,7 +150,7 @@ class ConfidenceFusionResult:
     selected_call_index: int | None = None
 
 
-def _clamp_unit(value: float) -> float:
+def clamp_unit(value: float) -> float:
     try:
         numeric = float(value)
     except (TypeError, ValueError):
@@ -162,6 +162,9 @@ def _clamp_unit(value: float) -> float:
     if numeric >= 1.0:
         return 1.0
     return numeric
+
+
+_clamp_unit = clamp_unit
 
 
 def _normalize_alias(value: str | None) -> str:
@@ -270,6 +273,7 @@ def build_fusion_explanation(
     delta_points = max(1, round(abs(score_delta) * 100.0))
     delta_text = str(delta_points)
     point_word = "percentage point" if delta_points == 1 else "percentage points"
+    short_point_word = "point" if delta_points == 1 else "points"
 
     templates: dict[FusionExplanationCode, str] = {
         "owner_confirmed": "Owner confirmed this species, so audio does not adjust the model score.",
@@ -301,10 +305,10 @@ def build_fusion_explanation(
             f"A matching {species} call was heard {offset}, too far in time or too weak to raise the visual score."
         ),
         "agreement_at_ceiling": (
-            f"A matching {species} call heard {offset} supports this visit; the visual score is already at the upper cap."
+            f"A matching {species} call heard {offset} supports this visit; the visual score is already near or at the upper cap."
         ),
         "disagreement_discounted": (
-            f"Nearby audio heard {species} {offset} rather than this species. The visual species stays unchanged with a small {delta_text}-point caution adjustment."
+            f"Nearby audio heard {species} {offset} rather than this species. The visual species stays unchanged with a small caution adjustment of {delta_text} {short_point_word}."
         ),
         "disagreement_neutral": (
             f"Nearby audio heard {species} {offset} rather than this species, too far in time or at a score boundary to adjust the score. The visual species stays unchanged."
@@ -531,9 +535,13 @@ def compute_confidence_fusion(
         delta = gate * eff_evidence * raw_cap
         fused = min(1.0, v + delta)
         actual_delta = fused - v
-        explanation_code: FusionExplanationCode = (
-            "agreement_boosted" if actual_delta >= NEGLIGIBLE_DELTA_THRESHOLD else "agreement_edge_of_window"
-        )
+        uncapped_delta = gate * eff_evidence * MAX_AGREEMENT_BOOST
+        if actual_delta >= NEGLIGIBLE_DELTA_THRESHOLD:
+            explanation_code: FusionExplanationCode = "agreement_boosted"
+        elif cap_reason == "headroom_cap" and uncapped_delta >= NEGLIGIBLE_DELTA_THRESHOLD:
+            explanation_code = "agreement_at_ceiling"
+        else:
+            explanation_code = "agreement_edge_of_window"
         return _result(
             agreement_state="agreement",
             fused_score=fused,

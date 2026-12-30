@@ -591,3 +591,37 @@ def test_negligible_deltas_below_half_point_never_claim_zero_point_adjustments()
     assert tiny_disagree.explanation_code == "disagreement_neutral"
     assert "0.0-point" not in tiny_disagree.explanation
     assert "0-point" not in tiny_disagree.explanation
+
+
+def test_strong_simultaneous_match_near_ceiling_reports_ceiling_not_edge_of_window():
+    """P1-a: headroom-limited matches near 0.99 must report agreement_at_ceiling, not weak/distant."""
+    near_cap_explicit = compute_confidence_fusion(
+        visual=_visual(score=0.98),
+        calls=[_call(confidence=0.95, offset_seconds=0)],
+        mapping_value="BirdCam",
+        window_seconds=300,
+    )
+    assert 0.0 < near_cap_explicit.score_delta < 0.005
+    assert near_cap_explicit.factors.boost_cap_reason == "headroom_cap"
+    assert near_cap_explicit.explanation_code == "agreement_at_ceiling"
+    assert "too far in time" not in near_cap_explicit.explanation.lower()
+    assert "near or at the upper cap" in near_cap_explicit.explanation.lower()
+
+    near_cap_wildcard = compute_confidence_fusion(
+        visual=_visual(score=0.97),
+        calls=[_call(confidence=0.80, offset_seconds=0)],
+        mapping_value="*",
+        window_seconds=300,
+    )
+    assert 0.0 < near_cap_wildcard.score_delta < 0.005
+    assert near_cap_wildcard.factors.boost_cap_reason == "headroom_cap"
+    assert near_cap_wildcard.explanation_code == "agreement_at_ceiling"
+
+    # Truly distant edge-of-window call at 0.98 still reports agreement_edge_of_window.
+    distant_at_high_visual = compute_confidence_fusion(
+        visual=_visual(score=0.98),
+        calls=[_call(confidence=0.80, offset_seconds=290)],
+        mapping_value="BirdCam",
+        window_seconds=300,
+    )
+    assert distant_at_high_visual.explanation_code == "agreement_edge_of_window"

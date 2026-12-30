@@ -151,4 +151,49 @@ describe('audio evidence selection stays aligned with confidence fusion (P1-4)',
         expect(displayEntry?.birdnet_id).toBe(6002);
         expect(displayEntry?.species).toBe('Blue Tit');
     });
+
+    it('does not confuse calls from different BirdNET-Go instances that share a birdnet_id (P2-e)', () => {
+        const otherInstanceSparrow = call({
+            species: 'House Sparrow',
+            scientific_name: 'Passer domesticus',
+            confidence: 0.91,
+            offset_seconds: -5,
+            birdnet_id: 42,
+            sensor_id: 'NorthMic',
+            source_name: 'NorthMic',
+            matches_visual: false
+        });
+        const matchedRobin = call({
+            species: 'European Robin',
+            scientific_name: 'Erithacus rubecula',
+            confidence: 0.88,
+            offset_seconds: 12,
+            birdnet_id: 42,
+            sensor_id: 'SouthMic',
+            source_name: 'SouthMic',
+            matches_visual: true
+        });
+        const robinFusion = fusion({
+            selected_call: {
+                species: 'European Robin',
+                scientific_name: 'Erithacus rubecula',
+                species_id: 101,
+                confidence: 0.88,
+                offset_seconds: 12,
+                birdnet_id: 42,
+                sensor_id: 'SouthMic',
+                source_name: 'SouthMic'
+            }
+        });
+
+        const matched = selectMatchedAudioCall([otherInstanceSparrow, matchedRobin], robinFusion);
+        expect(matched?.species).toBe('European Robin');
+        expect(matched?.sensor_id).toBe('SouthMic');
+        expect(matched?.offset_seconds).toBe(12);
+
+        // Even if matchedRobin were absent, never mis-select the colliding House Sparrow row.
+        const fallbackMatched = selectMatchedAudioCall([otherInstanceSparrow], robinFusion);
+        expect(fallbackMatched?.species).toBe('European Robin');
+        expect(fallbackMatched?.offset_seconds).toBe(12);
+    });
 });

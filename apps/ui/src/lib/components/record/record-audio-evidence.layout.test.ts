@@ -83,7 +83,13 @@ function text(html: string): string {
             words += ' ';
         }
     }
-    return words.split(/\s+/).filter(Boolean).join(' ');
+    return words
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&amp;/g, '&')
+        .split(/\s+/)
+        .filter(Boolean)
+        .join(' ');
 }
 
 beforeAll(() => {
@@ -314,6 +320,111 @@ describe('explainable audio+visual confidence fusion on a record', () => {
         expect(guestWords).not.toContain('No microphone is linked to this camera');
         expect(guestWords).toContain('other microphones');
         expect(guestWords).not.toContain('No nearby BirdNET species');
+        // P2-b: status chip must not contradict the "other microphones" headline with "No calls heard".
+        expect(guestWords).toContain('Other microphone');
+        expect(guestWords).not.toContain('No calls heard');
+    });
+
+    it('never renders Unchanged when rounded visual and fused percentages differ (P2-a)', () => {
+        const roundingBoundaryHtml = renderEvidence({
+            fusion: makeFusion({
+                visual_score: 0.9828,
+                audio_score: 0.95,
+                fused_score: 0.9853,
+                score_delta: 0.0025,
+                explanation_code: 'agreement_at_ceiling'
+            })
+        });
+        const words = text(roundingBoundaryHtml);
+        expect(words).toContain('99%');
+        expect(words).toContain('98%');
+        expect(words).not.toContain('Unchanged');
+        expect(words).toContain('+0.3%');
+        expect(words).toContain('near or at the upper cap');
+
+        const tinyBoundaryHtml = renderEvidence({
+            fusion: makeFusion({
+                visual_score: 0.9849,
+                audio_score: 0.95,
+                fused_score: 0.9851,
+                score_delta: 0.0002,
+                explanation_code: 'agreement_at_ceiling'
+            })
+        });
+        const tinyWords = text(tinyBoundaryHtml);
+        expect(tinyWords).not.toContain('Unchanged');
+        expect(tinyWords).not.toContain('+0.0%');
+        expect(tinyWords).toContain('+<0.1%');
+    });
+
+    it('uses singular and plural percentage point wording accurately for +1 and Russian counts (P2-g)', async () => {
+        const singlePointBoostHtml = renderEvidence({
+            fusion: makeFusion({
+                visual_score: 0.8,
+                audio_score: 0.6,
+                fused_score: 0.81,
+                score_delta: 0.01,
+                explanation_code: 'agreement_boosted'
+            })
+        });
+        const enWords = text(singlePointBoostHtml);
+        expect(enWords).toContain('1 percentage point within the cap');
+        expect(enWords).not.toContain('1 percentage points');
+
+        const singlePointCautionHtml = renderEvidence({
+            fusion: makeFusion({
+                agreement_state: 'disagreement',
+                visual_score: 0.8,
+                audio_score: 0.7,
+                fused_score: 0.79,
+                score_delta: -0.01,
+                explanation_code: 'disagreement_discounted'
+            })
+        });
+        expect(text(singlePointCautionHtml)).toContain('1 point');
+        expect(text(singlePointCautionHtml)).not.toContain('1 points');
+
+        const ruAudio = await import('../../i18n/locales/ru/audio.json');
+        const { addMessages, locale } = await import('svelte-i18n');
+        addMessages('ru', { audio: ruAudio.default });
+        await locale.set('ru');
+        try {
+            const ru1 = text(
+                renderEvidence({
+                    fusion: makeFusion({
+                        visual_score: 0.8,
+                        fused_score: 0.81,
+                        score_delta: 0.01,
+                        explanation_code: 'agreement_boosted'
+                    })
+                })
+            );
+            const ru2 = text(
+                renderEvidence({
+                    fusion: makeFusion({
+                        visual_score: 0.8,
+                        fused_score: 0.82,
+                        score_delta: 0.02,
+                        explanation_code: 'agreement_boosted'
+                    })
+                })
+            );
+            const ru5 = text(
+                renderEvidence({
+                    fusion: makeFusion({
+                        visual_score: 0.8,
+                        fused_score: 0.85,
+                        score_delta: 0.05,
+                        explanation_code: 'agreement_boosted'
+                    })
+                })
+            );
+            expect(ru1).toContain('1 процентный пункт');
+            expect(ru2).toContain('2 процентных пункта');
+            expect(ru5).toContain('5 процентных пунктов');
+        } finally {
+            await locale.set('en');
+        }
     });
 
     it('uses role="group" on the labelled fusion container and treats negligible deltas as Unchanged (P2-2, P2-5)', () => {
@@ -344,9 +455,10 @@ describe('explainable audio+visual confidence fusion on a record', () => {
         expect(words).not.toContain('0-point');
     });
 
-    it('refreshes audio context on identity changes and aligns matched audio with fusion selection (P1-4, P2-6)', () => {
-        expect(modalSource).toContain('selectMatchedAudioCall');
+    it('refreshes audio context on identity changes and delegates matched audio selection cleanly (P1-4, P2-6, P2-f)', () => {
+        expect(modalSource).toContain('selectMatchedAudioCall(audioContext, audioFusion)');
         expect(modalSource).toContain('selectDisplayAudioEntry');
+        expect(modalSource).not.toContain('audioContext.filter((audio) => audio.matches_visual)');
         const contextEffectStart = modalSource.indexOf('fetchEventAudioContext(eventId');
         const effectStart = modalSource.lastIndexOf('$effect(() => {', contextEffectStart);
         expect(effectStart).toBeGreaterThan(-1);

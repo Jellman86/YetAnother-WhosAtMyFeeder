@@ -79,14 +79,23 @@
         return `${Math.round(score * 100)}%`;
     }
 
-    function deltaLabel(delta: number): string | null {
-        if (Math.abs(delta) < 0.005) return null;
-        const sign = delta > 0 ? '+' : '-';
-        return `${sign}${Math.round(Math.abs(delta) * 100)}%`;
+    function deltaLabel(currentFusion: AudioConfidenceFusion): string | null {
+        const absDelta = Math.abs(currentFusion.score_delta);
+        const sign = currentFusion.score_delta > 0 ? '+' : '-';
+        if (absDelta >= 0.005) {
+            return `${sign}${Math.round(absDelta * 100)}%`;
+        }
+        const roundedFused = Math.round(currentFusion.fused_score * 100);
+        const roundedVisual = Math.round(currentFusion.visual_score * 100);
+        if (absDelta > 0 && roundedFused !== roundedVisual) {
+            const pct = absDelta * 100;
+            return pct < 0.05 ? `${sign}<0.1%` : `${sign}${pct.toFixed(1)}%`;
+        }
+        return null;
     }
 
-    function deltaPointsText(delta: number): string {
-        return String(Math.max(1, Math.round(Math.abs(delta) * 100)));
+    function deltaPoints(delta: number): number {
+        return Math.max(1, Math.round(Math.abs(delta) * 100));
     }
 
     function formatOffsetPhrase(offsetSeconds: number | null | undefined): string {
@@ -129,6 +138,9 @@
 
     const fusionStateLabel = $derived.by((): string => {
         if (!fusion) return '';
+        if (fusion.explanation_code === 'no_audio_other_sensors') {
+            return $_('audio.fusion.state_other_sensors', { default: 'Other microphone' });
+        }
         switch (fusion.agreement_state) {
             case 'agreement':
                 return $_('audio.fusion.state_agreement', { default: 'Supported by audio' });
@@ -161,7 +173,7 @@
         if (!fusion) return '';
         const species = fusion.selected_call?.species ?? '';
         const offset = formatOffsetPhrase(fusion.factors.time_delta_seconds);
-        const delta = deltaPointsText(fusion.score_delta);
+        const delta = deltaPoints(fusion.score_delta);
         switch (fusion.explanation_code) {
             case 'owner_confirmed':
                 return $_('audio.fusion.explain_owner_confirmed', {
@@ -205,7 +217,7 @@
             case 'agreement_boosted':
                 return $_('audio.fusion.explain_agreement_boosted', {
                     values: { species, offset, delta },
-                    default: 'A matching {species} call heard {offset} supports the visual score, adding {delta} percentage points within the cap.'
+                    default: 'A matching {species} call heard {offset} supports the visual score, adding {delta, plural, one {# percentage point} other {# percentage points}} within the cap.'
                 });
             case 'agreement_visual_floor':
                 return $_('audio.fusion.explain_agreement_visual_floor', {
@@ -220,12 +232,12 @@
             case 'agreement_at_ceiling':
                 return $_('audio.fusion.explain_agreement_at_ceiling', {
                     values: { species, offset },
-                    default: 'A matching {species} call heard {offset} supports this visit. The visual score is already at the upper cap.'
+                    default: 'A matching {species} call heard {offset} supports this visit. The visual score is already near or at the upper cap.'
                 });
             case 'disagreement_discounted':
                 return $_('audio.fusion.explain_disagreement_discounted', {
                     values: { species, offset, delta },
-                    default: 'Nearby audio heard {species} {offset} rather than this species. The visual species stays unchanged with a small {delta}-point caution adjustment.'
+                    default: 'Nearby audio heard {species} {offset} rather than this species. The visual species stays unchanged with a small caution adjustment of {delta, plural, one {# point} other {# points}}.'
                 });
             case 'disagreement_neutral':
                 return $_('audio.fusion.explain_disagreement_neutral', {
@@ -235,7 +247,7 @@
         }
     });
 
-    const fusionDeltaText = $derived(fusion ? deltaLabel(fusion.score_delta) : null);
+    const fusionDeltaText = $derived(fusion ? deltaLabel(fusion) : null);
 
     function togglePlayback(): void {
         if (!audioElement) return;
