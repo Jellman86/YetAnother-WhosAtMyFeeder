@@ -171,7 +171,7 @@ Use **Test BirdNET-Go path** in the setup wizard, or **Test BirdNET-Go** under
 3. synchronous ingestion of a mock Blue Tit detection into the correlation buffer and database.
 
 The diagnostic stops at the first failed stage. A green result therefore means that every
-displayed stage actually completed; it does not merely mean a background task was queued.
+displayed stage actually completed; it does not mean a background task was queued.
 The MQTT probe uses a separate short-lived client, so it does not interrupt live event ingestion.
 If a saved password is left blank in Settings, the stored secret is reused without returning it
 to the browser. After proving insert and delete access, YA-WAMF removes the synthetic database row

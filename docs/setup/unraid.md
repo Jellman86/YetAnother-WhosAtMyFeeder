@@ -10,13 +10,13 @@ persistent appdata paths, reachable at `http://<your-unraid-ip>:9852/`.
 
 ## Prerequisites
 
-- A reachable **Frigate** instance publishing events over **MQTT** — YA-WAMF is
-  driven by Frigate events and does nothing useful without them. See
+- A reachable **Frigate** instance publishing events over **MQTT** (YA-WAMF is
+  driven by Frigate events and does nothing useful without them). See
   [Frigate](../integrations/frigate.md) and [MQTT Broker](mqtt-broker.md).
 - Somewhere to store appdata (the default is `/mnt/user/appdata/ya-wamf`).
 
 YA-WAMF's UI and API are administrative surfaces. If you expose them outside your
-LAN, put them behind an authenticated reverse proxy — see
+LAN, put them behind an authenticated reverse proxy; see
 [Reverse Proxy](reverse-proxy.md) and [Authentication & Access](../features/authentication.md).
 
 ## Install with the template
@@ -131,8 +131,8 @@ does not add one, so it never passes an empty `--device` to Docker). In the
 container's edit view, switch to **Advanced view**, click **Add another Path,
 Port, Variable, Label or Device**, and add:
 
-- Config Type **Device**, Value `/dev/dri` — Intel integrated GPU (`intel_gpu`), or
-- Config Type **Device**, Value `/dev/accel/accel0` — Intel Core Ultra "AI Boost" NPU (`intel_npu`).
+- Config Type **Device**, Value `/dev/dri`: Intel integrated GPU (`intel_gpu`), or
+- Config Type **Device**, Value `/dev/accel/accel0`: Intel Core Ultra "AI Boost" NPU (`intel_npu`).
 
 Add only the device you actually have. Run the model compatibility check, then pick a validated provider under
 **Settings → Identifying birds → More options → Hardware → Identification model runs on**, or keep **Auto (recommended)**. GPU/NPU access can also require
@@ -187,7 +187,7 @@ for retention-switch migration and rollback precautions.
 ## If it fails
 
 - **Blank page or connection refused:** the container may still be starting or
-  applying model changes — wait a moment and retry. Check the container log in
+  applying model changes; wait a moment and retry. Check the container log in
   Unraid.
 - **No detections:** confirm the **Frigate URL** is reachable from the container
   and that Frigate is publishing to MQTT. See

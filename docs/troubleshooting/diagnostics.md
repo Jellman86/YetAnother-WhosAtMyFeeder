@@ -75,12 +75,12 @@ capture** dialog using the **Open the diagnostic log** icon button.
 
 The **Capture diagnostic log** dialog offers two views:
 
-- **Timeline** — opens with a compact summary strip (**Saved as**, **Outcome**, **Captured**,
+- **Timeline:** opens with a compact summary strip (**Saved as**, **Outcome**, **Captured**,
   **Model**, and **Reason**) above chronological pipeline steps. Each step shows its stage, status
   chip (**Done**, **Noted**, **Skipped**, **Fallback used**, **Held back**, or **Failed**), elapsed
   offset, duration, and any optional **Data from this step** JSON folded underneath. Policy vetoes
   appear with the neutral **Held back** status rather than as errors.
-- **Formatted JSON** — the complete sanitized JSON document (`GET /api/diagnostics/captures/bird/{event_id}`
+- **Formatted JSON:** the complete sanitized JSON document (`GET /api/diagnostics/captures/bird/{event_id}`
   or `GET /api/diagnostics/captures/garden/{capture_id}`) with configured credentials, URL tokens,
   and container filesystem paths redacted.
 
@@ -271,8 +271,7 @@ container cannot reach the broker on the Docker network. See
 ## 🔊 Audio Correlation Issues
 If camera visits appear but never have the **Audio confirmed** badge:
 
-1.  **Check the mapped source:** Open **Settings → Cameras & connection → More options → BirdNET-Go → Audio
-    buffer & sensor mapping** and inspect **Recently detected BirdNET sources**. Map the camera to the stable
+1.  **Check the mapped source:** Open **Settings → Integrations → BirdNET-Go** and inspect **Recently detected BirdNET sources**. Map the camera to the stable
     source name that is actually arriving; multiple names can be comma-separated. A blank mapping
     is not a wildcard, and a different microphone's call does not confirm this camera's visit.
 2.  **Verify clocks and timestamps:** Confirm Frigate and BirdNET-Go report the correct moment, with
@@ -293,7 +292,7 @@ docker exec yawamf-monalithic curl -fsS http://frigate:5000/api/version
 docker exec yawamf-monalithic ping -c 1 mosquitto
 ```
 
-Replace `yawamf-monalithic` with `yawamf-backend` if you are on the legacy split deployment.
+Replace `yawamf-monalithic` with `yawamf-backend` if you are on the legacy split deployment (stopped at `v2.26.5`).
 
 A shared Docker network is one option; a reachable LAN address is another. Check the addresses
 saved in YA-WAMF, container DNS, routing and firewall rules. A successful ping does not prove that
@@ -323,7 +322,7 @@ If you see `PermissionError` in your backend logs or the container fails to star
 4.  **Verify your compose/stack mounts and user are correct:**
     ```yaml
     services:
-      backend:
+      yawamf:
         user: "${PUID}:${PGID}"
         volumes:
           - ./config:/config
@@ -356,13 +355,13 @@ YA-WAMF exposes image, runtime, and device diagnostics under
 
 Check these in order:
 
-- **Image** — the packaged runtime family (`full`, `cpu`, `intel`, `cuda`, or `rpi`)
-- **Packaged** — providers intentionally included in that image
-- **CUDA**, **OpenVINO**, **Intel GPU**, and **Intel NPU** — runtime/device probe results
-- **Selected** — the saved provider preference
-- **Active** and **Backend** — what the loaded model is actually using
+- **Image:** the packaged runtime family (`full`, `cpu`, `intel`, `cuda`, or `rpi`)
+- **Packaged:** providers intentionally included in that image
+- **CUDA**, **OpenVINO**, **Intel GPU**, and **Intel NPU:** runtime/device probe results
+- **Selected:** the saved provider preference
+- **Active** and **Backend:** what the loaded model is actually using
 - **Fallback** or the image/provider mismatch warning
-- **OpenVINO diagnostics** — shown when OpenVINO is unavailable or a device plugin fails
+- **OpenVINO diagnostics:** shown when OpenVINO is unavailable or a device plugin fails
 
 This usually tells you whether the problem is:
 
@@ -391,7 +390,7 @@ From inside the Docker network or within the container (monolithic):
 docker exec yawamf-monalithic curl -fsS http://127.0.0.1:8000/api/classifier/status
 ```
 
-Legacy split deployment (from the Docker network):
+Legacy split deployment (stopped at `v2.26.5`, from the Docker network):
 
 ```bash
 curl -fsS http://yawamf-backend:8000/api/classifier/status
@@ -413,7 +412,7 @@ for their input requirements. A compatibility pass does not establish species ac
 
 ### Intel iGPU (OpenVINO) checklist
 
-Replace `yawamf-monalithic` below with `yawamf-backend` if you are on the legacy split deployment.
+Replace `yawamf-monalithic` below with `yawamf-backend` if you are on the legacy split deployment (stopped at `v2.26.5`).
 
 1. **Confirm the image packages OpenVINO.** **Image** must be `full` or `intel`,
    and **Packaged** must include `intel_gpu`. If not, switch image before

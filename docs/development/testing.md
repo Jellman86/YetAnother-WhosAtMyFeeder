@@ -77,7 +77,7 @@ require garden catalogue availability, independently of bird readiness.
 
 Telemetry tests build the Worker without deploying it, then use local Miniflare
 databases. They do not require credentials or write to production Cloudflare D1.
-They now run before merge, not just during deployment.
+They now run before merge rather than only during deployment.
 
 ## Browser regressions
 
@@ -102,7 +102,7 @@ bundle from `dist` with `vite preview` and replays the same API fixtures. It che
 A script that is still loading when the check opens the next page is cancelled, and the browser
 reports that before it reports the new page. So an aborted script is excused only between asking
 for the next page and its arrival; an abort while the page stays is still a failure. The walk
-moves on only when `main [data-route-loading]` is gone, not just when the shell's heading shows.
+moves on only when `main [data-route-loading]` is gone, not when only the shell's heading shows.
 
 It runs in CI as **Production bundle (Chromium)**, on one worker, in well under a minute.
 Locally, from `apps/ui`:
@@ -438,8 +438,8 @@ not necessary to validate its runtime assets.
 
 ## Accuracy fixture provenance
 
-`backend/scripts/download_test_fixtures.py` checks each photo's CC0/CC-BY licence,
-not just the observation licence. iNaturalist documents these as
+`backend/scripts/download_test_fixtures.py` checks each photo's CC0/CC-BY licence
+(in addition to the observation licence). iNaturalist documents these as
 [separate licences](https://help.inaturalist.org/en/support/solutions/articles/151000175695).
 The downloader retains attribution, observation/photo IDs, source URL and SHA-256;
 normal reruns verify existing bytes without selecting new popular observations.
@@ -477,7 +477,7 @@ meaning: one matched target makes an image a hit. Use `localization_at_0_3` and
 `localization_at_0_5` for one-to-one matched/missed targets and target-weighted
 recall. A proposal can match at most one bird. Only verified exhaustive cases
 score unmatched candidates and `exact_localization`, which requires every target
-matched with no extras, not merely equal counts. The selected summary evaluates
+matched with no extras, rather than equal counts alone. The selected summary evaluates
 the single best crop, so cannot demonstrate multi-bird counting performance.
 
 Unknown scope and empty target-only annotations have no target/count score.

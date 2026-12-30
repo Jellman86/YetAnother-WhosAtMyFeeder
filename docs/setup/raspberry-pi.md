@@ -107,7 +107,7 @@ container settings.
 
 ## First-run model check
 
-The setup wizard shows the model the classifier actually loaded, not merely a saved selection whose
+The setup wizard shows the model the classifier actually loaded, rather than a saved selection whose
 files are missing. MobileNet V2 is available offline. If you choose another model, the wizard can
 download it with visible progress and then run the same compatibility-only image/hardware validation used by Model
 Evaluation. This proves CPU execution, not accuracy on your feeder species.

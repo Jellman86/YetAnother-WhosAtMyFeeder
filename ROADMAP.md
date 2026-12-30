@@ -8,16 +8,16 @@ entry states an outcome and the evidence needed to call it complete; priority
 and effort are planning aids, not release promises.
 
 > **YA-WAMF is already feature-rich.** This roadmap tracks what's *next*, not what
-> exists — see the [README](README.md) and [Delivered](#3-delivered) for current
+> exists. See the [README](README.md) and [Delivered](#3-delivered) for current
 > capabilities.
 
-It is anchored by two honest assessments of *where we stand*:
+It is anchored by these reviews of where the project stands:
 
-- [Gold-Standard Review (2026-07-07)](docs/reviews/2026-07-07-project-quality-and-gold-standard-review.md) — quality assessment and the incremental path.
-- [Telemetry Health Findings (2026-07-09)](docs/reviews/2026-07-09-telemetry-health-findings.md) — what actually fails across the fleet.
-- [Image Classification Pipeline Review (2026-07-20)](docs/reviews/2026-07-20-image-classification-pipeline-review.md) — evidence provenance, temporal consensus, HQ media, and runtime recovery.
-- [Detection Queue and Jobs Review (2026-07-22)](docs/reviews/2026-07-22-detection-queue-and-jobs-review.md) — bounded intake, restart recovery, lifecycle ordering, and owner-visible work.
-- [Classifier Recovery Review (2026-09-23)](docs/reviews/2026-09-23-classifier-recovery-review.md) — native quarantine, worker routing, health consistency and hardware checks.
+- [Gold-Standard Review (2026-07-07)](docs/reviews/2026-07-07-project-quality-and-gold-standard-review.md): quality assessment and the incremental path.
+- [Telemetry Health Findings (2026-07-09)](docs/reviews/2026-07-09-telemetry-health-findings.md): what actually fails across the fleet.
+- [Image Classification Pipeline Review (2026-07-20)](docs/reviews/2026-07-20-image-classification-pipeline-review.md): evidence provenance, temporal consensus, HQ media, and runtime recovery.
+- [Detection Queue and Jobs Review (2026-07-22)](docs/reviews/2026-07-22-detection-queue-and-jobs-review.md): bounded intake, restart recovery, lifecycle ordering, and owner-visible work.
+- [Classifier Recovery Review (2026-09-23)](docs/reviews/2026-09-23-classifier-recovery-review.md): native quarantine, worker routing, health consistency and hardware checks.
 
 ---
 
@@ -70,7 +70,7 @@ delivered → release-defining initiatives → non-blocking backlog → breaking
 - [ ] The repository Definition of Done passes, and release notes state the removals, migration
   path, hardware limits, and any remaining translation limitations.
 
-### 1.1 Engineering foundations — ✅ met
+### 1.1 Engineering foundations (✅ met)
 
 The engineering and fleet-health gates that had to land before `3.0`. Both are complete;
 kept here for traceability.
@@ -82,17 +82,17 @@ The gap between the `CLAUDE.md` contract and the codebase is closed to the point
 release ships against the full bar. Tracked assessment:
 [Gold-Standard Review](docs/reviews/2026-07-07-project-quality-and-gold-standard-review.md).
 
-- ✅ **CI enforcement** — Ruff lint + format gates, backend coverage floor ratcheted 20%→70%
+- ✅ **CI enforcement:** Ruff lint + format gates, backend coverage floor ratcheted 20%→70%
   (`fail_under` in `backend/.coveragerc`), and `CONTRIBUTING.md` rewritten against the contract.
-- ✅ **API contract** — build-time OpenAPI artifact (`backend/openapi.json`) with a CI drift
+- ✅ **API contract:** build-time OpenAPI artifact (`backend/openapi.json`) with a CI drift
   check, and a generated SPA type contract (`apps/ui/src/lib/api/generated/openapi.ts`) with a
   CI freshness check, so backend/frontend drift fails review.
-- ✅ **Documentation governance** — documentation standard published, governance files added
+- ✅ **Documentation governance:** documentation standard published, governance files added
   (`AGENTS.md`, `CODE_OF_CONDUCT.md`), local links/API routes checked in CI, and the stable-install
   plus authentication-recovery paths corrected against current behaviour.
 
-The remaining generated-type adoption is a small, non-blocking carry-over — see
-[Engineering carry-overs](#16-engineering-carry-overs).
+The remaining generated-type adoption is a small, non-blocking carry-over; see
+[Engineering carry-overs](#16-engineering-carry-overs-non-blocking).
 
 #### Fleet health: Frigate media reliability + telemetry signal 🩹
 **Priority:** P1 | **Effort:** M | **Status:** ✅ Complete
@@ -100,14 +100,14 @@ The remaining generated-type adoption is a small, non-blocking carry-over — se
 All four recommendations from the
 [Telemetry Health Findings](docs/reviews/2026-07-09-telemetry-health-findings.md) shipped:
 
-- ✅ **Recording-frame classification fallback** — when snapshot, thumbnail, and cached image
+- ✅ **Recording-frame classification fallback:** when snapshot, thumbnail, and cached image
   all fail, a frame is extracted from Frigate's continuous recording at the detection moment and
   classified, instead of dropping the detection (the fleet's most common real failure).
-- ✅ **In-app Event-Not-Found guidance** — the Errors page surfaces the tuning guide as a calm
+- ✅ **In-app Event-Not-Found guidance:** the **Health** page surfaces the tuning guide as a calm
   advisory when the media-unavailability drop rate is genuinely elevated.
-- ✅ **Cleaner telemetry signal** — expected `filter_*` drops are informational and excluded
+- ✅ **Cleaner telemetry signal:** expected `filter_*` drops are informational and excluded
   from health reporting; critical stage failures now carry `error_type` + `stage` context.
-- ✅ **Old-build critical retired** — the `classify_snapshot` critical is confirmed
+- ✅ **Old-build critical retired:** the `classify_snapshot` critical is confirmed
   `2.9.15`/`2.10.0`-only (resolved on `2.11`+); stale installs are nudged by the in-app update prompt.
 
 ### 1.2 Required product work
@@ -183,13 +183,13 @@ detections, unresolved legacy rows, provider identifiers, and manual names survi
 reinterpretation or loss.
 
 #### First-run setup wizard 🧭
-**Priority:** P1 | **Effort:** L | **Status:** ✅ Shipped on `dev` — multi-part, hardware-validating, re-runnable from the Settings navigation ([design](docs/plans/2026-07-12-first-run-setup-wizard-design.md))
+**Priority:** P1 | **Effort:** L | **Status:** ✅ Shipped on `dev`: multi-part, hardware-validating, re-runnable from the Settings navigation ([design](docs/plans/2026-07-12-first-run-setup-wizard-design.md))
 
-A friendly, **skippable** guided setup that configures YA-WAMF end to end and — crucially —
-is **idempotent and re-runnable at any time** from **Setup wizard** in the Settings navigation (running a step again is safe and
+A **skippable** guided setup that configures YA-WAMF end to end and is
+**idempotent and re-runnable at any time** from **Setup wizard** in the Settings navigation (running a step again is safe and
 never clobbers unrelated config). Steps:
 
-- **Model selection with on-hardware validation** — pick a classifier and confirm it actually
+- **Model selection with on-hardware validation:** pick a classifier and confirm it actually
   loads and runs on the providers available to the running image. The shared provider sweep now
   intersects the image package, host probe, and selected model; tests ONNX CPU/CUDA and OpenVINO
   CPU/GPU/NPU as applicable; compares real-image output with a CPU baseline; and persists the
@@ -198,11 +198,11 @@ never clobbers unrelated config). Steps:
   runtime stack, visible hardware, image flavour, and model checksum, so stale proof fails closed.
   The wizard validates only the selected installed model, while the Diagnostics surface can
   optionally download and test the whole registry.
-- **Integrations** — Frigate, BirdNET-Go, media servers, notifications: guided connect + test.
-- **Frigate settings** — cameras, recording-retention guidance, and the detection gates that
+- **Integrations:** Frigate, BirdNET-Go, media servers, notifications: guided connect + test.
+- **Frigate settings:** cameras, recording-retention guidance, and the detection gates that
   drive the Event-Not-Found problem (`min_score` / `min_initialized` / `threshold`).
-- **Common quality configs** — HQ snapshots, crop selection, verification gates.
-- **Optional retained-history import** — start a visible background classification job for bird
+- **Common quality configs:** HQ snapshots, crop selection, verification gates.
+- **Optional retained-history import:** start a visible background classification job for bird
   events Frigate still retains without delaying the rest of setup. Existing enrichment is
   preserved and unavailable BirdNET-Go history is stated honestly.
 
@@ -223,16 +223,16 @@ until saved configuration loads successfully, authenticated MQTT is supported in
 and the final review is localized from structured readiness codes.
 
 #### UI simplification & polish ✨
-**Priority:** P1 | **Effort:** L | **Status:** 🔄 In progress — Settings simplification and the
+**Priority:** P1 | **Effort:** L | **Status:** 🔄 In progress: Settings simplification and the
 background-work surface complete; the remaining primary owner and guest journeys next
 ([design](docs/plans/2026-07-16-settings-navigation-simplification-design.md))
 
-Make the whole UI clean, coherent, and calm — **especially Settings**, which is currently
+Make the whole UI clean, coherent, and calm, **especially Settings**, which was
 bloated with indistinct sections. ✅ The research-and-codify step is done: the UI/UX standard
 (Nielsen's heuristics, WCAG 2.2 AA, Refactoring UI craft) is codified in `CLAUDE.md` §5 and
 [`docs/standards/ui-ux.md`](docs/standards/ui-ux.md). Remaining: apply it consistently across
 the owner and guest surfaces (information architecture, grouping, progressive disclosure,
-empty/error states) — the "full UI refresh" half of the major-version jump.
+empty/error states) as the "full UI refresh" half of the major-version jump.
 
 ✅ **Settings pass:** task-based navigation, semantic camera controls, and progressive disclosure
 now cover every Settings tab. Optional services are toggle-first, inactive credentials and tests stay
@@ -250,7 +250,7 @@ this surface: most of Model Evaluation is still untranslated, which is its own p
 rather than part of the visual pass. Only the compatibility-only run view goes through
 `svelte-i18n` so far.
 
-✅ **Background work pass:** the separate jobs view is gone. It showed the same work three times
+✅ **Background work pass:** the separate Jobs page is gone. It showed the same work three times
 over, as four counters, a "Work Lanes" list and an "Active Work" list, with two lanes sharing the
 title "Analyze Unknowns" and rows named after raw Frigate event ids. The notifications timeline
 already carried every job with its live progress, so the second view mostly disagreed with the
@@ -315,51 +315,51 @@ contract, typing, layering, async-I/O, and hygiene failures from returning.
 
 Completed review tranches:
 
-- ✅ **Owner debug API** — extracted database diagnostics behind a repository, added explicit
+- ✅ **Owner debug API:** extracted database diagnostics behind a repository, added explicit
   response models for every endpoint, made secret redaction independently testable and consistent
   with the application-wide `***REDACTED***` contract, and moved filesystem inspection off the
   async event loop.
-- ✅ **Python formatting baseline** — brought the remaining backend files into the enforced Ruff
+- ✅ **Python formatting baseline:** brought the remaining backend files into the enforced Ruff
   format baseline so the repository-wide formatter check is clean before deeper review batches.
-- ✅ **Frontend live-update boundary** — replaced `any` across the root SSE wiring and coordinator
+- ✅ **Frontend live-update boundary:** replaced `any` across the root SSE wiring and coordinator
   with explicit payload, health, notification, and translation contracts; normalized required
   detection fields at the untrusted JSON boundary and added regression coverage.
-- ✅ **Frontend API and operational stores** — removed `any` from maintenance/system clients,
+- ✅ **Frontend API and operational stores:** removed `any` from maintenance/system clients,
   detection state, health interpretation, incident state, diagnostics snapshots, and reclassify
   recovery; external payloads now enter as `unknown` and are narrowed before use.
-- ✅ **Shared frontend components** — typed navigation, settings tabs, camera roles, health runtime
+- ✅ **Shared frontend components:** typed navigation, settings tabs, camera roles, health runtime
   state, event handlers, timers, translations, and notification error parsing across the reusable
   component layer.
-- ✅ **Chart and map vendor boundaries** — replaced ApexCharts and Leaflet `any` usage with typed
+- ✅ **Chart and map vendor boundaries:** replaced ApexCharts and Leaflet `any` usage with typed
   constructors, instances, DOM extensions, option records, maps, layers, and dynamic-import guards.
-- ✅ **Events and health pages** — typed URL filter admission, naming inputs, operational health
+- ✅ **Events and health pages:** typed URL filter admission, naming inputs, operational health
   metrics, and user-facing error extraction across the Events and Health diagnostics surfaces.
-- ✅ **Species analytics page** — typed leaderboard rows, weather buckets, comparison series, chart
+- ✅ **Species analytics page:** typed leaderboard rows, weather buckets, comparison series, chart
   axes/tooltips/options, stable serialization, chart capture, and analysis errors end to end.
-- ✅ **Audio and detection detail surfaces** — typed Audio History chart options and removed `any`
+- ✅ **Audio and detection detail surfaces:** typed Audio History chart options and removed `any`
   from detection/species modals through shared naming inputs, API response fields, timers, and safe
   unknown-error extraction.
-- ✅ **Settings and frontend type gate** — replaced Settings casts with domain normalizers, typed
+- ✅ **Settings and frontend type gate:** replaced Settings casts with domain normalizers, typed
   input attributes and timers, standardized unknown-error handling, and added a full-source Vitest
   gate that rejects explicit `any` in application TypeScript/Svelte outside generated contracts.
-- ✅ **Backend endpoint contracts** — authentication, Settings, classifier, maintenance/status,
+- ✅ **Backend endpoint contracts:** authentication, Settings, classifier, maintenance/status,
   Events, and model-evaluation JSON responses now publish explicit generated contracts; binary
   model-evaluation artifacts are explicitly classified as file responses.
-- ✅ **Backend persistence boundaries** — all HTTP routers are free of direct database execution.
+- ✅ **Backend persistence boundaries:** all HTTP routers are free of direct database execution.
   Detection, OAuth-token, eBird-export, species taxonomy/cache/search, and video-share persistence
   are owned by focused repositories.
-- ✅ **Classifier download I/O** — model-directory inspection, archive extraction, asset writes,
+- ✅ **Classifier download I/O:** model-directory inspection, archive extraction, asset writes,
   and synchronous model reloads are dispatched off the async request loop.
-- ✅ **Async blocking-I/O review** — database migration/backup work, uploaded and pipeline image
+- ✅ **Async blocking-I/O review:** database migration/backup work, uploaded and pipeline image
   decoding, video temp-file handling, media-cache cleanup, model-evaluation artifacts, model
   discovery/activation, and AI recording reads now run through async-native APIs or worker threads.
-- ✅ **Backend architecture gates** — permanent AST-backed tests reject router-owned database
+- ✅ **Backend architecture gates:** permanent AST-backed tests reject router-owned database
   execution, missing endpoint response contracts, incomplete repository signatures, direct blocking
   I/O inside async functions, untracked TODO/FIXME notes, and application `print()` calls.
-- ✅ **Completion verification** — 1,390 backend tests pass (65 platform/model skips), backend
-  coverage is 79%, 408 frontend tests pass, Svelte reports zero errors/warnings, the production UI
-  builds, Ruff lint/format pass, migration smoke/path-matrix checks pass, documentation is
-  consistent, and committed OpenAPI/client artifacts are current.
+- ✅ **Completion verification (at review close):** 1,390 backend tests passed (65 platform/model skips), backend
+  coverage was 79%, 408 frontend tests passed, Svelte reported zero errors/warnings, the production UI
+  built, Ruff lint/format passed, migration smoke/path-matrix checks passed, documentation was
+  consistent, and committed OpenAPI/client artifacts were current.
 
 #### Full translation review 🌍
 **Priority:** P1 | **Effort:** M | **Status:** ✅ Editorial sweep complete; independent native validation is not claimed ([design](docs/plans/2026-07-12-full-translation-review-design.md), [review](docs/reviews/2026-07-20-translation-editorial-review.md))
@@ -376,12 +376,13 @@ Leaderboard source controls, and the complete Audio History surface.
 a curated set of high-risk strings differs from English, and a baseline ratchet
 (`locales.untranslated-regression.test.ts` + `locales.identical-baseline.json`) fails the build if
 any *new* user-facing string lands byte-identical to English, so untranslated copy can't slip in.
-The editorial gate additionally rejects encoding damage, surrounding whitespace, ASCII ellipses in
+The editorial gate also rejects encoding damage, surrounding whitespace, ASCII ellipses in
 prose, known accent-loss substitutions, incorrect French double-punctuation spacing, and
 sentence-length Latin-only copy in Japanese, Russian, or Chinese.
 
-✅ **The application-wide editorial sweep is recorded**: all nine catalogs contain the same 1,981
-leaf keys, interpolation tokens are preserved, and no sentence-length English copy remains in the
+✅ **The application-wide editorial sweep is recorded:** at the July 2026 sweep, all nine catalogs
+contained the same 1,981 leaf keys (since grown to 5,237 English leaf keys across 43 domain files),
+interpolation tokens are preserved, and no sentence-length English copy remains in the
 non-Latin catalogs outside technical examples. The pass corrected copied English enrichment copy,
 accent-stripped settings and video-player text, Russian and Japanese phrasing, French punctuation
 spacing, catalog whitespace, and application-wide ellipsis typography.
@@ -392,7 +393,7 @@ presented as fully supported or state that limitation plainly in the release not
 the exit criterion above. No automated or structural defect remains open; independent reviewers
 may still refine idiom and choose a single regional convention for the generic Portuguese catalog.
 
-### 1.3 Candidate feature backlog — non-blocking for 3.0
+### 1.3 Candidate feature backlog (non-blocking for 3.0)
 
 Candidate features, roughly ordered by value. These can land before `3.0` when they are ready,
 but otherwise remain post-3.0 backlog; they do not delay the release.
@@ -530,13 +531,13 @@ look. Keep the monolithic Docker contract stable across every template: image ta
 Frigate URL, `/config`, `/data`, model/cache persistence, health check, optional hardware
 acceleration, update-channel guidance, and a first-run smoke test.
 
-- **Unraid Community Applications follow-through** — the Docker template and setup guide are
+- **Unraid Community Applications follow-through:** the Docker template and setup guide are
   shipped (`unraid/yawamf.xml`, `docs/setup/unraid.md`). Keep them synced with image names,
   ports, volume ownership, health checks, provider-family tags, and Intel GPU/NPU plus NVIDIA CUDA
   host guidance. The template keeps provider choice in-app instead of pinning it through an
   authoritative environment override. Next, pursue the normal Community Applications discovery
   path so users do not need to paste the raw template URL.
-- **TrueNAS custom-app docs, then catalog submission** — first document the low-friction
+- **TrueNAS custom-app docs, then catalog submission:** first document the low-friction
   TrueNAS Custom App path for the monolithic image so users can deploy before catalog acceptance.
   Then submit a community-train app to `truenas/apps` using the current Docker Compose catalog
   structure: `app.yaml`, `ix_values.yaml`, `questions.yaml`, `README.md`, a Jinja2
@@ -545,19 +546,19 @@ acceleration, update-channel guidance, and a first-run smoke test.
   `/dev/dri` / accelerator device settings, a portal link, and a health check against
   `/health`. Validate with the TrueNAS apps render/deploy CI before opening the PR, and open a
   draft PR early to catch catalog-review issues.
-- **Container registry discoverability** — continue GHCR publishing and add Docker Hub publishing
+- **Container registry discoverability:** continue GHCR publishing and add Docker Hub publishing
   once release tags are stable, with matching descriptions, README snippets, labels, supported
   architectures, and copy-paste compose examples for `latest`, pinned release tags, and `dev`.
-- **Additional self-hosting templates** — add a Portainer stack/app-template example and evaluate
+- **Additional self-hosting templates:** add a Portainer stack/app-template example and evaluate
   CasaOS/ZimaOS packaging after the TrueNAS path settles. Consider YunoHost only if install,
   upgrades, storage, and reverse-proxy behaviour can be made appliance-like enough to maintain.
-- **Project directories and community launch points** — submit or announce YA-WAMF in discovery
+- **Project directories and community launch points:** submit or announce YA-WAMF in discovery
   channels that fit the app: Awesome Selfhosted, selfh.st/apps, AlternativeTo, the Unraid and
   TrueNAS forums, and relevant communities such as r/selfhosted, r/unRAID, r/truenas, Frigate,
   Home Assistant, BirdNET-Go, and homelab spaces. Use a short positioning statement, screenshots,
   setup links, and honest hardware/support notes rather than generic promotion.
 
-### 1.4 Performance & reliability targets — non-blocking unless promoted
+### 1.4 Performance & reliability targets (non-blocking unless promoted)
 
 These are high-value follow-ups. A measured regression can promote a specific item into the 3.0
 exit criteria; the broad initiatives do not block the release by default.
@@ -636,8 +637,8 @@ The detection replay now also verifies that inserting a record and improving an 
 separate counts in synchronous and background backfills, matching what the owner sees in Settings.
 
 Complete when a fresh install runs inference out of process, resident memory is measured before and
-after and stated honestly in the release notes, a test pins the resolved defaults, and Settings >
-Detection explains the mode by its effect.
+after and stated honestly in the release notes, a test pins the resolved defaults, and **Settings →
+Identifying birds → More options → Hardware** explains the isolation mode by its effect.
 
 #### Find where the eightfold memory growth comes from 📈
 **Priority:** P2 | **Effort:** S
@@ -737,40 +738,40 @@ multi-replica support, Grafana dashboard templates, and Kubernetes manifests.
 #### Raspberry Pi hardware validation 🍓
 **Priority:** P2 | **Effort:** S | **Status:** 🔄 Image ships; hardware validation remains
 
-See [§2](#2-raspberry-pi-compatibility-best-effort) — the ARM64 image builds in CI; the open
+See [§2](#2-raspberry-pi-compatibility-best-effort): the ARM64 image builds in CI; the open
 work is real-device smoke/soak validation before declaring official support.
 
-### 1.5 Technical debt — post-3.0 unless promoted
+### 1.5 Technical debt (post-3.0 unless promoted)
 
-- **EventProcessor decomposition** (P2, M) — split `_handle_detection_save_and_notify` into
+- **EventProcessor decomposition** (P2, M): split `_handle_detection_save_and_notify` into
   smaller services (persistence, notification policy, media cache, auto-video trigger) to reduce
   coupling and improve testability.
-- **BirdNET-Go audio backfill** (P2, M) — backfill BirdNET-Go audio detections into
+- **BirdNET-Go audio backfill** (P2, M): backfill BirdNET-Go audio detections into
   `audio_detections` so history regains audio context after a DB reset (needs a persistent
   BirdNET-Go source + importer + re-correlation).
-- **Optional frontend log shipping** (P3, M) — optionally forward UI logs to a backend endpoint
+- **Optional frontend log shipping** (P3, M): optionally forward UI logs to a backend endpoint
   for remote debugging.
-- **CSP tightening** (P3, M) — investigate moving from `unsafe-inline` to CSP nonces where feasible.
+- **CSP tightening** (P3, M): investigate moving from `unsafe-inline` to CSP nonces where feasible.
 
-### 1.6 Engineering carry-overs — non-blocking
+### 1.6 Engineering carry-overs: non-blocking
 
 Small, incremental gold-standard follow-ups. They may land before `3.0`, but do not block it:
 
-- **Frontend API contract adoption** — most SPA API modules now derive their types from the
+- **Frontend API contract adoption:** most SPA API modules now derive their types from the
   generated OpenAPI contract. Done: the email/iNaturalist integrations module, and the
   species module (search, eBird nearby/notable, seasonality, and the detections timeline all now
   carry backend `response_model`s and are consumed as generated types). Remaining, treated
   differently on purpose:
-  - **`model_eval.ts` stays hand-written by design** — the model-eval `list_runs`/`get_run`
+  - **`model_eval.ts` stays hand-written by design:** the model-eval `list_runs`/`get_run`
     endpoints return open-ended diagnostic JSON (the eval harness's `summary.json`, per-model
     metrics). A strict `response_model` would be brittle and could truncate diagnostic data, so
     `dict` is the correct contract; the module keeps a hand-written *view* type over it.
   - A few already-typed species endpoints (`stats`/`info`/`range`) still keep hand-written
-    mirrors in `species.ts` — cosmetic, low priority.
-- **Coverage ratchet** — raise the backend coverage floor as low-coverage modules gain focused tests.
+    mirrors in `species.ts` (cosmetic, low priority).
+- **Coverage ratchet:** raise the backend coverage floor as low-coverage modules gain focused tests.
 - **Keep dated reviews current** as significant subsystems change.
 
-### 1.7 Breaking changes & removals — required at 3.0
+### 1.7 Breaking changes & removals (required at 3.0)
 
 `3.0` is the version where deprecated paths are actually removed. These are already signalled
 in-app and in docs; the release makes them final.
@@ -782,7 +783,7 @@ in-app and in docs; the release makes them final.
   examples, CI, and reverse-proxy guidance assume the monolith by default.
   (Already flagged: [`docs/setup/migrate-split-to-monolith.md`](docs/setup/migrate-split-to-monolith.md).)
 - **API-key auth removed.** Optional `X-API-Key` authentication is removed in favour of the
-  password-based auth already available under Settings → Sharing & integrations. The deprecation notice is
+  password-based auth already available under **Settings → Access & privacy**. The deprecation notice is
   live today (`backend/app/auth.py`: *"API key support will be removed in v3.0"*); `3.0`
   deletes the code path.
 - **Retired comparison-model downloads removed.** MogaNet-S EU, ConvNeXt-V1 Tiny EU,
@@ -832,7 +833,7 @@ estimates before publishing performance claims.
 
 ## 3. Delivered
 
-Condensed — see [`CHANGELOG.md`](CHANGELOG.md) and git history for detail. Everything below has
+Condensed; see [`CHANGELOG.md`](CHANGELOG.md) and git history for detail. Everything below has
 shipped.
 
 **Classification & models:** multi-model support (TFLite/ONNX: MobileNetV2, ConvNeXt, EVA-02),
@@ -854,7 +855,7 @@ subject to occupy a fixed percentage of a long clip; centre-weighted sampling st
 and safe abstentions retain owner-visible per-source evidence instead of a generic no-result code.
 
 **Acceleration:** Intel iGPU (OpenVINO), **Intel NPU** (`intel_npu` provider, capability probe,
-device picker, validated per-model), and NVIDIA CUDA — all with empirical per-model validation and
+device picker, validated per-model), and NVIDIA CUDA, all with empirical per-model validation and
 clean fallback chains. The global registry separates safe providers from reviewed, host-gated
 candidates; full audits can still probe undeclared providers without making them eligible.
 Runtime selection, setup, Settings, and the activation API consume the same per-install measured
@@ -910,8 +911,9 @@ language picker, the settings architecture refactor + per-tab routing, unified N
 background-work surface, favourites, custom and remembered time ranges on Explorer, Leaderboard,
 and Audio History, naming a bird from anywhere, route-level and locale-level lazy delivery with
 resilient retry, compressed immutable frontend assets, the in-app channel-aware update prompt,
-a grouped status-aware desktop sidebar with owner-only CPU, accelerator, and free disk space
-(`#1244`, `v2.27.0`) meters hidden from guests (`#1372`), `GET /api/settings/public` viewer
+a grouped status-aware desktop sidebar with owner-only CPU, accelerator (GPU/NPU), and free disk space
+(`#1244`, `v2.27.0`) meters hidden from guests (`#1372`, alongside hardened `/api/system-telemetry`,
+`/api/update-status`, `/health`, and `/api/classifier/status` responses), `GET /api/settings/public` viewer
 settings projection, and the Unraid Docker template + setup guide. Audio History and Species
 analytics use on-demand Chart.js charts with keyboard-operable filters, reduced-motion support and
 responsive layouts; the ApexCharts dependency has been removed.
@@ -946,7 +948,7 @@ while the accelerator remains visibly unhealthy.
 ## Contributing
 
 Everyday work happens on `dev`; release tags / `main` are handled separately. Every change clears
-the [`CLAUDE.md`](CLAUDE.md) contract — safety, test-first, reversible migrations, clean UI, and the
-Definition of Done — before it is committed. New roadmap work should land a dated design note under
+the [`CLAUDE.md`](CLAUDE.md) contract (safety, test-first, reversible migrations, clean UI, and the
+Definition of Done) before it is committed. New roadmap work should land a dated design note under
 [`docs/plans/`](docs/plans/) when it starts, and move to the [`CHANGELOG.md`](CHANGELOG.md) +
 [Delivered](#3-delivered) when it ships.

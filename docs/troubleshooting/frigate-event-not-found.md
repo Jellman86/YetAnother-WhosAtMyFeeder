@@ -1,6 +1,6 @@
 # Frigate "Event Not Found" Explained
 
-YA-WAMF occasionally records a detection as `event_not_found` — meaning it received a Frigate MQTT event for a bird, but when it then queried Frigate's HTTP API for event metadata or the video clip, Frigate returned a 404.
+YA-WAMF occasionally records a detection as `event_not_found`, meaning it received a Frigate MQTT event for a bird, but when it then queried Frigate's HTTP API for event metadata or the video clip, Frigate returned a 404.
 
 A 404 does not by itself identify a classifier fault or prove that the bird never existed. Check
 the exact event ID, camera and time before changing detection thresholds.
@@ -72,7 +72,7 @@ snapshot. Automatic video work still records an unavailable clip without silentl
 configured strategy unless that caller explicitly enabled snapshot fallback.
 
 The player and classifier therefore share the same retained-media principle even though they have
-different validation needs: a file must be decodable for inference, not merely present on disk. A
+different validation needs: a file must be decodable for inference, not only present on disk. A
 successful cached-video attempt clears an obsolete `event_not_found` classification error.
 
 The reverse mismatch is also possible: Frigate can contain a persisted event that YA-WAMF did not
@@ -129,8 +129,8 @@ health telemetry, you may see any of these:
 | `frigate_missing_marked` | frigate-missing policy | A stored detection was flagged because Frigate no longer has its event/media (see When Frigate loses a visit above). | ✅ kept |
 | `frigate_missing_deleted` | frigate-missing policy | A stored detection was **deleted** because Frigate no longer has it and the policy is set to delete. | ❌ **deleted** |
 
-The two that lose data — `drop_classify_snapshot_unavailable` (a live detection
-dropped) and `frigate_missing_deleted` (a stored detection removed) — are the ones
+The two that lose data (`drop_classify_snapshot_unavailable`, a live detection
+dropped, and `frigate_missing_deleted`, a stored detection removed) are the ones
 worth acting on. For snapshot failures, verify camera snapshots and reachability while the event is still
 available. For deletion by policy, select **Mark missing and keep local data** or **Keep local
 data unchanged** before the next integrity pass. Changing a policy does not restore rows already
@@ -159,8 +159,8 @@ and inference timeouts still count, including when a snapshot fallback cannot re
 
 On the YA-WAMF **Health** page, open the capture under **Recent capture logs** (or open the record and select **Open the diagnostic log**) and look for the reason codes above. For example:
 
-- `reason_code: precheck_cache_bypass` — classification succeeded from local cache despite `event_not_found`
-- `reason_code: event_not_found` — classification failed because there was no cached copy either
+- `reason_code: precheck_cache_bypass`: classification succeeded from local cache despite `event_not_found`
+- `reason_code: event_not_found`: classification failed because there was no cached copy either
 
 You can also inspect the detection directly via the API:
 

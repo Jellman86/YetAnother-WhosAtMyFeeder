@@ -13,7 +13,7 @@ them has to translate everything.
 | What | Where |
 |---|---|
 | The list of languages | [`apps/ui/src/lib/i18n/languages.ts`](../../apps/ui/src/lib/i18n/languages.ts) |
-| The app's words | `apps/ui/src/lib/i18n/locales/<code>/<domain>.json`, 41 files per language |
+| The app's words | `apps/ui/src/lib/i18n/locales/<code>/<domain>.json`, 43 files per language |
 | English, the source | `apps/ui/src/lib/i18n/locales/en/` |
 | How things are named | [`docs/standards/glossary.md`](../standards/glossary.md) |
 
@@ -71,7 +71,7 @@ everywhere. The parts that matter most:
   uses, add a row for it to that table in the same pull request, and keep to it.
 - **An error says the cause and the next step.** Not "Something went wrong".
 - **Sentence case** for labels, headings and buttons, where your language has letter case.
-- **No em dashes** (`—`). Use a comma, a colon or a full stop.
+- **No em dashes** (U+2014). Use a comma, a colon or a full stop.
 - A number and its unit are joined by a no-break space (U+00A0): `955 MB`.
 
 **Keep the placeholders.** Text in braces is filled in by the app. Keep each name exactly as it is
@@ -163,7 +163,7 @@ to do:
   `locales.settings-data.test.ts`);
 - the server answers in the language: its code in `SUPPORTED_LANGUAGES` in
   `backend/app/utils/language.py` and a `backend/locales/<code>.json` with the keys of
-  `backend/locales/en.json` (about 110 short strings: error messages and notification text).
+  `backend/locales/en.json` (about 100 short strings: error messages and notification text).
 
 ## Bird names and notifications
 

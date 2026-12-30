@@ -8,7 +8,7 @@ Swagger UI (`/docs`) is served directly by the FastAPI process. How you access i
 
 | Deployment | Swagger URL |
 |---|---|
-| **Monolithic container** (recommended) | Not proxied through nginx — access via `docker exec` or a temporary port-forward. From inside the container: `http://127.0.0.1:8000/docs` |
+| **Monolithic container** (recommended) | Not proxied through nginx; access via `docker exec` or a temporary port-forward. From inside the container: `http://127.0.0.1:8000/docs` |
 | **Split deployment (legacy)** | `http://localhost:8946/docs` (backend bound to localhost by default) |
 | **Direct backend process** | `http://localhost:8000/docs` |
 
@@ -103,7 +103,7 @@ crops, manual-observation media, showcase images and videos, and `GET /api/sse`.
 cannot authorise other routes or state-changing requests. Use a Bearer header for authenticated
 API calls. `POST /api/auth/logout` clears the cookie.
 
-- `POST /api/auth/session-cookie` (owner, **Bearer only**) — attaches the caller's existing session
+- `POST /api/auth/session-cookie` (owner, **Bearer only**): attaches the caller's existing session
   as the cookie. The app calls it once on load for a browser that signed in before the cookie
   existed. The cookie itself is not accepted here, so a media-scoped cookie can never widen its
   own reach.
@@ -186,7 +186,7 @@ curl -N "http://localhost:9852/api/sse?ticket=$TICKET"
   `GET /api/maintenance/analysis/status` returns.
 - `GET /ready`: startup readiness (returns `503` until ready, and while a startup warning stands).
   The `503` body is the same report, so `startup_started_at` is still readable from it. This exact
-  public path is proxied through both monolithic and split frontend deployments and is not cacheable.
+  public path is proxied through the monolithic deployment (and the legacy split frontend, which stopped at `v2.26.5`) and is not cacheable.
 - `GET /api/version`: app version metadata.
 - `GET /api/update-status` (owner): whether a newer YA-WAMF release exists. A notification only;
   YA-WAMF never updates itself, and the check honours the `system.update_check_enabled` opt-out.
@@ -266,7 +266,7 @@ This is the current route map (grouped). Use OpenAPI for full schemas.
 
 - `POST /api/auth/login`
 - `GET /api/auth/status`
-- `POST /api/auth/initial-setup` — available only while
+- `POST /api/auth/initial-setup`: available only while
   `auth.initial_setup_complete=false` and no password exists. Enabling auth requires a
   password and returns `access_token`, `token_type`, `username`, and
   `expires_in_hours` so the first-run UI can continue across the newly protected API
@@ -274,12 +274,12 @@ This is the current route map (grouped). Use OpenAPI for full schemas.
   succeeds, later calls are rejected and authentication changes use the owner-only
   Settings API.
 - `POST /api/auth/logout`
-- `POST /api/auth/stream-ticket` (owner) — single-use, 60-second ticket that opens `GET /api/sse`; see [Stream ticket](#stream-ticket).
-- `POST /api/auth/session-cookie` (owner, Bearer only) — sets the media session cookie for an already-signed-in browser; see [Session cookie for media](#session-cookie-for-media).
+- `POST /api/auth/stream-ticket` (owner): single-use, 60-second ticket that opens `GET /api/sse`; see [Stream ticket](#stream-ticket).
+- `POST /api/auth/session-cookie` (owner, Bearer only): sets the media session cookie for an already-signed-in browser; see [Session cookie for media](#session-cookie-for-media).
 
 ### Guided setup
 
-- `GET /api/setup/state` (owner; also reachable before auth is enabled) — returns
+- `GET /api/setup/state` (owner; also reachable before auth is enabled): returns
   `ok`, `attention`, or `optional` states for account, connection,
   cameras, classifier, snapshot quality, and integrations. These are saved
   configuration/credential readiness, with three exceptions: running without a password is
@@ -507,13 +507,13 @@ current behaviour.
   with none of them is kept for up to a minute, as before; the species and camera lists behind every
   answer are kept for up to a minute too. `force_refresh=true` reads both again.
 - `GET /api/events/hidden-count` (owner)
-- `GET /api/events/new-species` (owner) — species that appeared recently with no confirmed
+- `GET /api/events/new-species` (owner): species that appeared recently with no confirmed
   history, each represented by its latest sighting. Blocked species and species recorded before
   `window_days` in sealed daily totals or lost captures are excluded.
   `max_sightings` (default 3, counting distinct calendar days) and `window_days` (default 14)
   bound what still counts as new, so a single-day burst of misidentifications stays queued as
   one item until reviewed.
-- `GET /api/events/review-queue` (owner) — everything waiting on a person, for the dashboard's
+- `GET /api/events/review-queue` (owner): everything waiting on a person, for the dashboard's
   **Needs your call**: visible, undecided detections with no species or a score below the naming
   threshold in the window, plus each new species' latest sighting. `window=rolling` (the default) is
   the last `window_hours` (default 24); `window=today` runs from local midnight (in the zone chosen
@@ -529,13 +529,13 @@ current behaviour.
   and blocked species work as they do for new species.
   The list puts the entries nobody has skipped first, oldest first, then the skipped ones in the
   order they were last skipped (see `defer-review` below). A skipped entry is still counted.
-- `POST /api/events/{event_id}/defer-review` (owner) — **Skip for now**: send a waiting capture to
+- `POST /api/events/{event_id}/defer-review` (owner): **Skip for now**; send a waiting capture to
   the back of the review queue, on every device. Answers `{"event_id": "…", "deferred": true}`.
   Skipping again moves it behind the captures skipped since. A decided or hidden capture, one dated
   in the future, or one older than the longest supported queue lookback stays unchanged and answers
   `"deferred": false`. A missing capture returns `404`. Deciding, hiding or deleting the capture
   clears the skip, and `undo-decision` restores it with the rest of the capture.
-- `POST /api/events/{event_id}/block-species` (owner) — block the species shown for one capture.
+- `POST /api/events/{event_id}/block-species` (owner): block the species shown for one capture.
   Send `expected_category_name` from that capture. On success, the response is the capture as
   **Unknown bird**, waiting for a name. Its media and rejected classification are preserved.
   Captures outside the selected Dashboard window can be opened in Explorer. Other captures
@@ -543,7 +543,7 @@ current behaviour.
   capture that is hidden, named by a person or already unknown. `404` means the capture is gone.
   Removing the block in Settings allows future identifications of the species and leaves the
   capture's current name as saved. The response also carries `undo_token`.
-- `POST /api/events/{event_id}/undo-decision` (owner) — put a capture back exactly as it was
+- `POST /api/events/{event_id}/undo-decision` (owner): put a capture back exactly as it was
   before a decision in Needs your call, or a block made from its record. Body:
   `{"undo_token": "…"}`, the `undo_token` that `PATCH /api/events/{event_id}`,
   `POST /api/events/{event_id}/hide` or
@@ -715,7 +715,7 @@ classifier prediction. Its `frame_index: 0` is a storage placeholder, not eviden
 Regular proxy-fetched JPEGs use `frigate_snapshot_unverified` provenance because camera settings
 can change their framing. Full-frame Frigate coordinates must not be reapplied to those bytes.
 
-- `POST /api/events/bulk/delete` (owner) — **irreversibly** deletes several detections by Frigate
+- `POST /api/events/bulk/delete` (owner): **irreversibly** deletes several detections by Frigate
   event ID in one request. Duplicate and empty IDs are dropped, and an empty list is a `400`. The
   response separates the IDs actually deleted from those that did not exist. This is a hard delete:
   the rows and their cached media are gone. Use `POST /api/events/{event_id}/hide` when you want a
@@ -744,7 +744,7 @@ shared). A domestic bird's kept photograph may be YA-WAMF's own copy of the whol
 model classified, kept when Frigate holds no snapshot for the event; a kept clip is always Frigate's. See [Kept photographs and clips](features/garden-animals.md#kept-photographs-and-clips). Presence and
 species identification have separate reviews; `frigate_label` remains an upstream suggestion.
 
-- `GET /api/garden` — `status=pending|confirmed|dismissed`, `limit=1..128` (default 20),
+- `GET /api/garden`: `status=pending|confirmed|dismissed`, `limit=1..128` (default 20),
   `offset>=0`; returns `items`, `total`, `limit`, `offset`. Pending items and totals
   omit captures whose photos are known to be unavailable, without changing their
   stored reviews. Confirmed and dismissed history still include them.
@@ -788,21 +788,21 @@ species identification have separate reviews; `frigate_label` remains an upstrea
   is 1–128. Membership is recomputed after reviews, expiry and privacy revocation;
   an unavailable group returns 404. Reads never change reviews. Visit identifiers
   are the first eligible capture and can change when membership changes.
-- `GET /api/garden/timeline` — the Explorer's Garden view and review states. Optional `start` and `end` (ISO 8601;
+- `GET /api/garden/timeline`: the Explorer's Garden view and review states. Optional `start` and `end` (ISO 8601;
   a time without an offset is UTC; `422` when `start` is after `end`), `camera`,
   `status=reviewable|pending|needs_review|confirmed|dismissed` (default `reviewable`, meaning confirmed plus
   pending with an available photo; blocked captures are never listed),
   `order=newest|oldest` (default newest), `limit=1..200` (default 48) and `offset>=0`. Returns
   the same `items`, `total`, `limit`, `offset` page as `GET /api/garden`. Read-only.
-- `POST /api/garden/review-batch` — explicit `ids` (1..128 hexadecimal capture IDs)
+- `POST /api/garden/review-batch`: explicit `ids` (1..128 hexadecimal capture IDs)
   and `action` (`dismiss` or `restore`). Dismiss changes only pending captures;
   Restore changes only dismissed captures with available photos. Returns `updated_ids`
   in request order and `skipped_count` (unique IDs not changed). Confirmed, blocked,
   missing or concurrently changed reviews are skipped. Never confirms presence or
   identification, deletes photos, or applies to future captures.
-- `POST /api/garden/{capture_id}/confirm` — move to confirmed history; no body.
+- `POST /api/garden/{capture_id}/confirm`: move to confirmed history; no body.
   A known unavailable photo returns `409` without changing the review.
-- `POST /api/garden/dismiss-captures` — owner-only explicit dismissal, including confirmed
+- `POST /api/garden/dismiss-captures`: owner-only explicit dismissal, including confirmed
   captures. Send `captures: [{"id": "<32 hex characters>", "review_token": "<64 hex characters>"}]`,
   with 1–128 unique IDs and the opaque `review_token` from each capture response.
   Only unchanged pending or confirmed reviews are dismissed; changed, blocked, missing
@@ -812,21 +812,21 @@ species identification have separate reviews; `frigate_label` remains an upstrea
   single-capture dismissal. A successful change refreshes other owner sessions after commit.
   Returning these captures through `review-batch` with `restore` means pending review,
   not reconfirmed presence or species. No batch confirmation is offered.
-- `POST /api/garden/{capture_id}/dismiss` — dismiss a false detection; no body.
-- `POST /api/garden/{capture_id}/restore` — return to pending review; no body.
+- `POST /api/garden/{capture_id}/dismiss`: dismiss a false detection; no body.
+- `POST /api/garden/{capture_id}/restore`: return to pending review; no body.
   Frigate captures require an advertised snapshot; motion captures require an
   unexpired stored photo. Known unavailable photos return `409`.
-- `GET /api/garden/{capture_id}/snapshot` — a confirmed capture's kept photograph when its bytes
+- `GET /api/garden/{capture_id}/snapshot`: a confirmed capture's kept photograph when its bytes
   still match the recorded checksum, otherwise the Frigate or retained motion photograph, `404` when
   missing or rejected. The exact read-only route accepts the owner session cookie
   and uses `private, no-store`; review writes still require an authorization header.
 
-- `GET /api/garden/species?q=fox` — owner-only, beta-gated local species search.
+- `GET /api/garden/species?q=fox`: owner-only, beta-gated local species search.
   `q` is 1–120 characters; returns up to 20 `{species_id, name, scientific_name}`
   choices. Searches common/scientific names with the reader's locale and English
   fallback. No model or external service runs. Only complete animal species from
   the pinned Garden catalogue are offered; human/background/higher taxa are excluded.
-- `PUT /api/garden/{capture_id}/species` — save an owner species choice for one confirmed
+- `PUT /api/garden/{capture_id}/species`: save an owner species choice for one confirmed
   or pending capture. Body: `{"species_id": 123, "review_token": "<64 hex characters>"}`.
   On a pending capture with an available photo, this confirms presence and saves the owner's
   species in one step (and collects kept media/crops). Use the opaque token from the capture
@@ -839,32 +839,32 @@ species identification have separate reviews; `frigate_label` remains an upstrea
   No score, model or execution is assigned to the owner's choice. The new identity
   controls visit grouping, marks automation overridden and emits the private history
   refresh after commit. No alert is scheduled or replayed by this action.
-- `POST /api/garden/{capture_id}/second-opinion` — owner-only, non-mutating on-demand check
+- `POST /api/garden/{capture_id}/second-opinion`: owner-only, non-mutating on-demand check
   for a pending or confirmed capture. Body: `{"source": "speciesnet_4.0.3a"|"speciesnet_4.0.3b"|"ai", "provider": "cpu"}`.
   Runs the chosen SpeciesNet model or the configured vision LLM (passing both the animal crop
   and full frame when available) without modifying the capture, returning a summary (for AI)
   and ranked species candidates resolved against the local Garden catalogue (`species_id` when
   matched) so the owner can apply a candidate in one step.
-- `DELETE /api/garden/{capture_id}/species?review_token=<64 hex characters>` — remove
+- `DELETE /api/garden/{capture_id}/species?review_token=<64 hex characters>`: remove
   the correction using the current token, returning to the stored model identity
   without inference. Automation remains overridden. Both write routes require header
   authentication; the media cookie cannot authorize them. Ordinary dismissal retains
   owner identity with history, while person revocation and retention purge it.
 
-- `GET /api/garden/notifications` — owner-only, beta-gated delivery status. Returns
+- `GET /api/garden/notifications`: owner-only, beta-gated delivery status. Returns
   `enabled`, `use_bird_channels`, the explicitly chosen `channels`, `delivery_channels`
   (where an alert would go now from the saved settings), `include_photo`,
   credential-presence booleans in `configured`, and aggregate `attempts` counts
   (`attempted`, `sent`, `failed`, `skipped`). No secrets or message contents are
   returned; private/no-store headers apply. `sent` means provider acceptance, not
   recipient acknowledgement. Reading status sends nothing.
-- `GET /api/garden/captures/{capture_id}` — one capture's record, as a Garden alert
+- `GET /api/garden/captures/{capture_id}`: one capture's record, as a Garden alert
   links to it (`capture_id` is 32 hexadecimal characters; anything else returns `422`).
   The owner reads any capture that is not blocked. A visitor reads a confirmed capture
   inside the public history window only, with the same redactions as the timeline;
   anything else returns `404`, and `403` once public access is off. Rate-limited for
   guests; private/no-store headers apply.
-- `GET /api/garden/motion` — enabled cameras, catalogue and detector availability,
+- `GET /api/garden/motion`: enabled cameras, catalogue and detector availability,
   shared busy state, `animal_confidence`, collection state/message, last attempted scan/outcome and
   interval/photo limits. `interval_seconds` reports the selected minimum spacing between scan starts:
   five seconds after a completed window with more footage queued, for at most 30 scans in any
@@ -876,14 +876,14 @@ species identification have separate reviews; `frigate_label` remains an upstrea
   `queue_checked_at` describe the latest inspected camera, not a live total across
   all cameras. More footage may remain when the queue is full. Refresh to read
   progress; it does not initiate a scan.
-- `POST /api/garden/motion/install` — atomically download and checksum-verify the
+- `POST /api/garden/motion/install`: atomically download and checksum-verify the
   101 MB Cedar ONNX detector; no body. `409` if another garden operation is running,
   `503` if the catalogue, download or worker cleanup is unavailable.
 
-- `GET /api/garden/domestic-birds` — the domestic birds an owner can declare: each `key`,
+- `GET /api/garden/domestic-birds`: the domestic birds an owner can declare: each `key`,
   whether it is `declared`, the catalogue `scientific_names` that stand for it and those names
   resolved to catalogue `species_ids`, so a bird record is matched by exact identity.
-- `POST /api/garden/domestic-birds/{bird}/keep` (owner) — declares `bird` under Domestic birds
+- `POST /api/garden/domestic-birds/{bird}/keep` (owner): declares `bird` under Domestic birds
   you keep, when it is not already, and moves that bird's visible bird records to Garden through
   the same path as `POST /api/events/{event_id}/move-to-garden`: each record is hidden, not deleted,
   in the transaction that creates its capture. One request moves at most 500 records, oldest first.
@@ -891,15 +891,15 @@ species identification have separate reviews; `frigate_label` remains an upstrea
   request added the bird, `skipped` counts matching records that could not move and stay in bird
   history, and `remaining` counts matches beyond the limit, so repeat the request to move them.
   `422` for a bird that is not a supported domestic bird; `409` when Garden is off.
-- `GET /api/garden/identification` — catalogue availability, normalised ISO-3 country,
+- `GET /api/garden/identification`: catalogue availability, normalised ISO-3 country,
   per-variant model download status, busy state, `automatic_message` and any worker cleanup error.
   Automatic checks download/verify the tracked-crop model when needed and run
   on the Detection device preference after a host-bound CPU agreement check, with
   CPU fallback and bird/camera priority. Missing boxes never use whole-image inference
   to reject a capture. Unavailable checks retry no sooner than five minutes later.
-- `POST /api/garden/models/{variant}/install` — atomically download and verify
+- `POST /api/garden/models/{variant}/install`: atomically download and verify
   `4.0.3a` or `4.0.3b`; no body. Both files are about 224 MB.
-- `POST /api/garden/{capture_id}/check-photo` — body
+- `POST /api/garden/{capture_id}/check-photo`: body
   `{"image_sha256":"<displayed motion photo SHA-256>","provider":"intel_npu"}`.
   Uses installed `4.0.3a` on an enabled camera's pending retained motion photo;
   no country is required and no download or review write is performed. Returns
@@ -909,13 +909,13 @@ species identification have separate reviews; `frigate_label` remains an upstrea
   accompanies usable assessments; human evidence returns `unavailable` with
   `mass: null`. Stale/reviewed/expired/disabled captures and bird priority return
   `404` or `409`; model/provider/deadline/cleanup failures return `503`.
-- `POST /api/garden/{capture_id}/identify` — body `{"variant":"4.0.3b","provider":"cpu"}`.
+- `POST /api/garden/{capture_id}/identify`: body `{"variant":"4.0.3b","provider":"cpu"}`.
   Providers: `cpu`, `intel_cpu`, `intel_gpu`, `intel_npu`, `cuda`. Requires confirmed
   animal presence, an enabled garden camera, installed model and recognised country.
   Returns the capture with an unreviewed suggestion or unknown result. `409` covers
   bird priority, unavailable prerequisites or a changed capture; `503` covers
   a failed provider, model verification, timeout or worker cleanup.
-- `POST /api/garden/{capture_id}/identification/{action}` — `accept` or `dismiss`,
+- `POST /api/garden/{capture_id}/identification/{action}`: `accept` or `dismiss`,
   no body. Acceptance requires an unreviewed identity and the unchanged source photo.
   Group-level identities retain their rank; unknown results cannot be accepted.
 
@@ -1094,7 +1094,7 @@ Guest responses and list projections omit all three.
 
 ### Media Proxy and Share Links
 
-- `GET /api/frigate/{event_id}/snapshot.jpg` — YA-WAMF's stored photo of the detection first, so a
+- `GET /api/frigate/{event_id}/snapshot.jpg`: YA-WAMF's stored photo of the detection first, so a
   detection Frigate did not retain (`frigate_status: not_retained`) or no longer has still shows
   the photo YA-WAMF classified; Frigate is asked only when YA-WAMF holds none.
 - `GET /api/frigate/{event_id}/snapshot/status` (owner; reports the effective best-available policy)
@@ -1148,7 +1148,7 @@ Guest responses and list projections omit all three.
     crop is retained under a separate candidate ID. A timeout or disagreement preserves the
     original crop identity and recovered count. These evidence candidates cannot be applied as
     photograph choices or change the main visit identification; original photo scores stay unchanged.
-- `GET /api/frigate/{event_id}/birds/scan?candidate_id=...` (owner) — scan state for one
+- `GET /api/frigate/{event_id}/birds/scan?candidate_id=...` (owner): scan state for one
   retained whole-frame candidate. Returns `status` (`not_scanned`, `queued`, `running`,
   `completed`, `failed`), `available`, `unavailable_reason`, `error`, nullable `result_count`,
   `retained_previous` and `updated_at`, with `event_id` and `candidate_id`. Reading status does
@@ -1165,7 +1165,7 @@ Guest responses and list projections omit all three.
   `detector_confidence` and `reason` (for example `shares_counted_pixels`,
   `individuality_unresolved` or `confirmation_unavailable`). `excluded_regions` lists boxes
   checked and judged not a bird. Uncounted regions are never stored as counted birds.
-- `POST /api/frigate/{event_id}/birds/scan` (owner) — body
+- `POST /api/frigate/{event_id}/birds/scan` (owner): body
   `{"candidate_id": "retained-whole-frame-id", "expected_media_version": "image-revision", "force": false}`. Returns 202 with the same
   status shape. `expected_media_version` is the `v` query value in that candidate's `image_url`;
   an outdated displayed image is rejected rather than scanning replacement pixels. Identical active requests are coalesced; completed identical input is reused
@@ -1177,7 +1177,7 @@ Guest responses and list projections omit all three.
   429 when the queue is full. Changed media is rechecked before publication. Interrupted jobs
   resume after restart. Automatic scans use `media_cache_automatic_multi_bird_scan` (default
   `false`); manual scans work while it is off. Both use `media_cache_bird_scan_mode` effort.
-- `PATCH /api/frigate/{event_id}/birds/{bird_id}` (owner) — correct one counted bird's `species`
+- `PATCH /api/frigate/{event_id}/birds/{bird_id}` (owner): correct one counted bird's `species`
   or set `is_hidden` to exclude or restore it. Send exactly one field per request. A correction
   stays attached to the matched box when HQ candidates are regenerated.
   A species must be a complete known common or scientific name. Partial or ambiguous names return
@@ -1211,11 +1211,11 @@ Guest responses and list projections omit all three.
   - The response adds `changed_dismissals`: the `{candidate_id, content_identity}` removals this
     request created, or cleared when restoring. A removal that already stood is not listed, so
     restoring exactly these undoes the request and leaves earlier removals in place.
-- `GET /api/frigate/{event_id}/snapshot/candidates/{candidate_id}/thumbnail.jpg` (owner) — the
+- `GET /api/frigate/{event_id}/snapshot/candidates/{candidate_id}/thumbnail.jpg` (owner): the
   small chooser thumbnail for one candidate.
-- `GET /api/frigate/{event_id}/snapshot/candidates/{candidate_id}/image.jpg` (owner) — the retained
+- `GET /api/frigate/{event_id}/snapshot/candidates/{candidate_id}/image.jpg` (owner): the retained
   full-resolution candidate, for the large preview.
-- `POST /api/frigate/{event_id}/snapshot/apply` (owner) — makes one photograph the capture's main
+- `POST /api/frigate/{event_id}/snapshot/apply` (owner): makes one photograph the capture's main
   photograph. The body is `{mode, candidate_id}`: `mode: "candidate"` with a `candidate_id` from the
   candidates list, or `mode: "revert_original"` for the photograph as recorded (Frigate's snapshot,
   or the uploaded photo of a manual observation). The chosen image is read and decoded before it
@@ -1257,7 +1257,7 @@ Guest responses and list projections omit all three.
 - `GET /api/frigate/{event_id}/clip-thumbnails.jpg`
 - `GET /api/frigate/cameras/status` (owner; normalized camera health from Frigate stats, never cached)
 - `GET /api/frigate/camera/{camera}/latest.jpg` (owner; current frame, never cached)
-- `GET /api/frigate/test` (owner) — accepts an optional `url` query override for testing
+- `GET /api/frigate/test` (owner): accepts an optional `url` query override for testing
   the value currently being edited without saving it. Stored Frigate credentials are
   forwarded only when the normalized override matches the saved Frigate base URL. The
   returned `frigate_url` is reduced to `scheme://host[:port]`.
@@ -1278,7 +1278,7 @@ counts, outcomes, and recovered job totals under `GET /health` → `high_quality
 from species identity, with bounded 5/15/45-minute backoff and a terminal fourth failure; successful
 explicit or automatic generation clears the failure state. Queue intent is saved before admission;
 overflow is recovered from disk, and a final-event revision cannot be consumed by an older live
-pass finishing later. `durable_pending` reports saved pending/retry work, and the owner Jobs view
+pass finishing later. `durable_pending` reports saved pending/retry work, and **Notifications → Jobs**
 includes disk overflow. Missing historical selected/count-scene files can be recovered in bounded
 pages. Media deliberately evicted by retention or limits stays evicted until explicit regeneration.
 
@@ -1301,7 +1301,7 @@ Notes:
 
 ### Species and Leaderboard
 
-- `GET /api/species` — every species with its all-time `count`. Days sealed by cleanup count
+- `GET /api/species`: every species with its all-time `count`. Days sealed by cleanup count
   from their daily totals instead of the few captures kept from them, and captures Frigate lost
   from live days count too, so the count does not fall when cleanup removes old captures. A
   species seen only on sealed days keeps its row, with `first_seen`, `last_seen`, confidence and
@@ -1441,13 +1441,13 @@ in `source`. Intermediate ranks a source records (subphylum, infraphylum, parvph
 returned with `principal: false` so a view may collapse them. A taxon id is the catalogue identity:
 for a species it is the same `species_id` detections carry.
 
-- `GET /api/taxonomy/{taxon_id}/lineage` — the taxon and every taxon above it, root first, each with
+- `GET /api/taxonomy/{taxon_id}/lineage`: the taxon and every taxon above it, root first, each with
   rank, scientific name, common name in the reader's language where one exists, source and
   `species_count`, the species beneath it. 404 when the catalogue does not hold the taxon.
-- `GET /api/taxonomy/lineage?scientific_name=` — the same lineage for a species named by its
+- `GET /api/taxonomy/lineage?scientific_name=`: the same lineage for a species named by its
   scientific name, as a detection carries it. Only species resolve; 404 for a name the catalogue
   does not hold.
-- `GET /api/taxonomy/{taxon_id}/children` — the taxa directly beneath one in the source's order
+- `GET /api/taxonomy/{taxon_id}/children`: the taxa directly beneath one in the source's order
   (IOC sequence for birds), each with `species_count`. Query: `limit` (1 to 5000, default 500).
 
 Every taxon in these responses also carries what this feeder has seen beneath it: `seen_species`
@@ -1456,7 +1456,7 @@ animals are on). The owner sees the whole history; a guest sees the window publi
 everywhere else. `authorship` is the accepted concept's authority and year exactly as the catalogue
 stores it (parentheses included when the source writes them), or null when unrecorded.
 
-- `GET /api/taxonomy/facts?ids=` — what this install recorded of each taxon, for one open level of
+- `GET /api/taxonomy/facts?ids=`: what this install recorded of each taxon, for one open level of
   the family tree in one request. `ids` repeats, 1 to 100 catalogue ids (422 outside that); repeats
   are answered once and an id the catalogue does not hold is left out. Per taxon: `visits` (bird
   visits by the shared visit rule plus confirmed Garden visits, 0 when none),
@@ -1472,7 +1472,7 @@ stores it (parentheses included when the source writes them), or null when unrec
   photographs are shared and inside the photograph window, and gets 403 while public access is off.
   Results are reused for up to a minute (photographs two), keyed by the sharing settings, so a
   settings change applies at once.
-- `GET /api/taxonomy/{taxon_id}/names` — the taxon's common names in the catalogue's other
+- `GET /api/taxonomy/{taxon_id}/names`: the taxon's common names in the catalogue's other
   languages (the reader's own language left out), ordered by language with the preferred name first
   in each, repeats that differ only in case removed. `languages` counts the languages among all of
   them and `truncated` says the list was cut. Query: `limit` (1 to 100, default 40). 404 when the
@@ -1558,7 +1558,7 @@ stores it (parentheses included when the source writes them), or null when unrec
 - `GET /api/classifier/quarantine/revalidation` (owner only, no-store): current exact profile, eligibility and latest process-local attempt.
 - `POST /api/classifier/quarantine/revalidation/prepare` (owner only): reserve a client UUID `attempt_id` with a current 64-character `profile_fingerprint`. No native work starts; the upload reservation expires after five minutes.
 - `POST /api/classifier/quarantine/revalidation/{attempt_id}/inputs` (owner only): multipart `images` (exactly three distinct photos, each up to 25 MiB) and `video` (one clip up to 32 MiB). Total stream limit includes 1 MiB multipart overhead. A current reservation, unchanged profile and unchanged incidents are required. Starts one bounded disposable-process diagnostic; returns status immediately after input acceptance.
-- `POST /api/classifier/quarantine/revalidation/{attempt_id}/cancel` (owner only): cancels a reservation or waits for diagnostic child cleanup. Never clears retained crash evidence. States are `idle`, `uploading`, `checking`, `running`, `restoring`, `succeeded`, `failed`, `cancelled`, `superseded`. Approval lasts only in the current application process and only for matching isolated workers; restart requires explicit revalidation again. See [the safety contract](reviews/2026-10-19-owner-native-profile-revalidation.md).
+- `POST /api/classifier/quarantine/revalidation/{attempt_id}/cancel` (owner only): cancels a reservation or waits for diagnostic child cleanup. Never clears retained crash evidence. States are `idle`, `uploading`, `checking`, `running`, `restoring`, `succeeded`, `failed`, `cancelled`, `superseded`. A passed owner check is saved across restarts for the exact unchanged profile and crash evidence; any new crash or profile change withdraws it. See [the safety contract](reviews/2026-10-19-owner-native-profile-revalidation.md).
 
 Native quarantine retains a stable primary model/provider/runtime block across
 video-frame and crop/wildlife artifact changes; process-local approval remains
@@ -1570,12 +1570,12 @@ excessive saved evidence makes the profile ineligible for owner revalidation.
 See the [evidence identity and failure-report contract](reviews/2026-10-21-native-quarantine-evidence-and-failure-reports.md).
 
 - `GET /api/classifier/provider-validation` (owner only): automatic accelerator recovery state, model, provider, reason and check time. States are `idle`, `running`, `succeeded`, `failed`, `interrupted` and `superseded`.
-- `GET /api/classifier/status`
+- `GET /api/classifier/status`: owner receives the full report (image flavor, packaged providers, host probes, worker counts, queues, timings, and personalization summary). Unauthenticated and guest callers receive only the allow-listed model/runtime summary (`visitor_classifier_status()` in `backend/app/models/classifier_status.py`), without queues, timings, load, hardware probes, or image details.
 - `GET /api/classifier/labels`
 - `GET /api/classifier/wildlife/status`
 - `GET /api/classifier/wildlife/labels`
 - `GET /api/classifier/debug` (owner)
-- `POST /api/classifier/test` (owner) — upload limits below apply
+- `POST /api/classifier/test` (owner): upload limits below apply
 - `POST /api/classifier/classify` (owner)
 - `POST /api/classifier/probe` (owner)
 
@@ -1587,19 +1587,19 @@ refused with `413` before any classification work runs.
 - `POST /api/classifier/wildlife/download` (owner)
 - `POST /api/classifier/download` (owner)
 - `GET /api/models/available` (owner)
-- `GET /api/models/installed` (owner) — each installed model, with `bundled: true` when it ships
+- `GET /api/models/installed` (owner): each installed model, with `bundled: true` when it ships
   inside the image rather than being downloaded (a model that is not on disk is not listed).
 - `GET /api/models/families/resolved` (owner)
 - `POST /api/models/{model_id}/download` (owner)
 - `GET /api/models/download-status/{model_id}` (owner)
-- `GET /api/models/activity` (owner) — `activity`: each model with work in progress on the server
+- `GET /api/models/activity` (owner): returns `activity`, each model with work in progress on the server
   and its phase, `downloading` or `validating`; a model with none is absent. This is the server's
   account, whichever page or browser tab started the work, and the SPA reconciles every surface
   that states a model's readiness against it. Garden's automatic check model is reported as
   `garden-speciesnet-4.0.3a`.
-- `POST /api/models/{model_id}/validate` (owner) — trial-activates a classifier, validates every globally safe or reviewed candidate provider in the running image/host/model intersection in isolated processes, compares accelerator output with a CPU baseline, records schema-4 artifact/runtime/hardware-bound eligibility and median inference latency, orders passing providers by measured latency, and restores the previously active model. Crop-detector artifacts are rejected with `409`.
-- `POST /api/models/{model_id}/activate` (owner) — rejected with `409` if the artifact is a crop detector or the classifier has not been validated for this artifact/runtime/install (unless it is bundled or already active); after activation succeeds, applies the first still-eligible provider and never carries an explicit provider from the previous model.
-- `DELETE /api/models/{model_id}` (owner) — removes an installed model's files and reports `bytes_freed`. Irreversible: the model must be downloaded again. Refused with `409` when the model is active or mid-download, and `404` when it is not installed. The id may contain a slash for a region variant, for example `medium_birds/eu`.
+- `POST /api/models/{model_id}/validate` (owner): trial-activates a classifier, validates every globally safe or reviewed candidate provider in the running image/host/model intersection in isolated processes, compares accelerator output with a CPU baseline, records schema-4 artifact/runtime/hardware-bound eligibility and median inference latency, orders passing providers by measured latency, and restores the previously active model. Crop-detector artifacts are rejected with `409`.
+- `POST /api/models/{model_id}/activate` (owner): rejected with `409` if the artifact is a crop detector or the classifier has not been validated for this artifact/runtime/install (unless it is bundled or already active); after activation succeeds, applies the first still-eligible provider and never carries an explicit provider from the previous model.
+- `DELETE /api/models/{model_id}` (owner): removes an installed model's files and reports `bytes_freed`. Irreversible: the model must be downloaded again. Refused with `409` when the model is active or mid-download, and `404` when it is not installed. The id may contain a slash for a region variant, for example `medium_birds/eu`.
 
 MogaNet-S EU, ConvNeXt-V1 Tiny EU, RegNet-Y-8G EU, and UniFormer-S EU are retired from the
 current catalogue. Download, validation, and activation requests for those IDs return `410 Gone`.
@@ -1665,7 +1665,7 @@ Compatibility-only clients should label the run **Provider check only**, omit ac
 claims, and read measured provider medians from `device_matrix.json`.
 Compatibility summaries also expose `validated_providers` and `failed_providers` per model; the
 measured passing order becomes the current-install activation and `Auto` recommendation.
-`discover_providers=true` additionally probes packaged, host-visible providers omitted by current
+`discover_providers=true` also probes packaged, host-visible providers omitted by current
 model metadata. Passing undeclared rows are reported as `declared: false` and under
 `discovered_providers`; they do not widen runtime eligibility until the registry is reviewed.
 
@@ -1699,21 +1699,21 @@ Owner only; guests receive `401` or `403`. See [Range filter](features/range-fil
 rules. The switch itself is `range_filter_enabled` and the finest region is
 `range_filter_region_level` (`county`, `state` or `country`) on `GET`/`POST /api/settings`.
 
-- `GET /api/range-filter/status` — whether new detections are being range-checked right now
+- `GET /api/range-filter/status`: whether new detections are being range-checked right now
   (`filtering`) and, in one `reason`, why not: `active`, `ready` (list present, switch off),
   `needs_location`, `needs_ebird_key`, `waiting_for_list`, `lookup_failed`, `location_changed`,
   `list_stale` or `list_unusable`, with `problem` naming the failure. Also the region used and
   why it is coarser than the setting (`region.note`), the species counts, BirdNET-Go species heard
   in the last year, when the list was refreshed and goes stale, and how the active model's labels
   fall against the list (`model.out_of_range`, `model.unmatched`).
-- `POST /api/range-filter/refresh` — starts a background fetch of the regional list and returns
+- `POST /api/range-filter/refresh`: starts a background fetch of the regional list and returns
   the status with `refreshing: true`. Poll the status to see it finish.
-- `GET /api/range-filter/preview` — read-only: species recorded here in the last 90 days that the
+- `GET /api/range-filter/preview`: read-only: species recorded here in the last 90 days that the
   list treats as out of range, with detection counts, then how many species the active model can
   name that would be set aside, with examples. `available` is false without a current list.
-- `GET /api/range-filter/skips?limit=` — detections set aside as out of range, newest first
+- `GET /api/range-filter/skips?limit=`: detections set aside as out of range, newest first
   (`limit` 1–100, default 20), so a vagrant can be found and recorded by hand.
-- `GET /api/range-filter/decisions/{frigate_event}` — what the filter changed for one detection:
+- `GET /api/range-filter/decisions/{frigate_event}`: what the filter changed for one detection:
   `{"decision": null}` when nothing, or the original label and score and the in-range label kept.
 
 A detection set aside is dropped with reason `filter_out_of_range`, and `POST
@@ -1729,20 +1729,20 @@ Each refill has `id`, `refilled_at` (UTC), `camera_name` (a camera YA-WAMF watch
 arrived on the opt-in refill topic; see [Feeder refills over MQTT](integrations/feeder-refills-mqtt.md)), `note` (one line of plain text; show it as text, never as markup),
 `source_event_id` and `created_at`.
 
-- `GET /api/refills?start=&end=&limit=&offset=` — refills in a window, newest first, with `total`
+- `GET /api/refills?start=&end=&limit=&offset=`: refills in a window, newest first, with `total`
   and the window used. `start` and `end` are exact times with an offset (`2026-11-28T09:15:00Z`);
   `end` defaults to now and `start` to 30 days before `end`, with a floor of 1 January, year 1
   (UTC). A window longer than 400 days, or one that ends before it starts, returns `422`.
   `limit` is 1–500 (default 100), and `offset` is 0–100,000 (default 0).
   `latest` is the newest refill at or before `end`, inside the window or not, or `null`.
   The response uses `Cache-Control: no-store`.
-- `GET /api/refills/cameras` — the cameras a refill may name, as the record dialog offers them:
+- `GET /api/refills/cameras`: the cameras a refill may name, as the record dialog offers them:
   `{"cameras": ["birdcam"], "source": "frigate"}`. `source` is `chosen` when cameras are chosen
   under **Settings → Cameras & connection → Cameras to watch**, `frigate` when none are chosen, so
   every Frigate camera is watched and the list is Frigate's own, or `frigate_unreadable` when none
   are chosen and Frigate's camera list could not be read; then `cameras` is empty and only a refill
   without a camera can be recorded. The response uses `Cache-Control: no-store`.
-- `POST /api/refills` — record a refill. Every field is optional:
+- `POST /api/refills`: record a refill. Every field is optional:
   `{"refilled_at": "2026-11-28T09:15:00+01:00", "camera_name": "birdcam", "source": "api",
   "note": "Sunflower hearts", "source_event_id": "ha-feeder-door-1732785300"}`. Without
   `refilled_at` the refill is recorded now. Returns `201` with `outcome: "recorded"`. A repeat
@@ -1755,7 +1755,7 @@ arrived on the opt-in refill topic; see [Feeder refills over MQTT](integrations/
   event IDs that are empty, over 128 characters, have surrounding whitespace, or contain
   non-printable characters return `422`. A blank camera name means no camera. Line breaks and
   tabs in a note become spaces. `source` accepts `manual` or `api` (the default).
-- `DELETE /api/refills/{refill_id}` — delete a refill permanently; it cannot be restored. Returns
+- `DELETE /api/refills/{refill_id}`: delete a refill permanently; it cannot be restored. Returns
   `{"id": 3, "deleted": true}`, `404` when no refill has that ID, or `422` when the ID is outside
   the positive SQLite integer range. YA-WAMF remembers up to 500 event IDs from deleted refills,
   including IDs from cooldown repeats. It refuses an MQTT message while its ID is remembered.
@@ -1764,7 +1764,7 @@ arrived on the opt-in refill topic; see [Feeder refills over MQTT](integrations/
 ### Settings and Maintenance
 
 - `GET /api/settings` (owner)
-- `GET /api/settings/public` — the display preferences a viewer needs, served identically to a
+- `GET /api/settings/public`: the display preferences a viewer needs, served identically to a
   guest and to an owner. Deliberately unauthenticated, and an allowlist rather than a filtered
   copy: a setting is public because it is named in `backend/app/models/public_settings.py`, so a
   new one is public or owner-only by decision rather than by whether anyone remembered.
@@ -1773,7 +1773,7 @@ arrived on the opt-in refill topic; see [Feeder refills over MQTT](integrations/
   the day loads. `visit_gap_seconds` is the visit gap, so a guest's page groups captures into the
   same visits as the owner's.
 - `POST /api/settings` (owner)
-- `GET /api/settings/blocked-species/leftovers` (owner) — the saved blocked species and older
+- `GET /api/settings/blocked-species/leftovers` (owner): the saved blocked species and older
   blocked labels that visible captures are still named as. Blocking stops a species being named
   again; it does not rename captures already saved, and those are not offered for review anywhere
   else. Each item carries the blocked entry, `capture_count` and `explorer_species`, the
@@ -1901,15 +1901,15 @@ events, including when notifications can first be sent. Later tracked snapshot m
 received during the wait is used. Omitted values stay unchanged; invalid or null values
 return 422. It does not reclassify saved detections or wait indefinitely for an event end.
 
-- `POST /api/settings/birdnet/test` (owner) — synchronously proves a mock detection can
+- `POST /api/settings/birdnet/test` (owner): synchronously proves a mock detection can
   enter the audio-correlation buffer and complete a database insert/delete; returns `502`
   rather than a false success when persistence or cleanup fails. The synthetic row and buffer
   entry are removed so the test cannot affect history or audio confirmation.
-- `GET /api/settings/birdnet/reachability` (owner) — checks that BirdNET-Go answers over
+- `GET /api/settings/birdnet/reachability` (owner): checks that BirdNET-Go answers over
   HTTP; accepts an optional credential-free HTTP(S) `url` query override so an edited
   value can be tested without saving it. The message names the address as
   `scheme://host[:port]` only.
-- `POST /api/settings/mqtt/test-publish` (owner) — JSON body accepts optional `server`,
+- `POST /api/settings/mqtt/test-publish` (owner): JSON body accepts optional `server`,
   `port`, `auth`, `username`, and `password` overrides. Send `{}` to test saved values.
   Empty/redacted passwords retain the stored secret; the probe uses an isolated,
   time-bounded MQTT client and never replaces the live ingest connection.
@@ -1918,7 +1918,7 @@ return 422. It does not reclassify saved detections or wait indefinitely for an 
   `not_authorised` or `unreachable`), the `service` (`mqtt` or `birdnet`) and an `address`
   reduced to `host[:port]`, or `scheme://host[:port]` when it was given as a URL, so a client can
   word the cause in its own language. It never carries a user, password, path or query.
-- `POST /api/settings/notifications/test` (owner) — sends one test message through `platform`
+- `POST /api/settings/notifications/test` (owner): sends one test message through `platform`
   (`discord`, `pushover` or `telegram`), with optional typed credentials that are used for this
   send only. It answers `200` with `status: "ok"` only when the channel accepted the message. A
   message that was not delivered answers `502` with `status: "error"`, the `channel`, a `cause`
@@ -1927,7 +1927,7 @@ return 422. It does not reclassify saved detections or wait indefinitely for an 
   `cause: "not_configured"`. No answer ever carries the webhook address, a token or the
   provider's own text.
 - `POST /api/settings/birdweather/test` (owner)
-- `POST /api/settings/ha-weather/test` (owner) — fetches a live reading from the configured
+- `POST /api/settings/ha-weather/test` (owner): fetches a live reading from the configured
   Home Assistant weather source so the settings page can prove the URL, token, and entities work.
   The JSON body accepts optional `base_url`, `access_token`, `weather_entity` and
   `illuminance_entity` overrides, so edited values can be tested before saving, and `scope`
@@ -1938,7 +1938,7 @@ return 422. It does not reclassify saved detections or wait indefinitely for an 
   `not_numeric` or `out_of_range`). `status` is `ok` only when every part that was read
   answered. A request that reads an illuminance entity answers `200` with these fields even
   when a part failed; a weather-only read that returns nothing still answers `502`.
-- `POST /api/settings/llm/test` (owner) — returns structured AI diagnostic metadata (`provider`,
+- `POST /api/settings/llm/test` (owner): returns structured AI diagnostic metadata (`provider`,
   `model`, `frame_count`, `failure_stage`, `retryable`, and optional `retry_after_seconds`) for the
   Settings multi-stage test panel. Provider 429 and 503 statuses are preserved.
 - `GET /api/settings/export` (owner): downloads `/config/config.json` as one JSON backup envelope.
@@ -1968,7 +1968,7 @@ return 422. It does not reclassify saved detections or wait indefinitely for an 
   `restart_required_fields`, `env_overridden_fields`, and `warnings`.
 - `GET /api/maintenance/taxonomy/status` (owner)
 - `POST /api/maintenance/taxonomy/sync` (owner)
-- `GET /api/maintenance/last-runs` (owner) — the newest recorded run of each Maintenance job, so
+- `GET /api/maintenance/last-runs` (owner): the newest recorded run of each Maintenance job, so
   Settings › Storage & upkeep can say when each one last ran and what it found. `runs` holds one entry
   per job that has run: `kind` (`taxonomy`, `timezone_scan`, `timezone_repair`, `analyze_unknowns`,
   or the backfill kinds `detections` and `weather`), `status` (`completed`, `failed`, or for a
@@ -1977,7 +1977,7 @@ return 422. It does not reclassify saved detections or wait indefinitely for an 
   looked at but could not check, such as timezone lookups Frigate did not answer, or backfill
   errors). A scan with `unchecked` above zero is not an all-clear. A job with no entry has no
   recorded run. Runs are kept in the maintenance job history, so they survive a restart.
-- `GET /api/maintenance/stats` (owner) — total detections, the oldest one, the saved
+- `GET /api/maintenance/stats` (owner): total detections, the oldest one, the saved
   `retention_days`, and `detections_to_cleanup`: how many the saved retention deletes at the next
   cleanup. `kept_newest_per_species` is the per-species floor and `automatic_cleanup` says whether
   the scheduled cleanup runs (on start, then every 24 hours). The optional `retention_days` query
@@ -1993,23 +1993,23 @@ return 422. It does not reclassify saved detections or wait indefinitely for an 
 - `POST /api/maintenance/favorites/clear` (owner)
 - `POST /api/maintenance/purge-missing-clips` (owner)
 - `POST /api/maintenance/purge-missing-snapshots` (owner)
-- `POST /api/maintenance/purge-missing-media` (owner) — applies your configured missing-media
+- `POST /api/maintenance/purge-missing-media` (owner): applies your configured missing-media
   policy to every detection whose Frigate event or media has gone. With the policy set to `delete`
   this **permanently removes** those detections, except one whose photo YA-WAMF still holds, or a
   favourite: those are marked missing instead. `mark_missing` and `keep` remove nothing.
   All three missing-media scan endpoints return an `errors` count for unsuccessful event checks.
   Timeouts, authentication/server errors and unusable responses leave the existing detection
   and its media state unchanged. Only confirmed absence applies the missing-media policy.
-- `GET /api/maintenance/timezone-repair/preview` (owner) — reports which legacy detections have a
+- `GET /api/maintenance/timezone-repair/preview` (owner): reports which legacy detections have a
   timestamp shift, validated against Frigate, and changes nothing.
-- `POST /api/maintenance/timezone-repair/apply` (owner) — applies those repairs. Requires
+- `POST /api/maintenance/timezone-repair/apply` (owner): applies those repairs. Requires
   `{"confirm": true}`; anything else is a `400`. Returns `409` while another maintenance job holds
   the lane.
-- `POST /api/maintenance/video-classification/reset-circuit` (owner) — reopens the live and
+- `POST /api/maintenance/video-classification/reset-circuit` (owner): reopens the live and
   maintenance video-analysis circuit breakers after a transient Frigate outage. Queued and running
   jobs are preserved, not discarded.
 - `POST /api/maintenance/analyze-unknowns` (owner)
-- `GET /api/maintenance/analysis/status` (owner) — the video analysis queue. `pending` is the
+- `GET /api/maintenance/analysis/status` (owner): the video analysis queue. `pending` is the
   memory queue (at most `pending_capacity`). `durable_backlog` counts the jobs waiting in the
   database behind it, and `durable_backlog_by_origin` splits them by who started them (`auto`,
   `manual`, `batch`); both are as of `durable_backlog_counted_at`, refreshed about once a minute.
@@ -2079,7 +2079,7 @@ return 422. It does not reclassify saved detections or wait indefinitely for an 
   guest, whose facts cover only the shared window of `shared_days`.
 - `GET /api/about/community` (guest-rate-limited). The telemetry service's active install count,
   cached for an hour; `enabled` is false when update checks are off.
-- `POST /api/cache/cleanup` (owner) — applies age retention, removes cached media that no longer
+- `POST /api/cache/cleanup` (owner): applies age retention, removes cached media that no longer
   belongs to a capture (with the same locks as the five-minute sweep) and enforces optional
   `media_cache_per_species_maximum` and `media_cache_max_size_mb` limits. Garden's kept media
   follows the same age retention and storage limit. Limits preserve detection history and
@@ -2104,16 +2104,16 @@ archived videos return 404 so the player uses the retained MP4; no archive trans
 
 ### Backfill
 
-- `POST /api/backfill` (owner) — synchronously imports retained Frigate bird events.
-- `POST /api/backfill/async` (owner) — starts the same import as a background job.
-- `GET /api/backfill/status` (owner) — returns the latest detection or weather job; `kind` can be
+- `POST /api/backfill` (owner): synchronously imports retained Frigate bird events.
+- `POST /api/backfill/async` (owner): starts the same import as a background job.
+- `GET /api/backfill/status` (owner): returns the latest detection or weather job; `kind` can be
   `detections` or `weather`.
-- `GET /api/backfill/status/{job_id}` (owner) — returns one retained job status, including persisted summaries after restart.
-- `POST /api/backfill/weather` (owner) — synchronously fills historical weather fields.
-- `POST /api/backfill/weather/async` (owner) — starts weather enrichment as a background job.
-- `GET /api/backfill/reset/preview` (owner) — `detection_count`: every detection a reset would
+- `GET /api/backfill/status/{job_id}` (owner): returns one retained job status, including persisted summaries after restart.
+- `POST /api/backfill/weather` (owner): synchronously fills historical weather fields.
+- `POST /api/backfill/weather/async` (owner): starts weather enrichment as a background job.
+- `GET /api/backfill/reset/preview` (owner): returns `detection_count`, every detection a reset would
   delete now, hidden ones included. This is the number the confirmation states.
-- `DELETE /api/backfill/reset` (owner) — irreversibly deletes all detections and cached media after
+- `DELETE /api/backfill/reset` (owner): irreversibly deletes all detections and cached media after
   cancelling and awaiting in-process backfill work. With `?expected_count=N` it deletes only if `N`
   is still the number of detections once ingest has stopped; otherwise it answers 409 with
   `{"detail": {"code": "reset_count_changed", "detection_count": <current>}}` and deletes nothing.
@@ -2139,7 +2139,7 @@ only-missing weather pass when the maintenance lane becomes available.
 
 ### Jobs
 
-- `GET /api/jobs` (owner) — returns the current server-owned background-work snapshot. The UI
+- `GET /api/jobs` (owner): returns the current server-owned background-work snapshot. The UI
   reads it from the pushed status (`GET /api/status`) rather than calling this.
 
 The response keeps each workload in its own lane: `auto_video`, `video_analysis`,
@@ -2164,7 +2164,7 @@ snapshot, not a destructive queue-control API.
 
 - Audio:
   - `GET /api/audio/recent`
-  - `GET /api/audio/history` — persisted BirdNET detections; `matched_visual_event_id` identifies a
+  - `GET /api/audio/history`: persisted BirdNET detections; `matched_visual_event_id` identifies a
     completed automatic video classification that agrees by species, time window, and source mapping;
     `scientific_name` is the species heard, or null when BirdNET-Go sent none
   - `GET /api/audio/summary`. Its `hourly_counts` is **deprecated**: it counts calls by UTC hour, the
@@ -2225,7 +2225,7 @@ snapshot, not a destructive queue-control API.
     moment of the load, both in UTC; **Last 7 days** to **Last 365 days** the first calendar day and
     the moment of the load; **Last 24 hours** `days=1` and the moment of the load; and **Custom**
     `YYYY-MM-DD` calendar days
-  - `GET /api/audio/activity-heatmap` — calls heard by weekday and hour, in the zone the
+  - `GET /api/audio/activity-heatmap`: calls heard by weekday and hour, in the zone the
     `X-Timezone` header names, else the container's `TZ`, else UTC. It takes the summary's window
     (`days`, or `start_date`/`end_date`) and filters (`species`, `source`, `min_confidence`), so its
     `total_count` always equals the summary's `total`. Cells have the camera grid's shape
@@ -2234,7 +2234,7 @@ snapshot, not a destructive queue-control API.
     (case-insensitive); `species` is a search over the stored common name and finds every name
     containing the text. A guest gets the public window, and a `source` filter is
     ignored when camera names are private
-  - `GET /api/audio/heard-groups?start_date=&end_date=` — BirdNET-Go calls in a window of at most
+  - `GET /api/audio/heard-groups?start_date=&end_date=`: BirdNET-Go calls in a window of at most
     93 days. A call that supports a visit the pipeline confirmed (same species, a microphone mapped
     to that camera, within the visit widened by the correlation window) is counted on that visit in
     `matched_visits`, call by call. The rest fold per species into bouts across silences of up to
@@ -2244,7 +2244,7 @@ snapshot, not a destructive queue-control API.
     more than 20,000 calls
   - `GET /api/audio/species`
   - `GET /api/audio/context`
-  - `GET /api/audio/context/event/{event_id}` — nearby BirdNET detections for one persisted visual
+  - `GET /api/audio/context/event/{event_id}`: nearby BirdNET detections for one persisted visual
     event, using the configured correlation window and camera-to-audio-source mapping. Both retain
     their established array response. The `X-YAWAMF-Audio-Suppressed-By-Mapping` response header
     counts detections that fell inside the correlation window but were excluded by the mapping, so
@@ -2265,9 +2265,9 @@ snapshot, not a destructive queue-control API.
     and newest call, so a variant used only in between is not seen),
     decided from every kept call before `limit` applies. Read by index seeks on
     the stored history's source columns, so a stream heard long ago is listed beside a busy one.
-  - `GET /api/audio/spectrogram/{birdnet_id}` — proxies the BirdNET-Go spectrogram PNG so no
+  - `GET /api/audio/spectrogram/{birdnet_id}`: proxies the BirdNET-Go spectrogram PNG so no
     BirdNET-Go host or token reaches the browser. `width` is `64`–`1600` (default `400`).
-  - `GET /api/audio/clip/{birdnet_id}` — proxies the matched audio clip, forwarding the client's
+  - `GET /api/audio/clip/{birdnet_id}`: proxies the matched audio clip, forwarding the client's
     `Range` header so `<audio controls>` can seek.
 
   Both honour **Share audio with guests**: with it off, a guest gets no audio at all.
@@ -2305,7 +2305,7 @@ history, hidden-event, and camera-privacy restrictions as the paginated event li
   - `POST /api/inaturalist/submit`
   - `GET /api/inaturalist/seasonality`
 - Location:
-  - `GET /api/location/reverse-geocode` — resolves `lat` and `lon` to a state, country, and place
+  - `GET /api/location/reverse-geocode`: resolves `lat` and `lon` to a state, country, and place
     guess, used to fill the location fields the eBird export needs. Returns `502` when the upstream
     geocoder cannot be reached.
 - Email OAuth and testing:
@@ -2314,7 +2314,7 @@ history, hidden-event, and camera-privacy restrictions as the paginated event li
   - `GET /api/email/oauth/outlook/authorize`
   - `GET /api/email/oauth/outlook/callback`
   - `DELETE /api/email/oauth/{provider}/disconnect`
-  - `POST /api/email/test` — answers `200` only when the mail was accepted. A send that was not
+  - `POST /api/email/test`: answers `200` only when the mail was accepted. A send that was not
     accepted answers `502`, and one that got no answer in 30 seconds `504`, each with a `detail`
     that says what to check; the mail server's own words stay in the log. A test email that could
     not be built answers `500` and does not point at the mail settings.
@@ -2328,7 +2328,7 @@ The callback exception grants no owner role and does not expand cookie authentic
 
 ### Debug (owner)
 
-- `GET /api/debug/config` — the full settings dump with secrets hidden. Passwords,
+- `GET /api/debug/config`: the full settings dump with secrets hidden. Passwords,
   tokens, signing and encryption secrets and password hashes are replaced by
   `***REDACTED***`; keys whose names look secret-bearing are hidden too, so a
   newly added secret cannot appear in the dump.
@@ -2351,7 +2351,7 @@ The callback exception grants no owner role and does not expand cookie authentic
   `total_occurrences` counts every recorded occurrence held. The same shape is used for
   `backend_diagnostics.events` in the workspace and bundle responses.
 
-- `GET /api/diagnostics/workspace` *(deprecated)* — deprecated in favor of `GET /api/diagnostics/health`,
+- `GET /api/diagnostics/workspace` *(deprecated)*: deprecated in favor of `GET /api/diagnostics/health`,
   `GET /api/diagnostics/snapshot`, `GET /api/diagnostics/captures/recent`, and
   `GET /api/diagnostics/errors`. Focused video failure candidates include
   warning, error and critical events, excluding circuit summaries and successful
@@ -2362,7 +2362,7 @@ The callback exception grants no owner role and does not expand cookie authentic
   The newest failure or circuit cause supplies `likely_last_error`, so an older
   circuit cannot override a newer failure. CPU recovery events identify their
   worker pool at the top level.
-- `GET /api/diagnostics/bundle` — the whole owner diagnostics bundle as one exportable JSON
+- `GET /api/diagnostics/bundle`: the whole owner diagnostics bundle as one exportable JSON
   payload, with the recorded backend history. Health no longer downloads it: its **System
   snapshot** reads `GET /api/diagnostics/snapshot` instead. `limit` is `1`–`1000`
   (default `200`). Each request gathers fresh server health, classifier, queues and
@@ -2378,7 +2378,7 @@ The callback exception grants no owner role and does not expand cookie authentic
   It reads the existing bounded history without sampling or inference; unmeasured accelerator values remain null.
   The workspace also carries `connections`, in the shape of `GET /api/diagnostics/connections`,
   measured before `health` so the two agree.
-- `GET /api/diagnostics/connections` — the broker session and Frigate's API as last measured, for
+- `GET /api/diagnostics/connections`: the broker session and Frigate's API as last measured, for
   the Health page and the sidebar's live tile. `mqtt` has `state` (`connecting`, `connected`,
   `disconnected`, `not_configured`, `stopped`), `server`, `port`, `connected_since`,
   `last_attempt_at`, `last_failure_at`, `last_error` (the broker client's own words) and
@@ -2397,10 +2397,10 @@ The callback exception grants no owner role and does not expand cookie authentic
   refreshed with a single `api/version` request (5 s timeout) before it is returned. A state change
   is pushed to owners over `GET /api/sse` as `{"type": "service_connections_changed"}` with no
   payload; guests never receive it.
-- `POST /api/diagnostics/clear` *(deprecated)* — deprecated legacy workspace control (migrate callers to
+- `POST /api/diagnostics/clear` *(deprecated)*: deprecated legacy workspace control (migrate callers to
   `GET /api/diagnostics/health`, `GET /api/diagnostics/snapshot`, `GET /api/diagnostics/captures/recent`,
   and `GET /api/diagnostics/errors`). Removes every backend history entry, and every dismissal with it.
-- `POST /api/diagnostics/dismissals` *(deprecated)* — deprecated legacy workspace control (migrate callers to
+- `POST /api/diagnostics/dismissals` *(deprecated)*: deprecated legacy workspace control (migrate callers to
   `GET /api/diagnostics/health`, `GET /api/diagnostics/snapshot`, `GET /api/diagnostics/captures/recent`,
   and `GET /api/diagnostics/errors`). Hides backend history entries on Health for everyone (owner
   only). The body is `{"entries": [{"id": "<entry id>", "count": <the entry's count>}]}`, 1 to 200
@@ -2411,25 +2411,25 @@ The callback exception grants no owner role and does not expand cookie authentic
   dismissed_count, dismissed_at}], "missing": [ids]}`, where `missing` names entries no longer in
   the history. Dismissals are not persisted: they live in memory beside the history, which is in
   memory too, so a clear or a restart removes both together.
-- `POST /api/diagnostics/dismissals/restore` *(deprecated)* — deprecated legacy workspace control (migrate callers to
+- `POST /api/diagnostics/dismissals/restore` *(deprecated)*: deprecated legacy workspace control (migrate callers to
   `GET /api/diagnostics/health`, `GET /api/diagnostics/snapshot`, `GET /api/diagnostics/captures/recent`,
   and `GET /api/diagnostics/errors`). Shows dismissed entries again (owner only). The body
   is `{"ids": [...]}`, 1 to 200; the answer is `{"restored": [ids that had a dismissal]}`.
   In `GET /api/diagnostics/errors`, the workspace and the bundle, every event carries `dismissed`
   and, while it is true, `dismissal` (`dismissed_count`, `dismissed_at`); the snapshot counts
   `dismissed_events`, and the bundle summary repeats that count.
-- `GET /api/diagnostics/health` — owner-only live subsystem health (`DiagnosticsHealthDetailResponse`)
+- `GET /api/diagnostics/health`: owner-only live subsystem health (`DiagnosticsHealthDetailResponse`)
   returning `generated_at`, sanitized live `health` readings, measured `connections`
   (`GET /api/diagnostics/connections` shape), and `measured_problems` derived strictly from current
   measured live state (never from historical `error_diagnostics_history` entries). Always responds
   with `Cache-Control: private, no-store` and redacts secrets, URL credentials, and host paths.
-- `GET /api/diagnostics/snapshot` — owner-only sanitized support snapshot (`SupportSnapshotResponse`,
+- `GET /api/diagnostics/snapshot`: owner-only sanitized support snapshot (`SupportSnapshotResponse`,
   schema `2026-12-20.system-support-snapshot.v1`) returning `generated_at`, `app_version`, sanitized
   live `health`, `connections`, `measured_problems`, full `system_telemetry` history (preserving
   DRM/GPU/CPU/memory diagnostics), and the latest 20 bounded `recent_captures`. Always responds with
   `Cache-Control: private, no-store`, does not trigger Frigate video sample probes, and excludes
   historical incident workspace sprawl.
-- `GET /api/diagnostics/captures/recent` — owner-only bounded list of recent bird and Garden captures
+- `GET /api/diagnostics/captures/recent`: owner-only bounded list of recent bird and Garden captures
   (`RecentCaptureDiagnosticsResponse`) with query parameters `limit` (`1`–`100`, default `25`) and
   optional `kind` (`bird` or `garden`). Always responds with `Cache-Control: private, no-store`.
   Reads bounded candidates directly from `detections` and `garden_captures` (enriched with one
@@ -2437,7 +2437,7 @@ The callback exception grants no owner role and does not expand cookie authentic
   `(observed_at DESC, capture_kind ASC, capture_id DESC)`, excludes blocked Garden captures and
   orphan traces, and includes soft-hidden birds with `outcome="hidden"` because this endpoint is
   strictly owner-only diagnostics. Performs no filesystem/media checks or upstream Frigate requests.
-- `GET /api/diagnostics/captures/bird/{event_id}` — owner-only per-capture diagnostic timeline and
+- `GET /api/diagnostics/captures/bird/{event_id}`: owner-only per-capture diagnostic timeline and
   sanitized subsystem evidence for a bird detection (`CaptureDiagnosticLogResponse`, schema
   `2026-12-20.capture-diagnostic-log.v1`). Always responds with `Cache-Control: private, no-store`
   and returns `404` when the detection does not exist. Merges bounded recorded pipeline trace steps
@@ -2445,7 +2445,7 @@ The callback exception grants no owner role and does not expand cookie authentic
   reconstructed steps and evidence from `detections`, `snapshot_candidates`, `audio_detections`,
   and local media/archive state without making upstream network calls. All credentials, URL
   userinfo/query tokens, and container filesystem paths are redacted.
-- `GET /api/diagnostics/captures/garden/{capture_id}` — owner-only per-capture diagnostic timeline
+- `GET /api/diagnostics/captures/garden/{capture_id}`: owner-only per-capture diagnostic timeline
   and sanitized subsystem evidence for a Garden capture (`CaptureDiagnosticLogResponse`, schema
   `2026-12-20.capture-diagnostic-log.v1`). Always responds with `Cache-Control: private, no-store`
   and returns `404` when the capture does not exist or has been blocked/revoked. Combines recorded
@@ -2467,9 +2467,9 @@ active model and attempts to restore it afterwards. Avoid competing model change
 during a run and verify the selected model/provider when it finishes.
 See [Model evaluation](features/model-evaluation.md).
 
-- `POST /api/diagnostics/model-eval/runs` — start a run.
-- `GET /api/diagnostics/model-eval/runs` — list runs.
-- `GET /api/diagnostics/model-eval/runs/{run_id}` — one run's status and results, in the declared
+- `POST /api/diagnostics/model-eval/runs`: start a run.
+- `GET /api/diagnostics/model-eval/runs`: list runs.
+- `GET /api/diagnostics/model-eval/runs/{run_id}`: one run's status and results, in the declared
   shape `ModelEvalRunResponse`; a field the run's summary file holds beyond that shape is not
   answered. `available_artifacts` lists the result files this run wrote, in the order
   `summary.json`, `confusions.csv`, `runtime.json`, `results.jsonl`, `device_matrix.json`; clients
@@ -2486,13 +2486,13 @@ See [Model evaluation](features/model-evaluation.md).
     the code; clients read the code before the first `:` and treat anything else as unknown.
   - Clients translate these codes; a `warnings[].message` is diagnostic text for the summary file,
     not copy to display.
-- `GET /api/diagnostics/model-eval/runs/{run_id}/{artifact}` — download an existing run
+- `GET /api/diagnostics/model-eval/runs/{run_id}/{artifact}`: download an existing run
   artifact with owner authorization. Compatibility-only runs normally write `summary.json`
   and `device_matrix.json`; accuracy/per-image files are not implied. An allowed filename
   that this run did not write returns `404`. The media-only session cookie does not authorize
   these downloads; browser clients use the owner API client, then download the fetched blob.
-- `POST /api/diagnostics/model-eval/runs/{run_id}/cancel` — stop a run in progress.
-- `DELETE /api/diagnostics/model-eval/runs/{run_id}` — delete a run and its artifacts.
+- `POST /api/diagnostics/model-eval/runs/{run_id}/cancel`: stop a run in progress.
+- `DELETE /api/diagnostics/model-eval/runs/{run_id}`: delete a run and its artifacts.
 
 A minimal compatibility-only request for one installed classifier is:
 

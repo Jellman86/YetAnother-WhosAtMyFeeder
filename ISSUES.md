@@ -23,25 +23,30 @@ FocalNet EU, medium birds EU, and small birds EU/NA. Some reruns pass, so a
 single successful compile is not enough evidence. The running NPU configuration
 remained healthy.
 
-Containment and recovery have since landed across `v2.23.0` through `v2.27.0`:
-exact launch-profile quarantine persists on `/config`, same-model CPU recovery
-runs in an isolated worker, shutdown-induced false GPU quarantines were fixed in
-`v2.27.0` (`#1260`, `#1282`, `#1283`, `#1284`, `#1298`, `#1306`), and validated
-profiles stay active across restarts. Keep this entry open until repeated
-exact-image hardware checks confirm the underlying OpenVINO/driver crash cause
-is resolved. Tracked in the
-[broader coverage roadmap](ROADMAP.md#broader-end-to-end-coverage-).
+Containment and recovery landed across `v2.23.0` through `v2.27.0`: exact
+launch-profile quarantine persists on `/config`, same-model CPU recovery runs in
+an isolated worker, and validated profiles stay active across restarts. In
+`v2.27.0`, `#1306` (`#1307`) stopped shutdown `longjmp` aborts from creating
+false GPU quarantines, `#1284` (`#1294`) cleared stale CPU recovery status after
+a successful revalidation, `#1282` (`#1287`) fixed plain-HTTP profile checks,
+`#1283` (`#1286`) raised nginx upload limits so revalidation uploads stop
+hitting HTTP 413, and `#1260` improved live worker burst handling across
+restarts. `#1298` tracked the recurring Intel GPU OpenVINO crash for
+`eu_medium_focalnet_b`. Keep this entry open until repeated exact-image hardware
+checks confirm the underlying OpenVINO/driver crash cause is resolved. Tracked
+in the [broader coverage roadmap](ROADMAP.md#broader-end-to-end-coverage-).
 
 ### Post-2.27.0 Follow-Ups
 
 - **Quarantined-profile recheck fails on abstentions (`#722`).** Running
-  **Check quarantined profile** against a wide-shot clip where the model
-  abstains leaves a healthy GPU blocked instead of recognizing a clean native
-  inference.
-- **Explorer ungrouped list after auto-move to Garden.** When **Group visits**
-  is off and no filters are active, a visit the app moves to Garden on its own
-  can stay in the list until reload; opening it offers a **Move to Garden**
-  button that fails. No data is lost or changed.
+  **Check quarantined profile** against a wide-shot clip where
+  `classify_video` abstains (returns no predictions) fails `validate_predictions`
+  in `backend/scripts/probe_native_profile.py` with `no_pipeline_result` instead
+  of recognizing a clean native inference.
+- **Explorer ungrouped list after auto-move to Garden.** When **Individual
+  captures** (**Captures**) is selected and no filters are active, a capture the
+  app moves to Garden on its own can stay in the list until reload; opening it
+  offers a **Move to Garden** button that fails. No data is lost or changed.
 - **Guest console `403` on About.** Opening `/about` while signed out still
   requests `/api/stats/uptime?hours=24` and logs a `403` in the browser console.
   No host data is exposed.
@@ -49,10 +54,12 @@ is resolved. Tracked in the
 ## Known Remaining Exposure
 
 - **Temporary `numpy<2.6.0` pin for `cpu` and `cuda` images.** PyPI released
-  NumPy 2.6.0 on December 29, 2026, which breaks `tensorflow-cpu` at import time
-  (`np.issubdtype` became a C builtin without `_tf_api_names`). `v2.27.0`
-  (`#1376`/`#1377`) caps `numpy<2.6.0` in `backend/requirements-base.txt` and
-  ignores `>=2.6.0` in `.github/dependabot.yml`. Lift the cap once
+  NumPy 2.6.0 on December 29, 2026, which made `np.issubdtype` a C builtin
+  without `__dict__` and crashes `tensorflow-cpu` 2.22.1 during `tf_export` on
+  import. The `full` and `intel` images inherit OpenVINO's `numpy<2.6` cap;
+  `v2.27.0` (`#1376`/`#1377`) caps `numpy<2.6.0` in
+  `backend/requirements-base.txt` and ignores `>=2.6.0` in
+  `.github/dependabot.yml` for `cpu` and `cuda`. Lift the cap once
   `tensorflow-cpu` supports NumPy 2.6.
 - **The `cuda` and amd64 `full` images stay on ONNX Runtime 1.26.** Version 1.27
   and later ship CUDA 13 userspace, which requires the NVIDIA 580 driver series
@@ -95,8 +102,10 @@ Open GitHub issues are the source of truth for active bugs and requests.
 ### Active bugs and operational follow-ups
 
 - **#722** Revalidate a quarantined native profile without discarding crash
-  evidence: core flow shipped, abstention handling on wide-shot clips remains
-  open.
+  evidence: core revalidation flow and persistent approval across restarts
+  shipped in `v2.27.0`; open for the December 13 crash incident details and a
+  multi-day `dev-intel` diagnostics bundle (plus the wide-shot abstention
+  follow-up above).
 - **#734** Crop detector misses two birds and counts feeder hardware in a 4K
   visit.
 - **#1139** Follow-ups from `v2.26.0`.
@@ -112,7 +121,9 @@ Open GitHub issues are the source of truth for active bugs and requests.
 - **#769** Track validated security fixes and hardening.
 - **#804** Support multiple models: on-demand second-opinion model checks
   shipped in `v2.27.0`; open for further multi-model work.
-- **#1153** Translation of YA-WAMF into Polish.
+- **#1153** Translation of YA-WAMF into Polish (`pl` is scaffolded under
+  `DRAFT_LANGUAGES` in `apps/ui/src/lib/i18n/languages.ts`; translation in
+  progress).
 - **#1202** Long-lived read-only API tokens.
 - **#1235** Feature request: keep video for each species' newest captures, like
   the photo floor.
@@ -120,14 +131,21 @@ Open GitHub issues are the source of truth for active bugs and requests.
 
 ## Recently Closed (Context)
 
-- **#1371** Guest CPU/GPU/Disk meter visibility: all three meters and underlying
-  load endpoints hidden from guests in `v2.27.0` (`#1372`).
+- **#1371** Guest CPU, accelerator (GPU/NPU), and Disk meter visibility: the
+  sidebar meters, `/api/system-telemetry`, and `/api/update-status` are now
+  owner-only, and `/health` and `/api/classifier/status` omit load and queue
+  fields for guests (`v2.27.0`, `#1372`).
 - **#1346 / #1348** Covering indexes on detections and audio history, raw RGB
   worker IPC, unchanged-sidecar media cache sweeps, and Dashboard/review read
   caching shipped in `v2.27.0`.
-- **#1260, #1282, #1283, #1284, #1298, #1306** Intel GPU shutdown quarantine
-  crashes and persistent profile revalidation across restarts fixed in
-  `v2.27.0`.
+- **#1306 (`#1307`)** Shutdown `longjmp` aborts in GPU workers no longer write
+  false crash quarantines on container stop or update (`v2.27.0`).
+- **#1282 (`#1287`), #1283 (`#1286`), #1284 (`#1294`)** Plain-HTTP quarantined
+  profile checks, nginx upload-size limits, and clearing stale CPU recovery
+  status after revalidation shipped in `v2.27.0`.
+- **#1260 / #1298** Live classification burst handling across worker restarts
+  and recurring Intel GPU OpenVINO crash tracking for `eu_medium_focalnet_b`
+  closed December 2026.
 - **#576** Repeated video decoding during photo updates: closed December 19,
   2026.
 - **#490** Backfill and live feed fail repeatedly: isolated worker recovery and

@@ -124,7 +124,7 @@ also settable via the `CLASSIFICATION__INFERENCE_PROVIDER` environment variable)
 
 | UI label | Value | Image flavor | Host device | Notes |
 |---|---|---|---|---|
-| Auto (recommended) | `auto` | any | — | Uses this model/install's measured passing order; without a sweep it stays within the registry's globally safe paths. |
+| Auto (recommended) | `auto` | any | n/a | Uses this model/install's measured passing order; without a sweep it stays within the registry's globally safe paths. |
 | CPU (ONNX Runtime) | `cpu` | any | none | Always packaged; the safe fallback. |
 | NVIDIA CUDA | `cuda` | `full` or `cuda` | NVIDIA GPU | Needs the NVIDIA Container Toolkit on the host. The image ships CUDA 12.9 userspace, so any driver that supports CUDA 12 (the 525 series or newer) works; CUDA 13 is planned for 3.0. |
 | Intel GPU (OpenVINO) | `intel_gpu` | `full` or `intel` | `/dev/dri` | Integrated Arc/UHD graphics. |
@@ -239,7 +239,7 @@ fallback cannot be mistaken for successful validation of the selected ONNX model
      - /dev/accel/accel0:/dev/accel/accel0   # Core Ultra NPU → intel_npu
    group_add:
      - "44"    # video (example)
-     - "107"   # render (example — covers both /dev/dri and /dev/accel on most distros)
+     - "107"   # render (example: covers both /dev/dri and /dev/accel on most distros)
    ```
 
    Match the group IDs to your host (`getent group render video`); the numbers
@@ -268,7 +268,7 @@ Select the active model under **Settings → Identifying birds** to inspect it. 
 fallbacks in the order YA-WAMF will try them. **Best fit** describes the model's
 accuracy and use case; it does not claim which device is active.
 
-If it fails, the pill shows **Not available** — recheck the `devices:` and
+If it fails, the pill shows **Not available**. Recheck the `devices:` and
 `group_add:` entries and that the host driver is installed.
 
 ## Intel NPU specifics
@@ -488,7 +488,7 @@ reports the result under `garden_motion_decode`:
 | `probe_failed` | The GPU could not decode the test recording. Check the render group (`ls -ln /dev/dri`) and host driver. |
 | `decode_failed` | Three recordings in a row fell back to the CPU, so GPU decode stays off until restart. |
 
-The last three states also appear as a warning in **Diagnostics** once motion collection runs.
+The last three states also appear as a warning on **Health** once motion collection runs.
 Decoding falls back to the CPU for one recording at a time, so a GPU problem never stops
 collection. A fallback the next recording recovers from is counted as information
 (`hardware_decode_fallback`), not a warning. A second fallback in a row records the
