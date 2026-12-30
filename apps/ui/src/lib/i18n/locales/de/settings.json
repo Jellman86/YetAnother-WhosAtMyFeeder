@@ -696,7 +696,30 @@
     "avatar_saving": "Wird gespeichert…",
     "avatar_too_large": "Die Datei ist größer als 8 MB. Wählen Sie ein kleineres Bild.",
     "avatar_failed": "Diese Datei lässt sich nicht als Bild verwenden. Versuchen Sie ein JPEG oder PNG.",
-    "off_status": "Die Anmeldung ist aus, daher kann jeder, der diese Adresse öffnen kann, alles sehen und jede Einstellung ändern."
+    "off_status": "Die Anmeldung ist aus, daher kann jeder, der diese Adresse öffnen kann, alles sehen und jede Einstellung ändern.",
+    "recovery_email": "Wiederherstellungs-E-Mail",
+    "recovery_email_desc": "Adresse, an die Links zum Zurücksetzen des Passworts gesendet werden. Leer lassen, um nur die manuelle Wiederherstellung auf dem Server zu nutzen.",
+    "recovery_email_placeholder": "besitzer@example.com",
+    "recovery_email_ready": "Bereit, Links zum Zurücksetzen über Ihren eingerichteten E-Mail-Kanal zu senden.",
+    "recovery_email_needs_email": "Zum Senden von E-Mails zum Zurücksetzen richten Sie zusätzlich E-Mail unter Einstellungen → Benachrichtigungen ein und schalten es ein. Die manuelle Wiederherstellung über config.json bleibt verfügbar.",
+    "sso_title": "Einzelanmeldung (Google & GitHub)",
+    "sso_intro": "Standardmäßig aus. Nur unten ausdrücklich aufgeführte Konten mit bestätigter E-Mail-Adresse oder Anbieter-ID können sich als Besitzer anmelden. Die Anmeldung per Passwort bleibt als Rückfalloption aktiv.",
+    "sso_callback_url": "Autorisierte Weiterleitungs-URI",
+    "sso_google_enabled": "Mit Google anmelden",
+    "sso_google_enabled_desc": "Aufgeführten Google-Konten die Anmeldung als Besitzer erlauben.",
+    "sso_google_client_id": "Google-Client-ID",
+    "sso_google_client_secret": "Google-Client-Secret",
+    "sso_google_allowed": "Zugelassene Google-Konten",
+    "sso_google_allowed_desc": "Erforderlich. Kommagetrennte bestätigte Google-E-Mail-Adressen oder Google-Subjekt-IDs (sub:123456). Alle anderen Konten werden abgewiesen.",
+    "sso_google_allowed_placeholder": "besitzer@example.com, sub:123456789",
+    "sso_github_enabled": "Mit GitHub anmelden",
+    "sso_github_enabled_desc": "Aufgeführten GitHub-Konten die Anmeldung als Besitzer erlauben.",
+    "sso_github_client_id": "GitHub-Client-ID",
+    "sso_github_client_secret": "GitHub-Client-Secret",
+    "sso_github_allowed": "Zugelassene GitHub-Konten",
+    "sso_github_allowed_desc": "Erforderlich. Kommagetrennte bestätigte GitHub-E-Mail-Adressen oder numerische Benutzer-IDs (id:123456). Benutzernamen allein werden nicht akzeptiert.",
+    "sso_github_allowed_placeholder": "besitzer@example.com, id:123456",
+    "sso_needs_base_url": "Legen Sie Ihre Adresse der Instanz unter Einstellungen → Benachrichtigungen (oder die Basis-URL für Freigabelinks unter Öffentlicher Zugriff) fest, bevor Sie die Einzelanmeldung einschalten."
   },
   "public_access": {
     "title": "Öffentlicher Zugriff",
@@ -1796,7 +1819,16 @@
     "refused": "Nicht angenommen: {reason}. Ändern Sie den Wert und speichern Sie erneut.",
     "out_of_range": "Geben Sie einen Wert von {min} bis {max} ein.",
     "out_of_range_percent": "Geben Sie einen Wert von {min} % bis {max} % ein.",
-    "refill_topic": "Verwenden Sie genau ein Thema ohne # oder +, das nicht mit $ beginnt und kein Frigate- oder BirdNET-Go-Thema ist, zum Beispiel yawamf/refill."
+    "refill_topic": "Verwenden Sie genau ein Thema ohne # oder +, das nicht mit $ beginnt und kein Frigate- oder BirdNET-Go-Thema ist, zum Beispiel yawamf/refill.",
+    "auth_recovery_email": "Geben Sie eine gültige E-Mail-Adresse ein oder lassen Sie das Feld leer.",
+    "auth_sso_google_client_id": "Geben Sie Ihre Google-OAuth-Client-ID ein, bevor Sie die Anmeldung mit Google einschalten.",
+    "auth_sso_google_client_secret": "Geben Sie Ihr Google-OAuth-Client-Secret ein, bevor Sie die Anmeldung mit Google einschalten.",
+    "auth_sso_google_allowed_identities": "Geben Sie mindestens eine bestätigte Google-E-Mail-Adresse oder sub:<id> ein.",
+    "auth_sso_github_client_id": "Geben Sie Ihre GitHub-OAuth-Client-ID ein, bevor Sie die Anmeldung mit GitHub einschalten.",
+    "auth_sso_github_client_secret": "Geben Sie Ihr GitHub-OAuth-Client-Secret ein, bevor Sie die Anmeldung mit GitHub einschalten.",
+    "auth_sso_github_allowed_identities": "Geben Sie mindestens eine bestätigte GitHub-E-Mail-Adresse oder id:<nummer> ein.",
+    "auth_sso_google_enabled": "Legen Sie eine Adresse der Instanz unter Einstellungen → Benachrichtigungen fest, bevor Sie die Anmeldung mit Google einschalten.",
+    "auth_sso_github_enabled": "Legen Sie eine Adresse der Instanz unter Einstellungen → Benachrichtigungen fest, bevor Sie die Anmeldung mit GitHub einschalten."
   },
   "secret_fields": {
     "mqtt_password": "MQTT-Passwort",
@@ -1814,7 +1846,9 @@
     "notifications_telegram_chat_id": "Telegram-Chat-ID",
     "notifications_email_gmail_client_secret": "Gmail-Client-Secret",
     "notifications_email_outlook_client_secret": "Outlook-Client-Secret",
-    "notifications_email_smtp_password": "SMTP-Passwort"
+    "notifications_email_smtp_password": "SMTP-Passwort",
+    "auth_sso_google_client_secret": "Google-SSO-Client-Secret",
+    "auth_sso_github_client_secret": "GitHub-SSO-Client-Secret"
   },
   "models": {
     "testing_open": "Modellbewertung öffnen",

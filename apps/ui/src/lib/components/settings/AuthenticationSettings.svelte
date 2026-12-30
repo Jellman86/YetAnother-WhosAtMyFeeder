@@ -60,6 +60,19 @@
         authHasPassword = $bindable(false),
         authPassword = $bindable(''),
         authPasswordConfirm = $bindable(''),
+        authRecoveryEmail = $bindable(''),
+        passwordResetEmailReady = false,
+        authSsoGoogleEnabled = $bindable(false),
+        authSsoGoogleClientId = $bindable(''),
+        authSsoGoogleClientSecret = $bindable(''),
+        authSsoGoogleClientSecretSaved = $bindable(false),
+        authSsoGoogleAllowedIdentities = $bindable(''),
+        authSsoGithubEnabled = $bindable(false),
+        authSsoGithubClientId = $bindable(''),
+        authSsoGithubClientSecret = $bindable(''),
+        authSsoGithubClientSecretSaved = $bindable(false),
+        authSsoGithubAllowedIdentities = $bindable(''),
+        ssoBaseUrl = '',
         authSessionExpiryHours = $bindable(168),
         trustedProxyHosts = $bindable<string[]>([]),
         trustedProxyHostsSuggested = $bindable(false),
@@ -88,6 +101,19 @@
         authHasPassword: boolean;
         authPassword: string;
         authPasswordConfirm: string;
+        authRecoveryEmail: string;
+        passwordResetEmailReady?: boolean;
+        authSsoGoogleEnabled: boolean;
+        authSsoGoogleClientId: string;
+        authSsoGoogleClientSecret: string;
+        authSsoGoogleClientSecretSaved: boolean;
+        authSsoGoogleAllowedIdentities: string;
+        authSsoGithubEnabled: boolean;
+        authSsoGithubClientId: string;
+        authSsoGithubClientSecret: string;
+        authSsoGithubClientSecretSaved: boolean;
+        authSsoGithubAllowedIdentities: string;
+        ssoBaseUrl?: string;
         authSessionExpiryHours: number;
         trustedProxyHosts: string[];
         trustedProxyHostsSuggested: boolean;
@@ -153,6 +179,13 @@
         }
         publicAccessMediaDaysMode = 'custom';
         publicAccessMediaHistoricalDays = capPublicDays(parseInt(v, 10));
+    }
+
+    const configuredSsoBaseUrl = $derived((ssoBaseUrl || '').trim().replace(/\/+$/, ''));
+    const hasConfiguredSsoBaseUrl = $derived(/^https?:\/\//i.test(configuredSsoBaseUrl));
+
+    function ssoCallbackUrl(provider: 'google' | 'github'): string {
+        return `${configuredSsoBaseUrl}/api/auth/sso/${provider}/callback`;
     }
 </script>
 
@@ -275,6 +308,214 @@
                 oninput={(v) => (authPasswordConfirm = v)}
             />
         </SettingsRow>
+
+        <SettingsRow
+            labelId="setting-auth-recovery-email"
+            label={$_('settings.auth.recovery_email', { default: 'Recovery email' })}
+            description={$_('settings.auth.recovery_email_desc', {
+                default: 'Where password reset links are sent when you use Forgot password on the sign-in screen. Leave blank to keep manual server recovery only.'
+            })}
+            layout="stacked"
+        >
+            <SettingsInput
+                id="auth-recovery-email"
+                field="auth_recovery_email"
+                type="email"
+                autocomplete="email"
+                value={authRecoveryEmail}
+                placeholder={$_('settings.auth.recovery_email_placeholder', { default: 'owner@example.com' })}
+                ariaLabel={$_('settings.auth.recovery_email', { default: 'Recovery email' })}
+                oninput={(v) => (authRecoveryEmail = v)}
+            />
+            {#if passwordResetEmailReady && authRecoveryEmail.trim()}
+                <p class="mt-1.5 text-xs text-status-ok" data-recovery-email-ready>
+                    {$_('settings.auth.recovery_email_ready', {
+                        default: 'Ready to send password reset links through your configured email channel.'
+                    })}
+                </p>
+            {:else}
+                <p class="mt-1.5 text-xs text-muted" data-recovery-email-needs-smtp>
+                    {$_('settings.auth.recovery_email_needs_email', {
+                        default: 'To send reset emails, also configure and turn on Email under Settings → Notifications. Manual config.json recovery remains available.'
+                    })}
+                </p>
+            {/if}
+        </SettingsRow>
+
+        <AdvancedSection
+            id="auth-sso"
+            title={$_('settings.auth.sso_title', { default: 'Single sign-in (Google & GitHub)' })}
+        >
+            <p class="text-xs text-muted">
+                {$_('settings.auth.sso_intro', {
+                    default: 'Off by default. Only accounts explicitly listed below with a verified email or provider ID can sign in as owner. Password sign-in stays enabled as your recovery fallback.'
+                })}
+            </p>
+
+            <SettingsRow
+                labelId="setting-auth-sso-google-enabled"
+                label={$_('settings.auth.sso_google_enabled', { default: 'Sign in with Google' })}
+                description={$_('settings.auth.sso_google_enabled_desc', {
+                    default: 'Allow listed Google accounts to sign in as owner.'
+                })}
+            >
+                <SettingsToggle
+                    id="auth-sso-google-enabled"
+                    checked={authSsoGoogleEnabled}
+                    labelledBy="setting-auth-sso-google-enabled"
+                    srLabel={$_('settings.auth.sso_google_enabled', { default: 'Sign in with Google' })}
+                    onchange={(v) => (authSsoGoogleEnabled = v)}
+                />
+            </SettingsRow>
+
+            {#if authSsoGoogleEnabled}
+                {#if hasConfiguredSsoBaseUrl}
+                    <div class="space-y-1 text-xs text-muted">
+                        <p>{$_('settings.auth.sso_callback_url', { default: 'Authorized redirect URI' })}</p>
+                        <code class="block rounded-lg border border-line bg-surface-raised px-3 py-2 text-xs text-strong break-all select-all">
+                            {ssoCallbackUrl('google')}
+                        </code>
+                    </div>
+                {:else}
+                    <p class="rounded-lg border border-line bg-surface-raised px-3 py-2 text-xs text-body" data-sso-needs-base-url>
+                        {$_('settings.auth.sso_needs_base_url', {
+                            default: 'Set your Instance address under Settings → Notifications (or Share Link Base URL under Public access) before turning on single sign-in.'
+                        })}
+                    </p>
+                {/if}
+
+                <SettingsRow
+                    labelId="setting-auth-sso-google-client-id"
+                    label={$_('settings.auth.sso_google_client_id', { default: 'Google client ID' })}
+                    layout="stacked"
+                >
+                    <SettingsInput
+                        id="auth-sso-google-client-id"
+                        field="auth_sso_google_client_id"
+                        type="text"
+                        value={authSsoGoogleClientId}
+                        ariaLabel={$_('settings.auth.sso_google_client_id', { default: 'Google client ID' })}
+                        oninput={(v) => (authSsoGoogleClientId = v)}
+                    />
+                </SettingsRow>
+
+                <SettingsRow
+                    labelId="setting-auth-sso-google-client-secret"
+                    label={$_('settings.auth.sso_google_client_secret', { default: 'Google client secret' })}
+                    layout="stacked"
+                >
+                    <SecretInput
+                        id="auth-sso-google-client-secret"
+                        field="auth_sso_google_client_secret"
+                        value={authSsoGoogleClientSecret}
+                        saved={authSsoGoogleClientSecretSaved}
+                        ariaLabel={$_('settings.auth.sso_google_client_secret', { default: 'Google client secret' })}
+                        oninput={(v) => (authSsoGoogleClientSecret = v)}
+                    />
+                </SettingsRow>
+
+                <SettingsRow
+                    labelId="setting-auth-sso-google-allowed"
+                    label={$_('settings.auth.sso_google_allowed', { default: 'Allowed Google accounts' })}
+                    description={$_('settings.auth.sso_google_allowed_desc', {
+                        default: 'Required. Comma-separated verified Google email addresses or Google subject IDs (sub:123456). Anyone not listed is refused.'
+                    })}
+                    layout="stacked"
+                >
+                    <SettingsInput
+                        id="auth-sso-google-allowed"
+                        field="auth_sso_google_allowed_identities"
+                        type="text"
+                        value={authSsoGoogleAllowedIdentities}
+                        placeholder={$_('settings.auth.sso_google_allowed_placeholder', { default: 'owner@example.com, sub:123456789' })}
+                        ariaLabel={$_('settings.auth.sso_google_allowed', { default: 'Allowed Google accounts' })}
+                        oninput={(v) => (authSsoGoogleAllowedIdentities = v)}
+                    />
+                </SettingsRow>
+            {/if}
+
+            <SettingsRow
+                labelId="setting-auth-sso-github-enabled"
+                label={$_('settings.auth.sso_github_enabled', { default: 'Sign in with GitHub' })}
+                description={$_('settings.auth.sso_github_enabled_desc', {
+                    default: 'Allow listed GitHub accounts to sign in as owner.'
+                })}
+            >
+                <SettingsToggle
+                    id="auth-sso-github-enabled"
+                    checked={authSsoGithubEnabled}
+                    labelledBy="setting-auth-sso-github-enabled"
+                    srLabel={$_('settings.auth.sso_github_enabled', { default: 'Sign in with GitHub' })}
+                    onchange={(v) => (authSsoGithubEnabled = v)}
+                />
+            </SettingsRow>
+
+            {#if authSsoGithubEnabled}
+                {#if hasConfiguredSsoBaseUrl}
+                    <div class="space-y-1 text-xs text-muted">
+                        <p>{$_('settings.auth.sso_callback_url', { default: 'Authorized redirect URI' })}</p>
+                        <code class="block rounded-lg border border-line bg-surface-raised px-3 py-2 text-xs text-strong break-all select-all">
+                            {ssoCallbackUrl('github')}
+                        </code>
+                    </div>
+                {:else}
+                    <p class="rounded-lg border border-line bg-surface-raised px-3 py-2 text-xs text-body" data-sso-needs-base-url>
+                        {$_('settings.auth.sso_needs_base_url', {
+                            default: 'Set your Instance address under Settings → Notifications (or Share Link Base URL under Public access) before turning on single sign-in.'
+                        })}
+                    </p>
+                {/if}
+
+                <SettingsRow
+                    labelId="setting-auth-sso-github-client-id"
+                    label={$_('settings.auth.sso_github_client_id', { default: 'GitHub client ID' })}
+                    layout="stacked"
+                >
+                    <SettingsInput
+                        id="auth-sso-github-client-id"
+                        field="auth_sso_github_client_id"
+                        type="text"
+                        value={authSsoGithubClientId}
+                        ariaLabel={$_('settings.auth.sso_github_client_id', { default: 'GitHub client ID' })}
+                        oninput={(v) => (authSsoGithubClientId = v)}
+                    />
+                </SettingsRow>
+
+                <SettingsRow
+                    labelId="setting-auth-sso-github-client-secret"
+                    label={$_('settings.auth.sso_github_client_secret', { default: 'GitHub client secret' })}
+                    layout="stacked"
+                >
+                    <SecretInput
+                        id="auth-sso-github-client-secret"
+                        field="auth_sso_github_client_secret"
+                        value={authSsoGithubClientSecret}
+                        saved={authSsoGithubClientSecretSaved}
+                        ariaLabel={$_('settings.auth.sso_github_client_secret', { default: 'GitHub client secret' })}
+                        oninput={(v) => (authSsoGithubClientSecret = v)}
+                    />
+                </SettingsRow>
+
+                <SettingsRow
+                    labelId="setting-auth-sso-github-allowed"
+                    label={$_('settings.auth.sso_github_allowed', { default: 'Allowed GitHub accounts' })}
+                    description={$_('settings.auth.sso_github_allowed_desc', {
+                        default: 'Required. Comma-separated verified GitHub email addresses or numeric user IDs (id:123456). Usernames alone are not accepted.'
+                    })}
+                    layout="stacked"
+                >
+                    <SettingsInput
+                        id="auth-sso-github-allowed"
+                        field="auth_sso_github_allowed_identities"
+                        type="text"
+                        value={authSsoGithubAllowedIdentities}
+                        placeholder={$_('settings.auth.sso_github_allowed_placeholder', { default: 'owner@example.com, id:123456' })}
+                        ariaLabel={$_('settings.auth.sso_github_allowed', { default: 'Allowed GitHub accounts' })}
+                        oninput={(v) => (authSsoGithubAllowedIdentities = v)}
+                    />
+                </SettingsRow>
+            {/if}
+        </AdvancedSection>
 
         <AdvancedSection
             id="auth-session-and-proxy"

@@ -53,6 +53,39 @@ If it fails, include:
 - Port number (587 or 465)
 - Whether **Use TLS/STARTTLS** was on
 
+## Self-Service Password Reset (Email)
+
+Goal: verify end-to-end password recovery over live SMTP or Email OAuth without shell access.
+
+Checklist:
+1. Enable **Sign-in** under **Settings → Access & privacy**, set **Recovery email**, and confirm
+   Email is enabled and tested under **Settings → Notifications**.
+2. Sign out and open **Forgot password?** on the sign-in screen.
+3. Submit your owner username (or recovery email) and confirm a reset email arrives within a
+   minute containing a `#reset_token=...` link.
+4. Open the link, confirm the token is stripped from the browser address bar, and set a new
+   password matching the policy.
+5. Confirm any previously signed-in browser session is signed out and the old password no longer
+   works.
+6. Attempt to reuse the same reset link and confirm it is rejected.
+
+## Single Sign-In (Google & GitHub OAuth2)
+
+Goal: verify live Google and GitHub OAuth2 sign-in with strict owner identity binding.
+
+Checklist:
+1. Under **Settings → Access & privacy → Sign-in → Single sign-in (Google & GitHub)**, copy the
+   shown **Authorized redirect URI** into your Google Cloud Console OAuth client and/or GitHub
+   OAuth App.
+2. Enable the provider, enter the client ID and client secret, and list your verified email (or
+   `sub:<id>` for Google / `id:<numeric_id>` for GitHub) under allowed accounts, then save.
+3. Sign out and click **Sign in with Google** or **Sign in with GitHub**.
+4. Confirm an allowed account with a verified email signs in as owner, redirects cleanly without
+   exposing any JWT in the URL or browser history, and can access Settings.
+5. Test signing in with a different Google or GitHub account not in the allow-list and confirm
+   access is refused with an authorization error and no session is created.
+6. Confirm saving an unrelated setting preserves the redacted OAuth client secret (`***REDACTED***`).
+
 ## Telegram Bot API Notifications
 
 Goal: send a Telegram notification (with and without a snapshot).

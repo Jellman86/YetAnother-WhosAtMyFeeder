@@ -696,7 +696,30 @@
     "avatar_saving": "Enregistrement…",
     "avatar_too_large": "Ce fichier dépasse 8 Mo. Choisissez une image plus petite.",
     "avatar_failed": "Ce fichier ne peut pas servir d’image. Essayez un JPEG ou un PNG.",
-    "off_status": "La connexion est désactivée : quiconque peut ouvrir cette adresse peut tout voir et changer chaque réglage."
+    "off_status": "La connexion est désactivée : quiconque peut ouvrir cette adresse peut tout voir et changer chaque réglage.",
+    "recovery_email": "E-mail de récupération",
+    "recovery_email_desc": "Adresse à laquelle les liens de réinitialisation du mot de passe sont envoyés depuis l’écran de connexion. Laissez vide pour conserver uniquement la récupération manuelle sur le serveur.",
+    "recovery_email_placeholder": "owner@example.com",
+    "recovery_email_ready": "Prêt à envoyer les liens de réinitialisation via votre canal e-mail configuré.",
+    "recovery_email_needs_email": "Pour envoyer les e-mails de réinitialisation, configurez et activez aussi E-mail dans Paramètres → Notifications. La récupération manuelle via config.json reste disponible.",
+    "sso_title": "Connexion unique (Google et GitHub)",
+    "sso_intro": "Désactivée par défaut. Seuls les comptes listés ci-dessous avec une adresse e-mail vérifiée ou un identifiant de fournisseur peuvent se connecter comme propriétaire. La connexion par mot de passe reste active en secours.",
+    "sso_callback_url": "URI de redirection autorisée",
+    "sso_google_enabled": "Se connecter avec Google",
+    "sso_google_enabled_desc": "Autoriser les comptes Google listés à se connecter en tant que propriétaire.",
+    "sso_google_client_id": "ID client Google",
+    "sso_google_client_secret": "Secret client Google",
+    "sso_google_allowed": "Comptes Google autorisés",
+    "sso_google_allowed_desc": "Requis. Adresses e-mail Google vérifiées ou identifiants de sujet Google (sub:123456) séparés par des virgules. Tout autre compte est refusé.",
+    "sso_google_allowed_placeholder": "owner@example.com, sub:123456789",
+    "sso_github_enabled": "Se connecter avec GitHub",
+    "sso_github_enabled_desc": "Autoriser les comptes GitHub listés à se connecter en tant que propriétaire.",
+    "sso_github_client_id": "ID client GitHub",
+    "sso_github_client_secret": "Secret client GitHub",
+    "sso_github_allowed": "Comptes GitHub autorisés",
+    "sso_github_allowed_desc": "Requis. Adresses e-mail GitHub vérifiées ou identifiants numériques d’utilisateur (id:123456) séparés par des virgules. Les noms d’utilisateur seuls ne sont pas acceptés.",
+    "sso_github_allowed_placeholder": "owner@example.com, id:123456",
+    "sso_needs_base_url": "Définissez votre Adresse de l’instance dans Paramètres → Notifications (ou l’URL de base des liens partagés dans Accès public) avant d’activer la connexion unique."
   },
   "public_access": {
     "title": "Accès public",
@@ -1796,7 +1819,16 @@
     "refused": "Non accepté : {reason}. Modifiez la valeur et enregistrez à nouveau.",
     "out_of_range": "Saisissez une valeur de {min} à {max}.",
     "out_of_range_percent": "Saisissez une valeur de {min} % à {max} %.",
-    "refill_topic": "Utilisez un seul sujet exact sans # ni +, qui ne commence pas par $ et qui n’est pas un sujet de Frigate ou de BirdNET-Go, par exemple yawamf/refill."
+    "refill_topic": "Utilisez un seul sujet exact sans # ni +, qui ne commence pas par $ et qui n’est pas un sujet de Frigate ou de BirdNET-Go, par exemple yawamf/refill.",
+    "auth_recovery_email": "Saisissez une adresse e-mail valide ou laissez le champ vide.",
+    "auth_sso_google_client_id": "Saisissez votre ID client OAuth Google avant d’activer la connexion avec Google.",
+    "auth_sso_google_client_secret": "Saisissez votre secret client OAuth Google avant d’activer la connexion avec Google.",
+    "auth_sso_google_allowed_identities": "Saisissez au moins une adresse e-mail Google vérifiée ou sub:<id>.",
+    "auth_sso_github_client_id": "Saisissez votre ID client OAuth GitHub avant d’activer la connexion avec GitHub.",
+    "auth_sso_github_client_secret": "Saisissez votre secret client OAuth GitHub avant d’activer la connexion avec GitHub.",
+    "auth_sso_github_allowed_identities": "Saisissez au moins une adresse e-mail GitHub vérifiée ou id:<id_numérique>.",
+    "auth_sso_google_enabled": "Définissez une Adresse de l’instance dans Paramètres → Notifications avant d’activer la connexion avec Google.",
+    "auth_sso_github_enabled": "Définissez une Adresse de l’instance dans Paramètres → Notifications avant d’activer la connexion avec GitHub."
   },
   "secret_fields": {
     "mqtt_password": "Mot de passe MQTT",
@@ -1814,7 +1846,9 @@
     "notifications_telegram_chat_id": "ID du chat Telegram",
     "notifications_email_gmail_client_secret": "Secret client Gmail",
     "notifications_email_outlook_client_secret": "Secret client Outlook",
-    "notifications_email_smtp_password": "Mot de passe SMTP"
+    "notifications_email_smtp_password": "Mot de passe SMTP",
+    "auth_sso_google_client_secret": "Secret client SSO Google",
+    "auth_sso_github_client_secret": "Secret client SSO GitHub"
   },
   "models": {
     "testing_open": "Ouvrir l’évaluation des modèles",

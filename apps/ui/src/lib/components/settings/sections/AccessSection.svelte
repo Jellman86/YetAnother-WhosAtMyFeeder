@@ -17,6 +17,19 @@
         authHasPassword = $bindable(),
         authPassword = $bindable(),
         authPasswordConfirm = $bindable(),
+        authRecoveryEmail = $bindable(),
+        passwordResetEmailReady,
+        authSsoGoogleEnabled = $bindable(),
+        authSsoGoogleClientId = $bindable(),
+        authSsoGoogleClientSecret = $bindable(),
+        authSsoGoogleClientSecretSaved = $bindable(),
+        authSsoGoogleAllowedIdentities = $bindable(),
+        authSsoGithubEnabled = $bindable(),
+        authSsoGithubClientId = $bindable(),
+        authSsoGithubClientSecret = $bindable(),
+        authSsoGithubClientSecretSaved = $bindable(),
+        authSsoGithubAllowedIdentities = $bindable(),
+        ssoBaseUrl,
         authSessionExpiryHours = $bindable(),
         trustedProxyHosts = $bindable(),
         trustedProxyHostsSuggested = $bindable(),
@@ -69,6 +82,19 @@
             bind:authHasPassword
             bind:authPassword
             bind:authPasswordConfirm
+            bind:authRecoveryEmail
+            {passwordResetEmailReady}
+            bind:authSsoGoogleEnabled
+            bind:authSsoGoogleClientId
+            bind:authSsoGoogleClientSecret
+            bind:authSsoGoogleClientSecretSaved
+            bind:authSsoGoogleAllowedIdentities
+            bind:authSsoGithubEnabled
+            bind:authSsoGithubClientId
+            bind:authSsoGithubClientSecret
+            bind:authSsoGithubClientSecretSaved
+            bind:authSsoGithubAllowedIdentities
+            {ssoBaseUrl}
             bind:authSessionExpiryHours
             bind:trustedProxyHosts
             bind:trustedProxyHostsSuggested

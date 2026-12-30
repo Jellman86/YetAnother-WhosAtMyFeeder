@@ -300,13 +300,15 @@
     {
       "key": "oauth_browser",
       "group": "on_demand",
-      "what": "A provider's sign-in page opened to connect an account",
+      "what": "A provider's sign-in page opened to connect an account or sign in as owner",
       "modules": [
         "app/routers/email.py",
-        "app/routers/inaturalist.py"
+        "app/routers/inaturalist.py",
+        "app/services/sso_service.py"
       ],
       "hosts": [
         "accounts.google.com",
+        "github.com",
         "login.microsoftonline.com",
         "www.inaturalist.org"
       ]
@@ -314,14 +316,17 @@
     {
       "key": "oauth_server",
       "group": "on_demand",
-      "what": "Token exchange and refresh, and the connected Google account's address",
+      "what": "Token exchange and refresh, and reading the connected or signing-in account's verified identity",
       "modules": [
         "app/routers/email.py",
         "app/routers/inaturalist.py",
         "app/services/inaturalist_service.py",
-        "app/services/smtp_service.py"
+        "app/services/smtp_service.py",
+        "app/services/sso_service.py"
       ],
       "hosts": [
+        "api.github.com",
+        "github.com",
         "login.microsoftonline.com",
         "mail.google.com",
         "oauth2.googleapis.com",
@@ -677,6 +682,9 @@
         "app/services/ai_service.py",
         "app/services/frigate_client.py"
       ],
+      "app/routers/auth.py": [
+        "app/services/sso_service.py"
+      ],
       "app/routers/backfill.py": [
         "app/services/mqtt_service.py",
         "app/services/weather_service.py"
@@ -836,6 +844,9 @@
         "app/services/frigate_client.py",
         "app/services/notification_service.py",
         "app/services/taxonomy/taxonomy_service.py"
+      ],
+      "app/services/password_reset_service.py": [
+        "app/services/smtp_service.py"
       ],
       "app/services/provider_revalidation.py": [
         "app/services/model_manager.py"

@@ -7,6 +7,8 @@ import { authStore } from '../stores/auth.svelte';
 export const SECRET_FIELDS = [
     'mqtt_password',
     'auth_password',
+    'auth_sso_google_client_secret',
+    'auth_sso_github_client_secret',
     'birdweather_station_token',
     'ha_weather_access_token',
     'ebird_api_key',

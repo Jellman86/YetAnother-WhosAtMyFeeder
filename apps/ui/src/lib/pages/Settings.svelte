@@ -350,6 +350,17 @@
     let authHasPassword = $state(false);
     let authPassword = $state('');
     let authPasswordConfirm = $state('');
+    let authRecoveryEmail = $state('');
+    let authSsoGoogleEnabled = $state(false);
+    let authSsoGoogleClientId = $state('');
+    let authSsoGoogleClientSecret = $state('');
+    let authSsoGoogleClientSecretSaved = $state(false);
+    let authSsoGoogleAllowedIdentities = $state('');
+    let authSsoGithubEnabled = $state(false);
+    let authSsoGithubClientId = $state('');
+    let authSsoGithubClientSecret = $state('');
+    let authSsoGithubClientSecretSaved = $state(false);
+    let authSsoGithubAllowedIdentities = $state('');
     let authSessionExpiryHours = $state(168);
     let trustedProxyHosts = $state<string[]>([]);
     let trustedProxyHostsSuggested = $state(false);
@@ -409,6 +420,7 @@
     let emailFromEmail = $state('');
     let emailToEmail = $state('');
     let emailIncludeSnapshot = $state(true);
+    let emailDashboardUrl = $state('');
     let instanceUrl = $state('');
     let notifyLinkTarget = $state<NotificationLinkTarget>('yawamf');
     let emailGmailClientId = $state('');
@@ -884,6 +896,15 @@
             { field: 'telemetry_health_enabled', draft: telemetryHealthEnabled, saved: s.telemetry_health_enabled ?? false },
             { field: 'auth_enabled', draft: authEnabled, saved: s.auth_enabled ?? false },
             { field: 'auth_username', draft: authUsername, saved: s.auth_username || 'admin' },
+            { field: 'auth_recovery_email', draft: authRecoveryEmail.trim().toLowerCase(), saved: (s.auth_recovery_email || '').trim().toLowerCase() },
+            { field: 'auth_sso_google_enabled', draft: authSsoGoogleEnabled, saved: s.auth_sso_google_enabled ?? false },
+            { field: 'auth_sso_google_client_id', draft: authSsoGoogleClientId.trim(), saved: (s.auth_sso_google_client_id || '').trim() },
+            { field: 'auth_sso_google_client_secret', draft: authSsoGoogleClientSecret, saved: normalizeSecret(s.auth_sso_google_client_secret) },
+            { field: 'auth_sso_google_allowed_identities', draft: JSON.stringify(parseIdentityList(authSsoGoogleAllowedIdentities)), saved: JSON.stringify(s.auth_sso_google_allowed_identities ?? []) },
+            { field: 'auth_sso_github_enabled', draft: authSsoGithubEnabled, saved: s.auth_sso_github_enabled ?? false },
+            { field: 'auth_sso_github_client_id', draft: authSsoGithubClientId.trim(), saved: (s.auth_sso_github_client_id || '').trim() },
+            { field: 'auth_sso_github_client_secret', draft: authSsoGithubClientSecret, saved: normalizeSecret(s.auth_sso_github_client_secret) },
+            { field: 'auth_sso_github_allowed_identities', draft: JSON.stringify(parseIdentityList(authSsoGithubAllowedIdentities)), saved: JSON.stringify(s.auth_sso_github_allowed_identities ?? []) },
             { field: 'auth_session_expiry_hours', draft: authSessionExpiryHours, saved: s.auth_session_expiry_hours ?? 168 },
             { field: 'trusted_proxy_hosts', draft: JSON.stringify(effectiveTrustedProxyHosts), saved: JSON.stringify(savedTrustedProxyHosts(s.trusted_proxy_hosts)) },
             { field: 'public_access_enabled', draft: publicAccessEnabled, saved: s.public_access_enabled ?? false },
@@ -1090,6 +1111,23 @@
         typeSecrets(typed);
     }
 
+    function parseIdentityList(raw: string): string[] {
+        return raw.split(/[,;\n]+/).map((entry) => entry.trim()).filter(Boolean);
+    }
+
+    const passwordResetEmailReady = $derived(
+        emailEnabled && (emailUseOAuth
+            ? Boolean(emailOAuthProvider && emailConnectedEmail)
+            : Boolean(emailSmtpHost.trim() && emailFromEmail.trim()))
+    );
+    const ssoBaseUrl = $derived.by(() => {
+        for (const candidate of [instanceUrl, publicAccessExternalBaseUrl, emailDashboardUrl]) {
+            const trimmed = (candidate || '').trim().replace(/\/+$/, '');
+            if (/^https?:\/\//i.test(trimmed)) return trimmed;
+        }
+        return '';
+    });
+
     // The secrets typed into the form. Filling the form from the saved copy clears them, because
     // the server never sends a saved secret back.
     function typedSecrets() {
@@ -1097,6 +1135,7 @@
             mqttPassword, birdweatherStationToken, haWeatherAccessToken, ebirdApiKey, inaturalistClientId,
             inaturalistClientSecret, discordWebhook, pushoverUser, pushoverToken, telegramToken, telegramChatId,
             emailGmailClientSecret, emailOutlookClientSecret, emailSmtpPassword, authPassword, authPasswordConfirm,
+            authSsoGoogleClientSecret, authSsoGithubClientSecret,
             llmApiKey: aiDraft.llmApiKey
         };
     }
@@ -1106,6 +1145,7 @@
         mqttPassword: '', birdweatherStationToken: '', haWeatherAccessToken: '', ebirdApiKey: '', inaturalistClientId: '',
         inaturalistClientSecret: '', discordWebhook: '', pushoverUser: '', pushoverToken: '', telegramToken: '', telegramChatId: '',
         emailGmailClientSecret: '', emailOutlookClientSecret: '', emailSmtpPassword: '', authPassword: '', authPasswordConfirm: '',
+        authSsoGoogleClientSecret: '', authSsoGithubClientSecret: '',
         llmApiKey: ''
     };
 
@@ -1113,7 +1153,8 @@
         ({
             mqttPassword, birdweatherStationToken, haWeatherAccessToken, ebirdApiKey, inaturalistClientId,
             inaturalistClientSecret, discordWebhook, pushoverUser, pushoverToken, telegramToken, telegramChatId,
-            emailGmailClientSecret, emailOutlookClientSecret, emailSmtpPassword, authPassword, authPasswordConfirm
+            emailGmailClientSecret, emailOutlookClientSecret, emailSmtpPassword, authPassword, authPasswordConfirm,
+            authSsoGoogleClientSecret, authSsoGithubClientSecret
         } = typed);
         if (typed.llmApiKey) aiDraft = editAiDraft(aiDraft, { llmApiKey: typed.llmApiKey });
     }
@@ -2981,6 +3022,31 @@
         authHasPassword = settings.auth_has_password ?? false;
         authPassword = '';
         authPasswordConfirm = '';
+        authRecoveryEmail = settings.auth_recovery_email ?? '';
+        authSsoGoogleEnabled = settings.auth_sso_google_enabled ?? false;
+        authSsoGoogleClientId = settings.auth_sso_google_client_id ?? '';
+        if (settings.auth_sso_google_client_secret === '***REDACTED***') {
+            authSsoGoogleClientSecretSaved = true;
+            authSsoGoogleClientSecret = '';
+        } else {
+            authSsoGoogleClientSecretSaved = false;
+            authSsoGoogleClientSecret = settings.auth_sso_google_client_secret || '';
+        }
+        authSsoGoogleAllowedIdentities = Array.isArray(settings.auth_sso_google_allowed_identities)
+            ? settings.auth_sso_google_allowed_identities.join(', ')
+            : '';
+        authSsoGithubEnabled = settings.auth_sso_github_enabled ?? false;
+        authSsoGithubClientId = settings.auth_sso_github_client_id ?? '';
+        if (settings.auth_sso_github_client_secret === '***REDACTED***') {
+            authSsoGithubClientSecretSaved = true;
+            authSsoGithubClientSecret = '';
+        } else {
+            authSsoGithubClientSecretSaved = false;
+            authSsoGithubClientSecret = settings.auth_sso_github_client_secret || '';
+        }
+        authSsoGithubAllowedIdentities = Array.isArray(settings.auth_sso_github_allowed_identities)
+            ? settings.auth_sso_github_allowed_identities.join(', ')
+            : '';
         authSessionExpiryHours = settings.auth_session_expiry_hours ?? 168;
         const proxyHosts = savedTrustedProxyHosts(settings.trusted_proxy_hosts);
         const proxyHostsDefault = proxyHosts.length === 1 && proxyHosts[0] === '*';
@@ -3086,6 +3152,7 @@
         emailFromEmail = settings.notifications_email_from_email || '';
         emailToEmail = settings.notifications_email_to_email || '';
         emailIncludeSnapshot = settings.notifications_email_include_snapshot ?? true;
+        emailDashboardUrl = settings.notifications_email_dashboard_url || '';
         instanceUrl = settings.notifications_instance_url || '';
         notifyLinkTarget = settings.notifications_link_target ?? 'yawamf';
 
@@ -3405,6 +3472,15 @@
             auth_enabled: authEnabled,
             auth_username: authUsername,
             auth_password: authPassword || undefined,
+            auth_recovery_email: authRecoveryEmail.trim() || null,
+            auth_sso_google_enabled: authSsoGoogleEnabled,
+            auth_sso_google_client_id: authSsoGoogleClientId.trim() || null,
+            auth_sso_google_client_secret: authSsoGoogleClientSecret || undefined,
+            auth_sso_google_allowed_identities: parseIdentityList(authSsoGoogleAllowedIdentities),
+            auth_sso_github_enabled: authSsoGithubEnabled,
+            auth_sso_github_client_id: authSsoGithubClientId.trim() || null,
+            auth_sso_github_client_secret: authSsoGithubClientSecret || undefined,
+            auth_sso_github_allowed_identities: parseIdentityList(authSsoGithubAllowedIdentities),
             auth_session_expiry_hours: authSessionExpiryHours,
             trusted_proxy_hosts: effectiveTrustedProxyHosts,
             public_access_enabled: publicAccessEnabled,
@@ -4096,6 +4172,19 @@
                 bind:authHasPassword
                 bind:authPassword
                 bind:authPasswordConfirm
+                bind:authRecoveryEmail
+                {passwordResetEmailReady}
+                bind:authSsoGoogleEnabled
+                bind:authSsoGoogleClientId
+                bind:authSsoGoogleClientSecret
+                bind:authSsoGoogleClientSecretSaved
+                bind:authSsoGoogleAllowedIdentities
+                bind:authSsoGithubEnabled
+                bind:authSsoGithubClientId
+                bind:authSsoGithubClientSecret
+                bind:authSsoGithubClientSecretSaved
+                bind:authSsoGithubAllowedIdentities
+                {ssoBaseUrl}
                 bind:authSessionExpiryHours
                 bind:trustedProxyHosts
                 bind:trustedProxyHostsSuggested

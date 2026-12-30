@@ -696,7 +696,30 @@
     "avatar_saving": "Salvando…",
     "avatar_too_large": "O arquivo tem mais de 8 MB. Escolha uma imagem menor.",
     "avatar_failed": "Esse arquivo não pôde ser usado como imagem. Tente um JPEG ou PNG.",
-    "off_status": "O login está desligado, então qualquer pessoa que abra este endereço pode ver tudo e mudar todas as configurações."
+    "off_status": "O login está desligado, então qualquer pessoa que abra este endereço pode ver tudo e mudar todas as configurações.",
+    "recovery_email": "E-mail de recuperação",
+    "recovery_email_desc": "Endereço para o qual os links de redefinição de senha são enviados na tela de login. Deixe em branco para manter apenas a recuperação manual no servidor.",
+    "recovery_email_placeholder": "owner@example.com",
+    "recovery_email_ready": "Pronto para enviar links de redefinição de senha pelo canal de e-mail configurado.",
+    "recovery_email_needs_email": "Para enviar e-mails de redefinição, configure e ative também E-mail em Configurações → Notificações. A recuperação manual via config.json continua disponível.",
+    "sso_title": "Login único (Google e GitHub)",
+    "sso_intro": "Desativado por padrão. Apenas contas listadas abaixo com e-mail verificado ou ID do provedor podem entrar como proprietário. O login com senha permanece ativo como alternativa de recuperação.",
+    "sso_callback_url": "URI de redirecionamento autorizado",
+    "sso_google_enabled": "Entrar com o Google",
+    "sso_google_enabled_desc": "Permitir que as contas Google listadas entrem como proprietário.",
+    "sso_google_client_id": "ID de cliente do Google",
+    "sso_google_client_secret": "Segredo de cliente do Google",
+    "sso_google_allowed": "Contas Google permitidas",
+    "sso_google_allowed_desc": "Obrigatório. Endereços de e-mail Google verificados ou IDs de assunto do Google (sub:123456) separados por vírgula. Qualquer outra conta é recusada.",
+    "sso_google_allowed_placeholder": "owner@example.com, sub:123456789",
+    "sso_github_enabled": "Entrar com o GitHub",
+    "sso_github_enabled_desc": "Permitir que as contas GitHub listadas entrem como proprietário.",
+    "sso_github_client_id": "ID de cliente do GitHub",
+    "sso_github_client_secret": "Segredo de cliente do GitHub",
+    "sso_github_allowed": "Contas GitHub permitidas",
+    "sso_github_allowed_desc": "Obrigatório. Endereços de e-mail GitHub verificados ou IDs numéricos de usuário (id:123456) separados por vírgula. Nomes de usuário sozinhos não são aceitos.",
+    "sso_github_allowed_placeholder": "owner@example.com, id:123456",
+    "sso_needs_base_url": "Defina seu Endereço da instância em Configurações → Notificações (ou a URL base de links compartilhados em Acesso público) antes de ativar o login único."
   },
   "public_access": {
     "title": "Acesso público",
@@ -1796,7 +1819,16 @@
     "refused": "Não aceito: {reason}. Altere o valor e salve novamente.",
     "out_of_range": "Digite um valor de {min} a {max}.",
     "out_of_range_percent": "Digite um valor de {min}% a {max}%.",
-    "refill_topic": "Use um único tópico exato sem # nem +, que não comece com $ e não seja um tópico do Frigate ou do BirdNET-Go, por exemplo yawamf/refill."
+    "refill_topic": "Use um único tópico exato sem # nem +, que não comece com $ e não seja um tópico do Frigate ou do BirdNET-Go, por exemplo yawamf/refill.",
+    "auth_recovery_email": "Digite um endereço de e-mail válido ou deixe o campo em branco.",
+    "auth_sso_google_client_id": "Digite o ID de cliente OAuth do Google antes de ativar Entrar com o Google.",
+    "auth_sso_google_client_secret": "Digite o segredo de cliente OAuth do Google antes de ativar Entrar com o Google.",
+    "auth_sso_google_allowed_identities": "Digite pelo menos um e-mail Google verificado ou sub:<id>.",
+    "auth_sso_github_client_id": "Digite o ID de cliente OAuth do GitHub antes de ativar Entrar com o GitHub.",
+    "auth_sso_github_client_secret": "Digite o segredo de cliente OAuth do GitHub antes de ativar Entrar com o GitHub.",
+    "auth_sso_github_allowed_identities": "Digite pelo menos um e-mail GitHub verificado ou id:<id_numérico>.",
+    "auth_sso_google_enabled": "Defina um Endereço da instância em Configurações → Notificações antes de ativar Entrar com o Google.",
+    "auth_sso_github_enabled": "Defina um Endereço da instância em Configurações → Notificações antes de ativar Entrar com o GitHub."
   },
   "secret_fields": {
     "mqtt_password": "Senha do MQTT",
@@ -1814,7 +1846,9 @@
     "notifications_telegram_chat_id": "ID do chat do Telegram",
     "notifications_email_gmail_client_secret": "Segredo de cliente do Gmail",
     "notifications_email_outlook_client_secret": "Segredo de cliente do Outlook",
-    "notifications_email_smtp_password": "Senha SMTP"
+    "notifications_email_smtp_password": "Senha SMTP",
+    "auth_sso_google_client_secret": "Segredo de cliente SSO do Google",
+    "auth_sso_github_client_secret": "Segredo de cliente SSO do GitHub"
   },
   "models": {
     "testing_open": "Abrir a avaliação de modelos",

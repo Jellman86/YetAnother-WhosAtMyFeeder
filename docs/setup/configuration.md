@@ -509,9 +509,13 @@ Who can reach YA-WAMF, and what a visitor can see.
 
 ![Settings → Access & privacy: the Sign-in card switched on, with the profile picture, the owner user name and the new password fields, then Public access switched off](../images/settings-security.png)
 
-- **Sign-in:** turn on sign-in, set the **Owner user name** and password, and choose the
-  **Session expiry (hours)** under **Session & reverse proxy**. Saved passwords display as `***REDACTED***` and are preserved when you
-  save other settings.
+- **Sign-in:** turn on sign-in, set the **Owner user name**, password, and optional
+  **Recovery email** (for self-service password reset through your configured Email notification
+  channel), and choose the **Session expiry (hours)** under **Session & reverse proxy**. Under
+  **Single sign-in (Google & GitHub)** you can optionally enable OAuth2 owner sign-in with an
+  explicit allow-list of verified emails or provider IDs (`sub:<id>` for Google, `id:<numeric_id>`
+  for GitHub). Saved passwords and OAuth client secrets display as `***REDACTED***` and are
+  preserved when you save other settings.
 - **Public access:** a read-only, rate-limited guest view. **Show camera names**, **Share
   audio with guests**, **Share photographs with guests**, and **Share video with guests** are separate switches, all enforced at
   the server. You also choose how far back the public history reaches. Public history and

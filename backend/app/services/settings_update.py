@@ -19,9 +19,14 @@ from app.config_models import (
     normalize_crop_source_override,
 )
 from app.services.bird_model_region_resolver import normalize_bird_model_region
-from app.services.notification_links import public_base
+from app.services.notification_links import configured_public_base, public_base
 from app.services.second_opinion_policy import canonical_model_id, models_are_same, normalize_secondary_model_id
 from app.services.refill_mqtt import normalize_refill_topic, reserved_mqtt_topics
+from app.services.sso_policy import (
+    normalize_recovery_email,
+    normalize_sso_identities,
+    sso_access_revoked,
+)
 from app.utils.blocked_species import apply_blocked_list_edits, blocked_label_identity, blocked_species_identity
 
 if TYPE_CHECKING:
@@ -618,6 +623,105 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
 
     if "auth_session_expiry_hours" in fields_set and update.auth_session_expiry_hours is not None:
         candidate.auth.session_expiry_hours = update.auth_session_expiry_hours
+    if "auth_recovery_email" in fields_set:
+        try:
+            normalized_recovery = normalize_recovery_email(update.auth_recovery_email)
+        except ValueError as exc:
+            raise field_rejected("auth_recovery_email", str(exc)) from exc
+        if candidate.auth.recovery_email != normalized_recovery:
+            audit_events.append(
+                (
+                    "AUTH_AUDIT: Recovery email updated",
+                    {
+                        "event_type": "recovery_email_updated",
+                        "configured": bool(normalized_recovery),
+                        "changed_by": username,
+                    },
+                )
+            )
+        candidate.auth.recovery_email = normalized_recovery
+
+    if "auth_sso_google_enabled" in fields_set and update.auth_sso_google_enabled is not None:
+        if candidate.auth.sso_google_enabled != update.auth_sso_google_enabled:
+            audit_events.append(
+                (
+                    "AUTH_AUDIT: Google SSO toggled",
+                    {
+                        "event_type": "sso_toggled",
+                        "provider": "google",
+                        "enabled": update.auth_sso_google_enabled,
+                        "changed_by": username,
+                    },
+                )
+            )
+        candidate.auth.sso_google_enabled = update.auth_sso_google_enabled
+    if "auth_sso_google_client_id" in fields_set:
+        candidate.auth.sso_google_client_id = (update.auth_sso_google_client_id or "").strip() or None
+    if "auth_sso_google_client_secret" in fields_set and should_update_secret(update.auth_sso_google_client_secret):
+        candidate.auth.sso_google_client_secret = (update.auth_sso_google_client_secret or "").strip() or None
+    if "auth_sso_google_allowed_identities" in fields_set:
+        try:
+            candidate.auth.sso_google_allowed_identities = normalize_sso_identities(
+                "google", update.auth_sso_google_allowed_identities
+            )
+        except ValueError as exc:
+            raise field_rejected("auth_sso_google_allowed_identities", str(exc)) from exc
+
+    if "auth_sso_github_enabled" in fields_set and update.auth_sso_github_enabled is not None:
+        if candidate.auth.sso_github_enabled != update.auth_sso_github_enabled:
+            audit_events.append(
+                (
+                    "AUTH_AUDIT: GitHub SSO toggled",
+                    {
+                        "event_type": "sso_toggled",
+                        "provider": "github",
+                        "enabled": update.auth_sso_github_enabled,
+                        "changed_by": username,
+                    },
+                )
+            )
+        candidate.auth.sso_github_enabled = update.auth_sso_github_enabled
+    if "auth_sso_github_client_id" in fields_set:
+        candidate.auth.sso_github_client_id = (update.auth_sso_github_client_id or "").strip() or None
+    if "auth_sso_github_client_secret" in fields_set and should_update_secret(update.auth_sso_github_client_secret):
+        candidate.auth.sso_github_client_secret = (update.auth_sso_github_client_secret or "").strip() or None
+    if "auth_sso_github_allowed_identities" in fields_set:
+        try:
+            candidate.auth.sso_github_allowed_identities = normalize_sso_identities(
+                "github", update.auth_sso_github_allowed_identities
+            )
+        except ValueError as exc:
+            raise field_rejected("auth_sso_github_allowed_identities", str(exc)) from exc
+
+    # Fail closed: enabling an SSO provider requires a configured public base URL,
+    # OAuth credentials, and at least one allowed owner identity.
+    # Base URL fields (notifications_instance_url / public_access_external_base_url) may appear
+    # later in prepare_update, so evaluate them after all fields are staged below.
+    if candidate.auth.sso_google_enabled:
+        if not (candidate.auth.sso_google_client_id or "").strip():
+            raise field_rejected("auth_sso_google_client_id", "Google client ID is required when Google SSO is enabled")
+        if not (candidate.auth.sso_google_client_secret or "").strip():
+            raise field_rejected(
+                "auth_sso_google_client_secret", "Google client secret is required when Google SSO is enabled"
+            )
+        if not candidate.auth.sso_google_allowed_identities:
+            raise field_rejected(
+                "auth_sso_google_allowed_identities",
+                "Add at least one verified Google email or sub:<id> before enabling Google SSO",
+            )
+    if candidate.auth.sso_github_enabled:
+        if not (candidate.auth.sso_github_client_id or "").strip():
+            raise field_rejected("auth_sso_github_client_id", "GitHub client ID is required when GitHub SSO is enabled")
+        if not (candidate.auth.sso_github_client_secret or "").strip():
+            raise field_rejected(
+                "auth_sso_github_client_secret", "GitHub client secret is required when GitHub SSO is enabled"
+            )
+        if not candidate.auth.sso_github_allowed_identities:
+            raise field_rejected(
+                "auth_sso_github_allowed_identities",
+                "Add at least one verified GitHub email or id:<numeric_id> before enabling GitHub SSO",
+            )
+
     if "trusted_proxy_hosts" in fields_set and update.trusted_proxy_hosts is not None:
         candidate.system.trusted_proxy_hosts = update.trusted_proxy_hosts
     if "beta_garden_animals" in fields_set and update.beta_garden_animals is not None:
@@ -842,6 +946,20 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
     if update.species_info_source:
         candidate.species_info_source = update.species_info_source
 
+    # Enforce configured public base URL after notifications_instance_url and
+    # public_access_external_base_url have both been staged on candidate.
+    sso_base = configured_public_base(candidate.notifications, candidate.public_access.external_base_url)
+    if candidate.auth.sso_google_enabled and not sso_base:
+        raise field_rejected(
+            "auth_sso_google_enabled",
+            "Set a public instance URL before enabling Google SSO",
+        )
+    if candidate.auth.sso_github_enabled and not sso_base:
+        raise field_rejected(
+            "auth_sso_github_enabled",
+            "Set a public instance URL before enabling GitHub SSO",
+        )
+
     return PreparedSettings(
         candidate, inference_provider_changed, execution_mode_changed, ebird_naming_changed, audit_events
     )
@@ -871,10 +989,15 @@ async def apply_update(current: Settings, candidate: Settings) -> None:
     credentials_changed = any(
         getattr(current.auth, field) != getattr(candidate.auth, field)
         for field in ("enabled", "username", "password_hash")
-    )
+    ) or sso_access_revoked(current.auth, candidate.auth)
+    reset_tokens_invalidated = credentials_changed or (current.auth.recovery_email != candidate.auth.recovery_email)
     candidate.auth.session_version = current.auth.session_version + int(credentials_changed)
     await candidate.save()
     publish_settings(current, candidate)
+    if reset_tokens_invalidated:
+        from app.services.password_reset_service import invalidate_outstanding_reset_tokens
+
+        await invalidate_outstanding_reset_tokens()
 
 
 async def persist_alongside(current: Settings, candidate: Settings, commit: Callable[[], Awaitable[None]]) -> None:

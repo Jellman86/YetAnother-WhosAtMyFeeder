@@ -132,13 +132,46 @@ curl -N "http://localhost:9852/api/sse?ticket=$TICKET"
 
 ### Auth status
 
-- `GET /api/auth/status`: returns auth/public-access capability flags used by the frontend.
-  For the owner it also carries `avatar_version` (null without a profile picture).
+- `GET /api/auth/status`: returns auth/public-access capability flags used by the frontend,
+  including `password_reset_available` (true only when auth, Email notifications, and a recovery
+  email are configured) and `sso_providers` (list of configured and enabled SSO providers:
+  `google`, `github`). For the owner it also carries `avatar_version` (null without a profile
+  picture).
 - `GET /api/auth/avatar` (owner): the profile picture, a 256 px square JPEG; 404 without one.
 - `PUT /api/auth/avatar` (owner, multipart `image`): replaces it. The upload is decoded, turned
   upright, centre-cropped and re-encoded, so no metadata (location included) is kept; 400 for a
   file that is not an image, 413 above 8 MB or 40 megapixels. Returns `avatar_version`.
 - `DELETE /api/auth/avatar` (owner): removes it; the account shows its initial again.
+
+### Password reset and OAuth2 SSO
+
+- `POST /api/auth/password-reset/request` (unauthenticated, rate-limited `3/minute`, `10/hour`):
+  accepts `{"identifier": "<username or recovery email>"}`. Always returns a uniform `200` message
+  immediately without revealing whether the account exists or whether email is configured; matching
+  and email dispatch run in a background task with a 60-second per-account cooldown. When the
+  identifier matches the owner and Email notifications plus `auth.recovery_email` are configured,
+  emails a 15-minute single-use token (stored in SQLite only as its SHA-256 hash, bound to the
+  current `session_version`). A clickable link is included only when a configured public base URL
+  (`notifications.instance_url`, `public_access.external_base_url`, or
+  `notifications.email.dashboard_url`) is set; otherwise a code-only email is sent with no URL.
+- `POST /api/auth/password-reset/confirm` (unauthenticated, rate-limited `5/minute`, `20/hour`):
+  accepts `{"token": "...", "new_password": "..."}`. Enforces the owner password policy (`422` on
+  violation), atomically consumes a valid unexpired token matching the current `session_version`
+  (`400` on invalid, expired, superseded, or reused token), updates the password hash, and revokes
+  all prior owner sessions.
+- `GET /api/auth/sso/{provider}/authorize` (`google` or `github`, unauthenticated, rate-limited):
+  returns `{"authorization_url": "..."}` with PKCE S256 and random CSRF `state`, and sets a
+  short-lived `HttpOnly` browser nonce cookie (`yawamf_sso_nonce`). Returns `400` if the provider
+  is disabled, missing credentials or an allow-list, or no configured public base URL is set.
+- `GET /api/auth/sso/{provider}/callback` (browser redirect from Google or GitHub): validates the
+  CSRF `state`, browser nonce cookie, and `session_version`, exchanges the authorization code with
+  PKCE, re-checks provider readiness, `session_version`, and `auth.sso_<provider>_allowed_identities`
+  after the provider exchange, and redirects back to `/#sso_code=...` (or `/#sso_error=<slug>` on
+  failure) with a 60-second single-use cookie-bound exchange code.
+- `POST /api/auth/sso/exchange` (unauthenticated, cookie-bound): accepts `{"code": "..."}` together
+  with the `yawamf_sso_exchange` cookie set by the callback, re-verifies provider readiness,
+  `session_version`, and allow-list membership, consumes the one-time code, sets the media session
+  cookie, and returns the owner bearer JWT (`LoginResponse`).
 
 ## Health, Readiness, Version, Streaming
 
@@ -274,6 +307,11 @@ This is the current route map (grouped). Use OpenAPI for full schemas.
   succeeds, later calls are rejected and authentication changes use the owner-only
   Settings API.
 - `POST /api/auth/logout`
+- `POST /api/auth/password-reset/request`
+- `POST /api/auth/password-reset/confirm`
+- `GET /api/auth/sso/{provider}/authorize`
+- `GET /api/auth/sso/{provider}/callback`
+- `POST /api/auth/sso/exchange`
 - `POST /api/auth/stream-ticket` (owner): single-use, 60-second ticket that opens `GET /api/sse`; see [Stream ticket](#stream-ticket).
 - `POST /api/auth/session-cookie` (owner, Bearer only): sets the media session cookie for an already-signed-in browser; see [Session cookie for media](#session-cookie-for-media).
 

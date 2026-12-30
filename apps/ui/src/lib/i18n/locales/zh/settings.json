@@ -696,7 +696,30 @@
     "avatar_saving": "正在保存…",
     "avatar_too_large": "文件超过 8 MB，请选择更小的图片。",
     "avatar_failed": "这个文件无法用作图片，请试试 JPEG 或 PNG。",
-    "off_status": "登录已关闭，因此任何能打开此地址的人都可以查看全部内容并更改所有设置。"
+    "off_status": "登录已关闭，因此任何能打开此地址的人都可以查看全部内容并更改所有设置。",
+    "recovery_email": "恢复邮箱",
+    "recovery_email_desc": "在登录界面使用忘记密码时接收重置链接的邮箱地址。留空则仅保留服务器手动恢复方式。",
+    "recovery_email_placeholder": "owner@example.com",
+    "recovery_email_ready": "已就绪，将通过已配置的邮件通道发送密码重置链接。",
+    "recovery_email_needs_email": "要发送重置邮件，还请在设置 → 通知中配置并启用邮件。通过 config.json 手动恢复仍可使用。",
+    "sso_title": "单点登录（Google 与 GitHub）",
+    "sso_intro": "默认关闭。只有下方明确列出且邮箱已验证或具有服务商 ID 的账户才能作为所有者登录。密码登录仍保持启用以作备用恢复。",
+    "sso_callback_url": "授权重定向 URI",
+    "sso_google_enabled": "使用 Google 登录",
+    "sso_google_enabled_desc": "允许列出的 Google 账户作为所有者登录。",
+    "sso_google_client_id": "Google 客户端 ID",
+    "sso_google_client_secret": "Google 客户端密钥",
+    "sso_google_allowed": "允许的 Google 账户",
+    "sso_google_allowed_desc": "必填。用逗号分隔已验证的 Google 邮箱地址或 Google 主题 ID（sub:123456）。未列出的账户将被拒绝。",
+    "sso_google_allowed_placeholder": "owner@example.com, sub:123456789",
+    "sso_github_enabled": "使用 GitHub 登录",
+    "sso_github_enabled_desc": "允许列出的 GitHub 账户作为所有者登录。",
+    "sso_github_client_id": "GitHub 客户端 ID",
+    "sso_github_client_secret": "GitHub 客户端密钥",
+    "sso_github_allowed": "允许的 GitHub 账户",
+    "sso_github_allowed_desc": "必填。用逗号分隔已验证的 GitHub 邮箱地址或数字用户 ID（id:123456）。仅填写用户名不会被接受。",
+    "sso_github_allowed_placeholder": "owner@example.com, id:123456",
+    "sso_needs_base_url": "开启单点登录前，请先在设置 → 通知中设置实例地址（或在公开访问中设置共享链接基础 URL）。"
   },
   "public_access": {
     "title": "公开访问",
@@ -1796,7 +1819,16 @@
     "refused": "未被接受：{reason}。请修改该值后再次保存。",
     "out_of_range": "请输入 {min} 到 {max} 之间的值。",
     "out_of_range_percent": "请输入 {min}% 到 {max}% 之间的值。",
-    "refill_topic": "请使用一个确切的主题，不含 # 或 +，不以 $ 开头，也不是 Frigate 或 BirdNET-Go 的主题，例如 yawamf/refill。"
+    "refill_topic": "请使用一个确切的主题，不含 # 或 +，不以 $ 开头，也不是 Frigate 或 BirdNET-Go 的主题，例如 yawamf/refill。",
+    "auth_recovery_email": "请输入有效的邮箱地址，或将此字段留空。",
+    "auth_sso_google_client_id": "开启使用 Google 登录前请先输入 Google OAuth 客户端 ID。",
+    "auth_sso_google_client_secret": "开启使用 Google 登录前请先输入 Google OAuth 客户端密钥。",
+    "auth_sso_google_allowed_identities": "请至少输入一个已验证的 Google 邮箱地址或 sub:<id>。",
+    "auth_sso_github_client_id": "开启使用 GitHub 登录前请先输入 GitHub OAuth 客户端 ID。",
+    "auth_sso_github_client_secret": "开启使用 GitHub 登录前请先输入 GitHub OAuth 客户端密钥。",
+    "auth_sso_github_allowed_identities": "请至少输入一个已验证的 GitHub 邮箱地址或 id:<数字ID>。",
+    "auth_sso_google_enabled": "开启使用 Google 登录前，请先在设置 → 通知中设置实例地址。",
+    "auth_sso_github_enabled": "开启使用 GitHub 登录前，请先在设置 → 通知中设置实例地址。"
   },
   "secret_fields": {
     "mqtt_password": "MQTT 密码",
@@ -1814,7 +1846,9 @@
     "notifications_telegram_chat_id": "Telegram 聊天 ID",
     "notifications_email_gmail_client_secret": "Gmail 客户端密钥",
     "notifications_email_outlook_client_secret": "Outlook 客户端密钥",
-    "notifications_email_smtp_password": "SMTP 密码"
+    "notifications_email_smtp_password": "SMTP 密码",
+    "auth_sso_google_client_secret": "Google 单点登录客户端密钥",
+    "auth_sso_github_client_secret": "GitHub 单点登录客户端密钥"
   },
   "models": {
     "testing_open": "打开模型评估",

@@ -51,6 +51,16 @@ def validate_bcrypt_password_length(password: str) -> str:
     return password
 
 
+def validate_password_policy(password: str) -> str:
+    """Enforce YA-WAMF's owner password policy consistently across setup, settings, and reset."""
+    if len(password) < 8:
+        raise ValueError("Password must be at least 8 characters long")
+    validate_bcrypt_password_length(password)
+    if not re.search(r"[A-Za-z]", password) or not re.search(r"\d", password):
+        raise ValueError("Password must contain at least one letter and one number")
+    return password
+
+
 class TokenData(BaseModel):
     """JWT token payload."""
 

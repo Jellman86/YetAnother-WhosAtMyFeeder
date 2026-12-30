@@ -117,7 +117,7 @@ async def test_smtp_oauth_tokens_upgrade_legacy_plaintext_rows(tmp_path, monkeyp
 
 
 @pytest.mark.asyncio
-async def test_inaturalist_tokens_are_encrypted_and_logout_clears_all_oauth_rows(tmp_path, monkeypatch):
+async def test_inaturalist_tokens_are_encrypted_and_logout_preserves_integration_oauth_rows(tmp_path, monkeypatch):
     from app.config import settings
     from app.auth import AuthContext, AuthLevel
     from app.routers.auth import logout
@@ -170,11 +170,14 @@ async def test_inaturalist_tokens_are_encrypted_and_logout_clears_all_oauth_rows
     assert response.message.startswith("Logged out successfully")
     assert "Max-Age=0" in http_response.headers["set-cookie"]
 
+    # Signing out clears the browser session cookie without destroying persisted
+    # integration tokens (Outlook/Gmail SMTP or iNaturalist), which password reset
+    # and scheduled integrations depend on while the owner is signed out.
     async with aiosqlite.connect(db_path) as db:
         async with db.execute("SELECT COUNT(*) FROM oauth_tokens") as cursor:
             count_row = await cursor.fetchone()
 
-    assert count_row[0] == 0
+    assert count_row[0] == 2
 
 
 @pytest.mark.asyncio

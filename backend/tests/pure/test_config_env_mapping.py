@@ -847,3 +847,54 @@ def test_unusable_secondary_model_idle_unload_config_falls_back_to_default(monke
     monkeypatch.setattr(config_module, "CONFIG_PATH", path)
     monkeypatch.delenv("CLASSIFICATION__SECONDARY_MODEL_IDLE_UNLOAD_SECONDS", raising=False)
     assert Settings.load().classification.secondary_model_idle_unload_seconds == 90
+
+
+def test_auth_recovery_and_sso_settings_persist_and_follow_env_precedence(monkeypatch, tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(
+        json.dumps(
+            {
+                "auth": {
+                    "recovery_email": "file@example.com",
+                    "sso_google_enabled": True,
+                    "sso_google_client_id": "file-google-id",
+                    "sso_google_client_secret": "file-google-secret",
+                    "sso_google_allowed_identities": ["file@example.com"],
+                    "sso_github_enabled": False,
+                    "sso_github_allowed_identities": ["id:100"],
+                }
+            }
+        )
+    )
+    monkeypatch.setattr(config_module, "CONFIG_PATH", path)
+    for key in (
+        "AUTH__RECOVERY_EMAIL",
+        "AUTH__SSO_GOOGLE_ENABLED",
+        "AUTH__SSO_GOOGLE_CLIENT_ID",
+        "AUTH__SSO_GOOGLE_CLIENT_SECRET",
+        "AUTH__SSO_GOOGLE_ALLOWED_IDENTITIES",
+        "AUTH__SSO_GITHUB_ENABLED",
+        "AUTH__SSO_GITHUB_CLIENT_ID",
+        "AUTH__SSO_GITHUB_CLIENT_SECRET",
+        "AUTH__SSO_GITHUB_ALLOWED_IDENTITIES",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    loaded = Settings.load()
+    assert loaded.auth.recovery_email == "file@example.com"
+    assert loaded.auth.sso_google_enabled is True
+    assert loaded.auth.sso_google_client_id == "file-google-id"
+    assert loaded.auth.sso_google_client_secret == "file-google-secret"
+    assert loaded.auth.sso_google_allowed_identities == ["file@example.com"]
+    assert loaded.auth.sso_github_allowed_identities == ["id:100"]
+
+    monkeypatch.setenv("AUTH__RECOVERY_EMAIL", "env@example.com")
+    monkeypatch.setenv("AUTH__SSO_GOOGLE_ALLOWED_IDENTITIES", "env@example.com,sub:999")
+    monkeypatch.setenv("AUTH__SSO_GITHUB_ENABLED", "true")
+    monkeypatch.setenv("AUTH__SSO_GITHUB_ALLOWED_IDENTITIES", '["id:42", "gh@example.com"]')
+
+    overridden = Settings.load()
+    assert overridden.auth.recovery_email == "env@example.com"
+    assert overridden.auth.sso_google_allowed_identities == ["env@example.com", "sub:999"]
+    assert overridden.auth.sso_github_enabled is True
+    assert overridden.auth.sso_github_allowed_identities == ["id:42", "gh@example.com"]

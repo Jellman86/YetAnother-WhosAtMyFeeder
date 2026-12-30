@@ -121,3 +121,13 @@ def login_rate_limit() -> Callable:
 def share_create_rate_limit() -> Callable:
     """Rate limit video share-link creation to reduce abuse/noise."""
     return limiter.limit("10/minute;60/hour", key_func=get_remote_address)
+
+
+def password_reset_request_rate_limit() -> Callable:
+    """Strict rate limiting for password reset email requests."""
+    return limiter.limit("3/minute;10/hour", key_func=get_remote_address)
+
+
+def password_reset_confirm_rate_limit() -> Callable:
+    """Strict rate limiting for password reset token confirmations."""
+    return limiter.limit("5/minute;20/hour", key_func=get_remote_address)

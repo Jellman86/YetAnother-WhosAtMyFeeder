@@ -34,6 +34,22 @@ def instance_base(notifications: NotificationSettings) -> Optional[str]:
     return None
 
 
+def configured_public_base(
+    notifications: NotificationSettings,
+    external_base_url: Optional[str],
+) -> Optional[str]:
+    """The configured public address for auth links and OAuth2 SSO callbacks, or None.
+
+    Checks `notifications.instance_url`, `public_access.external_base_url`, and legacy
+    `notifications.email.dashboard_url` in that order. Never reads request Host headers.
+    """
+    for candidate in (notifications.instance_url, external_base_url, notifications.email.dashboard_url):
+        base = public_base(candidate)
+        if base:
+            return base
+    return None
+
+
 def detection_link(base: Optional[str], frigate_event: Optional[str]) -> Optional[str]:
     """The page that shows one detection here, or the detections page when there is no event."""
     if not base:

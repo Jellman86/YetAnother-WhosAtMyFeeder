@@ -696,7 +696,30 @@
     "avatar_saving": "Сохранение…",
     "avatar_too_large": "Файл больше 8 МБ. Выберите изображение поменьше.",
     "avatar_failed": "Этот файл нельзя использовать как изображение. Попробуйте JPEG или PNG.",
-    "off_status": "Вход выключен, поэтому любой, кто может открыть этот адрес, видит всё и может изменить любую настройку."
+    "off_status": "Вход выключен, поэтому любой, кто может открыть этот адрес, видит всё и может изменить любую настройку.",
+    "recovery_email": "Почта для восстановления",
+    "recovery_email_desc": "Адрес, на который отправляются ссылки для сброса пароля с экрана входа. Оставьте пустым, чтобы использовать только ручное восстановление на сервере.",
+    "recovery_email_placeholder": "owner@example.com",
+    "recovery_email_ready": "Готово к отправке ссылок для сброса пароля через настроенный почтовый канал.",
+    "recovery_email_needs_email": "Чтобы отправлять письма для сброса, также настройте и включите Электронную почту в разделе Настройки → Уведомления. Ручное восстановление через config.json остаётся доступным.",
+    "sso_title": "Единый вход (Google и GitHub)",
+    "sso_intro": "По умолчанию выключено. Войти как владелец могут только перечисленные ниже учётные записи с подтверждённой почтой или идентификатором провайдера. Вход по паролю остаётся включённым как резервный.",
+    "sso_callback_url": "Разрешённый URI перенаправления",
+    "sso_google_enabled": "Войти через Google",
+    "sso_google_enabled_desc": "Разрешить перечисленным учётным записям Google вход как владельцу.",
+    "sso_google_client_id": "ID клиента Google",
+    "sso_google_client_secret": "Секрет клиента Google",
+    "sso_google_allowed": "Разрешённые учётные записи Google",
+    "sso_google_allowed_desc": "Обязательно. Подтверждённые адреса почты Google или идентификаторы субъекта Google (sub:123456) через запятую. Остальные учётные записи отклоняются.",
+    "sso_google_allowed_placeholder": "owner@example.com, sub:123456789",
+    "sso_github_enabled": "Войти через GitHub",
+    "sso_github_enabled_desc": "Разрешить перечисленным учётным записям GitHub вход как владельцу.",
+    "sso_github_client_id": "ID клиента GitHub",
+    "sso_github_client_secret": "Секрет клиента GitHub",
+    "sso_github_allowed": "Разрешённые учётные записи GitHub",
+    "sso_github_allowed_desc": "Обязательно. Подтверждённые адреса почты GitHub или числовые ID пользователей (id:123456) через запятую. Одни имена пользователей не принимаются.",
+    "sso_github_allowed_placeholder": "owner@example.com, id:123456",
+    "sso_needs_base_url": "Укажите Адрес экземпляра в разделе Настройки → Уведомления (или базовый URL ссылок доступа в разделе Публичный доступ), прежде чем включать единый вход."
   },
   "public_access": {
     "title": "Публичный доступ",
@@ -1796,7 +1819,16 @@
     "refused": "Не принято: {reason}. Измените значение и сохраните снова.",
     "out_of_range": "Введите значение от {min} до {max}.",
     "out_of_range_percent": "Введите значение от {min}% до {max}%.",
-    "refill_topic": "Укажите одну точную тему без # и +, не начинающуюся с $ и не совпадающую с темами Frigate или BirdNET-Go, например yawamf/refill."
+    "refill_topic": "Укажите одну точную тему без # и +, не начинающуюся с $ и не совпадающую с темами Frigate или BirdNET-Go, например yawamf/refill.",
+    "auth_recovery_email": "Введите корректный адрес почты или оставьте поле пустым.",
+    "auth_sso_google_client_id": "Введите ID клиента OAuth Google, прежде чем включать вход через Google.",
+    "auth_sso_google_client_secret": "Введите секрет клиента OAuth Google, прежде чем включать вход через Google.",
+    "auth_sso_google_allowed_identities": "Введите хотя бы один подтверждённый адрес почты Google или sub:<id>.",
+    "auth_sso_github_client_id": "Введите ID клиента OAuth GitHub, прежде чем включать вход через GitHub.",
+    "auth_sso_github_client_secret": "Введите секрет клиента OAuth GitHub, прежде чем включать вход через GitHub.",
+    "auth_sso_github_allowed_identities": "Введите хотя бы один подтверждённый адрес почты GitHub или id:<числовой_id>.",
+    "auth_sso_google_enabled": "Укажите Адрес экземпляра в разделе Настройки → Уведомления, прежде чем включать вход через Google.",
+    "auth_sso_github_enabled": "Укажите Адрес экземпляра в разделе Настройки → Уведомления, прежде чем включать вход через GitHub."
   },
   "secret_fields": {
     "mqtt_password": "Пароль MQTT",
@@ -1814,7 +1846,9 @@
     "notifications_telegram_chat_id": "ID чата Telegram",
     "notifications_email_gmail_client_secret": "Секрет клиента Gmail",
     "notifications_email_outlook_client_secret": "Секрет клиента Outlook",
-    "notifications_email_smtp_password": "Пароль SMTP"
+    "notifications_email_smtp_password": "Пароль SMTP",
+    "auth_sso_google_client_secret": "Секрет клиента SSO Google",
+    "auth_sso_github_client_secret": "Секрет клиента SSO GitHub"
   },
   "models": {
     "testing_open": "Открыть оценку моделей",
