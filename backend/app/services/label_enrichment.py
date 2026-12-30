@@ -133,11 +133,20 @@ async def refresh_model_maps() -> dict[str, int]:
     """
     from pathlib import Path
 
+    from app.services.catalogue_labels import published_model_sha256
     from app.services.label_integrity import build_map_for_verified_labels, verify_model_labels
     from app.services.model_manager import _resolve_models_dir
+    from app.services import species_catalog_status as catalog_status_module
+
+    def is_catalogue_backed(model_id: str, region: Optional[str]) -> bool:
+        sha = published_model_sha256(model_id, region=region)
+        if not sha:
+            return False
+        check = catalog_status_module.species_catalog_status.activation_check(sha)
+        return check.get("verdict") == "ready"
 
     def discover() -> list[tuple[str, Path, Optional[str]]]:
-        """Every installed label file, with the region a variant belongs to."""
+        """Every installed label file for models not already served by the species catalogue."""
         try:
             root = Path(_resolve_models_dir())
         except Exception as error:
@@ -156,7 +165,9 @@ async def refresh_model_maps() -> dict[str, int]:
             for region in ("eu", "na"):
                 if (entry / region).is_dir():
                     candidates.append((entry.name, entry / region, region))
-            found.extend(c for c in candidates if (c[1] / "labels.txt").is_file())
+            found.extend(
+                c for c in candidates if (c[1] / "labels.txt").is_file() and not is_catalogue_backed(c[0], c[2])
+            )
         return found
 
     def verify_and_build(model_id: str, directory: Path, region: Optional[str]):

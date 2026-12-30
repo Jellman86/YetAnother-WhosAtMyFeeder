@@ -12,11 +12,13 @@ from app.services.inference import runtimes
 from app.services.inference.diagnostics import summarize_numeric_array, summarize_runtime_exception
 from app.services.inference.errors import InvalidInferenceOutputError
 from app.services.inference.outputs import (
+    CatalogueActivationError,
     build_classification_results,
     check_catalogue_output_width,
     resolve_grouped_labels,
     resolve_model_labels,
     safe_softmax,
+    verify_loaded_output_width,
 )
 from app.services.inference.preprocessing import (
     classifier_auxiliary_inputs,
@@ -78,12 +80,21 @@ class ONNXModelInstance:
             log.error("ONNX Runtime not installed")
             return False
 
-        self.labels, self.grouped_labels, label_source = resolve_model_labels(
-            self.labels_path,
-            self.label_grouping,
-            model_sha256=self.model_sha256,
-            context=self.name,
-        )
+        try:
+            self.labels, self.grouped_labels, label_source = resolve_model_labels(
+                self.labels_path,
+                self.label_grouping,
+                model_sha256=self.model_sha256,
+                context=self.name,
+            )
+        except CatalogueActivationError as exc:
+            self.labels = []
+            self.grouped_labels = []
+            self._label_source = "none"
+            self.error = str(exc)
+            self.loaded = False
+            log.error(f"Refused to load {self.name} ONNX model: catalogue verification failed", error=str(exc))
+            return False
         self._label_source = label_source
         if self.labels:
             log.info(f"Loaded {len(self.labels)} labels for ONNX model {self.name}", label_source=label_source)
@@ -109,14 +120,46 @@ class ONNXModelInstance:
                 from app.utils.cuda_runtime import prevent_internal_cuda_fallback
 
                 prevent_internal_cuda_fallback(self.session)
+            output_width = self._static_output_width()
+            verify_loaded_output_width(
+                self.labels,
+                output_width,
+                self._label_source,
+                model_sha256=self.model_sha256,
+            )
             self.loaded = True
             self.error = None
             log.info(f"{self.name} ONNX model loaded successfully", input_size=self.input_size, providers=providers)
             return True
+        except CatalogueActivationError as exc:
+            self.session = None
+            self._session_primary_provider = None
+            self.loaded = False
+            self.error = str(exc)
+            log.error(f"Refused to load {self.name} ONNX model: output width mismatch", error=str(exc))
+            return False
         except Exception as e:
             self.error = f"Failed to load ONNX model: {str(e)}"
             log.error(f"Failed to load {self.name} ONNX model", error=str(e))
             return False
+
+    def _static_output_width(self) -> Optional[int]:
+        """Return the concrete last output dimension when exposed statically by ONNX Runtime."""
+        if self.session is None:
+            return None
+        try:
+            outputs = self.session.get_outputs()
+            if not isinstance(outputs, (list, tuple)) or not outputs:
+                return None
+            shape = getattr(outputs[0], "shape", None)
+            if not isinstance(shape, (list, tuple)) or not shape:
+                return None
+            last_dim = shape[-1]
+            if type(last_dim) is int and last_dim > 0:
+                return last_dim
+        except Exception:
+            return None
+        return None
 
     def _preprocess(self, image: Image.Image) -> np.ndarray:
         """Preprocess image for ONNX inference."""

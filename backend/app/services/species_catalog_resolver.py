@@ -34,6 +34,15 @@ from app.services.model_output_groups import BoundOutputGroups, OutputGroup
 from app.services.model_taxon_map import scientific_name_from_label
 from app.utils.classifier_labels import normalize_classifier_label
 
+_DECLARED_UNKNOWN_LABELS = frozenset({"unknown", "unidentified"})
+
+
+def _is_declared_unknown(entry: "_OutputEntry") -> bool:
+    return (
+        entry.class_kind == "unknown" and str(entry.source_label or "").strip().casefold() in _DECLARED_UNKNOWN_LABELS
+    )
+
+
 log = structlog.get_logger()
 
 
@@ -126,7 +135,7 @@ class SpeciesCatalogResolver:
             return True
 
     def _load(self) -> None:
-        connection = sqlite3.connect(f"file:{self._resolved_path()}?mode=ro", uri=True)
+        connection = sqlite3.connect(f"{self._resolved_path().resolve().as_uri()}?mode=ro", uri=True)
         try:
             artifact_ids: dict[str, int] = {}
             artifact_sha_by_id: dict[int, str] = {}
@@ -416,7 +425,9 @@ class SpeciesCatalogResolver:
         return ModelSpeciesCoverage(
             birds=frozenset(entry.species_id for entry in named if entry.taxonomic_group == "bird"),
             ungrouped=frozenset(entry.species_id for entry in named if entry.taxonomic_group == "unknown"),
-            unresolved_outputs=sum(1 for entry in entries if entry.class_kind == "unknown"),
+            unresolved_outputs=sum(
+                1 for entry in entries if entry.class_kind == "unknown" and not _is_declared_unknown(entry)
+            ),
         )
 
     def fresh_output_group(self, model_sha256: Optional[str], output_index: int, label: str) -> OutputGroup:
@@ -426,7 +437,9 @@ class SpeciesCatalogResolver:
             return "unknown"
         checksum, normalized_label = request
         try:
-            with closing(sqlite3.connect(f"file:{self._resolved_path()}?mode=ro", uri=True)) as connection:
+            with closing(
+                sqlite3.connect(f"{self._resolved_path().resolve().as_uri()}?mode=ro", uri=True)
+            ) as connection:
                 row = connection.execute(
                     "SELECT t.source_label,t.taxonomic_group FROM model_output_taxa t "
                     "JOIN model_artifacts a ON a.id=t.model_artifact_id "
@@ -510,7 +523,7 @@ class SpeciesCatalogResolver:
         # nothing here knows what this output is. Reporting it as `non_species`
         # would claim knowledge that it is not a species, which is a different
         # and unearned statement.
-        if entry is None or entry.class_kind == "unknown":
+        if entry is None or (entry.class_kind == "unknown" and not _is_declared_unknown(entry)):
             return ShadowResolution(
                 verdict="unresolved_index",
                 model_artifact_id=(entry.artifact_row_id if entry is not None else artifact_row_id),
@@ -594,7 +607,7 @@ class SpeciesCatalogResolver:
         return tuple(
             entry.source_label
             for _index, entry in sorted(self._outputs.get(checksum, {}).items())
-            if entry.class_kind == "unknown" and entry.source_label
+            if entry.class_kind == "unknown" and entry.source_label and not _is_declared_unknown(entry)
         )
 
     def resolve_scientific_name(self, scientific_name: Optional[str]) -> tuple[Optional[int], str]:

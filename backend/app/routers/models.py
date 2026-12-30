@@ -165,6 +165,14 @@ async def validate_model(model_id: str, auth: AuthContext = Depends(require_owne
         raise HTTPException(status_code=404, detail="Model not installed")
     _require_classifier_artifact(target)
     if not target.ready:
+        if target.reason == "catalogue_unavailable":
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Cannot validate {model_id}: species catalogue verification is unavailable or incomplete "
+                    "for this model. Refresh or restore /data/species_catalog.db before validating."
+                ),
+            )
         raise HTTPException(
             status_code=409,
             detail=f"Model install is incomplete ({target.reason}); download it before validating.",
@@ -180,6 +188,38 @@ async def validate_model(model_id: str, auth: AuthContext = Depends(require_owne
     # recommended provider is applied atomically only after activation succeeds.
     result["provider_set"] = False
     return result
+
+
+def _format_catalogue_activation_error(model_id: str, block: dict) -> str:
+    verdict = str(block.get("verdict") or "unavailable")
+    if verdict == "unavailable":
+        return (
+            f"Cannot activate {model_id}: the species catalogue database is unavailable. "
+            "Check Health diagnostics or restore /data/species_catalog.db."
+        )
+    if verdict == "unregistered":
+        return (
+            f"Cannot activate {model_id}: this model checksum is not registered in the species catalogue. "
+            "Refresh the species catalogue or update YA-WAMF."
+        )
+    if verdict == "incomplete_rows":
+        return (
+            f"Cannot activate {model_id}: the species catalogue output mapping for this model is incomplete. "
+            "Refresh the species catalogue or restore /data/species_catalog.db from a backup before activating."
+        )
+    if verdict == "checksum_mismatch":
+        if block.get("reason") == "installed_weights_checksum_mismatch":
+            return (
+                f"Cannot activate {model_id}: the installed model weights failed checksum verification. "
+                "Re-download the model before activating."
+            )
+        return (
+            f"Cannot activate {model_id}: the species catalogue output labels failed checksum verification. "
+            "Refresh or restore the species catalogue."
+        )
+    if verdict == "width_mismatch":
+        return f"Cannot activate {model_id}: the model output width does not match the species catalogue mapping."
+    return f"Cannot activate {model_id}: species catalogue check failed ({verdict})."
 
 
 @router.post("/models/{model_id}/activate", response_model=ModelActionResponse)
@@ -204,6 +244,9 @@ async def activate_model(model_id: str, background_tasks: BackgroundTasks, auth:
 
     success = await model_manager.activate_model(model_id)
     if not success:
+        block = model_manager.consume_activation_block(model_id)
+        if block is not None:
+            raise HTTPException(status_code=409, detail=_format_catalogue_activation_error(model_id, block))
         raise HTTPException(status_code=404, detail="Model not installed")
 
     recommended_provider = activation_provider_recommendation(

@@ -678,3 +678,108 @@ def test_a_bundle_declaring_a_different_output_width_is_refused(tmp_path):
         import_release(bundle, catalog_path=live)
 
     assert _outputs(live) == before
+
+
+def test_an_unresolved_output_may_become_an_explicit_hybrid(tmp_path):
+    """Classifying a previously unresolved interspecific hybrid label as `hybrid` adds
+    knowledge without replacing a species identity, so an upgraded install can accept it."""
+    hybrid_label = r"Larus glaucescens \xd7 occidentalis (Olympic Gull)"
+    live = _build_two_output_seed(tmp_path, "hybrid_live.db", second_resolved=False, second_label=hybrid_label)
+
+    # Build a bundle where output 1 is an explicit hybrid instead of unresolved.
+    pinned = hashlib.sha256(b"supersession workbook").hexdigest()
+    reference_path = tmp_path / "supersession_ref.db"
+    manifest = _manifest(tmp_path / "hybrid_manifest.json", pinned_sha256=pinned, version="18.1-test")
+    mappings = tmp_path / "hybrid_mappings.json"
+    mappings.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "label_files": {
+                    "labelsha-hybrid": {
+                        "label_format": "scientific_paired_common",
+                        "output_width": 2,
+                        "outputs": [
+                            {
+                                "index": 0,
+                                "kind": "species",
+                                "label": "Eurasian blue tit",
+                                "provider": "ioc-world-bird-list",
+                                "taxon": "Cyanistes caeruleus",
+                            },
+                            {
+                                "index": 1,
+                                "kind": "hybrid",
+                                "label": hybrid_label,
+                            },
+                        ],
+                    }
+                },
+                "artifacts": [
+                    {
+                        "artifact_id": "supersession_model",
+                        "model_sha256": "d" * 64,
+                        "labels_sha256": "labelsha-hybrid",
+                        "runtime": "onnx",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    bundle = tmp_path / "hybrid_bundle.db"
+    rehash_mapping_fixture(mappings)
+    seed_builder.build(reference_path, bundle, manifest_path=manifest, model_mappings_path=mappings)
+
+    assert _outputs(live)[1][1:3] == ("unknown", None)
+    result = import_release(bundle, catalog_path=live)
+    assert result.status == "imported"
+    assert _outputs(live)[1] == (1, "hybrid", None, hybrid_label)
+
+    # The reverse (hybrid -> unknown) in a newer release is still refused.
+    revert_manifest = _manifest(tmp_path / "hybrid_revert_manifest.json", pinned_sha256=pinned, version="18.2-test")
+    revert_mappings = tmp_path / "hybrid_revert_mappings.json"
+    revert_mappings.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "label_files": {
+                    "labelsha-hybrid-revert": {
+                        "label_format": "scientific_paired_common",
+                        "output_width": 2,
+                        "outputs": [
+                            {
+                                "index": 0,
+                                "kind": "species",
+                                "label": "Eurasian blue tit",
+                                "provider": "ioc-world-bird-list",
+                                "taxon": "Cyanistes caeruleus",
+                            },
+                            {
+                                "index": 1,
+                                "kind": "species",
+                                "label": hybrid_label,
+                                "unresolved": "no catalogue identity",
+                            },
+                        ],
+                    }
+                },
+                "artifacts": [
+                    {
+                        "artifact_id": "supersession_model",
+                        "model_sha256": "d" * 64,
+                        "labels_sha256": "labelsha-hybrid-revert",
+                        "runtime": "onnx",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    revert_bundle = tmp_path / "hybrid_revert.db"
+    rehash_mapping_fixture(revert_mappings)
+    seed_builder.build(
+        reference_path, revert_bundle, manifest_path=revert_manifest, model_mappings_path=revert_mappings
+    )
+    with pytest.raises(CatalogImportError, match="different mapping set"):
+        import_release(revert_bundle, catalog_path=live)

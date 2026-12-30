@@ -277,11 +277,16 @@ def test_each_run_promotes_only_the_canary_it_built() -> None:
 
 def test_images_bundle_a_checksum_verified_cpu_fallback_classifier() -> None:
     dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    backend_dockerfile = (REPO_ROOT / "backend/Dockerfile").read_text(encoding="utf-8")
     smoke = (REPO_ROOT / "tests/e2e/monolith_runtime_flavor_smoke.sh").read_text(encoding="utf-8")
 
     assert "104342d2d3480b3e66203073dac24f4e2dbb4c41" in dockerfile
     assert "350fcd8cf1df1560060d464595dfed8b174b05792788052896004848d9ad04f9" in dockerfile
-    assert "a16108dfe3f8daff015b87a97ab6a17e717b9b1bccd719f6d8f747746d7b9277" in dockerfile
+    assert "inat_bird_labels.txt" not in dockerfile
+    assert "rm -f /app/app/assets/labels.txt" in dockerfile
+    assert "rm -f /app/app/assets/labels.txt" in backend_dockerfile
+    assert "species_catalog_seed.db" in dockerfile
+    assert "species_catalog_seed.db" in backend_dockerfile
     assert "sha256sum -c" in dockerfile
     assert "releases/download/models/mobilenet_v2_birds_model_config.json" not in dockerfile
     assert (BACKEND_ROOT / "app/assets/model_config.json").exists()

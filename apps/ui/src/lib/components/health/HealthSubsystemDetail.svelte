@@ -229,10 +229,10 @@
     function catalogSummary(): string | null {
         const catalog = health?.naming?.species_catalog;
         if (!catalog?.available) {
-            return $_('jobs.errors_naming_catalog_missing', { default: 'No species catalogue yet. Names come from the bundled reference and model label files.' });
+            return $_('jobs.errors_naming_catalog_missing', { default: 'No species catalogue is available. Supported models cannot classify until the catalogue is restored or refreshed; custom models still use their label files.' });
         }
         if (asNumber(catalog.species_count) === 0) {
-            return $_('jobs.errors_naming_catalog_empty', { default: 'The species catalogue is empty. Names come from the bundled reference and model label files.' });
+            return $_('jobs.errors_naming_catalog_empty', { default: 'The species catalogue is empty. Supported models cannot classify until a catalogue release is imported; custom models still use their label files.' });
         }
         const artifacts = catalog.artifacts ?? [];
         const unresolved = artifacts.reduce((total, artifact) => total + asNumber(artifact?.unresolved_outputs), 0);
@@ -385,14 +385,14 @@
 
             <li class="py-4" data-health-subsystem="naming">
                 {@render subsystemHead($_('jobs.errors_card_naming', { default: 'Naming sources' }), statusLabel(namingStatus()), namingStatus(), namingStatus())}
-                <p class="mt-1 text-sm text-ink">{namingSummary()}</p>
+                <p class="mt-1 max-w-prose text-sm text-ink">{namingSummary()}</p>
                 {@render metricList([
                     { label: $_('jobs.errors_metric_offline_species', { default: 'Offline species' }), value: asNumber(health.naming?.species_reference?.taxon_count).toLocaleString() },
                     { label: $_('jobs.errors_metric_languages', { default: 'Languages' }), value: namingLocales() },
                     { label: $_('jobs.errors_metric_catalog', { default: 'Catalogue species' }), value: catalogSpecies() }
                 ])}
                 {#if catalogSummary()}
-                    <p class="mt-2 text-xs text-ink">{catalogSummary()}</p>
+                    <p class="mt-2 max-w-prose text-xs text-ink">{catalogSummary()}</p>
                 {/if}
                 {#if catalogSources().length > 0}
                     <p class="mt-3 text-xs font-bold text-ink">{$_('jobs.errors_catalog_sources', { default: 'Catalogue sources' })}</p>
@@ -408,7 +408,7 @@
                             </li>
                         {/each}
                     </ul>
-                    <p class="mt-2 text-xs text-ink">{$_('jobs.errors_catalog_rollback', { default: 'The catalogue is a separate file from your visit history. Rolling one back changes names, never your recorded visits, and a backup of the data folder covers both.' })}</p>
+                    <p class="mt-2 text-xs text-ink">{$_('jobs.errors_catalog_rollback', { default: 'The catalogue is a separate file from your visit history. Rolling back switches the active catalogue release without deleting previously imported species or changing your recorded visits, and a backup of the data folder covers both.' })}</p>
                 {/if}
             </li>
 

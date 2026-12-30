@@ -466,9 +466,9 @@ def test_the_committed_mapping_coverage_is_what_was_measured():
                 declared += 1
 
     assert total == 43092
-    assert mapped == 40579
-    assert declared == 4  # three Unknown classes and one background class
-    assert unresolved == 2509
+    assert mapped == 40586
+    assert declared == 6  # three Unknown classes, one background class, and two explicit hybrid classes
+    assert unresolved == 2500
 
 
 def test_the_committed_assets_build_a_fully_mapped_catalogue(tmp_path):
@@ -660,3 +660,72 @@ def test_the_mapping_build_and_the_compatibility_importer_normalise_alike():
     assert normalize_common_name("Cassin\u2019s Finch") == "cassins finch"
     assert normalize_common_name("Lesser Goldfinch (Female/juvenile)") == "lesser goldfinch"
     assert normalize_common_name("  Great   Grey  Owl ") == "great grey owl"
+
+
+def test_catalog_resolver_ignores_non_species_ranks_for_common_names(seed):
+    """Monotypic family rows share the English name of their sole species and must not cause ambiguity."""
+    connection = sqlite3.connect(seed)
+    try:
+        connection.execute("INSERT INTO species (species_id, rank, status) VALUES (101, 'species', 'accepted')")
+        connection.execute(
+            "INSERT INTO species_concepts (species_id, provider, provider_taxon_id, source_release, scientific_name)"
+            " VALUES (101, 'ioc-world-bird-list', 'Panurus biarmicus', '14.2-test', 'Panurus biarmicus')"
+        )
+        connection.execute(
+            "INSERT INTO species_names (species_id, language_tag, name, name_kind, preferred, provider, source_release)"
+            " VALUES (101, 'en', 'Bearded Reedling', 'vernacular', 1, 'ioc-world-bird-list', '14.2-test')"
+        )
+        connection.execute("INSERT INTO species (species_id, rank, status) VALUES (102, 'family', 'accepted')")
+        connection.execute(
+            "INSERT INTO species_concepts (species_id, provider, provider_taxon_id, source_release, scientific_name)"
+            " VALUES (102, 'ioc-world-bird-list', 'Panuridae', '14.2-test', 'Panuridae')"
+        )
+        connection.execute(
+            "INSERT INTO species_names (species_id, language_tag, name, name_kind, preferred, provider, source_release)"
+            " VALUES (102, 'en', 'Bearded Reedling', 'vernacular', 1, 'ioc-world-bird-list-master', '14.2-test')"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    resolver = compiler.CatalogResolver(seed)
+    rows = compiler.map_labels(["Bearded reedling"], "common_name", resolver)
+
+    assert _kinds(rows) == [(0, "species", "ioc-world-bird-list", "Panurus biarmicus")]
+    assert rows[0].unresolved is None
+
+
+def test_normalize_common_name_folds_compound_colored_spellings():
+    """British `Tricoloured` and IOC's `Tricolored` name the same bird."""
+    from app.services.model_taxon_map import normalize_common_name
+
+    assert normalize_common_name("Tricoloured munia") == normalize_common_name("Tricolored Munia")
+    assert normalize_common_name("Bicoloured antbird") == normalize_common_name("Bicolored Antbird")
+    assert normalize_common_name("Unicoloured jay") == normalize_common_name("Unicolored Jay")
+    assert normalize_common_name("Multicoloured tanager") == normalize_common_name("Multicolored Tanager")
+    assert normalize_common_name("Grayling") == "grayling"
+
+
+def test_map_labels_classifies_interspecific_hybrids_explicitly(resolver):
+    """Interspecific hybrid labels are declared `hybrid` outputs without guessing a species,
+    while botanical hybrid epithets (`Malus ×domestica`) and species named `hybrida` stay species."""
+    rows = compiler.map_labels(
+        [
+            r"Anas superciliosa \xd7 platyrhynchos (Pacific Black Duck \xd7 Mallard hybrid)",
+            r"Larus glaucescens \xd7 occidentalis (Olympic Gull)",
+            "Anas superciliosa \u00d7 platyrhynchos (Pacific Black Duck \u00d7 Mallard hybrid)",
+            "Malus \u00d7domestica",
+            "Chlidonias hybrida",
+        ],
+        "scientific_paired_common",
+        resolver,
+    )
+
+    assert [(r.index, r.kind, r.unresolved) for r in rows[:3]] == [
+        (0, "hybrid", None),
+        (1, "hybrid", None),
+        (2, "hybrid", None),
+    ]
+    assert all(r.provider is None and r.taxon is None for r in rows[:3])
+    assert rows[3].kind == "species"
+    assert rows[4].kind == "species"

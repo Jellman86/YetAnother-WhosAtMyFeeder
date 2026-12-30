@@ -7,7 +7,7 @@ from typing import Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
-from app.auth import AuthContext, get_auth_context_with_legacy
+from app.auth import AuthContext, get_auth_context_with_legacy, require_owner
 from app.config import settings
 from app.database import get_db
 from app.ratelimit import guest_rate_limit
@@ -330,4 +330,227 @@ async def get_taxon_names(
         names=[TaxonOtherNameResponse(language=n.language, name=n.name, preferred=n.preferred) for n in found.names],
         languages=found.languages,
         truncated=found.truncated,
+    )
+
+
+class CatalogSourceSummary(BaseModel):
+    id: Optional[str] = None
+    version: Optional[str] = None
+    licence: Optional[str] = None
+    citation: Optional[str] = None
+    url: Optional[str] = None
+
+
+class CatalogReleaseSummary(BaseModel):
+    id: int
+    schema_version: Optional[int] = None
+    state: Optional[str] = None
+    generated_at: Optional[str] = None
+    activated_at: Optional[str] = None
+    content_sha256: Optional[str] = None
+    sources: list[CatalogSourceSummary] = Field(default_factory=list)
+
+
+class CatalogArtifactStatusSummary(BaseModel):
+    registry_id: str
+    model_sha256: str
+    output_width: int
+    rows_present: int = 0
+    mapped_outputs: int = 0
+    declared_non_species: int = 0
+    unresolved_outputs: int = 0
+    structural_ready: bool = False
+    activation_verdict: str = "unavailable"
+    taxonomy_complete: bool = False
+    complete: bool = False
+
+
+class CatalogReleaseOfferSummary(BaseModel):
+    status: str
+    release_id: Optional[int] = None
+    detail: str = ""
+
+
+class SpeciesCatalogManagementResponse(BaseModel):
+    available: bool
+    species_count: int = 0
+    active_release: Optional[CatalogReleaseSummary] = None
+    releases: list[CatalogReleaseSummary] = Field(default_factory=list)
+    last_release_offer: CatalogReleaseOfferSummary
+    artifacts: list[CatalogArtifactStatusSummary] = Field(default_factory=list)
+
+
+class SpeciesCatalogRefreshResponse(BaseModel):
+    status: str
+    release_id: Optional[int] = None
+    detail: str = ""
+    active_release: Optional[CatalogReleaseSummary] = None
+    classifier_reloaded: bool = False
+
+
+class SpeciesCatalogRollbackResponse(BaseModel):
+    status: Literal["rolled_back"]
+    release_id: int
+    active_release: Optional[CatalogReleaseSummary] = None
+    releases: list[CatalogReleaseSummary] = Field(default_factory=list)
+
+
+@router.get("/taxonomy/catalogue/status", response_model=SpeciesCatalogManagementResponse)
+async def get_species_catalogue_status(
+    _auth: AuthContext = Depends(require_owner),
+) -> SpeciesCatalogManagementResponse:
+    """Inspect active and retired species catalogue releases and per-model structural readiness. Owner only."""
+    from app.services import species_catalog_importer as importer_module
+    from app.services import species_catalog_status as status_module
+    from app.services import species_catalog_store as store_module
+
+    def _collect():
+        status = status_module.species_catalog_status.status()
+        releases = importer_module.list_releases()
+        offer = store_module.last_release_offer()
+        return status, releases, offer
+
+    status, releases, offer = await asyncio.to_thread(_collect)
+    return SpeciesCatalogManagementResponse(
+        available=bool(status.get("available")),
+        species_count=int(status.get("species_count") or 0),
+        active_release=CatalogReleaseSummary(**status["active_release"]) if status.get("active_release") else None,
+        releases=[CatalogReleaseSummary(**row) for row in releases],
+        last_release_offer=CatalogReleaseOfferSummary(
+            status=str(offer.get("status") or "not_attempted"),
+            release_id=int(offer["release_id"]) if offer.get("release_id") is not None else None,
+            detail=str(offer.get("detail") or ""),
+        ),
+        artifacts=[CatalogArtifactStatusSummary(**artifact) for artifact in status.get("artifacts") or []],
+    )
+
+
+@router.post("/taxonomy/catalogue/refresh", response_model=SpeciesCatalogRefreshResponse)
+async def refresh_species_catalogue(
+    _auth: AuthContext = Depends(require_owner),
+) -> SpeciesCatalogRefreshResponse:
+    """Offer the shipped seed catalogue bundle to the live database transactionally. Owner only.
+
+    Reloads the bird classifier when a new release is imported, missing mapping rows
+    are repaired, or the active classifier was previously refused, unloaded, or
+    substituted. Reports `classifier_reloaded: true` only when the post-reload
+    classifier health check passes cleanly.
+    """
+    from app.services.classifier_service import get_classifier
+    from app.services import species_catalog_status as status_module
+    from app.services import species_catalog_store as store_module
+
+    async def _read_classifier_health(classifier) -> tuple[bool, dict | None]:
+        collect_health = getattr(classifier, "collect_health", None)
+        if callable(collect_health):
+            ml_health = await collect_health()
+        else:
+            ml_health = await asyncio.to_thread(classifier.check_health)
+        if not isinstance(ml_health, dict):
+            return False, None
+        models_map = ml_health.get("models")
+        bird_entry = models_map.get("bird") if isinstance(models_map, dict) else None
+        bird_loaded = bool(bird_entry.get("loaded", True)) if isinstance(bird_entry, dict) else True
+        bird_error = str(bird_entry.get("error") or "").strip() if isinstance(bird_entry, dict) else ""
+        in_process_unloaded = getattr(classifier, "_image_execution_mode", "in_process") != "subprocess" and not bool(
+            getattr(classifier, "model_loaded", True)
+        )
+        is_healthy = ml_health.get("status") != "error" and bird_loaded and not bird_error and not in_process_unloaded
+        return is_healthy, ml_health
+
+    pre_healthy = True
+    classifier = None
+    try:
+        classifier = get_classifier()
+        pre_healthy, _ = await _read_classifier_health(classifier)
+    except Exception:
+        classifier = None
+
+    def _run_refresh():
+        outcome = store_module.offer_seed_release()
+        store_module._record_release_offer(outcome)
+        status_module.species_catalog_status.invalidate()
+        species_catalog_resolver.warm_output_groups()
+        status = status_module.species_catalog_status.status()
+        return outcome, status
+
+    outcome, status = await asyncio.to_thread(_run_refresh)
+    outcome_status = str(outcome.get("status") or "failed")
+    outcome_detail = str(outcome.get("detail") or "")
+    if outcome_status == "no_catalogue":
+        raise HTTPException(
+            status_code=503,
+            detail="Species catalogue database is not initialized at the configured path.",
+        )
+    if outcome_status == "failed":
+        lower_detail = outcome_detail.lower()
+        status_code = 503 if ("no live catalogue" in lower_detail or "unreadable" in lower_detail) else 409
+        raise HTTPException(
+            status_code=status_code,
+            detail=f"Species catalogue refresh failed: {outcome_detail or 'unknown error'}",
+        )
+
+    classifier_reloaded = False
+    outputs_added = int(outcome.get("outputs_added") or 0)
+    if outcome_status in {"imported", "already_imported"}:
+        try:
+            if classifier is None:
+                classifier = get_classifier()
+            should_reload = outcome_status == "imported" or outputs_added > 0 or not pre_healthy
+            if not should_reload:
+                current_healthy, _ = await _read_classifier_health(classifier)
+                should_reload = not current_healthy
+            if should_reload:
+                await classifier.reload_bird_model()
+                post_healthy, _ = await _read_classifier_health(classifier)
+                classifier_reloaded = post_healthy
+        except Exception as error:
+            import structlog
+
+            structlog.get_logger().warning(
+                "Classifier reload after species catalogue refresh failed",
+                error=str(error),
+            )
+
+    return SpeciesCatalogRefreshResponse(
+        status=outcome_status,
+        release_id=int(outcome["release_id"]) if outcome.get("release_id") is not None else None,
+        detail=outcome_detail,
+        active_release=CatalogReleaseSummary(**status["active_release"]) if status.get("active_release") else None,
+        classifier_reloaded=classifier_reloaded,
+    )
+
+
+@router.post("/taxonomy/catalogue/rollback/{release_id}", response_model=SpeciesCatalogRollbackResponse)
+async def rollback_species_catalogue(
+    release_id: int,
+    _auth: AuthContext = Depends(require_owner),
+) -> SpeciesCatalogRollbackResponse:
+    """Switch the active species catalogue release pointer back to a retired release.
+
+    Additive catalogue rows (species concepts, vernacular names, aliases, and
+    model mappings) and owner name overrides remain intact, and detection history
+    is untouched. Owner only.
+    """
+    from app.services import species_catalog_importer as importer_module
+    from app.services import species_catalog_status as status_module
+
+    def _run_rollback():
+        importer_module.rollback_to_release(release_id)
+        status = status_module.species_catalog_status.status()
+        releases = importer_module.list_releases()
+        return status, releases
+
+    try:
+        status, releases = await asyncio.to_thread(_run_rollback)
+    except importer_module.CatalogImportError as error:
+        message = str(error)
+        status_code = 503 if "No live catalogue" in message or "unreadable" in message else 409
+        raise HTTPException(status_code=status_code, detail=message) from error
+
+    return SpeciesCatalogRollbackResponse(
+        status="rolled_back",
+        release_id=release_id,
+        active_release=CatalogReleaseSummary(**status["active_release"]) if status.get("active_release") else None,
+        releases=[CatalogReleaseSummary(**row) for row in releases],
     )

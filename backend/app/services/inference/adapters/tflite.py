@@ -12,12 +12,14 @@ from app.config import settings
 from app.services.inference import runtimes
 from app.services.inference.errors import InvalidInferenceOutputError
 from app.services.inference.outputs import (
+    CatalogueActivationError,
     build_classification_results,
     check_catalogue_output_width,
     normalize_probability_vector,
     resolve_grouped_labels,
     resolve_model_labels,
     safe_softmax,
+    verify_loaded_output_width,
 )
 from app.services.inference.preprocessing import resize_with_preprocessing, resolve_interpolation
 from app.services.native_crash_quarantine import artifact_digest
@@ -64,12 +66,21 @@ class ModelInstance:
             if self.loaded:
                 return True
 
-            self.labels, self.grouped_labels, label_source = resolve_model_labels(
-                self.labels_path,
-                self.label_grouping,
-                model_sha256=self.model_sha256,
-                context=self.name,
-            )
+            try:
+                self.labels, self.grouped_labels, label_source = resolve_model_labels(
+                    self.labels_path,
+                    self.label_grouping,
+                    model_sha256=self.model_sha256,
+                    context=self.name,
+                )
+            except CatalogueActivationError as exc:
+                self.labels = []
+                self.grouped_labels = []
+                self._label_source = "none"
+                self.error = str(exc)
+                self.loaded = False
+                log.error(f"Refused to load {self.name} model: catalogue verification failed", error=str(exc))
+                return False
             self._label_source = label_source
             if self.labels:
                 log.info(f"Loaded {len(self.labels)} labels for {self.name}", label_source=label_source)
@@ -89,14 +100,50 @@ class ModelInstance:
                 self.interpreter.allocate_tensors()
                 self.input_details = self.interpreter.get_input_details()
                 self.output_details = self.interpreter.get_output_details()
+                verify_loaded_output_width(
+                    self.labels,
+                    self._static_output_width(),
+                    self._label_source,
+                    model_sha256=self.model_sha256,
+                )
                 self.loaded = True
                 self.error = None
                 log.info(f"{self.name} model loaded successfully")
                 return True
+            except CatalogueActivationError as exc:
+                self.interpreter = None
+                self.input_details = None
+                self.output_details = None
+                self.loaded = False
+                self.error = str(exc)
+                log.error(f"Refused to load {self.name} model: output width mismatch", error=str(exc))
+                return False
             except Exception as e:
                 self.error = f"Failed to load model: {str(e)}"
                 log.error(f"Failed to load {self.name} model", error=str(e))
                 return False
+
+    def _static_output_width(self) -> Optional[int]:
+        """Return the concrete last output dimension from TFLite output tensor metadata."""
+        if not isinstance(self.output_details, (list, tuple)) or not self.output_details:
+            return None
+        first = self.output_details[0]
+        if not isinstance(first, dict):
+            return None
+        shape = first.get("shape")
+        if shape is None:
+            return None
+        try:
+            dims = list(shape)
+        except TypeError:
+            return None
+        if not dims:
+            return None
+        last_dim = dims[-1]
+        if isinstance(last_dim, (int, np.integer)) and not isinstance(last_dim, bool):
+            value = int(last_dim)
+            return value if value > 0 else None
+        return None
 
     def _preprocess_image(self, image: Image.Image, target_width: int, target_height: int) -> np.ndarray:
         processed = resize_with_preprocessing(

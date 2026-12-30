@@ -1,6 +1,7 @@
 """Catalogue-backed classifiers must install and report ready without label files."""
 
 import hashlib
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import httpx
@@ -177,6 +178,28 @@ def catalogue_knows_every_artifact(monkeypatch):
     monkeypatch.setattr(
         "app.services.catalogue_labels.catalogue_labels_for_model", lambda sha: ["Bird"] if sha else None
     )
+    monkeypatch.setattr(
+        "app.services.species_catalog_status.species_catalog_status.activation_check",
+        lambda sha, **_kwargs: (
+            {"verdict": "ready", "structural_ready": True}
+            if sha
+            else {"verdict": "unregistered", "structural_ready": False}
+        ),
+    )
+
+    def _expected_registry_digest(path: str) -> str:
+        p = Path(path)
+        key = "weights_sha256" if p.name.endswith(".data") else "sha256"
+        region = p.parent.name
+        family = p.parent.parent.name
+        meta = module.model_manager._get_registry_model_meta(family) or {}
+        variants = meta.get("region_variants") or {}
+        if region in variants:
+            return str(variants[region].get(key) or "")
+        direct = module.model_manager._get_registry_model_meta(p.parent.name) or {}
+        return str(direct.get(key) or "")
+
+    monkeypatch.setattr(module, "artifact_digest", _expected_registry_digest)
 
 
 @pytest.fixture
@@ -228,16 +251,13 @@ async def test_family_listing_reports_the_installed_variant_status(manager, tmp_
 
     monkeypatch.setattr("app.services.catalogue_labels.catalogue_labels_for_model", lambda sha: None)
     incomplete = next(model for model in await manager.list_installed_models() if model.id == "small_birds")
-    assert (incomplete.ready, incomplete.reason) == (False, "labels_missing")
+    assert (incomplete.ready, incomplete.reason) == (False, "catalogue_unavailable")
 
 
-def test_a_trial_cannot_replace_a_fresh_install_default(manager, tmp_path, monkeypatch):
+def test_a_trial_cannot_replace_a_fresh_install_default(manager, tmp_path, monkeypatch, catalogue_knows_every_artifact):
     """A fresh install's default is the bundled file name, which activation refuses, so a
     restore through activation left the trial model live across restarts."""
     monkeypatch.setattr(module.settings.classification, "model", "model.tflite")
-    monkeypatch.setattr(
-        "app.services.catalogue_labels.catalogue_labels_for_model", lambda sha: ["Bird"] if sha else None
-    )
     _install_family_variant(tmp_path, "small_birds", "eu")
     fresh = module.ModelManager()
     assert fresh.active_model_id == "model.tflite"
@@ -250,12 +270,11 @@ def test_a_trial_cannot_replace_a_fresh_install_default(manager, tmp_path, monke
     assert not (tmp_path / "active_model.json").exists()
 
 
-def test_a_trial_puts_back_a_chosen_model_that_can_no_longer_be_activated(manager, tmp_path, monkeypatch):
+def test_a_trial_puts_back_a_chosen_model_that_can_no_longer_be_activated(
+    manager, tmp_path, monkeypatch, catalogue_knows_every_artifact
+):
     """A restore returns to what was running. It is not a new selection to be approved."""
     monkeypatch.setattr(module.settings.classification, "model", "model.tflite")
-    monkeypatch.setattr(
-        "app.services.catalogue_labels.catalogue_labels_for_model", lambda sha: ["Bird"] if sha else None
-    )
     _install_family_variant(tmp_path, "small_birds", "eu")
     chosen = module.ModelManager()
     chosen._save_active_model_id("deleted_model")

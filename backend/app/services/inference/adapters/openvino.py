@@ -12,11 +12,13 @@ from app.services.inference import runtimes
 from app.services.inference.diagnostics import summarize_numeric_array, summarize_runtime_exception
 from app.services.inference.errors import InvalidInferenceOutputError
 from app.services.inference.outputs import (
+    CatalogueActivationError,
     build_classification_results,
     check_catalogue_output_width,
     resolve_grouped_labels,
     resolve_model_labels,
     safe_softmax,
+    verify_loaded_output_width,
 )
 from app.services.inference.preprocessing import (
     classifier_auxiliary_inputs,
@@ -183,12 +185,21 @@ class OpenVINOModelInstance:
             log.error("OpenVINO runtime not installed")
             return False
 
-        self.labels, self.grouped_labels, label_source = resolve_model_labels(
-            self.labels_path,
-            self.label_grouping,
-            model_sha256=self.model_sha256,
-            context=self.name,
-        )
+        try:
+            self.labels, self.grouped_labels, label_source = resolve_model_labels(
+                self.labels_path,
+                self.label_grouping,
+                model_sha256=self.model_sha256,
+                context=self.name,
+            )
+        except CatalogueActivationError as exc:
+            self.labels = []
+            self.grouped_labels = []
+            self._label_source = "none"
+            self.error = str(exc)
+            self.loaded = False
+            log.error(f"Refused to load {self.name} OpenVINO model: catalogue verification failed", error=str(exc))
+            return False
         self._label_source = label_source
         if self.labels:
             log.info(f"Loaded {len(self.labels)} labels for OpenVINO model {self.name}", label_source=label_source)
@@ -239,6 +250,12 @@ class OpenVINOModelInstance:
             self.compiled_model = self.core.compile_model(model, self.device_name, config=config)
             self._infer_request = None
             self.input_name = self.compiled_model.inputs[0].get_any_name()
+            verify_loaded_output_width(
+                self.labels,
+                self._static_output_width(),
+                self._label_source,
+                model_sha256=self.model_sha256,
+            )
             if self._startup_self_test_enabled and (_is_gpu or _is_npu):
                 # Reused for the NPU as well — validates the compiled model isn't
                 # producing degenerate / non-finite logits on this accelerator.
@@ -252,6 +269,18 @@ class OpenVINOModelInstance:
                 input_size=self.input_size,
             )
             return True
+        except CatalogueActivationError as exc:
+            self.error = str(exc)
+            log.error(
+                f"Refused to load {self.name} OpenVINO model: output width mismatch",
+                error=str(exc),
+                device=self.device_name,
+            )
+            self.compiled_model = None
+            self._infer_request = None
+            self.core = None
+            self.loaded = False
+            return False
         except InvalidInferenceOutputError as exc:
             self.error = f"Failed OpenVINO model startup self-test: {exc.detail}"
             self._last_startup_self_test_error = self.error
@@ -271,6 +300,31 @@ class OpenVINOModelInstance:
             self.error = f"Failed to load OpenVINO model: {str(e)}"
             log.error(f"Failed to load {self.name} OpenVINO model", error=str(e), device=self.device_name)
             return False
+
+    def _static_output_width(self) -> Optional[int]:
+        """Return the concrete last output dimension when statically known by OpenVINO."""
+        if self.compiled_model is None:
+            return None
+        try:
+            outputs = self.compiled_model.outputs
+            if not isinstance(outputs, (list, tuple)) or not outputs:
+                return None
+            pshape = outputs[0].get_partial_shape()
+            rank = getattr(pshape, "rank", None)
+            if getattr(rank, "is_static", False) is not True:
+                return None
+            rank_len = rank.get_length()
+            if type(rank_len) is not int or rank_len < 1:
+                return None
+            last_dim = pshape[rank_len - 1]
+            if getattr(last_dim, "is_static", False) is not True:
+                return None
+            length = last_dim.get_length()
+            if type(length) is int and length > 0:
+                return length
+        except Exception:
+            return None
+        return None
 
     def current_compile_properties(self) -> dict[str, Any]:
         return self._collect_runtime_diagnostics().get("compile_properties") or {}

@@ -332,6 +332,30 @@ The report — outputs written, resolved, unresolved, and a capped sample of the
 the reason each failed — is returned by the importer and surfaced in owner diagnostics under
 `species_catalog.local_mapping`.
 
+#### Structural activation integrity vs taxonomic gap visibility (3.0 resolution)
+
+Before `3.0`, Phase 2 enforcement and Phase 5 `labels.txt` retirement were settled by splitting
+activation readiness into two explicit dimensions:
+
+- **Structural integrity (enforced, fail closed):** `species_catalog_status.activation_check()`
+  verifies at model activation and model load that a supported registry classifier checksum is
+  registered as a non-`local:` artifact in `model_artifacts`, has complete contiguous output indices
+  `0..output_width-1` with non-empty `source_label` text, matches the registry's pinned
+  `labels_sha256` digest, and matches the model's static and runtime output tensor width. Any
+  failure (`unavailable`, `unregistered`, `incomplete_rows`, `checksum_mismatch`, `width_mismatch`)
+  blocks activation (`409`) and refuses model load rather than falling back to `labels.txt`.
+- **Taxonomic coverage (diagnostic, never guessed):** outputs whose upstream taxonomy cannot be
+  resolved deterministically from pinned local sources remain recorded with their verbatim label
+  and counted in `unresolved_outputs` on Health diagnostics. Explicitly declared non-species classes
+  (`background`, `hybrid`, `aggregate`, and model-declared `Unknown` / `Unidentified` classes) are
+  tracked in `declared_non_species` and are not counted as unresolved gaps.
+- **Bounded `taxonomy_cache` boundary:** `taxonomy_cache` reads remain bounded to genuinely
+  unresolvable legacy rows (such as `Unknown Bird` or coarser-than-species detections) and
+  iNaturalist enrichment metadata (`taxa_id`, reference thumbnails). Curated catalogue display
+  names remain in `species_catalog.db`, where releases can be inspected, refreshed transactionally,
+  and rolled back through owner-only endpoints (`/api/taxonomy/catalogue/status`,
+  `/api/taxonomy/catalogue/refresh`, `/api/taxonomy/catalogue/rollback/{release_id}`).
+
 ## Safety and second-order effects
 
 - **Taxonomic change is not historical correction.** A later split or lump must not silently

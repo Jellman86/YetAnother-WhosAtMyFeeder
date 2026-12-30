@@ -109,7 +109,7 @@
    "runtime": "onnx"
   }
  ],
- "bridged_common_names": 94,
+ "bridged_common_names": 104,
  "label_files": {
   "040ef98617b146efe34fa8db4276d191226de69332a1219749dde991472beb11": {
    "label_format": "common_name",
@@ -5908,7 +5908,8 @@
      "index": 272,
      "kind": "species",
      "label": "Feral pigeon",
-     "unresolved": "no catalogue identity"
+     "provider": "ioc-world-bird-list",
+     "taxon": "Columba livia"
     },
     {
      "index": 273,
@@ -148401,9 +148402,8 @@
     },
     {
      "index": 110,
-     "kind": "species",
-     "label": "Anas superciliosa \\xd7 platyrhynchos (Pacific Black Duck \\xd7 Mallard hybrid)",
-     "unresolved": "no catalogue identity"
+     "kind": "hybrid",
+     "label": "Anas superciliosa \\xd7 platyrhynchos (Pacific Black Duck \\xd7 Mallard hybrid)"
     },
     {
      "index": 111,
@@ -152932,9 +152932,8 @@
     },
     {
      "index": 758,
-     "kind": "species",
-     "label": "Larus glaucescens \\xd7 occidentalis (Olympic Gull)",
-     "unresolved": "no catalogue identity"
+     "kind": "hybrid",
+     "label": "Larus glaucescens \\xd7 occidentalis (Olympic Gull)"
     },
     {
      "index": 759,
@@ -154861,7 +154860,8 @@
      "index": 68,
      "kind": "species",
      "label": "Bearded reedling",
-     "unresolved": "ambiguous after normalization"
+     "provider": "ioc-world-bird-list",
+     "taxon": "Panurus biarmicus"
     },
     {
      "index": 69,
@@ -155768,7 +155768,8 @@
      "index": 198,
      "kind": "species",
      "label": "Crab-plover",
-     "unresolved": "ambiguous after normalization"
+     "provider": "ioc-world-bird-list",
+     "taxon": "Dromas ardeola"
     },
     {
      "index": 199,
@@ -156802,7 +156803,8 @@
      "index": 346,
      "kind": "species",
      "label": "Hamerkop",
-     "unresolved": "ambiguous after normalization"
+     "provider": "ioc-world-bird-list",
+     "taxon": "Scopus umbretta"
     },
     {
      "index": 347,
@@ -158800,7 +158802,8 @@
      "index": 632,
      "kind": "species",
      "label": "Streaked scrub warbler",
-     "unresolved": "ambiguous after normalization"
+     "provider": "ioc-world-bird-list",
+     "taxon": "Scotocerca inquieta"
     },
     {
      "index": 633,
@@ -158967,7 +158970,8 @@
      "index": 656,
      "kind": "species",
      "label": "Tricoloured munia",
-     "unresolved": "no catalogue identity"
+     "provider": "ioc-world-bird-list",
+     "taxon": "Lonchura malacca"
     },
     {
      "index": 657,
@@ -296962,7 +296966,8 @@
      "index": 215,
      "kind": "species",
      "label": "Feral pigeon",
-     "unresolved": "no catalogue identity"
+     "provider": "ioc-world-bird-list",
+     "taxon": "Columba livia"
     },
     {
      "index": 216,

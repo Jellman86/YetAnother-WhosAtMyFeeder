@@ -2,7 +2,9 @@
 
 import asyncio
 import io
+import os
 import tarfile
+import tempfile
 from fastapi import APIRouter, UploadFile, File, Depends, Request, HTTPException, Query
 from pydantic import BaseModel, Field, JsonValue
 import structlog
@@ -65,11 +67,32 @@ def _extract_tflite(archive: bytes) -> bytes | None:
 
 
 def _write_download(path: Path, content: bytes | str) -> None:
-    """Write a downloaded model asset outside the async event loop."""
-    if isinstance(content, bytes):
-        path.write_bytes(content)
-    else:
-        path.write_text(content)
+    """Atomically write a downloaded model asset outside the async event loop."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mode = "wb" if isinstance(content, bytes) else "w"
+    encoding = None if isinstance(content, bytes) else "utf-8"
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode=mode,
+            encoding=encoding,
+            dir=str(path.parent),
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = handle.name
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
 
 
 log = structlog.get_logger()
@@ -535,24 +558,59 @@ async def download_wildlife_model(auth: AuthContext = Depends(require_owner)):
 
 @router.post("/download", response_model=ClassifierDownloadResponse)
 async def download_default_model(auth: AuthContext = Depends(require_owner)):
-    """Download the default bird classifier model. Owner only."""
+    """Download the checksum-pinned default bird classifier model. Owner only.
+
+    Output labels for the bundled MobileNet classifier come from the versioned
+    species catalogue rather than a separate `labels.txt` download.
+    """
+    import hashlib
     import httpx
 
-    # TFLite bird classifier model URLs - using Google Coral EdgeTPU repo
-    MODEL_URLS = [
-        "https://raw.githubusercontent.com/google-coral/edgetpu/master/test_data/mobilenet_v2_1.0_224_inat_bird_quant.tflite",
-    ]
-    LABELS_URL = "https://raw.githubusercontent.com/google-coral/edgetpu/master/test_data/inat_bird_labels.txt"
+    from app.services.catalogue_labels import catalogue_labels_for_model
+    from app.services.model_manager import model_manager
+    from app.services.native_crash_quarantine import artifact_digest
+
+    meta = model_manager._get_registry_model_meta("mobilenet_v2_birds") or {}
+    model_url = str(
+        meta.get("download_url")
+        or "https://raw.githubusercontent.com/google-coral/test_data/104342d2d3480b3e66203073dac24f4e2dbb4c41/mobilenet_v2_1.0_224_inat_bird_quant.tflite"
+    )
+    expected_sha256 = (
+        str(meta.get("sha256") or "350fcd8cf1df1560060d464595dfed8b174b05792788052896004848d9ad04f9").strip().lower()
+    )
+
+    catalogue_labels = await asyncio.to_thread(catalogue_labels_for_model, expected_sha256)
+    if not catalogue_labels:
+        log.warning(
+            "Refusing default model download without verified species catalogue mapping",
+            model_sha256=expected_sha256,
+        )
+        return {
+            "status": "error",
+            "message": "Species catalogue output mapping for mobilenet_v2_birds is unavailable. Refresh or restore species_catalog.db before downloading.",
+        }
 
     # Use persistent /data/models directory
     models_dir = Path("/data/models")
     model_path = models_dir / "model.tflite"
-    labels_path = models_dir / "labels.txt"
 
-    # Check if model already exists
-    if await asyncio.to_thread(_prepare_download_paths, models_dir, model_path, labels_path):
-        log.info("Model already exists, skipping download", path=str(model_path))
-        return {"status": "ok", "message": "Model already downloaded", "path": str(model_path)}
+    # Check if model already exists and matches the pinned registry checksum
+    if await asyncio.to_thread(_prepare_download_paths, models_dir, model_path):
+        existing_sha256 = await asyncio.to_thread(artifact_digest, str(model_path))
+        if not expected_sha256 or (existing_sha256 and existing_sha256.strip().lower() == expected_sha256):
+            log.info("Model already exists and checksum verified, skipping download", path=str(model_path))
+            return {
+                "status": "ok",
+                "message": "Model already downloaded",
+                "path": str(model_path),
+                "labels_count": len(catalogue_labels),
+            }
+        log.warning(
+            "Existing default model failed checksum verification, re-downloading",
+            path=str(model_path),
+            expected_sha256=expected_sha256,
+            actual_sha256=existing_sha256,
+        )
 
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
@@ -561,67 +619,29 @@ async def download_default_model(auth: AuthContext = Depends(require_owner)):
 
     try:
         async with httpx.AsyncClient(follow_redirects=True, timeout=120.0) as client:
-            # Try each model URL until one works
-            model_content = None
-            last_error = None
+            log.info("Downloading pinned default bird model", url=model_url)
+            model_response = await client.get(model_url, headers=headers)
+            model_response.raise_for_status()
 
-            for model_url in MODEL_URLS:
-                try:
-                    log.info("Trying to download model", url=model_url)
-                    model_response = await client.get(model_url, headers=headers)
-                    model_response.raise_for_status()
+            content = model_response.content
+            if content[:4] == b"<htm" or content[:4] == b"<!DO" or len(content) < 1000:
+                raise ValueError("Downloaded content is not a valid TFLite model")
 
-                    content = model_response.content
-                    if content[:4] == b"<htm" or content[:4] == b"<!DO" or len(content) < 1000:
-                        log.warning("Downloaded content appears to be HTML, trying next URL")
-                        continue
+            actual_sha256 = hashlib.sha256(content).hexdigest()
+            if expected_sha256 and actual_sha256 != expected_sha256:
+                raise ValueError(f"Checksum mismatch for model.tflite: expected {expected_sha256}, got {actual_sha256}")
 
-                    model_content = content
-                    log.info("Model downloaded successfully", size=len(content), url=model_url)
-                    break
-                except httpx.HTTPStatusError as e:
-                    last_error = f"HTTP {e.response.status_code} from {model_url}"
-                    log.warning("Model URL failed", url=model_url, status=e.response.status_code)
-                    continue
+            await asyncio.to_thread(_write_download, model_path, content)
+            log.info("Default bird model downloaded and checksum-verified", size=len(content), sha256=actual_sha256)
 
-            if model_content is None:
-                raise Exception(f"All model download URLs failed. Last error: {last_error}")
-
-            await asyncio.to_thread(_write_download, model_path, model_content)
-
-            # Download labels
-            log.info("Downloading labels...")
-            labels_response = await client.get(LABELS_URL, headers=headers)
-            labels_response.raise_for_status()
-            await asyncio.to_thread(_write_download, labels_path, labels_response.content)
-
-        # Process labels to extract common names
-        lines = (await asyncio.to_thread(labels_path.read_text)).splitlines()
-
-        processed_labels = []
-        for line in lines:
-            line = line.strip()
-            if not line:
-                continue
-            if "(" in line and ")" in line:
-                start = line.rfind("(") + 1
-                end = line.rfind(")")
-                common_name = line[start:end].strip()
-                processed_labels.append(common_name)
-            else:
-                parts = line.split(" ", 1)
-                processed_labels.append(parts[1] if len(parts) > 1 else line)
-
-        await asyncio.to_thread(_write_download, labels_path, "\n".join(processed_labels) + "\n")
-
-        # Reload the classifier
         await classifier_service.reload_bird_model()
 
-        log.info("Model downloaded and loaded successfully")
+        log.info("Model downloaded and loaded successfully", labels_count=len(catalogue_labels))
         return {
             "status": "ok",
-            "message": f"Downloaded model with {len(processed_labels)} species",
-            "labels_count": len(processed_labels),
+            "message": f"Downloaded model with {len(catalogue_labels)} species",
+            "labels_count": len(catalogue_labels),
+            "path": str(model_path),
         }
     except httpx.HTTPStatusError as e:
         log.error("Failed to download model - HTTP error", status=e.response.status_code, url=str(e.request.url))

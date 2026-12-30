@@ -1634,6 +1634,31 @@ async def run_validation_probe(model_id: str) -> dict:
     try:
         activated = await model_manager.activate_model(model_id)
         if not activated:
+            consume_block = getattr(model_manager, "consume_activation_block", None)
+            catalogue_block = consume_block(model_id) if callable(consume_block) else None
+            if catalogue_block is not None:
+                verdict = str(catalogue_block.get("verdict") or "unavailable")
+                if catalogue_block.get("reason") == "installed_weights_checksum_mismatch":
+                    reason = (
+                        f"installed model weights failed checksum verification ({verdict}); "
+                        "re-download the model before validating"
+                    )
+                else:
+                    reason = (
+                        f"species catalogue verification failed ({verdict}); "
+                        "refresh or restore /data/species_catalog.db before validating"
+                    )
+                return {
+                    "model_id": model_id,
+                    "ok": False,
+                    "provider": provider,
+                    "reason": reason,
+                    "latency_ms": None,
+                    "devices": [],
+                    "providers": [],
+                    "image_flavor": get_image_flavor(),
+                    "best_provider": None,
+                }
             reason = "model files are missing or incomplete"
             write_eligibility_entry(
                 model_id,

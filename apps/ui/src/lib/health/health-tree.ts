@@ -45,8 +45,13 @@ interface CatalogSource {
 interface CatalogArtifactHealth {
     registry_id?: string;
     output_width?: number;
+    rows_present?: number;
     mapped_outputs?: number;
+    declared_non_species?: number;
     unresolved_outputs?: number;
+    structural_ready?: boolean;
+    activation_verdict?: string;
+    taxonomy_complete?: boolean;
     complete?: boolean;
 }
 
@@ -58,8 +63,16 @@ interface NamingHealth {
         species_count?: number;
         artifacts?: CatalogArtifactHealth[];
         active_release?: {
+            id?: number;
             generated_at?: string | null;
+            activated_at?: string | null;
+            content_sha256?: string | null;
             sources?: CatalogSource[];
+        } | null;
+        release_offer?: {
+            status?: string;
+            release_id?: number | null;
+            detail?: string;
         } | null;
     };
 }

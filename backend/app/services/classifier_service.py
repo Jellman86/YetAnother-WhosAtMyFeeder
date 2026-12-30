@@ -2946,6 +2946,8 @@ class ClassifierService:
             "model_sha256": artifact_digest(model_path),
             "external_weights_sha256": artifact_digest(f"{model_path}.data") if model_path else None,
             "labels_sha256": artifact_digest(str(getattr(bird, "labels_path", "") or "")),
+            "loaded": bool(getattr(bird, "loaded", False)),
+            "error": getattr(bird, "error", None),
         }
 
     def _latest_worker_reported_runtime(self, supervisor_metrics: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -3185,6 +3187,65 @@ class ClassifierService:
         )
         return crop_detector_status
 
+    def _active_model_catalogue_error(self) -> Optional[str]:
+        """Return an actionable error if the selected or active registry classifier fails catalogue verification."""
+        try:
+            from app.services.catalogue_labels import is_registry_classifier_sha256
+            from app.services.model_manager import is_retired_model, model_manager
+            from app.services import species_catalog_status as catalog_status_module
+
+            spec = self._resolve_active_bird_model_spec()
+            resolved_id = str(spec.get("model_id") or "").strip()
+            selected_raw = str(self._resolve_active_model_id() or "").strip()
+            selected_id = "mobilenet_v2_birds" if selected_raw.lower() == "model.tflite" else selected_raw
+
+            # If the owner selected a supported registry classifier whose runtime fell back
+            # to a different model (such as bundled MobileNet), verify the selected model and
+            # never allow Health to report healthy on a silent substitution.
+            if (
+                not self._model_id_override
+                and selected_id
+                and selected_id != resolved_id
+                and not is_retired_model(selected_id)
+            ):
+                selected_meta = model_manager._get_registry_model_meta(selected_id)
+                if selected_meta and str(selected_meta.get("artifact_kind") or "classifier") == "classifier":
+                    selected_sha = str(selected_meta.get("sha256") or "").strip().lower()
+                    if selected_sha:
+                        selected_check = catalog_status_module.species_catalog_status.activation_check(selected_sha)
+                        selected_verdict = str(selected_check.get("verdict") or "unavailable")
+                        if selected_verdict != "ready":
+                            return (
+                                f"Species catalogue verification failed for active model {selected_id} "
+                                f"({selected_verdict}). Refresh or restore /data/species_catalog.db."
+                            )
+                    return (
+                        f"Selected model {selected_id} is not running (runtime fell back to {resolved_id or 'default'}). "
+                        "Verify the model installation or reload the classifier."
+                    )
+
+            model_path = str(spec.get("model_path") or "")
+            if not model_path or not os.path.exists(model_path):
+                return None
+            actual_sha = artifact_digest(model_path)
+            if not actual_sha:
+                return None
+            actual_lower = actual_sha.strip().lower()
+            expected_sha = str(spec.get("model_sha256") or spec.get("artifact_sha256") or "").strip().lower()
+            if not (is_registry_classifier_sha256(actual_lower) or (expected_sha and actual_lower == expected_sha)):
+                return None
+            check = catalog_status_module.species_catalog_status.activation_check(actual_lower)
+            verdict = str(check.get("verdict") or "unavailable")
+            if verdict != "ready":
+                model_id = str(spec.get("model_id") or actual_lower[:12])
+                return (
+                    f"Species catalogue verification failed for active model {model_id} ({verdict}). "
+                    "Refresh or restore /data/species_catalog.db."
+                )
+        except Exception:
+            return None
+        return None
+
     def check_health(self) -> ClassifierHealthReport:
         """Detailed health check for the classification service."""
         bird = self._models.get("bird")
@@ -3228,6 +3289,8 @@ class ClassifierService:
         }
         runtime_recovery_failed = (effective_runtime_recovery or {}).get("status") in {"failed", "recovering"}
         bird_runtime_ready = False
+        subprocess_bird_error: Optional[str] = None
+        subprocess_bird_runtime: str = "tflite"
         if self._image_execution_mode == "subprocess":
             if supervisor_metrics is None:
                 bird_runtime_ready = False
@@ -3256,8 +3319,91 @@ class ClassifierService:
                 )
                 if "native_runtime_quarantined" in {live_exit_reason, background_exit_reason}:
                     bird_runtime_ready = False
+                for pool in (live_pool, background_pool):
+                    runtime = pool.get("runtime") if isinstance(pool, dict) else None
+                    if not isinstance(runtime, dict):
+                        continue
+                    if runtime.get("loaded") is False:
+                        bird_runtime_ready = False
+                        subprocess_bird_runtime = str(runtime.get("inference_backend") or subprocess_bird_runtime)
+                        subprocess_bird_error = (
+                            str(runtime.get("error") or "").strip()
+                            or "Active bird classifier model failed to load in worker."
+                        )
+                        break
+            if bird_runtime_ready:
+                catalogue_error = self._active_model_catalogue_error()
+                if catalogue_error:
+                    bird_runtime_ready = False
+                    subprocess_bird_error = catalogue_error
+            if bird_runtime_ready and isinstance(supervisor_metrics, dict):
+                try:
+                    from app.services.model_manager import is_retired_model, model_manager
+
+                    selected_raw = str(self._resolve_active_model_id() or "").strip()
+                    selected_id = "mobilenet_v2_birds" if selected_raw.lower() == "model.tflite" else selected_raw
+                    selected_meta = (
+                        model_manager._get_registry_model_meta(selected_id)
+                        if selected_id and selected_id != "mobilenet_v2_birds" and not is_retired_model(selected_id)
+                        else None
+                    )
+                    if selected_meta is not None:
+                        expected_sha = str(selected_meta.get("sha256") or "").strip().lower()
+                        for pool in (live_pool, background_pool):
+                            runtime = pool.get("runtime") if isinstance(pool, dict) else None
+                            if not isinstance(runtime, dict):
+                                continue
+                            worker_model_id = str(runtime.get("model_id") or "").strip()
+                            worker_sha = str(runtime.get("model_sha256") or "").strip().lower()
+                            if worker_model_id == "mobilenet_v2_birds" or (
+                                expected_sha and worker_sha and worker_sha != expected_sha
+                            ):
+                                bird_runtime_ready = False
+                                subprocess_bird_error = (
+                                    f"Selected model {selected_id} is not running in worker "
+                                    f"(worker loaded {worker_model_id or worker_sha[:12]}). "
+                                    "Refresh the species catalogue or reload the classifier."
+                                )
+                                break
+                except Exception:
+                    pass
         else:
             bird_runtime_ready = bool(bird and bird.loaded)
+            if bird_runtime_ready:
+                catalogue_error = self._active_model_catalogue_error()
+                if catalogue_error:
+                    bird_runtime_ready = False
+                    subprocess_bird_error = catalogue_error
+
+        models_health = {
+            name: {
+                "loaded": model.loaded,
+                "runtime": (
+                    "onnx"
+                    if _safe_isinstance(model, ONNXModelInstance)
+                    else ("openvino" if _safe_isinstance(model, OpenVINOModelInstance) else "tflite")
+                ),
+                "error": model.error,
+                # A label file altered after download names every detection
+                # wrongly, so the verdict is reported rather than only logged.
+                "labels": _label_integrity_for(model),
+            }
+            for name, model in self._models_snapshot()
+        }
+        if subprocess_bird_error:
+            if "bird" not in models_health:
+                models_health["bird"] = {
+                    "loaded": False,
+                    "runtime": subprocess_bird_runtime,
+                    "error": subprocess_bird_error,
+                    "labels": None,
+                }
+            else:
+                models_health["bird"] = {
+                    **models_health["bird"],
+                    "loaded": False,
+                    "error": subprocess_bird_error,
+                }
 
         health = {
             "status": "ok" if (bird_runtime_ready and not runtime_recovery_failed) else "error",
@@ -3268,21 +3414,7 @@ class ClassifierService:
                 "onnx": {"installed": runtimes.ONNX_AVAILABLE, "available": runtimes.ort is not None},
                 "openvino": {"installed": runtimes.OPENVINO_AVAILABLE, "available": runtimes.OpenVINOCore is not None},
             },
-            "models": {
-                name: {
-                    "loaded": model.loaded,
-                    "runtime": (
-                        "onnx"
-                        if _safe_isinstance(model, ONNXModelInstance)
-                        else ("openvino" if _safe_isinstance(model, OpenVINOModelInstance) else "tflite")
-                    ),
-                    "error": model.error,
-                    # A label file altered after download names every detection
-                    # wrongly, so the verdict is reported rather than only logged.
-                    "labels": _label_integrity_for(model),
-                }
-                for name, model in self._models_snapshot()
-            },
+            "models": models_health,
             "live_image": live_image_health,
             "background_image": background_image_health,
             "background_throttled": background_image_health["background_throttled"],

@@ -144,3 +144,38 @@ async def test_a_crop_detector_file_is_not_enriched(mapping, sources):
 
     assert await enrich_unmapped_labels(check, mapping=mapping) == 0
     assert mapping.lookup("labels-coco", 2) is None
+
+
+@pytest.mark.asyncio
+async def test_refresh_model_maps_skips_catalogue_backed_registry_models_and_keeps_custom_models(
+    tmp_path, monkeypatch, sources
+):
+    """Catalogue-backed supported models must not read legacy labels.txt or enrich into model_taxon_map.db."""
+    from app.services import label_enrichment as module
+    from app.services.catalogue_labels import published_model_sha256
+
+    registry_dir = tmp_path / "convnext_large_inat21"
+    registry_dir.mkdir()
+    (registry_dir / "labels.txt").write_text("African blue tit\n", encoding="utf-8")
+
+    custom_dir = tmp_path / "owner_custom_birds"
+    custom_dir.mkdir()
+    (custom_dir / "labels.txt").write_text("African blue tit\n", encoding="utf-8")
+
+    convnext_sha = published_model_sha256("convnext_large_inat21")
+    monkeypatch.setattr("app.services.model_manager._resolve_models_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(
+        "app.services.species_catalog_status.species_catalog_status.activation_check",
+        lambda sha, **_kwargs: (
+            {"verdict": "ready", "structural_ready": True}
+            if sha == convnext_sha
+            else {"verdict": "unregistered", "structural_ready": False}
+        ),
+    )
+    monkeypatch.setattr(module, "model_taxon_map", ModelTaxonMap(tmp_path / "map.db"))
+    monkeypatch.setattr("app.services.label_integrity.model_taxon_map", module.model_taxon_map)
+
+    results = await module.refresh_model_maps()
+
+    assert "convnext_large_inat21" not in results
+    assert results == {"owner_custom_birds": 1}
