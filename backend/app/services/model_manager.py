@@ -918,8 +918,8 @@ class ModelManager:
                         or os.path.exists(str(resolved.get("labels_path") or ""))
                     )
                 )
-            complete, _reason = self._model_install_status(model_meta, target_dir)
-            if complete:
+            complete, reason = self._model_install_status(model_meta, target_dir)
+            if complete or reason == "catalogue_unavailable":
                 runtime = str(model_meta.get("runtime") or "tflite")
                 model_filename = self._model_filename_for_runtime(runtime)
                 return not model_meta.get("weights_url") or os.path.exists(
@@ -1018,16 +1018,33 @@ class ModelManager:
     def get_crop_detector_meta(self, tier: Optional[str] = None) -> Optional[dict[str, Any]]:
         return self._get_registry_model_meta(self._crop_detector_id_for_tier(tier))
 
+    def _is_registry_classifier_meta(self, model_meta: dict[str, Any]) -> bool:
+        if str(model_meta.get("artifact_kind") or "classifier") != "classifier":
+            return False
+        sha = str(model_meta.get("sha256") or "").strip()
+        if not sha:
+            return False
+        model_id = str(model_meta.get("id") or model_meta.get("family_id") or "").strip()
+        if model_id and self._get_registry_model_meta(model_id) is not None:
+            return True
+        from app.services.catalogue_labels import is_registry_classifier_sha256
+
+        return is_registry_classifier_sha256(sha)
+
     def _model_install_status(self, model_meta: dict[str, Any], model_dir: str) -> tuple[bool, str]:
         """Return whether a classifier model directory is complete enough for runtime use."""
         runtime = str(model_meta.get("runtime") or "tflite")
         model_path = os.path.join(model_dir, self._model_filename_for_runtime(runtime))
         if not os.path.exists(model_path):
             return False, "model_missing"
-        if not _catalogue_labels_available(model_meta) and not os.path.exists(os.path.join(model_dir, "labels.txt")):
-            return False, "labels_missing"
         if model_meta.get("model_config_url") and not os.path.exists(os.path.join(model_dir, "model_config.json")):
             return False, "config_missing"
+        if self._is_registry_classifier_meta(model_meta):
+            if not _catalogue_labels_available(model_meta):
+                return False, "catalogue_unavailable"
+            return True, "ready"
+        if not _catalogue_labels_available(model_meta) and not os.path.exists(os.path.join(model_dir, "labels.txt")):
+            return False, "labels_missing"
         return True, "ready"
 
     def _family_variant_install_status(self, model_meta: dict[str, Any], resolved: dict[str, Any]) -> tuple[bool, str]:
@@ -1541,6 +1558,7 @@ class ModelManager:
                     ),
                     "recommended_threshold": float(merged.get("recommended_threshold", 0.65) or 0.65),
                     "weights_url": merged.get("weights_url"),
+                    "weights_sha256": merged.get("weights_sha256"),
                     "resolved_region": region,
                     "model_config_url": merged.get("model_config_url"),
                     "artifact_sha256": merged.get("sha256"),
@@ -1595,8 +1613,8 @@ class ModelManager:
         runtime = str(model_meta.get("runtime", "tflite") or "tflite")
         model_path = os.path.join(target_dir, self._model_filename_for_runtime(runtime))
         labels_path = os.path.join(target_dir, "labels.txt")
-        complete, _reason = self._model_install_status(model_meta, target_dir)
-        if complete:
+        complete, reason = self._model_install_status(model_meta, target_dir)
+        if complete or reason == "catalogue_unavailable":
             spec = {
                 "model_id": canonical_id,
                 "model_path": model_path,
@@ -1613,6 +1631,7 @@ class ModelManager:
                 ),
                 "recommended_threshold": float(model_meta.get("recommended_threshold", 0.65) or 0.65),
                 "weights_url": model_meta.get("weights_url"),
+                "weights_sha256": model_meta.get("weights_sha256"),
                 "model_config_url": model_meta.get("model_config_url"),
                 "artifact_sha256": model_meta.get("sha256"),
                 "crop_generator": self._normalize_crop_generator_block(model_meta.get("crop_generator")),
@@ -1680,7 +1699,7 @@ class ModelManager:
             model_path = os.path.join(target_dir, self._model_filename_for_runtime(runtime))
             labels_path = os.path.join(target_dir, "labels.txt")
             complete, reason = self._model_install_status(model_meta, target_dir)
-            if complete:
+            if complete or reason == "catalogue_unavailable":
                 spec = {
                     "model_id": model_id,
                     "model_path": model_path,
@@ -1697,6 +1716,7 @@ class ModelManager:
                     ),
                     "recommended_threshold": float(model_meta.get("recommended_threshold", 0.65) or 0.65),
                     "weights_url": model_meta.get("weights_url"),
+                    "weights_sha256": model_meta.get("weights_sha256"),
                     "model_config_url": model_meta.get("model_config_url"),
                     "artifact_sha256": model_meta.get("sha256"),
                     "crop_generator": self._normalize_crop_generator_block(model_meta.get("crop_generator")),
@@ -2433,6 +2453,7 @@ class ModelManager:
         artifact_sha256: Optional[str],
         *,
         model_path: Optional[str] = None,
+        weights_sha256: Optional[str] = None,
     ) -> Optional[dict[str, Any]]:
         """Enforce installed weight digest and structural catalogue integrity for supported registry classifiers.
 
@@ -2466,6 +2487,28 @@ class ModelManager:
                     model_path=model_path,
                 )
                 return block
+            expected_weights_sha = str(weights_sha256 or "").strip().lower()
+            if expected_weights_sha:
+                external_weights_path = f"{model_path}.data"
+                actual_weights_sha = artifact_digest(external_weights_path)
+                if not actual_weights_sha or actual_weights_sha.strip().lower() != expected_weights_sha:
+                    block = {
+                        "verdict": "checksum_mismatch",
+                        "model_sha256": checksum,
+                        "expected_weights_sha256": expected_weights_sha,
+                        "actual_weights_sha256": actual_weights_sha,
+                        "structural_ready": False,
+                        "reason": "installed_weights_checksum_mismatch",
+                    }
+                    blocks[model_id] = block
+                    log.warning(
+                        "Activation blocked: installed external model weights checksum mismatch",
+                        model_id=model_id,
+                        expected_weights_sha256=expected_weights_sha,
+                        actual_weights_sha256=actual_weights_sha,
+                        weights_path=external_weights_path,
+                    )
+                    return block
 
         from app.services import species_catalog_status as catalog_status_module
 
@@ -2511,7 +2554,7 @@ class ModelManager:
                     if resolved
                     else self._model_install_status(model_meta, target_dir)
                 )
-                if not complete:
+                if not complete and reason != "catalogue_unavailable":
                     log.warning(
                         "Activation failed: model install incomplete",
                         model_id=model_id,
@@ -2520,6 +2563,9 @@ class ModelManager:
                     )
                     return False
                 artifact_sha256 = resolved.get("artifact_sha256") if resolved is not None else model_meta.get("sha256")
+                expected_weights_sha256 = (
+                    resolved.get("weights_sha256") if resolved is not None else model_meta.get("weights_sha256")
+                )
                 if resolved is not None:
                     installed_model_path = str(resolved["model_path"])
                 else:
@@ -2530,6 +2576,7 @@ class ModelManager:
                         model_id,
                         artifact_sha256,
                         model_path=installed_model_path,
+                        weights_sha256=expected_weights_sha256,
                     )
                     is not None
                 ):

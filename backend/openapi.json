@@ -44668,7 +44668,7 @@
     },
     "/api/taxonomy/catalogue/refresh": {
       "post": {
-        "description": "Offer the shipped seed catalogue bundle to the live database transactionally. Owner only.\n\nReloads the bird classifier when a new release is imported or when the active\nclassifier was previously refused or unloaded, so repaired catalogues restore\nclassification without requiring a container restart.",
+        "description": "Offer the shipped seed catalogue bundle to the live database transactionally. Owner only.\n\nReloads the bird classifier when a new release is imported, missing mapping rows\nare repaired, or the active classifier was previously refused, unloaded, or\nsubstituted. Reports `classifier_reloaded: true` only when the post-reload\nclassifier health check passes cleanly.",
         "operationId": "refresh_species_catalogue_api_taxonomy_catalogue_refresh_post",
         "responses": {
           "200": {

@@ -422,8 +422,15 @@ async def test_catalogue_refresh_reloads_refused_classifier_and_skips_when_healt
     monkeypatch.setattr(status_module, "species_catalog_status", SpeciesCatalogStatus(live_catalog))
     app.dependency_overrides[require_owner] = lambda: AuthContext(auth_level=AuthLevel.OWNER, username="owner")
 
-    reload_mock = AsyncMock()
     health_state = {"status": "error"}
+    should_recover = {"value": True}
+
+    async def _reload():
+        if should_recover["value"]:
+            health_state["status"] = "ok"
+            fake_classifier.model_loaded = True
+
+    reload_mock = AsyncMock(side_effect=_reload)
     fake_classifier = SimpleNamespace(
         reload_bird_model=reload_mock,
         check_health=lambda: dict(health_state),
@@ -432,14 +439,16 @@ async def test_catalogue_refresh_reloads_refused_classifier_and_skips_when_healt
     )
     monkeypatch.setattr("app.services.classifier_service.get_classifier", lambda: fake_classifier)
 
-    # 1. Importing a new release reloads the classifier.
+    # 1. Importing a new release reloads the classifier and reports True when healthy after reload.
     resp1 = await client.post("/api/taxonomy/catalogue/refresh")
     assert resp1.status_code == 200, resp1.text
     assert resp1.json()["status"] == "imported"
     assert resp1.json()["classifier_reloaded"] is True
     assert reload_mock.await_count == 1
 
-    # 2. Already imported, but classifier is still unloaded/unhealthy -> still reloads to recover.
+    # 2. Already imported, but classifier is unloaded/unhealthy -> reloads and reports True on recovery.
+    health_state["status"] = "error"
+    fake_classifier.model_loaded = False
     resp2 = await client.post("/api/taxonomy/catalogue/refresh")
     assert resp2.status_code == 200, resp2.text
     assert resp2.json()["status"] == "already_imported"
@@ -447,13 +456,21 @@ async def test_catalogue_refresh_reloads_refused_classifier_and_skips_when_healt
     assert reload_mock.await_count == 2
 
     # 3. Already imported AND classifier is healthy -> no unnecessary reload.
-    health_state["status"] = "ok"
-    fake_classifier.model_loaded = True
     resp3 = await client.post("/api/taxonomy/catalogue/refresh")
     assert resp3.status_code == 200, resp3.text
     assert resp3.json()["status"] == "already_imported"
     assert resp3.json()["classifier_reloaded"] is False
     assert reload_mock.await_count == 2
+
+    # 4. P2-4: If reload still leaves the classifier refused/unhealthy, report classifier_reloaded=False.
+    health_state["status"] = "error"
+    fake_classifier.model_loaded = False
+    should_recover["value"] = False
+    resp4 = await client.post("/api/taxonomy/catalogue/refresh")
+    assert resp4.status_code == 200, resp4.text
+    assert resp4.json()["status"] == "already_imported"
+    assert resp4.json()["classifier_reloaded"] is False
+    assert reload_mock.await_count == 3
 
 
 def test_upgraded_dual_db_import_rollback_offline_reads_and_backup_restore(tmp_path, monkeypatch):
@@ -594,3 +611,361 @@ def test_upgraded_dual_db_import_rollback_offline_reads_and_backup_restore(tmp_p
     assert active == [(1,)]
     assert owner_names_by_species(catalog_path) == {shadow.species_id: "Garden Blue Tit"}
     assert SpeciesCatalogStatus(catalog_path).activation_check(MODEL_SHA, tensor_width=3)["verdict"] == "ready"
+
+
+@pytest.mark.asyncio
+async def test_rollback_and_refresh_on_corrupt_catalogue_return_503_not_500(client, tmp_path, monkeypatch):
+    """P2-1/P2-5: Corrupt live SQLite catalogue must raise CatalogImportError -> 503, never 500."""
+    corrupt_catalog = tmp_path / "corrupt_species_catalog.db"
+    corrupt_catalog.write_bytes(b"not-a-valid-sqlite-file-header-at-all")
+    seed_bundle = _build_release_bundle(tmp_path, name="corrupt_seed", version="14.2-test", robin_name="European Robin")
+
+    monkeypatch.setenv("SPECIES_CATALOG_PATH", str(corrupt_catalog))
+    monkeypatch.setattr(store_module, "DEFAULT_SEED_PATH", seed_bundle)
+    monkeypatch.setattr(status_module, "species_catalog_status", SpeciesCatalogStatus(corrupt_catalog))
+    app.dependency_overrides[require_owner] = lambda: AuthContext(auth_level=AuthLevel.OWNER, username="owner")
+
+    rb = await client.post("/api/taxonomy/catalogue/rollback/1")
+    assert rb.status_code == 503, rb.text
+    assert "unreadable" in rb.json()["detail"].lower()
+
+    rf = await client.post("/api/taxonomy/catalogue/refresh")
+    assert rf.status_code == 503, rf.text
+    assert "unreadable" in rf.json()["detail"].lower()
+
+
+def test_catalogue_paths_with_hash_character_work_for_status_and_labels(tmp_path):
+    """P2-6: Catalogue paths containing '#' or '?' must open cleanly via RFC 8089 file URI escaping."""
+    from app.services.catalogue_labels import catalogue_labels_for_model
+
+    tricky_dir = tmp_path / "catalog#1?v=2"
+    tricky_dir.mkdir(parents=True)
+    seed_db = _build_release_bundle(tmp_path, name="hash_seed", version="14.2-test", robin_name="European Robin")
+    target_db = tricky_dir / "species_catalog.db"
+    shutil.copy2(seed_db, target_db)
+
+    check = SpeciesCatalogStatus(target_db).activation_check(MODEL_SHA, tensor_width=3)
+    assert check["verdict"] == "ready", check
+    labels = catalogue_labels_for_model(MODEL_SHA, catalog_path=target_db)
+    assert labels == ["Eurasian blue tit", "European robin", "Unknown"]
+
+
+@pytest.mark.asyncio
+async def test_registry_model_without_labels_txt_and_deleted_row_fails_closed_and_recovers(
+    client, tmp_path, monkeypatch
+):
+    """P1-B end-to-end (no stubbing activation_check, hashing, or catalogue_labels):
+    With a supported registry model on disk WITHOUT labels.txt and one mapping row deleted:
+    - Activation returns 409 (not 404 Model not installed)
+    - Active spec does not silently swap to bundled MobileNet
+    - Validation probe reports catalogue failure and preserves saved provider eligibility
+    - Health degrades to error (never reports ok for substitute MobileNet)
+    - POST /api/taxonomy/catalogue/refresh repairs the mapping, reloads, and reports classifier_reloaded=True
+    """
+    from app.routers import models as models_router
+    from app.services import catalogue_labels as catalogue_labels_module
+    from app.services import model_manager as mm_module
+    from app.services import model_validation as mv
+    from app.services.classifier_service import ClassifierService
+
+    convnext_weights = b"real-convnext-graph-bytes-for-p1b"
+    convnext_data = b"real-convnext-external-weights-for-p1b"
+    convnext_sha = hashlib.sha256(convnext_weights).hexdigest()
+    convnext_weights_sha = hashlib.sha256(convnext_data).hexdigest()
+
+    mobile_weights = b"real-bundled-mobilenet-bytes-for-p1b"
+    mobile_sha = hashlib.sha256(mobile_weights).hexdigest()
+
+    pinned = hashlib.sha256(b"p1b-ioc").hexdigest()
+    ref_path = tmp_path / "p1b_ref.db"
+    with closing(sqlite3.connect(ref_path)) as conn:
+        conn.executescript(REFERENCE_SCHEMA)
+        conn.execute("INSERT INTO reference_meta VALUES ('source_sha256', ?)", (pinned,))
+        conn.executemany(
+            "INSERT INTO taxon VALUES (?, ?, ?)",
+            [(1, "Cyanistes caeruleus", "Eurasian Blue Tit"), (2, "Erithacus rubecula", "European Robin")],
+        )
+        conn.commit()
+
+    manifest = tmp_path / "p1b_manifest.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "frozen_on": "2026-08-19",
+                "sources": [
+                    {
+                        "id": "ioc-world-bird-list",
+                        "name": "IOC",
+                        "role": "bird-vernacular-names",
+                        "version": "14.2",
+                        "url": "https://www.worldbirdnames.org/",
+                        "licence": "CC-BY-3.0",
+                        "citation": "IOC World Bird List.",
+                        "redistribution": "bundled",
+                        "content_sha256": pinned,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    mappings = tmp_path / "p1b_mappings.json"
+    mappings.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "label_files": {
+                    "labelsha-p1b": {
+                        "label_format": "common_name",
+                        "output_width": 3,
+                        "outputs": [
+                            {
+                                "index": 0,
+                                "kind": "species",
+                                "label": "Eurasian Blue Tit",
+                                "provider": "ioc-world-bird-list",
+                                "taxon": "Cyanistes caeruleus",
+                            },
+                            {
+                                "index": 1,
+                                "kind": "species",
+                                "label": "European Robin",
+                                "provider": "ioc-world-bird-list",
+                                "taxon": "Erithacus rubecula",
+                            },
+                            {"index": 2, "kind": "unknown", "label": "Unknown"},
+                        ],
+                    }
+                },
+                "artifacts": [
+                    {
+                        "artifact_id": "convnext_large_inat21",
+                        "model_sha256": convnext_sha,
+                        "runtime": "onnx",
+                        "labels_sha256": "labelsha-p1b",
+                    },
+                    {
+                        "artifact_id": "mobilenet_v2_birds",
+                        "model_sha256": mobile_sha,
+                        "runtime": "tflite",
+                        "labels_sha256": "labelsha-p1b",
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    rehash_mapping_fixture(mappings)
+
+    seed_db = tmp_path / "seed_catalog.db"
+    seed_builder.build(ref_path, seed_db, manifest_path=manifest, model_mappings_path=mappings)
+    live_db = tmp_path / "live_catalog.db"
+    shutil.copy2(seed_db, live_db)
+
+    models_dir = tmp_path / "models"
+    convnext_dir = models_dir / "convnext_large_inat21"
+    convnext_dir.mkdir(parents=True)
+    # Intentionally NO labels.txt in convnext_dir!
+    (convnext_dir / "model.onnx").write_bytes(convnext_weights)
+    (convnext_dir / "model.onnx.data").write_bytes(convnext_data)
+    (convnext_dir / "model_config.json").write_text("{}", encoding="utf-8")
+
+    bundled_dir = tmp_path / "bundled"
+    bundled_dir.mkdir(parents=True)
+    (bundled_dir / "model.tflite").write_bytes(mobile_weights)
+
+    eval_dir = tmp_path / "eval_runs"
+    eval_dir.mkdir()
+    monkeypatch.setenv("YAWAMF_EVAL_RUNS_DIR", str(eval_dir))
+    monkeypatch.setenv("YAWAMF_IMAGE_FLAVOR", "intel")
+    monkeypatch.setenv("SPECIES_CATALOG_PATH", str(live_db))
+    monkeypatch.setattr(store_module, "DEFAULT_SEED_PATH", seed_db)
+    monkeypatch.setattr(mm_module, "MODELS_DIR", str(models_dir))
+    monkeypatch.setattr(mm_module, "BUNDLED_MODELS_DIR", str(bundled_dir))
+    real_status = SpeciesCatalogStatus(live_db)
+    monkeypatch.setattr(status_module, "species_catalog_status", real_status)
+
+    expected_labels_sha = hashlib.sha256(b"Eurasian Blue Tit\nEuropean Robin\nUnknown\n").hexdigest()
+    fake_registry = {
+        "convnext_large_inat21": {
+            "id": "convnext_large_inat21",
+            "name": "ConvNeXt Large",
+            "description": "Test",
+            "architecture": "ConvNeXt",
+            "file_size_mb": 1.0,
+            "accuracy_tier": "High",
+            "inference_speed": "Medium",
+            "runtime": "onnx",
+            "artifact_kind": "classifier",
+            "download_url": "https://models.test/convnext.onnx",
+            "weights_url": "https://models.test/convnext.onnx.data",
+            "model_config_url": "https://models.test/convnext.json",
+            "sha256": convnext_sha,
+            "weights_sha256": convnext_weights_sha,
+            "labels_sha256": expected_labels_sha,
+            "supported_inference_providers": ["cpu", "intel_gpu"],
+        },
+        "mobilenet_v2_birds": {
+            "id": "mobilenet_v2_birds",
+            "name": "MobileNet V2",
+            "description": "Test",
+            "architecture": "MobileNet",
+            "file_size_mb": 1.0,
+            "accuracy_tier": "Base",
+            "inference_speed": "Fast",
+            "runtime": "tflite",
+            "artifact_kind": "classifier",
+            "download_url": "https://models.test/mobile.tflite",
+            "sha256": mobile_sha,
+            "labels_sha256": expected_labels_sha,
+            "supported_inference_providers": ["cpu"],
+        },
+    }
+    monkeypatch.setattr(
+        mm_module.model_manager,
+        "_get_registry_model_meta",
+        lambda mid: dict(fake_registry[mid]) if mid in fake_registry else None,
+    )
+    monkeypatch.setattr(
+        catalogue_labels_module,
+        "is_registry_classifier_sha256",
+        lambda sha: str(sha or "").strip().lower() in {convnext_sha, mobile_sha},
+    )
+    monkeypatch.setattr(
+        status_module,
+        "registry_classifier_entry_for_sha256",
+        lambda sha: (
+            fake_registry["convnext_large_inat21"]
+            if str(sha or "").strip().lower() == convnext_sha
+            else (fake_registry["mobilenet_v2_birds"] if str(sha or "").strip().lower() == mobile_sha else None)
+        ),
+    )
+    monkeypatch.setattr(
+        catalogue_labels_module,
+        "published_model_sha256",
+        lambda mid, **_kw: fake_registry[mid]["sha256"] if mid in fake_registry else None,
+    )
+    monkeypatch.setattr(settings.classification, "model", "convnext_large_inat21")
+    monkeypatch.setattr(settings.classification, "inference_provider", "auto")
+    monkeypatch.setattr(mm_module.model_manager, "active_model_id", "convnext_large_inat21")
+    monkeypatch.setattr(mm_module.model_manager, "_save_active_model_id", lambda _mid: None)
+
+    async def fake_save(self):
+        return None
+
+    monkeypatch.setattr(type(settings), "save", fake_save)
+    app.dependency_overrides[require_owner] = lambda: AuthContext(auth_level=AuthLevel.OWNER, username="owner")
+
+    # Seed valid provider eligibility for convnext_large_inat21.
+    mv.write_eligibility_entry(
+        "convnext_large_inat21",
+        ["cpu", "intel_gpu"],
+        image_flavor="intel",
+        artifact_sha256=convnext_sha,
+    )
+
+    # Delete ONE mapping row for convnext_large_inat21 while keeping MobileNet intact!
+    with closing(sqlite3.connect(live_db)) as conn:
+        art_id = conn.execute(
+            "SELECT id FROM model_artifacts WHERE model_sha256 = ?",
+            (convnext_sha,),
+        ).fetchone()[0]
+        conn.execute(
+            "DELETE FROM model_output_taxa WHERE model_artifact_id = ? AND output_index = 2",
+            (art_id,),
+        )
+        conn.commit()
+    real_status.invalidate()
+
+    # 1. Active model spec must NOT silently fall back to bundled MobileNet.
+    active_spec = mm_module.model_manager.get_active_model_spec()
+    assert active_spec["model_id"] == "convnext_large_inat21"
+
+    # 2. Activation route must return 409 (catalogue incomplete), NOT 404 Model not installed.
+    async def fake_installed():
+        from app.models.ai_models import InstalledModel
+
+        return [
+            InstalledModel(
+                id="convnext_large_inat21",
+                path=str(convnext_dir / "model.onnx"),
+                labels_path=str(convnext_dir / "labels.txt"),
+                is_active=True,
+                ready=False,
+                reason="catalogue_unavailable",
+                validated=True,
+                validation_reason="device_sweep",
+            )
+        ]
+
+    monkeypatch.setattr(models_router.model_manager, "list_installed_models", fake_installed)
+    resp_act = await client.post("/api/models/convnext_large_inat21/activate")
+    assert resp_act.status_code == 409, resp_act.text
+    assert "incomplete" in resp_act.json()["detail"].lower()
+
+    # 3. Validation probe must report catalogue refusal and preserve saved provider eligibility.
+    val_result = await mv.run_validation_probe("convnext_large_inat21")
+    assert val_result["ok"] is False
+    assert "catalogue" in val_result["reason"].lower()
+    assert "missing or incomplete" not in val_result["reason"].lower()
+    assert mv.host_eligible_providers("convnext_large_inat21", artifact_sha256=convnext_sha) == [
+        "cpu",
+        "intel_gpu",
+    ]
+
+    # 4. Health must report error (even if workers claim MobileNet or idle ready).
+    svc = object.__new__(ClassifierService)
+    svc._models = {}
+    svc._models_lock = __import__("threading").RLock()
+    svc._image_execution_mode = "subprocess"
+    svc._model_id_override = None
+    svc._runtime_invalid_output_failures = 0
+    svc._runtime_fallback_recoveries = 0
+    svc._runtime_benchmarks = {}
+    svc._inference_health = __import__("types").SimpleNamespace(snapshot=lambda: {"status": "ok"})
+    svc._admission_metrics = lambda: {}
+    svc._describe_live_image_health = lambda _m: {"status": "ok"}
+    svc._describe_background_image_health = lambda _m: {"status": "ok", "background_throttled": False}
+    svc._effective_runtime_recovery = lambda _m: None
+    svc._crop_detector_status = lambda _m: {"cpu_fallback": {"active": False}}
+    worker_state = {"model_id": "mobilenet_v2_birds", "loaded": True, "error": None}
+    svc._get_supervisor_metrics = lambda: {
+        "live": {"workers": 1, "circuit_open": False, "last_exit_reason": "", "runtime": dict(worker_state)},
+        "background": {"workers": 0, "circuit_open": False, "last_exit_reason": ""},
+    }
+
+    health_before = svc.check_health()
+    assert health_before["status"] == "error", health_before
+    assert health_before["models"]["bird"]["loaded"] is False
+    assert "convnext_large_inat21" in str(health_before["models"]["bird"]["error"])
+
+    # 5. Repairing via POST /api/taxonomy/catalogue/refresh repairs the missing row and reloads convnext.
+    reloads: list[str] = []
+
+    async def _reload_bird():
+        reloads.append(mm_module.model_manager.get_active_model_spec()["model_id"])
+        worker_state["model_id"] = "convnext_large_inat21"
+        worker_state["loaded"] = True
+        worker_state["error"] = None
+
+    async def _collect_health():
+        return svc.check_health()
+
+    svc.collect_health = _collect_health
+    svc.reload_bird_model = _reload_bird
+    monkeypatch.setattr("app.services.classifier_service.get_classifier", lambda: svc)
+
+    resp_refresh = await client.post("/api/taxonomy/catalogue/refresh")
+    assert resp_refresh.status_code == 200, resp_refresh.text
+    body = resp_refresh.json()
+    assert body["status"] == "already_imported"
+    assert body["classifier_reloaded"] is True
+    assert reloads == ["convnext_large_inat21"]
+    assert svc.check_health()["status"] == "ok"
+
+    # 6. After repair, activation of convnext_large_inat21 succeeds with 200.
+    monkeypatch.setattr(models_router, "get_classifier", lambda: svc)
+    resp_act_ok = await client.post("/api/models/convnext_large_inat21/activate")
+    assert resp_act_ok.status_code == 200, resp_act_ok.text

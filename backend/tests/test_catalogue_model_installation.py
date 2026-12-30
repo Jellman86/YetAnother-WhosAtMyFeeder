@@ -189,14 +189,15 @@ def catalogue_knows_every_artifact(monkeypatch):
 
     def _expected_registry_digest(path: str) -> str:
         p = Path(path)
+        key = "weights_sha256" if p.name.endswith(".data") else "sha256"
         region = p.parent.name
         family = p.parent.parent.name
         meta = module.model_manager._get_registry_model_meta(family) or {}
         variants = meta.get("region_variants") or {}
         if region in variants:
-            return str(variants[region].get("sha256") or "")
+            return str(variants[region].get(key) or "")
         direct = module.model_manager._get_registry_model_meta(p.parent.name) or {}
-        return str(direct.get("sha256") or "")
+        return str(direct.get(key) or "")
 
     monkeypatch.setattr(module, "artifact_digest", _expected_registry_digest)
 
@@ -250,7 +251,7 @@ async def test_family_listing_reports_the_installed_variant_status(manager, tmp_
 
     monkeypatch.setattr("app.services.catalogue_labels.catalogue_labels_for_model", lambda sha: None)
     incomplete = next(model for model in await manager.list_installed_models() if model.id == "small_birds")
-    assert (incomplete.ready, incomplete.reason) == (False, "labels_missing")
+    assert (incomplete.ready, incomplete.reason) == (False, "catalogue_unavailable")
 
 
 def test_a_trial_cannot_replace_a_fresh_install_default(manager, tmp_path, monkeypatch, catalogue_knows_every_artifact):

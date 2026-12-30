@@ -43,6 +43,7 @@ class ImportResult:
     species_added: int = 0
     species_matched: int = 0
     names_added: int = 0
+    outputs_added: int = 0
 
 
 @dataclass(frozen=True)
@@ -65,8 +66,10 @@ def _schema_revision(connection: sqlite3.Connection) -> Optional[str]:
 
 
 def _read_bundle(bundle_path: Path) -> _Bundle:
+    if not bundle_path.is_file():
+        raise CatalogImportError(f"Bundle unreadable at {bundle_path}: file not found")
     try:
-        connection = sqlite3.connect(f"file:{bundle_path}?mode=ro", uri=True)
+        connection = sqlite3.connect(f"{bundle_path.resolve().as_uri()}?mode=ro", uri=True)
     except sqlite3.Error as error:
         raise CatalogImportError(f"Bundle unreadable at {bundle_path}: {error}") from error
     connection.row_factory = sqlite3.Row
@@ -421,13 +424,16 @@ def import_release(bundle_path: Path, catalog_path: Optional[Path] = None) -> Im
     live = _connect_existing_rw(path)
     live.row_factory = sqlite3.Row
     try:
-        live.execute("PRAGMA foreign_keys = ON")
-        head = catalog_migration_heads()[0]
-        if _schema_revision(live) != head:
-            raise CatalogImportError("Live catalogue schema is not at the expected head; run migrations first")
-
-        live.execute("BEGIN IMMEDIATE")
         try:
+            live.execute("PRAGMA foreign_keys = ON")
+            live.execute("BEGIN IMMEDIATE")
+        except sqlite3.Error as error:
+            raise CatalogImportError(f"Live catalogue unreadable at {path}: {error}") from error
+
+        try:
+            head = catalog_migration_heads()[0]
+            if _schema_revision(live) != head:
+                raise CatalogImportError("Live catalogue schema is not at the expected head; run migrations first")
             existing = live.execute(
                 "SELECT id FROM catalogue_releases WHERE content_sha256 = ?",
                 (bundle.release["content_sha256"],),
@@ -451,7 +457,7 @@ def import_release(bundle_path: Path, catalog_path: Optional[Path] = None) -> Im
                 else:
                     live.execute("ROLLBACK")
                     log.info("Catalogue release already imported", release_id=existing["id"])
-                return ImportResult(status="already_imported", release_id=existing["id"])
+                return ImportResult(status="already_imported", release_id=existing["id"], outputs_added=repaired)
 
             cursor = live.execute(
                 "INSERT INTO catalogue_releases (schema_version, source_manifest, content_sha256, generated_at, state)"
@@ -695,6 +701,7 @@ def import_release(bundle_path: Path, catalog_path: Optional[Path] = None) -> Im
         species_added=added,
         species_matched=matched,
         names_added=names_added,
+        outputs_added=outputs_added,
     )
 
 
@@ -709,8 +716,8 @@ def rollback_to_release(release_id: int, catalog_path: Optional[Path] = None) ->
     path = Path(catalog_path or default_catalog_path())
     live = _connect_existing_rw(path)
     try:
-        live.execute("BEGIN IMMEDIATE")
         try:
+            live.execute("BEGIN IMMEDIATE")
             row = live.execute("SELECT state FROM catalogue_releases WHERE id = ?", (release_id,)).fetchone()
             if row is None or row[0] != "retired":
                 raise CatalogImportError(f"Release {release_id} is not a retired release; nothing to roll back to")
@@ -723,6 +730,9 @@ def rollback_to_release(release_id: int, catalog_path: Optional[Path] = None) ->
         except CatalogImportError:
             _rollback_quietly(live)
             raise
+        except sqlite3.Error as error:
+            _rollback_quietly(live)
+            raise CatalogImportError(f"Live catalogue unreadable at {path}: {error}") from error
         except Exception as error:
             _rollback_quietly(live)
             raise CatalogImportError(f"Rollback interrupted, nothing changed: {error}") from error

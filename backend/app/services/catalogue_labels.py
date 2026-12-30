@@ -114,8 +114,11 @@ def _catalogue_labels_for_model_uncached(
 
         catalog_path = default_catalog_path()
 
+    resolved_path = Path(catalog_path)
+    if not resolved_path.is_file():
+        return None
     try:
-        connection = sqlite3.connect(f"file:{Path(catalog_path)}?mode=ro", uri=True)
+        connection = sqlite3.connect(f"{resolved_path.resolve().as_uri()}?mode=ro", uri=True)
     except sqlite3.Error:
         return None
 

@@ -1483,15 +1483,16 @@ stores it (parentheses included when the source writes them), or null when unrec
   `declared_non_species`, `unresolved_outputs`, `taxonomy_complete`).
 - `POST /api/taxonomy/catalogue/refresh` (owner): transactionally offers the shipped seed catalogue
   bundle to `/data/species_catalog.db`, refreshes live resolver and status caches, reloads the
-  active bird classifier when a release was imported or the active classifier was previously
-  refused/unloaded (`classifier_reloaded`), and reports `imported`, `already_imported`, or
-  `no_seed`. Returns `409` if bundle validation or import fails, or `503` if the live catalogue
-  database is absent or unreadable.
+  active bird classifier when a release was imported, missing mapping rows were repaired, or the
+  active classifier was previously refused, unloaded, or substituted (`classifier_reloaded` is
+  `true` only when the post-reload classifier is healthy), and reports `imported`,
+  `already_imported`, or `no_seed`. Returns `409` if bundle validation or import fails, or `503` if
+  the live catalogue database is absent, corrupt, locked, or unreadable.
 - `POST /api/taxonomy/catalogue/rollback/{release_id}` (owner): switches the active release pointer
   back to a retired catalogue release's metadata and refreshes live caches; additive species
   concepts, vernacular names, aliases, and model mappings remain in SQLite so detection history
   and owner name overrides are never disrupted. Returns `409` if `release_id` is not a retired
-  release, or `503` if the live catalogue database is absent or unreadable.
+  release, or `503` if the live catalogue database is absent, corrupt, locked, or unreadable.
 
 ### Statistics
 

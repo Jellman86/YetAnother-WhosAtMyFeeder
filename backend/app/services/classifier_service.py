@@ -3188,24 +3188,56 @@ class ClassifierService:
         return crop_detector_status
 
     def _active_model_catalogue_error(self) -> Optional[str]:
-        """Return an actionable error if the active on-disk registry classifier fails catalogue verification."""
+        """Return an actionable error if the selected or active registry classifier fails catalogue verification."""
         try:
+            from app.services.catalogue_labels import is_registry_classifier_sha256
+            from app.services.model_manager import is_retired_model, model_manager
+            from app.services import species_catalog_status as catalog_status_module
+
             spec = self._resolve_active_bird_model_spec()
+            resolved_id = str(spec.get("model_id") or "").strip()
+            selected_raw = str(getattr(model_manager, "active_model_id", "") or "").strip()
+            selected_id = "mobilenet_v2_birds" if selected_raw.lower() == "model.tflite" else selected_raw
+
+            # If the owner selected a supported registry classifier whose runtime fell back
+            # to a different model (such as bundled MobileNet), verify the selected model and
+            # never allow Health to report healthy on a silent substitution.
+            if (
+                not self._model_id_override
+                and selected_id
+                and selected_id != resolved_id
+                and not is_retired_model(selected_id)
+            ):
+                selected_meta = model_manager._get_registry_model_meta(selected_id)
+                if selected_meta and str(selected_meta.get("artifact_kind") or "classifier") == "classifier":
+                    selected_sha = str(selected_meta.get("sha256") or "").strip().lower()
+                    if selected_sha:
+                        selected_check = catalog_status_module.species_catalog_status.activation_check(selected_sha)
+                        selected_verdict = str(selected_check.get("verdict") or "unavailable")
+                        if selected_verdict != "ready":
+                            return (
+                                f"Species catalogue verification failed for active model {selected_id} "
+                                f"({selected_verdict}). Refresh or restore /data/species_catalog.db."
+                            )
+                    return (
+                        f"Selected model {selected_id} is not running (runtime fell back to {resolved_id or 'default'}). "
+                        "Verify the model installation or reload the classifier."
+                    )
+
             model_path = str(spec.get("model_path") or "")
             if not model_path or not os.path.exists(model_path):
                 return None
             actual_sha = artifact_digest(model_path)
             if not actual_sha:
                 return None
-            from app.services.catalogue_labels import is_registry_classifier_sha256
-            from app.services import species_catalog_status as catalog_status_module
-
-            if not is_registry_classifier_sha256(actual_sha):
+            actual_lower = actual_sha.strip().lower()
+            expected_sha = str(spec.get("model_sha256") or spec.get("artifact_sha256") or "").strip().lower()
+            if not (is_registry_classifier_sha256(actual_lower) or (expected_sha and actual_lower == expected_sha)):
                 return None
-            check = catalog_status_module.species_catalog_status.activation_check(actual_sha)
+            check = catalog_status_module.species_catalog_status.activation_check(actual_lower)
             verdict = str(check.get("verdict") or "unavailable")
             if verdict != "ready":
-                model_id = str(spec.get("model_id") or actual_sha[:12])
+                model_id = str(spec.get("model_id") or actual_lower[:12])
                 return (
                     f"Species catalogue verification failed for active model {model_id} ({verdict}). "
                     "Refresh or restore /data/species_catalog.db."
@@ -3304,8 +3336,39 @@ class ClassifierService:
                 if catalogue_error:
                     bird_runtime_ready = False
                     subprocess_bird_error = catalogue_error
+            if bird_runtime_ready and isinstance(supervisor_metrics, dict):
+                try:
+                    from app.services.model_manager import is_retired_model, model_manager
+
+                    selected_raw = str(getattr(model_manager, "active_model_id", "") or "").strip()
+                    selected_id = "mobilenet_v2_birds" if selected_raw.lower() == "model.tflite" else selected_raw
+                    if (
+                        selected_id
+                        and selected_id != "mobilenet_v2_birds"
+                        and not is_retired_model(selected_id)
+                        and model_manager._get_registry_model_meta(selected_id) is not None
+                    ):
+                        for pool in (live_pool, background_pool):
+                            runtime = pool.get("runtime") if isinstance(pool, dict) else None
+                            if not isinstance(runtime, dict):
+                                continue
+                            worker_model_id = str(runtime.get("model_id") or "").strip()
+                            if worker_model_id == "mobilenet_v2_birds":
+                                bird_runtime_ready = False
+                                subprocess_bird_error = (
+                                    f"Selected model {selected_id} fell back to bundled mobilenet_v2_birds in worker. "
+                                    "Refresh the species catalogue or reload the classifier."
+                                )
+                                break
+                except Exception:
+                    pass
         else:
             bird_runtime_ready = bool(bird and bird.loaded)
+            if bird_runtime_ready:
+                catalogue_error = self._active_model_catalogue_error()
+                if catalogue_error:
+                    bird_runtime_ready = False
+                    subprocess_bird_error = catalogue_error
 
         models_health = {
             name: {
@@ -3322,13 +3385,20 @@ class ClassifierService:
             }
             for name, model in self._models_snapshot()
         }
-        if subprocess_bird_error and "bird" not in models_health:
-            models_health["bird"] = {
-                "loaded": False,
-                "runtime": subprocess_bird_runtime,
-                "error": subprocess_bird_error,
-                "labels": None,
-            }
+        if subprocess_bird_error:
+            if "bird" not in models_health:
+                models_health["bird"] = {
+                    "loaded": False,
+                    "runtime": subprocess_bird_runtime,
+                    "error": subprocess_bird_error,
+                    "labels": None,
+                }
+            else:
+                models_health["bird"] = {
+                    **models_health["bird"],
+                    "loaded": False,
+                    "error": subprocess_bird_error,
+                }
 
         health = {
             "status": "ok" if (bird_runtime_ready and not runtime_recovery_failed) else "error",

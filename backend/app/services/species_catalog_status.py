@@ -213,7 +213,7 @@ class SpeciesCatalogStatus:
         if not path.is_file():
             return None
         try:
-            connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
             connection.row_factory = sqlite3.Row
             connection.execute("SELECT 1 FROM catalogue_releases LIMIT 1").fetchone()
         except sqlite3.Error as error:

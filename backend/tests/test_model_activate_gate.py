@@ -277,10 +277,13 @@ def test_registry_model_activation_fails_closed_when_catalogue_check_fails(monke
     persisted: list[str] = []
 
     monkeypatch.setattr("app.services.model_manager.MODELS_DIR", str(tmp_path))
-    expected_sha = str(
-        (models_router.model_manager._get_registry_model_meta("convnext_large_inat21") or {}).get("sha256") or ""
+    meta = models_router.model_manager._get_registry_model_meta("convnext_large_inat21") or {}
+    expected_sha = str(meta.get("sha256") or "")
+    expected_weights_sha = str(meta.get("weights_sha256") or "")
+    monkeypatch.setattr(
+        "app.services.model_manager.artifact_digest",
+        lambda path: expected_weights_sha if str(path).endswith(".data") else expected_sha,
     )
-    monkeypatch.setattr("app.services.model_manager.artifact_digest", lambda _path: expected_sha)
     monkeypatch.setattr(
         "app.services.species_catalog_status.species_catalog_status.activation_check",
         lambda _sha, **_kwargs: {"verdict": verdict, "structural_ready": False},
@@ -370,10 +373,13 @@ async def test_activate_route_returns_409_when_catalogue_activation_check_fails(
     (model_dir / "model_config.json").write_text("{}", encoding="utf-8")
 
     monkeypatch.setattr("app.services.model_manager.MODELS_DIR", str(tmp_path))
-    expected_sha = str(
-        (models_router.model_manager._get_registry_model_meta("convnext_large_inat21") or {}).get("sha256") or ""
+    meta = models_router.model_manager._get_registry_model_meta("convnext_large_inat21") or {}
+    expected_sha = str(meta.get("sha256") or "")
+    expected_weights_sha = str(meta.get("weights_sha256") or "")
+    monkeypatch.setattr(
+        "app.services.model_manager.artifact_digest",
+        lambda path: expected_weights_sha if str(path).endswith(".data") else expected_sha,
     )
-    monkeypatch.setattr("app.services.model_manager.artifact_digest", lambda _path: expected_sha)
     monkeypatch.setattr(
         "app.services.species_catalog_status.species_catalog_status.activation_check",
         lambda _sha, **_kwargs: {"verdict": "checksum_mismatch", "structural_ready": False},
@@ -408,6 +414,8 @@ async def test_activate_route_non_stubbed_real_sqlite_catalogue_and_on_disk_weig
 
     valid_weights = b"verified-onnx-model-weights-v1"
     valid_sha = hashlib.sha256(valid_weights).hexdigest()
+    valid_external_weights = b"verified-onnx-external-data-v1"
+    valid_weights_sha = hashlib.sha256(valid_external_weights).hexdigest()
 
     pinned = hashlib.sha256(b"activate-gate-ioc").hexdigest()
     ref_path = tmp_path / "ref.db"
@@ -508,6 +516,8 @@ async def test_activate_route_non_stubbed_real_sqlite_catalogue_and_on_disk_weig
     model_dir.mkdir(parents=True)
     model_file = model_dir / "model.onnx"
     model_file.write_bytes(valid_weights)
+    external_weights_file = model_dir / "model.onnx.data"
+    external_weights_file.write_bytes(valid_external_weights)
     (model_dir / "model_config.json").write_text("{}", encoding="utf-8")
 
     monkeypatch.setattr(settings.classification, "model", settings.classification.model)
@@ -541,6 +551,7 @@ async def test_activate_route_non_stubbed_real_sqlite_catalogue_and_on_disk_weig
                 "id": "convnext_large_inat21",
                 "runtime": "onnx",
                 "sha256": valid_sha,
+                "weights_sha256": valid_weights_sha,
                 "artifact_kind": "classifier",
             }
             if mid == "convnext_large_inat21"
@@ -579,6 +590,15 @@ async def test_activate_route_non_stubbed_real_sqlite_catalogue_and_on_disk_weig
     assert resp_tampered_file.status_code == 409, resp_tampered_file.text
     assert "checksum" in resp_tampered_file.json()["detail"].lower()
     assert len(persisted) == 1
+
+    # 2b. P2-2: Restore model.onnx, tamper external .onnx.data weights -> 409 checksum mismatch
+    model_file.write_bytes(valid_weights)
+    external_weights_file.write_bytes(b"tampered-external-weights")
+    resp_tampered_external = await client.post("/api/models/convnext_large_inat21/activate")
+    assert resp_tampered_external.status_code == 409, resp_tampered_external.text
+    assert "checksum" in resp_tampered_external.json()["detail"].lower()
+    assert len(persisted) == 1
+    external_weights_file.write_bytes(valid_external_weights)
 
     # 3. Restore valid weights, tamper label in real SQLite -> 409 checksum_mismatch
     model_file.write_bytes(valid_weights)

@@ -120,8 +120,10 @@ def _is_empty_shell(catalog_path: Path) -> bool:
     replace it — unlike a catalogue with any release or override, which is
     never touched.
     """
+    if not catalog_path.is_file():
+        return False
     try:
-        connection = sqlite3.connect(f"file:{catalog_path}?mode=ro", uri=True)
+        connection = sqlite3.connect(f"{catalog_path.resolve().as_uri()}?mode=ro", uri=True)
     except sqlite3.Error:
         return False
     try:
@@ -228,6 +230,7 @@ def offer_seed_release(
     return {
         "status": getattr(result, "status", "imported"),
         "release_id": getattr(result, "release_id", None),
+        "outputs_added": int(getattr(result, "outputs_added", 0) or 0),
         "detail": str(seed),
     }
 

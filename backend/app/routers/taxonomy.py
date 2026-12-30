@@ -359,13 +359,39 @@ async def refresh_species_catalogue(
 ) -> SpeciesCatalogRefreshResponse:
     """Offer the shipped seed catalogue bundle to the live database transactionally. Owner only.
 
-    Reloads the bird classifier when a new release is imported or when the active
-    classifier was previously refused or unloaded, so repaired catalogues restore
-    classification without requiring a container restart.
+    Reloads the bird classifier when a new release is imported, missing mapping rows
+    are repaired, or the active classifier was previously refused, unloaded, or
+    substituted. Reports `classifier_reloaded: true` only when the post-reload
+    classifier health check passes cleanly.
     """
     from app.services.classifier_service import get_classifier
     from app.services import species_catalog_status as status_module
     from app.services import species_catalog_store as store_module
+
+    async def _read_classifier_health(classifier) -> tuple[bool, dict | None]:
+        collect_health = getattr(classifier, "collect_health", None)
+        if callable(collect_health):
+            ml_health = await collect_health()
+        else:
+            ml_health = await asyncio.to_thread(classifier.check_health)
+        if not isinstance(ml_health, dict):
+            return False, None
+        models_map = ml_health.get("models")
+        bird_entry = models_map.get("bird") if isinstance(models_map, dict) else None
+        bird_error = str(bird_entry.get("error") or "").strip() if isinstance(bird_entry, dict) else ""
+        in_process_unloaded = getattr(classifier, "_image_execution_mode", "in_process") != "subprocess" and not bool(
+            getattr(classifier, "model_loaded", True)
+        )
+        is_healthy = ml_health.get("status") == "ok" and not bird_error and not in_process_unloaded
+        return is_healthy, ml_health
+
+    pre_healthy = True
+    classifier = None
+    try:
+        classifier = get_classifier()
+        pre_healthy, _ = await _read_classifier_health(classifier)
+    except Exception:
+        classifier = None
 
     def _run_refresh():
         outcome = store_module.offer_seed_release()
@@ -377,39 +403,34 @@ async def refresh_species_catalogue(
 
     outcome, status = await asyncio.to_thread(_run_refresh)
     outcome_status = str(outcome.get("status") or "failed")
+    outcome_detail = str(outcome.get("detail") or "")
     if outcome_status == "no_catalogue":
         raise HTTPException(
             status_code=503,
             detail="Species catalogue database is not initialized at the configured path.",
         )
     if outcome_status == "failed":
+        lower_detail = outcome_detail.lower()
+        status_code = 503 if ("no live catalogue" in lower_detail or "unreadable" in lower_detail) else 409
         raise HTTPException(
-            status_code=409,
-            detail=f"Species catalogue refresh failed: {outcome.get('detail') or 'unknown error'}",
+            status_code=status_code,
+            detail=f"Species catalogue refresh failed: {outcome_detail or 'unknown error'}",
         )
 
     classifier_reloaded = False
+    outputs_added = int(outcome.get("outputs_added") or 0)
     if outcome_status in {"imported", "already_imported"}:
         try:
-            classifier = get_classifier()
-            should_reload = outcome_status == "imported"
+            if classifier is None:
+                classifier = get_classifier()
+            should_reload = outcome_status == "imported" or outputs_added > 0 or not pre_healthy
             if not should_reload:
-                collect_health = getattr(classifier, "collect_health", None)
-                if callable(collect_health):
-                    ml_health = await collect_health()
-                else:
-                    ml_health = await asyncio.to_thread(classifier.check_health)
-                should_reload = (
-                    not isinstance(ml_health, dict)
-                    or ml_health.get("status") != "ok"
-                    or (
-                        getattr(classifier, "_image_execution_mode", "in_process") != "subprocess"
-                        and not bool(getattr(classifier, "model_loaded", True))
-                    )
-                )
+                current_healthy, _ = await _read_classifier_health(classifier)
+                should_reload = not current_healthy
             if should_reload:
                 await classifier.reload_bird_model()
-                classifier_reloaded = True
+                post_healthy, _ = await _read_classifier_health(classifier)
+                classifier_reloaded = post_healthy
         except Exception as error:
             import structlog
 
@@ -421,7 +442,7 @@ async def refresh_species_catalogue(
     return SpeciesCatalogRefreshResponse(
         status=outcome_status,
         release_id=int(outcome["release_id"]) if outcome.get("release_id") is not None else None,
-        detail=str(outcome.get("detail") or ""),
+        detail=outcome_detail,
         active_release=CatalogReleaseSummary(**status["active_release"]) if status.get("active_release") else None,
         classifier_reloaded=classifier_reloaded,
     )

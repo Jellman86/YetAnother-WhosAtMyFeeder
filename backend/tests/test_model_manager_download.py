@@ -947,7 +947,7 @@ async def test_list_installed_models_reports_incomplete_classifier_install(monke
     by_id = {model.id: model for model in installed}
 
     assert by_id["convnext_large_inat21"].ready is False
-    assert by_id["convnext_large_inat21"].reason == "labels_missing"
+    assert by_id["convnext_large_inat21"].reason == "catalogue_unavailable"
     assert by_id["eva02_large_inat21"].ready is False
     assert by_id["eva02_large_inat21"].reason == "config_missing"
 

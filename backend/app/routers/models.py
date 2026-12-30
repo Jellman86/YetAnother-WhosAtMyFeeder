@@ -165,6 +165,14 @@ async def validate_model(model_id: str, auth: AuthContext = Depends(require_owne
         raise HTTPException(status_code=404, detail="Model not installed")
     _require_classifier_artifact(target)
     if not target.ready:
+        if target.reason == "catalogue_unavailable":
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Cannot validate {model_id}: species catalogue verification is unavailable or incomplete "
+                    "for this model. Refresh or restore /data/species_catalog.db before validating."
+                ),
+            )
         raise HTTPException(
             status_code=409,
             detail=f"Model install is incomplete ({target.reason}); download it before validating.",

@@ -135,7 +135,7 @@ class SpeciesCatalogResolver:
             return True
 
     def _load(self) -> None:
-        connection = sqlite3.connect(f"file:{self._resolved_path()}?mode=ro", uri=True)
+        connection = sqlite3.connect(f"{self._resolved_path().resolve().as_uri()}?mode=ro", uri=True)
         try:
             artifact_ids: dict[str, int] = {}
             artifact_sha_by_id: dict[int, str] = {}
@@ -437,7 +437,9 @@ class SpeciesCatalogResolver:
             return "unknown"
         checksum, normalized_label = request
         try:
-            with closing(sqlite3.connect(f"file:{self._resolved_path()}?mode=ro", uri=True)) as connection:
+            with closing(
+                sqlite3.connect(f"{self._resolved_path().resolve().as_uri()}?mode=ro", uri=True)
+            ) as connection:
                 row = connection.execute(
                     "SELECT t.source_label,t.taxonomic_group FROM model_output_taxa t "
                     "JOIN model_artifacts a ON a.id=t.model_artifact_id "
