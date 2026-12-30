@@ -271,7 +271,7 @@ container cannot reach the broker on the Docker network. See
 ## 🔊 Audio Correlation Issues
 If camera visits appear but never have the **Audio confirmed** badge:
 
-1.  **Check the mapped source:** Open **Settings → Integrations → BirdNET-Go** and inspect **Recently detected BirdNET sources**. Map the camera to the stable
+1.  **Check the mapped source:** Open **Settings → Integrations → BirdNET-Go**, expand **Audio buffer & sensor mapping**, and inspect **Recently detected BirdNET sources**. Map the camera to the stable
     source name that is actually arriving; multiple names can be comma-separated. A blank mapping
     is not a wildcard, and a different microphone's call does not confirm this camera's visit.
 2.  **Verify clocks and timestamps:** Confirm Frigate and BirdNET-Go report the correct moment, with

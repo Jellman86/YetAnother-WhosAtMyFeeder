@@ -17,7 +17,7 @@ If you can test any of the items below, please open a GitHub issue with results.
 Goal: connect OAuth and send an email via SMTP XOAUTH2.
 
 Checklist:
-1. In **Settings → Alerts → Email notifications**, set **Authentication mode** to **OAuth (Recommended)** and enter the **Gmail client ID** and **Gmail client secret**.
+1. In **Settings → Notifications → Email notifications**, set **Authentication mode** to **OAuth (Recommended)** and enter the **Gmail client ID** and **Gmail client secret**.
 2. Click **Connect Gmail** and complete the OAuth flow.
 3. Confirm the connected email is shown in Settings.
 4. Click **Send test email**.
@@ -31,7 +31,7 @@ Notes:
 Goal: connect OAuth and send an email via SMTP XOAUTH2, including refresh tokens.
 
 Checklist:
-1. In **Settings → Alerts → Email notifications**, set **Authentication mode** to **OAuth (Recommended)** and enter the **Outlook client ID** and **Outlook client secret**.
+1. In **Settings → Notifications → Email notifications**, set **Authentication mode** to **OAuth (Recommended)** and enter the **Outlook client ID** and **Outlook client secret**.
 2. Click **Connect Outlook** and complete the OAuth flow.
 3. Confirm the connected email is shown in Settings.
 4. Click **Send test email**.
@@ -45,7 +45,7 @@ Notes:
 Goal: send an email via traditional SMTP with STARTTLS/TLS.
 
 Checklist:
-1. In **Settings → Alerts → Email notifications**, set **Authentication mode** to **Traditional SMTP**, then fill in the SMTP server, port, from/to addresses, username and password.
+1. In **Settings → Notifications → Email notifications**, set **Authentication mode** to **Traditional SMTP**, then fill in the SMTP server, port, from/to addresses, username and password.
 2. If your provider uses port 587, ensure **Use TLS/STARTTLS** is on.
 3. Click **Send test email**.
 
@@ -91,7 +91,7 @@ Checklist:
 Goal: send a Telegram notification (with and without a snapshot).
 
 Checklist:
-1. In **Settings → Alerts → Telegram notifications**, enter the **Bot token** and **Chat ID**.
+1. In **Settings → Notifications → Telegram notifications**, enter the **Bot token** and **Chat ID**.
 2. Click **Send test notification** in the Telegram card.
 3. Verify message formatting when species/camera contains special characters.
 4. Trigger a real detection notification if possible (snapshot and no-snapshot paths).
@@ -104,7 +104,7 @@ Notes:
 Goal: send a Pushover notification (with and without a snapshot).
 
 Checklist:
-1. In **Settings → Alerts → Pushover notifications**, enter the **User key** and **API token**.
+1. In **Settings → Notifications → Pushover notifications**, enter the **User key** and **API token**.
 2. Click **Send test notification** in the Pushover card.
 3. Trigger a real detection notification if possible (snapshot and no-snapshot paths).
 4. Confirm message title/body fields render as expected in the Pushover app.
@@ -119,7 +119,7 @@ If it fails, include:
 Goal: connect OAuth and submit a detection as an observation, including photo upload.
 
 Checklist:
-1. In **Settings → Sharing & integrations → More options**, turn on **iNaturalist** and enter the **Client ID** and **Client secret**.
+1. In **Settings → Integrations → More options**, turn on **iNaturalist** and enter the **Client ID** and **Client secret**.
 2. Click **Connect iNaturalist** and complete OAuth.
 3. Open a record and select **Open** in its **iNaturalist** panel to load the submission draft.
 4. Review the species, photograph and location, then submit only an observation you intend to publish to that account.
