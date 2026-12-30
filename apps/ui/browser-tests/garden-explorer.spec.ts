@@ -736,7 +736,7 @@ test("an animal's family tree follows its lineage and makes no bird-feeder claim
     await dialog.locator('[data-taxonomy-open-tree]').click();
     const tree = page.locator('[data-family-tree]');
     await expect(tree).toContainText('Path to this animal');
-    await expect(tree).toContainText('SpeciesNet taxonomy');
+    await expect(tree).toContainText('SpeciesNet and the Catalogue of Life (CC BY)');
     await expect(tree).not.toContainText('Seen at this feeder');
     await expect(tree).not.toContainText('IOC World Bird List');
     if (shots) await page.screenshot({ path: `${shots}/garden-family-tree.png` });

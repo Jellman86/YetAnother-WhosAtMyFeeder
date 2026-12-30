@@ -45,7 +45,7 @@ SEARCHABLE_RANKS = ("species", "genus", "family", "order")
 _MAX_DEPTH = 40
 
 #: Bounded per-(catalogue, language) search index entries kept in memory.
-_SEARCH_CACHE_MAX = 16
+_SEARCH_CACHE_MAX = 3
 
 _MATCH_KIND_PRIORITY: dict[str, int] = {"common": 0, "scientific": 1, "synonym": 2}
 
@@ -895,7 +895,11 @@ class TaxonomyTree:
         connection = self._connect()
         if connection is None:
             return None, None
-        index = self._build_search_index(connection, language)
+        try:
+            index = self._build_search_index(connection, language)
+        except BaseException:
+            connection.close()
+            raise
         with self._search_cache_lock:
             self._search_cache[cache_key] = (version, index)
             self._search_cache.move_to_end(cache_key)

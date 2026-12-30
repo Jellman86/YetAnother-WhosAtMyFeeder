@@ -280,6 +280,7 @@
             return;
         }
         if (event.key === 'Enter' && searchOpen) {
+            if (event.isComposing || event.keyCode === 229) return;
             event.preventDefault();
             if (!searchLoading && searchResults.length > 0) {
                 const chosen = searchResults[activeResultIndex >= 0 ? activeResultIndex : 0];
