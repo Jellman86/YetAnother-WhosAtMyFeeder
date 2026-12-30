@@ -2150,11 +2150,23 @@
             "title": "Scientific Name Primary",
             "type": "boolean"
           },
+          "sso_oidc_display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sso Oidc Display Name"
+          },
           "sso_providers": {
             "items": {
               "enum": [
                 "google",
-                "github"
+                "github",
+                "oidc"
               ],
               "type": "string"
             },
@@ -21208,6 +21220,97 @@
             ],
             "title": "Auth Sso Google Enabled"
           },
+          "auth_sso_oidc_allowed_identities": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Sso Oidc Allowed Identities"
+          },
+          "auth_sso_oidc_client_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Sso Oidc Client Id"
+          },
+          "auth_sso_oidc_client_secret": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Sso Oidc Client Secret"
+          },
+          "auth_sso_oidc_display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Sso Oidc Display Name"
+          },
+          "auth_sso_oidc_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Sso Oidc Enabled"
+          },
+          "auth_sso_oidc_group_claim": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Sso Oidc Group Claim"
+          },
+          "auth_sso_oidc_issuer_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Sso Oidc Issuer Url"
+          },
+          "auth_sso_oidc_scopes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Sso Oidc Scopes"
+          },
           "auth_username": {
             "anyOf": [
               {
@@ -23727,6 +23830,123 @@
             ],
             "description": "Enable opt-in Google OAuth2 owner sign-in",
             "title": "Auth Sso Google Enabled"
+          },
+          "auth_sso_oidc_allowed_identities": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Verified emails, sub:<subject_id>, or group:<group_name> entries permitted to sign in as owner",
+            "title": "Auth Sso Oidc Allowed Identities"
+          },
+          "auth_sso_oidc_clear_client_secret": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set to true to clear the stored OpenID Connect client secret and use PKCE without a secret",
+            "title": "Auth Sso Oidc Clear Client Secret"
+          },
+          "auth_sso_oidc_client_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "OpenID Connect client ID",
+            "title": "Auth Sso Oidc Client Id"
+          },
+          "auth_sso_oidc_client_secret": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional OpenID Connect client secret for confidential clients",
+            "title": "Auth Sso Oidc Client Secret"
+          },
+          "auth_sso_oidc_display_name": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Custom sign-in button label for the OpenID Connect provider",
+            "title": "Auth Sso Oidc Display Name"
+          },
+          "auth_sso_oidc_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Enable opt-in OpenID Connect (OIDC) owner sign-in",
+            "title": "Auth Sso Oidc Enabled"
+          },
+          "auth_sso_oidc_group_claim": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Claim name checked for group:<name> allowed identities",
+            "title": "Auth Sso Oidc Group Claim"
+          },
+          "auth_sso_oidc_issuer_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "OpenID Connect provider issuer URL",
+            "title": "Auth Sso Oidc Issuer Url"
+          },
+          "auth_sso_oidc_scopes": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Space-separated OpenID Connect scopes including openid",
+            "title": "Auth Sso Oidc Scopes"
           },
           "auth_username": {
             "anyOf": [
@@ -32256,7 +32476,7 @@
     },
     "/api/auth/sso/{provider}/authorize": {
       "get": {
-        "description": "Start an opt-in Google or GitHub OAuth2 owner sign-in flow with CSRF state and PKCE.",
+        "description": "Start an opt-in Google, GitHub, or OpenID Connect owner sign-in flow with CSRF state and PKCE.",
         "operationId": "sso_authorize_api_auth_sso__provider__authorize_get",
         "parameters": [
           {
@@ -32266,7 +32486,8 @@
             "schema": {
               "enum": [
                 "google",
-                "github"
+                "github",
+                "oidc"
               ],
               "title": "Provider",
               "type": "string"
@@ -32303,7 +32524,7 @@
     },
     "/api/auth/sso/{provider}/callback": {
       "get": {
-        "description": "Handle Google or GitHub OAuth2 callback, enforce verified owner allow-list, and issue exchange code.",
+        "description": "Handle Google, GitHub, or OpenID Connect callback, enforce verified owner allow-list, and issue exchange code.",
         "operationId": "sso_callback_api_auth_sso__provider__callback_get",
         "parameters": [
           {
@@ -32313,7 +32534,8 @@
             "schema": {
               "enum": [
                 "google",
-                "github"
+                "github",
+                "oidc"
               ],
               "title": "Provider",
               "type": "string"

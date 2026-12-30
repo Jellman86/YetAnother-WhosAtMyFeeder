@@ -116,47 +116,121 @@ has already completed setup does not reopen the wizard.
 }
 ```
 
-## Single Sign-In (Google & GitHub OAuth2)
+## Single Sign-In (Google, GitHub & OpenID Connect)
 
-Optional OAuth2 single sign-in is **off by default** and keeps your owner password enabled as a
-local recovery fallback.
+Optional single sign-in is **off by default** and keeps your local owner password enabled as a
+recovery fallback. YA-WAMF supports Google, GitHub, and any standard OpenID Connect (OIDC) provider
+such as Authentik, Authelia, Pocket ID, Keycloak, Zitadel, Kanidm, or Microsoft Entra ID.
 
-### Setup
+### Setup (Google & GitHub)
 
 1. Set your feeder's public base URL (**Instance address** under **Settings → Notifications → More
    options**, or **Share Link Base URL** under **Public access**). Single sign-in requires a
    configured public base URL so redirect URIs never depend on client-supplied `Host` headers.
 2. Create an OAuth 2.0 Web application in Google Cloud Console and/or a GitHub OAuth App.
 3. Register the exact authorized redirect URI shown under **Settings → Access & privacy → Sign-in →
-   Single sign-in (Google & GitHub)**:
+   Single sign-in**:
    - Google: `<your-base-url>/api/auth/sso/google/callback`
    - GitHub: `<your-base-url>/api/auth/sso/github/callback`
-4. In **Settings → Access & privacy → Sign-in → Single sign-in (Google & GitHub)**, enable the
-   provider, paste the **Client ID** and **Client secret**, and add at least one allowed owner
-   identity.
+4. In **Settings → Access & privacy → Sign-in → Single sign-in**, enable the provider, paste the
+   **Client ID** and **Client secret**, and add at least one allowed owner identity.
 5. Click **Save changes**. The **Sign in with Google** and/or **Sign in with GitHub** buttons then
    appear on the sign-in screen.
 
+### Setup (Generic OpenID Connect / OIDC)
+
+1. Set your feeder's public base URL (**Instance address** under **Settings → Notifications → More
+   options**, or **Share Link Base URL** under **Public access**).
+2. Create an OIDC / OAuth2 client in your identity provider using **Authorization Code** flow with
+   **PKCE (S256)** and register the exact redirect URI:
+   - `<your-base-url>/api/auth/sso/oidc/callback`
+3. In **Settings → Access & privacy → Sign-in → Single sign-in**, turn on **Sign in with OpenID
+   Connect** and fill in:
+   - **Provider display name:** label shown on the sign-in button (for example `Authentik`,
+     `Authelia`, or `Pocket ID`; defaults to `OpenID Connect`).
+   - **Issuer URL:** base issuer URL of your provider without
+     `/.well-known/openid-configuration`. Strongly prefer `https://` in production. Preserve the
+     exact trailing slash your provider emits in its discovery `issuer` field (for example,
+     Authentik includes a trailing slash).
+   - **OIDC client ID:** client ID issued by your provider.
+   - **OIDC client secret (optional):** set this for confidential clients (Authentik, Authelia,
+     Keycloak, Microsoft Entra ID), or leave it blank for PKCE-only public clients (Pocket ID,
+     Kanidm). To switch a saved confidential client back to PKCE-only mode, click **Clear saved
+     secret** and save. Changing **Issuer URL** without entering a new secret automatically clears
+     the previously stored secret so it is never sent to a different provider.
+   - **OIDC scopes:** defaults to `openid email profile` (must include `openid`). Add `groups` when
+     matching by `group:<name>`.
+   - **Group claim name:** defaults to `groups` (checked in the ID token and, if still needed to
+     satisfy an allow-list rule, in UserInfo). Standard identity claims (`email`, `email_verified`,
+     `preferred_username`, `sub`, `name`, `given_name`, `family_name`, `nickname`, `picture`,
+     `upn`) cannot be used as the group claim name.
+   - **Allowed OIDC accounts:** comma-separated verified email addresses (`owner@example.com`),
+     subject IDs (`sub:<subject>`), or group names (`group:<group_name>`).
+4. Click **Save changes**. The sign-in screen then shows **Sign in with \<display name\>**.
+
+#### Common OIDC provider examples
+
+- **Authentik:** Create an **OAuth2/OpenID Provider** (Confidential, signing key selected,
+  Redirect URI `<your-base-url>/api/auth/sso/oidc/callback`). Copy the **OpenID Configuration
+  Issuer** URL including its trailing slash, such as
+  `https://auth.example.com/application/o/yawamf/`. Authentik 2025.10 and newer send
+  `email_verified: false` by default unless you explicitly configure verified email attributes in
+  Authentik, so Authentik owners should prefer `group:<group>` (for example
+  `group:authentik Admins` or a dedicated feeder group, with scope `openid email profile groups`
+  and group claim `groups`) or `sub:<subject_id>` in **Allowed OIDC accounts**.
+- **Authelia:** Register a client under `identity_providers.oidc.clients` with
+  `authorization_policy: two_factor` (or `one_factor`), `redirect_uris:
+  ['<your-base-url>/api/auth/sso/oidc/callback']`, `scopes: ['openid', 'email', 'profile',
+  'groups']`, and `require_pkce: true`. Set **Issuer URL** to `https://auth.example.com` (no
+  trailing slash) and allow your verified email or `group:<authelia-group>`. Both
+  `client_secret_basic` (Authelia's default) and `client_secret_post` work.
+- **Pocket ID:** Create an OIDC client with callback URL
+  `<your-base-url>/api/auth/sso/oidc/callback`. Enable **Public client (PKCE)** if you want a
+  secret-free setup, leave **OIDC client secret** blank in YA-WAMF, set **Issuer URL** to
+  `https://id.example.com` (no trailing slash), and add your verified email, `sub:<id>`, or
+  `group:<pocket-id-group>` (with scope `openid email profile groups`).
+- **Keycloak:** Create an **OpenID Connect** client with **Standard flow** and **PKCE Code
+  Challenge Method: S256**, valid redirect URI `<your-base-url>/api/auth/sso/oidc/callback`. Set
+  **Issuer URL** to `https://keycloak.example.com/realms/<realm>` (no trailing slash). If matching
+  by group, attach a Group Membership protocol mapper emitting claim `groups` (or set **Group claim
+  name** to match your mapper).
+
 ### Owner identity binding (fail-closed)
 
-YA-WAMF has a single owner role, so configuring OAuth credentials alone never lets an arbitrary
-Google or GitHub account sign in:
+YA-WAMF has a single owner role, so configuring OAuth or OIDC credentials alone never lets an
+arbitrary account sign in:
 
-- **Explicit allow-list required:** turning on Google or GitHub SSO fails validation unless at
-  least one allowed identity is configured. If the allow-list is empty at runtime, callbacks fail
-  closed.
+- **Explicit allow-list required:** turning on Google, GitHub, or OpenID Connect SSO fails
+  validation unless at least one allowed identity is configured. If the allow-list is empty at
+  runtime, callbacks fail closed.
 - **Google allowed identities:** verified email addresses (`owner@example.com`, requiring
   `email_verified: true` from Google) or stable Google subject IDs (`sub:1234567890`).
 - **GitHub allowed identities:** verified email addresses (`owner@example.com`, checked via
   GitHub `/user/emails` with `verified: true`) or immutable numeric GitHub user IDs
   (`id:123456`). Mutable GitHub usernames are never accepted on their own.
+- **OpenID Connect allowed identities:** verified email addresses (`owner@example.com`, requiring
+  strict boolean `email_verified: true`), explicit subject IDs (`sub:<subject_id>`), or group
+  membership (`group:<group_name>` checked against string or list-of-strings values in the
+  configured group claim).
+- **Cryptographic OIDC verification:** OIDC callbacks verify `id_token` signatures against the
+  provider's JWKS using explicit asymmetric algorithms only (`RS256/384/512`, `ES256/384/512`,
+  `PS256/384/512`, `EdDSA`), rejecting `alg: none` and symmetric `HS*` tokens. YA-WAMF enforces
+  exact `iss`, `aud` (and `azp` when multiple audiences are present), `exp`/`nbf`, and a 256-bit
+  per-login `nonce`. When the verified `id_token` already satisfies an allow-list rule (for
+  example `sub:<id>`, `group:<name>`, or a verified email), YA-WAMF skips calling UserInfo; when
+  UserInfo is needed, `userinfo.sub` must match `id_token.sub` or login fails closed. Cloud
+  metadata and link-local addresses (checked both syntactically after IDNA normalization and
+  against DNS-resolved IPs before connecting) and HTTPS-to-HTTP endpoint downgrades are blocked.
 - **CSRF, PKCE, and token handling:** authorize requests generate a 32-byte random `state` bound
   to an `HttpOnly` browser cookie and PKCE S256 verifier. Callbacks issue a 60-second single-use,
   cookie-bound exchange code delivered in the URL fragment (`#sso_code=`) and swapped via
   `POST /api/auth/sso/exchange`, so session JWTs never appear in URLs or server access logs.
+  Provider tokens are used ephemerally in memory and never persisted.
 - **Secret redaction and session revocation:** client secrets are returned as `***REDACTED***` in
-  Settings API responses, preserved on partial settings saves, and never written to logs. Disabling
-  an SSO provider or removing an entry from its allowed identities revokes existing owner sessions.
+  Settings API responses, preserved on unrelated partial saves, automatically cleared if you change
+  the OIDC issuer URL without entering a new secret, and never written to logs. Disabling an SSO
+  provider, removing an entry from its allowed identities, or changing OIDC `issuer_url`,
+  `client_id`, or `group_claim` revokes existing owner sessions.
 
 ## Public Access (the guest view)
 

@@ -361,6 +361,16 @@
     let authSsoGithubClientSecret = $state('');
     let authSsoGithubClientSecretSaved = $state(false);
     let authSsoGithubAllowedIdentities = $state('');
+    let authSsoOidcEnabled = $state(false);
+    let authSsoOidcDisplayName = $state('OpenID Connect');
+    let authSsoOidcIssuerUrl = $state('');
+    let authSsoOidcClientId = $state('');
+    let authSsoOidcClientSecret = $state('');
+    let authSsoOidcClientSecretSaved = $state(false);
+    let authSsoOidcClearClientSecret = $state(false);
+    let authSsoOidcScopes = $state('openid email profile');
+    let authSsoOidcGroupClaim = $state('groups');
+    let authSsoOidcAllowedIdentities = $state('');
     let authSessionExpiryHours = $state(168);
     let trustedProxyHosts = $state<string[]>([]);
     let trustedProxyHostsSuggested = $state(false);
@@ -905,6 +915,14 @@
             { field: 'auth_sso_github_client_id', draft: authSsoGithubClientId.trim(), saved: (s.auth_sso_github_client_id || '').trim() },
             { field: 'auth_sso_github_client_secret', draft: authSsoGithubClientSecret, saved: normalizeSecret(s.auth_sso_github_client_secret) },
             { field: 'auth_sso_github_allowed_identities', draft: JSON.stringify(parseIdentityList(authSsoGithubAllowedIdentities)), saved: JSON.stringify(s.auth_sso_github_allowed_identities ?? []) },
+            { field: 'auth_sso_oidc_enabled', draft: authEnabled ? authSsoOidcEnabled : false, saved: s.auth_sso_oidc_enabled ?? false },
+            { field: 'auth_sso_oidc_display_name', draft: authSsoOidcDisplayName.trim() || 'OpenID Connect', saved: (s.auth_sso_oidc_display_name || 'OpenID Connect').trim() },
+            { field: 'auth_sso_oidc_issuer_url', draft: authSsoOidcIssuerUrl.trim(), saved: (s.auth_sso_oidc_issuer_url || '').trim() },
+            { field: 'auth_sso_oidc_client_id', draft: authSsoOidcClientId.trim(), saved: (s.auth_sso_oidc_client_id || '').trim() },
+            { field: 'auth_sso_oidc_client_secret', draft: authSsoOidcClearClientSecret ? '__clear__' : authSsoOidcClientSecret, saved: normalizeSecret(s.auth_sso_oidc_client_secret) },
+            { field: 'auth_sso_oidc_scopes', draft: authSsoOidcScopes.trim() || 'openid email profile', saved: (s.auth_sso_oidc_scopes || 'openid email profile').trim() },
+            { field: 'auth_sso_oidc_group_claim', draft: authSsoOidcGroupClaim.trim() || 'groups', saved: (s.auth_sso_oidc_group_claim || 'groups').trim() },
+            { field: 'auth_sso_oidc_allowed_identities', draft: JSON.stringify(parseIdentityList(authSsoOidcAllowedIdentities)), saved: JSON.stringify(s.auth_sso_oidc_allowed_identities ?? []) },
             { field: 'auth_session_expiry_hours', draft: authSessionExpiryHours, saved: s.auth_session_expiry_hours ?? 168 },
             { field: 'trusted_proxy_hosts', draft: JSON.stringify(effectiveTrustedProxyHosts), saved: JSON.stringify(savedTrustedProxyHosts(s.trusted_proxy_hosts)) },
             { field: 'public_access_enabled', draft: publicAccessEnabled, saved: s.public_access_enabled ?? false },
@@ -1135,7 +1153,7 @@
             mqttPassword, birdweatherStationToken, haWeatherAccessToken, ebirdApiKey, inaturalistClientId,
             inaturalistClientSecret, discordWebhook, pushoverUser, pushoverToken, telegramToken, telegramChatId,
             emailGmailClientSecret, emailOutlookClientSecret, emailSmtpPassword, authPassword, authPasswordConfirm,
-            authSsoGoogleClientSecret, authSsoGithubClientSecret,
+            authSsoGoogleClientSecret, authSsoGithubClientSecret, authSsoOidcClientSecret,
             llmApiKey: aiDraft.llmApiKey
         };
     }
@@ -1145,7 +1163,7 @@
         mqttPassword: '', birdweatherStationToken: '', haWeatherAccessToken: '', ebirdApiKey: '', inaturalistClientId: '',
         inaturalistClientSecret: '', discordWebhook: '', pushoverUser: '', pushoverToken: '', telegramToken: '', telegramChatId: '',
         emailGmailClientSecret: '', emailOutlookClientSecret: '', emailSmtpPassword: '', authPassword: '', authPasswordConfirm: '',
-        authSsoGoogleClientSecret: '', authSsoGithubClientSecret: '',
+        authSsoGoogleClientSecret: '', authSsoGithubClientSecret: '', authSsoOidcClientSecret: '',
         llmApiKey: ''
     };
 
@@ -1154,7 +1172,7 @@
             mqttPassword, birdweatherStationToken, haWeatherAccessToken, ebirdApiKey, inaturalistClientId,
             inaturalistClientSecret, discordWebhook, pushoverUser, pushoverToken, telegramToken, telegramChatId,
             emailGmailClientSecret, emailOutlookClientSecret, emailSmtpPassword, authPassword, authPasswordConfirm,
-            authSsoGoogleClientSecret, authSsoGithubClientSecret
+            authSsoGoogleClientSecret, authSsoGithubClientSecret, authSsoOidcClientSecret
         } = typed);
         if (typed.llmApiKey) aiDraft = editAiDraft(aiDraft, { llmApiKey: typed.llmApiKey });
     }
@@ -3047,6 +3065,26 @@
         authSsoGithubAllowedIdentities = Array.isArray(settings.auth_sso_github_allowed_identities)
             ? settings.auth_sso_github_allowed_identities.join(', ')
             : '';
+        authSsoOidcEnabled = settings.auth_sso_oidc_enabled ?? false;
+        authSsoOidcDisplayName = settings.auth_sso_oidc_display_name ?? 'OpenID Connect';
+        authSsoOidcIssuerUrl = settings.auth_sso_oidc_issuer_url ?? '';
+        authSsoOidcClientId = settings.auth_sso_oidc_client_id ?? '';
+        if (settings.auth_sso_oidc_client_secret === '***REDACTED***') {
+            authSsoOidcClientSecretSaved = true;
+            authSsoOidcClientSecret = '';
+        } else {
+            authSsoOidcClientSecretSaved = false;
+            authSsoOidcClientSecret = settings.auth_sso_oidc_client_secret || '';
+        }
+        authSsoOidcClearClientSecret = Boolean(
+            (settings as SettingsPayload & { auth_sso_oidc_clear_client_secret?: boolean })
+                .auth_sso_oidc_clear_client_secret
+        );
+        authSsoOidcScopes = settings.auth_sso_oidc_scopes ?? 'openid email profile';
+        authSsoOidcGroupClaim = settings.auth_sso_oidc_group_claim ?? 'groups';
+        authSsoOidcAllowedIdentities = Array.isArray(settings.auth_sso_oidc_allowed_identities)
+            ? settings.auth_sso_oidc_allowed_identities.join(', ')
+            : '';
         authSessionExpiryHours = settings.auth_session_expiry_hours ?? 168;
         const proxyHosts = savedTrustedProxyHosts(settings.trusted_proxy_hosts);
         const proxyHostsDefault = proxyHosts.length === 1 && proxyHosts[0] === '*';
@@ -3481,6 +3519,15 @@
             auth_sso_github_client_id: authSsoGithubClientId.trim() || null,
             auth_sso_github_client_secret: authSsoGithubClientSecret || undefined,
             auth_sso_github_allowed_identities: parseIdentityList(authSsoGithubAllowedIdentities),
+            auth_sso_oidc_enabled: authEnabled ? authSsoOidcEnabled : false,
+            auth_sso_oidc_display_name: authSsoOidcDisplayName.trim() || 'OpenID Connect',
+            auth_sso_oidc_issuer_url: authSsoOidcIssuerUrl.trim() || null,
+            auth_sso_oidc_client_id: authSsoOidcClientId.trim() || null,
+            auth_sso_oidc_client_secret: authSsoOidcClientSecret || undefined,
+            auth_sso_oidc_clear_client_secret: authSsoOidcClearClientSecret ? true : undefined,
+            auth_sso_oidc_scopes: authSsoOidcScopes.trim() || 'openid email profile',
+            auth_sso_oidc_group_claim: authSsoOidcGroupClaim.trim() || 'groups',
+            auth_sso_oidc_allowed_identities: parseIdentityList(authSsoOidcAllowedIdentities),
             auth_session_expiry_hours: authSessionExpiryHours,
             trusted_proxy_hosts: effectiveTrustedProxyHosts,
             public_access_enabled: publicAccessEnabled,
@@ -4184,6 +4231,16 @@
                 bind:authSsoGithubClientSecret
                 bind:authSsoGithubClientSecretSaved
                 bind:authSsoGithubAllowedIdentities
+                bind:authSsoOidcEnabled
+                bind:authSsoOidcDisplayName
+                bind:authSsoOidcIssuerUrl
+                bind:authSsoOidcClientId
+                bind:authSsoOidcClientSecret
+                bind:authSsoOidcClientSecretSaved
+                bind:authSsoOidcClearClientSecret
+                bind:authSsoOidcScopes
+                bind:authSsoOidcGroupClaim
+                bind:authSsoOidcAllowedIdentities
                 {ssoBaseUrl}
                 bind:authSessionExpiryHours
                 bind:trustedProxyHosts

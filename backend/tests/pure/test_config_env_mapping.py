@@ -898,3 +898,56 @@ def test_auth_recovery_and_sso_settings_persist_and_follow_env_precedence(monkey
     assert overridden.auth.sso_google_allowed_identities == ["env@example.com", "sub:999"]
     assert overridden.auth.sso_github_enabled is True
     assert overridden.auth.sso_github_allowed_identities == ["id:42", "gh@example.com"]
+
+
+def test_auth_oidc_settings_persist_and_follow_env_precedence(monkeypatch, tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text(
+        json.dumps(
+            {
+                "auth": {
+                    "sso_oidc_enabled": True,
+                    "sso_oidc_display_name": "Authentik",
+                    "sso_oidc_issuer_url": "https://auth.example.com/application/o/yawamf/",
+                    "sso_oidc_client_id": "file-oidc-client",
+                    "sso_oidc_client_secret": "file-oidc-secret",
+                    "sso_oidc_scopes": "openid email profile groups",
+                    "sso_oidc_group_claim": "groups",
+                    "sso_oidc_allowed_identities": ["owner@example.com", "group:authentik Admins"],
+                }
+            }
+        )
+    )
+    monkeypatch.setattr(config_module, "CONFIG_PATH", path)
+    for key in (
+        "AUTH__SSO_OIDC_ENABLED",
+        "AUTH__SSO_OIDC_DISPLAY_NAME",
+        "AUTH__SSO_OIDC_ISSUER_URL",
+        "AUTH__SSO_OIDC_CLIENT_ID",
+        "AUTH__SSO_OIDC_CLIENT_SECRET",
+        "AUTH__SSO_OIDC_SCOPES",
+        "AUTH__SSO_OIDC_GROUP_CLAIM",
+        "AUTH__SSO_OIDC_ALLOWED_IDENTITIES",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    loaded = Settings.load()
+    assert loaded.auth.sso_oidc_enabled is True
+    assert loaded.auth.sso_oidc_display_name == "Authentik"
+    assert loaded.auth.sso_oidc_issuer_url == "https://auth.example.com/application/o/yawamf/"
+    assert loaded.auth.sso_oidc_client_id == "file-oidc-client"
+    assert loaded.auth.sso_oidc_client_secret == "file-oidc-secret"
+    assert loaded.auth.sso_oidc_scopes == "openid email profile groups"
+    assert loaded.auth.sso_oidc_group_claim == "groups"
+    assert loaded.auth.sso_oidc_allowed_identities == ["owner@example.com", "group:authentik Admins"]
+
+    monkeypatch.setenv("AUTH__SSO_OIDC_DISPLAY_NAME", "Authelia")
+    monkeypatch.setenv("AUTH__SSO_OIDC_ISSUER_URL", "https://login.example.com")
+    monkeypatch.setenv("AUTH__SSO_OIDC_GROUP_CLAIM", "roles")
+    monkeypatch.setenv("AUTH__SSO_OIDC_ALLOWED_IDENTITIES", '["sub:oidc-1", "group:Bird Owners"]')
+
+    overridden = Settings.load()
+    assert overridden.auth.sso_oidc_display_name == "Authelia"
+    assert overridden.auth.sso_oidc_issuer_url == "https://login.example.com"
+    assert overridden.auth.sso_oidc_group_claim == "roles"
+    assert overridden.auth.sso_oidc_allowed_identities == ["sub:oidc-1", "group:Bird Owners"]

@@ -35,6 +35,8 @@ from app.services.password_reset_service import (
 )
 from app.services.settings_update import commit_settings_change
 from app.services.sso_policy import (
+    DEFAULT_OIDC_GROUP_CLAIM,
+    DEFAULT_OIDC_SCOPES,
     SsoProvider,
     available_sso_providers,
     generate_pkce_pair,
@@ -42,8 +44,16 @@ from app.services.sso_policy import (
     is_sso_provider_ready,
     match_github_identity_entry,
     match_google_identity_entry,
+    match_oidc_identity_entry,
+    resolve_oidc_display_name,
 )
-from app.services.sso_service import SsoProviderError, build_authorization_url, exchange_code_and_fetch_identity
+from app.services.sso_service import (
+    SsoProviderError,
+    build_authorization_url,
+    build_oidc_authorization_url,
+    discover_oidc_provider,
+    exchange_code_and_fetch_identity,
+)
 from app.services.sso_state import (
     SSO_EXCHANGE_COOKIE,
     SSO_EXCHANGE_TTL_SECONDS,
@@ -145,7 +155,8 @@ class AuthStatusResponse(BaseModel):
     needs_initial_setup: bool = False
     https_warning: bool = False  # True if auth enabled over HTTP
     password_reset_available: bool = False
-    sso_providers: list[Literal["google", "github"]] = Field(default_factory=list)
+    sso_providers: list[Literal["google", "github", "oidc"]] = Field(default_factory=list)
+    sso_oidc_display_name: Optional[str] = None
 
 
 class PasswordResetRequest(BaseModel):
@@ -397,6 +408,7 @@ async def get_auth_status(request: Request):
     ebird_active = is_ebird_active()
     password_reset_ready = await is_password_reset_available()
     sso_ready_providers = available_sso_providers(settings.auth) if resolve_configured_public_base_url() else []
+    sso_oidc_label = resolve_oidc_display_name(settings.auth) if "oidc" in sso_ready_providers else None
 
     return AuthStatusResponse(
         auth_required=settings.auth.enabled,
@@ -439,6 +451,7 @@ async def get_auth_status(request: Request):
         https_warning=https_warning,
         password_reset_available=password_reset_ready,
         sso_providers=sso_ready_providers,
+        sso_oidc_display_name=sso_oidc_label,
     )
 
 
@@ -612,10 +625,16 @@ def _sso_client_credentials(provider: SsoProvider) -> tuple[str, str, list[str]]
             (settings.auth.sso_google_client_secret or "").strip(),
             list(settings.auth.sso_google_allowed_identities or []),
         )
+    if provider == "github":
+        return (
+            (settings.auth.sso_github_client_id or "").strip(),
+            (settings.auth.sso_github_client_secret or "").strip(),
+            list(settings.auth.sso_github_allowed_identities or []),
+        )
     return (
-        (settings.auth.sso_github_client_id or "").strip(),
-        (settings.auth.sso_github_client_secret or "").strip(),
-        list(settings.auth.sso_github_allowed_identities or []),
+        (settings.auth.sso_oidc_client_id or "").strip(),
+        (settings.auth.sso_oidc_client_secret or "").strip(),
+        list(settings.auth.sso_oidc_allowed_identities or []),
     )
 
 
@@ -641,7 +660,7 @@ def _sso_error_redirect(slug: str) -> RedirectResponse:
 @router.get("/auth/sso/{provider}/authorize", response_model=OAuthAuthorizeResponse)
 @login_rate_limit()
 async def sso_authorize(provider: SsoProvider, request: Request, response: Response) -> OAuthAuthorizeResponse:
-    """Start an opt-in Google or GitHub OAuth2 owner sign-in flow with CSRF state and PKCE."""
+    """Start an opt-in Google, GitHub, or OpenID Connect owner sign-in flow with CSRF state and PKCE."""
     base_url = resolve_configured_public_base_url()
     if not base_url or not is_sso_provider_ready(settings.auth, provider):
         raise HTTPException(
@@ -651,20 +670,64 @@ async def sso_authorize(provider: SsoProvider, request: Request, response: Respo
 
     client_id, _client_secret, _allowed = _sso_client_credentials(provider)
     redirect_uri = f"{base_url}/api/auth/sso/{provider}/callback"
+    version_before_discovery = settings.auth.session_version
+    oidc_metadata = None
+    oidc_scopes = DEFAULT_OIDC_SCOPES
+    if provider == "oidc":
+        issuer_url = (settings.auth.sso_oidc_issuer_url or "").strip()
+        oidc_scopes = (settings.auth.sso_oidc_scopes or "").strip() or DEFAULT_OIDC_SCOPES
+        try:
+            oidc_metadata = await discover_oidc_provider(issuer_url)
+        except SsoProviderError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Could not reach the OpenID Connect provider.",
+            ) from exc
+
+        fresh_base_url = resolve_configured_public_base_url()
+        fresh_client_id, _fresh_secret, _fresh_allowed = _sso_client_credentials("oidc")
+        fresh_issuer = (settings.auth.sso_oidc_issuer_url or "").strip()
+        fresh_scopes = (settings.auth.sso_oidc_scopes or "").strip() or DEFAULT_OIDC_SCOPES
+        if (
+            not fresh_base_url
+            or fresh_base_url != base_url
+            or not is_sso_provider_ready(settings.auth, "oidc")
+            or settings.auth.session_version != version_before_discovery
+            or fresh_issuer != issuer_url
+            or fresh_client_id != client_id
+            or fresh_scopes != oidc_scopes
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Single sign-in is not enabled for this provider.",
+            )
+
     code_verifier, code_challenge = generate_pkce_pair()
     issued = sso_auth_states.issue(
         provider,
         code_verifier=code_verifier,
         redirect_uri=redirect_uri,
-        session_version=settings.auth.session_version,
+        session_version=version_before_discovery,
     )
-    authorization_url = build_authorization_url(
-        provider,
-        client_id=client_id,
-        redirect_uri=redirect_uri,
-        state=issued.state,
-        code_challenge=code_challenge,
-    )
+    if provider == "oidc":
+        assert oidc_metadata is not None and issued.oidc_nonce is not None
+        authorization_url = build_oidc_authorization_url(
+            oidc_metadata,
+            client_id=client_id,
+            redirect_uri=redirect_uri,
+            state=issued.state,
+            code_challenge=code_challenge,
+            nonce=issued.oidc_nonce,
+            scopes=oidc_scopes,
+        )
+    else:
+        authorization_url = build_authorization_url(
+            provider,
+            client_id=client_id,
+            redirect_uri=redirect_uri,
+            state=issued.state,
+            code_challenge=code_challenge,
+        )
     response.headers["Cache-Control"] = "no-store"
     response.set_cookie(
         SSO_NONCE_COOKIE,
@@ -688,7 +751,7 @@ async def sso_callback(
     state: Optional[str] = Query(default=None),
     error: Optional[str] = Query(default=None),
 ) -> RedirectResponse:
-    """Handle Google or GitHub OAuth2 callback, enforce verified owner allow-list, and issue exchange code."""
+    """Handle Google, GitHub, or OpenID Connect callback, enforce verified owner allow-list, and issue exchange code."""
     browser_nonce = request.cookies.get(SSO_NONCE_COOKIE)
     client_ip = get_remote_address(request)
 
@@ -713,7 +776,7 @@ async def sso_callback(
         return _sso_error_redirect("cancelled")
 
     pending = sso_auth_states.consume(provider, state, browser_nonce)
-    if pending is None or not code:
+    if pending is None or not code or (provider == "oidc" and not pending.oidc_nonce):
         log.warning(
             "AUTH_AUDIT: SSO login rejected",
             event_type="sso_login_failure",
@@ -735,6 +798,12 @@ async def sso_callback(
         return _sso_error_redirect("not_authorized")
 
     client_id, client_secret, _allowed_snapshot = _sso_client_credentials(provider)
+    oidc_issuer_url = (settings.auth.sso_oidc_issuer_url or "").strip() if provider == "oidc" else None
+    oidc_group_claim = (
+        ((settings.auth.sso_oidc_group_claim or "").strip() or DEFAULT_OIDC_GROUP_CLAIM)
+        if provider == "oidc"
+        else DEFAULT_OIDC_GROUP_CLAIM
+    )
     try:
         identity = await exchange_code_and_fetch_identity(
             provider,
@@ -743,6 +812,10 @@ async def sso_callback(
             redirect_uri=pending.redirect_uri,
             client_id=client_id,
             client_secret=client_secret,
+            oidc_issuer_url=oidc_issuer_url,
+            oidc_nonce=pending.oidc_nonce,
+            oidc_group_claim=oidc_group_claim,
+            oidc_allowed_identities=_allowed_snapshot if provider == "oidc" else None,
         )
     except SsoProviderError:
         log.warning(
@@ -777,6 +850,18 @@ async def sso_callback(
         return _sso_error_redirect("not_authorized")
 
     _fresh_client_id, _fresh_client_secret, allowed_identities = _sso_client_credentials(provider)
+    if provider == "oidc":
+        fresh_issuer = (settings.auth.sso_oidc_issuer_url or "").strip()
+        fresh_group_claim = (settings.auth.sso_oidc_group_claim or "").strip() or DEFAULT_OIDC_GROUP_CLAIM
+        if fresh_issuer != oidc_issuer_url or _fresh_client_id != client_id or fresh_group_claim != oidc_group_claim:
+            log.warning(
+                "AUTH_AUDIT: SSO login rejected",
+                event_type="sso_login_failure",
+                provider=provider,
+                reason="oidc_config_changed_mid_login",
+                client_ip=client_ip,
+            )
+            return _sso_error_redirect("not_authorized")
     if provider == "google":
         matched, reason, matched_entry = match_google_identity_entry(
             allowed_identities,
@@ -784,11 +869,19 @@ async def sso_callback(
             email=identity.email,
             email_verified=identity.email_verified,
         )
-    else:
+    elif provider == "github":
         matched, reason, matched_entry = match_github_identity_entry(
             allowed_identities,
             user_id=identity.user_id,
             verified_emails=identity.verified_emails,
+        )
+    else:
+        matched, reason, matched_entry = match_oidc_identity_entry(
+            allowed_identities,
+            subject=identity.subject,
+            email=identity.email,
+            email_verified=identity.email_verified,
+            groups=identity.groups,
         )
 
     if not matched or not matched_entry:

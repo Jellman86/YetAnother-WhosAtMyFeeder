@@ -44,6 +44,7 @@ class AuthStore {
     httpsWarning = $state(false);
     passwordResetAvailable = $state(false);
     ssoProviders = $state<SsoProvider[]>([]);
+    ssoOidcDisplayName = $state<string | null>(null);
     pendingResetToken = $state<string | null>(null);
     ssoError = $state<SsoErrorSlug | null>(null);
     forceLogin = $state(false);
@@ -186,8 +187,10 @@ class AuthStore {
                 this.httpsWarning = status.https_warning ?? false;
                 this.passwordResetAvailable = status.password_reset_available ?? false;
                 this.ssoProviders = (status.sso_providers ?? []).filter(
-                    (provider): provider is SsoProvider => provider === 'google' || provider === 'github'
+                    (provider): provider is SsoProvider =>
+                        provider === 'google' || provider === 'github' || provider === 'oidc'
                 );
+                this.ssoOidcDisplayName = status.sso_oidc_display_name ?? null;
                 this.birdnetEnabled = status.birdnet_enabled ?? false;
                 this.llmEnabled = status.llm_enabled ?? false;
                 this.llmReady = status.llm_ready ?? false;
@@ -229,6 +232,7 @@ class AuthStore {
                 this.username = null;
                 this.passwordResetAvailable = false;
                 this.ssoProviders = [];
+                this.ssoOidcDisplayName = null;
                 this.statusHealthy = false;
             } finally {
                 if (requestId === this._statusRequestId) {

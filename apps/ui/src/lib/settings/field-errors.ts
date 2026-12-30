@@ -78,6 +78,38 @@ const FIELD_MESSAGES: Readonly<Record<string, { key: string; fallback: string }>
         key: 'settings.field_errors.auth_sso_github_allowed_identities',
         fallback: 'Enter at least one verified GitHub email address or id:<numeric_id>.'
     },
+    auth_sso_oidc_enabled: {
+        key: 'settings.field_errors.auth_sso_oidc_enabled',
+        fallback: 'Enable sign-in and set an Instance address under Settings → Notifications before turning on OpenID Connect.'
+    },
+    auth_sso_oidc_display_name: {
+        key: 'settings.field_errors.auth_sso_oidc_display_name',
+        fallback: 'Enter a provider display name of 60 characters or fewer.'
+    },
+    auth_sso_oidc_issuer_url: {
+        key: 'settings.field_errors.auth_sso_oidc_issuer_url',
+        fallback: 'Enter a valid OpenID Connect issuer URL starting with https:// or http:// (without /.well-known/openid-configuration, credentials, or query parameters).'
+    },
+    auth_sso_oidc_client_id: {
+        key: 'settings.field_errors.auth_sso_oidc_client_id',
+        fallback: 'Enter your OpenID Connect client ID before turning on OpenID Connect.'
+    },
+    auth_sso_oidc_client_secret: {
+        key: 'settings.field_errors.auth_sso_oidc_client_secret',
+        fallback: 'Enter a valid OpenID Connect client secret, or leave blank for a PKCE-only public client.'
+    },
+    auth_sso_oidc_scopes: {
+        key: 'settings.field_errors.auth_sso_oidc_scopes',
+        fallback: 'Enter space-separated OIDC scopes including openid.'
+    },
+    auth_sso_oidc_group_claim: {
+        key: 'settings.field_errors.auth_sso_oidc_group_claim',
+        fallback: 'Enter a single group claim name without spaces, for example groups.'
+    },
+    auth_sso_oidc_allowed_identities: {
+        key: 'settings.field_errors.auth_sso_oidc_allowed_identities',
+        fallback: 'Enter at least one verified email address, sub:<id>, or group:<name>.'
+    },
     refill_topic: {
         key: 'settings.field_errors.refill_topic',
         fallback: 'Use one exact topic without # or +, not starting with $, and not a Frigate or BirdNET-Go topic, for example yawamf/refill.'

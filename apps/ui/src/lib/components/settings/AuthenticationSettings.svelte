@@ -72,6 +72,16 @@
         authSsoGithubClientSecret = $bindable(''),
         authSsoGithubClientSecretSaved = $bindable(false),
         authSsoGithubAllowedIdentities = $bindable(''),
+        authSsoOidcEnabled = $bindable(false),
+        authSsoOidcDisplayName = $bindable('OpenID Connect'),
+        authSsoOidcIssuerUrl = $bindable(''),
+        authSsoOidcClientId = $bindable(''),
+        authSsoOidcClientSecret = $bindable(''),
+        authSsoOidcClientSecretSaved = $bindable(false),
+        authSsoOidcClearClientSecret = $bindable(false),
+        authSsoOidcScopes = $bindable('openid email profile'),
+        authSsoOidcGroupClaim = $bindable('groups'),
+        authSsoOidcAllowedIdentities = $bindable(''),
         ssoBaseUrl = '',
         authSessionExpiryHours = $bindable(168),
         trustedProxyHosts = $bindable<string[]>([]),
@@ -113,6 +123,16 @@
         authSsoGithubClientSecret: string;
         authSsoGithubClientSecretSaved: boolean;
         authSsoGithubAllowedIdentities: string;
+        authSsoOidcEnabled: boolean;
+        authSsoOidcDisplayName: string;
+        authSsoOidcIssuerUrl: string;
+        authSsoOidcClientId: string;
+        authSsoOidcClientSecret: string;
+        authSsoOidcClientSecretSaved: boolean;
+        authSsoOidcClearClientSecret?: boolean;
+        authSsoOidcScopes: string;
+        authSsoOidcGroupClaim: string;
+        authSsoOidcAllowedIdentities: string;
         ssoBaseUrl?: string;
         authSessionExpiryHours: number;
         trustedProxyHosts: string[];
@@ -184,7 +204,7 @@
     const configuredSsoBaseUrl = $derived((ssoBaseUrl || '').trim().replace(/\/+$/, ''));
     const hasConfiguredSsoBaseUrl = $derived(/^https?:\/\//i.test(configuredSsoBaseUrl));
 
-    function ssoCallbackUrl(provider: 'google' | 'github'): string {
+    function ssoCallbackUrl(provider: 'google' | 'github' | 'oidc'): string {
         return `${configuredSsoBaseUrl}/api/auth/sso/${provider}/callback`;
     }
 </script>
@@ -344,7 +364,7 @@
 
         <AdvancedSection
             id="auth-sso"
-            title={$_('settings.auth.sso_title', { default: 'Single sign-in (Google & GitHub)' })}
+            title={$_('settings.auth.sso_title', { default: 'Single sign-in' })}
         >
             <p class="text-xs text-muted">
                 {$_('settings.auth.sso_intro', {
@@ -512,6 +532,198 @@
                         placeholder={$_('settings.auth.sso_github_allowed_placeholder', { default: 'owner@example.com, id:123456' })}
                         ariaLabel={$_('settings.auth.sso_github_allowed', { default: 'Allowed GitHub accounts' })}
                         oninput={(v) => (authSsoGithubAllowedIdentities = v)}
+                    />
+                </SettingsRow>
+            {/if}
+
+            <SettingsRow
+                labelId="setting-auth-sso-oidc-enabled"
+                label={$_('settings.auth.sso_oidc_enabled', { default: 'Sign in with OpenID Connect' })}
+                description={$_('settings.auth.sso_oidc_enabled_desc', {
+                    default: 'Allow listed accounts from Authentik, Authelia, Pocket ID, Keycloak, or any standard OpenID Connect provider.'
+                })}
+            >
+                <SettingsToggle
+                    id="auth-sso-oidc-enabled"
+                    checked={authSsoOidcEnabled}
+                    labelledBy="setting-auth-sso-oidc-enabled"
+                    srLabel={$_('settings.auth.sso_oidc_enabled', { default: 'Sign in with OpenID Connect' })}
+                    onchange={(v) => (authSsoOidcEnabled = v)}
+                />
+            </SettingsRow>
+
+            {#if authSsoOidcEnabled}
+                {#if hasConfiguredSsoBaseUrl}
+                    <div class="space-y-1 text-xs text-muted">
+                        <p>{$_('settings.auth.sso_callback_url', { default: 'Authorized redirect URI' })}</p>
+                        <code class="block rounded-lg border border-line bg-surface-raised px-3 py-2 text-xs text-strong break-all select-all">
+                            {ssoCallbackUrl('oidc')}
+                        </code>
+                    </div>
+                {:else}
+                    <p class="rounded-lg border border-line bg-surface-raised px-3 py-2 text-xs text-body" data-sso-needs-base-url>
+                        {$_('settings.auth.sso_needs_base_url', {
+                            default: 'Set your Instance address under Settings → Notifications (or Share Link Base URL under Public access) before turning on single sign-in.'
+                        })}
+                    </p>
+                {/if}
+
+                <SettingsRow
+                    labelId="setting-auth-sso-oidc-display-name"
+                    label={$_('settings.auth.sso_oidc_display_name', { default: 'Provider display name' })}
+                    description={$_('settings.auth.sso_oidc_display_name_desc', {
+                        default: 'Shown on the sign-in button, for example Authentik or Authelia.'
+                    })}
+                    layout="stacked"
+                >
+                    <SettingsInput
+                        id="auth-sso-oidc-display-name"
+                        field="auth_sso_oidc_display_name"
+                        type="text"
+                        value={authSsoOidcDisplayName}
+                        placeholder="OpenID Connect"
+                        ariaLabel={$_('settings.auth.sso_oidc_display_name', { default: 'Provider display name' })}
+                        oninput={(v) => (authSsoOidcDisplayName = v)}
+                    />
+                </SettingsRow>
+
+                <SettingsRow
+                    labelId="setting-auth-sso-oidc-issuer-url"
+                    label={$_('settings.auth.sso_oidc_issuer_url', { default: 'Issuer URL' })}
+                    description={$_('settings.auth.sso_oidc_issuer_url_desc', {
+                        default: 'Base issuer URL of your OpenID Connect provider without /.well-known/openid-configuration. Use HTTPS in production.'
+                    })}
+                    layout="stacked"
+                >
+                    <SettingsInput
+                        id="auth-sso-oidc-issuer-url"
+                        field="auth_sso_oidc_issuer_url"
+                        type="url"
+                        value={authSsoOidcIssuerUrl}
+                        placeholder="https://auth.example.com/application/o/yawamf/"
+                        ariaLabel={$_('settings.auth.sso_oidc_issuer_url', { default: 'Issuer URL' })}
+                        oninput={(v) => (authSsoOidcIssuerUrl = v)}
+                    />
+                </SettingsRow>
+
+                <SettingsRow
+                    labelId="setting-auth-sso-oidc-client-id"
+                    label={$_('settings.auth.sso_oidc_client_id', { default: 'OIDC client ID' })}
+                    layout="stacked"
+                >
+                    <SettingsInput
+                        id="auth-sso-oidc-client-id"
+                        field="auth_sso_oidc_client_id"
+                        type="text"
+                        value={authSsoOidcClientId}
+                        ariaLabel={$_('settings.auth.sso_oidc_client_id', { default: 'OIDC client ID' })}
+                        oninput={(v) => (authSsoOidcClientId = v)}
+                    />
+                </SettingsRow>
+
+                <SettingsRow
+                    labelId="setting-auth-sso-oidc-client-secret"
+                    label={$_('settings.auth.sso_oidc_client_secret', { default: 'OIDC client secret (optional)' })}
+                    description={$_('settings.auth.sso_oidc_client_secret_desc', {
+                        default: 'Leave blank for PKCE-only public clients such as Pocket ID or Kanidm.'
+                    })}
+                    layout="stacked"
+                >
+                    <SecretInput
+                        id="auth-sso-oidc-client-secret"
+                        field="auth_sso_oidc_client_secret"
+                        value={authSsoOidcClientSecret}
+                        saved={authSsoOidcClientSecretSaved && !authSsoOidcClearClientSecret}
+                        ariaLabel={$_('settings.auth.sso_oidc_client_secret', { default: 'OIDC client secret (optional)' })}
+                        oninput={(v) => {
+                            authSsoOidcClientSecret = v;
+                            if (v) authSsoOidcClearClientSecret = false;
+                        }}
+                    />
+                    {#if authSsoOidcClientSecretSaved && !authSsoOidcClientSecret}
+                        <div class="mt-2 flex flex-wrap items-center gap-3 text-xs">
+                            {#if authSsoOidcClearClientSecret}
+                                <p class="text-body" data-oidc-clear-secret-pending>
+                                    {$_('settings.auth.sso_oidc_clear_secret_pending', {
+                                        default: 'The saved client secret will be removed when you save. Sign-in will use PKCE without a client secret.'
+                                    })}
+                                </p>
+                                <button
+                                    type="button"
+                                    class="btn btn-ghost px-3 py-1.5 text-xs"
+                                    data-oidc-keep-secret
+                                    onclick={() => (authSsoOidcClearClientSecret = false)}
+                                >
+                                    {$_('settings.auth.sso_oidc_keep_secret', { default: 'Keep saved secret' })}
+                                </button>
+                            {:else}
+                                <button
+                                    type="button"
+                                    class="btn btn-secondary px-3 py-1.5 text-xs"
+                                    data-oidc-clear-secret
+                                    onclick={() => (authSsoOidcClearClientSecret = true)}
+                                >
+                                    {$_('settings.auth.sso_oidc_clear_secret', { default: 'Clear saved secret' })}
+                                </button>
+                            {/if}
+                        </div>
+                    {/if}
+                </SettingsRow>
+
+                <SettingsRow
+                    labelId="setting-auth-sso-oidc-scopes"
+                    label={$_('settings.auth.sso_oidc_scopes', { default: 'OIDC scopes' })}
+                    description={$_('settings.auth.sso_oidc_scopes_desc', {
+                        default: 'Space-separated scopes. Must include openid; add groups when using group-based owner rules.'
+                    })}
+                    layout="stacked"
+                >
+                    <SettingsInput
+                        id="auth-sso-oidc-scopes"
+                        field="auth_sso_oidc_scopes"
+                        type="text"
+                        value={authSsoOidcScopes}
+                        placeholder="openid email profile"
+                        ariaLabel={$_('settings.auth.sso_oidc_scopes', { default: 'OIDC scopes' })}
+                        oninput={(v) => (authSsoOidcScopes = v)}
+                    />
+                </SettingsRow>
+
+                <SettingsRow
+                    labelId="setting-auth-sso-oidc-group-claim"
+                    label={$_('settings.auth.sso_oidc_group_claim', { default: 'Group claim name' })}
+                    description={$_('settings.auth.sso_oidc_group_claim_desc', {
+                        default: 'Token or UserInfo claim checked for group:<name> entries below.'
+                    })}
+                    layout="stacked"
+                >
+                    <SettingsInput
+                        id="auth-sso-oidc-group-claim"
+                        field="auth_sso_oidc_group_claim"
+                        type="text"
+                        value={authSsoOidcGroupClaim}
+                        placeholder="groups"
+                        ariaLabel={$_('settings.auth.sso_oidc_group_claim', { default: 'Group claim name' })}
+                        oninput={(v) => (authSsoOidcGroupClaim = v)}
+                    />
+                </SettingsRow>
+
+                <SettingsRow
+                    labelId="setting-auth-sso-oidc-allowed"
+                    label={$_('settings.auth.sso_oidc_allowed', { default: 'Allowed OIDC accounts' })}
+                    description={$_('settings.auth.sso_oidc_allowed_desc', {
+                        default: 'Required. Comma-separated verified email addresses, subject IDs (sub:<id>), or groups (group:<name>). Anyone not listed is refused.'
+                    })}
+                    layout="stacked"
+                >
+                    <SettingsInput
+                        id="auth-sso-oidc-allowed"
+                        field="auth_sso_oidc_allowed_identities"
+                        type="text"
+                        value={authSsoOidcAllowedIdentities}
+                        placeholder={$_('settings.auth.sso_oidc_allowed_placeholder', { default: 'owner@example.com, sub:user-1, group:feeder-owners' })}
+                        ariaLabel={$_('settings.auth.sso_oidc_allowed', { default: 'Allowed OIDC accounts' })}
+                        oninput={(v) => (authSsoOidcAllowedIdentities = v)}
                     />
                 </SettingsRow>
             {/if}

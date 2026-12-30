@@ -512,10 +512,10 @@ Who can reach YA-WAMF, and what a visitor can see.
 - **Sign-in:** turn on sign-in, set the **Owner user name**, password, and optional
   **Recovery email** (for self-service password reset through your configured Email notification
   channel), and choose the **Session expiry (hours)** under **Session & reverse proxy**. Under
-  **Single sign-in (Google & GitHub)** you can optionally enable OAuth2 owner sign-in with an
-  explicit allow-list of verified emails or provider IDs (`sub:<id>` for Google, `id:<numeric_id>`
-  for GitHub). Saved passwords and OAuth client secrets display as `***REDACTED***` and are
-  preserved when you save other settings.
+  **Single sign-in** you can optionally enable Google, GitHub, or generic OpenID Connect (OIDC)
+  owner sign-in with an explicit allow-list of verified emails, provider IDs (`sub:<id>` for Google
+  or OIDC, `id:<numeric_id>` for GitHub), or OIDC groups (`group:<name>`). Saved passwords and
+  client secrets display as `***REDACTED***` and are preserved when you save other settings.
 - **Public access:** a read-only, rate-limited guest view. **Show camera names**, **Share
   audio with guests**, **Share photographs with guests**, and **Share video with guests** are separate switches, all enforced at
   the server. You also choose how far back the public history reaches. Public history and

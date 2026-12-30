@@ -592,6 +592,8 @@ def _as_saved(field: str, value: Any) -> Any:
         return ""
     if not isinstance(value, str):
         return value
+    if field == "auth.sso_oidc_issuer_url":
+        return value.strip()
     if field.endswith("_url"):
         return value.strip().rstrip("/")
     if field == "frigate.refill_topic" or (field.startswith("ha_weather.") and field.endswith("_entity")):
@@ -1015,6 +1017,14 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
         "sso_github_client_id": (os.environ.get("AUTH__SSO_GITHUB_CLIENT_ID") or "").strip() or None,
         "sso_github_client_secret": os.environ.get("AUTH__SSO_GITHUB_CLIENT_SECRET", None),
         "sso_github_allowed_identities": _parse_string_list_env(os.environ.get("AUTH__SSO_GITHUB_ALLOWED_IDENTITIES")),
+        "sso_oidc_enabled": os.environ.get("AUTH__SSO_OIDC_ENABLED", "false").lower() == "true",
+        "sso_oidc_display_name": (os.environ.get("AUTH__SSO_OIDC_DISPLAY_NAME") or "").strip() or "OpenID Connect",
+        "sso_oidc_issuer_url": (os.environ.get("AUTH__SSO_OIDC_ISSUER_URL") or "").strip() or None,
+        "sso_oidc_client_id": (os.environ.get("AUTH__SSO_OIDC_CLIENT_ID") or "").strip() or None,
+        "sso_oidc_client_secret": os.environ.get("AUTH__SSO_OIDC_CLIENT_SECRET", None),
+        "sso_oidc_scopes": (os.environ.get("AUTH__SSO_OIDC_SCOPES") or "").strip() or "openid email profile",
+        "sso_oidc_group_claim": (os.environ.get("AUTH__SSO_OIDC_GROUP_CLAIM") or "").strip() or "groups",
+        "sso_oidc_allowed_identities": _parse_string_list_env(os.environ.get("AUTH__SSO_OIDC_ALLOWED_IDENTITIES")),
     }
 
     # Public access settings
@@ -1408,6 +1418,7 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
         has_recovery_email=bool(auth_data.get("recovery_email")),
         sso_google_enabled=bool(auth_data.get("sso_google_enabled")),
         sso_github_enabled=bool(auth_data.get("sso_github_enabled")),
+        sso_oidc_enabled=bool(auth_data.get("sso_oidc_enabled")),
         initial_setup_complete=auth_data["initial_setup_complete"],
     )
     log.info(
