@@ -23,13 +23,14 @@ CHAFFINCH = {column: None for column in DECISION_COLUMNS} | {
 SPARROW = CHAFFINCH | {"display_name": "Eurasian Tree Sparrow", "category_name": "Passer montanus", "manual_tagged": 1}
 
 
-def state(columns=CHAFFINCH, *, choice=None, feedback=(), rejections=()) -> DecisionState:
+def state(columns=CHAFFINCH, *, choice=None, feedback=(), feedback_rows=(), rejections=()) -> DecisionState:
     return DecisionState(
         detection_id=7,
         columns=dict(columns),
         species_choice=choice,
         feedback_ids=frozenset(feedback),
         rejection_ids=frozenset(rejections),
+        feedback_rows=tuple(feedback_rows),
     )
 
 
@@ -69,6 +70,13 @@ def test_any_later_change_to_a_field_a_row_or_the_counted_rows_refuses_the_undo(
 
     for changed in (video_finished, other_tab_pick, another_correction_taught, choice_rewritten, None):
         assert not still_as_decided(decided, changed)
+
+    # Even if SQLite reuses the exact same row id for a different feedback row, undo refuses.
+    row_a = (3, "2026-12-30", "ev", "cam", "m", "A", "B", 0.7, "manual_tag")
+    row_b = (3, "2026-12-30", "ev", "cam", "m", "A", "C", 0.7, "manual_tag")
+    decided_rows = undo(state(), state(SPARROW, feedback={3}, feedback_rows=(row_a,)))
+    assert still_as_decided(decided_rows, state(SPARROW, feedback={3}, feedback_rows=(row_a,)))
+    assert not still_as_decided(decided_rows, state(SPARROW, feedback={3}, feedback_rows=(row_b,)))
 
 
 def test_a_synced_counted_bird_must_still_read_as_the_sync_left_it():

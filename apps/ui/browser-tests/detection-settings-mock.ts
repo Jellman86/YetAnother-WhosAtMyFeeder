@@ -136,7 +136,7 @@ function classifierStatus(state: DetectionMockState, rfdetrInstalled: boolean, e
         cuda_available: false, cuda_provider_installed: true, cuda_hardware_available: false,
         resolved_live_workers: 1, resolved_background_workers: 1, active_model_estimated_ram_mb: 1536,
         host_device_eligibility: { verified_providers: ['cpu', 'intel_cpu', 'intel_npu'], generated_at: '2026-10-20T09:12:00Z' },
-        personalized_rerank_enabled: false, personalization_feedback_rows: 4, personalization_min_feedback_tags: 20,
+        personalized_rerank_enabled: false, personalization_feedback_rows: 4, personalization_manual_feedback_rows: 3, personalization_video_feedback_rows: 1, personalization_video_feedback_weight: 0.35, personalization_min_feedback_tags: 20,
         crop_detector: {
             last_execution: execution, device_check: deviceCheck,
             model_id: finderInUse, chosen_model_id: rfdetrChosen ? RFDETR : YOLOX, selected_tier: 'accurate',

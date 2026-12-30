@@ -209,6 +209,9 @@ class ClassifierStatusResponse(_StatusSection):
     personalized_rerank_enabled: bool = False
     personalization_min_feedback_tags: int = 0
     personalization_feedback_rows: int = 0
+    personalization_manual_feedback_rows: int = 0
+    personalization_video_feedback_rows: int = 0
+    personalization_video_feedback_weight: float = 0.0
     personalization_active_camera_models: int = 0
     native_runtime_quarantine: ClassifierNativeQuarantine | None = None
     worker_in_process_fallback: ClassifierWorkerFallback | None = None

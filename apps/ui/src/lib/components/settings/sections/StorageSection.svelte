@@ -70,6 +70,7 @@
         applyingTimezoneRepair,
         resettingDatabase,
         clearingFeedback,
+        clearingFeedbackSource = null,
         analyzingUnknowns,
         analysisStatus,
         analysisTotal,
@@ -217,6 +218,8 @@
         {#snippet content(DangerZoneSettings)}
         <DangerZoneSettings
             {clearingFeedback}
+            {clearingFeedbackSource}
+            {classifierStatus}
             {clearingFavorites}
             {resettingDatabase}
             {handleClearFeedback}

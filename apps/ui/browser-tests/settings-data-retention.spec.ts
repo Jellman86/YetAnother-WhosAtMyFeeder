@@ -121,7 +121,9 @@ test('the irreversible actions end Storage & upkeep, after More options and outs
     await expect(page.locator('[data-settings-danger] [data-danger-actions]')).toHaveCount(1);
     // The last section, a plain heading: each action asks first in its own confirmation.
     await expect(page.getByRole('heading', { name: 'Delete data', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Delete corrections' })).toHaveAccessibleDescription(/Captures and photos stay/);
+    await expect(page.getByRole('button', { name: 'Delete video learning', exact: true })).toHaveAccessibleDescription(/Captures and photos stay/);
+    await expect(page.getByRole('button', { name: 'Delete your corrections', exact: true })).toHaveAccessibleDescription(/Captures and photos stay/);
+    await expect(page.getByRole('button', { name: 'Delete all learning data', exact: true })).toHaveAccessibleDescription(/Captures and photos stay/);
     await expect(page.getByRole('button', { name: 'Delete all favourites' })).toHaveAccessibleDescription(/Removes every favourite marker/);
     await expect(page.getByRole('button', { name: 'Delete all history' })).toHaveAccessibleDescription(/Deletes every capture/);
     await page.locator('[data-danger-actions]').screenshot({ path: testInfo.outputPath('danger-zone.png') });

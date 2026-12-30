@@ -6267,10 +6267,25 @@
             "title": "Personalization Feedback Rows",
             "type": "integer"
           },
+          "personalization_manual_feedback_rows": {
+            "default": 0,
+            "title": "Personalization Manual Feedback Rows",
+            "type": "integer"
+          },
           "personalization_min_feedback_tags": {
             "default": 0,
             "title": "Personalization Min Feedback Tags",
             "type": "integer"
+          },
+          "personalization_video_feedback_rows": {
+            "default": 0,
+            "title": "Personalization Video Feedback Rows",
+            "type": "integer"
+          },
+          "personalization_video_feedback_weight": {
+            "default": 0.0,
+            "title": "Personalization Video Feedback Weight",
+            "type": "number"
           },
           "personalized_rerank_enabled": {
             "default": false,
@@ -6738,6 +6753,16 @@
           },
           "message": {
             "title": "Message",
+            "type": "string"
+          },
+          "source": {
+            "default": "all",
+            "enum": [
+              "all",
+              "manual_tag",
+              "video_consensus"
+            ],
+            "title": "Source",
             "type": "string"
           },
           "status": {
@@ -40738,8 +40763,27 @@
     },
     "/api/maintenance/feedback/clear": {
       "delete": {
-        "description": "Clear all personalized re-ranking classification feedback. Owner only.",
+        "description": "Clear personalized re-ranking classification feedback for all sources or one source. Owner only.",
         "operationId": "clear_classification_feedback_api_maintenance_feedback_clear_delete",
+        "parameters": [
+          {
+            "description": "Which feedback source to clear: 'all' (default), 'manual_tag' (owner corrections), or 'video_consensus' (video-taught corrections).",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "description": "Which feedback source to clear: 'all' (default), 'manual_tag' (owner corrections), or 'video_consensus' (video-taught corrections).",
+              "enum": [
+                "all",
+                "manual_tag",
+                "video_consensus"
+              ],
+              "title": "Source",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -40750,6 +40794,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "security": [
