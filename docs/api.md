@@ -134,9 +134,10 @@ curl -N "http://localhost:9852/api/sse?ticket=$TICKET"
 
 - `GET /api/auth/status`: returns auth/public-access capability flags used by the frontend,
   including `password_reset_available` (true only when auth, Email notifications, and a recovery
-  email are configured) and `sso_providers` (list of configured and enabled SSO providers:
-  `google`, `github`). For the owner it also carries `avatar_version` (null without a profile
-  picture).
+  email are configured), `sso_providers` (list of configured and enabled SSO providers:
+  `google`, `github`, `oidc`), and `sso_oidc_display_name` (sanitized custom OIDC button label when
+  `oidc` is enabled and ready, otherwise `null`). For the owner it also carries `avatar_version`
+  (null without a profile picture).
 - `GET /api/auth/avatar` (owner): the profile picture, a 256 px square JPEG; 404 without one.
 - `PUT /api/auth/avatar` (owner, multipart `image`): replaces it. The upload is decoded, turned
   upright, centre-cropped and re-encoded, so no metadata (location included) is kept; 400 for a
@@ -159,15 +160,19 @@ curl -N "http://localhost:9852/api/sse?ticket=$TICKET"
   violation), atomically consumes a valid unexpired token matching the current `session_version`
   (`400` on invalid, expired, superseded, or reused token), updates the password hash, and revokes
   all prior owner sessions.
-- `GET /api/auth/sso/{provider}/authorize` (`google` or `github`, unauthenticated, rate-limited):
-  returns `{"authorization_url": "..."}` with PKCE S256 and random CSRF `state`, and sets a
-  short-lived `HttpOnly` browser nonce cookie (`yawamf_sso_nonce`). Returns `400` if the provider
-  is disabled, missing credentials or an allow-list, or no configured public base URL is set.
-- `GET /api/auth/sso/{provider}/callback` (browser redirect from Google or GitHub): validates the
-  CSRF `state`, browser nonce cookie, and `session_version`, exchanges the authorization code with
-  PKCE, re-checks provider readiness, `session_version`, and `auth.sso_<provider>_allowed_identities`
-  after the provider exchange, and redirects back to `/#sso_code=...` (or `/#sso_error=<slug>` on
-  failure) with a 60-second single-use cookie-bound exchange code.
+- `GET /api/auth/sso/{provider}/authorize` (`google`, `github`, or `oidc`, unauthenticated,
+  rate-limited): returns `{"authorization_url": "..."}` with PKCE S256, random CSRF `state` (plus a
+  256-bit `nonce` for `oidc` after OIDC discovery), and sets a short-lived `HttpOnly` browser nonce
+  cookie (`yawamf_sso_nonce`). Returns `400` if the provider is disabled, missing credentials or an
+  allow-list, or no configured public base URL is set, and `502` if OIDC discovery cannot reach or
+  verify the configured issuer.
+- `GET /api/auth/sso/{provider}/callback` (browser redirect from Google, GitHub, or the configured
+  OIDC provider): validates the CSRF `state`, browser nonce cookie, and `session_version`, exchanges
+  the authorization code with PKCE (and cryptographically verifies the `id_token` against JWKS plus
+  optional `sub`-checked UserInfo supplementation for `oidc`), re-checks provider readiness,
+  `session_version`, and `auth.sso_<provider>_allowed_identities` after the provider exchange, and
+  redirects back to `/#sso_code=...` (or `/#sso_error=<slug>` on failure) with a 60-second
+  single-use cookie-bound exchange code.
 - `POST /api/auth/sso/exchange` (unauthenticated, cookie-bound): accepts `{"code": "..."}` together
   with the `yawamf_sso_exchange` cookie set by the callback, re-verifies provider readiness,
   `session_version`, and allow-list membership, consumes the one-time code, sets the media session

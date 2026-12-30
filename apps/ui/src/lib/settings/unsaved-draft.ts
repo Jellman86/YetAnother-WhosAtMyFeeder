@@ -9,6 +9,7 @@ export const SECRET_FIELDS = [
     'auth_password',
     'auth_sso_google_client_secret',
     'auth_sso_github_client_secret',
+    'auth_sso_oidc_client_secret',
     'birdweather_station_token',
     'ha_weather_access_token',
     'ebird_api_key',

@@ -1304,8 +1304,45 @@ class AuthSettings(BaseModel):
         default_factory=list,
         description="Verified GitHub emails or numeric user IDs (id:...) permitted to sign in as owner",
     )
+    sso_oidc_enabled: bool = Field(
+        default=False,
+        description="Enable opt-in generic OpenID Connect (OIDC) owner sign-in",
+    )
+    sso_oidc_display_name: str = Field(
+        default="OpenID Connect",
+        description="Custom sign-in button label for the OpenID Connect provider",
+    )
+    sso_oidc_issuer_url: Optional[str] = Field(
+        default=None,
+        description="OpenID Connect issuer URL for discovery and token verification",
+    )
+    sso_oidc_client_id: Optional[str] = Field(
+        default=None,
+        description="OpenID Connect client ID for owner sign-in",
+    )
+    sso_oidc_client_secret: Optional[str] = Field(
+        default=None,
+        description="Optional OpenID Connect client secret for confidential clients",
+    )
+    sso_oidc_scopes: str = Field(
+        default="openid email profile",
+        description="Space-separated OpenID Connect scopes including openid",
+    )
+    sso_oidc_group_claim: str = Field(
+        default="groups",
+        description="Claim name checked for group:<name> allowed identities",
+    )
+    sso_oidc_allowed_identities: Annotated[list[str], NoDecode] = Field(
+        default_factory=list,
+        description="Verified emails, subject IDs (sub:...), or groups (group:...) permitted to sign in as owner",
+    )
 
-    @field_validator("sso_google_allowed_identities", "sso_github_allowed_identities", mode="before")
+    @field_validator(
+        "sso_google_allowed_identities",
+        "sso_github_allowed_identities",
+        "sso_oidc_allowed_identities",
+        mode="before",
+    )
     @classmethod
     def _coerce_sso_identity_list(cls, value: Any) -> list[str]:
         if value is None:

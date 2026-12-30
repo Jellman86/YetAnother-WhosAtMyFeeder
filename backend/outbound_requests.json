@@ -311,7 +311,8 @@
         "github.com",
         "login.microsoftonline.com",
         "www.inaturalist.org"
-      ]
+      ],
+      "dynamic_hosts": "An owner-configured OpenID Connect provider when OIDC sign-in is enabled"
     },
     {
       "key": "oauth_server",
@@ -333,7 +334,8 @@
         "outlook.office.com",
         "www.googleapis.com",
         "www.inaturalist.org"
-      ]
+      ],
+      "dynamic_hosts": "An owner-configured OpenID Connect provider (discovery, JWKS, token, and optional userinfo endpoints) when OIDC sign-in is enabled"
     },
     {
       "key": "tests",
@@ -555,7 +557,7 @@
       },
       {
         "package": "pyjwt",
-        "reason": "Signs and verifies this app's own tokens; its key-fetching client is not used"
+        "reason": "Signs and verifies this app's own tokens and verifies OIDC ID tokens using keys fetched via httpx; its own key-fetching client is not used"
       },
       {
         "package": "cryptography",

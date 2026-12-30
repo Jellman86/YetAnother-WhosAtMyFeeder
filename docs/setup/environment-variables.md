@@ -281,6 +281,14 @@ Discord / Pushover / Telegram / Email:
 | `AUTH__SSO_GITHUB_CLIENT_ID` | _(unset)_ | GitHub OAuth2 client ID for owner SSO. |
 | `AUTH__SSO_GITHUB_CLIENT_SECRET` | _(unset)_ | GitHub OAuth2 client secret for owner SSO (redacted in Settings API and never logged). |
 | `AUTH__SSO_GITHUB_ALLOWED_IDENTITIES` | _(empty)_ | Comma-separated verified GitHub emails or `id:<numeric_id>` values allowed to sign in as owner. |
+| `AUTH__SSO_OIDC_ENABLED` | `false` | Enable optional generic OpenID Connect (OIDC) owner sign-in. Requires `AUTH__ENABLED=true`, an owner password, issuer URL, client ID, allowed identities, and a configured public base URL. |
+| `AUTH__SSO_OIDC_DISPLAY_NAME` | `OpenID Connect` | Custom sign-in button label for the OIDC provider (up to 60 characters, e.g. `Authentik` or `Authelia`). |
+| `AUTH__SSO_OIDC_ISSUER_URL` | _(unset)_ | OIDC provider issuer URL (without `/.well-known/openid-configuration`; HTTPS strongly recommended; preserve any trailing slash emitted by the provider). |
+| `AUTH__SSO_OIDC_CLIENT_ID` | _(unset)_ | OIDC client ID for owner SSO. |
+| `AUTH__SSO_OIDC_CLIENT_SECRET` | _(unset)_ | Optional OIDC client secret for confidential clients (leave unset for PKCE-only public clients; redacted in Settings API and never logged). |
+| `AUTH__SSO_OIDC_SCOPES` | `openid email profile` | Space-separated OIDC scopes; must include `openid` (add `groups` when binding by group). |
+| `AUTH__SSO_OIDC_GROUP_CLAIM` | `groups` | Claim name read from the ID token or UserInfo for `group:<name>` allowed identities. |
+| `AUTH__SSO_OIDC_ALLOWED_IDENTITIES` | _(empty)_ | Comma-separated (or JSON array) verified emails, `sub:<subject_id>`, or `group:<group_name>` entries allowed to sign in as owner. |
 | `PUBLIC_ACCESS__ENABLED` | `false` | Allow read-only guest access. |
 | `PUBLIC_ACCESS__SHOW_CAMERA_NAMES` | `true` | Show camera names to guests. |
 | `PUBLIC_ACCESS__SHOW_AI_CONVERSATION` | `false` | Expose the AI chat to guests. |

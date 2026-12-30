@@ -23,6 +23,10 @@ from app.services.notification_links import configured_public_base, public_base
 from app.services.second_opinion_policy import canonical_model_id, models_are_same, normalize_secondary_model_id
 from app.services.refill_mqtt import normalize_refill_topic, reserved_mqtt_topics
 from app.services.sso_policy import (
+    normalize_oidc_display_name,
+    normalize_oidc_group_claim,
+    normalize_oidc_issuer_url,
+    normalize_oidc_scopes,
     normalize_recovery_email,
     normalize_sso_identities,
     sso_access_revoked,
@@ -35,6 +39,44 @@ if TYPE_CHECKING:
 log = structlog.get_logger()
 
 AUTH_PASSWORD_REQUIRED_TO_ENABLE_MESSAGE = "Password is required when enabling authentication"
+_SSO_GOOGLE_FIELDS = frozenset(
+    {
+        "auth_sso_google_enabled",
+        "auth_sso_google_client_id",
+        "auth_sso_google_client_secret",
+        "auth_sso_google_allowed_identities",
+    }
+)
+_SSO_GITHUB_FIELDS = frozenset(
+    {
+        "auth_sso_github_enabled",
+        "auth_sso_github_client_id",
+        "auth_sso_github_client_secret",
+        "auth_sso_github_allowed_identities",
+    }
+)
+_SSO_OIDC_FIELDS = frozenset(
+    {
+        "auth_sso_oidc_enabled",
+        "auth_sso_oidc_display_name",
+        "auth_sso_oidc_issuer_url",
+        "auth_sso_oidc_client_id",
+        "auth_sso_oidc_client_secret",
+        "auth_sso_oidc_clear_client_secret",
+        "auth_sso_oidc_scopes",
+        "auth_sso_oidc_group_claim",
+        "auth_sso_oidc_allowed_identities",
+    }
+)
+
+
+def _norm_opt_str(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    stripped = value.strip()
+    return stripped or None
+
+
 settings_update_lock = asyncio.Lock()
 _Result = TypeVar("_Result")
 
@@ -693,11 +735,109 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
         except ValueError as exc:
             raise field_rejected("auth_sso_github_allowed_identities", str(exc)) from exc
 
-    # Fail closed: enabling an SSO provider requires a configured public base URL,
-    # OAuth credentials, and at least one allowed owner identity.
-    # Base URL fields (notifications_instance_url / public_access_external_base_url) may appear
-    # later in prepare_update, so evaluate them after all fields are staged below.
-    if candidate.auth.sso_google_enabled:
+    if "auth_sso_oidc_enabled" in fields_set and update.auth_sso_oidc_enabled is not None:
+        if candidate.auth.sso_oidc_enabled != update.auth_sso_oidc_enabled:
+            audit_events.append(
+                (
+                    "AUTH_AUDIT: OIDC SSO toggled",
+                    {
+                        "event_type": "sso_toggled",
+                        "provider": "oidc",
+                        "enabled": update.auth_sso_oidc_enabled,
+                        "changed_by": username,
+                    },
+                )
+            )
+        candidate.auth.sso_oidc_enabled = update.auth_sso_oidc_enabled
+    if "auth_sso_oidc_display_name" in fields_set:
+        try:
+            candidate.auth.sso_oidc_display_name = normalize_oidc_display_name(update.auth_sso_oidc_display_name)
+        except ValueError as exc:
+            raise field_rejected("auth_sso_oidc_display_name", str(exc)) from exc
+    if "auth_sso_oidc_issuer_url" in fields_set:
+        try:
+            candidate.auth.sso_oidc_issuer_url = normalize_oidc_issuer_url(update.auth_sso_oidc_issuer_url)
+        except ValueError as exc:
+            raise field_rejected("auth_sso_oidc_issuer_url", str(exc)) from exc
+    if "auth_sso_oidc_client_id" in fields_set:
+        candidate.auth.sso_oidc_client_id = (update.auth_sso_oidc_client_id or "").strip() or None
+
+    previous_oidc_issuer = _norm_opt_str(current.auth.sso_oidc_issuer_url)
+    oidc_issuer_changed = bool(
+        previous_oidc_issuer and _norm_opt_str(candidate.auth.sso_oidc_issuer_url) != previous_oidc_issuer
+    )
+    new_oidc_secret_supplied = "auth_sso_oidc_client_secret" in fields_set and should_update_secret(
+        update.auth_sso_oidc_client_secret
+    )
+    explicit_clear_oidc_secret = (
+        "auth_sso_oidc_clear_client_secret" in fields_set and update.auth_sso_oidc_clear_client_secret is True
+    )
+    if new_oidc_secret_supplied:
+        candidate.auth.sso_oidc_client_secret = (update.auth_sso_oidc_client_secret or "").strip() or None
+    elif explicit_clear_oidc_secret or oidc_issuer_changed:
+        # Never forward a previously saved client secret to a newly configured issuer host,
+        # and allow switching cleanly back to a PKCE-only public client.
+        candidate.auth.sso_oidc_client_secret = None
+
+    if "auth_sso_oidc_scopes" in fields_set:
+        try:
+            candidate.auth.sso_oidc_scopes = normalize_oidc_scopes(update.auth_sso_oidc_scopes)
+        except ValueError as exc:
+            raise field_rejected("auth_sso_oidc_scopes", str(exc)) from exc
+    if "auth_sso_oidc_group_claim" in fields_set:
+        try:
+            candidate.auth.sso_oidc_group_claim = normalize_oidc_group_claim(update.auth_sso_oidc_group_claim)
+        except ValueError as exc:
+            raise field_rejected("auth_sso_oidc_group_claim", str(exc)) from exc
+    if "auth_sso_oidc_allowed_identities" in fields_set:
+        try:
+            candidate.auth.sso_oidc_allowed_identities = normalize_sso_identities(
+                "oidc", update.auth_sso_oidc_allowed_identities
+            )
+        except ValueError as exc:
+            raise field_rejected("auth_sso_oidc_allowed_identities", str(exc)) from exc
+
+    # Fail closed on SSO saves that enable, modify, or touch a provider (or remove
+    # its auth/base-URL prerequisites), without blocking unrelated settings saves,
+    # password rotation, or adding a public base URL when an environment variable
+    # leaves SSO partially configured.
+    auth_prereq_lost = (current.auth.enabled and not candidate.auth.enabled) or (
+        bool(current.auth.password_hash) and not bool(candidate.auth.password_hash)
+    )
+    google_changed = (
+        current.auth.sso_google_enabled != candidate.auth.sso_google_enabled
+        or _norm_opt_str(current.auth.sso_google_client_id) != _norm_opt_str(candidate.auth.sso_google_client_id)
+        or _norm_opt_str(current.auth.sso_google_client_secret)
+        != _norm_opt_str(candidate.auth.sso_google_client_secret)
+        or list(current.auth.sso_google_allowed_identities or [])
+        != list(candidate.auth.sso_google_allowed_identities or [])
+    )
+    github_changed = (
+        current.auth.sso_github_enabled != candidate.auth.sso_github_enabled
+        or _norm_opt_str(current.auth.sso_github_client_id) != _norm_opt_str(candidate.auth.sso_github_client_id)
+        or _norm_opt_str(current.auth.sso_github_client_secret)
+        != _norm_opt_str(candidate.auth.sso_github_client_secret)
+        or list(current.auth.sso_github_allowed_identities or [])
+        != list(candidate.auth.sso_github_allowed_identities or [])
+    )
+    oidc_changed = (
+        current.auth.sso_oidc_enabled != candidate.auth.sso_oidc_enabled
+        or _norm_opt_str(current.auth.sso_oidc_display_name) != _norm_opt_str(candidate.auth.sso_oidc_display_name)
+        or _norm_opt_str(current.auth.sso_oidc_issuer_url) != _norm_opt_str(candidate.auth.sso_oidc_issuer_url)
+        or _norm_opt_str(current.auth.sso_oidc_client_id) != _norm_opt_str(candidate.auth.sso_oidc_client_id)
+        or _norm_opt_str(current.auth.sso_oidc_client_secret) != _norm_opt_str(candidate.auth.sso_oidc_client_secret)
+        or _norm_opt_str(current.auth.sso_oidc_scopes) != _norm_opt_str(candidate.auth.sso_oidc_scopes)
+        or _norm_opt_str(current.auth.sso_oidc_group_claim) != _norm_opt_str(candidate.auth.sso_oidc_group_claim)
+        or list(current.auth.sso_oidc_allowed_identities or [])
+        != list(candidate.auth.sso_oidc_allowed_identities or [])
+    )
+    google_touched = bool(fields_set & _SSO_GOOGLE_FIELDS)
+    github_touched = bool(fields_set & _SSO_GITHUB_FIELDS)
+    oidc_touched = bool(fields_set & _SSO_OIDC_FIELDS)
+
+    if candidate.auth.sso_google_enabled and (
+        not current.auth.sso_google_enabled or google_changed or auth_prereq_lost or google_touched
+    ):
         if not (candidate.auth.sso_google_client_id or "").strip():
             raise field_rejected("auth_sso_google_client_id", "Google client ID is required when Google SSO is enabled")
         if not (candidate.auth.sso_google_client_secret or "").strip():
@@ -709,7 +849,9 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
                 "auth_sso_google_allowed_identities",
                 "Add at least one verified Google email or sub:<id> before enabling Google SSO",
             )
-    if candidate.auth.sso_github_enabled:
+    if candidate.auth.sso_github_enabled and (
+        not current.auth.sso_github_enabled or github_changed or auth_prereq_lost or github_touched
+    ):
         if not (candidate.auth.sso_github_client_id or "").strip():
             raise field_rejected("auth_sso_github_client_id", "GitHub client ID is required when GitHub SSO is enabled")
         if not (candidate.auth.sso_github_client_secret or "").strip():
@@ -720,6 +862,42 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
             raise field_rejected(
                 "auth_sso_github_allowed_identities",
                 "Add at least one verified GitHub email or id:<numeric_id> before enabling GitHub SSO",
+            )
+    if candidate.auth.sso_oidc_enabled and (
+        not current.auth.sso_oidc_enabled or oidc_changed or auth_prereq_lost or oidc_touched
+    ):
+        if not candidate.auth.enabled or not candidate.auth.password_hash:
+            raise field_rejected(
+                "auth_sso_oidc_enabled",
+                "Enable sign-in and set an owner password before enabling OpenID Connect SSO",
+            )
+        try:
+            validated_issuer = normalize_oidc_issuer_url(candidate.auth.sso_oidc_issuer_url)
+        except ValueError as exc:
+            raise field_rejected("auth_sso_oidc_issuer_url", str(exc)) from exc
+        if not validated_issuer:
+            raise field_rejected(
+                "auth_sso_oidc_issuer_url",
+                "OpenID Connect issuer URL is required when OpenID Connect SSO is enabled",
+            )
+        candidate.auth.sso_oidc_issuer_url = validated_issuer
+        try:
+            candidate.auth.sso_oidc_scopes = normalize_oidc_scopes(candidate.auth.sso_oidc_scopes)
+        except ValueError as exc:
+            raise field_rejected("auth_sso_oidc_scopes", str(exc)) from exc
+        try:
+            candidate.auth.sso_oidc_group_claim = normalize_oidc_group_claim(candidate.auth.sso_oidc_group_claim)
+        except ValueError as exc:
+            raise field_rejected("auth_sso_oidc_group_claim", str(exc)) from exc
+        if not (candidate.auth.sso_oidc_client_id or "").strip():
+            raise field_rejected(
+                "auth_sso_oidc_client_id",
+                "OpenID Connect client ID is required when OpenID Connect SSO is enabled",
+            )
+        if not candidate.auth.sso_oidc_allowed_identities:
+            raise field_rejected(
+                "auth_sso_oidc_allowed_identities",
+                "Add at least one verified email, sub:<id>, or group:<name> before enabling OpenID Connect SSO",
             )
 
     if "trusted_proxy_hosts" in fields_set and update.trusted_proxy_hosts is not None:
@@ -948,16 +1126,39 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
 
     # Enforce configured public base URL after notifications_instance_url and
     # public_access_external_base_url have both been staged on candidate.
+    current_sso_base = configured_public_base(current.notifications, current.public_access.external_base_url)
     sso_base = configured_public_base(candidate.notifications, candidate.public_access.external_base_url)
-    if candidate.auth.sso_google_enabled and not sso_base:
+    sso_base_lost = bool(current_sso_base) and not bool(sso_base)
+    if (
+        candidate.auth.sso_google_enabled
+        and not sso_base
+        and (
+            not current.auth.sso_google_enabled or google_changed or auth_prereq_lost or sso_base_lost or google_touched
+        )
+    ):
         raise field_rejected(
             "auth_sso_google_enabled",
             "Set a public instance URL before enabling Google SSO",
         )
-    if candidate.auth.sso_github_enabled and not sso_base:
+    if (
+        candidate.auth.sso_github_enabled
+        and not sso_base
+        and (
+            not current.auth.sso_github_enabled or github_changed or auth_prereq_lost or sso_base_lost or github_touched
+        )
+    ):
         raise field_rejected(
             "auth_sso_github_enabled",
             "Set a public instance URL before enabling GitHub SSO",
+        )
+    if (
+        candidate.auth.sso_oidc_enabled
+        and not sso_base
+        and (not current.auth.sso_oidc_enabled or oidc_changed or auth_prereq_lost or sso_base_lost or oidc_touched)
+    ):
+        raise field_rejected(
+            "auth_sso_oidc_enabled",
+            "Set a public instance URL before enabling OpenID Connect SSO",
         )
 
     return PreparedSettings(

@@ -29,6 +29,16 @@
         authSsoGithubClientSecret = $bindable(),
         authSsoGithubClientSecretSaved = $bindable(),
         authSsoGithubAllowedIdentities = $bindable(),
+        authSsoOidcEnabled = $bindable(),
+        authSsoOidcDisplayName = $bindable(),
+        authSsoOidcIssuerUrl = $bindable(),
+        authSsoOidcClientId = $bindable(),
+        authSsoOidcClientSecret = $bindable(),
+        authSsoOidcClientSecretSaved = $bindable(),
+        authSsoOidcClearClientSecret = $bindable(false),
+        authSsoOidcScopes = $bindable(),
+        authSsoOidcGroupClaim = $bindable(),
+        authSsoOidcAllowedIdentities = $bindable(),
         ssoBaseUrl,
         authSessionExpiryHours = $bindable(),
         trustedProxyHosts = $bindable(),
@@ -94,6 +104,16 @@
             bind:authSsoGithubClientSecret
             bind:authSsoGithubClientSecretSaved
             bind:authSsoGithubAllowedIdentities
+            bind:authSsoOidcEnabled
+            bind:authSsoOidcDisplayName
+            bind:authSsoOidcIssuerUrl
+            bind:authSsoOidcClientId
+            bind:authSsoOidcClientSecret
+            bind:authSsoOidcClientSecretSaved
+            bind:authSsoOidcClearClientSecret
+            bind:authSsoOidcScopes
+            bind:authSsoOidcGroupClaim
+            bind:authSsoOidcAllowedIdentities
             {ssoBaseUrl}
             bind:authSessionExpiryHours
             bind:trustedProxyHosts

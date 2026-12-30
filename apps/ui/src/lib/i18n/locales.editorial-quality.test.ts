@@ -152,7 +152,7 @@ describe('locale editorial quality', () => {
  */
 const NAMES = new Set(
     `YA-WAMF Yet Another WhosAtMyFeeder Frigate MQTT BirdNET BirdNET-Go eBird iNaturalist BirdWeather Home Assistant
-    GitHub YouTube Freepik Flaticon Jellman86 Wikipedia Wikimedia Gmail Outlook Google Microsoft OAuth Discord Telegram
+    GitHub YouTube Freepik Flaticon Jellman86 Wikipedia Wikimedia Gmail Outlook Google Microsoft OAuth OpenID Connect Authentik Authelia Keycloak Pocket Kanidm Zitadel Entra UserInfo Discord Telegram
     Pushover Apprise Gemini OpenAI OpenRouter Anthropic Claude OpenDyslexic MegaDetector Cedar SpeciesNet RF-DETR Nano YOLOX YOLOX-Tiny
     MobileNet EfficientNet ConvNeXt ONNX Runtime TFLite OpenVINO CUDA Intel NVIDIA Hailo Coral Docker Leaflet OpenStreetMap
     Open-Meteo Nominatim Fonts HACS MIT License Record Format Token Northern Cardinal United States Kingdom North America Europe

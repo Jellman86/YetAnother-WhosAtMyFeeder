@@ -27,10 +27,18 @@ def _digest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
+def _safe_digest(value: str) -> str | None:
+    try:
+        return hashlib.sha256(value.encode("utf-8")).hexdigest()
+    except UnicodeEncodeError:
+        return None
+
+
 @dataclass(frozen=True)
 class IssuedSsoState:
     state: str
     browser_nonce: str
+    oidc_nonce: str | None = None
 
 
 @dataclass(frozen=True)
@@ -39,6 +47,7 @@ class ConsumedSsoState:
     code_verifier: str
     redirect_uri: str
     session_version: int
+    oidc_nonce: str | None = None
 
 
 @dataclass(frozen=True)
@@ -48,11 +57,12 @@ class _PendingStateRecord:
     redirect_uri: str
     session_version: int
     nonce_hash: str
+    oidc_nonce: str | None
     expires_at: float
 
 
 class SsoStateStore:
-    """Bounded, monotonic-TTL store for pending Google/GitHub SSO authorizations."""
+    """Bounded, monotonic-TTL store for pending Google/GitHub/OIDC SSO authorizations."""
 
     def __init__(self, *, ttl_seconds: float = SSO_STATE_TTL_SECONDS, max_pending: int = 128) -> None:
         self._ttl_seconds = float(ttl_seconds)
@@ -72,6 +82,7 @@ class SsoStateStore:
         self._sweep(moment)
         state = secrets.token_urlsafe(32)
         browser_nonce = secrets.token_urlsafe(32)
+        oidc_nonce = secrets.token_urlsafe(32) if provider == "oidc" else None
         key = (provider, _digest(state))
         self._records[key] = _PendingStateRecord(
             provider=provider,
@@ -79,11 +90,12 @@ class SsoStateStore:
             redirect_uri=redirect_uri,
             session_version=session_version,
             nonce_hash=_digest(browser_nonce),
+            oidc_nonce=oidc_nonce,
             expires_at=moment + self._ttl_seconds,
         )
         while len(self._records) > self._max_pending:
             self._records.popitem(last=False)
-        return IssuedSsoState(state=state, browser_nonce=browser_nonce)
+        return IssuedSsoState(state=state, browser_nonce=browser_nonce, oidc_nonce=oidc_nonce)
 
     def consume(
         self,
@@ -94,8 +106,11 @@ class SsoStateStore:
     ) -> Optional[ConsumedSsoState]:
         if not state:
             return None
+        state_digest = _safe_digest(state)
+        if state_digest is None:
+            return None
         moment = monotonic() if now is None else now
-        key = (provider, _digest(state))
+        key = (provider, state_digest)
         record = self._records.get(key)
         if record is None:
             return None
@@ -103,7 +118,8 @@ class SsoStateStore:
             self._records.pop(key, None)
             return None
         # Do not let a cross-browser CSRF attempt burn the owner's legitimate pending state.
-        if not browser_nonce or not secrets.compare_digest(_digest(browser_nonce), record.nonce_hash):
+        nonce_digest = _safe_digest(browser_nonce) if browser_nonce else None
+        if nonce_digest is None or not secrets.compare_digest(nonce_digest, record.nonce_hash):
             return None
         self._records.pop(key, None)
         return ConsumedSsoState(
@@ -111,6 +127,7 @@ class SsoStateStore:
             code_verifier=record.code_verifier,
             redirect_uri=record.redirect_uri,
             session_version=record.session_version,
+            oidc_nonce=record.oidc_nonce,
         )
 
     def outstanding_keys(self) -> list[str]:
@@ -191,15 +208,18 @@ class SsoExchangeStore:
     ) -> Optional[SsoExchangeGrant]:
         if not code:
             return None
+        key = _safe_digest(code)
+        if key is None:
+            return None
         moment = monotonic() if now is None else now
-        key = _digest(code)
         record = self._records.get(key)
         if record is None:
             return None
         if moment >= record.expires_at:
             self._records.pop(key, None)
             return None
-        if not browser_nonce or not secrets.compare_digest(_digest(browser_nonce), record.nonce_hash):
+        nonce_digest = _safe_digest(browser_nonce) if browser_nonce else None
+        if nonce_digest is None or not secrets.compare_digest(nonce_digest, record.nonce_hash):
             return None
         self._records.pop(key, None)
         if record.grant.session_version != current_session_version:

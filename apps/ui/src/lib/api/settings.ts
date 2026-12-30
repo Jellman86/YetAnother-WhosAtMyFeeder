@@ -267,6 +267,14 @@ export interface Settings {
     auth_sso_github_client_id?: string | null;
     auth_sso_github_client_secret?: string | null;
     auth_sso_github_allowed_identities?: string[];
+    auth_sso_oidc_enabled?: boolean;
+    auth_sso_oidc_display_name?: string | null;
+    auth_sso_oidc_issuer_url?: string | null;
+    auth_sso_oidc_client_id?: string | null;
+    auth_sso_oidc_client_secret?: string | null;
+    auth_sso_oidc_scopes?: string | null;
+    auth_sso_oidc_group_claim?: string | null;
+    auth_sso_oidc_allowed_identities?: string[];
     trusted_proxy_hosts?: string[];
     debug_ui_enabled?: boolean;
     beta_garden_animals?: boolean;

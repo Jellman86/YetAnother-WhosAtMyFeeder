@@ -317,7 +317,8 @@ export interface components {
     public_access_show_clips?: boolean;
     public_access_show_snapshots?: boolean;
     scientific_name_primary?: boolean;
-    sso_providers?: Array<"google" | "github">;
+    sso_oidc_display_name?: string | null;
+    sso_providers?: Array<"google" | "github" | "oidc">;
     time_format?: string;
     username?: string | null;
 };
@@ -2924,6 +2925,14 @@ export interface components {
     auth_sso_google_client_id?: string | null;
     auth_sso_google_client_secret?: string | null;
     auth_sso_google_enabled?: boolean | null;
+    auth_sso_oidc_allowed_identities?: Array<string> | null;
+    auth_sso_oidc_client_id?: string | null;
+    auth_sso_oidc_client_secret?: string | null;
+    auth_sso_oidc_display_name?: string | null;
+    auth_sso_oidc_enabled?: boolean | null;
+    auth_sso_oidc_group_claim?: string | null;
+    auth_sso_oidc_issuer_url?: string | null;
+    auth_sso_oidc_scopes?: string | null;
     auth_username?: string | null;
     auto_analyze_unknowns?: boolean;
     auto_analyze_unknowns_time?: string;
@@ -3170,6 +3179,15 @@ export interface components {
     auth_sso_google_client_id?: string | null;
     auth_sso_google_client_secret?: string | null;
     auth_sso_google_enabled?: boolean | null;
+    auth_sso_oidc_allowed_identities?: Array<string> | null;
+    auth_sso_oidc_clear_client_secret?: boolean | null;
+    auth_sso_oidc_client_id?: string | null;
+    auth_sso_oidc_client_secret?: string | null;
+    auth_sso_oidc_display_name?: string | null;
+    auth_sso_oidc_enabled?: boolean | null;
+    auth_sso_oidc_group_claim?: string | null;
+    auth_sso_oidc_issuer_url?: string | null;
+    auth_sso_oidc_scopes?: string | null;
     auth_username?: string | null;
     auto_analyze_unknowns?: boolean;
     auto_analyze_unknowns_time?: string;
@@ -4331,7 +4349,7 @@ export interface paths {
     get: {
       operationId: "sso_authorize_api_auth_sso__provider__authorize_get";
       path: {
-    provider: "google" | "github";
+    provider: "google" | "github" | "oidc";
 };
       query: never;
       requestBody: unknown;
@@ -4342,7 +4360,7 @@ export interface paths {
     get: {
       operationId: "sso_callback_api_auth_sso__provider__callback_get";
       path: {
-    provider: "google" | "github";
+    provider: "google" | "github" | "oidc";
 };
       query: {
     code?: string | null;

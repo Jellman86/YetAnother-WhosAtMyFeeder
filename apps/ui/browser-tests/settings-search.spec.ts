@@ -10,7 +10,7 @@ import { openSettings, saveBar } from './settings-page-mock';
 /** Every switch that shows more settings is on, so each indexed setting is on the page to land on. */
 const EVERYTHING_ON = {
     beta_garden_animals: true, garden_cameras: ['garden'], cameras: ['feeder'], mqtt_auth: true, birdnet_enabled: true,
-    auth_enabled: true, auth_username: 'owner', auth_has_password: true, auth_sso_google_enabled: true, auth_sso_github_enabled: true, public_access_enabled: true, llm_enabled: true, llm_provider: 'gemini',
+    auth_enabled: true, auth_username: 'owner', auth_has_password: true, auth_sso_google_enabled: true, auth_sso_github_enabled: true, auth_sso_oidc_enabled: true, public_access_enabled: true, llm_enabled: true, llm_provider: 'gemini',
     ebird_enabled: true, inaturalist_enabled: true, birdweather_enabled: true, ha_weather_enabled: true, location_automatic: false,
     location_latitude: 51.5, location_longitude: -0.1, clips_enabled: true, recording_clip_enabled: true, auto_video_classification: true,
     media_cache_enabled: true, media_cache_clips: true, media_cache_high_quality_event_snapshots: true, media_cache_max_size_mb: 2048,

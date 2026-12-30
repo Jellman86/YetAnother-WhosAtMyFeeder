@@ -1354,6 +1354,31 @@ class SettingsUpdate(BaseModel):
     auth_sso_github_allowed_identities: Optional[List[str]] = Field(
         None, description="Verified GitHub email addresses or id:<numeric_id> entries permitted to sign in as owner"
     )
+    auth_sso_oidc_enabled: Optional[bool] = Field(None, description="Enable opt-in OpenID Connect (OIDC) owner sign-in")
+    auth_sso_oidc_display_name: Optional[str] = Field(
+        None, max_length=60, description="Custom sign-in button label for the OpenID Connect provider"
+    )
+    auth_sso_oidc_issuer_url: Optional[str] = Field(
+        None, max_length=2048, description="OpenID Connect provider issuer URL"
+    )
+    auth_sso_oidc_client_id: Optional[str] = Field(None, max_length=256, description="OpenID Connect client ID")
+    auth_sso_oidc_client_secret: Optional[str] = Field(
+        None, max_length=512, description="Optional OpenID Connect client secret for confidential clients"
+    )
+    auth_sso_oidc_clear_client_secret: Optional[bool] = Field(
+        None,
+        description="Set to true to clear the stored OpenID Connect client secret and use PKCE without a secret",
+    )
+    auth_sso_oidc_scopes: Optional[str] = Field(
+        None, max_length=256, description="Space-separated OpenID Connect scopes including openid"
+    )
+    auth_sso_oidc_group_claim: Optional[str] = Field(
+        None, max_length=128, description="Claim name checked for group:<name> allowed identities"
+    )
+    auth_sso_oidc_allowed_identities: Optional[List[str]] = Field(
+        None,
+        description="Verified emails, sub:<subject_id>, or group:<group_name> entries permitted to sign in as owner",
+    )
     trusted_proxy_hosts: Optional[List[str]] = None
     beta_garden_animals: Optional[bool] = None
 
@@ -1498,6 +1523,8 @@ class SettingsUpdate(BaseModel):
 
 # Fields that say what a save was edited from; they change nothing themselves.
 EDIT_BASE_FIELDS = frozenset({"blocked_labels_base", "blocked_species_base"})
+# Write-only request fields excluded from GET /api/settings responses.
+WRITE_ONLY_FIELDS = frozenset({"auth_password", "auth_sso_oidc_clear_client_secret"})
 
 _settings_response_fields = {
     name: (
@@ -1505,7 +1532,7 @@ _settings_response_fields = {
         field.default if not field.is_required() else ...,
     )
     for name, field in SettingsUpdate.model_fields.items()
-    if name != "auth_password" and name not in EDIT_BASE_FIELDS
+    if name not in WRITE_ONLY_FIELDS and name not in EDIT_BASE_FIELDS
 }
 _settings_response_fields.update(
     {
@@ -1730,6 +1757,7 @@ async def _import_settings(
             effective_active_model_id=effective_active_model_id,
             is_retired_model_fn=is_retired_model,
             get_registry_model_meta_fn=model_manager._get_registry_model_meta,
+            preserve_existing_auth=not includes_secrets,
         )
     )
 
@@ -2205,6 +2233,14 @@ async def get_settings(auth: AuthContext = Depends(require_owner)):
         "auth_sso_github_client_id": settings.auth.sso_github_client_id,
         "auth_sso_github_client_secret": "***REDACTED***" if settings.auth.sso_github_client_secret else None,
         "auth_sso_github_allowed_identities": settings.auth.sso_github_allowed_identities,
+        "auth_sso_oidc_enabled": settings.auth.sso_oidc_enabled,
+        "auth_sso_oidc_display_name": settings.auth.sso_oidc_display_name,
+        "auth_sso_oidc_issuer_url": settings.auth.sso_oidc_issuer_url,
+        "auth_sso_oidc_client_id": settings.auth.sso_oidc_client_id,
+        "auth_sso_oidc_client_secret": "***REDACTED***" if settings.auth.sso_oidc_client_secret else None,
+        "auth_sso_oidc_scopes": settings.auth.sso_oidc_scopes,
+        "auth_sso_oidc_group_claim": settings.auth.sso_oidc_group_claim,
+        "auth_sso_oidc_allowed_identities": settings.auth.sso_oidc_allowed_identities,
         "trusted_proxy_hosts": settings.system.trusted_proxy_hosts,
         "debug_ui_enabled": settings.system.debug_ui_enabled,
         "beta_garden_animals": settings.system.beta_garden_animals,

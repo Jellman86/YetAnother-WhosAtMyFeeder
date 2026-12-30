@@ -464,3 +464,36 @@ def test_find_env_overridden_fields_and_restart_required_diff():
         "classification.live_event_stale_drop_seconds",
         "system.trusted_proxy_hosts",
     ]
+
+
+def test_preferences_only_import_does_not_fail_on_existing_incomplete_oidc():
+    candidate = _sample_settings()
+    candidate.auth.enabled = True
+    candidate.auth.password_hash = hash_password("StrongPass123")
+    candidate.auth.sso_oidc_enabled = True
+    candidate.auth.sso_oidc_issuer_url = None
+    candidate.auth.sso_oidc_client_id = None
+    candidate.auth.sso_oidc_allowed_identities = []
+    candidate.notifications.instance_url = None
+    candidate.public_access.external_base_url = None
+    raw = candidate.model_dump(mode="json")
+
+    # Full backup (preserve_existing_auth=False) MUST fail closed with 422.
+    with pytest.raises(HTTPException) as exc:
+        validate_and_normalize_imported_settings(
+            candidate,
+            raw,
+            requested_model_id=candidate.classification.model,
+            effective_active_model_id=candidate.classification.model,
+        )
+    assert exc.value.status_code == 422
+
+    # Preferences-only backup (preserve_existing_auth=True) preserves existing auth without failing 422.
+    warnings = validate_and_normalize_imported_settings(
+        candidate,
+        raw,
+        requested_model_id=candidate.classification.model,
+        effective_active_model_id=candidate.classification.model,
+        preserve_existing_auth=True,
+    )
+    assert warnings == []

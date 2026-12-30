@@ -18,7 +18,14 @@ from app.config import Settings
 from app.services.notification_links import configured_public_base, public_base
 from app.services.refill_mqtt import normalize_refill_topic, reserved_mqtt_topics
 from app.services.second_opinion_policy import canonical_model_id, models_are_same, normalize_secondary_model_id
-from app.services.sso_policy import normalize_recovery_email, normalize_sso_identities
+from app.services.sso_policy import (
+    normalize_oidc_display_name,
+    normalize_oidc_group_claim,
+    normalize_oidc_issuer_url,
+    normalize_oidc_scopes,
+    normalize_recovery_email,
+    normalize_sso_identities,
+)
 from app.utils.diagnostic_redaction import REDACTED_VALUE
 from app.utils.integration_url import validated_http_base_url
 
@@ -310,6 +317,7 @@ def validate_and_normalize_imported_settings(
     effective_active_model_id: str | None = None,
     is_retired_model_fn: Callable[[str | None], bool] | None = None,
     get_registry_model_meta_fn: Callable[[str], dict[str, Any] | None] | None = None,
+    preserve_existing_auth: bool = False,
 ) -> list[str]:
     """Validate imported settings against the same safety invariants as POST /api/settings.
 
@@ -355,24 +363,67 @@ def validate_and_normalize_imported_settings(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=f"Invalid auth.sso_github_allowed_identities: {exc}") from exc
 
-    if imported.auth.sso_google_enabled and (
-        not (imported.auth.sso_google_client_id or "").strip()
-        or not (imported.auth.sso_google_client_secret or "").strip()
-        or not imported.auth.sso_google_allowed_identities
-    ):
-        raise HTTPException(
-            status_code=422,
-            detail="Google SSO requires a client ID, client secret, and at least one allowed identity",
+    try:
+        imported.auth.sso_oidc_display_name = normalize_oidc_display_name(imported.auth.sso_oidc_display_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid auth.sso_oidc_display_name: {exc}") from exc
+
+    try:
+        imported.auth.sso_oidc_issuer_url = normalize_oidc_issuer_url(imported.auth.sso_oidc_issuer_url)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid auth.sso_oidc_issuer_url: {exc}") from exc
+
+    try:
+        imported.auth.sso_oidc_scopes = normalize_oidc_scopes(imported.auth.sso_oidc_scopes)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid auth.sso_oidc_scopes: {exc}") from exc
+
+    try:
+        imported.auth.sso_oidc_group_claim = normalize_oidc_group_claim(imported.auth.sso_oidc_group_claim)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid auth.sso_oidc_group_claim: {exc}") from exc
+
+    try:
+        imported.auth.sso_oidc_allowed_identities = normalize_sso_identities(
+            "oidc", imported.auth.sso_oidc_allowed_identities
         )
-    if imported.auth.sso_github_enabled and (
-        not (imported.auth.sso_github_client_id or "").strip()
-        or not (imported.auth.sso_github_client_secret or "").strip()
-        or not imported.auth.sso_github_allowed_identities
-    ):
-        raise HTTPException(
-            status_code=422,
-            detail="GitHub SSO requires a client ID, client secret, and at least one allowed identity",
-        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid auth.sso_oidc_allowed_identities: {exc}") from exc
+
+    if not preserve_existing_auth:
+        if imported.auth.sso_google_enabled and (
+            not (imported.auth.sso_google_client_id or "").strip()
+            or not (imported.auth.sso_google_client_secret or "").strip()
+            or not imported.auth.sso_google_allowed_identities
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="Google SSO requires a client ID, client secret, and at least one allowed identity",
+            )
+        if imported.auth.sso_github_enabled and (
+            not (imported.auth.sso_github_client_id or "").strip()
+            or not (imported.auth.sso_github_client_secret or "").strip()
+            or not imported.auth.sso_github_allowed_identities
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="GitHub SSO requires a client ID, client secret, and at least one allowed identity",
+            )
+        if imported.auth.sso_oidc_enabled:
+            if not imported.auth.enabled or not imported.auth.password_hash:
+                raise HTTPException(
+                    status_code=422,
+                    detail="OpenID Connect SSO requires authentication enabled and an owner password configured",
+                )
+            if (
+                not (imported.auth.sso_oidc_issuer_url or "").strip()
+                or not (imported.auth.sso_oidc_client_id or "").strip()
+                or not imported.auth.sso_oidc_allowed_identities
+            ):
+                raise HTTPException(
+                    status_code=422,
+                    detail="OpenID Connect SSO requires an issuer URL, client ID, and at least one allowed identity",
+                )
 
     # URL validations matching SettingsUpdate / prepare_update.
     imported.frigate.frigate_url = _validate_http_url_value(
@@ -416,17 +467,23 @@ def validate_and_normalize_imported_settings(
         )
         imported.notifications.email.dashboard_url = normalized_dashboard or None
 
-    sso_base = configured_public_base(imported.notifications, imported.public_access.external_base_url)
-    if imported.auth.sso_google_enabled and not sso_base:
-        raise HTTPException(
-            status_code=422,
-            detail="Google SSO requires a configured public base URL (notifications.instance_url or public_access.external_base_url)",
-        )
-    if imported.auth.sso_github_enabled and not sso_base:
-        raise HTTPException(
-            status_code=422,
-            detail="GitHub SSO requires a configured public base URL (notifications.instance_url or public_access.external_base_url)",
-        )
+    if not preserve_existing_auth:
+        sso_base = configured_public_base(imported.notifications, imported.public_access.external_base_url)
+        if imported.auth.sso_google_enabled and not sso_base:
+            raise HTTPException(
+                status_code=422,
+                detail="Google SSO requires a configured public base URL (notifications.instance_url or public_access.external_base_url)",
+            )
+        if imported.auth.sso_github_enabled and not sso_base:
+            raise HTTPException(
+                status_code=422,
+                detail="GitHub SSO requires a configured public base URL (notifications.instance_url or public_access.external_base_url)",
+            )
+        if imported.auth.sso_oidc_enabled and not sso_base:
+            raise HTTPException(
+                status_code=422,
+                detail="OpenID Connect SSO requires a configured public base URL (notifications.instance_url or public_access.external_base_url)",
+            )
 
     # MQTT port and refill topic validation.
     mqtt_port = imported.frigate.mqtt_port

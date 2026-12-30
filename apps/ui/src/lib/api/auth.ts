@@ -7,7 +7,7 @@ export type AuthStatusResponse = paths['/api/auth/status']['get']['response'];
 export type LoginResponse = paths['/api/auth/login']['post']['response'];
 export type InitialSetupResponse = paths['/api/auth/initial-setup']['post']['response'];
 export type StreamTicketResponse = paths['/api/auth/stream-ticket']['post']['response'];
-export type SsoProvider = 'google' | 'github';
+export type SsoProvider = 'google' | 'github' | 'oidc';
 export type SsoAuthorizeResponse = paths['/api/auth/sso/{provider}/authorize']['get']['response'];
 export type PasswordResetResponse = paths['/api/auth/password-reset/request']['post']['response'];
 
