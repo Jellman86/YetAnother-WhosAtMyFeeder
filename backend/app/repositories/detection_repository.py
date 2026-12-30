@@ -2312,6 +2312,14 @@ class DetectionRepository:
             query += " AND (manual_tagged = 0 OR manual_tagged IS NULL)"
         await self.db.execute(query, (frigate_event,))
         changed = await self._last_statement_changes()
+        if changed > 0:
+            from app.services.personalization_service import FEEDBACK_SOURCE_VIDEO_CONSENSUS
+
+            await self.delete_classification_feedback_for_event(
+                frigate_event,
+                source=FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+                commit=False,
+            )
         await self.db.commit()
         return changed > 0
 
@@ -3974,6 +3982,22 @@ class DetectionRepository:
             },
         )
         updated = await self._last_statement_changes() > 0
+        if updated and await self._table_exists("classification_feedback"):
+            from app.services.personalization_service import FEEDBACK_SOURCE_VIDEO_CONSENSUS
+
+            await self.db.execute(
+                """
+                DELETE FROM classification_feedback
+                WHERE frigate_event = ?
+                  AND source = ?
+                  AND LOWER(TRIM(corrected_label)) != LOWER(TRIM(?))
+                """,
+                (
+                    detection.frigate_event,
+                    FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+                    detection.category_name or "",
+                ),
+            )
         await self.db.commit()
         return (False, updated)
 
@@ -5635,6 +5659,13 @@ class DetectionRepository:
             from app.repositories.capture_diagnostics_repository import CaptureDiagnosticsRepository
 
             await CaptureDiagnosticsRepository(self.db).delete_all_for_kind("bird", commit=False)
+            if await self._table_exists("classification_feedback"):
+                from app.services.personalization_service import FEEDBACK_SOURCE_VIDEO_CONSENSUS
+
+                await self.db.execute(
+                    "DELETE FROM classification_feedback WHERE source = ?",
+                    (FEEDBACK_SOURCE_VIDEO_CONSENSUS,),
+                )
             await self.db.commit()
             return deleted, counted
         except BaseException:

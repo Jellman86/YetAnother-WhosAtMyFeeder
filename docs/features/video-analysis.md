@@ -179,9 +179,9 @@ result. Captures analysed before this check existed gain a comparison if a later
 
 ### Teaching initial identifications from clear video consensus
 
-When **Learn from my corrections** is turned on under **Settings → Identifying birds**, deep video
-analysis can also teach future initial identifications for that camera and model whenever it
-overturns a distinct initial species reading with a clear consensus:
+Deep video analysis records clear video consensus overturns in the feedback log automatically, and
+applies them to future initial identifications for that camera and model when **Learn from my
+corrections** is turned on under **Settings → Identifying birds**:
 
 - **Clear consensus only**: at least three independent frames (250 ms or more apart), at least 75%
   of confident frames agreeing on the winning species, and a raw consensus median score at or above

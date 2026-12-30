@@ -378,26 +378,35 @@ class PersonalizationService:
                 return effective_feedback_count, []
 
             placeholders = ",".join(["?"] * len(normalized_labels))
-            query = f"""
-                SELECT cf.created_at, cf.predicted_label, cf.corrected_label, cf.source, cf.frigate_event
-                FROM classification_feedback cf
-                WHERE cf.camera_name = ?
-                  AND cf.model_id = ?
-                  AND cf.predicted_label IN ({placeholders})
-                  AND {eligible_sql}
-                  {source_filter_sql}
-                ORDER BY cf.created_at DESC
-                LIMIT ?
-            """
-            params: list[object] = [
-                camera_name,
-                model_id,
-                *normalized_labels,
-                *source_params,
-                self.max_feedback_rows,
-            ]
-            async with db.execute(query, params) as cursor:
-                rows = await cursor.fetchall()
+            sources_to_fetch = (
+                tuple(allowed_sources)
+                if allowed_sources is not None
+                else (FEEDBACK_SOURCE_MANUAL_TAG, FEEDBACK_SOURCE_VIDEO_CONSENSUS)
+            )
+            # Load each source with its own row budget so high video_consensus
+            # volume can never evict older owner manual_tag corrections.
+            rows: list[tuple] = []
+            for source_name in sources_to_fetch:
+                query = f"""
+                    SELECT cf.created_at, cf.predicted_label, cf.corrected_label, cf.source, cf.frigate_event
+                    FROM classification_feedback cf
+                    WHERE cf.camera_name = ?
+                      AND cf.model_id = ?
+                      AND cf.predicted_label IN ({placeholders})
+                      AND {eligible_sql}
+                      AND COALESCE(NULLIF(TRIM(cf.source), ''), 'manual_tag') = ?
+                    ORDER BY cf.created_at DESC
+                    LIMIT ?
+                """
+                params: list[object] = [
+                    camera_name,
+                    model_id,
+                    *normalized_labels,
+                    source_name,
+                    self.max_feedback_rows,
+                ]
+                async with db.execute(query, params) as cursor:
+                    rows.extend(await cursor.fetchall())
 
         feedback_rows = [
             {

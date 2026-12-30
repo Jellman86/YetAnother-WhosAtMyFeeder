@@ -42,9 +42,10 @@ all of the following hold after a video result promotes a new primary identifica
    `INSERT ... SELECT` verifying the detection still exists, is visible (`is_hidden = 0`), is not
    `manual_tagged`, has no `detection_species_choices` or `manual_tag` feedback row, and still
    carries the corrected label. Any primary species change in `update_primary_classification`, any
-   persisted video reclassification, or any agreeing video reading (`reading_agreement == 'agree'`
-   or matching initial species, even if too low to promote) withdraws prior `video_consensus` rows
-   for that event.
+   species-changing `upsert_if_higher_score` (including backfill), any persisted video
+   reclassification, or any agreeing video reading (`reading_agreement == 'agree'` or matching
+   initial species, even if too low to promote) withdraws prior `video_consensus` rows for that
+   event.
 
 ## 2. Owner Precedence, Automatic Withdrawal, and Undo Safety
 
@@ -53,17 +54,19 @@ all of the following hold after a video result promotes a new primary identifica
   when the detection has `manual_tagged = 1`, is hidden, has a row in `detection_species_choices`,
   or already has a `manual_tag` row in `classification_feedback` for that `frigate_event`.
 - **Automatic withdrawal on owner edits, hides, and deletes**: `apply_manual_species_tag`,
-  `confirm_manual_species_tag`, `reject_species`, `toggle_hidden` (when hiding), and
-  `delete_by_frigate_event` delete any `source = 'video_consensus'` row for that `frigate_event`
-  inside the same database transaction.
+  `confirm_manual_species_tag`, `reject_species`, `toggle_hidden` (when hiding),
+  `delete_by_frigate_event`, and `delete_all_if_count_is` (full history reset) delete affected
+  `source = 'video_consensus'` rows inside the same database transaction.
 - **Undo snapshot restoration**: `DecisionState` snapshots the full `classification_feedback` rows
   for the capture before and after a decision, and `restore_decision_state` restores them
   atomically inside `BEGIN IMMEDIATE` (handling SQLite rowid reuse safely). Undoing a rename,
   confirmation, rejection, or hide removes any mistaken `manual_tag` row and restores the prior
   `video_consensus` row.
-- **Read-time guard**: `PersonalizationService` ignores any `video_consensus` row whose
-  `frigate_event` belongs to a `manual_tagged = 1` or `is_hidden = 1` detection or also has a
-  `manual_tag` feedback row.
+- **Read-time guard & independent per-source fetch limit**: `PersonalizationService` ignores any
+  `video_consensus` row whose `frigate_event` belongs to a `manual_tagged = 1` or `is_hidden = 1`
+  detection or also has a `manual_tag` feedback row, and loads each source with its own
+  `max_feedback_rows` budget so high `video_consensus` volume can never evict older owner
+  `manual_tag` rows.
 - **No self-reinforcing video loop**: `classify_video_async` passes
   `allowed_sources=('manual_tag',)` to `personalization_service.rerank`, so video consensus teaches
   initial image classifications and never bootstraps its own video reranking.

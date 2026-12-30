@@ -1240,3 +1240,169 @@ async def test_video_feedback_conditional_insert_and_delete_and_hidden_guards():
         assert await _feedback_rows_for(ev_hard_del) == []
 
     await _cleanup_events(ev_deleted, ev_hidden, ev_changed, ev_hard_del)
+
+
+@pytest.mark.asyncio
+async def test_video_feedback_volume_cannot_evict_owner_corrections():
+    """Re-check finding 1: high video_consensus volume must not evict older manual_tag rows
+    when PersonalizationService loads feedback with max_feedback_rows."""
+    camera = f"cam-evict-{uuid.uuid4().hex[:6]}"
+    model_id = "eva02_large_inat21"
+    manual_events = [f"vc-man-{i}-{uuid.uuid4().hex[:6]}" for i in range(5)]
+    video_events = [f"vc-vid-{i}-{uuid.uuid4().hex[:6]}" for i in range(55)]
+
+    try:
+        async with get_db() as db:
+            repo = DetectionRepository(db)
+            for idx, ev in enumerate(manual_events):
+                await repo.create(_make_detection(ev, camera=camera, label="Species C", score=0.90))
+                await db.execute(
+                    """
+                    INSERT INTO classification_feedback (
+                        frigate_event, camera_name, model_id, predicted_label, corrected_label,
+                        predicted_score, source, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now', ?))
+                    """,
+                    (
+                        ev,
+                        camera,
+                        model_id,
+                        "Species A",
+                        "Species C",
+                        0.60,
+                        FEEDBACK_SOURCE_MANUAL_TAG,
+                        f"-{20 + idx} hours",
+                    ),
+                )
+            for idx, ev in enumerate(video_events):
+                await repo.create(_make_detection(ev, camera=camera, label="Species B", score=0.90))
+                await db.execute(
+                    """
+                    INSERT INTO classification_feedback (
+                        frigate_event, camera_name, model_id, predicted_label, corrected_label,
+                        predicted_score, source, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now', ?))
+                    """,
+                    (
+                        ev,
+                        camera,
+                        model_id,
+                        "Species A",
+                        "Species B",
+                        0.60,
+                        FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+                        f"-{idx + 1} minutes",
+                    ),
+                )
+            await db.commit()
+
+        service = PersonalizationService(
+            min_feedback_tags=5,
+            max_feedback_rows=50,
+        )
+        reranked = await service.rerank(
+            camera_name=camera,
+            model_id=model_id,
+            results=[
+                {"label": "Species A", "score": 0.55},
+                {"label": "Species B", "score": 0.45},
+                {"label": "Species C", "score": 0.45},
+            ],
+        )
+        assert reranked[0]["label"] == "Species C"
+    finally:
+        await _cleanup_events(*manual_events, *video_events)
+
+
+@pytest.mark.asyncio
+async def test_upsert_if_higher_score_withdraws_stale_video_feedback_on_species_change():
+    """Re-check finding 2: upsert_if_higher_score changing category_name (e.g. backfill)
+    must withdraw stale video_consensus feedback in the same transaction."""
+    ev_changed = f"vc-upsert-chg-{uuid.uuid4().hex[:8]}"
+    ev_same = f"vc-upsert-same-{uuid.uuid4().hex[:8]}"
+
+    try:
+        async with get_db() as db:
+            repo = DetectionRepository(db)
+            await repo.create(_make_detection(ev_changed, label="Downy Woodpecker", score=0.90))
+            await repo.create(_make_detection(ev_same, label="Downy Woodpecker", score=0.90))
+            assert await repo.insert_classification_feedback(
+                frigate_event=ev_changed,
+                camera_name="feeder-north",
+                model_id="eva02_large_inat21",
+                predicted_label="Hairy Woodpecker",
+                corrected_label="Downy Woodpecker",
+                predicted_score=0.72,
+                source=FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+                expected_category_name="Downy Woodpecker",
+                commit=True,
+            )
+            assert await repo.insert_classification_feedback(
+                frigate_event=ev_same,
+                camera_name="feeder-north",
+                model_id="eva02_large_inat21",
+                predicted_label="Hairy Woodpecker",
+                corrected_label="Downy Woodpecker",
+                predicted_score=0.72,
+                source=FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+                expected_category_name="Downy Woodpecker",
+                commit=True,
+            )
+
+            # Higher-score upsert changing species back to Hairy withdraws the stale video row.
+            inserted, updated = await repo.upsert_if_higher_score(
+                _make_detection(ev_changed, label="Hairy Woodpecker", score=0.95)
+            )
+            assert (inserted, updated) == (False, True)
+
+            # Higher-score upsert preserving the same species keeps the valid video row.
+            same_update = _make_detection(ev_same, label="Downy Woodpecker", score=0.95)
+            inserted_same, updated_same = await repo.upsert_if_higher_score(same_update)
+            assert (inserted_same, updated_same) == (False, True)
+
+        assert await _feedback_rows_for(ev_changed) == []
+        assert len(await _feedback_rows_for(ev_same)) == 1
+    finally:
+        await _cleanup_events(ev_changed, ev_same)
+
+
+@pytest.mark.asyncio
+async def test_delete_all_if_count_is_withdraws_video_feedback_only():
+    """Re-check finding 5: full history reset withdraws video_consensus rows while preserving
+    owner manual_tag rows unless cleared separately."""
+    ev_vid = f"vc-reset-vid-{uuid.uuid4().hex[:8]}"
+    ev_man = f"vc-reset-man-{uuid.uuid4().hex[:8]}"
+
+    try:
+        async with get_db() as db:
+            repo = DetectionRepository(db)
+            await repo.create(_make_detection(ev_vid, label="Downy Woodpecker", score=0.90))
+            await repo.create(_make_detection(ev_man, label="European Robin", score=0.90))
+            assert await repo.insert_classification_feedback(
+                frigate_event=ev_vid,
+                camera_name="feeder-north",
+                model_id="eva02_large_inat21",
+                predicted_label="Hairy Woodpecker",
+                corrected_label="Downy Woodpecker",
+                predicted_score=0.72,
+                source=FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+                expected_category_name="Downy Woodpecker",
+                commit=True,
+            )
+            assert await repo.insert_classification_feedback(
+                frigate_event=ev_man,
+                camera_name="feeder-north",
+                model_id="eva02_large_inat21",
+                predicted_label="House Sparrow",
+                corrected_label="European Robin",
+                predicted_score=0.72,
+                source=FEEDBACK_SOURCE_MANUAL_TAG,
+                commit=True,
+            )
+            deleted, _counted = await repo.delete_all_if_count_is(None)
+            assert deleted is not None and deleted >= 2
+
+        assert await _feedback_rows_for(ev_vid) == []
+        assert len(await _feedback_rows_for(ev_man)) == 1
+    finally:
+        await _cleanup_events(ev_vid, ev_man)
