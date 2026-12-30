@@ -30,8 +30,10 @@
         searchSpecies,
         fetchFeederSpecies,
         fetchEventAudioContext,
+        fetchEventAudioFusion,
         type SearchResult,
         type SpeciesInfo,
+        type AudioConfidenceFusion,
         type AudioContextDetection,
         type SnapshotStatusResponse,
         type SnapshotCandidate,
@@ -255,6 +257,9 @@
     let audioContext = $state<AudioContextDetection[]>([]);
     let audioContextSuppressed = $state(0);
     let audioContextError = $state<string | null>(null);
+    let audioFusion = $state.raw<AudioConfidenceFusion | null>(null);
+    let audioFusionLoading = $state(false);
+    let audioFusionError = $state<string | null>(null);
     // Enrichment state
     let failedSpeciesReferenceUrl = $state<string | null>(null);
     let moreActionsOpen = $state(false);
@@ -872,6 +877,55 @@
     const birdnetEnabled = $derived(
         (settingsStore.settings?.birdnet_enabled ?? authStore.birdnetEnabled ?? false) && authStore.canViewAudio
     );
+    const showAudioEvidence = $derived(
+        hasAudioContext ||
+            (birdnetEnabled &&
+                !isManualObservation &&
+                (audioFusion !== null || audioFusionLoading || audioFusionError !== null || audioContextSuppressed > 0))
+    );
+    // Load explainable audio+visual confidence fusion whenever BirdNET-Go is enabled for this
+    // viewer, refreshing automatically if the owner confirms/renames the capture or reclassifies it.
+    $effect(() => {
+        const eventId = detection.frigate_event;
+        const canFetchFusion = birdnetEnabled && !isManualObservation;
+        // Track identity/score mutations so owner confirmation or reclassification refreshes fusion.
+        void detection.manual_tagged;
+        void detection.display_name;
+        void detection.score;
+        if (!canFetchFusion) {
+            untrack(() => {
+                audioFusion = null;
+                audioFusionLoading = false;
+                audioFusionError = null;
+            });
+            return;
+        }
+        const controller = new AbortController();
+        untrack(() => {
+            audioFusion = null;
+            audioFusionLoading = true;
+            audioFusionError = null;
+        });
+        void (async () => {
+            try {
+                const fusion = await fetchEventAudioFusion(eventId, controller.signal);
+                if (controller.signal.aborted || detection.frigate_event !== eventId) return;
+                audioFusion = fusion;
+            } catch (error) {
+                if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) return;
+                if (detection.frigate_event !== eventId) return;
+                audioFusionError = $_('audio.fusion.unavailable', {
+                    default: 'Combined score could not be read from YA-WAMF. The visual score above still stands.'
+                });
+            } finally {
+                if (!controller.signal.aborted && detection.frigate_event === eventId) {
+                    audioFusionLoading = false;
+                }
+            }
+        })();
+
+        return () => controller.abort();
+    });
     const snapshotImageUrl = $derived.by(() => withCacheBust(getSnapshotUrl(detection.frigate_event), snapshotCacheToken));
     const originalFrigateSnapshotUrl = $derived.by(() => withCacheBust(getOriginalFrigateSnapshotUrl(detection.frigate_event), String(snapshotRefreshToken)));
     let canShowFavoriteAction = $derived(
@@ -2251,7 +2305,7 @@
                 {/key}
             {/if}
 
-            {#if hasAudioContext}
+            {#if showAudioEvidence}
                 {#key detection.frigate_event}
                     <RecordAudioEvidence
                         confirmed={effectiveAudioConfirmed}
@@ -2262,6 +2316,10 @@
                         loaded={audioContextLoaded}
                         error={audioContextError}
                         suppressed={audioContextSuppressed}
+                        fusion={audioFusion}
+                        fusionLoading={audioFusionLoading}
+                        fusionError={audioFusionError}
+                        isOwner={hasOwnerDetectionActions}
                     />
                 {/key}
             {/if}

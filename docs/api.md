@@ -2250,8 +2250,18 @@ snapshot, not a destructive queue-control API.
     counts detections that fell inside the correlation window but were excluded by the mapping, so
     clients can distinguish "nothing was heard" from "something was heard on an unmapped microphone"
     without breaking consumers of the response body. Event-scoped rows expose `scientific_name` and
-    `matches_visual`; the latter is true when the row independently confirms the persisted visual
-    species, including audio that arrived after initial event processing.
+    `matches_visual`; the latter checks canonical `species_id` first (falling back to normalized
+    species names) and is true when the row independently confirms the persisted visual species,
+    including audio that arrived after initial event processing.
+  - `GET /api/audio/fusion/event/{event_id}`: explainable audio+visual confidence fusion for one
+    persisted visual event. Preserves raw `visual_score` and `audio_score` unchanged and returns
+    `fused_score`, `score_delta`, `agreement_state` (`agreement`, `disagreement`, `no_audio`,
+    `unmapped_sensor`, `unknown_visual`, `owner_confirmed`), `admission_policy` (`visual_only`),
+    `explanation_code`, `explanation`, `selected_call`, and structured `factors` (visual gate,
+    temporal weight, sensor link quality, correlation quality, match basis, boost cap reason, and
+    mapping-suppressed count). Enforces `show_audio` for guests, hides hidden or out-of-window
+    events and calls, redacts sensor identifiers when `show_camera_names` is off, and never adjusts
+    `manual_tagged` owner confirmations.
   - `GET /api/audio/sources` (owner only; guests receive `403`): the BirdNET-Go sources a camera
     can be linked to, one entry per stream on each install, newest first (`limit`, `1`–`100`,
     default `20`). Each entry has `mapping_value` (the stream's `source_id`, or for a source that

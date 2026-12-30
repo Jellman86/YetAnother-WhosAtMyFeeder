@@ -11,7 +11,13 @@ vi.mock('./core', () => ({
     handleResponse: handleResponseMock,
 }));
 
-import { fetchAudioHiddenCount, fetchEventAudioContext, setAudioHidden, setAudioHiddenBulk } from './audio';
+import {
+    fetchAudioHiddenCount,
+    fetchEventAudioContext,
+    fetchEventAudioFusion,
+    setAudioHidden,
+    setAudioHiddenBulk
+} from './audio';
 
 describe('fetchEventAudioContext', () => {
     const response = {
@@ -51,6 +57,64 @@ describe('fetchEventAudioContext', () => {
             detections,
             suppressed_by_mapping: 0
         });
+    });
+});
+
+describe('fetchEventAudioFusion', () => {
+    const response = { ok: true };
+    const fusion = {
+        event_id: 'event-1',
+        formula_version: 1,
+        agreement_state: 'agreement',
+        visual_score: 0.72,
+        audio_score: 0.9,
+        fused_score: 0.83,
+        score_delta: 0.11,
+        manual_tagged: false,
+        admission_policy: 'visual_only',
+        explanation_code: 'agreement_boosted',
+        explanation: 'A matching Robin call heard 12 s away supports the visual score.',
+        selected_call: null,
+        factors: {
+            visual_score: 0.72,
+            visual_gate: 1,
+            audio_score: 0.9,
+            time_delta_seconds: 12,
+            window_seconds: 300,
+            temporal_weight: 0.996,
+            sensor_link_quality: 'explicit',
+            sensor_link_weight: 1,
+            correlation_quality: 0.996,
+            effective_audio_evidence: 0.896,
+            match_basis: 'species_id',
+            other_species_heard_count: 0,
+            suppressed_by_mapping: 0,
+            max_boost: 0.15,
+            max_penalty: 0.08,
+            boost_cap_reason: 'headroom_cap'
+        }
+    };
+
+    beforeEach(() => {
+        apiFetchMock.mockReset();
+        handleResponseMock.mockReset();
+        apiFetchMock.mockResolvedValue(response);
+        handleResponseMock.mockResolvedValue(fusion);
+    });
+
+    it('fetches event-scoped confidence fusion and forwards abort signals', async () => {
+        const controller = new AbortController();
+
+        await expect(fetchEventAudioFusion('event/with spaces', controller.signal)).resolves.toEqual(fusion);
+
+        expect(apiFetchMock).toHaveBeenCalledWith(
+            '/api/audio/fusion/event/event%2Fwith%20spaces',
+            {
+                signal: controller.signal,
+                timeoutMs: 10_000,
+            }
+        );
+        expect(handleResponseMock).toHaveBeenCalledWith(response);
     });
 });
 

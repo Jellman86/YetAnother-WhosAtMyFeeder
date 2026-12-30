@@ -2,10 +2,23 @@ from fastapi import APIRouter, Depends, Request, Query, HTTPException, Path as A
 from fastapi.responses import Response
 import httpx
 from datetime import date, datetime, timedelta, timezone, tzinfo
+from typing import Literal
 import structlog
 from pydantic import BaseModel, Field
 from app.utils.diagnostic_redaction import safe_connection_error
 from app.services.audio.audio_service import audio_service
+from app.services.audio.confidence_fusion import (
+    AudioCallEvidence,
+    BoostCapReason,
+    FusionAgreementState,
+    FusionExplanationCode,
+    SensorLinkQuality,
+    SpeciesMatchBasis,
+    VisualEvidence,
+    audio_call_matches_visual,
+    build_fusion_explanation,
+    compute_confidence_fusion,
+)
 from app.services.audio.heard_groups import (
     HEARD_GROUP_GAP_SECONDS,
     ConfirmedVisit,
@@ -47,7 +60,11 @@ from app.utils.language import get_user_language
 from app.utils.timezone import calendar_timezone
 from app.services.owner_species_names import load_manual_common_name_overrides
 from app.utils.audio_localization import localize_audio_detections, scientific_names_known_as
-from app.utils.canonical_species import should_hide_species_label
+from app.utils.canonical_species import (
+    UNKNOWN_BIRD_DISPLAY_LABEL,
+    should_hide_species_label,
+    user_facing_species_fields,
+)
 from app.utils.api_datetime import parse_storage_datetime, serialize_api_datetime
 from app.utils.public_access import privacy_checked_db, public_event_visible, public_events_window
 
@@ -276,8 +293,175 @@ class AudioContextDetectionResponse(AudioDetectionResponse):
     matches_visual: bool = False
 
 
-def _normalized_species_aliases(*values: str | None) -> set[str]:
-    return {value.strip().casefold() for value in values if isinstance(value, str) and value.strip()}
+class FusionAudioCandidateResponse(BaseModel):
+    """The BirdNET-Go call that drove the confidence-fusion evaluation."""
+
+    species: str
+    scientific_name: str | None = None
+    species_id: int | None = None
+    confidence: float = Field(..., ge=0.0, le=1.0, description="Raw BirdNET-Go audio score, preserved unchanged.")
+    offset_seconds: int = Field(..., description="Signed seconds from the visual capture (audio_time - visual_time).")
+    birdnet_id: int | None = None
+    sensor_id: str | None = None
+    source_name: str | None = None
+
+
+class FusionFactorsResponse(BaseModel):
+    """Structured breakdown of every input and weight used for confidence fusion."""
+
+    visual_score: float = Field(..., ge=0.0, le=1.0, description="Raw visual score, preserved unchanged.")
+    visual_gate: float = Field(
+        ...,
+        ge=0.0,
+        le=1.0,
+        description="Visual credibility gate (0 at or below 0.35, 1 at or above 0.65).",
+    )
+    audio_score: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description="Raw BirdNET-Go score of the selected call, or null when no correlated call applied.",
+    )
+    time_delta_seconds: int | None = Field(
+        default=None,
+        description="Signed seconds between the selected audio call and visual capture, or null when none applied.",
+    )
+    window_seconds: int = Field(..., ge=0, description="Configured correlation half-window in seconds.")
+    temporal_weight: float = Field(
+        ...,
+        ge=0.0,
+        le=1.0,
+        description="Raised-cosine proximity weight in [0, 1] from |time_delta_seconds| / window_seconds.",
+    )
+    sensor_link_quality: SensorLinkQuality = Field(
+        ...,
+        description="Camera-to-microphone mapping link quality: explicit, wildcard, or unmapped.",
+    )
+    sensor_link_weight: float = Field(
+        ...,
+        ge=0.0,
+        le=1.0,
+        description="Numeric link weight (1.0 explicit, 0.65 wildcard, 0.0 unmapped).",
+    )
+    correlation_quality: float = Field(
+        ...,
+        ge=0.0,
+        le=1.0,
+        description="Combined correlation quality: temporal_weight * sensor_link_weight.",
+    )
+    effective_audio_evidence: float = Field(
+        ...,
+        ge=0.0,
+        le=1.0,
+        description="Weighted audio evidence: audio_score * correlation_quality.",
+    )
+    match_basis: SpeciesMatchBasis = Field(
+        ...,
+        description="How visual and audio species matched: canonical species_id, normalized species_name, or none.",
+    )
+    other_species_heard_count: int = Field(
+        default=0,
+        ge=0,
+        description="Count of distinct non-matching species heard on linked sensors inside the window.",
+    )
+    suppressed_by_mapping: int = Field(
+        default=0,
+        ge=0,
+        description="Calls inside the correlation window excluded by the camera mapping.",
+    )
+    max_boost: float = Field(..., ge=0.0, le=1.0, description="Upper bound on positive audio boost.")
+    max_penalty: float = Field(..., ge=0.0, le=1.0, description="Upper bound on disagreement caution adjustment.")
+    boost_cap_reason: BoostCapReason = Field(
+        ...,
+        description="Safety cap or neutral rule that bounded the score adjustment.",
+    )
+
+
+class AudioConfidenceFusionResponse(BaseModel):
+    """Explainable audio+visual confidence fusion for one persisted visual event."""
+
+    event_id: str
+    formula_version: int = Field(default=1, description="Version of the explainable confidence-fusion model.")
+    agreement_state: FusionAgreementState
+    visual_score: float = Field(..., ge=0.0, le=1.0, description="Raw visual score, never overwritten.")
+    audio_score: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description="Raw score of the selected BirdNET-Go call, preserved unchanged.",
+    )
+    fused_score: float = Field(
+        ...,
+        ge=0.0,
+        le=1.0,
+        description="Explainable fused score in [0, 1]; equals visual_score when neutral or owner-confirmed.",
+    )
+    score_delta: float = Field(
+        ...,
+        ge=-1.0,
+        le=1.0,
+        description="Signed adjustment fused_score - visual_score.",
+    )
+    manual_tagged: bool = Field(
+        ...,
+        description="True when the owner confirmed or named the species; audio never overrides owner decisions.",
+    )
+    admission_policy: Literal["visual_only"] = Field(
+        default="visual_only",
+        description="Admission and naming thresholds stay visual-only; fused_score is explanatory.",
+    )
+    explanation_code: FusionExplanationCode = Field(
+        ...,
+        description="Stable machine-readable explanation code for localized UI rendering.",
+    )
+    explanation: str = Field(
+        ...,
+        description="Plain-language explanation of how visual and audio evidence combined.",
+    )
+    selected_call: FusionAudioCandidateResponse | None = Field(
+        default=None,
+        description="The strongest matching call on agreement, or strongest nearby call on disagreement/context.",
+    )
+    factors: FusionFactorsResponse
+
+
+def _visual_evidence_from_detection(event) -> VisualEvidence:
+    public_species = user_facing_species_fields(
+        display_name=event.display_name,
+        category_name=event.category_name,
+        scientific_name=event.scientific_name,
+        common_name=event.common_name,
+        taxa_id=event.taxa_id,
+        extra_unknown_labels=settings.classification.unknown_bird_labels,
+    )
+    is_unknown = (
+        str(public_species["display_name"]) == UNKNOWN_BIRD_DISPLAY_LABEL
+        and public_species["scientific_name"] is None
+        and public_species["taxa_id"] is None
+    )
+    return VisualEvidence(
+        score=float(event.score or 0.0),
+        species_id=None if is_unknown else getattr(event, "species_id", None),
+        display_name=str(public_species["display_name"]),
+        category_name=public_species["category_name"],
+        scientific_name=public_species["scientific_name"],
+        common_name=public_species["common_name"],
+        is_unknown=is_unknown,
+        manual_tagged=bool(event.manual_tagged),
+    )
+
+
+def _audio_call_from_context_item(item: dict) -> AudioCallEvidence:
+    return AudioCallEvidence(
+        species=str(item.get("species") or ""),
+        scientific_name=item.get("scientific_name"),
+        species_id=item.get("species_id"),
+        confidence=float(item.get("confidence") or 0.0),
+        offset_seconds=int(item.get("offset_seconds") or 0),
+        birdnet_id=item.get("birdnet_id"),
+        sensor_id=item.get("sensor_id"),
+        source_name=item.get("source_name"),
+    )
 
 
 class AudioHistoryQuery(BaseModel):
@@ -1146,19 +1330,14 @@ async def get_event_audio_context(
             limit=8,
             minimum_start=public_start,
             maximum_end=public_end,
+            include_species_id=True,
         )
-        visual_aliases = _normalized_species_aliases(
-            event.display_name,
-            event.category_name,
-            event.scientific_name,
-            event.common_name,
-        )
+        visual = _visual_evidence_from_detection(event)
         for detection in detections:
-            audio_aliases = _normalized_species_aliases(
-                detection.get("species"),
-                detection.get("scientific_name"),
+            detection["matches_visual"] = (
+                audio_call_matches_visual(visual, _audio_call_from_context_item(detection)) != "none"
             )
-            detection["matches_visual"] = bool(visual_aliases.intersection(audio_aliases))
+            detection.pop("species_id", None)
     await localize_audio_detections(detections, lang)
 
     hide_sensor = not auth.is_owner and settings.public_access.enabled and not settings.public_access.show_camera_names
@@ -1168,6 +1347,123 @@ async def get_event_audio_context(
             detection["source_name"] = None
     response.headers[AUDIO_SUPPRESSED_BY_MAPPING_HEADER] = str(suppressed_by_mapping)
     return detections
+
+
+@router.get(
+    "/fusion/event/{event_id}",
+    response_model=AudioConfidenceFusionResponse,
+)
+@guest_rate_limit()
+async def get_event_audio_fusion(
+    request: Request,
+    event_id: str = ApiPath(..., min_length=1, max_length=255),
+    auth: AuthContext = Depends(require_public_audio),
+) -> AudioConfidenceFusionResponse:
+    """Compute explainable audio+visual confidence fusion for one persisted visual event.
+
+    Preserves raw visual and audio scores unchanged, evaluates persisted visible
+    BirdNET-Go calls inside the configured correlation window and camera mapping,
+    and respects guest visibility, time-window clamping, and camera-name privacy.
+    """
+    lang = get_user_language(request) or "en"
+    policy_now = datetime.now(timezone.utc)
+    public_start, public_end = (None, None) if auth.is_owner else public_events_window(policy_now)
+    window_seconds = max(0, int(settings.frigate.audio_correlation_window_seconds))
+
+    async with privacy_checked_db(get_db) as db:
+        repo = DetectionRepository(db)
+        event = await repo.get_by_frigate_event(event_id)
+        if event is None:
+            raise HTTPException(status_code=404, detail="Detection not found")
+
+        if not auth.is_owner and not public_event_visible(event, policy_now):
+            raise HTTPException(status_code=404, detail="Detection not found")
+
+        is_manual_upload = event.frigate_event.startswith("manual_")
+        mapping_value = (
+            None
+            if is_manual_upload or not settings.frigate.camera_audio_mapping
+            else settings.frigate.camera_audio_mapping.get(event.camera_name)
+        )
+        if is_manual_upload:
+            detections: list[dict] = []
+            suppressed_by_mapping = 0
+        else:
+            detections, suppressed_by_mapping = await AudioHistoryRepository(db).get_audio_context(
+                target_time=event.detection_time,
+                window_seconds=window_seconds,
+                mapping_value=mapping_value,
+                limit=200,
+                minimum_start=public_start,
+                maximum_end=public_end,
+                include_species_id=True,
+            )
+
+    visual = _visual_evidence_from_detection(event)
+    call_evidence = [_audio_call_from_context_item(item) for item in detections]
+    result = compute_confidence_fusion(
+        visual=visual,
+        calls=call_evidence,
+        mapping_value=mapping_value,
+        window_seconds=window_seconds,
+        suppressed_by_mapping=suppressed_by_mapping,
+    )
+
+    hide_sensor = not auth.is_owner and settings.public_access.enabled and not settings.public_access.show_camera_names
+    selected_payload: FusionAudioCandidateResponse | None = None
+    localized_explanation = result.explanation
+    if result.selected_call is not None:
+        selected_dict = {
+            "species": result.selected_call.species,
+            "scientific_name": result.selected_call.scientific_name,
+            "species_id": result.selected_call.species_id,
+            "confidence": result.selected_call.confidence,
+            "offset_seconds": result.selected_call.offset_seconds,
+            "birdnet_id": result.selected_call.birdnet_id,
+            "sensor_id": None if hide_sensor else result.selected_call.sensor_id,
+            "source_name": None if hide_sensor else result.selected_call.source_name,
+        }
+        await localize_audio_detections([selected_dict], lang)
+        selected_payload = FusionAudioCandidateResponse(**selected_dict)
+        localized_explanation = build_fusion_explanation(
+            explanation_code=result.explanation_code,
+            species_name=selected_payload.species,
+            offset_seconds=selected_payload.offset_seconds,
+            score_delta=result.score_delta,
+        )
+
+    return AudioConfidenceFusionResponse(
+        event_id=event.frigate_event,
+        formula_version=result.formula_version,
+        agreement_state=result.agreement_state,
+        visual_score=result.visual_score,
+        audio_score=result.audio_score,
+        fused_score=result.fused_score,
+        score_delta=result.score_delta,
+        manual_tagged=result.manual_tagged,
+        admission_policy=result.admission_policy,
+        explanation_code=result.explanation_code,
+        explanation=localized_explanation,
+        selected_call=selected_payload,
+        factors=FusionFactorsResponse(
+            visual_score=result.factors.visual_score,
+            visual_gate=result.factors.visual_gate,
+            audio_score=result.factors.audio_score,
+            time_delta_seconds=result.factors.time_delta_seconds,
+            window_seconds=result.factors.window_seconds,
+            temporal_weight=result.factors.temporal_weight,
+            sensor_link_quality=result.factors.sensor_link_quality,
+            sensor_link_weight=result.factors.sensor_link_weight,
+            correlation_quality=result.factors.correlation_quality,
+            effective_audio_evidence=result.factors.effective_audio_evidence,
+            match_basis=result.factors.match_basis,
+            other_species_heard_count=result.factors.other_species_heard_count,
+            suppressed_by_mapping=result.factors.suppressed_by_mapping,
+            max_boost=result.factors.max_boost,
+            max_penalty=result.factors.max_penalty,
+            boost_cap_reason=result.factors.boost_cap_reason,
+        ),
+    )
 
 
 def _api_time(stored: str) -> str:

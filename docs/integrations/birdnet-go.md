@@ -242,6 +242,36 @@ labelled as confirmed with its confidence and available BirdNET-Go media when th
 agree, even if the original visual row predates the audio message. Other sounds inside the same
 configured time and source window appear as nearby audio context instead.
 
+### Explainable audio and visual confidence fusion
+
+When BirdNET-Go is enabled (and shared with guests when public audio is on), opening a capture's
+record shows an **Audio and visual score** card inside the audio evidence section alongside the
+spectrogram and nearby calls.
+
+- **Provenance stays explicit.** The raw visual score at the top of the record and the raw
+  BirdNET-Go call score are never overwritten. The fused score appears beside both raw inputs,
+  the time offset, the temporal proximity weight, and the camera-to-microphone link quality.
+- **Agreement adds a bounded boost.** A matching call (matched by canonical catalogue `species_id`
+  first, then normalized scientific or common names) raises the fused score smoothly by how close
+  the call is in time (raised-cosine weighting over `audio_correlation_window_seconds`) and by how
+  tightly the camera is linked to the microphone (`1.0` for explicit sensor mapping, `0.65` for
+  wildcard `*`, `0.0` for an unlinked camera). Only the strongest correlated call counts so
+  repeated songs do not inflate the score. Boosts are capped at 15 percentage points, taper toward
+  an upper ceiling of 0.99, and drop to 0 when the raw visual score is at or below 0.35 so a loud
+  call cannot rubber-stamp a weak visual guess.
+- **Silence is neutral.** When no calls were heard in the correlation window, or when no
+  microphone is linked to the camera, the fused score equals the visual score unchanged.
+- **Disagreement stays cautious.** When only another species was heard nearby on a linked
+  microphone, the visual species is never replaced and the fused score takes at most a small,
+  bounded caution adjustment (at most 8 percentage points, tapering near zero on high-confidence
+  photos because gardens often have several species calling at once).
+- **Owner decisions and admission gates stay protected.** Captures confirmed or named by the owner
+  (`manual_tagged`) are never adjusted by audio. Naming thresholds, admission thresholds,
+  retention, and automatic classification gates remain visual-only.
+
+See [the confidence-fusion design note](../plans/2026-12-30-explainable-audio-visual-confidence-fusion-design.md)
+for the exact formula and monotonicity proofs.
+
 YA-WAMF normalizes incoming BirdNET timestamps to UTC before storing them. This keeps correlation,
 history filters, retention, and leaderboard windows correct when BirdNET-Go publishes local-offset
 timestamps (including daylight-saving changes) while Frigate events are stored as UTC. Existing

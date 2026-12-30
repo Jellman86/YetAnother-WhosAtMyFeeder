@@ -301,17 +301,18 @@ def rank_audio_context(
             if isinstance(payload, dict):
                 birdnet_id = extract_birdnet_id(payload)
 
-        results.append(
-            {
-                "timestamp": det_time.isoformat(),
-                "species": row[1],
-                "confidence": row[2],
-                "sensor_id": row[3],
-                "scientific_name": row[4],
-                "birdnet_id": birdnet_id,
-                "offset_seconds": offset_seconds,
-            }
-        )
+        item = {
+            "timestamp": det_time.isoformat(),
+            "species": row[1],
+            "confidence": row[2],
+            "sensor_id": row[3],
+            "scientific_name": row[4],
+            "birdnet_id": birdnet_id,
+            "offset_seconds": offset_seconds,
+        }
+        if len(row) > 6:
+            item["species_id"] = int(row[6]) if row[6] is not None else None
+        results.append(item)
 
     results.sort(key=lambda item: (abs(item["offset_seconds"]), -item["confidence"]))
     return results[:limit], suppressed_by_mapping
@@ -670,6 +671,7 @@ class AudioHistoryRepository:
         limit: int,
         minimum_start: datetime | None = None,
         maximum_end: datetime | None = None,
+        include_species_id: bool = False,
     ) -> tuple[list[dict], int]:
         """Return audio near ``target_time`` plus how many rows the mapping excluded.
 
@@ -684,7 +686,10 @@ class AudioHistoryRepository:
         if minimum_start is not None:
             start_dt = max(start_dt, minimum_start)
         end_dt = target_time + timedelta(seconds=window_seconds)
-        query = """SELECT timestamp, species, confidence, sensor_id, scientific_name, raw_data
+        columns = "timestamp, species, confidence, sensor_id, scientific_name, raw_data"
+        if include_species_id:
+            columns += ", species_id"
+        query = f"""SELECT {columns}
                    FROM audio_detections
                    WHERE is_hidden = 0 AND timestamp >= ? AND timestamp <= ?"""
         params: list = [serialize_storage_datetime(start_dt), serialize_storage_datetime(end_dt)]
