@@ -959,6 +959,37 @@ class TestOidcSettingsRedactionAndBackup:
         resp = await client.post("/api/settings", headers=headers, json={"retention_days": 30})
         assert resp.status_code == 200, resp.text
         assert settings.maintenance.retention_days == 30
+
+        # Rotating the owner password MUST succeed (200) even while OIDC env config is incomplete.
+        pw_resp = await client.post("/api/settings", headers=headers, json={"auth_password": "test-pass-2"})
+        assert pw_resp.status_code == 200, pw_resp.text
+        headers = {"Authorization": f"Bearer {create_access_token('owner', AuthLevel.OWNER)}"}
+
+        # Saving notifications_instance_url alone (setup step 1) MUST succeed (200).
+        base_resp = await client.post(
+            "/api/settings",
+            headers=headers,
+            json={"notifications_instance_url": "https://birds.example.com"},
+        )
+        assert base_resp.status_code == 200, base_resp.text
+        assert settings.notifications.instance_url == "https://birds.example.com"
+
+        # Importing a preferences-only backup (no auth section) MUST succeed (200).
+        prefs_backup = (await client.get("/api/settings/export?include_secrets=false", headers=headers)).json()
+        assert "auth" not in prefs_backup["config"]
+        prefs_backup["config"]["maintenance"]["retention_days"] = 45
+        import_resp = await client.post("/api/settings/import", headers=headers, json=prefs_backup)
+        assert import_resp.status_code == 200, import_resp.text
+        assert settings.maintenance.retention_days == 45
+
+        # Touching an OIDC field while incomplete MUST still fail closed with 422.
+        oidc_edit = await client.post(
+            "/api/settings",
+            headers=headers,
+            json={"retention_days": 45, "auth_sso_oidc_display_name": "Authentik"},
+        )
+        assert oidc_edit.status_code == 422
+
         # Runtime OIDC still fails closed.
         assert (await client.get("/api/auth/status")).json()["sso_providers"] == []
         assert (await client.get("/api/auth/sso/oidc/authorize")).status_code == 400
@@ -1045,6 +1076,37 @@ class TestOidcSettingsRedactionAndBackup:
 
         monkeypatch.setattr(httpx.AsyncClient, "send", huge_send)
         assert (await client.get("/api/auth/sso/oidc/authorize")).status_code == 502
+
+        # 2b) Compressed Content-Encoding (e.g. gzip bomb ignoring Accept-Encoding: identity)
+        # MUST be rejected BEFORE any body bytes are read or decompressed.
+        import gzip
+
+        for bad_encoding in ("gzip", "gzip, gzip", "deflate", "br", "identity, gzip"):
+            clear_oidc_caches()
+            body_read = {"started": False}
+            compressed_payload = gzip.compress(b'{"issuer":"https://auth.example.test"}' + b" " * 1024)
+
+            class _CompressedStream(httpx.AsyncByteStream):
+                async def __aiter__(self):
+                    body_read["started"] = True
+                    yield compressed_payload
+
+                async def aclose(self):
+                    pass
+
+            async def compressed_send(session, request, _enc=bad_encoding, **kwargs):
+                if request.url.host == "feeder.test":
+                    return await original_send(session, request, **kwargs)
+                return httpx.Response(
+                    200,
+                    headers={"content-encoding": _enc, "content-type": "application/json"},
+                    stream=_CompressedStream(),
+                    request=request,
+                )
+
+            monkeypatch.setattr(httpx.AsyncClient, "send", compressed_send)
+            assert (await client.get("/api/auth/sso/oidc/authorize")).status_code == 502
+            assert body_read["started"] is False, f"Body was read for Content-Encoding: {bad_encoding}"
 
         # 3) Overall deadline (asyncio.wait_for) cancels a stalled slow-drip discovery response.
         clear_oidc_caches()

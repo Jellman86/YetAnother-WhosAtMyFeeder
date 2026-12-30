@@ -157,13 +157,16 @@ such as Authentik, Authelia, Pocket ID, Keycloak, Zitadel, Kanidm, or Microsoft 
      Keycloak, Microsoft Entra ID), or leave it blank for PKCE-only public clients (Pocket ID,
      Kanidm). To switch a saved confidential client back to PKCE-only mode, click **Clear saved
      secret** and save. Changing **Issuer URL** without entering a new secret automatically clears
-     the previously stored secret so it is never sent to a different provider.
+     the previously stored secret so it is never sent to a different provider (unless
+     `AUTH__SSO_OIDC_CLIENT_SECRET` is set in the container environment, in which case update or
+     remove that environment variable before restarting).
    - **OIDC scopes:** defaults to `openid email profile` (must include `openid`). Add `groups` when
      matching by `group:<name>`.
    - **Group claim name:** defaults to `groups` (checked in the ID token and, if still needed to
-     satisfy an allow-list rule, in UserInfo). Standard identity claims (`email`, `email_verified`,
-     `preferred_username`, `sub`, `name`, `given_name`, `family_name`, `nickname`, `picture`,
-     `upn`) cannot be used as the group claim name.
+     satisfy an allow-list rule, in UserInfo). Standard identity and token claims (`aud`, `azp`,
+     `email`, `email_verified`, `family_name`, `given_name`, `iss`, `mail`, `name`, `nickname`,
+     `picture`, `preferred_username`, `sub`, `unique_name`, `upn`, `username`) cannot be used as
+     the group claim name.
    - **Allowed OIDC accounts:** comma-separated verified email addresses (`owner@example.com`),
      subject IDs (`sub:<subject>`), or group names (`group:<group_name>`).
 4. Click **Save changes**. The sign-in screen then shows **Sign in with \<display name\>**.

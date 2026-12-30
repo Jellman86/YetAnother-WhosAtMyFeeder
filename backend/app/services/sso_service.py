@@ -186,6 +186,11 @@ async def _request_bounded_json(
             follow_redirects=False,
             timeout=timeout_seconds,
         ) as response:
+            for raw_encoding in response.headers.get_list("content-encoding"):
+                for token in raw_encoding.split(","):
+                    encoding = token.strip().lower()
+                    if encoding and encoding != "identity":
+                        raise SsoProviderError(f"{label} returned unsupported content encoding")
             raw_length = response.headers.get("content-length")
             if raw_length is not None:
                 try:

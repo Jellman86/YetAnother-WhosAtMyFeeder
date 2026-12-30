@@ -99,6 +99,8 @@ class TestOidcUrlValidation:
             "http://169\u3002254\u3002169\u3002254/latest",
             "http://100.100.100.200/latest/meta-data",
             "http://[fd00:ec2::254]/latest",
+            "http://[fd20:ce::254]/latest",
+            "https://[fd20:ce::254]/oidc",
             "http://[fe80::1]/oidc",
             "http://[::ffff:169.254.169.254]/latest",
             "http://[::ffff:100.100.100.200]/latest",

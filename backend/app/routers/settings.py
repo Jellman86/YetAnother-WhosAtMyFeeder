@@ -1757,6 +1757,7 @@ async def _import_settings(
             effective_active_model_id=effective_active_model_id,
             is_retired_model_fn=is_retired_model,
             get_registry_model_meta_fn=model_manager._get_registry_model_meta,
+            preserve_existing_auth=not includes_secrets,
         )
     )
 

@@ -45,6 +45,7 @@ _CLOUD_METADATA_HOSTS = frozenset(
 )
 _ALIBABA_METADATA_NETWORK = ipaddress.ip_network("100.100.100.200/32")
 _AWS_IMDS_V6_NETWORK = ipaddress.ip_network("fd00:ec2::254/128")
+_GCP_IMDS_V6_NETWORK = ipaddress.ip_network("fd20:ce::254/128")
 _IPV4_LINK_LOCAL_NETWORK = ipaddress.ip_network("169.254.0.0/16")
 _IPV6_LINK_LOCAL_NETWORK = ipaddress.ip_network("fe80::/10")
 _NAT64_WELL_KNOWN_NETWORK = ipaddress.ip_network("64:ff9b::/96")
@@ -52,16 +53,22 @@ _NAT64_LOCAL_NETWORK = ipaddress.ip_network("64:ff9b:1::/48")
 
 RESERVED_OIDC_GROUP_CLAIMS: frozenset[str] = frozenset(
     {
+        "aud",
+        "azp",
         "email",
         "email_verified",
-        "preferred_username",
-        "sub",
-        "name",
-        "given_name",
         "family_name",
+        "given_name",
+        "iss",
+        "mail",
+        "name",
         "nickname",
         "picture",
+        "preferred_username",
+        "sub",
+        "unique_name",
         "upn",
+        "username",
     }
 )
 
@@ -122,7 +129,7 @@ def is_blocked_oidc_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> boo
             embedded_v4 = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
             if is_blocked_oidc_ip(embedded_v4):
                 return True
-        if ip in _AWS_IMDS_V6_NETWORK or ip in _IPV6_LINK_LOCAL_NETWORK:
+        if ip in _AWS_IMDS_V6_NETWORK or ip in _GCP_IMDS_V6_NETWORK or ip in _IPV6_LINK_LOCAL_NETWORK:
             return True
     elif ip in _IPV4_LINK_LOCAL_NETWORK or ip in _ALIBABA_METADATA_NETWORK:
         return True
@@ -538,8 +545,8 @@ def match_google_identity_entry(
 
     email_entries, subject_entries, _group_entries, _github_ids = _partition_allowlist(allowed)
 
-    if isinstance(subject, str) and subject.strip():
-        matched = _find_allowlist_match(f"sub:{subject.strip()}", subject_entries)
+    if isinstance(subject, str) and subject:
+        matched = _find_allowlist_match(f"sub:{subject}", subject_entries)
         if matched is not None:
             return True, "matched_subject", matched
 
@@ -648,24 +655,22 @@ def match_github_identity(
 
 
 def extract_oidc_groups(claims: Mapping[str, Any] | None, group_claim: str = DEFAULT_OIDC_GROUP_CLAIM) -> list[str]:
-    """Extract string group names from a string or list-of-strings OIDC claim."""
+    """Extract non-empty string group names verbatim from a string or list-of-strings OIDC claim."""
     if not isinstance(claims, Mapping):
         return []
     claim_name = (group_claim or "").strip() or DEFAULT_OIDC_GROUP_CLAIM
     raw_value = claims.get(claim_name)
     if isinstance(raw_value, str):
-        stripped = raw_value.strip()
-        return [stripped] if stripped else []
+        return [raw_value] if raw_value.strip() else []
     if isinstance(raw_value, (list, tuple)):
         groups: list[str] = []
         seen: set[str] = set()
         for item in raw_value:
-            if not isinstance(item, str):
+            if not isinstance(item, str) or not item.strip():
                 continue
-            stripped = item.strip()
-            if stripped and stripped not in seen:
-                seen.add(stripped)
-                groups.append(stripped)
+            if item not in seen:
+                seen.add(item)
+                groups.append(item)
         return groups
     return []
 
@@ -685,8 +690,8 @@ def match_oidc_identity_entry(
 
     email_entries, subject_entries, group_entries, _github_ids = _partition_allowlist(allowed)
 
-    if isinstance(subject, str) and subject.strip():
-        matched = _find_allowlist_match(f"sub:{subject.strip()}", subject_entries)
+    if isinstance(subject, str) and subject:
+        matched = _find_allowlist_match(f"sub:{subject}", subject_entries)
         if matched is not None:
             return True, "matched_subject", matched
 
@@ -701,9 +706,9 @@ def match_oidc_identity_entry(
             had_unverified_email = True
 
     for group in groups:
-        if not isinstance(group, str) or not group.strip():
+        if not isinstance(group, str) or not group:
             continue
-        matched = _find_allowlist_match(f"group:{group.strip()}", group_entries)
+        matched = _find_allowlist_match(f"group:{group}", group_entries)
         if matched is not None:
             return True, "matched_group", matched
 

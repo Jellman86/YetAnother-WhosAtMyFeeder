@@ -39,14 +39,6 @@ if TYPE_CHECKING:
 log = structlog.get_logger()
 
 AUTH_PASSWORD_REQUIRED_TO_ENABLE_MESSAGE = "Password is required when enabling authentication"
-_SSO_BASE_URL_FIELDS = frozenset(
-    {
-        "notifications_instance_url",
-        "public_access_external_base_url",
-        "notifications_email_dashboard_url",
-    }
-)
-_SSO_AUTH_DEPENDENCY_FIELDS = frozenset({"auth_enabled", "auth_password"})
 _SSO_GOOGLE_FIELDS = frozenset(
     {
         "auth_sso_google_enabled",
@@ -805,11 +797,12 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
         except ValueError as exc:
             raise field_rejected("auth_sso_oidc_allowed_identities", str(exc)) from exc
 
-    # Fail closed on SSO saves that enable or modify a provider (or its auth/base-URL
-    # prerequisites), without blocking unrelated settings saves such as retention_days
-    # when an environment variable leaves SSO partially configured.
-    auth_prereq_changed = (current.auth.enabled != candidate.auth.enabled) or (
-        current.auth.password_hash != candidate.auth.password_hash
+    # Fail closed on SSO saves that enable, modify, or touch a provider (or remove
+    # its auth/base-URL prerequisites), without blocking unrelated settings saves,
+    # password rotation, or adding a public base URL when an environment variable
+    # leaves SSO partially configured.
+    auth_prereq_lost = (current.auth.enabled and not candidate.auth.enabled) or (
+        bool(current.auth.password_hash) and not bool(candidate.auth.password_hash)
     )
     google_changed = (
         current.auth.sso_google_enabled != candidate.auth.sso_google_enabled
@@ -838,18 +831,12 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
         or list(current.auth.sso_oidc_allowed_identities or [])
         != list(candidate.auth.sso_oidc_allowed_identities or [])
     )
-    google_targeted = bool(fields_set) and fields_set.issubset(
-        _SSO_GOOGLE_FIELDS | _SSO_AUTH_DEPENDENCY_FIELDS | _SSO_BASE_URL_FIELDS
-    )
-    github_targeted = bool(fields_set) and fields_set.issubset(
-        _SSO_GITHUB_FIELDS | _SSO_AUTH_DEPENDENCY_FIELDS | _SSO_BASE_URL_FIELDS
-    )
-    oidc_targeted = bool(fields_set) and fields_set.issubset(
-        _SSO_OIDC_FIELDS | _SSO_AUTH_DEPENDENCY_FIELDS | _SSO_BASE_URL_FIELDS
-    )
+    google_touched = bool(fields_set & _SSO_GOOGLE_FIELDS)
+    github_touched = bool(fields_set & _SSO_GITHUB_FIELDS)
+    oidc_touched = bool(fields_set & _SSO_OIDC_FIELDS)
 
     if candidate.auth.sso_google_enabled and (
-        not current.auth.sso_google_enabled or google_changed or auth_prereq_changed or google_targeted
+        not current.auth.sso_google_enabled or google_changed or auth_prereq_lost or google_touched
     ):
         if not (candidate.auth.sso_google_client_id or "").strip():
             raise field_rejected("auth_sso_google_client_id", "Google client ID is required when Google SSO is enabled")
@@ -863,7 +850,7 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
                 "Add at least one verified Google email or sub:<id> before enabling Google SSO",
             )
     if candidate.auth.sso_github_enabled and (
-        not current.auth.sso_github_enabled or github_changed or auth_prereq_changed or github_targeted
+        not current.auth.sso_github_enabled or github_changed or auth_prereq_lost or github_touched
     ):
         if not (candidate.auth.sso_github_client_id or "").strip():
             raise field_rejected("auth_sso_github_client_id", "GitHub client ID is required when GitHub SSO is enabled")
@@ -877,7 +864,7 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
                 "Add at least one verified GitHub email or id:<numeric_id> before enabling GitHub SSO",
             )
     if candidate.auth.sso_oidc_enabled and (
-        not current.auth.sso_oidc_enabled or oidc_changed or auth_prereq_changed or oidc_targeted
+        not current.auth.sso_oidc_enabled or oidc_changed or auth_prereq_lost or oidc_touched
     ):
         if not candidate.auth.enabled or not candidate.auth.password_hash:
             raise field_rejected(
@@ -1141,16 +1128,12 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
     # public_access_external_base_url have both been staged on candidate.
     current_sso_base = configured_public_base(current.notifications, current.public_access.external_base_url)
     sso_base = configured_public_base(candidate.notifications, candidate.public_access.external_base_url)
-    sso_base_changed = current_sso_base != sso_base
+    sso_base_lost = bool(current_sso_base) and not bool(sso_base)
     if (
         candidate.auth.sso_google_enabled
         and not sso_base
         and (
-            not current.auth.sso_google_enabled
-            or google_changed
-            or auth_prereq_changed
-            or sso_base_changed
-            or google_targeted
+            not current.auth.sso_google_enabled or google_changed or auth_prereq_lost or sso_base_lost or google_touched
         )
     ):
         raise field_rejected(
@@ -1161,11 +1144,7 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
         candidate.auth.sso_github_enabled
         and not sso_base
         and (
-            not current.auth.sso_github_enabled
-            or github_changed
-            or auth_prereq_changed
-            or sso_base_changed
-            or github_targeted
+            not current.auth.sso_github_enabled or github_changed or auth_prereq_lost or sso_base_lost or github_touched
         )
     ):
         raise field_rejected(
@@ -1175,13 +1154,7 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
     if (
         candidate.auth.sso_oidc_enabled
         and not sso_base
-        and (
-            not current.auth.sso_oidc_enabled
-            or oidc_changed
-            or auth_prereq_changed
-            or sso_base_changed
-            or oidc_targeted
-        )
+        and (not current.auth.sso_oidc_enabled or oidc_changed or auth_prereq_lost or sso_base_lost or oidc_touched)
     ):
         raise field_rejected(
             "auth_sso_oidc_enabled",

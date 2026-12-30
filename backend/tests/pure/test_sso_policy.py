@@ -505,21 +505,27 @@ def test_allowlist_matching_handles_lone_surrogates_without_unicode_encode_error
 @pytest.mark.parametrize(
     "reserved_claim",
     [
+        "aud",
+        "azp",
         "email",
         "EMAIL",
         "email_verified",
-        "preferred_username",
-        "sub",
-        "name",
-        "given_name",
         "family_name",
+        "given_name",
+        "iss",
+        "mail",
+        "name",
         "nickname",
         "picture",
+        "preferred_username",
+        "sub",
+        "unique_name",
         "upn",
+        "username",
     ],
 )
 def test_oidc_group_claim_rejects_identity_claims(reserved_claim):
-    # P2-8: Prevent aliasing group: matching onto unverified identity claims.
+    # P2-8 / N6: Prevent aliasing group: matching onto identity or client-wide token claims.
     with pytest.raises(ValueError):
         normalize_oidc_group_claim(reserved_claim)
 
@@ -533,3 +539,28 @@ def test_oidc_group_claim_rejects_identity_claims(reserved_claim):
         sso_oidc_allowed_identities=["group:owners"],
     )
     assert is_sso_provider_ready(bad_auth, "oidc") is False
+
+
+def test_allowlist_matching_does_not_trim_padded_subject_or_group_claims():
+    # N5: Saved allow-list entries are trimmed, so claim values must match verbatim without stripping.
+    assert match_oidc_identity(
+        ["sub:owner-uuid", "group:owners"],
+        subject=" owner-uuid",
+        email=None,
+        email_verified=False,
+        groups=[],
+    ) == (False, "identity_not_allowed")
+    assert match_oidc_identity(
+        ["sub:owner-uuid", "group:owners"],
+        subject="other",
+        email=None,
+        email_verified=False,
+        groups=[" owners", "owners "],
+    ) == (False, "identity_not_allowed")
+    assert extract_oidc_groups({"groups": [" owners", "owners "]}, "groups") == [" owners", "owners "]
+    assert match_google_identity(
+        ["sub:google-owner-1"],
+        subject=" google-owner-1",
+        email=None,
+        email_verified=False,
+    ) == (False, "identity_not_allowed")
