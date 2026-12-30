@@ -1079,6 +1079,134 @@
         "title": "AudioBulkVisibilityResponse",
         "type": "object"
       },
+      "AudioConfidenceFusionResponse": {
+        "description": "Explainable audio+visual confidence fusion for one persisted visual event.",
+        "properties": {
+          "admission_policy": {
+            "const": "visual_only",
+            "default": "visual_only",
+            "description": "Admission and naming thresholds stay visual-only; fused_score is explanatory.",
+            "title": "Admission Policy",
+            "type": "string"
+          },
+          "agreement_state": {
+            "enum": [
+              "agreement",
+              "disagreement",
+              "no_audio",
+              "unmapped_sensor",
+              "unknown_visual",
+              "owner_confirmed"
+            ],
+            "title": "Agreement State",
+            "type": "string"
+          },
+          "audio_score": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Raw score of the selected BirdNET-Go call, preserved unchanged.",
+            "title": "Audio Score"
+          },
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          },
+          "explanation": {
+            "description": "Plain-language explanation of how visual and audio evidence combined.",
+            "title": "Explanation",
+            "type": "string"
+          },
+          "explanation_code": {
+            "description": "Stable machine-readable explanation code for localized UI rendering.",
+            "enum": [
+              "owner_confirmed",
+              "owner_confirmed_with_match",
+              "owner_confirmed_with_other",
+              "unknown_visual",
+              "unknown_visual_with_audio",
+              "unmapped_sensor",
+              "unmapped_sensor_with_suppressed",
+              "no_audio",
+              "no_audio_other_sensors",
+              "agreement_boosted",
+              "agreement_visual_floor",
+              "agreement_edge_of_window",
+              "agreement_at_ceiling",
+              "disagreement_discounted",
+              "disagreement_neutral"
+            ],
+            "title": "Explanation Code",
+            "type": "string"
+          },
+          "factors": {
+            "$ref": "#/components/schemas/FusionFactorsResponse"
+          },
+          "formula_version": {
+            "default": 1,
+            "description": "Version of the explainable confidence-fusion model.",
+            "title": "Formula Version",
+            "type": "integer"
+          },
+          "fused_score": {
+            "description": "Explainable fused score in [0, 1]; equals visual_score when neutral or owner-confirmed.",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Fused Score",
+            "type": "number"
+          },
+          "manual_tagged": {
+            "description": "True when the owner confirmed or named the species; audio never overrides owner decisions.",
+            "title": "Manual Tagged",
+            "type": "boolean"
+          },
+          "score_delta": {
+            "description": "Signed adjustment fused_score - visual_score.",
+            "maximum": 1.0,
+            "minimum": -1.0,
+            "title": "Score Delta",
+            "type": "number"
+          },
+          "selected_call": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FusionAudioCandidateResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The strongest matching call on agreement, or strongest nearby call on disagreement/context."
+          },
+          "visual_score": {
+            "description": "Raw visual score, never overwritten.",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Visual Score",
+            "type": "number"
+          }
+        },
+        "required": [
+          "event_id",
+          "agreement_state",
+          "visual_score",
+          "fused_score",
+          "score_delta",
+          "manual_tagged",
+          "explanation_code",
+          "explanation",
+          "factors"
+        ],
+        "title": "AudioConfidenceFusionResponse",
+        "type": "object"
+      },
       "AudioContextDetectionResponse": {
         "properties": {
           "birdnet_id": {
@@ -11596,6 +11724,249 @@
           "version"
         ],
         "title": "FrigateTestResponse",
+        "type": "object"
+      },
+      "FusionAudioCandidateResponse": {
+        "description": "The BirdNET-Go call that drove the confidence-fusion evaluation.",
+        "properties": {
+          "birdnet_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Birdnet Id"
+          },
+          "confidence": {
+            "description": "Raw BirdNET-Go audio score, preserved unchanged.",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "offset_seconds": {
+            "description": "Signed seconds from the visual capture (audio_time - visual_time).",
+            "title": "Offset Seconds",
+            "type": "integer"
+          },
+          "scientific_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scientific Name"
+          },
+          "sensor_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sensor Id"
+          },
+          "source_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Name"
+          },
+          "species": {
+            "title": "Species",
+            "type": "string"
+          },
+          "species_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Species Id"
+          }
+        },
+        "required": [
+          "species",
+          "confidence",
+          "offset_seconds"
+        ],
+        "title": "FusionAudioCandidateResponse",
+        "type": "object"
+      },
+      "FusionFactorsResponse": {
+        "description": "Structured breakdown of every input and weight used for confidence fusion.",
+        "properties": {
+          "audio_score": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Raw BirdNET-Go score of the selected call, or null when no correlated call applied.",
+            "title": "Audio Score"
+          },
+          "boost_cap_reason": {
+            "description": "Safety cap or neutral rule that bounded the score adjustment.",
+            "enum": [
+              "none",
+              "visual_floor",
+              "max_boost_cap",
+              "headroom_cap",
+              "ceiling_cap",
+              "owner_confirmed",
+              "unknown_visual",
+              "unmapped_sensor",
+              "no_audio",
+              "disagreement"
+            ],
+            "title": "Boost Cap Reason",
+            "type": "string"
+          },
+          "correlation_quality": {
+            "description": "Combined correlation quality: temporal_weight * sensor_link_weight.",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Correlation Quality",
+            "type": "number"
+          },
+          "effective_audio_evidence": {
+            "description": "Weighted audio evidence: audio_score * correlation_quality.",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Effective Audio Evidence",
+            "type": "number"
+          },
+          "match_basis": {
+            "description": "How visual and audio species matched: canonical species_id, normalized species_name, or none.",
+            "enum": [
+              "species_id",
+              "species_name",
+              "none"
+            ],
+            "title": "Match Basis",
+            "type": "string"
+          },
+          "max_boost": {
+            "description": "Upper bound on positive audio boost.",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Max Boost",
+            "type": "number"
+          },
+          "max_penalty": {
+            "description": "Upper bound on disagreement caution adjustment.",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Max Penalty",
+            "type": "number"
+          },
+          "other_species_heard_count": {
+            "default": 0,
+            "description": "Count of distinct non-matching species heard on linked sensors inside the window.",
+            "minimum": 0.0,
+            "title": "Other Species Heard Count",
+            "type": "integer"
+          },
+          "sensor_link_quality": {
+            "description": "Camera-to-microphone mapping link quality: explicit, wildcard, or unmapped.",
+            "enum": [
+              "explicit",
+              "wildcard",
+              "unmapped"
+            ],
+            "title": "Sensor Link Quality",
+            "type": "string"
+          },
+          "sensor_link_weight": {
+            "description": "Numeric link weight (1.0 explicit, 0.65 wildcard, 0.0 unmapped).",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Sensor Link Weight",
+            "type": "number"
+          },
+          "suppressed_by_mapping": {
+            "default": 0,
+            "description": "Calls inside the correlation window excluded by the camera mapping.",
+            "minimum": 0.0,
+            "title": "Suppressed By Mapping",
+            "type": "integer"
+          },
+          "temporal_weight": {
+            "description": "Raised-cosine proximity weight in [0, 1] from |time_delta_seconds| / window_seconds.",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Temporal Weight",
+            "type": "number"
+          },
+          "time_delta_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Signed seconds between the selected audio call and visual capture, or null when none applied.",
+            "title": "Time Delta Seconds"
+          },
+          "visual_gate": {
+            "description": "Visual credibility gate (0 at or below 0.35, 1 at or above 0.65).",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Visual Gate",
+            "type": "number"
+          },
+          "visual_score": {
+            "description": "Raw visual score, preserved unchanged.",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Visual Score",
+            "type": "number"
+          },
+          "window_seconds": {
+            "description": "Configured correlation half-window in seconds.",
+            "minimum": 0.0,
+            "title": "Window Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "visual_score",
+          "visual_gate",
+          "window_seconds",
+          "temporal_weight",
+          "sensor_link_quality",
+          "sensor_link_weight",
+          "correlation_quality",
+          "effective_audio_evidence",
+          "match_basis",
+          "max_boost",
+          "max_penalty",
+          "boost_cap_reason"
+        ],
+        "title": "FusionFactorsResponse",
         "type": "object"
       },
       "GardenAutomaticCheck": {
@@ -29831,6 +30202,63 @@
           }
         ],
         "summary": "Get Event Audio Context",
+        "tags": [
+          "audio",
+          "audio"
+        ]
+      }
+    },
+    "/api/audio/fusion/event/{event_id}": {
+      "get": {
+        "description": "Compute explainable audio+visual confidence fusion for one persisted visual event.\n\nPreserves raw visual and audio scores unchanged, evaluates persisted visible\nBirdNET-Go calls inside the configured correlation window and camera mapping,\nand respects guest visibility, time-window clamping, and camera-name privacy.",
+        "operationId": "get_event_audio_fusion_api_audio_fusion_event__event_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "event_id",
+            "required": true,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "title": "Event Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioConfidenceFusionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "Get Event Audio Fusion",
         "tags": [
           "audio",
           "audio"

@@ -147,6 +147,21 @@ export interface components {
     ids: Array<number>;
     updated_count: number;
 };
+    AudioConfidenceFusionResponse: {
+    admission_policy?: "visual_only";
+    agreement_state: "agreement" | "disagreement" | "no_audio" | "unmapped_sensor" | "unknown_visual" | "owner_confirmed";
+    audio_score?: number | null;
+    event_id: string;
+    explanation: string;
+    explanation_code: "owner_confirmed" | "owner_confirmed_with_match" | "owner_confirmed_with_other" | "unknown_visual" | "unknown_visual_with_audio" | "unmapped_sensor" | "unmapped_sensor_with_suppressed" | "no_audio" | "no_audio_other_sensors" | "agreement_boosted" | "agreement_visual_floor" | "agreement_edge_of_window" | "agreement_at_ceiling" | "disagreement_discounted" | "disagreement_neutral";
+    factors: components['schemas']['FusionFactorsResponse'];
+    formula_version?: number;
+    fused_score: number;
+    manual_tagged: boolean;
+    score_delta: number;
+    selected_call?: components['schemas']['FusionAudioCandidateResponse'] | null;
+    visual_score: number;
+};
     AudioContextDetectionResponse: {
     birdnet_id?: number | null;
     confidence: number;
@@ -1606,6 +1621,34 @@ export interface components {
     frigate_url: string;
     status: string;
     version: string;
+};
+    FusionAudioCandidateResponse: {
+    birdnet_id?: number | null;
+    confidence: number;
+    offset_seconds: number;
+    scientific_name?: string | null;
+    sensor_id?: string | null;
+    source_name?: string | null;
+    species: string;
+    species_id?: number | null;
+};
+    FusionFactorsResponse: {
+    audio_score?: number | null;
+    boost_cap_reason: "none" | "visual_floor" | "max_boost_cap" | "headroom_cap" | "ceiling_cap" | "owner_confirmed" | "unknown_visual" | "unmapped_sensor" | "no_audio" | "disagreement";
+    correlation_quality: number;
+    effective_audio_evidence: number;
+    match_basis: "species_id" | "species_name" | "none";
+    max_boost: number;
+    max_penalty: number;
+    other_species_heard_count?: number;
+    sensor_link_quality: "explicit" | "wildcard" | "unmapped";
+    sensor_link_weight: number;
+    suppressed_by_mapping?: number;
+    temporal_weight: number;
+    time_delta_seconds?: number | null;
+    visual_gate: number;
+    visual_score: number;
+    window_seconds: number;
 };
     GardenAutomaticCheck: {
     box_xywh?: [number, number, number, number] | null;
@@ -3963,6 +4006,17 @@ export interface paths {
       query: never;
       requestBody: unknown;
       response: Array<components['schemas']['AudioContextDetectionResponse']>;
+    };
+  };
+  "/api/audio/fusion/event/{event_id}": {
+    get: {
+      operationId: "get_event_audio_fusion_api_audio_fusion_event__event_id__get";
+      path: {
+    event_id: string;
+};
+      query: never;
+      requestBody: unknown;
+      response: components['schemas']['AudioConfidenceFusionResponse'];
     };
   };
   "/api/audio/heard-groups": {

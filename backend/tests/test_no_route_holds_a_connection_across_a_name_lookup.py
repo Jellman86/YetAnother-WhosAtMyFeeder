@@ -119,6 +119,7 @@ ROUTES = [
     + (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
     "/api/audio/species?span=day",
     "/api/audio/context/event/evt_0",
+    "/api/audio/fusion/event/evt_0",
 ]
 
 

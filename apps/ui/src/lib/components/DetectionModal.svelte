@@ -30,8 +30,10 @@
         searchSpecies,
         fetchFeederSpecies,
         fetchEventAudioContext,
+        fetchEventAudioFusion,
         type SearchResult,
         type SpeciesInfo,
+        type AudioConfidenceFusion,
         type AudioContextDetection,
         type SnapshotStatusResponse,
         type SnapshotCandidate,
@@ -50,6 +52,7 @@
     import RecordAiAnalysis from './record/RecordAiAnalysis.svelte';
     import { recordClassificationKey } from './record/record-classification';
     import RecordAudioEvidence from './record/RecordAudioEvidence.svelte';
+    import { selectDisplayAudioEntry, selectMatchedAudioCall } from './record/audio-evidence-selection';
     import RecordInaturalist from './record/RecordInaturalist.svelte';
     import RecordBlockDecision from './record/RecordBlockDecision.svelte';
     import type { RecordBlock } from './record/record-block';
@@ -255,6 +258,9 @@
     let audioContext = $state<AudioContextDetection[]>([]);
     let audioContextSuppressed = $state(0);
     let audioContextError = $state<string | null>(null);
+    let audioFusion = $state.raw<AudioConfidenceFusion | null>(null);
+    let audioFusionLoading = $state(false);
+    let audioFusionError = $state<string | null>(null);
     // Enrichment state
     let failedSpeciesReferenceUrl = $state<string | null>(null);
     let moreActionsOpen = $state(false);
@@ -733,20 +739,10 @@
     const naming = $derived($birdNames(namingDetection, showCommon, preferSci));
     const primaryName = $derived(naming.primary);
     const subName = $derived(naming.secondary);
-    const lateAudioMatch = $derived.by(() => {
-        const matches = audioContext.filter((audio) => audio.matches_visual);
-        if (!matches.length) return null;
-        return [...matches].sort(
-            (a, b) => b.confidence - a.confidence || Math.abs(a.offset_seconds) - Math.abs(b.offset_seconds)
-        )[0];
-    });
+    const lateAudioMatch = $derived(selectMatchedAudioCall(audioContext, audioFusion));
     const effectiveAudioConfirmed = $derived(Boolean(detection.audio_confirmed || lateAudioMatch));
-    const effectiveAudioSpecies = $derived(
-        detection.audio_confirmed ? detection.audio_species : (lateAudioMatch?.species ?? detection.audio_species)
-    );
-    const effectiveAudioScore = $derived(
-        detection.audio_confirmed ? detection.audio_score : (lateAudioMatch?.confidence ?? detection.audio_score)
-    );
+    const effectiveAudioSpecies = $derived(lateAudioMatch?.species ?? detection.audio_species);
+    const effectiveAudioScore = $derived(lateAudioMatch?.confidence ?? detection.audio_score);
     const audioContextSpecies = $derived.by(() => {
         const seen = new Set<string>();
         const values: string[] = [];
@@ -766,6 +762,7 @@
         for (const audio of audioContext) {
             add(audio.species);
         }
+        add(audioFusion?.selected_call?.species);
         return values;
     });
     const hasAudioContext = $derived(!isManualObservation && (effectiveAudioConfirmed || audioContextSpecies.length > 0));
@@ -782,30 +779,21 @@
     });
 
     // Pick the best audioContext entry to render its BirdNET-Go spectrogram
-    // alongside the audio match card. When the visual detection was audio-
-    // confirmed, prefer the entry whose species matches detection.audio_species.
-    // Otherwise fall back to whichever context entry is closest in time.
-    const matchedAudioEntry = $derived.by(() => {
-        if (!audioContext.length) return null;
-        if (lateAudioMatch?.birdnet_id != null) return lateAudioMatch;
-        const target = (effectiveAudioSpecies || '').trim().toLowerCase();
-        if (target) {
-            const match = audioContext.find(
-                (a) => (a.species || '').trim().toLowerCase() === target && a.birdnet_id != null
-            );
-            if (match) return match;
-        }
-        const withId = audioContext.filter((a) => a.birdnet_id != null);
-        if (!withId.length) return null;
-        return [...withId].sort(
-            (a, b) => Math.abs(a.offset_seconds) - Math.abs(b.offset_seconds)
-        )[0];
-    });
+    // alongside the audio match card, aligned with the fusion card's selected call.
+    const matchedAudioEntry = $derived(
+        selectDisplayAudioEntry(audioContext, lateAudioMatch, effectiveAudioSpecies, audioFusion)
+    );
     // Resolve persisted context for every visual event. BirdNET-Go can publish
     // after the visual ingest path has completed, so stored audio fields are not
     // a reliable indication that nearby audio exists.
     $effect(() => {
         const eventId = detection.frigate_event;
+        // Track identity changes so owner renames or reclassification refresh matches_visual.
+        void detection.manual_tagged;
+        void detection.display_name;
+        void detection.category_name;
+        void detection.scientific_name;
+        void detection.species_id;
         if (detection.observation_source === 'manual_upload') {
             untrack(() => {
                 audioContext = [];
@@ -872,6 +860,58 @@
     const birdnetEnabled = $derived(
         (settingsStore.settings?.birdnet_enabled ?? authStore.birdnetEnabled ?? false) && authStore.canViewAudio
     );
+    const showAudioEvidence = $derived(
+        hasAudioContext ||
+            (birdnetEnabled &&
+                !isManualObservation &&
+                (audioFusion !== null || audioFusionLoading || audioFusionError !== null || audioContextSuppressed > 0))
+    );
+    // Load explainable audio+visual confidence fusion whenever BirdNET-Go is enabled for this
+    // viewer, refreshing automatically if the owner confirms/renames the capture or reclassifies it.
+    $effect(() => {
+        const eventId = detection.frigate_event;
+        const canFetchFusion = birdnetEnabled && !isManualObservation;
+        // Track identity/score mutations so owner confirmation or reclassification refreshes fusion.
+        void detection.manual_tagged;
+        void detection.display_name;
+        void detection.category_name;
+        void detection.scientific_name;
+        void detection.species_id;
+        void detection.score;
+        if (!canFetchFusion) {
+            untrack(() => {
+                audioFusion = null;
+                audioFusionLoading = false;
+                audioFusionError = null;
+            });
+            return;
+        }
+        const controller = new AbortController();
+        untrack(() => {
+            audioFusion = null;
+            audioFusionLoading = true;
+            audioFusionError = null;
+        });
+        void (async () => {
+            try {
+                const fusion = await fetchEventAudioFusion(eventId, controller.signal);
+                if (controller.signal.aborted || detection.frigate_event !== eventId) return;
+                audioFusion = fusion;
+            } catch (error) {
+                if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) return;
+                if (detection.frigate_event !== eventId) return;
+                audioFusionError = $_('audio.fusion.unavailable', {
+                    default: 'Combined score could not be read from YA-WAMF. The visual score above still stands.'
+                });
+            } finally {
+                if (!controller.signal.aborted && detection.frigate_event === eventId) {
+                    audioFusionLoading = false;
+                }
+            }
+        })();
+
+        return () => controller.abort();
+    });
     const snapshotImageUrl = $derived.by(() => withCacheBust(getSnapshotUrl(detection.frigate_event), snapshotCacheToken));
     const originalFrigateSnapshotUrl = $derived.by(() => withCacheBust(getOriginalFrigateSnapshotUrl(detection.frigate_event), String(snapshotRefreshToken)));
     let canShowFavoriteAction = $derived(
@@ -2251,7 +2291,7 @@
                 {/key}
             {/if}
 
-            {#if hasAudioContext}
+            {#if showAudioEvidence}
                 {#key detection.frigate_event}
                     <RecordAudioEvidence
                         confirmed={effectiveAudioConfirmed}
@@ -2262,6 +2302,10 @@
                         loaded={audioContextLoaded}
                         error={audioContextError}
                         suppressed={audioContextSuppressed}
+                        fusion={audioFusion}
+                        fusionLoading={audioFusionLoading}
+                        fusionError={audioFusionError}
+                        isOwner={hasOwnerDetectionActions}
                     />
                 {/key}
             {/if}

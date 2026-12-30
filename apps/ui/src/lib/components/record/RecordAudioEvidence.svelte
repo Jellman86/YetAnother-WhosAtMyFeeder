@@ -1,15 +1,17 @@
 <script lang="ts">
     import { _ } from 'svelte-i18n';
-    import type { AudioContextDetection } from '../../api';
+    import type { AudioConfidenceFusion, AudioContextDetection } from '../../api';
     import { withAuthParams } from '../../api/core';
     import { appApiPath } from '../../app/url-base';
     import Disclosure from '../ui/Disclosure.svelte';
+    import StatusChip from '../ui/StatusChip.svelte';
+    import type { Tone } from '../ui/tone';
 
     /**
-     * What was heard around the visit: the matching call as a spectrogram that plays and seeks, and
-     * every call in the window behind one disclosure. A match is stated once, in the facts above with
-     * its score; here it is only the evidence. The parent remounts it for each record, so a playing
-     * clip never carries over to the next bird.
+     * What was heard around the visit: the explainable audio+visual score breakdown, the matching
+     * call as a spectrogram that plays and seeks, and every call in the window behind one
+     * disclosure. Raw visual and audio scores stay explicit beside the fused score so provenance is
+     * never hidden. The parent remounts it for each record, so a playing clip never carries over.
      */
     type Props = {
         confirmed: boolean;
@@ -22,9 +24,30 @@
         error: string | null;
         /** Calls heard on a microphone this camera is not mapped to. */
         suppressed: number;
+        /** Explainable audio+visual confidence fusion breakdown for this capture. */
+        fusion?: AudioConfidenceFusion | null;
+        fusionLoading?: boolean;
+        fusionError?: string | null;
+        /** Whether the current viewer has owner privileges (controls Settings guidance). */
+        isOwner?: boolean;
     };
 
-    let { confirmed, nearbySummary, entry, calls, loading, loaded, error, suppressed }: Props = $props();
+    let {
+        confirmed,
+        nearbySummary,
+        entry,
+        calls,
+        loading,
+        loaded,
+        error,
+        suppressed,
+        fusion = null,
+        fusionLoading = false,
+        fusionError = null,
+        isOwner = true
+    }: Props = $props();
+
+    const fusionHeadingId = $props.id();
 
     // The spectrogram picture and the clip cannot send auth headers, so the token rides as a query
     // parameter, as Frigate media URLs do.
@@ -52,6 +75,180 @@
         return `${offsetSeconds > 0 ? '+' : '-'}${minutes > 0 ? `${minutes}m` : `${abs % 60}s`}`;
     }
 
+    function percentLabel(score: number): string {
+        return `${Math.round(score * 100)}%`;
+    }
+
+    function deltaLabel(currentFusion: AudioConfidenceFusion): string | null {
+        const absDelta = Math.abs(currentFusion.score_delta);
+        const sign = currentFusion.score_delta > 0 ? '+' : '-';
+        if (absDelta >= 0.005) {
+            return `${sign}${Math.round(absDelta * 100)}%`;
+        }
+        const roundedFused = Math.round(currentFusion.fused_score * 100);
+        const roundedVisual = Math.round(currentFusion.visual_score * 100);
+        if (absDelta > 0 && roundedFused !== roundedVisual) {
+            const pct = absDelta * 100;
+            return pct < 0.05 ? `${sign}<0.1%` : `${sign}${pct.toFixed(1)}%`;
+        }
+        return null;
+    }
+
+    function deltaPoints(delta: number): number {
+        return Math.max(1, Math.round(Math.abs(delta) * 100));
+    }
+
+    function formatOffsetPhrase(offsetSeconds: number | null | undefined): string {
+        if (offsetSeconds == null || offsetSeconds === 0) {
+            return $_('audio.fusion.offset_same_moment', { default: 'at the same moment' });
+        }
+        const abs = Math.abs(offsetSeconds);
+        if (abs < 60) {
+            return $_('audio.fusion.offset_seconds', {
+                values: { seconds: abs },
+                default: '{seconds}\u00a0s away'
+            });
+        }
+        const minutes = Math.floor(abs / 60);
+        const seconds = abs % 60;
+        if (seconds === 0) {
+            return $_('audio.fusion.offset_minutes', {
+                values: { minutes },
+                default: '{minutes}\u00a0min away'
+            });
+        }
+        return $_('audio.fusion.offset_minutes_seconds', {
+            values: { minutes, seconds },
+            default: '{minutes}\u00a0min {seconds}\u00a0s away'
+        });
+    }
+
+    const fusionTone = $derived.by((): Tone => {
+        if (!fusion) return 'neutral';
+        switch (fusion.agreement_state) {
+            case 'agreement':
+            case 'owner_confirmed':
+                return 'ok';
+            case 'disagreement':
+                return 'info';
+            default:
+                return 'neutral';
+        }
+    });
+
+    const fusionStateLabel = $derived.by((): string => {
+        if (!fusion) return '';
+        if (fusion.explanation_code === 'no_audio_other_sensors') {
+            return $_('audio.fusion.state_other_sensors', { default: 'Other microphone' });
+        }
+        switch (fusion.agreement_state) {
+            case 'agreement':
+                return $_('audio.fusion.state_agreement', { default: 'Supported by audio' });
+            case 'disagreement':
+                return $_('audio.fusion.state_disagreement', { default: 'Other species heard' });
+            case 'no_audio':
+                return $_('audio.fusion.state_no_audio', { default: 'No calls heard' });
+            case 'unmapped_sensor':
+                return $_('audio.fusion.state_unmapped_sensor', { default: 'No linked microphone' });
+            case 'unknown_visual':
+                return $_('audio.fusion.state_unknown_visual', { default: 'Visual species unknown' });
+            case 'owner_confirmed':
+                return $_('audio.fusion.state_owner_confirmed', { default: 'Owner confirmed' });
+        }
+    });
+
+    const fusionSensorLinkLabel = $derived.by((): string => {
+        if (!fusion) return '';
+        switch (fusion.factors.sensor_link_quality) {
+            case 'explicit':
+                return $_('audio.fusion.link_explicit', { default: 'Linked microphone' });
+            case 'wildcard':
+                return $_('audio.fusion.link_wildcard', { default: 'Any microphone (*)' });
+            case 'unmapped':
+                return $_('audio.fusion.link_unmapped', { default: 'Not linked' });
+        }
+    });
+
+    const fusionExplanation = $derived.by((): string => {
+        if (!fusion) return '';
+        const species = fusion.selected_call?.species ?? '';
+        const offset = formatOffsetPhrase(fusion.factors.time_delta_seconds);
+        const delta = deltaPoints(fusion.score_delta);
+        switch (fusion.explanation_code) {
+            case 'owner_confirmed':
+                return $_('audio.fusion.explain_owner_confirmed', {
+                    default: 'The owner confirmed this species, so audio does not change the model score.'
+                });
+            case 'owner_confirmed_with_match':
+                return $_('audio.fusion.explain_owner_confirmed_with_match', {
+                    values: { species, offset },
+                    default: 'The owner confirmed this species, so the visual score stays unchanged. A matching {species} call was heard {offset}.'
+                });
+            case 'owner_confirmed_with_other':
+                return $_('audio.fusion.explain_owner_confirmed_with_other', {
+                    values: { species, offset },
+                    default: 'The owner confirmed this species, so the visual score stays unchanged. Nearby audio heard {species} {offset}.'
+                });
+            case 'unknown_visual':
+                return $_('audio.fusion.explain_unknown_visual', {
+                    default: 'The camera could not name this bird, so audio cannot confirm or change the score.'
+                });
+            case 'unknown_visual_with_audio':
+                return $_('audio.fusion.explain_unknown_visual_with_audio', {
+                    values: { species },
+                    default: 'The camera could not name this bird, so nearby {species} audio is shown as context only and does not raise the score.'
+                });
+            case 'unmapped_sensor':
+                return $_('audio.fusion.explain_unmapped_sensor', {
+                    default: 'No microphone is linked to this camera, so the visual score stays unchanged.'
+                });
+            case 'unmapped_sensor_with_suppressed':
+                return $_('audio.fusion.explain_unmapped_sensor_with_suppressed', {
+                    default: 'No microphone is linked to this camera, so the visual score stays unchanged. Nearby calls were heard on unlinked microphones.'
+                });
+            case 'no_audio':
+                return $_('audio.fusion.explain_no_audio', {
+                    default: 'No calls were heard inside the correlation window. Silence is neutral, so the visual score stays unchanged.'
+                });
+            case 'no_audio_other_sensors':
+                return $_('audio.fusion.explain_no_audio_other_sensors', {
+                    default: 'No calls were heard on this camera’s linked microphone inside the correlation window. Nearby calls were heard only on other microphones, so the visual score stays unchanged.'
+                });
+            case 'agreement_boosted':
+                return $_('audio.fusion.explain_agreement_boosted', {
+                    values: { species, offset, delta },
+                    default: 'A matching {species} call heard {offset} supports the visual score, adding {delta, plural, one {# percentage point} other {# percentage points}} within the cap.'
+                });
+            case 'agreement_visual_floor':
+                return $_('audio.fusion.explain_agreement_visual_floor', {
+                    values: { species, offset },
+                    default: 'A matching {species} call was heard {offset}, but the visual score is too low for audio to raise it.'
+                });
+            case 'agreement_edge_of_window':
+                return $_('audio.fusion.explain_agreement_edge_of_window', {
+                    values: { species, offset },
+                    default: 'A matching {species} call was heard {offset}, too far in time or too weak to raise the visual score.'
+                });
+            case 'agreement_at_ceiling':
+                return $_('audio.fusion.explain_agreement_at_ceiling', {
+                    values: { species, offset },
+                    default: 'A matching {species} call heard {offset} supports this visit. The visual score is already near or at the upper cap.'
+                });
+            case 'disagreement_discounted':
+                return $_('audio.fusion.explain_disagreement_discounted', {
+                    values: { species, offset, delta },
+                    default: 'Nearby audio heard {species} {offset} rather than this species. The visual species stays unchanged with a small caution adjustment of {delta, plural, one {# point} other {# points}}.'
+                });
+            case 'disagreement_neutral':
+                return $_('audio.fusion.explain_disagreement_neutral', {
+                    values: { species, offset },
+                    default: 'Nearby audio heard {species} {offset} rather than this species, too far in time or at a score limit to change the score. The visual species stays unchanged.'
+                });
+        }
+    });
+
+    const fusionDeltaText = $derived(fusion ? deltaLabel(fusion) : null);
+
     function togglePlayback(): void {
         if (!audioElement) return;
         if (audioElement.paused) audioElement.play().catch(() => {});
@@ -74,13 +271,118 @@
             {confirmed ? $_('detection.audio_match_evidence', { default: 'The matching call' }) : $_('detection.audio_context')}
         </h3>
         {#if !confirmed}
-            <p class="text-sm font-bold text-ink wrap-break-word">
-                {nearbySummary
-                    ? $_('detection.audio_nearby', { values: { species: nearbySummary }, default: 'Nearby audio: {species}' })
-                    : $_('detection.audio_no_match_desc', { default: 'No nearby BirdNET species in the matching window' })}
-            </p>
+            {#if nearbySummary}
+                <p class="text-sm font-bold text-ink wrap-break-word">
+                    {$_('detection.audio_nearby', { values: { species: nearbySummary }, default: 'Nearby audio: {species}' })}
+                </p>
+            {:else if loading}
+                <p class="text-xs text-muted" role="status">
+                    {$_('detection.audio_context_loading', { default: 'Loading audio context…' })}
+                </p>
+            {:else if error || !loaded}
+                <p class="text-xs text-muted">
+                    {$_('common.unavailable', { default: 'Unavailable' })}
+                </p>
+            {:else if suppressed > 0}
+                <p class="text-sm font-bold text-ink wrap-break-word">
+                    {$_('audio.fusion.nearby_other_microphones', { default: 'Calls heard only on other microphones' })}
+                </p>
+            {:else}
+                <p class="text-sm font-bold text-ink wrap-break-word">
+                    {$_('detection.audio_no_match_desc', { default: 'No nearby BirdNET species in the matching window' })}
+                </p>
+            {/if}
         {/if}
     </div>
+
+    {#if fusion}
+        <div
+            data-record-audio-fusion
+            data-fusion-state={fusion.agreement_state}
+            role="group"
+            aria-labelledby={fusionHeadingId}
+            class="space-y-2.5 rounded-xl border border-line-soft bg-surface-raised p-3"
+        >
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <h4 id={fusionHeadingId} class="text-xs font-semibold text-muted">
+                    {$_('audio.fusion.heading', { default: 'Audio and visual score' })}
+                </h4>
+                <StatusChip tone={fusionTone} label={fusionStateLabel} />
+            </div>
+
+            <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                <span class="text-base font-bold tabular-nums text-strong" data-record-audio-fusion-score>
+                    {percentLabel(fusion.fused_score)}
+                </span>
+                <span
+                    class="text-xs font-semibold tabular-nums {fusionDeltaText && fusion.score_delta > 0 ? 'text-status-ok' : 'text-muted'}"
+                    data-record-audio-fusion-delta
+                >
+                    {fusionDeltaText ?? $_('audio.fusion.unchanged', { default: 'Unchanged' })}
+                </span>
+            </div>
+
+            <p class="text-xs leading-relaxed text-ink" data-record-audio-fusion-explanation>
+                {fusionExplanation}
+            </p>
+
+            <dl class="divide-y divide-line-soft border-y border-line-soft text-xs" data-record-audio-fusion-factors>
+                <div class="flex items-baseline justify-between gap-3 py-1.5">
+                    <dt class="text-muted">{$_('audio.fusion.factor_visual', { default: 'Visual score' })}</dt>
+                    <dd class="font-semibold tabular-nums text-strong">{percentLabel(fusion.visual_score)}</dd>
+                </div>
+                <div class="flex items-baseline justify-between gap-3 py-1.5">
+                    <dt class="text-muted">{$_('audio.fusion.factor_audio', { default: 'Audio score' })}</dt>
+                    <dd class="min-w-0 text-right font-semibold tabular-nums text-strong wrap-break-word">
+                        {#if fusion.audio_score != null}
+                            {percentLabel(fusion.audio_score)}{#if fusion.selected_call?.species}{` · ${fusion.selected_call.species}`}{/if}
+                        {:else}
+                            <span class="font-normal text-muted">{$_('audio.fusion.none', { default: 'None' })}</span>
+                        {/if}
+                    </dd>
+                </div>
+                {#if fusion.factors.time_delta_seconds != null}
+                    <div class="flex items-baseline justify-between gap-3 py-1.5">
+                        <dt class="text-muted">{$_('audio.fusion.factor_time_offset', { default: 'Call timing' })}</dt>
+                        <dd class="font-semibold tabular-nums text-strong">
+                            {offsetLabel(fusion.factors.time_delta_seconds)}{` · ${percentLabel(fusion.factors.temporal_weight)}`}
+                        </dd>
+                    </div>
+                {/if}
+                <div class="flex items-baseline justify-between gap-3 py-1.5">
+                    <dt class="text-muted">{$_('audio.fusion.factor_correlation', { default: 'Correlation quality' })}</dt>
+                    <dd class="min-w-0 text-right font-semibold tabular-nums text-strong wrap-break-word">
+                        {percentLabel(fusion.factors.correlation_quality)}{` · ${fusionSensorLinkLabel}`}
+                    </dd>
+                </div>
+            </dl>
+
+            {#if fusion.agreement_state === 'agreement' && (fusion.factors.other_species_heard_count ?? 0) > 0}
+                <p class="text-xs text-muted">
+                    {$_('audio.fusion.other_species_heard', {
+                        values: { count: fusion.factors.other_species_heard_count ?? 0 },
+                        default: '{count, plural, one {# other species also heard nearby} other {# other species also heard nearby}}'
+                    })}
+                </p>
+            {/if}
+
+            <p class="text-xs text-muted">
+                {$_('audio.fusion.policy_note', {
+                    default: 'Naming and admission still use the visual score alone.'
+                })}
+            </p>
+        </div>
+    {:else if fusionLoading}
+        <p class="text-xs text-muted" role="status" data-record-audio-fusion-loading>
+            {$_('audio.fusion.loading', { default: 'Checking audio and visual evidence…' })}
+        </p>
+    {:else if fusionError}
+        <p class="text-xs text-muted" data-record-audio-fusion-error>
+            {$_('audio.fusion.unavailable', {
+                default: 'Combined score could not be read from YA-WAMF. The visual score above still stands.'
+            })}
+        </p>
+    {/if}
 
     {#if spectrogramUrl}
         <figure class="group/spec overflow-hidden rounded-xl border border-line-soft bg-media-raised">
@@ -179,10 +481,18 @@
             <p class="text-xs font-semibold text-status-fail">{error}</p>
         {:else if calls.length === 0 && suppressed > 0}
             <p class="text-xs text-muted">
-                {$_('detection.audio_context_suppressed', {
-                    values: { count: suppressed },
-                    default: 'Nearby audio was heard, but on a microphone this camera is not mapped to. Change the sensor mapping in Settings to include it.'
-                })}
+                {isOwner
+                    ? $_('detection.audio_context_suppressed', {
+                        values: { count: suppressed },
+                        default: 'Nearby audio was heard, but on a microphone this camera is not mapped to. Change the sensor mapping in Settings to include it.'
+                    })
+                    : fusion?.factors.sensor_link_quality === 'unmapped'
+                        ? $_('audio.fusion.explain_unmapped_sensor_with_suppressed', {
+                            default: 'No microphone is linked to this camera, so the visual score stays unchanged. Nearby calls were heard on unlinked microphones.'
+                        })
+                        : $_('audio.fusion.guest_suppressed_other_sensors', {
+                            default: 'Nearby calls were heard only on other microphones not linked to this camera.'
+                        })}
             </p>
         {:else if calls.length === 0}
             <p class="text-xs text-muted">{$_('detection.audio_context_empty')}</p>

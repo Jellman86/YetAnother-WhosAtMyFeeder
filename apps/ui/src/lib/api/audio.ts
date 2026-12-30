@@ -87,6 +87,8 @@ export async function fetchAudioSpeciesLeaderboard(
 
 export type AudioContextDetection = paths['/api/audio/context']['get']['response'][number];
 
+export type AudioConfidenceFusion = paths['/api/audio/fusion/event/{event_id}']['get']['response'];
+
 export interface AudioContextResponse {
     detections: AudioContextDetection[];
     suppressed_by_mapping: number;
@@ -111,6 +113,17 @@ export async function fetchEventAudioContext(
         ? parsedSuppressedCount
         : 0;
     return { detections, suppressed_by_mapping: suppressedByMapping };
+}
+
+export async function fetchEventAudioFusion(
+    eventId: string,
+    signal?: AbortSignal
+): Promise<AudioConfidenceFusion> {
+    const response = await apiFetch(`${API_BASE}/audio/fusion/event/${encodeURIComponent(eventId)}`, {
+        signal,
+        timeoutMs: 10_000
+    });
+    return handleResponse<AudioConfidenceFusion>(response);
 }
 
 /** Timed out after 15 s, body included; `signal` cancels it when the tab that asked closes. */
